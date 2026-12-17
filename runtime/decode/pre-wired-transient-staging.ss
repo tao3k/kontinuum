@@ -33,6 +33,7 @@
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
+        :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         "device-program.ss")
 
 (export
@@ -234,7 +235,8 @@
        (wave-ep : :fixnum)
        (freq-alist : :t := #f)
        batch:       (batch : :fixnum := 1)
-       is-prefill?: (is-prefill? : :boolean := #f))
+       is-prefill?: (is-prefill? : :boolean := #f)
+       fused-spine?: (fused-spine? : :boolean := #f))
   (let* ((slots  (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
          (e2s    (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
          (hcnts  (pre-wired-pool-state-hot-counts pool))
@@ -246,7 +248,7 @@
          (wtc-l  (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
          (wte-l  (:- (vector-ref (pre-wired-transient-staging-wave-touch-ep-vec stg) li) :s32vector))
          (wseq   (pre-wired-transient-staging-wave-seq stg))
-         (pf?    (or is-prefill? (fx> batch 16)))
+         (pf?    (and (not fused-spine?) (or is-prefill? (fx> batch 16))))
          (hyst   (fxmax (pre-wired-transient-staging-promote-hyst stg)
                         (fxmax +hc-min-promotion-hyst+ (fx+ +eg-decode-freq-boost+ 2))))
          (need-age? #f)
@@ -609,8 +611,8 @@
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
-         (sbud   (belady-safe-budget-mib eavail margin hcap um2a-fl press swp))
-         (be-cap (belady-safe-envelope-cap nl E K sbyte dkvmib smib eavail margin hcap um2a-fl press swp))
+         (sbud   (fp-safe-budget-mib eavail margin hcap um2a-fl press swp))
+         (be-cap (fp-safe-envelope-cap nl E K sbyte dkvmib smib eavail margin hcap um2a-fl press swp))
          (eff-c  (cond
                    ((fixnum? cap-ovr) (:- cap-ovr :fixnum))
                    ((fx> be-cap 0) be-cap)

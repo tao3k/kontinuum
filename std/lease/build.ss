@@ -19,6 +19,7 @@
         "belady-moe-envelope-residency"
         "expert-grouped-decode-convergence"
         "holographic-branch-corouting-closure"
+        "fused-prefill-verify-and-hotcore-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

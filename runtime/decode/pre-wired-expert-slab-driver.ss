@@ -17,7 +17,7 @@
                  host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/holographic-residency-corouting
-        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
+        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss"
@@ -364,14 +364,14 @@
          (gx-gu  (if use-grp? (%ceil-div ff-e 2) (%ceil-div ff-e 4)))
          (gx-dn  (%ceil-div H 4))
          (gx-rd  (%ceil-div H 256))
-         (pf?    (fx> B +hr-max-corouted-batch+))
+         (sp-row (current-fused-prefill-spine-row)) (fused? (and (fx>= sp-row 0) (fx< sp-row B)))
+         (pf?    (and (not fused?) (fx> B +hr-max-corouted-batch+)))
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
-                  (belady-prune-envelope-batch!
-                    pool li B K E ids-u32 ws-f32
-                    (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
-                    liveh cap (hr-default-k-min K) pf? 1)))
+                  (if fused?
+                    (fp-prune-fused-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) sp-row)
+                    (belady-prune-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) pf? 1))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
@@ -390,7 +390,7 @@
            (plan-ep  (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1)))
       (let-values (((res-e trans-e bind-plans unbind-sl)
                     (pre-wired-transient-plan-layer-wave!
-                      stg pool li ord-eids plan-ep freq-al batch: B is-prefill?: pf?)))
+                      stg pool li ord-eids plan-ep freq-al batch: B is-prefill?: pf? fused-spine?: fused?)))
         (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
         (let* ((tchunks (if (null? trans-e) (list '()) (pre-wired-transient-chunk-by-n trans-e sc)))
                (nw      (length tchunks))
@@ -681,7 +681,7 @@
                (wprof   (host-uma-probe-gguf-weight-profile gpath 640 read-only-mmap?: #t per-expert-sliced-gpu?: #t))
                (um2a-fl (fxmax (fx+ dkvmib (fx+ 1 (:- (pre-wired-pool-ceil-mib (* nl K sbyte)) :fixnum)))
                                (host-uma-weight-profile-active-working-set-mib wprof)))
-               (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st (fxmax 32 +be-default-staging-slots+)))
+               (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st (fxmax +fp-fused-staging-slots+ +be-default-staging-slots+)))
                (smib    (pre-wired-transient-staging-staging-mib stg)))
           (let-values (((eff-cap eff-bud)
                         (pre-wired-transient-resolve-live-envelope
@@ -689,7 +689,7 @@
             (let* ((pool   (create-pre-wired-pool-state
                              nl E K slice-bytes: sbyte dense-and-kv-mib: (fx+ dkvmib smib)
                              um2a-wired-budget-mib: eff-bud cap-per-layer: eff-cap
-                             policy: BeladyPreWiredPoolPolicy.))
+                             policy: FusedHotCorePreWiredPoolPolicy.))
                    (cap    (pre-wired-pool-state-cap-per-layer pool))
                    (p-gu8  (gpu-prog-resolve-pso! prog 1 "mg_moe_gu_8slice_q4_0" -1 0 0 0 0))
                    (p-dn8  (gpu-prog-resolve-pso! prog 1 "mg_moe_down_8slice_q4_0" -1 0 0 0 0))

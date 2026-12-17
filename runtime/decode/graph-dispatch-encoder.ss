@@ -5,7 +5,6 @@
 ;;; 100% Pure-Scheme 6-Backend-Agnostic GPU Dispatch-Tape Encoder (`blind-device-tape-actuator`).
 ;;; ZERO Metal/CUDA/C-FFI imports: packs 256B `kont_gpu_dispatch_t` POD records driven
 ;;; by POO `DispatchPolicy.` (`graph-dispatch-spec.ss` + `unified-wave-compiler.ss`).
-
 (import :std/sync/concurrent
         (only-in :clan/poo/object .def .o .@ .+ .call object-revision object-%state)
         (only-in :clan/poo/object/state make-object-state object-state-revision depend-on-state! invalidate-state!)
@@ -13,6 +12,7 @@
         (only-in :tao3k/kontinuum/std/lease/dispatch-residency-governor
                  DefaultDispatchPolicy. dispatch-residency-tape-cache-evict?
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
+        (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure fp-gdn-narrow-linear-admissible? fp-lmhead-row-offset)
         "graph-dispatch-spec.ss" "unified-wave-compiler.ss")
 
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
@@ -24,17 +24,14 @@
         graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
         graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
         graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!)
-
 (def +gpu-disp-bytes+ 256)
 (def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
 (def +gpu-disp-blit-copy+ 3) (def +gpu-disp-blit-zero+ 4)
 (def +gpu-buf-scratch+ #x00000000) (def +gpu-buf-weight+ #x10000000) (def +gpu-buf-none+ #x0FFFFFFF)
 (def +gpu-op-meta-u32s+ 40)
 (def DispatchPolicy. DefaultDispatchPolicy.)
-
 (def *ffn-sparse-bps* 0)
 (def *moe-dn-mass-bps* 0)
-
 (defstruct graph-tape-encoder
   (n-ops op-cache read-op-fn resolve-pso-fn submit-tape-fn wave-state-fn
    pso-cache tape-u8 tape-cap tape-len tape-cache patch-col
@@ -579,7 +576,7 @@
               (ga (cond ((and (= gdn-ro-mode 2) ro-ok?) (bitwise-ior u3 6)) ((and (= gdn-ro-mode 1) ro-ok?) (bitwise-ior u3 2)) (else u3)))
               (wide? (= dk (dispatch-policy-snapshot-gdn-wide-tg-dk ps)))
               (b1-pid   (and (= B 1) (= gdn-ro-mode 0) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_b1")))
-              (nlin-pid (and (> B 1) (<= B 16) (not (= gdn-ro-mode 2)) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_narrow_b")))
+              (nlin-pid (and (fp-gdn-narrow-linear-admissible? B gdn-ro-mode dk) (%pso enc 1 "mg_gdn_recurrence_narrow_b")))
               (ntre-pid (and (> B 1) (<= B 8) (= gdn-ro-mode 2) ro-ok? (%pso enc 1 "mg_gdn_recurrence_tree_narrow_b")))
               (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w0)) (3 ,(%h-weight w1))
                       (4 ,(%h-weight w2)) (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))
@@ -592,40 +589,42 @@
                          (append bufs `((13 ,(%rt-slot enc 1)))) `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188)
              (when wide? (%emit-btg! enc col (%pso enc 1 "mg_gdn_rmsnorm_gate_b") nv B 128
                                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w2)) (2 ,(%h-scratch b3))) `((3 ,nk) (4 ,nv) (5 ,ga) (6 ,f0)) 0 -1))))))
-      ((20) ;; LM_HEAD_ARGMAX
+      ((20) ;; LM_HEAD_ARGMAX (`FP-1a` rule: zero-waste tail-only row slice `[lm-off .. B-1]`)
        (set! (graph-tape-encoder-last-lm-nb enc) 0)
        (when run-lm?
          (let* ((V u0) (H u1) (tt (if (%has-w? w0) t0 14))
+                (lm-off (fp-lmhead-row-offset B)) (lmB (fx- B lm-off)) (x-off (fx* lm-off H 4)) (o-off (fx* lm-off 4))
+                (_nd    (when (fx> lm-off 0) (tape-patch-collector-mark-non-dyadic! col)))
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
                 (sl-pid (and (dispatch-policy-snapshot-enable-shortlist? ps) (>= sl-buf 0) (> sl-len 0) (<= sl-len V) (%pso enc 1 "mg_lmhead_shortlist")))
-                (red-bufs `((0 ,(%h-scratch b2)) (1 ,(%h-scratch b3)) (2 ,(%h-scratch b4)) (3 ,(%h-scratch b5))))
+                (red-bufs `((0 ,(%h-scratch b2)) (1 ,(%h-scratch b3)) (2 ,(%h-scratch b4) ,o-off) (3 ,(%h-scratch b5) ,o-off)))
                 (emit-red! (lambda (nb b1?)
                              (set! (graph-tape-encoder-last-lm-nb enc) nb)
                              (if b1? (%emit-tg! enc (%pso enc 0 "mg_argmax_reduce") 1 1 1 256 1 1 red-bufs `((4 ,nb)))
-                               (%emit-gxb-tg! enc col (%pso enc 1 "mg_argmax_reduce_b") B 256 red-bufs `((4 ,nb))))))
-                (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
-                (lm-sp   (and spec? (<= B (dispatch-policy-snapshot-lm-spec-max-batch ps))
-                              (not (and (> B mv4-max) (eq? wb-mode 'amx)))
-                              (let ((p (spec-lmhead-q6k-plan tt B sxh? V H)))
-                                (and p (not (and (= tt 2) (>= B 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
+                               (%emit-gxb-tg! enc col (%pso enc 1 "mg_argmax_reduce_b") lmB 256 red-bufs `((4 ,nb))))))
+                (std-bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3))))
+                (lm-sp   (and spec? (<= lmB (dispatch-policy-snapshot-lm-spec-max-batch ps))
+                              (not (and (> lmB mv4-max) (eq? wb-mode 'amx)))
+                              (let ((p (spec-lmhead-q6k-plan tt lmB sxh? V H)))
+                                (and p (not (and (= tt 2) (>= lmB 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
              (sl-pid (let ((nb (%ceil-div sl-len 16)))
-                       (%emit-btg! enc col sl-pid nb (%ceil-div B 4) 128
-                                   `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
-                                   `((5 ,sl-len) (6 ,V) (7 ,H) (8 ,B) (9 ,f0) (10 ,nb) (11 ,tt)) 188 4) (emit-red! nb #f)))
+                       (%emit-btg! enc col sl-pid nb (%ceil-div lmB 4) 128
+                                   `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                                   `((5 ,sl-len) (6 ,V) (7 ,H) (8 ,lmB) (9 ,f0) (10 ,nb) (11 ,tt)) 188 4) (emit-red! nb #f)))
              (lm-sp-p (let ((nb (%ceil-div V (plan-rpt lm-sp))))
-                        (%emit-btg! enc col lm-sp-p nb (plan-gy lm-sp) (plan-tg lm-sp) std-bufs `((4 ,V) (5 ,H) (6 ,B) (7 ,f0) (8 ,nb)) 184 (plan-tm lm-sp)) (emit-red! nb #f)))
-             ((= B 1) (let ((nb (%ceil-div V 16)))
-                        (%emit-tg! enc (%pso enc 0 "mg_lmhead_project") nb 1 1 128 1 1
-                                   `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
-                                   `((5 ,V) (6 ,H) (7 ,tt) (8 ,f0) (9 0))) (emit-red! nb #t)))
-             ((and (= tt 14) (dispatch-policy-snapshot-lm-q6k-nr2? ps) (<= B mv8-max) (%pso enc 1 "mg_lmhead_q6k_nr2"))
-              => (lambda (pid) (let ((nb (%ceil-div V 8))) (%emit-btg! enc col pid nb 1 128 std-bufs `((4 ,V) (5 ,H) (6 ,B) (7 ,f0) (8 ,nb)) 184) (emit-red! nb #f))))
+                        (%emit-btg! enc col lm-sp-p nb (plan-gy lm-sp) (plan-tg lm-sp) std-bufs `((4 ,V) (5 ,H) (6 ,lmB) (7 ,f0) (8 ,nb)) 184 (plan-tm lm-sp)) (emit-red! nb #f)))
+             ((= lmB 1) (let ((nb (%ceil-div V 16)))
+                          (%emit-tg! enc (%pso enc 0 "mg_lmhead_project") nb 1 1 128 1 1
+                                     `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                                     `((5 ,V) (6 ,H) (7 ,tt) (8 ,f0) (9 0))) (emit-red! nb #t)))
+             ((and (= tt 14) (dispatch-policy-snapshot-lm-q6k-nr2? ps) (<= lmB mv8-max) (%pso enc 1 "mg_lmhead_q6k_nr2"))
+              => (lambda (pid) (let ((nb (%ceil-div V 8))) (%emit-btg! enc col pid nb 1 128 std-bufs `((4 ,V) (5 ,H) (6 ,lmB) (7 ,f0) (8 ,nb)) 184) (emit-red! nb #f))))
              (else
-              (let* ((nb (%ceil-div V 64)) (bm16? (<= B (dispatch-policy-snapshot-lm-amx-bm16-max-b ps))) (tm (if bm16? 16 32))
+              (let* ((nb (%ceil-div V 64)) (bm16? (<= lmB (dispatch-policy-snapshot-lm-amx-bm16-max-b ps))) (tm (if bm16? 16 32))
                      (pid (%pso enc 1 "mg_lmhead_amx" (if bm16? 6 2) 1 tt 1 (if bm16? 1 0))))
-                (%emit-btg! enc col pid nb (%ceil-div B tm) 128 std-bufs `((4 ,V) (5 ,H) (6 ,B) (7 ,f0) (8 ,nb)) 184 tm)
+                (%emit-btg! enc col pid nb (%ceil-div lmB tm) 128 std-bufs `((4 ,V) (5 ,H) (6 ,lmB) (7 ,f0) (8 ,nb)) 184 tm)
                 (emit-red! nb #f)))))))
       (else (void)))))
 
@@ -758,8 +757,9 @@
                          (if (and (fx> vc 0) (fx< vc B)) (cons vc (graph-tape-encoder-moe-confine-buf-id enc)) #f)))
                (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)))
                          (and (or rw ph) (cons (and rw (car rw)) (and ph (car ph))))))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
+               (lm-tag (if run-lm? (fp-lmhead-row-offset B) 0))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin

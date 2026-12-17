@@ -395,6 +395,7 @@
         "epistemic-chat-uncompressed-kv-search"
         "epistemic-chat-uncompressed-kv-mcone"
         "holographic-branch-kv-cache"
+        "holographic-fused-prefill-verify"
         "epistemic-chat-causal-cut"
         "epistemic-chat-memory-evolution"
         "epistemic-chat-sedimentation"

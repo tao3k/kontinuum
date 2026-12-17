@@ -132,7 +132,7 @@
     (make-jacobi-device-driver
       prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
-      (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
+      (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
       baseline-us 0 0 0 0 0 0 #f quotient-opt)))
 
@@ -364,6 +364,8 @@
                            (and (fx= (s32vector-ref v-pars i) (fx- i 1))
                                 (lp (fx+ i 1))))))
            (hw-lim   (cond
+                       ;; `FP-1a`/`FP-1b` Rule: 64-node fused linear chain (query-prefill + verify)
+                       ((and v-chain? (fx> forced-prefix-len 0) (not d.has-ple?)) +emmu-kv-max-nodes+)
                        ((not d.has-rec?) 32)
                        ((and v-chain? (not d.has-ple?)) 16)
                        (else 8)))
