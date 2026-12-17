@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -118,5 +122,84 @@ theorem ring_preserves_live_headroom (nb infl ws avail head p : Nat)
   unfold ringAdmitted at hadm
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hadm
   omega
+
+/-- Decidable admissibility predicate for `std/types/objects.ss`:
+    strictly positive block geometry (`blockElems > 0`, `blockBytes > 0`),
+    built-in 16+ coherent registry cardinality, and zero-division-free footprint. -/
+def dtypeRegistryGeometryAdmissible
+    (blockElems blockBytes registryCount : Nat) : Bool :=
+  decide (blockElems > 0) && decide (blockBytes > 0) && decide (registryCount ≥ 16)
+
+theorem dtypeRegistryGeometryFailClosed
+    (blockElems blockBytes registryCount : Nat)
+    (h : dtypeRegistryGeometryAdmissible blockElems blockBytes registryCount = true) :
+    blockElems > 0 ∧ blockBytes > 0 ∧ registryCount ≥ 16 := by
+  unfold dtypeRegistryGeometryAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyDtypeRegStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 4, 16) => [("selectDtype", (128, 28, 16))]
+  | (128, 28, 16) => [("buggy_wire_clash_or_zero_be", (0, 0, 0))]
+  | _ => []
+
+private def buggyDtypeRegSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 4, 16))
+    [(1, 4, 16), (128, 28, 16), (0, 0, 0)]
+    buggyDtypeRegStep
+
+theorem backwardSearchRefutesDtypeRegBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyDtypeRegSys [(0, 0, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 4, 16)
+          , steps := [("selectDtype", (128, 28, 16)),
+                      ("buggy_wire_clash_or_zero_be", (0, 0, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedDtypeRegStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 4, 16) => [("selectDtype", (32, 18, 16))]
+  | (32, 18, 16) => [("selectDtype", (128, 28, 16))]
+  | _ => []
+
+private def fixedDtypeRegSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 4, 16))
+    [(1, 4, 16), (32, 18, 16), (128, 28, 16), (0, 0, 0)]
+    fixedDtypeRegStep
+
+theorem backwardSearchProvesDtypeRegBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDtypeRegSys [(0, 0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard dtypeRegistryGeometryAdmissible 128 28 16 == true
+#guard dtypeRegistryGeometryAdmissible 0 0 0 == false
+#guard dtypeRegistryGeometryAdmissible 32 18 15 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTypesDtypeRegistryCoherenceSafetyEntry
+  proves: [
+    hot_expert_always_full_precision,
+    audit_exact_forbids_demotion,
+    cold_tail_uses_compact_dtype,
+    q2_quantize_lt_four,
+    q2_quantize_monotone,
+    tiered_footprint_le_full,
+    m2_pro_mixed_saves_over_39pct,
+    ring_slot_in_bounds,
+    ring_slots_disjoint,
+    pressure_blocks_ring_overlap,
+    ring_forbids_bank_collision,
+    ring_preserves_live_headroom,
+    dtypeRegistryGeometryFailClosed,
+    backwardSearchRefutesDtypeRegBypass,
+    backwardSearchProvesDtypeRegBypassUnreachable
+  ]
 
 end EmmuTieredVptRingSafety

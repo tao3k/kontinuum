@@ -23,7 +23,7 @@
 
 (import :std/list/walist
         :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@ .call force-object)
+        (only-in :clan/poo/object .def .o .@ .call .has? object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "types.ss"
         "still-slab.ss")
@@ -63,6 +63,11 @@
 
   ;; Open Extensible Registry & Backward-Compatible Lookup API
   register-dtype-proto!
+  dtype-proto-valid?
+  dtype-spec-valid?
+  dtype-registry-coherent?
+  dtype-wire-id->spec
+  dtype-wire-id->proto
   dtype-symbol->proto
   dtype-proto-all
   dtype-lookup
@@ -140,10 +145,11 @@
 (.defmethod (dtype-proto-bytes-for-elems (dt (prototype DTypeProto.)) n-elems)
   (if (fx<= n-elems 0)
     0
-    (let* ((be (.@ dt block-elems))
-           (bb (.@ dt block-bytes))
-           (nb (fxquotient (fx+ n-elems (fx- be 1)) be)))
-      (fx* nb bb))))
+    (let ((be (.@ dt block-elems))
+          (bb (.@ dt block-bytes)))
+      (unless (and (fixnum? be) (fx> be 0) (fixnum? bb) (fx> bb 0))
+        (error "dtype-proto-bytes-for-elems: invalid block geometry" be bb))
+      (fx* (fxquotient (fx+ n-elems (fx- be 1)) be) bb))))
 
 (.defmethod (dtype-proto-quantized? (dt (prototype DTypeProto.))) #f)
 (.defmethod (dtype-proto-quantized? (dt (prototype QuantDTypeProto.))) #t)
@@ -168,41 +174,94 @@
   (eq? (.@ w dtype-name) (.@ a dtype-name)))
 
 ;; ============================================================================
-;; 3. Open Extensible Wait-Free Atomic Dual-Table Registry
+;; 3. Open Extensible Wait-Free Atomic Coherent 3-Table Registry
 ;; ============================================================================
-;; Single atomic snapshot bundles `(protos, specs)` so concurrent readers
-;; observe `dom(protos) = dom(specs)` without locks or torn visibility
+;; Single atomic snapshot bundles `(protos, specs, by-wire-id)` so concurrent
+;; readers observe `dom(protos) = dom(specs)` and bijective `wire-id -> sym`
+;; in O(1) without locks, linear scans, or torn visibility
 ;; (`ConcurrentRegistryCoherenceSafety.lean`).
 
-(defstruct %dtype-registry-snap (protos specs) final: #t)
+(def (dtype-spec-valid? sp) => :boolean
+  (and (dtype-spec? sp)
+       (symbol? (dtype-spec-name sp))
+       (let ((wid (dtype-spec-ggml-wire-id sp))
+             (be  (dtype-spec-block-elems sp))
+             (bb  (dtype-spec-block-bytes sp))
+             (bpw (dtype-spec-bits-per-weight sp)))
+         (and (fixnum? wid) (fx>= wid 0)
+              (fixnum? be)  (fx> be 0)
+              (fixnum? bb)  (fx> bb 0)
+              (real? bpw)   (finite? bpw) (> bpw 0.0)
+              (boolean? (dtype-spec-quantized? sp))))))
+
+(def (dtype-proto-valid? proto) => :boolean
+  (and (object? proto)
+       (.has? proto dtype-name)
+       (.has? proto ggml-wire-id)
+       (.has? proto block-elems)
+       (.has? proto block-bytes)
+       (.has? proto bits-per-weight)
+       (let ((sym (.@ proto dtype-name))
+             (wid (.@ proto ggml-wire-id))
+             (be  (.@ proto block-elems))
+             (bb  (.@ proto block-bytes))
+             (bpw (.@ proto bits-per-weight)))
+         (and (symbol? sym)
+              (fixnum? wid) (fx>= wid 0)
+              (fixnum? be)  (fx> be 0)
+              (fixnum? bb)  (fx> bb 0)
+              (real? bpw)   (finite? bpw) (> bpw 0.0)))))
+
+(defstruct %dtype-registry-snap (protos specs by-wire-id) final: #t)
 
 (def %dtype-registry-box
-  (make-atomic-box (make-%dtype-registry-snap (make-hash-table-eq) (make-hash-table-eq))))
+  (make-atomic-box
+    (make-%dtype-registry-snap
+      (make-hash-table-eq)
+      (make-hash-table-eq)
+      (make-hash-table-eq))))
 
 (def (register-dtype-proto! proto)
+  (unless (object? proto)
+    (error "register-dtype-proto!: expected POO prototype object" proto))
   (force-object proto)
+  (unless (dtype-proto-valid? proto)
+    (error "register-dtype-proto!: invalid dtype prototype geometry or metadata" proto))
   (let* ((sym (.@ proto dtype-name))
+         (wid (.@ proto ggml-wire-id))
          ;; Pre-materialize CLOS-MOP dispatch metadata before atomic publication
          ;; so concurrent cold-start callers never race on lazy `specializers`.
          (_bg (dtype-proto-block-geometry proto))
+         (_q? (dtype-proto-quantized? proto))
+         (_z? (dtype-proto-zero-ulp-compatible? proto F32DType.))
          (sp  (make-dtype-spec sym
-                               (.@ proto ggml-wire-id)
+                               wid
                                (.@ proto block-elems)
                                (.@ proto block-bytes)
-                               (.@ proto bits-per-weight)
-                               (dtype-proto-quantized? proto))))
+                               (exact->inexact (.@ proto bits-per-weight))
+                               _q?)))
     (let retry ()
-      (let* ((cur (atomic-box-ref %dtype-registry-box (memory-order acquire)))
-             (np  (hash-copy (%dtype-registry-snap-protos cur)))
-             (ns  (hash-copy (%dtype-registry-snap-specs cur))))
-        (hash-put! np sym proto)
-        (hash-put! ns sym sp)
-        (let ((nxt (make-%dtype-registry-snap np ns)))
-          (if (eq? (atomic-box-compare-and-swap! %dtype-registry-box cur nxt
-                                                 (memory-order acquire-release))
-                   cur)
-            proto
-            (retry)))))))
+      (let* ((cur  (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+             (ow   (%dtype-registry-snap-by-wire-id cur))
+             (hit  (hash-get ow wid)))
+        (when (and hit (not (eq? (dtype-spec-name hit) sym)))
+          (error "register-dtype-proto!: conflicting ggml-wire-id already registered"
+                 wid (dtype-spec-name hit) sym))
+        (let* ((np    (hash-copy (%dtype-registry-snap-protos cur)))
+               (ns    (hash-copy (%dtype-registry-snap-specs cur)))
+               (nw    (hash-copy ow))
+               (prev  (hash-get ns sym)))
+          (when (and prev (not (fx= (dtype-spec-ggml-wire-id prev) wid)))
+            (hash-remove! nw (dtype-spec-ggml-wire-id prev)))
+          (hash-put! np sym proto)
+          (hash-put! ns sym sp)
+          (hash-put! nw wid sp)
+          (let ((nxt (make-%dtype-registry-snap np ns nw)))
+            (if (eq? (atomic-box-compare-and-swap! %dtype-registry-box cur nxt
+                                                   (memory-order acquire-release))
+                     cur)
+              proto
+              (retry))))))))
 
 (for-each register-dtype-proto!
           (list F32DType. F16DType. Bf16DType.
@@ -223,6 +282,38 @@
   (hash-get (%dtype-registry-snap-specs
               (atomic-box-ref %dtype-registry-box (memory-order acquire)))
             sym))
+
+(def (dtype-wire-id->spec (wid : :fixnum))
+  (hash-get (%dtype-registry-snap-by-wire-id
+              (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+            wid))
+
+(def (dtype-wire-id->proto (wid : :fixnum))
+  (let* ((snap (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+         (sp   (hash-get (%dtype-registry-snap-by-wire-id snap) wid)))
+    (and sp (hash-get (%dtype-registry-snap-protos snap) (dtype-spec-name sp)))))
+
+(def (dtype-registry-coherent?) => :boolean
+  (let* ((snap (atomic-box-ref %dtype-registry-box (memory-order acquire)))
+         (ps   (%dtype-registry-snap-protos snap))
+         (ss   (%dtype-registry-snap-specs snap))
+         (ws   (%dtype-registry-snap-by-wire-id snap))
+         (n    (hash-length ps)))
+    (if (and (fx> n 0)
+             (fx= n (hash-length ss))
+             (fx= n (hash-length ws))
+             (let lp ((ks (hash-keys ps)))
+               (cond
+                 ((null? ks) #t)
+                 (else
+                   (let* ((k  (car ks))
+                          (sp (hash-get ss k)))
+                     (and sp
+                          (dtype-spec-valid? sp)
+                          (eq? (dtype-spec-name sp) k)
+                          (eq? (hash-get ws (dtype-spec-ggml-wire-id sp)) sp)
+                          (lp (cdr ks))))))))
+      #t #f)))
 
 (def (dtype-known? (sym : :symbol)) => :boolean
   (if (hash-get (%dtype-registry-snap-protos
@@ -250,10 +341,9 @@
     (unless sp (error "unknown dtype symbol" sym))
     (if (fx<= n-elems 0)
       0
-      (let* ((be (dtype-spec-block-elems sp))
-             (bb (dtype-spec-block-bytes sp))
-             (nb (fxquotient (fx+ n-elems (fx- be 1)) be)))
-        (fx* nb bb)))))
+      (let ((be (dtype-spec-block-elems sp))
+            (bb (dtype-spec-block-bytes sp)))
+        (fx* (fxquotient (fx+ n-elems (fx- be 1)) be) bb)))))
 
 (def (dtype-all-specs) => :list
   (hash-values (%dtype-registry-snap-specs
@@ -270,25 +360,31 @@
                     (cons "quantized" d.quantized?)))))
   rebind: #t)
 
-(def (%dtype-spec-find specs sym)
-  (let lp ((xs specs))
-    (cond
-      ((null? xs) #f)
-      ((eq? (dtype-spec-name (car xs)) sym) (car xs))
-      (else (lp (cdr xs))))))
+(def (%build-dtype-spec-index specs)
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (sp)
+                (when (dtype-spec? sp)
+                  (hash-put! ht (dtype-spec-name sp) sp)))
+              specs)
+    ht))
 
 (def (%dtype-spec-bytes-for-elems spec n-elems)
-  (let ((be (dtype-spec-block-elems spec))
-        (bb (dtype-spec-block-bytes spec)))
-    (if (<= n-elems 0)
-      0
-      (* (quotient (+ n-elems (- be 1)) be) bb))))
+  (if (fx<= n-elems 0)
+    0
+    (let ((be (dtype-spec-block-elems spec))
+          (bb (dtype-spec-block-bytes spec)))
+      (fx* (fxquotient (fx+ n-elems (fx- be 1)) be) bb))))
 
 (.def (DTypeRegistry. self)
   specs: (dtype-all-specs)
+  ;; Memoized O(1) eq? index recomputed automatically for open-recursive children
+  ;; overriding `specs: => ...` (eliminating O(N) linear scans).
+  spec-index: (%build-dtype-spec-index (.@ self specs))
   lookup: (lambda (sym)
-            (or (%dtype-spec-find (.@ self specs) sym)
-                (dtype-lookup sym)))
+            (if (eq? self DTypeRegistry.)
+              (dtype-lookup sym)
+              (or (hash-get (.@ self spec-index) sym)
+                  (dtype-lookup sym))))
   proto: (lambda (sym) (dtype-symbol->proto sym))
   register!: (lambda (proto) (register-dtype-proto! proto))
   known?: (lambda (sym) (if (.call self lookup sym) #t #f))
@@ -308,7 +404,10 @@
                      (let ((sp (.call self lookup sym)))
                        (unless sp (error "unknown dtype symbol" sym))
                        (dtype-spec-bits-per-weight sp)))
-  all-specs: (lambda () (.@ self specs))
+  all-specs: (lambda ()
+               (if (eq? self DTypeRegistry.)
+                 (dtype-all-specs)
+                 (.@ self specs)))
   all-protos: (lambda () (dtype-proto-all)))
 
 (.defgeneric dtype-byte-footprint (registry sym n-elems))

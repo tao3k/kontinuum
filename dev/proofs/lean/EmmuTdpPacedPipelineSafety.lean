@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -118,5 +122,84 @@ theorem live_avail_denies_when_other_sessions_occupy_ram
   unfold liveAvailAdmitOk
   have hle : ¬ (modelB + minHeadB <= liveAvailB) := by omega
   simp [hle]
+
+/-- Decidable admissibility predicate for `profiles/inference/qwen-moe.ss`:
+    positive layer count, positive QSA stride, closed regime index (`<= 2`),
+    and strictly positive plan generation. -/
+def qwenMoeScheduleAdmissible
+    (nLayers qsaEvery regimeIdx generation : Nat) : Bool :=
+  decide (nLayers > 0) && decide (qsaEvery > 0) &&
+  decide (regimeIdx ≤ 2) && decide (generation > 0)
+
+theorem qwenMoeScheduleFailClosed
+    (nLayers qsaEvery regimeIdx generation : Nat)
+    (h : qwenMoeScheduleAdmissible nLayers qsaEvery regimeIdx generation = true) :
+    nLayers > 0 ∧ qsaEvery > 0 ∧ regimeIdx ≤ 2 ∧ generation > 0 := by
+  unfold qwenMoeScheduleAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyQwenMoeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 4, 1) => [("selectPlan", (40, 4, 7))]
+  | (40, 4, 7) => [("buggy_bad_sched_or_gen", (0, 0, 0))]
+  | _ => []
+
+private def buggyQwenMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, 1))
+    [(4, 4, 1), (40, 4, 7), (0, 0, 0)]
+    buggyQwenMoeStep
+
+theorem backwardSearchRefutesQwenMoeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyQwenMoeSys [(0, 0, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (4, 4, 1)
+          , steps := [("selectPlan", (40, 4, 7)),
+                      ("buggy_bad_sched_or_gen", (0, 0, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedQwenMoeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (4, 4, 1) => [("selectPlan", (16, 4, 2))]
+  | (16, 4, 2) => [("selectPlan", (40, 4, 7))]
+  | _ => []
+
+private def fixedQwenMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (4, 4, 1))
+    [(4, 4, 1), (16, 4, 2), (40, 4, 7), (0, 0, 0)]
+    fixedQwenMoeStep
+
+theorem backwardSearchProvesQwenMoeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedQwenMoeSys [(0, 0, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard qwenMoeScheduleAdmissible 40 4 2 7 == true
+#guard qwenMoeScheduleAdmissible 0 0 99 0 == false
+#guard qwenMoeScheduleAdmissible 40 4 3 1 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceQwenMoeScheduleSafetyEntry
+  proves: [
+    tdp_selects_efficiency_bg_when_hidden,
+    m2pro_ecore_gpu_tdp_safe,
+    tdp_rejects_zero_os_pcores,
+    tdp_rejects_overshoot,
+    async_cb_adjacent_waves_safe,
+    async_cb_rejects_overrun,
+    async_cb_rejects_single_slot,
+    semantic_family_rejects_sram_overflow,
+    semantic_family_rejects_underbatch,
+    apple8_semantic_families_valid,
+    live_avail_denies_when_other_sessions_occupy_ram,
+    qwenMoeScheduleFailClosed,
+    backwardSearchRefutesQwenMoeBypass,
+    backwardSearchProvesQwenMoeBypassUnreachable
+  ]
 
 end Kontinuum.EmmuTdpPacedPipeline

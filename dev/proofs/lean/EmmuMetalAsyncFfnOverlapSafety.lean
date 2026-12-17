@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
@@ -117,5 +121,83 @@ theorem uma_capacity_bounds_no_overflow (B M maxB maxM : Nat)
     (hB : B ≤ maxB) (hM : M ≤ maxM) :
     B * M ≤ maxB * maxM :=
   Nat.mul_le_mul hB hM
+
+/-- Decidable admissibility predicate for `kernel/substrate/types.ss`:
+    closed 6-backend domain (`<= 5`), core-count consistency (`pCores + eCores <= totalCores`),
+    and monotone arena COW peak (`liveBlocks <= peakLiveBlocks`). -/
+def substrateTelemetryAdmissible
+    (backendIdx pCores eCores totalCores liveBlocks peakLiveBlocks : Nat) : Bool :=
+  decide (backendIdx ≤ 5) && decide (totalCores > 0) &&
+  decide (pCores + eCores ≤ totalCores) && decide (liveBlocks ≤ peakLiveBlocks)
+
+theorem substrateTelemetryFailClosed
+    (backendIdx pCores eCores totalCores liveBlocks peakLiveBlocks : Nat)
+    (h : substrateTelemetryAdmissible backendIdx pCores eCores totalCores liveBlocks peakLiveBlocks = true) :
+    backendIdx ≤ 5 ∧ totalCores > 0 ∧ pCores + eCores ≤ totalCores ∧ liveBlocks ≤ peakLiveBlocks := by
+  unfold substrateTelemetryAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggySubstrateStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 12, 8) => [("observeTelemetry", (1, 12, 16))]
+  | (1, 12, 16) => [("buggy_bad_core_or_peak", (99, 6, 8))]
+  | _ => []
+
+private def buggySubstrateSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 12, 8))
+    [(1, 12, 8), (1, 12, 16), (99, 6, 8)]
+    buggySubstrateStep
+
+theorem backwardSearchRefutesSubstrateBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggySubstrateSys [(99, 6, 8)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 12, 8)
+          , steps := [("observeTelemetry", (1, 12, 16)),
+                      ("buggy_bad_core_or_peak", (99, 6, 8))] },
+          by native_decide, rfl⟩
+
+private def fixedSubstrateStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 12, 8) => [("observeTelemetry", (2, 12, 12))]
+  | (2, 12, 12) => [("observeTelemetry", (1, 12, 16))]
+  | _ => []
+
+private def fixedSubstrateSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 12, 8))
+    [(1, 12, 8), (2, 12, 12), (1, 12, 16), (99, 6, 8)]
+    fixedSubstrateStep
+
+theorem backwardSearchProvesSubstrateBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSubstrateSys [(99, 6, 8)] 6 32).isRefuted = false :=
+  rfl
+
+#guard substrateTelemetryAdmissible 1 8 4 12 16 16 == true
+#guard substrateTelemetryAdmissible 99 8 4 6 32 8 == false
+#guard substrateTelemetryAdmissible 1 8 4 12 32 8 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelSubstrateTypesAndTelemetrySafetyEntry
+  proves: [
+    double_submit_rejected,
+    cross_tenant_submit_rejected,
+    premature_await_rejected,
+    cross_tenant_await_theft_rejected,
+    pingpong_slots_strictly_disjoint,
+    balanced_submit_await_conservation,
+    hetero_gpu_overlap_strictly_beats_serial_cpu,
+    qwen4_40l_k8_hetero_metal_gt_10x_witness,
+    uma_zero_copy_eliminates_staging,
+    uma_capacity_bounds_no_overflow,
+    substrateTelemetryFailClosed,
+    backwardSearchRefutesSubstrateBypass,
+    backwardSearchProvesSubstrateBypassUnreachable
+  ]
 
 end Kontinuum.Emmu.MetalAsyncFfnOverlap

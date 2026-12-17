@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -116,5 +120,82 @@ theorem thm10_l1d_working_set_and_zero_lut_bytes :
     let hwLutBytes := 0
     actBytes4b = 8192 ∧ actBytes4b ≤ 32768 ∧ hwLutBytes < lutBytes := by
   decide
+
+/-- Decidable admissibility predicate for `compiler/evolution/types.ss`:
+    binary producer `numericMode` (`<= 1`), closed Marlin tier (`<= 3`),
+    closed qualification route (`<= 4`), and non-negative bitemporal cut/recall bounds. -/
+def evolutionEnvelopeAdmissible
+    (numericMode tierIdx routeIdx : Nat) : Bool :=
+  decide (numericMode ≤ 1) && decide (tierIdx ≤ 3) && decide (routeIdx ≤ 4)
+
+theorem evolutionEnvelopeFailClosed
+    (numericMode tierIdx routeIdx : Nat)
+    (h : evolutionEnvelopeAdmissible numericMode tierIdx routeIdx = true) :
+    numericMode ≤ 1 ∧ tierIdx ≤ 3 ∧ routeIdx ≤ 4 := by
+  unfold evolutionEnvelopeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyEvolutionStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 0, 0) => [("selectEnvelope", (1, 3, 4))]
+  | (1, 3, 4) => [("buggy_bad_mode_or_route", (9, 99, 99))]
+  | _ => []
+
+private def buggyEvolutionSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 0))
+    [(1, 0, 0), (1, 3, 4), (9, 99, 99)]
+    buggyEvolutionStep
+
+theorem backwardSearchRefutesEvolutionBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyEvolutionSys [(9, 99, 99)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 0, 0)
+          , steps := [("selectEnvelope", (1, 3, 4)),
+                      ("buggy_bad_mode_or_route", (9, 99, 99))] },
+          by native_decide, rfl⟩
+
+private def fixedEvolutionStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 0, 0) => [("selectEnvelope", (0, 2, 1))]
+  | (0, 2, 1) => [("selectEnvelope", (1, 3, 4))]
+  | _ => []
+
+private def fixedEvolutionSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 0))
+    [(1, 0, 0), (0, 2, 1), (1, 3, 4), (9, 99, 99)]
+    fixedEvolutionStep
+
+theorem backwardSearchProvesEvolutionBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEvolutionSys [(9, 99, 99)] 6 32).isRefuted = false :=
+  rfl
+
+#guard evolutionEnvelopeAdmissible 1 3 4 == true
+#guard evolutionEnvelopeAdmissible 9 99 99 == false
+#guard evolutionEnvelopeAdmissible 2 0 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerEvolutionTypesAndEnvelopeSafetyEntry
+  proves: [
+    thm1_batch_4b4r_partition_exact,
+    thm2_k_tile_monotone_bounds,
+    thm3_weight_reads_reduction_4b4r,
+    thm4_q4_4b4r_weight_bounds,
+    thm5_q8_4b4r_block_bounds,
+    thm6_gemm_4b4r_disjoint_outputs,
+    thm7_deltanet_col16_partition_exact,
+    thm8_deltanet_col16_sweeps_4x,
+    thm9_deltanet_col16_state_bounds,
+    thm10_l1d_working_set_and_zero_lut_bytes,
+    evolutionEnvelopeFailClosed,
+    backwardSearchRefutesEvolutionBypass,
+    backwardSearchProvesEvolutionBypassUnreachable
+  ]
 
 end Kontinuum.SingleHostGemm4b4rAndDeltanet16

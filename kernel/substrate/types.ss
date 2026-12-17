@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .cc)
+(import (only-in :clan/poo/object .cc force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly String)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/substrate-capability
@@ -15,15 +15,131 @@
         SubstrateBenchAlist
         HardwareTopologyAlist
         ArenaCowStatsAlist
-        SubstrateScopeType)
+        SubstrateScopeType
+        ;; Hardened single-pass domain validators
+        substrate-backend-symbol?
+        substrate-power-of-two?
+        substrate-nonneg-finite-real?
+        substrate-bench-alist-valid?
+        hardware-topology-alist-valid?
+        arena-cow-stats-alist-valid?)
 
-(define-type BackendSymbol
-  (Or (Exactly 'cpu)
-      (Exactly 'metal)
-      (Exactly 'cuda)
-      (Exactly 'rocm)
-      (Exactly 'vulkan)
-      (Exactly 'ascend)))
+(def (substrate-backend-symbol? v) => :boolean
+  (or (eq? v 'cpu)
+      (eq? v 'metal)
+      (eq? v 'cuda)
+      (eq? v 'rocm)
+      (eq? v 'vulkan)
+      (eq? v 'ascend)))
+
+(def (substrate-power-of-two? n) => :boolean
+  (and (fixnum? n)
+       (fx> n 0)
+       (fx= (fxand n (fx- n 1)) 0)))
+
+(def (substrate-nonneg-finite-real? x) => :boolean
+  (and (real? x)
+       (finite? x)
+       (>= x 0)))
+
+;; Single-pass zero-allocation bitmask alist validators (eliminate 3x-6x repeated `assq` scans).
+(def (substrate-bench-alist-valid? v) => :boolean
+  (if (and (list? v)
+           (let lp ((xs v) (seen 0))
+             (cond
+               ((null? xs) (fx= seen 7))
+               ((not (pair? (car xs))) #f)
+               (else
+                 (let ((k (caar xs)) (val (cdar xs)))
+                   (cond
+                     ((eq? k 'ops)
+                      (and (fx= (fxand seen 1) 0)
+                           (exact-integer? val) (>= val 0)
+                           (lp (cdr xs) (fxior seen 1))))
+                     ((eq? k 'ns-per-op)
+                      (and (fx= (fxand seen 2) 0)
+                           (substrate-nonneg-finite-real? val)
+                           (lp (cdr xs) (fxior seen 2))))
+                     ((eq? k 'mops-per-sec)
+                      (and (fx= (fxand seen 4) 0)
+                           (substrate-nonneg-finite-real? val)
+                           (lp (cdr xs) (fxior seen 4))))
+                     (else
+                       (and (symbol? k) (lp (cdr xs) seen)))))))))
+    #t #f))
+
+(def (hardware-topology-alist-valid? v) => :boolean
+  (if (and (list? v)
+           (let lp ((xs v) (seen 0) (pc 0) (ec 0) (tc 0))
+             (cond
+               ((null? xs)
+                (and (fx= seen 63) (fx>= tc (fx+ pc ec))))
+               ((not (pair? (car xs))) #f)
+               (else
+                 (let ((k (caar xs)) (val (cdar xs)))
+                   (cond
+                     ((eq? k 'p-cores)
+                      (and (fx= (fxand seen 1) 0)
+                           (fixnum? val) (fx>= val 0)
+                           (lp (cdr xs) (fxior seen 1) val ec tc)))
+                     ((eq? k 'e-cores)
+                      (and (fx= (fxand seen 2) 0)
+                           (fixnum? val) (fx>= val 0)
+                           (lp (cdr xs) (fxior seen 2) pc val tc)))
+                     ((eq? k 'total-cores)
+                      (and (fx= (fxand seen 4) 0)
+                           (fixnum? val) (fx> val 0)
+                           (lp (cdr xs) (fxior seen 4) pc ec val)))
+                     ((eq? k 'ram-mb)
+                      (and (fx= (fxand seen 8) 0)
+                           (exact-integer? val) (> val 0)
+                           (lp (cdr xs) (fxior seen 8) pc ec tc)))
+                     ((eq? k 'cacheline-bytes)
+                      (and (fx= (fxand seen 16) 0)
+                           (substrate-power-of-two? val)
+                           (lp (cdr xs) (fxior seen 16) pc ec tc)))
+                     ((eq? k 'l2-cache-kb)
+                      (and (fx= (fxand seen 32) 0)
+                           (exact-integer? val) (> val 0)
+                           (lp (cdr xs) (fxior seen 32) pc ec tc)))
+                     (else
+                       (and (symbol? k) (lp (cdr xs) seen pc ec tc)))))))))
+    #t #f))
+
+(def (arena-cow-stats-alist-valid? v) => :boolean
+  (if (and (list? v)
+           (let lp ((xs v) (seen 0) (live 0) (peak 0) (cblks 0) (cbytes 0))
+             (cond
+               ((null? xs)
+                (and (fx= seen 15)
+                     (>= peak live)
+                     (or (= cblks 0) (> cbytes 0))))
+               ((not (pair? (car xs))) #f)
+               (else
+                 (let ((k (caar xs)) (val (cdar xs)))
+                   (cond
+                     ((eq? k 'live-blocks)
+                      (and (fx= (fxand seen 1) 0)
+                           (exact-integer? val) (>= val 0)
+                           (lp (cdr xs) (fxior seen 1) val peak cblks cbytes)))
+                     ((eq? k 'peak-live-blocks)
+                      (and (fx= (fxand seen 2) 0)
+                           (exact-integer? val) (>= val 0)
+                           (lp (cdr xs) (fxior seen 2) live val cblks cbytes)))
+                     ((eq? k 'cow-copy-blocks)
+                      (and (fx= (fxand seen 4) 0)
+                           (exact-integer? val) (>= val 0)
+                           (lp (cdr xs) (fxior seen 4) live peak val cbytes)))
+                     ((eq? k 'cow-copy-bytes)
+                      (and (fx= (fxand seen 8) 0)
+                           (exact-integer? val) (>= val 0)
+                           (lp (cdr xs) (fxior seen 8) live peak cblks val)))
+                     (else
+                       (and (symbol? k) (lp (cdr xs) seen live peak cblks cbytes)))))))))
+    #t #f))
+
+(define-type (BackendSymbol @ Type.)
+  .element?: substrate-backend-symbol?)
 
 (define-type (ForeignHandleValue @ Type.)
   .element?: (lambda (x) (or (foreign? x) (substrate-cap-arena? x) (substrate-cap-seq? x))))
@@ -32,32 +148,13 @@
   .element?: substrate-cap-ring?)
 
 (define-type (SubstrateBenchAlist @ Type.)
-  .element?: (lambda (v)
-               (and (list? v)
-                    (assq 'ops v)
-                    (assq 'ns-per-op v)
-                    (assq 'mops-per-sec v)
-                    #t)))
+  .element?: substrate-bench-alist-valid?)
 
 (define-type (HardwareTopologyAlist @ Type.)
-  .element?: (lambda (v)
-               (and (list? v)
-                    (assq 'p-cores v)
-                    (assq 'e-cores v)
-                    (assq 'total-cores v)
-                    (assq 'ram-mb v)
-                    (assq 'cacheline-bytes v)
-                    (assq 'l2-cache-kb v)
-                    #t)))
+  .element?: hardware-topology-alist-valid?)
 
 (define-type (ArenaCowStatsAlist @ Type.)
-  .element?: (lambda (v)
-               (and (list? v)
-                    (assq 'live-blocks v)
-                    (assq 'peak-live-blocks v)
-                    (assq 'cow-copy-blocks v)
-                    (assq 'cow-copy-bytes v)
-                    #t)))
+  .element?: arena-cow-stats-alist-valid?)
 
 (define-type SubstrateScopeType
   (.cc (Record backend-symbol: [(.cc Function. inputs: [] outputs: [BackendSymbol])]
@@ -101,3 +198,12 @@
                benchmark-c11-cow: [(.cc Function. inputs: [] optional: [Integer] outputs: [SubstrateBenchAlist])])
        identity: 'substrate/scope
        sealed: #t))
+
+(for-each force-object
+          (list BackendSymbol
+                ForeignHandleValue
+                EpochRingValue
+                SubstrateBenchAlist
+                HardwareTopologyAlist
+                ArenaCowStatsAlist
+                SubstrateScopeType))
