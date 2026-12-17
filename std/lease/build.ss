@@ -34,6 +34,7 @@
         "pre-mount-hydration-and-topic-lifecycle"
         "topic-sediment-and-certificate-budget"
         "stream-cert-and-memory-rectification"
+        "online-expert-residency-convergence"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

@@ -196,9 +196,9 @@
 
 (def (spec-gemv-b1-name dtype-or-id)
   (case (ggml-wire-dtype->symbol dtype-or-id)
-    ((q4_0) "mg_gemv_q4_0") ((q8_0) "mg_gemv_q8_0") ((q4_k) "mg_gemv_q4_k")
-    ((q5_k) "mg_gemv_q5_k") ((q6_k) "mg_gemv_q6_k") ((bf16) "mg_gemv_bf16")
-    (else   "mg_gemv_f32")))
+    ((q4_0) "mg_gemv_q4_0") ((q5_0) "mg_gemv_q5_0") ((q8_0) "mg_gemv_q8_0")
+    ((q4_k) "mg_gemv_q4_k") ((q5_k) "mg_gemv_q5_k") ((q6_k) "mg_gemv_q6_k")
+    ((bf16) "mg_gemv_bf16") (else   "mg_gemv_f32")))
 
 ;; Plane-2 Epistemic Super32 Q-Tiled AMX Attention Plan (`ATTN-1 + ATTN-3 + ATTN-4`).
 ;; Invokes `plan-head-role-split` from `runtime/epistemic-attention/` to certify

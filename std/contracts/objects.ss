@@ -114,6 +114,7 @@
 (def +ggml-wire-dtype-table+
   '((0   . f32)
     (2   . q4_0)
+    (6   . q5_0)
     (8   . q8_0)
     (12  . q4_k)
     (13  . q5_k)

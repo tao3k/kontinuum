@@ -73,7 +73,7 @@
   (if (and (real? x) (finite? x) (>= x 0.0) (<= x 1.0)) #t #f))
 
 (def (quant-dtype-symbol? x) => :boolean
-  (if (memq x '(q4_0 q8_0 q4_k q5_k q6_k iq4_xs bf16 ptq1_0 f32)) #t #f))
+  (if (memq x '(q4_0 q5_0 q8_0 q4_k q5_k q6_k iq4_xs bf16 ptq1_0 f32)) #t #f))
 
 (def (accumulator-precision-symbol? x) => :boolean
   (if (memq x '(fp32-zero-ulp fp16-high-throughput)) #t #f))
@@ -103,6 +103,7 @@
 
 (define-type QuantDtypeSymbol
   (Or (Exactly 'q4_0)
+      (Exactly 'q5_0)
       (Exactly 'q8_0)
       (Exactly 'q4_k)
       (Exactly 'q5_k)

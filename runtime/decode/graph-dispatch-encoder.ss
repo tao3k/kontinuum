@@ -269,7 +269,7 @@
            (else (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1 bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
       ((4) ;; LINEAR
        (let* ((N u0) (K u1) (add-y u2) (mult (if (> u3 0) u3 1)) (eff-B (* B mult))
-              (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 8 12 13 14)) 16 4))
+              (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 6 8 12 13 14)) 16 4))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1))))
               (imms `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (7 ,tt)))
               (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B sxh? N K)))

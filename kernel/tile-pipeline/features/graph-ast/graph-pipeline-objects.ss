@@ -106,13 +106,17 @@
   #f)
 
 (def +msl-generator-rel-paths+
-  '("kernel/tile-pipeline/features/graph-ast/graph-base-quant.ss"
+  '("kernel/tile-pipeline/features/graph-ast/quant-dequant.ss"
+    "kernel/tile-pipeline/features/graph-ast/base-gemv.ss"
+    "kernel/tile-pipeline/features/graph-ast/batch-qmm-glu-router.ss"
+    "kernel/tile-pipeline/features/graph-ast/graph-base-quant.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-base-ops.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-batch-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-moe-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra.ss"
     "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"

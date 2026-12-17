@@ -38,17 +38,22 @@
   pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook!
   pre-wired-expert-slab-driver-set-stats-hook!
+  pre-wired-expert-slab-driver-set-handoff-hook!
   pre-wired-expert-slab-driver-close!
   pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +ggml-type-q4-0+   2)
+(def +ggml-type-q5-0+   6)
+(def +ggml-type-q8-0+   8)
+(def +ggml-type-q4-k+  12)
 (def +slot-absent-u32+  65535)
 (def +pool-drivers-by-prog+ (make-concurrent-table 16 eq? eq?-hash))
 (def +pool-slab-hooks+ (make-concurrent-table 4 eq? eq?-hash))
 (def (pre-wired-expert-slab-driver-set-observe-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'observe fn) (void))
 (def (pre-wired-expert-slab-driver-set-stats-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'stats fn) (void))
+(def (pre-wired-expert-slab-driver-set-handoff-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'prefill-handoff fn) (void))
 
 (def (%str-suffix? (s : :string) (suf : :string)) => :boolean
   (let ((n (string-length s)) (m (string-length suf)))
@@ -89,9 +94,17 @@
    (gu-path      : :string)
    (gu-base-off  : :integer)
    (gu-stride    : :integer)
+   (gu-type      : :fixnum)
    (dn-path      : :string)
    (dn-base-off  : :integer)
    (dn-stride    : :integer)
+   (dn-type      : :fixnum)
+   (pso-gu8      : :fixnum)
+   (pso-dn8      : :fixnum)
+   (pso-gu8b     : :fixnum)
+   (pso-dn8b     : :fixnum)
+   (pso-gu8g     : :fixnum)
+   (pso-dn8g     : :fixnum)
    (slot-gu-wids : :s32vector)
    (slot-dn-wids : :s32vector))
   transparent: #t
@@ -109,12 +122,6 @@
    (unsupported?    : :boolean)
    (layers          : :vector)
    (pool            : :t)
-   (pso-gu8         : :fixnum)
-   (pso-dn8         : :fixnum)
-   (pso-gu8b        : :fixnum)
-   (pso-dn8b        : :fixnum)
-   (pso-gu8g        : :fixnum)
-   (pso-dn8g        : :fixnum)
    (pso-redk        : :fixnum)
    (bk-slot-buf     : :fixnum)
    (bk-slot-cap-u32 : :fixnum)
@@ -150,7 +157,7 @@
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
   (make-pre-wired-expert-slab-driver
     prog store #f gguf-path '() (make-vector 0 #f) '() 0 #f (make-vector 0 #f) #f
-    -1 -1 -1 -1 -1 -1 -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
+    -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
     #f 0 0 0 0 0))
@@ -178,8 +185,7 @@
   (set! (pre-wired-expert-slab-driver-hr-cold-dropped drv)   (fx+ (pre-wired-expert-slab-driver-hr-cold-dropped drv) cd))
   (set! (pre-wired-expert-slab-driver-hr-rows-pruned drv)    (fx+ (pre-wired-expert-slab-driver-hr-rows-pruned drv) rp))
   (set! (pre-wired-expert-slab-driver-hr-rows-exact drv)     (fx+ (pre-wired-expert-slab-driver-hr-rows-exact drv) re))
-  (when (fx> pfp 0) (set! (pre-wired-expert-slab-driver-be-prefill-pruned drv) (fx+ (pre-wired-expert-slab-driver-be-prefill-pruned drv) pfp)))
-  (void))
+  (when (fx> pfp 0) (set! (pre-wired-expert-slab-driver-be-prefill-pruned drv) (fx+ (pre-wired-expert-slab-driver-be-prefill-pruned drv) pfp))) (void))
 
 (def (pre-wired-expert-slab-driver-mass-floor-q16 (drv : pre-wired-expert-slab-driver)) => :fixnum
   (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
@@ -191,8 +197,11 @@
         ((or (not path) (<= nb 0)) -1)
         ((or (%str-suffix? tensor-name "ffn_gate_up_exps.weight")
              (%str-suffix? tensor-name "ffn_down_exps.weight"))
-         (unless (fx= gt +ggml-type-q4-0+)
-           (set! (pre-wired-expert-slab-driver-unsupported? drv) #t))
+         (let ((gu? (%str-suffix? tensor-name "ffn_gate_up_exps.weight")))
+           (unless (if gu?
+                     (or (fx= gt +ggml-type-q4-0+) (fx= gt +ggml-type-q4-k+))
+                     (or (fx= gt +ggml-type-q4-0+) (fx= gt +ggml-type-q5-0+) (fx= gt +ggml-type-q8-0+)))
+             (set! (pre-wired-expert-slab-driver-unsupported? drv) #t)))
          (let* ((idx (length (pre-wired-expert-slab-driver-lazy-rev drv)))
                 (rec (vector tensor-name path off gt nb)))
            (set! (pre-wired-expert-slab-driver-lazy-rev drv)
@@ -306,20 +315,21 @@
                             (pre-wired-transient-stage-chunk!
                               stg (pre-wired-slab-layer-gu-base-off lay)
                               (pre-wired-slab-layer-dn-base-off lay)
-                              trans-e (pre-wired-pool-state-completed-epoch pool)))))
+                              trans-e (pre-wired-pool-state-completed-epoch pool)
+                              layer-idx: li))))
         (let-values (((tail-u8 tail-nd _sr)
                       (graph-tape-compile-or-patch-range!
                         enc (pre-wired-slab-layer-merge-lo lay) tail-end 1 pos0 lm? akb)))
           (let* ((tot-nd (fx+ 2 tail-nd))
                  (tape   (%ensure-work-tape! drv tot-nd)))
             (pack-gpu-dispatch-256b!
-              tape 0 +dev-disp-tg+ (pre-wired-expert-slab-driver-pso-gu8 drv) gx-gu K 1 64 1 1
+              tape 0 +dev-disp-tg+ (pre-wired-slab-layer-pso-gu8 lay) gx-gu K 1 64 1 1
               (pre-wired-transient-build-8args
                 pool stg li (pre-wired-slab-layer-slot-gu-wids lay) stage-e2s evec #t
                 (list (list 8 h-hm) (list 9 h-ma)))
               (list (list 10 H) (list 11 ff-e) (list 12 act)))
             (pack-gpu-dispatch-256b!
-              tape 1 +dev-disp-tg+ (pre-wired-expert-slab-driver-pso-dn8 drv) gx-dn 1 1 256 1 1
+              tape 1 +dev-disp-tg+ (pre-wired-slab-layer-pso-dn8 lay) gx-dn 1 1 256 1 1
               (pre-wired-transient-build-8args
                 pool stg li (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s evec #f
                 (list (list 8 h-ma) (list 9 h-tw) (list 10 h-ym)))
@@ -356,8 +366,8 @@
          (h-tw  (%h-dev (pre-wired-slab-layer-b-top-w lay)))
          (h-ym  (%h-dev (pre-wired-slab-layer-b-ym lay)))
          (ymp-id (gpu-program-moe-tmp-buf prog))
-         (p-gu8g (pre-wired-expert-slab-driver-pso-gu8g drv))
-         (p-dn8g (pre-wired-expert-slab-driver-pso-dn8g drv))
+         (p-gu8g (pre-wired-slab-layer-pso-gu8g lay))
+         (p-dn8g (pre-wired-slab-layer-pso-dn8g lay))
          (p-redk (pre-wired-expert-slab-driver-pso-redk drv))
          (tot-p  (fx* B K))
          (use-grp? (and (fx>= p-gu8g 0) (fx>= p-dn8g 0) (fx>= p-redk 0)
@@ -414,7 +424,8 @@
                                      (pre-wired-transient-stage-chunk!
                                        stg (pre-wired-slab-layer-gu-base-off lay)
                                        (pre-wired-slab-layer-dn-base-off lay)
-                                       tc (pre-wired-pool-state-completed-epoch pool))))
+                                       tc (pre-wired-pool-state-completed-epoch pool)
+                                       layer-idx: li)))
                      (groups (pre-wired-transient-chunk-by-n w-eids 8))
                      (ng     (length groups)))
                 (%ensure-bk-slot-buf! drv (fx* (fx+ 1 (fx* 2 (fxmax 1 ng))) pstr-u32))
@@ -474,14 +485,14 @@
                                     (let* ((g-vec (list->vector (car gs))) (boff (fx* gi pstr-u32 4))
                                            (aflag (if (and (fx= wi 0) (fx= gi 0)) 0 1)) (ri (fx* gi 2)))
                                       (pack-gpu-dispatch-256b!
-                                        tape ri +dev-disp-tg+ (pre-wired-expert-slab-driver-pso-gu8b drv)
+                                        tape ri +dev-disp-tg+ (pre-wired-slab-layer-pso-gu8b lay)
                                         gx-gu tot-p 1 64 1 1
                                         (pre-wired-transient-build-8args
                                           pool stg li (pre-wired-slab-layer-slot-gu-wids lay) stage-e2s g-vec #t
                                           (list (list 8 h-hm) (list 9 h-ma) (list 10 h-bks boff)))
                                         (list (list 11 H) (list 12 ff-e) (list 13 K) (list 14 act)))
                                       (pack-gpu-dispatch-256b!
-                                        tape (fx+ ri 1) +dev-disp-tg+ (pre-wired-expert-slab-driver-pso-dn8b drv)
+                                        tape (fx+ ri 1) +dev-disp-tg+ (pre-wired-slab-layer-pso-dn8b lay)
                                         gx-dn B 1 256 1 1
                                         (pre-wired-transient-build-8args
                                           pool stg li (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s g-vec #f
@@ -527,11 +538,10 @@
              (tk-A (graph-tape-submit-range-raw!
                      enc op-start (pre-wired-slab-layer-router-end lay0) B pos0 0 akb)))
         (pre-wired-transient-begin-wave! stg)
+        (when (fx= B 1) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv))))
         (if (fx= B 1)
-          (set! (pre-wired-expert-slab-driver-b1-waves drv)
-            (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
-          (set! (pre-wired-expert-slab-driver-batch-waves drv)
-            (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
+          (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
+          (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1)))
         (let lp ((idx 0) (cur-A tk-A) (prev-B -1) (prev-top1 -1))
           (if (or (fx< cur-A 0) (fx>= idx m))
             (begin
@@ -619,7 +629,7 @@
     (set! (pre-wired-expert-slab-driver-tenc drv) tenc)
     (set! (pre-wired-expert-slab-driver-lazy-vec drv) lvec)
     (when (pre-wired-expert-slab-driver-unsupported? drv)
-      (error "pre-wired-expert-slab-driver-finalize!: unsupported non-Q4_0 MoE expert tensor"))
+      (error "pre-wired-expert-slab-driver-finalize!: unsupported MoE expert tensor quant"))
     (let ((found '()) (li 0))
       (let lp ((i 0))
         (when (fx< i nops)
@@ -663,8 +673,9 @@
                         (cons (make-pre-wired-slab-layer
                                 li i r-end r-end gu-op gu-op dn-op (fx+ dn-op 1)
                                 b-hm b-ids b-w b-ma b-ym H ff-e E K act
-                                (vector-ref gu-lt 1) (vector-ref gu-lt 2) gu-st
-                                (vector-ref dn-lt 1) (vector-ref dn-lt 2) dn-st
+                                (vector-ref gu-lt 1) (vector-ref gu-lt 2) gu-st (vector-ref gu-lt 3)
+                                (vector-ref dn-lt 1) (vector-ref dn-lt 2) dn-st (vector-ref dn-lt 3)
+                                -1 -1 -1 -1 -1 -1
                                 (make-s32vector 0 -1) (make-s32vector 0 -1))
                               found))
                       (set! li (fx+ li 1))))))
@@ -675,8 +686,8 @@
         (let* ((lay0    (:- (vector-ref ord 0) pre-wired-slab-layer))
                (E       (pre-wired-slab-layer-n-experts lay0))
                (K       (pre-wired-slab-layer-top-k lay0))
-               (gu-st   (pre-wired-slab-layer-gu-stride lay0))
-               (dn-st   (pre-wired-slab-layer-dn-stride lay0))
+               (gu-st   (let lp ((l 0) (m 0)) (if (fx>= l nl) m (lp (fx+ l 1) (max m (pre-wired-slab-layer-gu-stride (:- (vector-ref ord l) pre-wired-slab-layer)))))))
+               (dn-st   (let lp ((l 0) (m 0)) (if (fx>= l nl) m (lp (fx+ l 1) (max m (pre-wired-slab-layer-dn-stride (:- (vector-ref ord l) pre-wired-slab-layer)))))))
                (sbyte   (+ gu-st dn-st))
                (dmib    (quotient (+ (pre-wired-expert-slab-driver-dense-bytes drv) 1048575) 1048576))
                (dkvmib  (fx+ dmib 450))
@@ -695,18 +706,24 @@
                              um2a-wired-budget-mib: eff-bud cap-per-layer: eff-cap
                              policy: FusedHotCorePreWiredPoolPolicy.))
                    (cap    (pre-wired-pool-state-cap-per-layer pool))
-                   (p-gu8  (gpu-prog-resolve-pso! prog 1 "mg_moe_gu_8slice_q4_0" -1 0 0 0 0))
-                   (p-dn8  (gpu-prog-resolve-pso! prog 1 "mg_moe_down_8slice_q4_0" -1 0 0 0 0))
-                   (p-gu8b (gpu-prog-resolve-pso! prog 1 "mg_moe_gu_8slice_batch_q4_0" -1 0 0 0 0))
-                   (p-dn8b (gpu-prog-resolve-pso! prog 1 "mg_moe_down_8slice_batch_q4_0" -1 0 0 0 0))
-                   (p-gu8g (gpu-prog-resolve-pso! prog 1 "mg_moe_gu_8slice_grouped_q4_0" -1 0 0 0 0))
-                   (p-dn8g (gpu-prog-resolve-pso! prog 1 "mg_moe_down_8slice_grouped_q4_0" -1 0 0 0 0))
                    (p-redk (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_f32" -1 0 0 0 0)))
-              (when (or (fx<= cap 0) (fx< p-gu8 0) (fx< p-dn8 0) (fx< p-gu8b 0) (fx< p-dn8b 0))
+              (when (fx<= cap 0)
                 (pre-wired-transient-staging-close! stg)
-                (error "pre-wired-expert-slab-driver-finalize!: cap/PSO init failed" cap p-gu8 p-dn8 p-gu8b p-dn8b))
+                (error "pre-wired-expert-slab-driver-finalize!: cap init failed" cap))
               (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                 (let ((lay (:- (vector-ref ord l) pre-wired-slab-layer)))
+                  (pre-wired-transient-set-layer-strides!
+                    stg l (pre-wired-slab-layer-gu-stride lay) (pre-wired-slab-layer-dn-stride lay))
+                  (let-values (((pg pd pgb pdb pgg pdg)
+                                (pre-wired-transient-resolve-layer-psos
+                                  prog (pre-wired-slab-layer-gu-type lay) (pre-wired-slab-layer-dn-type lay))))
+                    (when (or (fx< pg 0) (fx< pd 0) (fx< pgb 0) (fx< pdb 0))
+                      (pre-wired-transient-staging-close! stg)
+                      (error "pre-wired-expert-slab-driver-finalize!: layer PSO init failed"
+                             l (pre-wired-slab-layer-gu-type lay) (pre-wired-slab-layer-dn-type lay) pg pd pgb pdb))
+                    (set! (pre-wired-slab-layer-pso-gu8 lay) pg)  (set! (pre-wired-slab-layer-pso-dn8 lay) pd)
+                    (set! (pre-wired-slab-layer-pso-gu8b lay) pgb) (set! (pre-wired-slab-layer-pso-dn8b lay) pdb)
+                    (set! (pre-wired-slab-layer-pso-gu8g lay) pgg) (set! (pre-wired-slab-layer-pso-dn8g lay) pdg))
                   (set! (pre-wired-slab-layer-slot-gu-wids lay) (make-s32vector cap -1))
                   (set! (pre-wired-slab-layer-slot-dn-wids lay) (make-s32vector cap -1))))
               (pre-wired-pool-activate-pools! pool)
@@ -714,21 +731,11 @@
                 (unless (pre-wired-pool-certificate-certified? cert)
                   (pre-wired-transient-staging-close! stg)
                   (error "pre-wired-expert-slab-driver-finalize!: Law 32/36 certification failed"
-                         (pre-wired-pool-certificate-reason cert)
-                         (pre-wired-pool-certificate-wired-total-mib cert)
+                         (pre-wired-pool-certificate-reason cert) (pre-wired-pool-certificate-wired-total-mib cert)
                          (pre-wired-pool-certificate-um2a-wired-budget-mib cert))))
-              (set! (pre-wired-expert-slab-driver-layers drv) ord)
-              (set! (pre-wired-expert-slab-driver-pool drv) pool)
-              (set! (pre-wired-expert-slab-driver-staging drv) stg)
-              (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap)
-              (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud)
-              (set! (pre-wired-expert-slab-driver-pso-gu8 drv) p-gu8)
-              (set! (pre-wired-expert-slab-driver-pso-dn8 drv) p-dn8)
-              (set! (pre-wired-expert-slab-driver-pso-gu8b drv) p-gu8b)
-              (set! (pre-wired-expert-slab-driver-pso-dn8b drv) p-dn8b)
-              (set! (pre-wired-expert-slab-driver-pso-gu8g drv) p-gu8g)
-              (set! (pre-wired-expert-slab-driver-pso-dn8g drv) p-dn8g)
-              (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
+              (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
+              (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap)
+              (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (%ensure-bk-slot-buf! drv 4096)
               (graph-tape-set-range-submit-hook!
                 tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))

@@ -19,7 +19,8 @@
         (only-in :tao3k/kontinuum/runtime/decode/causal-spec register-causal-expert-analyzer!))
 
 (export (struct-out causal-expert-trigger-report)
-        ascent-analyze-causal-experts)
+        ascent-analyze-causal-experts
+        ascent-analyze-causal-experts-int)
 
 (defstruct causal-expert-trigger-report
   ((causal-active    : :list)
@@ -91,7 +92,7 @@
      (not (must_pin ?x))
      (not (causal_active ?x)))
 
-   (limits 2048 16384 65536)))
+   (limits 8192 32768 65536)))
 
 (def %causal-ascent-mu (make-completion-fifo-gate 'kont-causal-expert-ascent))
 (def %causal-ascent-prog-box (make-atomic-box #f))
@@ -168,6 +169,63 @@
         (q-syms 'trigger_prefetch)
         (q-syms 'promote_tier1)
         (q-syms 'safe_evict)
+        edb-cnt))))
+
+(def (%dedup-fixnums (xs : :list)) => :list
+  (let ((seen (make-hash-table-eq)))
+    (let lp ((rest xs) (acc '()))
+      (if (null? rest)
+        (reverse acc)
+        (let ((x (car rest)))
+          (if (or (not (fixnum? x)) (hash-key? seen x))
+            (lp (cdr rest) acc)
+            (begin
+              (hash-put! seen x #t)
+              (lp (cdr rest) (cons x acc)))))))))
+
+;; Single-session integer-keyed stratified Datalog analysis (eliminates per-layer
+;; session setup and symbol-table interning across multi-layer reclamation).
+(def (ascent-analyze-causal-experts-int (expert-keys : :list)
+                                        (floor-keys : :list)
+                                        (pinned-keys : :list := '())
+                                        (causal-edges : :list := '())
+                                        (active-seeds : :list := '())
+                                        (retracted-seeds : :list := '())
+                                        (stable-hot-keys : :list := '()))
+  => causal-expert-trigger-report
+  (let* ((node-rows (map (lambda (k) (list (:- k :fixnum))) expert-keys))
+         (flr-rows  (map (lambda (k) (list (:- k :fixnum))) floor-keys))
+         (pin-rows  (map (lambda (k) (list (:- k :fixnum))) pinned-keys))
+         (edg-rows  (map (lambda (e) (list (:- (car e) :fixnum) (:- (cdr e) :fixnum))) causal-edges))
+         (act-rows  (map (lambda (k) (list (:- k :fixnum))) active-seeds))
+         (ret-rows  (map (lambda (k) (list (:- k :fixnum))) retracted-seeds))
+         (hot-rows  (map (lambda (k) (list (:- k :fixnum))) stable-hot-keys))
+         (edb-cnt   (fx+ (length node-rows) (length flr-rows) (length pin-rows)
+                         (length edg-rows) (length act-rows) (length ret-rows) (length hot-rows)))
+         (prog      (%get-causal-expert-program))
+         (sess      (relational-open-program-session prog)))
+    (relational-program-transaction!
+      sess
+      `((expert_node    . ,node-rows)
+        (floor_expert   . ,flr-rows)
+        (pinned_expert  . ,pin-rows)
+        (causal_edge    . ,edg-rows)
+        (active_seed    . ,act-rows)
+        (retracted_seed . ,ret-rows)
+        (hot_stable     . ,hot-rows)))
+    (let* ((res (relational-program-session-run sess))
+           (q-keys
+            (lambda (rel)
+              (%dedup-fixnums
+                (map (lambda (row) (:- (car row) :fixnum))
+                     (relational-program-query res rel))))))
+      (make-causal-expert-trigger-report
+        (q-keys 'causal_active)
+        (q-keys 'retracted_cone)
+        (q-keys 'must_pin)
+        (q-keys 'trigger_prefetch)
+        (q-keys 'promote_tier1)
+        (q-keys 'safe_evict)
         edb-cnt))))
 
 ;; Register `:gerbil-ascent` analyzer hook with `runtime/decode/causal-spec.ss`

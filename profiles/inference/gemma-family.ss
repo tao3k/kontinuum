@@ -27,6 +27,7 @@
         "model-spec-contracts.ss")
 
 (export Gemma4Moe26BModelProfile.
+        Gemma4Moe26BQ4kmModelProfile.
         Gemma4Moe26BMxfp4ModelProfile.
         Gemma4Moe26BPtq1ModelProfile.
         Gemma4Dense31BModelProfile.
@@ -124,6 +125,8 @@
 
 (def GemmaMoeBaseJson
   (json-proto ModelFamilySpecContract "./specs/gemma-moe-base.json"))
+(def GemmaMoeQ4kmJson
+  (json-proto ModelFamilySpecContract "./specs/gemma-moe-q4km.json"))
 (def GemmaMoeMxfpJson
   (json-proto ModelFamilySpecContract "./specs/gemma-moe-mxfp.json"))
 (def GemmaMoePtqJson
@@ -137,6 +140,7 @@
 
 ;; Google Gemma-4-26B-A4B (`Q4_0`): 30L Hybrid Sliding/Global GQA + 128E Top-8 MoE.
 (.def (Gemma4Moe26BModelProfile. @ [GemmaMoeBaseJson ModelProfile.]))
+(.def (Gemma4Moe26BQ4kmModelProfile. @ [GemmaMoeQ4kmJson Gemma4Moe26BModelProfile.]))
 (.def (Gemma4Moe26BMxfp4ModelProfile. @ [GemmaMoeMxfpJson Gemma4Moe26BModelProfile.]))
 (.def (Gemma4Moe26BPtq1ModelProfile. @ [GemmaMoePtqJson Gemma4Moe26BModelProfile.]))
 

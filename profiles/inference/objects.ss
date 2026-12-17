@@ -29,6 +29,8 @@
         resolve-kontinuum-profile
         model-profile-catalog-unique-keys?
         resolve-model-profile/strict
+        model-profile-checkpoint-dir
+        model-profile-checkpoint-file
         ProfileBase.
         ModelProfile.
         HardwareProfile.
@@ -52,6 +54,7 @@
         Llama4MoeMxfp4ModelProfile.
         Llama4MoeSpecProfile.
         Gemma4Moe26BModelProfile.
+        Gemma4Moe26BQ4kmModelProfile.
         Gemma4Moe26BMxfp4ModelProfile.
         Gemma4Moe26BPtq1ModelProfile.
         Gemma4Dense31BModelProfile.
@@ -283,6 +286,7 @@
     (cons 'llama4-scout-17b-16e-f16      Llama4MoeF16ModelProfile.)
     (cons 'llama4-scout-17b-16e-mxfp4    Llama4MoeMxfp4ModelProfile.)
     (cons 'gemma4-26b-a4b-moe            Gemma4Moe26BModelProfile.)
+    (cons 'gemma4-26b-a4b-moe-q4km       Gemma4Moe26BQ4kmModelProfile.)
     (cons 'gemma4-26b-a4b-moe-mxfp4      Gemma4Moe26BMxfp4ModelProfile.)
     (cons 'gemma4-26b-a4b-moe-ptq1       Gemma4Moe26BPtq1ModelProfile.)
     (cons 'gemma4-31b-dense              Gemma4Dense31BModelProfile.)
@@ -298,6 +302,18 @@
   (if (and (symbol? key) (.slot? KontinuumProfileRegistry key))
     (.ref KontinuumProfileRegistry key)
     #f))
+
+(def (model-profile-checkpoint-dir prof)
+  (and (object? prof)
+       (.has? prof checkpoint-dir)
+       (let ((d (.@ prof checkpoint-dir)))
+         (and (string? d) (fx> (string-length d) 0) d))))
+
+(def (model-profile-checkpoint-file prof)
+  (and (object? prof)
+       (.has? prof checkpoint-file)
+       (let ((f (.@ prof checkpoint-file)))
+         (and (string? f) (fx> (string-length f) 0) f))))
 
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))

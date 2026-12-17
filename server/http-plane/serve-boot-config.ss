@@ -112,7 +112,7 @@
 ;; Canonical POO base prototype for production server boot parameters.
 (.def (ServeBootConfigBase. @ [])
   port:                 8080
-  model-dir:            (host-model-dir-for-id "Qwen4-35B-A3B")
+  model-dir:            (host-model-dir-for-id (model-catalog-default-checkpoint-dir ModelCatalogProfile.))
   backend:              "auto"
   linear-mode:          "audit"
   format:               "auto"
@@ -205,20 +205,9 @@
       (.ref p slot-sym)
       'absent)))
 
-;; Derive canonical model checkpoint directory from a POO `ModelCatalog` default
-;; model identifier whenever `KONTINUUM_MODEL_DIR` is not explicitly overridden.
+;; Derive model checkpoint directory strictly from Dynamic Config (`ModelCatalog` + POO `ModelProfile`).
 (def (%sbc-default-model-dir-for-id mid)
-  (cond
-   ((or (string=? mid "qwen4-35b-a3b-moe")
-        (string=? mid "qwen4-35b-a3b"))
-    (host-model-dir-for-id "Qwen4-35B-A3B"))
-   ((string=? mid "gemma4-31b-dense")
-    (host-model-dir-for-id "Gemma4-31B-Dense"))
-   ((or (string=? mid "gemma-4-26b-a4b")
-        (string=? mid "gemma4-26b-a4b-moe"))
-    (host-model-dir-for-id "Gemma-4-26B-A4B"))
-   (else
-    (host-model-dir-for-id mid))))
+  (host-model-dir-for-id (model-catalog-checkpoint-dir-for-id mid)))
 
 (def (%sbc-domain-layer-present? rt domain-id)
   (and rt (memq domain-id (dynamic-config-domain-ids rt))

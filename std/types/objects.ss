@@ -43,6 +43,7 @@
   Fp8E4m3DType.
   MxFp4DType.
   Q8_0DType.
+  Q5_0DType.
   Q4_0DType.
   Q4KDType.
   Q5KDType.
@@ -117,6 +118,7 @@
 (.def (Fp8E4m3DType. self [QuantDTypeProto.]) dtype-name: 'fp8_e4m3 ggml-wire-id: 38 block-elems: 1   block-bytes: 1   bits-per-weight: 8.0)
 (.def (MxFp4DType.   self [QuantDTypeProto.]) dtype-name: 'mxfp4    ggml-wire-id: 39 block-elems: 32  block-bytes: 17  bits-per-weight: 4.25)
 (.def (Q8_0DType.    self [QuantDTypeProto.]) dtype-name: 'q8_0     ggml-wire-id: 8  block-elems: 32  block-bytes: 34  bits-per-weight: 8.5)
+(.def (Q5_0DType.    self [QuantDTypeProto.]) dtype-name: 'q5_0     ggml-wire-id: 6  block-elems: 32  block-bytes: 22  bits-per-weight: 5.5)
 (.def (Q4_0DType.    self [QuantDTypeProto.]) dtype-name: 'q4_0     ggml-wire-id: 2  block-elems: 32  block-bytes: 18  bits-per-weight: 4.5)
 (.def (Q4KDType.     self [QuantDTypeProto.]) dtype-name: 'q4_k     ggml-wire-id: 12 block-elems: 256 block-bytes: 144 bits-per-weight: 4.5)
 (.def (Q5KDType.     self [QuantDTypeProto.]) dtype-name: 'q5_k     ggml-wire-id: 13 block-elems: 256 block-bytes: 176 bits-per-weight: 5.5)
@@ -265,7 +267,7 @@
 
 (for-each register-dtype-proto!
           (list F32DType. F16DType. Bf16DType.
-                Fp8E4m3DType. MxFp4DType. Q8_0DType. Q4_0DType.
+                Fp8E4m3DType. MxFp4DType. Q8_0DType. Q5_0DType. Q4_0DType.
                 Q4KDType. Q5KDType. Q6KDType. Iq4XsDType. Ptq1DType.
                 I32DType. U32DType. U64DType. U8DType.))
 

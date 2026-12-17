@@ -39,5 +39,6 @@
   "mtp-layers": 1,
   "attention-kind": "hybrid-deltanet",
   "ffn-kind": "sparse-moe",
-  "qsa-every": 4
+  "qsa-every": 4,
+  "checkpoint-dir": "Qwen4-35B-A3B"
 }

@@ -335,6 +335,7 @@
                (fanc (nd11-base-partition-floor-anchor-count part)))
           (set! r.base-policy (.mix base-profile r.base-policy))
           (set! r.base-core-cap bcap)
+          (pre-wired-transient-set-base-core-cap! (:- (pre-wired-expert-slab-driver-staging r.drv) pre-wired-transient-staging) bcap)
           (set! r.base-floor-count fanc)
           (set! r.policy-reload-gen (fx+ r.policy-reload-gen 1))
           (let* ((sed-vec
@@ -400,6 +401,7 @@
 (def (lineage-expert-reloader-remove-overlay!
        prog overlay-id
        retracted-eids-vec: (retracted-eids-vec #f)
+       protect-eids-vec:   (protect-eids-vec #f)
        max-removes-per-layer: (max-removes-per-layer : :fixnum := 8))
   (let ((rel (lineage-expert-reloader-for-prog prog)))
     (if (not (lineage-expert-reloader? rel))
@@ -412,7 +414,8 @@
           (let-values (((tot-rem tot-def)
                         (expert-unbind-all-layers-ascent!
                           r.drv r.n-layers r.base-core-cap r.base-floor-count
-                          r.active-overlays ret-vec max-removes-per-layer)))
+                          r.active-overlays ret-vec max-removes-per-layer
+                          protect-eids-vec: protect-eids-vec)))
             (set! r.ascent-arbiter-runs (fx+ r.ascent-arbiter-runs 1))
             (set! r.hot-reload-explicit-removes (fx+ r.hot-reload-explicit-removes tot-rem))
             (set! r.hot-reload-deferred-inflight (fx+ r.hot-reload-deferred-inflight tot-def))
@@ -613,8 +616,6 @@
                         (min-sc      (nd10-clamped-policy-min-trigger-score clamped))
                         (live-v      (pre-wired-transient-staging-layer-live-hot stg))
                         (hcnts       (pre-wired-pool-state-hot-counts pool))
-                        (gs          (pre-wired-transient-staging-gu-stride stg))
-                        (ds          (pre-wired-transient-staging-dn-stride stg))
                         (mvec        r.layer-cold-misses)
                         (tot-miss    (let lp ((i 0) (a 0))
                                        (if (fx>= i nl) a (lp (fx+ i 1) (fx+ a (s32vector-ref mvec i))))))
@@ -730,8 +731,10 @@
                                                (set! r.hot-reload-deferred-inflight
                                                  (fx+ r.hot-reload-deferred-inflight 1))))))))
                                    (when (and (not reloaded?) (fx< li eff-ml) (fx< l-advs eff-mk) (fx< tot-advs max-tot-adv))
-                                     (let ((gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
-                                           (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
+                                     (let* ((gs     (pre-wired-slab-layer-gu-stride lay))
+                                            (ds     (pre-wired-slab-layer-dn-stride lay))
+                                            (gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
+                                            (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
                                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
                                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
                                        (set! l-advs (fx+ l-advs 1))

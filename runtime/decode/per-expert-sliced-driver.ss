@@ -55,6 +55,9 @@
 
 (def +lazy-expert-wid-base+ #x01000000)
 (def +ggml-type-q4-0+       2)
+(def +ggml-type-q5-0+       6)
+(def +ggml-type-q8-0+       8)
+(def +ggml-type-q4-k+      12)
 (def +max-prefill-pairs+    (* 2048 16))
 
 ;; Modes:
@@ -87,7 +90,7 @@
         (and (fx> ec 0) (fx> eu 0) (fx< eu ec))))))
 
 ;; Pre-Metal structural verification on opened `gguf-mmap-store` (`0 B` GPU alloc!):
-;; confirms fused `Q4_0` `ffn_gate_up_exps.weight` + `ffn_down_exps.weight` on layer 0.
+;; confirms supported quantized `ffn_gate_up_exps.weight` + `ffn_down_exps.weight` on layer 0.
 (def (gguf-store-supports-per-expert-sliced? store) => :boolean
   (if (not store)
     #f
@@ -95,8 +98,8 @@
                  ((p-dn _o2 gt-dn nb-dn) (gguf-mmap-store-tensor-span store "blk.0.ffn_down_exps.weight")))
       (and (string? p-gu) (string? p-dn)
            (> nb-gu 0) (> nb-dn 0)
-           (fx= gt-gu +ggml-type-q4-0+)
-           (fx= gt-dn +ggml-type-q4-0+)))))
+           (or (fx= gt-gu +ggml-type-q4-0+) (fx= gt-gu +ggml-type-q4-k+))
+           (or (fx= gt-dn +ggml-type-q4-0+) (fx= gt-dn +ggml-type-q5-0+) (fx= gt-dn +ggml-type-q8-0+))))))
 
 (defstruct per-expert-sliced-layer
   ((layer-idx   : :fixnum)

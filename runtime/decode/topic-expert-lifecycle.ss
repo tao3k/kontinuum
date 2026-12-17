@@ -19,12 +19,14 @@
         :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
+        :tao3k/kontinuum/std/lease/online-expert-residency-convergence
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.
                  coerce-information-certificate cert-strictness-rank)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-lazy-loader.ss"
+        "expert-residency-handoff.ss"
         "topic-sediment-store.ss"
         "lineage-expert-hot-reloader.ss")
 
@@ -97,18 +99,26 @@
   transparent: #t
   final: #t)
 
-(def (%make-layer-vecs (nl : :fixnum) (ne : :fixnum)) => :vector
-  (topic-sediment-make-layer-vecs nl ne))
-
+(def (%make-layer-vecs (nl : :fixnum) (ne : :fixnum)) => :vector (topic-sediment-make-layer-vecs nl ne))
 (def (%zero-layer-vecs! (v : :vector) (nl : :fixnum) (ne : :fixnum)) => :void
   (do ((li 0 (fx+ li 1))) ((fx>= li nl))
-    (let ((sv (:- (vector-ref v li) :s32vector)))
-      (do ((ei 0 (fx+ ei 1))) ((fx>= ei ne))
-        (s32vector-set! sv ei 0))))
+    (let ((sv (:- (vector-ref v li) :s32vector))) (do ((ei 0 (fx+ ei 1))) ((fx>= ei ne)) (s32vector-set! sv ei 0))))
   (void))
-
 (def (%topic-key (ten-h : :integer) (slot-id : :fixnum) (epoch : :fixnum) (th : :integer)) => :string
   (topic-sediment-key ten-h slot-id epoch th))
+
+;; Scale-invariant IDF-filtered multi-turn cluster similarity (zero hardcoded stopwords).
+(def (%cluster-signature-similarity-q16 (cluster-sig : :list) (query-sig : :list) df-ht (n-clusters : :fixnum)) => :fixnum
+  (if (or (null? cluster-sig) (null? query-sig)) 0
+    (let ((ht (make-hash-table)) (seen-q (make-hash-table)) (na 0) (nq 0) (inter 0) (idf? (and df-ht (fx>= n-clusters 2))))
+      (for-each (lambda (h) (when (and (not (and idf? (fx>= (hash-ref df-ht h 0) 2))) (not (hash-ref ht h #f)))
+                              (hash-put! ht h #t) (set! na (fx+ na 1)))) cluster-sig)
+      (for-each (lambda (h) (when (and (not (and idf? (fx>= (hash-ref df-ht h 0) 2))) (not (hash-ref seen-q h #f)))
+                              (hash-put! seen-q h #t) (set! nq (fx+ nq 1))
+                              (when (hash-ref ht h #f) (set! inter (fx+ inter 1))))) query-sig)
+      (let ((u (fx- (fx+ na nq) inter)))
+        (fxmax (if (fx> u 0) (nd12-topic-jaccard-q16 inter u) 0)
+               (if (and (fx>= inter 5) (fx> nq 0)) (nd12-topic-jaccard-q16 inter nq) 0))))))
 
 (def (topic-lifecycle-for-prog prog)
   (let ((rel (lineage-expert-reloader-for-prog prog)))
@@ -328,44 +338,79 @@
                          (not (nd13-topic-entry-expired? ts.turn-clock ls ma peak mds)))))
                    (exact-r  (hash-ref ts.topic-entries (%topic-key ten-h slot-id corpus-epoch curr-th) #f))
                    (exact-e  (and (topic-footprint-entry? exact-r)
+                                  (not (topic-rectification-tombstoned? ts.rect-state ten-h slot-id corpus-epoch curr-th))
                                   (entry-fresh? (:- exact-r topic-footprint-entry))
                                   exact-r))
+                   (nb-th    (nd12-lifecycle-config-topic-neighbor-jaccard-q16 cfg))
                    (match-pr (if (topic-footprint-entry? exact-e)
                                (cons (:- exact-e topic-footprint-entry) +nd12-q16-one+)
-                               (let ((best-e #f) (best-j 0))
+                               (let ((df-ht (make-hash-table)) (n-cl 0) (best-e #f) (best-j 0))
                                  (hash-for-each
                                    (lambda (_k ent)
-                                     (let ((e (:- ent topic-footprint-entry)))
+                                     (let* ((e (:- ent topic-footprint-entry)) (th (topic-footprint-entry-topic-hash e)))
                                        (when (and (= (topic-footprint-entry-tenant-hash e) ten-h)
                                                   (fx= (topic-footprint-entry-slot-id e) slot-id)
                                                   (fx= (topic-footprint-entry-corpus-epoch e) corpus-epoch)
+                                                  (not (topic-rectification-tombstoned? ts.rect-state ten-h slot-id corpus-epoch th))
                                                   (entry-fresh? e))
-                                         (let ((j (nd12-signature-jaccard-q16 (topic-footprint-entry-sig-hashes e) sig)))
-                                           (when (fx> j best-j)
-                                             (set! best-j j)
-                                             (set! best-e e))))))
+                                         (set! n-cl (fx+ n-cl 1))
+                                         (let ((loc (make-hash-table)))
+                                           (for-each (lambda (h)
+                                                       (unless (hash-ref loc h #f)
+                                                         (hash-put! loc h #t)
+                                                         (hash-put! df-ht h (fx+ (hash-ref df-ht h 0) 1))))
+                                                     (topic-footprint-entry-sig-hashes e))))))
                                    ts.topic-entries)
-                                 (if (and best-e (fx>= best-j (nd12-lifecycle-config-topic-neighbor-jaccard-q16 cfg)))
-                                   (cons best-e best-j)
-                                   #f))))
-                   (eff-rec  (if (pair? match-pr) max-rec (fxmin 4 max-rec)))
-                   (rec-n    (if (and shift? (fx> eff-rec 0))
-                               (let-values (((rem _def)
-                                             (lineage-expert-reloader-remove-overlay!
-                                               prog
-                                               (string-append "TOPIC:" (number->string ts.prev-topic-hash))
-                                               max-removes-per-layer: eff-rec)))
-                                 (set! ts.topic-shift-removes (fx+ ts.topic-shift-removes 1))
-                                 (set! ts.topic-shift-reclaimed-slots (fx+ ts.topic-shift-reclaimed-slots rem))
-                                 rem)
-                               0))
-                    (live0    (s32vector-ref (pre-wired-transient-staging-layer-live-hot stg) 0))
+                                 (hash-for-each
+                                   (lambda (_k ent)
+                                     (let* ((e  (:- ent topic-footprint-entry))
+                                            (th (topic-footprint-entry-topic-hash e))
+                                            (tb? (topic-rectification-tombstoned? ts.rect-state ten-h slot-id corpus-epoch th)))
+                                       (when (and (not tb?) (entry-fresh? e))
+                                         (let ((sim (%cluster-signature-similarity-q16 (topic-footprint-entry-sig-hashes e) sig df-ht n-cl)))
+                                           (when (and (cluster-continuity-admissible?
+                                                        (topic-footprint-entry-tenant-hash e) ten-h
+                                                        (topic-footprint-entry-slot-id e) slot-id
+                                                        (topic-footprint-entry-corpus-epoch e) corpus-epoch
+                                                        tb? sim nb-th)
+                                                      (fx> sim best-j))
+                                             (set! best-j sim) (set! best-e e))))))
+                                   ts.topic-entries)
+                                 (if best-e (cons best-e best-j) #f))))
                    (canon-th (if (pair? match-pr)
                                (topic-footprint-entry-topic-hash (:- (car match-pr) topic-footprint-entry))
                                curr-th))
+                   (cvec     (and (pair? match-pr) (fx> max-fil 0)
+                                  (let ((me (:- (car match-pr) topic-footprint-entry))
+                                        (v  (make-vector nl '())))
+                                    (do ((li 0 (fx+ li 1))) ((fx>= li nl) v)
+                                      (vector-set! v li
+                                        (expert-extract-top-candidates
+                                          (:- (vector-ref (topic-footprint-entry-layer-scores me) li) :s32vector)
+                                          ne 1 max-fil))))))
+                   (eff-rec  (if (pair? match-pr) max-rec (fxmin 4 max-rec)))
+                   (do-shift? (same-cluster-reclaim-admissible? ts.prev-topic-hash canon-th shift? eff-rec))
+                   (rec-n    (begin
+                               (pre-wired-transient-reset-prefill-hist! stg)
+                               (if do-shift?
+                                 (let-values (((rem _def)
+                                               (lineage-expert-reloader-remove-overlay!
+                                                 prog
+                                                 (string-append "TOPIC:" (number->string ts.prev-topic-hash))
+                                                 protect-eids-vec: cvec
+                                                 max-removes-per-layer: eff-rec)))
+                                   (expert-apply-shift-dynamic-decay! drv bcap +default-shift-decay-bits+)
+                                   (pre-wired-transient-arm-shift-boost! stg +default-shift-boost-waves+)
+                                   (set! ts.topic-shift-removes (fx+ ts.topic-shift-removes 1))
+                                   (set! ts.topic-shift-reclaimed-slots (fx+ ts.topic-shift-reclaimed-slots rem))
+                                   rem)
+                                 (begin
+                                   (pre-wired-transient-clear-shift-armed! stg)
+                                   0))))
+                   (live0    (s32vector-ref (pre-wired-transient-staging-layer-live-hot stg) 0))
                    (recalled? #f)
                    (fill-n    0))
-              (when (and (pair? match-pr) (fx> max-fil 0))
+              (when (and (pair? match-pr) cvec)
                 (let* ((me   (:- (car match-pr) topic-footprint-entry))
                        (mj   (:- (cdr match-pr) :fixnum))
                        (ex?  (= (topic-footprint-entry-topic-hash me) curr-th)))
@@ -373,24 +418,17 @@
                           (topic-footprint-entry-tenant-hash me) ten-h
                           (topic-footprint-entry-slot-id me) slot-id
                           (topic-footprint-entry-corpus-epoch me) corpus-epoch
-                          mj (nd12-lifecycle-config-topic-neighbor-jaccard-q16 cfg)
-                          ex? bcap cap live0)
-                    (let ((cvec (make-vector nl '())))
-                      (do ((li 0 (fx+ li 1))) ((fx>= li nl))
-                        (vector-set! cvec li
-                          (expert-extract-top-candidates
-                            (:- (vector-ref (topic-footprint-entry-layer-scores me) li) :s32vector)
-                            ne 1 max-fil)))
-                      (let-values (((_og ff)
-                                    (lineage-expert-reloader-add-overlay!
-                                      prog (string-append "TOPIC:" (number->string canon-th))
-                                      TopicLifecyclePolicy.
-                                      layer-eids-vec: cvec
-                                      max-free-per-layer: max-fil)))
-                        (set! recalled? #t)
-                        (set! fill-n ff)
-                        (set! ts.topic-recall-expands (fx+ ts.topic-recall-expands 1))
-                        (set! ts.topic-recall-free-fills (fx+ ts.topic-recall-free-fills ff)))))))
+                          mj nb-th ex? bcap cap live0)
+                    (let-values (((_og ff)
+                                  (lineage-expert-reloader-add-overlay!
+                                    prog (string-append "TOPIC:" (number->string canon-th))
+                                    TopicLifecyclePolicy.
+                                    layer-eids-vec: cvec
+                                    max-free-per-layer: max-fil)))
+                      (set! recalled? #t)
+                      (set! fill-n ff)
+                      (set! ts.topic-recall-expands (fx+ ts.topic-recall-expands 1))
+                      (set! ts.topic-recall-free-fills (fx+ ts.topic-recall-free-fills ff))))))
               ;; Arm online turn accumulator so prefill+decode waves record footprints for this topic!
               (%zero-layer-vecs! (lineage-expert-reloader-turn-accum-vec r) nl ne)
               (set! (lineage-expert-reloader-turn-active? r) #t)
@@ -401,7 +439,7 @@
               (set! ts.active-slot-id slot-id)
               (set! ts.active-corpus-epoch corpus-epoch)
               (set! ts.active-turn-armed? #t)
-              (values shift? rec-n recalled? fill-n))))))))
+              (values do-shift? rec-n recalled? fill-n))))))))
 
 ;; ============================================================================
 ;; 3. Online Cross-Topic / Cross-Lineage Base-Core Promotion
@@ -541,6 +579,9 @@
               (set! (topic-footprint-entry-turns-recorded e) (fx+ (topic-footprint-entry-turns-recorded e) 1))
               (set! (topic-footprint-entry-last-seen-turn e) now-clk)
               (set! (topic-footprint-entry-rect-epoch e) (topic-rectification-state-rect-epoch ts.rect-state))
+              (set! (topic-footprint-entry-sig-hashes e)
+                (consolidate-cluster-signature-hashes
+                  (topic-footprint-entry-sig-hashes e) ts.active-sig-hashes +default-cluster-sig-max-hashes+))
               ;; Record tenant/slot/epoch-fenced Markov transition `prev -> curr`.
               (when (and (= ts.prev-tenant-hash ten)
                          (fx= ts.prev-slot-id sl)

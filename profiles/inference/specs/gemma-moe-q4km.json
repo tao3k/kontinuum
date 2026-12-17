@@ -1,0 +1,7 @@
+{
+  "profile-id": "gemma4-26b-a4b-moe-q4km",
+  "weight-dtype": "q4_k",
+  "hf-repo-id": "HauhauCS/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",
+  "checkpoint-dir": "Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced",
+  "checkpoint-file": "Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf"
+}

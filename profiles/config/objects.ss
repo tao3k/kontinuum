@@ -19,7 +19,8 @@
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         (only-in :tao3k/kontinuum/profiles/inference/objects
-                 resolve-model-profile list-model-profiles)
+                 resolve-model-profile list-model-profiles
+                 model-profile-checkpoint-dir)
         "types.ss"
         "grammar-catalog.ss"
         "tile-catalog.ss"
@@ -38,6 +39,8 @@
   ModelCatalogJson
   ModelCatalogProfile.
   validate-model-catalog-proto!
+  model-catalog-checkpoint-dir-for-id
+  model-catalog-default-checkpoint-dir
   ServingConfigDomain.
   HeadroomConfigDomain.
   ConcurrencyConfigDomain.
@@ -342,6 +345,16 @@
 (def (model-catalog-proto->desc p) => model-catalog-desc
   (validate-model-catalog-proto! p)
   (%model-catalog-proto->desc-raw p))
+
+(def (model-catalog-checkpoint-dir-for-id mid) => :string
+  (let* ((s    (if (symbol? mid) (symbol->string mid) (if (string? mid) mid "")))
+         (prof (and (fx> (string-length s) 0)
+                    (resolve-model-profile (string->symbol s))))
+         (cdir (and prof (model-profile-checkpoint-dir prof))))
+    (or cdir s)))
+
+(def (model-catalog-default-checkpoint-dir (catalog-proto : :t := ModelCatalogProfile.)) => :string
+  (model-catalog-checkpoint-dir-for-id (.@ catalog-proto default-model-id)))
 
 (def ModelCatalogJson
   (json-proto ModelCatalogContract "../inference/specs/model-catalog-default.json"))
