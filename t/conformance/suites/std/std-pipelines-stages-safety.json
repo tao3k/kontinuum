@@ -1,0 +1,36 @@
+{
+  "name": "std-pipelines-stages-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_pipelines_stages_safety_spec.qnt",
+  "main": "std_pipelines_stages_safety_spec",
+  "sources": [
+    "std/pipelines/stages.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "escape-and-lut-corner",
+      "predicate": "statusCount == 3 and clauseCount == 6 and not(badElementAdmitted) and stagesSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-stage-or-sink",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-stage-or-sink",
+      "traceFile": "dev/proofs/attacks/std-pipelines-stages-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

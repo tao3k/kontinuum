@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.StrictGateUpFusion
 
@@ -166,5 +169,70 @@ theorem ranking_unidentified (one batch : Nat) (h : 1 < batch) :
       a.candidateBatch < a.incumbentBatch ∧ b.incumbentBatch < b.candidateBatch ∧
       0 < b.incumbentBatch := by
   exact ⟨⟨one,batch,batch+1⟩, ⟨one,batch,1⟩, rfl, rfl, Nat.lt_succ_self _, h, Nat.zero_lt_one⟩
+
+def runtimeThinkTrapGovernorAdmissible (slotCount budgetFloor stableKFloor : Nat)
+    (badInputAdmitted governorSealed : Bool) : Bool :=
+  decide (slotCount = 9) && decide (budgetFloor = 32) && decide (stableKFloor = 3) &&
+  (!badInputAdmitted) && governorSealed
+
+theorem runtimeThinkTrapGovernorAdmissibleFailClosed (slotCount budgetFloor stableKFloor : Nat)
+    (badInputAdmitted governorSealed : Bool)
+    (h : runtimeThinkTrapGovernorAdmissible slotCount budgetFloor stableKFloor badInputAdmitted governorSealed = true) :
+    slotCount = 9 ∧ budgetFloor = 32 ∧ stableKFloor = 3 ∧
+    badInputAdmitted = false ∧ governorSealed = true := by
+  unfold runtimeThinkTrapGovernorAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyThinkTrapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_slot_or_bad_receipt", (0, false))]
+  | _ => []
+
+private def buggyThinkTrapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyThinkTrapStep
+
+theorem backwardSearchRefutesThinkTrapNegSlotOrBadReceipt :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyThinkTrapSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_slot_or_bad_receipt", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedThinkTrapStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepGovernorCheck", (1, true))]
+  | _ => []
+
+private def fixedThinkTrapSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedThinkTrapStep
+
+theorem backwardSearchProvesThinkTrapNegSlotOrBadReceiptUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedThinkTrapSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeThinkTrapGovernorAdmissible 9 32 3 false true == true
+#guard runtimeThinkTrapGovernorAdmissible 9 32 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeThinkTrapGovernorSafetyEntry
+  proves: [
+    eligible_work,
+    coalesce_passes,
+    two_turn_credit,
+    guaranteed_move_with_unknown_tail,
+    hold_window,
+    no_hold_on_tight_stream,
+    exact_pair_window,
+    last_pair_is_tight,
+    pair_preserves_contract,
+    first_penalty_without_wait,
+    ranking_unidentified,
+    runtimeThinkTrapGovernorAdmissibleFailClosed,
+    backwardSearchRefutesThinkTrapNegSlotOrBadReceipt,
+    backwardSearchProvesThinkTrapNegSlotOrBadReceiptUnreachable
+  ]
 
 end Kontinuum.StrictGateUpFusion

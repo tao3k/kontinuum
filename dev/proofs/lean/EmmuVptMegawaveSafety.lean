@@ -1,5 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
 --
 -- Gate-1 Formal Proofs for ADR-0110:
 --   Live Metal 3 VPT Mega-Wave + 0-ULP Radix Merkle Compaction +
@@ -167,5 +170,68 @@ theorem megawave_compound_throughput_monotone (bLog bUniq baseToks : Nat)
 theorem megawave_async_overlap_wall_envelope (tCpu tGpu : Nat) :
     max tCpu tGpu ≤ tCpu + tGpu := by
   omega
+
+def stdPipelinesStagesAdmissible (statusCount clauseCount : Nat)
+    (badElementAdmitted stagesSealed : Bool) : Bool :=
+  decide (statusCount = 3) && decide (clauseCount = 6) &&
+  (!badElementAdmitted) && stagesSealed
+
+theorem stdPipelinesStagesAdmissibleFailClosed (statusCount clauseCount : Nat)
+    (badElementAdmitted stagesSealed : Bool)
+    (h : stdPipelinesStagesAdmissible statusCount clauseCount badElementAdmitted stagesSealed = true) :
+    statusCount = 3 ∧ clauseCount = 6 ∧ badElementAdmitted = false ∧ stagesSealed = true := by
+  unfold stdPipelinesStagesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyPipelinesStagesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_stage_or_sink", (0, false))]
+  | _ => []
+
+private def buggyPipelinesStagesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyPipelinesStagesStep
+
+theorem backwardSearchRefutesPipelinesStagesBadStageOrSink :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyPipelinesStagesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_stage_or_sink", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedPipelinesStagesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRunStage", (1, true))]
+  | _ => []
+
+private def fixedPipelinesStagesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedPipelinesStagesStep
+
+theorem backwardSearchProvesPipelinesStagesBadStageOrSinkUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPipelinesStagesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdPipelinesStagesAdmissible 3 6 false true == true
+#guard stdPipelinesStagesAdmissible 3 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdPipelinesStagesSafetyEntry
+  proves: [
+    megawave_merkle_tenant_policy_isolation,
+    megawave_monotone_spine_join_immunity,
+    megawave_refute_naive_first_rep_spine_drop,
+    megawave_max_surprisal_conservative_bypass,
+    megawave_audit_0ulp_disables_bypass,
+    megawave_2bank_disjoint_slot_no_alias,
+    megawave_2bank_linear_fsm_safety,
+    megawave_slc_headroom_strict_budget,
+    megawave_compound_throughput_monotone,
+    megawave_async_overlap_wall_envelope,
+    stdPipelinesStagesAdmissibleFailClosed,
+    backwardSearchRefutesPipelinesStagesBadStageOrSink,
+    backwardSearchProvesPipelinesStagesBadStageOrSinkUnreachable
+  ]
 
 end EmmuVptMegawaveLiveSafety

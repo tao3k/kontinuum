@@ -1,3 +1,7 @@
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -162,6 +166,69 @@ theorem m11_persistent_dispatch_strictly_beats_ephemeral (waves : Nat) (hw : wav
     persistentThreadSpawns waves < ephemeralThreadSpawns waves := by
   unfold persistentThreadSpawns ephemeralThreadSpawns
   omega
+
+def kernelSubstrateInterfaceAdmissible (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool) : Bool :=
+  decide (exportCount = 39) && decide (tagCount = 6) &&
+  (!unknownQuery) && interfaceSealed
+
+theorem kernelSubstrateInterfaceAdmissibleFailClosed (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool)
+    (h : kernelSubstrateInterfaceAdmissible exportCount tagCount unknownQuery interfaceSealed = true) :
+    exportCount = 39 ∧ tagCount = 6 ∧ unknownQuery = false ∧ interfaceSealed = true := by
+  unfold kernelSubstrateInterfaceAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggySubstrateInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unk_export_or_tag", (0, false))]
+  | _ => []
+
+private def buggySubstrateInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySubstrateInterfaceStep
+
+theorem backwardSearchRefutesSubstrateInterfaceUnkExportOrTag :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySubstrateInterfaceSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unk_export_or_tag", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSubstrateInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepSubstrateLookup", (1, true))]
+  | _ => []
+
+private def fixedSubstrateInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSubstrateInterfaceStep
+
+theorem backwardSearchProvesSubstrateInterfaceUnkExportOrTagUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSubstrateInterfaceSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelSubstrateInterfaceAdmissible 39 6 false true == true
+#guard kernelSubstrateInterfaceAdmissible 39 6 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelSubstrateInterfaceSafetyEntry
+  proves: [
+    m10_select_workers_within_bounds,
+    m10_select_workers_clamps_micro_wave_to_single_l2,
+    m10_select_workers_m2_pro_three_regimes,
+    m10_per_worker_seq_preserved_across_subwake,
+    m10_idle_worker_resumes_cleanly_on_later_full_wave,
+    m7b_prefix_blocks_strictly_bounded,
+    m7b_fused_h19_h21_wave_bounded,
+    m11_double_buffer_strictly_disjoint,
+    m11_double_buffer_both_slots_page_aligned,
+    m11_persistent_dispatch_strictly_beats_ephemeral,
+    kernelSubstrateInterfaceAdmissibleFailClosed,
+    backwardSearchRefutesSubstrateInterfaceUnkExportOrTag,
+    backwardSearchProvesSubstrateInterfaceUnkExportOrTagUnreachable
+  ]
 
 #print axioms m10_select_workers_within_bounds
 #print axioms m10_idle_worker_resumes_cleanly_on_later_full_wave

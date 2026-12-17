@@ -15,7 +15,7 @@
 
 (import :std/interface
         (only-in :std/encoding/hex hex-encode)
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/cli-bridge
@@ -24,7 +24,13 @@
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
 (export
-  ;; 128B `still` telemetry
+  ;; 128B `still` telemetry & sealed invariants
+  +think-trap-slot-count+
+  +think-max-budget-cap+
+  +think-max-stable-k-cap+
+  think-trap-slot-valid?
+  think-trap-mode-known?
+  think-trap-governor-sealed?
   default-think-trap-telemetry-sink
   ThinkTrapTelemetryCollector.
   think-trap-telemetry-inc!
@@ -65,6 +71,38 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;; ============================================================================
+;; 0. Pre-Interned Constants & Load-Time Immutable O(1) Lookup Tables
+;; ============================================================================
+
+(def +think-trap-slot-count+   9)
+(def +think-max-budget-cap+    4096)
+(def +think-max-stable-k-cap+  16)
+(def +think-fact-digest-prefix+ "marlin-six-guard-sha256:")
+
+(def +think-trap-mode-symbol-set+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'exact-lossless #t)
+    (hash-put! t 'certified-shortcircuit #t)
+    t))
+
+(def +think-trap-mode-string-lut+
+  (let ((t (make-hash-table)))
+    (hash-put! t "exact-lossless" 'exact-lossless)
+    (hash-put! t "exact_lossless" 'exact-lossless)
+    (hash-put! t "certified-shortcircuit" 'certified-shortcircuit)
+    (hash-put! t "certified_shortcircuit" 'certified-shortcircuit)
+    t))
+
+(def (think-trap-slot-valid? slot) => :boolean
+  (and (fixnum? slot)
+       (fx>= slot 0)
+       (fx< slot +think-trap-slot-count+)))
+
+(def (think-trap-mode-known? mode) => :boolean
+  (and (symbol? mode)
+       (hash-key? +think-trap-mode-symbol-set+ mode)))
+
+;; ============================================================================
 ;; 1. 128B `still` Telemetry Sink & Collector
 ;; ============================================================================
 
@@ -92,6 +130,8 @@
   telemetry-sink:      default-think-trap-telemetry-sink)
 
 (def (think-trap-telemetry-inc! (slot : :fixnum)) => :void
+  (unless (and (fx>= slot 0) (fx< slot +think-trap-slot-count+))
+    (error "think-trap-telemetry-inc!: slot out of [0, 8]" slot))
   (telemetry-sink-record-slot! default-think-trap-telemetry-sink slot 1)
   (void))
 
@@ -138,14 +178,13 @@
 
 (def (validate-think-trap-policy! (pol : think-trap-policy)) => think-trap-policy
   (using (p pol :- think-trap-policy)
-    (unless (or (eq? p.mode 'exact-lossless)
-                (eq? p.mode 'certified-shortcircuit))
+    (unless (hash-key? +think-trap-mode-symbol-set+ p.mode)
       (error "think-trap-policy: mode must be 'exact-lossless or 'certified-shortcircuit" p.mode))
     (unless (and (fx>= p.min-think-budget +think-min-budget-floor+)
-                 (fx<= p.min-think-budget 4096))
+                 (fx<= p.min-think-budget +think-max-budget-cap+))
       (error "think-trap-policy: min-think-budget violates [32, 4096]" p.min-think-budget))
     (unless (and (fx>= p.min-stable-k +think-min-stable-k-floor+)
-                 (fx<= p.min-stable-k 16))
+                 (fx<= p.min-stable-k +think-max-stable-k-cap+))
       (error "think-trap-policy: min-stable-k violates [3, 16]" p.min-stable-k))
     (unless (eq? p.require-six-guard? #t)
       (error "think-trap-policy: six-guard fact verification cannot be disabled" p.require-six-guard?))
@@ -183,16 +222,15 @@
 (def (%parse-request-thinking-mode raw (fallback : :symbol)) => :symbol
   (cond
    ((not raw) fallback)
-   ((eq? raw 'exact-lossless) 'exact-lossless)
-   ((eq? raw 'certified-shortcircuit) 'certified-shortcircuit)
-   ((and (string? raw) (or (string=? raw "exact-lossless")
-                           (string=? raw "exact_lossless")))
-    'exact-lossless)
-   ((and (string? raw) (or (string=? raw "certified-shortcircuit")
-                           (string=? raw "certified_shortcircuit")))
-    'certified-shortcircuit)
+   ((symbol? raw)
+    (if (hash-key? +think-trap-mode-symbol-set+ raw)
+      raw
+      'exact-lossless))
+   ((string? raw)
+    (let ((hit (hash-get +think-trap-mode-string-lut+ raw)))
+      (if hit (:- hit :symbol) 'exact-lossless)))
    (else
-    ;; Unknown or unsafe mode strings strictly fail closed to lossless firewall!
+    ;; Unknown or unsafe mode values strictly fail closed to lossless firewall.
     'exact-lossless)))
 
 ;; Resolve effective `<think>` trap policy for a live request JSON hash-table
@@ -215,11 +253,11 @@
              (valid-bgt? (or (not raw-budget)
                              (and (fixnum? raw-budget)
                                   (fx>= raw-budget +think-min-budget-floor+)
-                                  (fx<= raw-budget 4096))))
+                                  (fx<= raw-budget +think-max-budget-cap+))))
              (valid-k?   (or (not raw-k)
                              (and (fixnum? raw-k)
                                   (fx>= raw-k +think-min-stable-k-floor+)
-                                  (fx<= raw-k 16)))))
+                                  (fx<= raw-k +think-max-stable-k-cap+)))))
         (if (and valid-bgt? valid-k?)
           (validate-think-trap-policy!
             (make-think-trap-policy
@@ -242,7 +280,7 @@
                                         (sealed-kt   : :fixnum))
   => :string
   (string-append
-    "marlin-six-guard-sha256:"
+    +think-fact-digest-prefix+
     (hex-encode
       (host-crypto-sha256
         (string->utf8
@@ -260,6 +298,13 @@
                                         (authorized?  : :boolean := #t)
                                         (cone-clean?  : :boolean := #t))
   => think-fact-receipt
+  (when (or (fx= (string-length receipt-id) 0)
+            (fx= (string-length subject-key) 0)
+            (fx= (string-length fact-text) 0))
+    (error "make-certified-think-fact-receipt: receipt-id, subject-key, and fact-text must be non-empty"))
+  (when (or (fx< asp-gen 0) (fx< sealed-vt 0) (fx< sealed-kt 0))
+    (error "make-certified-think-fact-receipt: asp-gen, sealed-vt, and sealed-kt must be non-negative"
+           asp-gen sealed-vt sealed-kt))
   (make-think-fact-receipt
     receipt-id
     subject-key
@@ -280,25 +325,29 @@
                                      (query-kt    : :fixnum)
                                      (events      : :list))
   => :boolean
-  (let lp ((xs events))
-    (if (null? xs)
-      #f
-      (let ((ev (car xs)))
-        (cond
-         ((and (vector? ev) (fx>= (vector-length ev) 3))
-          (let ((ek    (vector-ref ev 0))
-                (ev-vt (vector-ref ev 1))
-                (ev-kt (vector-ref ev 2)))
-            (if (and (string? ek)
-                     (string=? ek subject-key)
-                     (fixnum? ev-vt)
-                     (fixnum? ev-kt)
-                     (event-invalidates-since? sealed-vt sealed-kt query-vt query-kt ev-vt ev-kt))
-              #t
-              (lp (cdr xs)))))
-         (else
-          ;; Unknown event shape fails closed so malformed logs never bypass cone checks.
-          #t))))))
+  (if (let lp ((xs events))
+        (if (null? xs)
+          #f
+          (let ((ev (car xs)))
+            (cond
+             ((and (vector? ev) (fx>= (vector-length ev) 3))
+              (let ((ek    (vector-ref ev 0))
+                    (ev-vt (vector-ref ev 1))
+                    (ev-kt (vector-ref ev 2)))
+                (cond
+                 ((not (and (string? ek) (fixnum? ev-vt) (fixnum? ev-kt)
+                            (fx>= ev-vt 0) (fx>= ev-kt 0)))
+                  ;; Malformed event coordinates fail closed.
+                  #t)
+                 ((and (string=? ek subject-key)
+                       (event-invalidates-since? sealed-vt sealed-kt query-vt query-kt ev-vt ev-kt))
+                  #t)
+                 (else
+                  (lp (cdr xs))))))
+             (else
+              ;; Unknown event shape fails closed so malformed logs never bypass cone checks.
+              #t)))))
+    #t #f))
 
 ;; Verifies all six Marlin causal-bypass guards before mid-`<think>` injection:
 ;;   G1: `taint-clean?` is strictly `#t`
@@ -316,7 +365,11 @@
                                   (events           : :list := '()))
   => think-fact-verdict
   (cond
-   ((not (think-fact-receipt? receipt))
+   ((or (not (think-fact-receipt? receipt))
+        (fx< cur-asp-gen 0)
+        (fx< latest-kt 0)
+        (fx< query-vt 0)
+        (fx< query-kt 0))
     (make-think-fact-verdict #f 'invalid-receipt ""))
    (else
     (using (r receipt :- think-fact-receipt)
@@ -324,6 +377,8 @@
        ((or (fx= (string-length r.receipt-id) 0)
             (fx= (string-length r.subject-key) 0)
             (fx= (string-length r.fact-text) 0)
+            (fx< r.sealed-vt 0)
+            (fx< r.sealed-kt 0)
             (not (string=? r.subject-key expected-subject)))
         (make-think-fact-verdict #f 'invalid-receipt ""))
        ((not r.taint-clean?)
@@ -356,6 +411,9 @@
                                       (open-fact-traps : :fixnum))
   => think-convergence-decision
   (validate-think-trap-policy! pol)
+  (when (or (fx< think-steps 0) (fx< stable-count 0) (fx< open-fact-traps 0))
+    (error "evaluate-think-convergence-gate: step/stability/trap counters must be non-negative"
+           think-steps stable-count open-fact-traps))
   (using (p pol :- think-trap-policy)
     (cond
      ((eq? p.mode 'exact-lossless)
@@ -383,12 +441,10 @@
                                                 (n-saved : :fixnum)
                                                 (n-ans   : :fixnum))
   => :boolean
-  (if (and (fx> n-saved 0) (fx<= n-saved n-think) (fx> n-ans 0))
-    (let ((total-before (fx+ n-think n-ans))
-          (total-after  (fx+ (fx- n-think n-saved) n-ans)))
-      (and (fx< total-after total-before)
-           (< (* n-ans total-after) (* n-ans total-before))))
-    #f))
+  (and (fx> n-think 0)
+       (fx> n-saved 0)
+       (fx<= n-saved n-think)
+       (fx> n-ans 0)))
 
 ;; ============================================================================
 ;; 5. Stateful Per-Turn Governor Session
@@ -449,6 +505,9 @@
                                               (steps  : :fixnum)
                                               (stable : :fixnum))
   => :void
+  (when (or (fx< steps 0) (fx< stable 0))
+    (error "think-trap-session-record-shortcircuit!: steps and stable must be non-negative"
+           steps stable))
   (think-trap-telemetry-inc! 1)
   (using (s sess :- think-trap-session)
     (set! s.shortcircuits-issued (fx+ s.shortcircuits-issued 1))
@@ -511,3 +570,13 @@
   verify-fact-receipt:              verify-think-fact-six-guard
   evaluate-convergence:             evaluate-think-convergence-gate
   governor-iface:                   default-think-trap-governor-iface)
+
+;; Eagerly materialize concrete POO prototypes at load time for multicore safety.
+(for-each force-object (list ThinkTrapTelemetryCollector. ThinkTrapRuntimeGovernor.))
+
+(def (think-trap-governor-sealed?) => :boolean
+  (and (eq? (.@ ThinkTrapRuntimeGovernor. feature-id) 'think-trap)
+       (eq? (.@ ThinkTrapTelemetryCollector. zero-ulp-exact?) #t)
+       (fx= (hash-length +think-trap-mode-symbol-set+) 2)
+       (fx= (hash-length +think-trap-mode-string-lut+) 4)
+       (fx= +think-trap-slot-count+ 9)))

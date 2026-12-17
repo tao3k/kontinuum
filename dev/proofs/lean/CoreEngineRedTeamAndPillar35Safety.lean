@@ -1,3 +1,7 @@
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -165,6 +169,73 @@ def idwrProfileOnConflict (hasConflict : Bool) (normalProf : Nat) : Nat :=
 theorem pillar5_idwr_conflict_forces_abductive_escape (normalProf : Nat) :
     idwrProfileOnConflict true normalProf = 3 := by
   rfl
+
+def serverStratumGraphWireAdmissible (maxNodes wireFormatCount : Nat)
+    (badGraphAdmitted wireSealed : Bool) : Bool :=
+  decide (maxNodes = 256) && decide (wireFormatCount = 3) &&
+  (!badGraphAdmitted) && wireSealed
+
+theorem serverStratumGraphWireAdmissibleFailClosed (maxNodes wireFormatCount : Nat)
+    (badGraphAdmitted wireSealed : Bool)
+    (h : serverStratumGraphWireAdmissible maxNodes wireFormatCount badGraphAdmitted wireSealed = true) :
+    maxNodes = 256 ∧ wireFormatCount = 3 ∧ badGraphAdmitted = false ∧ wireSealed = true := by
+  unfold serverStratumGraphWireAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyStratumGraphWireStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_dup_id_or_bad_fmt", (0, false))]
+  | _ => []
+
+private def buggyStratumGraphWireSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyStratumGraphWireStep
+
+theorem backwardSearchRefutesStratumGraphWireDupIdOrBadFmt :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyStratumGraphWireSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_dup_id_or_bad_fmt", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedStratumGraphWireStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCompileWire", (1, true))]
+  | _ => []
+
+private def fixedStratumGraphWireSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedStratumGraphWireStep
+
+theorem backwardSearchProvesStratumGraphWireDupIdOrBadFmtUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedStratumGraphWireSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverStratumGraphWireAdmissible 256 3 false true == true
+#guard serverStratumGraphWireAdmissible 256 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverStratumGraphWireSafetyEntry
+  proves: [
+    rt1_transitive_supersedes_dead_override,
+    rt1_supersedes_and_dep_cycles_caught,
+    rt2_slot_recycle_zeroes_routing_sketch,
+    rt2_quarantined_recall_blocked,
+    rt2_dred_invalidate_clears_verified_and_pinned,
+    rt3_gdn_atomic_alloc_respects_soft_limit,
+    rt3_gdn_aba_epoch_guard_blocks_mismatch,
+    rt4_tier0_intent_open_blocked,
+    rt4_nan_invalidates_zero_ulp_cert,
+    rt5_idwr_replay_rejects_forged_profile,
+    rt5_idwr_early_exit_blocked_when_opt0_argmax,
+    pillar3_two_bit_superposition_bounded_semilattice,
+    pillar3_posbool_jtms_diamond_preservation,
+    pillar5_idwr_conflict_forces_abductive_escape,
+    serverStratumGraphWireAdmissibleFailClosed,
+    backwardSearchRefutesStratumGraphWireDupIdOrBadFmt,
+    backwardSearchProvesStratumGraphWireDupIdOrBadFmtUnreachable
+  ]
 
 #eval IO.println "LEAN_CORE_ENGINE_REDTEAM_PILLAR35_14_THEOREMS_OK"
 

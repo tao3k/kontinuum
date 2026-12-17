@@ -33,15 +33,38 @@
                  agent-shield-turns-projection-admissible?))
 
 (export
+  +idwr-max-context-graph-nodes+
+  idwr-stratum-graph-wire-format-known?
+  idwr-stratum-graph-wire-sealed?
   idwr-compile-request-turns-wire!
   idwr-compile-request-turns-wire-with-defeats!
   idwr-stratum-graph-telemetry
   idwr-stratum-graph-fault-count
   reset-idwr-stratum-graph-stats!)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (def +idwr-max-context-graph-nodes+ 256)
 (def +idwr-turn-role-prefix+ (string (integer->char 1)))
 (def +idwr-turn-role-suffix+ (string (integer->char 2)))
+(def +sg-absent+ (gensym 'sg-absent))
+
+;; Load-time immutable O(1) string LUT for supported C4 wire projection formats.
+(def +idwr-valid-wire-formats+
+  (let ((t (make-hash-table)))
+    (hash-put! t "compact-canonical" #t)
+    (hash-put! t "sorted-json" #t)
+    (hash-put! t "canonical-sexpr" #t)
+    t))
+
+(def (idwr-stratum-graph-wire-format-known? fmt) => :boolean
+  (and (string? fmt) (hash-key? +idwr-valid-wire-formats+ fmt)))
+
+(def (idwr-stratum-graph-wire-sealed?) => :boolean
+  (and (fx= +idwr-max-context-graph-nodes+ 256)
+       (fx= (hash-length +idwr-valid-wire-formats+) 3)
+       (fx= (string-length +idwr-turn-role-prefix+) 1)
+       (fx= (string-length +idwr-turn-role-suffix+) 1)))
 
 (def %sg-graph-cones        (make-atomic-fxbox 0))
 (def %sg-dred-defeated      (make-atomic-fxbox 0))
@@ -91,52 +114,69 @@
   transparent: #t
   final: #t)
 
+;; Single-probe hash field extractors avoiding redundant `hash-key?` + `hash-get`.
 (def (%opt-str obj (k : :string) (defv : :string)) => :string
-  (let ((v (and (hash-table? obj) (hash-key? obj k) (hash-get obj k))))
-    (if (string? v) v defv)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj k +sg-absent+)))
+      (if (string? v) v defv))
+    defv))
 
 (def (%opt-str-list obj (k : :string)) => :list
-  (let ((v (and (hash-table? obj) (hash-key? obj k) (hash-get obj k))))
-    (if (list? v)
-      (let lp ((xs v) (acc '()))
-        (if (null? xs)
-          (reverse acc)
-          (lp (cdr xs)
-              (if (and (string? (car xs)) (fx> (string-length (car xs)) 0))
-                (cons (car xs) acc)
-                acc))))
-      '())))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj k +sg-absent+)))
+      (if (list? v)
+        (let lp ((xs v) (acc '()))
+          (if (null? xs)
+            (reverse acc)
+            (let ((item (car xs)))
+              (lp (cdr xs)
+                  (if (and (string? item) (fx> (string-length item) 0))
+                    (cons item acc)
+                    acc)))))
+        '()))
+    '()))
 
 (def (%opt-fx obj (k : :string) (defv : :fixnum)) => :fixnum
-  (let ((v (and (hash-table? obj) (hash-key? obj k) (hash-get obj k))))
-    (if (and (fixnum? v) (fx>= v 0)) v defv)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj k +sg-absent+)))
+      (if (and (fixnum? v) (fx>= v 0)) v defv))
+    defv))
 
 (def (%opt-bool obj (k : :string) (defv : :boolean)) => :boolean
-  (let ((v (and (hash-table? obj) (hash-key? obj k) (hash-get obj k))))
-    (if (boolean? v) v defv)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj k +sg-absent+)))
+      (if (boolean? v) v defv))
+    defv))
 
+;; Single-pass output-string wire serializer avoiding O(N) intermediate string allocations.
 (def (%plain-messages->turns-wire (msgs : :list) (fallback-body : :string)) => :string
-  (let lp ((ms msgs) (acc '()))
-    (if (null? ms)
-      (let ((out (apply string-append (reverse acc))))
-        (if (fx> (string-length out) 0) out fallback-body))
-      (let* ((m (car ms))
-             (role (if (hash-table? m) (%opt-str m "role" "user") "user"))
-             (content (if (hash-table? m) (%opt-str m "content" "") "")))
-        (lp (cdr ms)
-            (cons (string-append +idwr-turn-role-prefix+ role
-                                 +idwr-turn-role-suffix+ content)
-                  acc))))))
+  (if (null? msgs)
+    fallback-body
+    (let ((out (open-output-string)))
+      (let lp ((ms msgs))
+        (if (null? ms)
+          (let ((s (get-output-string out)))
+            (if (fx> (string-length s) 0) s fallback-body))
+          (let* ((m (car ms))
+                 (role (if (hash-table? m) (%opt-str m "role" "user") "user"))
+                 (content (if (hash-table? m) (%opt-str m "content" "") "")))
+            (write-string +idwr-turn-role-prefix+ out)
+            (write-string role out)
+            (write-string +idwr-turn-role-suffix+ out)
+            (write-string content out)
+            (lp (cdr ms))))))))
 
 (def (%append-query-turns (prefix-wire : :string) req) => :string
-  (let ((msgs (and (hash-table? req) (hash-get req "messages")))
-        (pmpt (and (hash-table? req) (hash-get req "prompt"))))
-    (cond
-     ((and (list? msgs) (pair? msgs))
-      (string-append prefix-wire (%plain-messages->turns-wire msgs "")))
-     ((and (string? pmpt) (fx> (string-length pmpt) 0))
-      (string-append prefix-wire +idwr-turn-role-prefix+ "user" +idwr-turn-role-suffix+ pmpt))
-     (else prefix-wire))))
+  (if (not (hash-table? req))
+    prefix-wire
+    (let ((msgs (hash-ref req "messages" +sg-absent+))
+          (pmpt (hash-ref req "prompt" +sg-absent+)))
+      (cond
+       ((and (list? msgs) (pair? msgs))
+        (string-append prefix-wire (%plain-messages->turns-wire msgs "")))
+       ((and (string? pmpt) (fx> (string-length pmpt) 0))
+        (string-append prefix-wire +idwr-turn-role-prefix+ "user" +idwr-turn-role-suffix+ pmpt))
+       (else prefix-wire)))))
 
 (def (%parse-graph-node raw)
   (and (hash-table? raw)
@@ -147,118 +187,133 @@
                      (version    (fxmax 1 (%opt-fx raw "version" 1)))
                      (parents    (%opt-str-list raw "parents"))
                      (deps       (%opt-str-list raw "deps"))
-                     (sup-raw    (and (hash-key? raw "supersedes") (hash-get raw "supersedes")))
+                     (sup-raw    (hash-ref raw "supersedes" +sg-absent+))
                      (supersedes (and (string? sup-raw) (fx> (string-length sup-raw) 0) sup-raw))
                      (suffix?    (%opt-bool raw "suffix" (fx= stratum 0)))
                      (role       (%opt-str raw "role" (if (fx= stratum 0) "system" "user")))
-                     (payload    (cond
-                                  ((hash-key? raw "payload") (hash-get raw "payload"))
-                                  ((hash-key? raw "content") (hash-get raw "content"))
-                                  (else "")))
+                     (p-raw      (hash-ref raw "payload" +sg-absent+))
+                     (payload    (if (not (eq? p-raw +sg-absent+))
+                                   p-raw
+                                   (let ((c-raw (hash-ref raw "content" +sg-absent+)))
+                                     (if (eq? c-raw +sg-absent+) "" c-raw))))
                      (h          (c4-fnv1a-64-string
                                    (string-append id ":" (number->string version) ":"
                                                   (c4-sexpr->canonical-string payload)))))
                 (make-%sg-node id stratum epoch version parents deps supersedes suffix? role payload h))))))
 
 (def (%compile-context-graph! req cg)
-  (let* ((root-id    (%opt-str cg "root_id" ""))
-         (wf         (%opt-str cg "wire_format" "compact-canonical"))
-         (raw-nodes  (let ((ns (and (hash-key? cg "nodes") (hash-get cg "nodes"))))
-                       (if (list? ns) ns '())))
-         (node-count (length raw-nodes))
-         (drop-ids   (append (%opt-str-list cg "compact_drop_ids")
-                             (%opt-str-list cg "defeated_ids")))
-         (all-tbl    (make-hash-table))
-         (parse-bad? #f))
-    (for-each
-      (lambda (rn)
-        (let ((nd (%parse-graph-node rn)))
-          (if nd
-            (hash-put! all-tbl (%sg-node-id nd) nd)
-            (set! parse-bad? #t))))
-      raw-nodes)
-    (if (or parse-bad? (fx= (string-length root-id) 0) (not (hash-get all-tbl root-id)))
-      (begin
-        (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-        (values #f "" '() "invalid-context-graph" "root_id missing or malformed node in context_graph"))
-      ;; 1. DReD transitive defeat closure across epistemic `deps` and `supersedes`.
-      ;;    Nodes listing a defeated node in `deps` (or `supersedes`) are transitively
-      ;;    defeated (`0%` DReD bleed); structural `parents` of surviving focus roots
-      ;;    cleanly prune defeated branches while preserving surviving ancestor strata.
-      (let* ((dred-ids (if (null? drop-ids)
-                         '()
-                         (c4-transitive-invalidated-ids
-                           all-tbl drop-ids
-                           %sg-node-deps
-                           %sg-node-supersedes)))
-             (dred-ht  (make-hash-table)))
-        (for-each (lambda (did) (hash-put! dred-ht did #t)) dred-ids)
-        (when (pair? dred-ids)
-          (atomic-fxbox-fetch-add! %sg-dred-defeated (length dred-ids) (memory-order acquire-release)))
-        (if (hash-get dred-ht root-id)
+  (let* ((root-id   (%opt-str cg "root_id" ""))
+         (wf        (%opt-str cg "wire_format" "compact-canonical"))
+         (ns-raw    (hash-ref cg "nodes" +sg-absent+))
+         (raw-nodes (if (list? ns-raw) ns-raw '()))
+         (node-count (length raw-nodes)))
+    (cond
+     ((not (idwr-stratum-graph-wire-format-known? wf))
+      (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
+      (values #f "" '() "invalid-wire-format" "unsupported wire_format in context_graph"))
+     ((or (not (list? ns-raw))
+          (fx= node-count 0)
+          (fx> node-count +idwr-max-context-graph-nodes+))
+      (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
+      (values #f "" '() "invalid-context-graph"
+              "context_graph nodes missing, empty, or exceeds max node bound"))
+     (else
+      (let* ((drop-ids   (append (%opt-str-list cg "compact_drop_ids")
+                                 (%opt-str-list cg "defeated_ids")))
+             (all-tbl    (make-hash-table))
+             (parse-bad? #f)
+             (dup-id?    #f))
+        (for-each
+          (lambda (rn)
+            (let ((nd (%parse-graph-node rn)))
+              (cond
+               ((not nd) (set! parse-bad? #t))
+               ((hash-key? all-tbl (%sg-node-id nd)) (set! dup-id? #t))
+               (else (hash-put! all-tbl (%sg-node-id nd) nd)))))
+          raw-nodes)
+        (if (or parse-bad? dup-id? (fx= (string-length root-id) 0) (not (hash-get all-tbl root-id)))
           (begin
             (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-            (values #f "" dred-ids "dred-cone-empty" "context_graph root_id was defeated by DReD"))
-          ;; 2. Build surviving node table (filtering defeated parents from non-defeated nodes
-          ;;    only when explicitly dropped as optional peers; parents in `deps` already propagated
-          ;;    transitively into `dred-ht` above!).
-          (let ((surv-tbl (make-hash-table))
-                (miss?    #f)
-                (cyc?     #f))
-            (hash-for-each
-              (lambda (nid nd)
-                (unless (hash-get dred-ht nid)
-                  (let ((live-ps (let lp ((ps (%sg-node-parents nd)) (acc '()))
-                                   (if (null? ps)
-                                     (reverse acc)
-                                     (let ((p (car ps)))
-                                       (cond
-                                        ((not (hash-get all-tbl p)) (set! miss? #t) (lp (cdr ps) acc))
-                                        ((hash-get dred-ht p) (lp (cdr ps) acc))
-                                        (else (lp (cdr ps) (cons p acc)))))))))
-                    (hash-put! surv-tbl nid
-                      (make-%sg-node (%sg-node-id nd) (%sg-node-stratum nd) (%sg-node-epoch nd)
-                                     (%sg-node-version nd) live-ps (%sg-node-deps nd)
-                                     (%sg-node-supersedes nd) (%sg-node-suffix? nd)
-                                     (%sg-node-role nd) (%sg-node-payload nd) (%sg-node-hash nd))))))
-              all-tbl)
-            (let ((mro (if miss?
-                         '()
-                         (with-catch
-                           (lambda (_e)
-                             (atomic-fxbox-fetch-add! %sg-faults 1 (memory-order acquire-release))
-                             (set! cyc? #t)
-                             '())
-                           (lambda ()
-                             (c4-linearize-node-table
-                               surv-tbl root-id
-                               %sg-node-id %sg-node-stratum %sg-node-epoch %sg-node-hash
-                               %sg-node-suffix? %sg-node-parents))))))
-              (let* ((cone-ids (reverse mro))
-                     (def-in   (let lp ((xs cone-ids) (k 0))
-                                 (if (null? xs) k
-                                   (lp (cdr xs) (if (hash-get dred-ht (car xs)) (fx+ k 1) k)))))
-                     (ok?      (stratum-graph-cone-admissible?
-                                 node-count +idwr-max-context-graph-nodes+ cyc? miss?
-                                 (length cone-ids) def-in)))
-                (if (not ok?)
-                  (begin
-                    (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
-                    (values #f "" dred-ids "invalid-context-graph"
-                            (if cyc? "cycle detected in context_graph"
-                              "context_graph failed C4/DReD admissibility")))
-                  (let* ((wire-parts
-                           (map (lambda (cid)
-                                  (let* ((nd  (hash-get surv-tbl cid))
-                                         (txt (c4-render-node-wire-fields
-                                                (%sg-node-id nd) (%sg-node-version nd)
-                                                (%sg-node-supersedes nd) (%sg-node-payload nd) wf)))
-                                    (string-append +idwr-turn-role-prefix+ (%sg-node-role nd)
-                                                   +idwr-turn-role-suffix+ txt)))
-                                cone-ids))
-                         (full-wire (%append-query-turns (apply string-append wire-parts) req)))
-                    (atomic-fxbox-fetch-add! %sg-graph-cones 1 (memory-order acquire-release))
-                    (values #t full-wire dred-ids "" "")))))))))))
+            (values #f "" '() "invalid-context-graph"
+                    (if dup-id?
+                      "duplicate node id in context_graph"
+                      "root_id missing or malformed node in context_graph")))
+          ;; 1. DReD transitive defeat closure across epistemic `deps` and `supersedes`.
+          (let* ((dred-ids (if (null? drop-ids)
+                             '()
+                             (c4-transitive-invalidated-ids
+                               all-tbl drop-ids
+                               %sg-node-deps
+                               %sg-node-supersedes)))
+                 (dred-ht  (make-hash-table)))
+            (for-each (lambda (did) (hash-put! dred-ht did #t)) dred-ids)
+            (when (pair? dred-ids)
+              (atomic-fxbox-fetch-add! %sg-dred-defeated (length dred-ids) (memory-order acquire-release)))
+            (if (hash-get dred-ht root-id)
+              (begin
+                (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
+                (values #f "" dred-ids "dred-cone-empty" "context_graph root_id was defeated by DReD"))
+              ;; 2. Build surviving node table while checking missing parent references.
+              (let ((surv-tbl (make-hash-table))
+                    (miss?    #f)
+                    (cyc?     #f))
+                (hash-for-each
+                  (lambda (nid nd)
+                    (unless (hash-get dred-ht nid)
+                      (let ((live-ps (let lp ((ps (%sg-node-parents nd)) (acc '()))
+                                       (if (null? ps)
+                                         (reverse acc)
+                                         (let ((p (car ps)))
+                                           (cond
+                                            ((not (hash-get all-tbl p)) (set! miss? #t) (lp (cdr ps) acc))
+                                            ((hash-get dred-ht p) (lp (cdr ps) acc))
+                                            (else (lp (cdr ps) (cons p acc)))))))))
+                        (hash-put! surv-tbl nid
+                          (make-%sg-node (%sg-node-id nd) (%sg-node-stratum nd) (%sg-node-epoch nd)
+                                         (%sg-node-version nd) live-ps (%sg-node-deps nd)
+                                         (%sg-node-supersedes nd) (%sg-node-suffix? nd)
+                                         (%sg-node-role nd) (%sg-node-payload nd) (%sg-node-hash nd))))))
+                  all-tbl)
+                (let ((mro (if miss?
+                             '()
+                             (with-catch
+                               (lambda (_e)
+                                 (atomic-fxbox-fetch-add! %sg-faults 1 (memory-order acquire-release))
+                                 (set! cyc? #t)
+                                 '())
+                               (lambda ()
+                                 (c4-linearize-node-table
+                                   surv-tbl root-id
+                                   %sg-node-id %sg-node-stratum %sg-node-epoch %sg-node-hash
+                                   %sg-node-suffix? %sg-node-parents))))))
+                  (let* ((cone-ids (reverse mro))
+                         (def-in   (let lp ((xs cone-ids) (k 0))
+                                     (if (null? xs) k
+                                       (lp (cdr xs) (if (hash-get dred-ht (car xs)) (fx+ k 1) k)))))
+                         (ok?      (stratum-graph-cone-admissible?
+                                     node-count +idwr-max-context-graph-nodes+ cyc? miss?
+                                     (length cone-ids) def-in)))
+                    (if (not ok?)
+                      (begin
+                        (atomic-fxbox-fetch-add! %sg-dred-rejects 1 (memory-order acquire-release))
+                        (values #f "" dred-ids "invalid-context-graph"
+                                (if cyc? "cycle detected in context_graph"
+                                  "context_graph failed C4/DReD admissibility")))
+                      (let ((out (open-output-string)))
+                        (for-each
+                          (lambda (cid)
+                            (let* ((nd  (hash-get surv-tbl cid))
+                                   (txt (c4-render-node-wire-fields
+                                          (%sg-node-id nd) (%sg-node-version nd)
+                                          (%sg-node-supersedes nd) (%sg-node-payload nd) wf)))
+                              (write-string +idwr-turn-role-prefix+ out)
+                              (write-string (%sg-node-role nd) out)
+                              (write-string +idwr-turn-role-suffix+ out)
+                              (write-string txt out)))
+                          cone-ids)
+                        (let ((full-wire (%append-query-turns (get-output-string out) req)))
+                          (atomic-fxbox-fetch-add! %sg-graph-cones 1 (memory-order acquire-release))
+                          (values #t full-wire dred-ids "" "")))))))))))))))
 
 (def (%compile-shielded-messages! req (msgs : :list) (fallback-body : :string))
   (let* ((reloc?  (agent-shield-option-bool req "relocate_volatile" #t))
@@ -287,19 +342,21 @@
 ;; for surgical per-cone L0 Epistemic TLB revocation (`0%` stale bleed, `0%` collateral).
 ;; Returns `(values ok? turns-wire dred-ids err-code err-detail)`.
 (def (idwr-compile-request-turns-wire-with-defeats! req (fallback-body : :string))
-  (cond
-   ((and (hash-table? req) (hash-table? (hash-get req "context_graph")))
-    (%compile-context-graph! req (hash-get req "context_graph")))
-   ((and (hash-table? req) (list? (hash-get req "messages")) (pair? (hash-get req "messages")))
-    (let ((msgs (hash-get req "messages")))
-      (if (agent-shield-active-for-obj? req #f)
-        (let-values (((ok? wire ec ed) (%compile-shielded-messages! req msgs fallback-body)))
-          (values ok? wire '() ec ed))
-        (values #t (%plain-messages->turns-wire msgs fallback-body) '() "" ""))))
-   ((and (hash-table? req) (string? (hash-get req "prompt")))
-    (values #t (hash-get req "prompt") '() "" ""))
-   (else
-    (values #t fallback-body '() "" ""))))
+  (if (not (hash-table? req))
+    (values #t fallback-body '() "" "")
+    (let ((cg (hash-ref req "context_graph" +sg-absent+)))
+      (if (hash-table? cg)
+        (%compile-context-graph! req cg)
+        (let ((msgs (hash-ref req "messages" +sg-absent+)))
+          (if (and (list? msgs) (pair? msgs))
+            (if (agent-shield-active-for-obj? req #f)
+              (let-values (((ok? wire ec ed) (%compile-shielded-messages! req msgs fallback-body)))
+                (values ok? wire '() ec ed))
+              (values #t (%plain-messages->turns-wire msgs fallback-body) '() "" ""))
+            (let ((pmpt (hash-ref req "prompt" +sg-absent+)))
+              (if (string? pmpt)
+                (values #t pmpt '() "" "")
+                (values #t fallback-body '() "" "")))))))))
 
 (def (idwr-compile-request-turns-wire! req (fallback-body : :string))
   (let-values (((ok? wire _dreds ec ed) (idwr-compile-request-turns-wire-with-defeats! req fallback-body)))

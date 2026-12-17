@@ -26,7 +26,7 @@
 ;;;     while emitting per-stage counts via `Std.Telemetry`'s capability effect.
 
 (import :std/interface
-        (only-in :clan/poo/object .def .@ .call object?)
+        (only-in :clan/poo/object .def .@ .call object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/ops/fusion-syntax
@@ -34,6 +34,12 @@
         "types.ss")
 
 (export
+  ;; Sealed domain LUT predicates
+  pipeline-outcome-status-known?
+  pipeline-stage-clause-known?
+  pipeline-stage-element?
+  std-pipelines-stages-sealed?
+
   ;; Open CLOS-MOP Stage Generics (+ `$clos-generic` for cross-module extension)
   pipeline-stage-names       pipeline-stage-names$clos-generic
   pipeline-stage-admissible? pipeline-stage-admissible?$clos-generic
@@ -53,6 +59,31 @@
   run-pipeline-stages
   define-pipeline-stage
   define-composed-pipeline)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time immutable O(1) `eq?` LUTs for pipeline statuses and stage grammar clauses.
+(def +pipeline-outcome-status-set+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'completed #t)
+    (hash-put! t 'short-circuited #t)
+    (hash-put! t 'rejected #t)
+    t))
+
+(def +pipeline-stage-clause-set+
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (k) (hash-put! t k #t))
+              '(feature: implementation: stage-name: guard: step: slots:))
+    t))
+
+(def (pipeline-outcome-status-known? status) => :boolean
+  (and (symbol? status) (hash-key? +pipeline-outcome-status-set+ status)))
+
+(def (pipeline-stage-clause-known? clause-kw) => :boolean
+  (and (keyword? clause-kw) (hash-key? +pipeline-stage-clause-set+ clause-kw)))
+
+(def (pipeline-stage-element? st) => :boolean
+  (if (or (is-PipelineStageIface? st) (object? st)) #t #f))
 
 ;; ============================================================================
 ;; 1. Open CLOS-MOP Stage Generics & Extensible POO Stage Mixins
@@ -83,6 +114,21 @@
 
 (.def (ObservabilityStageMixin. self [PipelineStageBase.])
   metric-tag: 'pipeline-stage-invocations)
+
+;; Eagerly materialize concrete POO stage prototypes at load time for multicore safety.
+(for-each force-object
+          (list PipelineStageBase.
+                GuardStageMixin.
+                ShortCircuitStageMixin.
+                ObservabilityStageMixin.))
+
+(def (std-pipelines-stages-sealed?) => :boolean
+  (and (eq? (.@ PipelineStageBase. stage-name) 'unnamed-stage)
+       (eq? (.@ GuardStageMixin. guard-stage?) #t)
+       (eq? (.@ ShortCircuitStageMixin. can-short-circuit?) #t)
+       (eq? (.@ ObservabilityStageMixin. metric-tag) 'pipeline-stage-invocations)
+       (fx= (hash-length +pipeline-outcome-status-set+) 3)
+       (fx= (hash-length +pipeline-stage-clause-set+) 6)))
 
 (.defmethod (pipeline-stage-names (st (prototype PipelineStageBase.)))
   (qualifier policy-append)
@@ -135,8 +181,8 @@
 
 ;; Executes an ordered list of stages (either POO `PipelineStageBase.`
 ;; prototypes OR native `PipelineStageIface` structs) under `regime` with:
-;;   - Fail-closed admission check per stage (`pipeline-stage-admissible?` /
-;;     `PipelineStageIface-stage-admissible?`).
+;;   - Fail-closed stage element and telemetry-sink contract validation.
+;;   - Single-cast `PipelineStageIface` vtable dispatch and immutable `visited` loop accumulator.
 ;;   - Zero-capture SRFI-226 `with-epistemic-escape` instant short-circuit
 ;;     when a stage invokes `(escape! value)`.
 ;;   - Optional zero-capture `Std.Telemetry` sink emission (`telemetry-sink:`).
@@ -144,46 +190,57 @@
                           ctx
                           regime: (regime EpistemicServingRegime.)
                           telemetry-sink: (sink #f))
-  (let ((visited '()))
-    (let ((run-body
-            (lambda (tel-cap)
-              (with-epistemic-escape (short-circuit!)
-                (let lp ((rest stages) (cur ctx))
-                  (if (null? rest)
-                    (make-pipeline-outcome
-                      'completed
-                      (if (pair? visited) (car visited) 'empty)
-                      cur
-                      #f
-                      (reverse visited))
-                    (let* ((st (car rest))
-                           (is-iface? (is-PipelineStageIface? st))
-                           (sname (if is-iface?
-                                    (PipelineStageIface-stage-name (cast PipelineStageIface st))
-                                    (.@ st stage-name)))
-                           (ok?   (if is-iface?
-                                    (PipelineStageIface-stage-admissible? (cast PipelineStageIface st) cur)
-                                    (pipeline-stage-admissible? st cur))))
-                      (set! visited (cons sname visited))
-                      (when tel-cap
-                        (record-telemetry-metric! tel-cap sname 1))
-                      (if (not ok?)
-                        (short-circuit!
-                          (make-pipeline-outcome 'rejected sname cur #t (reverse visited)))
-                        (let ((next-val
-                                (if is-iface?
-                                  (PipelineStageIface-stage-run (cast PipelineStageIface st) cur)
-                                  (let ((sfn (.@ st step-fn)))
-                                    (sfn cur (lambda (val)
-                                               (when tel-cap
-                                                 (record-telemetry-metric! tel-cap 'pipeline-short-circuits 1))
-                                               (short-circuit!
-                                                 (make-pipeline-outcome 'short-circuited sname val #t (reverse visited)))))))))
-                          (lp (cdr rest) next-val))))))))))
-      (if (and sink (is-TelemetrySinkIface? sink))
-        (with-telemetry-sink (tcap sink)
-          (run-body tcap))
-        (run-body #f)))))
+  (when (and sink (not (is-TelemetrySinkIface? sink)))
+    (error "run-pipeline-stages: telemetry-sink must satisfy TelemetrySinkIface or be #f" sink))
+  (unless (object? regime)
+    (error "run-pipeline-stages: regime must be a ServingRegime POO object" regime))
+  (let ((run-body
+          (lambda (tel-cap)
+            (with-epistemic-escape (short-circuit!)
+              (let lp ((rest stages) (cur ctx) (visited '()))
+                (if (null? rest)
+                  (make-pipeline-outcome
+                    'completed
+                    (if (pair? visited) (car visited) 'empty)
+                    cur
+                    #f
+                    (reverse visited))
+                  (let ((st (car rest)))
+                    (cond
+                     ((is-PipelineStageIface? st)
+                      (let* ((iface (cast PipelineStageIface st))
+                             (sname (PipelineStageIface-stage-name iface))
+                             (next-visited (cons sname visited)))
+                        (when tel-cap
+                          (record-telemetry-metric! tel-cap sname 1))
+                        (if (not (PipelineStageIface-stage-admissible? iface cur))
+                          (short-circuit!
+                            (make-pipeline-outcome 'rejected sname cur #t (reverse next-visited)))
+                          (lp (cdr rest)
+                              (PipelineStageIface-stage-run iface cur)
+                              next-visited))))
+                     ((object? st)
+                      (let* ((sname (.@ st stage-name))
+                             (next-visited (cons sname visited)))
+                        (when tel-cap
+                          (record-telemetry-metric! tel-cap sname 1))
+                        (if (not (pipeline-stage-admissible? st cur))
+                          (short-circuit!
+                            (make-pipeline-outcome 'rejected sname cur #t (reverse next-visited)))
+                          (let* ((sfn (.@ st step-fn))
+                                 (next-val
+                                   (sfn cur (lambda (val)
+                                              (when tel-cap
+                                                (record-telemetry-metric! tel-cap 'pipeline-short-circuits 1))
+                                              (short-circuit!
+                                                (make-pipeline-outcome 'short-circuited sname val #t (reverse next-visited)))))))
+                            (lp (cdr rest) next-val next-visited)))))
+                     (else
+                      (error "run-pipeline-stages: invalid stage element" st))))))))))
+    (if sink
+      (with-telemetry-sink (tcap sink)
+        (run-body tcap))
+      (run-body #f))))
 
 ;; ============================================================================
 ;; 4. Hygienic Declarative Stage & Composed Pipeline Macros (`syntax-case`)
@@ -239,12 +296,30 @@
                    step-fn:             (lambda (s-ctx s-esc) sb ...)
                    esl ...))))
          (syntax-case (car rest) ()
-           ((feature: f)                 (lp (cdr rest) #'f impl sname guard-ctx guard-body step-ctx step-esc step-body extra-slots))
-           ((implementation: i)          (lp (cdr rest) feat #'i sname guard-ctx guard-body step-ctx step-esc step-body extra-slots))
-           ((stage-name: sn)             (lp (cdr rest) feat impl #'sn guard-ctx guard-body step-ctx step-esc step-body extra-slots))
-           ((guard: (gc) gb ...)         (lp (cdr rest) feat impl sname #'gc (syntax->list #'(gb ...)) step-ctx step-esc step-body extra-slots))
-           ((step: (sc se) sb ...)       (lp (cdr rest) feat impl sname guard-ctx guard-body #'sc #'se (syntax->list #'(sb ...)) extra-slots))
-           ((slots: s ...)               (lp (cdr rest) feat impl sname guard-ctx guard-body step-ctx step-esc step-body (syntax->list #'(s ...))))
+           ((feature: f)
+            (begin
+              (when feat (raise-syntax-error 'define-pipeline-stage "duplicate (feature: ...)" stx (car rest)))
+              (lp (cdr rest) #'f impl sname guard-ctx guard-body step-ctx step-esc step-body extra-slots)))
+           ((implementation: i)
+            (begin
+              (when impl (raise-syntax-error 'define-pipeline-stage "duplicate (implementation: ...)" stx (car rest)))
+              (lp (cdr rest) feat #'i sname guard-ctx guard-body step-ctx step-esc step-body extra-slots)))
+           ((stage-name: sn)
+            (begin
+              (when sname (raise-syntax-error 'define-pipeline-stage "duplicate (stage-name: ...)" stx (car rest)))
+              (lp (cdr rest) feat impl #'sn guard-ctx guard-body step-ctx step-esc step-body extra-slots)))
+           ((guard: (gc) gb ...)
+            (begin
+              (when guard-body (raise-syntax-error 'define-pipeline-stage "duplicate (guard: ...)" stx (car rest)))
+              (lp (cdr rest) feat impl sname #'gc (syntax->list #'(gb ...)) step-ctx step-esc step-body extra-slots)))
+           ((step: (sc se) sb ...)
+            (begin
+              (when step-body (raise-syntax-error 'define-pipeline-stage "duplicate (step: ...)" stx (car rest)))
+              (lp (cdr rest) feat impl sname guard-ctx guard-body #'sc #'se (syntax->list #'(sb ...)) extra-slots)))
+           ((slots: s ...)
+            (begin
+              (when (pair? extra-slots) (raise-syntax-error 'define-pipeline-stage "duplicate (slots: ...)" stx (car rest)))
+              (lp (cdr rest) feat impl sname guard-ctx guard-body step-ctx step-esc step-body (syntax->list #'(s ...)))))
            (_ (raise-syntax-error 'define-pipeline-stage "invalid clause" stx (car rest)))))))))
 
 ;; Syntax:

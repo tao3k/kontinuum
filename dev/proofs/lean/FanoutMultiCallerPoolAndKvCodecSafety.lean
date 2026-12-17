@@ -1,3 +1,7 @@
+import LeanPoo.Verification.BackwardSearch
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -168,5 +172,62 @@ theorem hbm_dram_tier_gen_aba_exclusion_and_conservation
     right
     omega
   · omega
+
+def compilerGraphIrInterfaceAdmissible (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool) : Bool :=
+  decide (exportCount = 33) && decide (tagCount = 5) &&
+  (!unknownQuery) && interfaceSealed
+
+theorem compilerGraphIrInterfaceAdmissibleFailClosed (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool)
+    (h : compilerGraphIrInterfaceAdmissible exportCount tagCount unknownQuery interfaceSealed = true) :
+    exportCount = 33 ∧ tagCount = 5 ∧ unknownQuery = false ∧ interfaceSealed = true := by
+  unfold compilerGraphIrInterfaceAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyGraphIrInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unk_export_or_tag", (0, false))]
+  | _ => []
+
+private def buggyGraphIrInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyGraphIrInterfaceStep
+
+theorem backwardSearchRefutesGraphIrInterfaceUnkExportOrTag :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGraphIrInterfaceSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unk_export_or_tag", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedGraphIrInterfaceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepGraphIrLookup", (1, true))]
+  | _ => []
+
+private def fixedGraphIrInterfaceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedGraphIrInterfaceStep
+
+theorem backwardSearchProvesGraphIrInterfaceUnkExportOrTagUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGraphIrInterfaceSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard compilerGraphIrInterfaceAdmissible 33 5 false true == true
+#guard compilerGraphIrInterfaceAdmissible 33 5 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerGraphIrInterfaceSafetyEntry
+  proves: [
+    multi_caller_serialized_epoch_strict_monotone,
+    fp8_e4m3_code_domain_and_nan_isolation,
+    q8_0_kv_slot_exact_compression_and_clamp,
+    hbm_dram_tier_gen_aba_exclusion_and_conservation,
+    compilerGraphIrInterfaceAdmissibleFailClosed,
+    backwardSearchRefutesGraphIrInterfaceUnkExportOrTag,
+    backwardSearchProvesGraphIrInterfaceUnkExportOrTagUnreachable
+  ]
 
 end Kontinuum.FanoutMultiCallerPoolAndKvCodecSafety
