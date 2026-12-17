@@ -1,0 +1,36 @@
+{
+  "name": "std-substrate-residency-port-cap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_substrate_residency_port_cap_safety_spec.qnt",
+  "main": "std_substrate_residency_port_cap_safety_spec",
+  "sources": [
+    "std/contracts/substrate-residency-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slices-5-and-cas-corner",
+      "predicate": "residencySliceCount == 5 and not(negBudgetOrPlvlAdmitted) and portCapSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-budget-or-plvl",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-budget-or-plvl",
+      "traceFile": "dev/proofs/attacks/std-substrate-residency-port-cap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

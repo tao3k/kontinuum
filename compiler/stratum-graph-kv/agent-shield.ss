@@ -35,16 +35,23 @@
         agent-shield-stratify-messages
         agent-shield-render-stratified
         agent-shield-build-receipt
-        agent-shield-compile-chat)
+        agent-shield-compile-chat
+        agent-shield-volatile-tag-known?
+        agent-shield-volatile-tag-count
+        agent-shield-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 ;; ============================================================================
 ;; 1. Pure String & JSON Helpers (Zero External Dependencies)
 ;; ============================================================================
 
+(def +hget-absent+ (gensym 'shield-absent))
+
 (def (%hget obj (key : :string))
-  (if (and (hash-table? obj) (hash-key? obj key))
-    (let ((v (hash-ref obj key)))
-      (if (void? v) #f v))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj key +hget-absent+)))
+      (if (or (eq? v +hget-absent+) (void? v)) #f v))
     #f))
 
 (def (%char-ascii-lower (c : :char)) => :char
@@ -128,25 +135,24 @@
 (def (agent-shield-option-bool obj (key : :string) (default-val : :boolean))
   => :boolean
   (let ((as (%hget obj "agent_shield")))
-    (if (and (hash-table? as) (hash-key? as key) (boolean? (hash-ref as key)))
-      (hash-ref as key)
+    (if (hash-table? as)
+      (let ((v (hash-ref as key +hget-absent+)))
+        (if (boolean? v) v default-val))
       default-val)))
 
 (def (agent-shield-active-for-obj? obj (env-default? : :boolean := #f))
   => :boolean
   (if (not (hash-table? obj))
     #f
-    (let ((has-explicit? (and (hash-key? obj "c4_shield")
-                              (boolean? (hash-ref obj "c4_shield"))))
+    (let ((explicit-v (hash-ref obj "c4_shield" +hget-absent+))
           (as-obj (%hget obj "agent_shield"))
           (cart-obj (%hget obj "kv_cartridge"))
           (msgs (%hget obj "messages")))
       (cond
-       (has-explicit? (hash-ref obj "c4_shield"))
-       ((and (hash-table? as-obj) (hash-key? as-obj "enabled")
-             (boolean? (hash-ref as-obj "enabled")))
-        (hash-ref as-obj "enabled"))
-       ((hash-table? as-obj) #t)
+       ((boolean? explicit-v) explicit-v)
+       ((hash-table? as-obj)
+        (let ((en (hash-ref as-obj "enabled" +hget-absent+)))
+          (if (boolean? en) en #t)))
        ((hash-table? cart-obj) #t)
        ((%messages-have-shield-hints? msgs) #t)
        (else env-default?)))))
@@ -159,22 +165,25 @@
            (nm (and (hash-table? fn) (%hget fn "name"))))
       (if (string? nm) nm ""))))
 
-;; Stably sort an OpenAI `tools` list by `function.name` so MCP/client JSON array
-;; permutation NEVER invalidates Stratum-0 prefix KV or Byte-DFA cache keys.
+;; Stably sort an OpenAI `tools` list by `function.name` (Schwartzian key
+;; pre-extraction eliminates O(N log N) repeated hash lookups) so MCP/client
+;; JSON array permutation NEVER invalidates Stratum-0 prefix KV keys.
 ;; Returns `(values sorted-tools reordered?)`.
 (def (agent-shield-canonicalize-tools tools-raw)
   (if (or (not (list? tools-raw)) (null? tools-raw) (null? (cdr tools-raw)))
     (values tools-raw #f)
-    (let* ((sorted (c4-stable-sort
-                     tools-raw
-                     (lambda (a b)
-                       (string<? (%tool-entry-name a) (%tool-entry-name b)))))
+    (let* ((keyed  (map (lambda (t) (cons (%tool-entry-name t) t)) tools-raw))
+           (sorted-keyed
+            (c4-stable-sort
+              keyed
+              (lambda (a b) (string<? (car a) (car b)))))
+           (sorted (map cdr sorted-keyed))
            (reordered?
-            (let lp ((xs tools-raw :- :list) (ys sorted :- :list))
+            (let lp ((xs keyed :- :list) (ys sorted-keyed :- :list))
               => :boolean
               (cond
                ((or (null? xs) (null? ys)) #f)
-               ((not (string=? (%tool-entry-name (car xs)) (%tool-entry-name (car ys)))) #t)
+               ((not (string=? (car (car xs)) (car (car ys)))) #t)
                (else (lp (cdr xs) (cdr ys)))))))
       (values sorted reordered?))))
 
@@ -223,22 +232,51 @@
          ((fx>= (%string-find-from low (car ms) 0) 0) #t)
          (else (lp (cdr ms))))))))
 
+;; Load-time pre-computed immutable tag specs: #(open-tok open-len close-tok close-len)
+;; eliminates 14 string-append allocations per scan iteration in `%find-earliest-volatile-tag`.
+(def +volatile-xml-tag-specs+
+  (map (lambda (tag)
+         (let ((ot (string-append "<" tag ">"))
+               (ct (string-append "</" tag ">")))
+           (vector ot (string-length ot) ct (string-length ct))))
+       +volatile-xml-tags+))
+
+(def +volatile-xml-tag-set+
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (t) (hash-put! ht t #t)) +volatile-xml-tags+)
+    ht))
+
+(def (agent-shield-volatile-tag-known? tag) => :boolean
+  (if (and (string? tag) (hash-ref +volatile-xml-tag-set+ tag #f)) #t #f))
+
+(def (agent-shield-volatile-tag-count) => :fixnum
+  (hash-length +volatile-xml-tag-set+))
+
+(def (agent-shield-sealed?) => :boolean
+  (and (fx= (agent-shield-volatile-tag-count) 7)
+       (fx= (length +volatile-xml-tag-specs+) 7)
+       (fx= (length +volatile-line-prefixes+) 9)
+       (fx= (length +compaction-markers+) 7)
+       #t))
+
 (def (%find-earliest-volatile-tag (low : :string) (pos : :fixnum))
   ;; Returns `(values tag-idx close-end-idx)` or `(values -1 -1)`.
   (let ((best-start -1)
         (best-end -1))
     (for-each
-      (lambda ((tag :- :string))
-        (let* ((open-tok (string-append "<" tag ">"))
-               (close-tok (string-append "</" tag ">"))
+      (lambda (spec)
+        (let* ((open-tok  (vector-ref spec 0))
+               (open-len  (vector-ref spec 1))
+               (close-tok (vector-ref spec 2))
+               (close-len (vector-ref spec 3))
                (s-idx (%string-find-from low open-tok pos)))
           (when (and (fx>= s-idx 0)
                      (or (fx< best-start 0) (fx< s-idx best-start)))
-            (let ((e-idx (%string-find-from low close-tok (fx+ s-idx (string-length open-tok)))))
+            (let ((e-idx (%string-find-from low close-tok (fx+ s-idx open-len))))
               (when (fx>= e-idx 0)
                 (set! best-start s-idx)
-                (set! best-end (fx+ e-idx (string-length close-tok))))))))
-      +volatile-xml-tags+)
+                (set! best-end (fx+ e-idx close-len)))))))
+      +volatile-xml-tag-specs+)
     (values best-start best-end)))
 
 (def (%volatile-header-line? (line : :string))
@@ -642,6 +680,12 @@
                                  (reordered-tools? : :boolean)
                                  (cartridge-id :? :string)
                                  (cartridge-pin? : :boolean))
+  (let ((plen (string-length full-prompt)))
+    (unless (and (fx>= s0-end 0) (fx<= s0-end s1-end)
+                 (fx<= s1-end s2-end) (fx<= s2-end plen)
+                 (fx>= spine-end 0) (fx<= spine-end plen))
+      (error "agent-shield-build-receipt: non-monotonic or out-of-bounds stratum offsets"
+             s0-end s1-end s2-end spine-end plen)))
   (using (pl plan :- shield-plan)
     (let ((strata '())
           (spine-hash 0))

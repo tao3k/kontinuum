@@ -110,9 +110,31 @@
   unregister-hybrid-offload-router-port-capability!
   active-hybrid-offload-router-port-capability
   with-hybrid-offload-router-port-capability
-  substrate-hybrid-make-offload-router)
+  substrate-hybrid-make-offload-router
+  ;; 6. Sealed O(1) Slice Registry & Capability Predicates
+  substrate-residency-port-slice-known?
+  substrate-residency-port-slice-count
+  substrate-residency-port-capability-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time immutable O(1) canonical residency slice set & pre-allocated hermetic verdict.
+(def +residency-port-slice-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'substrate.sparse-expert-port #t)
+    (hash-put! ht 'substrate.dispatch-residency-port #t)
+    (hash-put! ht 'substrate.slice-residency-port #t)
+    (hash-put! ht 'substrate.memory-floor-port #t)
+    (hash-put! ht 'substrate.hybrid-offload-port #t)
+    ht))
+
+(def +hermetic-admitted-verdict+ (cons #t 'hermetic-admitted))
+
+(def (substrate-residency-port-slice-known? sym) => :boolean
+  (if (and (symbol? sym) (hash-ref +residency-port-slice-set+ sym #f)) #t #f))
+
+(def (substrate-residency-port-slice-count) => :fixnum
+  (hash-length +residency-port-slice-set+))
 
 ;;; =========================================================================
 ;;; 1. Sparse Expert Residency Port (`substrate.sparse-expert-port`)
@@ -153,25 +175,38 @@
   (make-sparse-expert-residency-port-capability
     id
     (lambda (%budget-bytes)
+      (unless (and (fixnum? %budget-bytes) (fx>= %budget-bytes 0))
+        (error "make-hermetic-sparse-expert-residency-port: budget-bytes must be non-negative fixnum" %budget-bytes))
       (.o budget-bytes: %budget-bytes spines-box: (make-atomic-box '()) experts-box: (make-atomic-box '())))
     (lambda (ctrl spine-id byte-size)
-      (let ((b (.@ ctrl spines-box)))
+      (unless (and (fixnum? byte-size) (fx>= byte-size 0))
+        (error "make-hermetic-sparse-expert-residency-port: spine byte-size must be non-negative fixnum" byte-size))
+      (let ((b (.@ ctrl spines-box))
+            (entry (cons spine-id byte-size)))
         (let lp ()
           (let* ((old (atomic-box-ref b (memory-order acquire)))
-                 (nxt (cons (cons spine-id byte-size) old)))
-            (if (eq? (atomic-box-compare-and-swap! b old nxt (memory-order acquire-release)) old)
-              (cons spine-id byte-size)
-              (lp))))))
-    (lambda (ctrl layer-id expert-id byte-size)
-      (let ((b (.@ ctrl experts-box)))
-        (let lp ()
-          (let* ((old (atomic-box-ref b (memory-order acquire)))
-                 (entry (list layer-id expert-id byte-size))
                  (nxt (cons entry old)))
             (if (eq? (atomic-box-compare-and-swap! b old nxt (memory-order acquire-release)) old)
               entry
               (lp))))))
-    (lambda (_budget items) (if (null? items) '() (list items)))))
+    (lambda (ctrl layer-id expert-id byte-size)
+      (unless (and (fixnum? layer-id) (fx>= layer-id 0)
+                   (fixnum? expert-id) (fx>= expert-id 0)
+                   (fixnum? byte-size) (fx>= byte-size 0))
+        (error "make-hermetic-sparse-expert-residency-port: layer/expert/byte-size must be non-negative fixnums"
+               layer-id expert-id byte-size))
+      (let ((b (.@ ctrl experts-box))
+            (entry (list layer-id expert-id byte-size)))
+        (let lp ()
+          (let* ((old (atomic-box-ref b (memory-order acquire)))
+                 (nxt (cons entry old)))
+            (if (eq? (atomic-box-compare-and-swap! b old nxt (memory-order acquire-release)) old)
+              entry
+              (lp))))))
+    (lambda (budget items)
+      (unless (and (fixnum? budget) (fx>= budget 0))
+        (error "make-hermetic-sparse-expert-residency-port: partition budget must be non-negative fixnum" budget))
+      (if (null? items) '() (list items)))))
 
 (def %default-hermetic-sparse-expert-port
   (make-hermetic-sparse-expert-residency-port 'default-hermetic-sparse-expert-port))
@@ -258,12 +293,14 @@
     (make-dispatch-residency-port-capability
       id
       (lambda () gov)
-      (lambda (adm? plvl mem-ok? _n) (and adm? mem-ok? (fx< plvl 2)))
-      (lambda (base-max-w adm? plvl) (if (and adm? (fx< plvl 2)) base-max-w 0))
+      (lambda (adm? plvl mem-ok? n) (and adm? mem-ok? (fx>= plvl 0) (fx< plvl 2) (fx> n 0)))
+      (lambda (base-max-w adm? plvl) (if (and adm? (fx>= plvl 0) (fx< plvl 2) (fx> base-max-w 0)) base-max-w 0))
       (lambda (adm? plvl) (and adm? (fx= plvl 0)))
       (lambda (req-ttl cart-ttl _pin? adm? plvl)
-        (let ((base (if (and (fixnum? req-ttl) (fx> req-ttl 0)) req-ttl (if (fixnum? cart-ttl) cart-ttl 0))))
-          (if (and adm? (fx< plvl 2)) base 0))))))
+        (let ((base (if (and (fixnum? req-ttl) (fx> req-ttl 0))
+                      req-ttl
+                      (if (and (fixnum? cart-ttl) (fx> cart-ttl 0)) cart-ttl 0))))
+          (if (and adm? (fx>= plvl 0) (fx< plvl 2)) base 0))))))
 
 (def %default-hermetic-dispatch-residency-port
   (make-hermetic-dispatch-residency-port 'default-hermetic-dispatch-residency-port))
@@ -355,15 +392,17 @@
        (admit-gpu? : :boolean := #t)
        (pressure-level : :fixnum := 0)
        (mem-admit? : :boolean := #t))
+  (unless (and (fx>= pressure-level 0) (fx<= pressure-level 3))
+    (error "make-hermetic-slice-residency-port: pressure-level must be in [0, 3]" pressure-level))
   (let ((gov (%make-hermetic-slice-gov-obj)))
     (make-slice-residency-port-capability
       id
       (lambda () gov)
       (lambda () (values admit-gpu? pressure-level mem-admit?))
-      (lambda (model-b prompt-b) (fxmax 0 (fx+ model-b (fx* prompt-b 256))))
-      (lambda (adm? plvl madm?) (and adm? madm? (fx< plvl 2)))
-      (lambda (req-w adm? plvl madm?) (if (and adm? madm? (fx< plvl 2)) req-w 0))
-      (lambda (req-wrk adm? plvl madm?) (if (and adm? madm? (fx< plvl 2)) (fxmax 1 req-wrk) 1)))))
+      (lambda (model-b prompt-b) (fx+ (fxmax 0 model-b) (fx* (fxmax 0 prompt-b) 256)))
+      (lambda (adm? plvl madm?) (and adm? madm? (fx>= plvl 0) (fx< plvl 2)))
+      (lambda (req-w adm? plvl madm?) (if (and adm? madm? (fx>= plvl 0) (fx< plvl 2) (fx> req-w 0)) req-w 0))
+      (lambda (req-wrk adm? plvl madm?) (if (and adm? madm? (fx>= plvl 0) (fx< plvl 2)) (fxmax 1 req-wrk) 1)))))
 
 (def %default-hermetic-slice-residency-port
   (make-hermetic-slice-residency-port 'default-hermetic-slice-residency-port))
@@ -461,6 +500,8 @@
 (def (make-hermetic-memory-floor-governor-port
        (id : :symbol := 'hermetic-memory-floor-port)
        (floor-mib : :fixnum := 8192))
+  (unless (fx> floor-mib 0)
+    (error "make-hermetic-memory-floor-governor-port: floor-mib must be positive" floor-mib))
   (let ((proc-def-b (make-atomic-box #f))
         (aux-bind-b (make-atomic-box #f)))
     (make-memory-floor-governor-port-capability
@@ -471,7 +512,7 @@
       (lambda (s) (if (pair? s) (cdr s) 'unknown))
       (lambda (v) (and (pair? v) (car v) #t))
       (lambda (v) (if (pair? v) (cdr v) 'hermetic-admitted))
-      (lambda (_g _s) (cons #t 'hermetic-admitted))
+      (lambda (_g _s) +hermetic-admitted-verdict+)
       (lambda (_g _mid) #t)
       (lambda (_g _mid _h _r _e) #t)
       (lambda (fg) (atomic-box-set! proc-def-b fg (memory-order release)) #t)
@@ -571,6 +612,13 @@
   (make-hybrid-offload-router-port-capability
     id
     (lambda (%nl %ne %p0b %p1b %budget-b)
+      (unless (and (fixnum? %nl) (fx> %nl 0)
+                   (fixnum? %ne) (fx> %ne 0)
+                   (integer? %p0b) (>= %p0b 0)
+                   (integer? %p1b) (>= %p1b 0)
+                   (integer? %budget-b) (>= %budget-b 0))
+        (error "make-hermetic-hybrid-offload-router-port: invalid offload geometry or negative bytes"
+               %nl %ne %p0b %p1b %budget-b))
       (.o n-layers: %nl n-experts: %ne p0-bytes: %p0b p1-bytes: %p1b budget-bytes: %budget-b))))
 
 (def %default-hermetic-hybrid-offload-port
@@ -595,4 +643,22 @@
        (nl : :fixnum) (ne : :fixnum) (p0b : :integer) (p1b : :integer) (budget-b : :integer))
   ((.@ (active-hybrid-offload-router-port-capability) make-router) nl ne p0b p1b budget-b))
 
-(for-each materialize-capability-slice! (list SparseExpertResidencyPortCap. DispatchResidencyPortCap. SliceResidencyPortCap. MemoryFloorGovernorPortCap. HybridOffloadRouterPortCap. %default-hermetic-sparse-expert-port %default-hermetic-dispatch-residency-port %default-hermetic-slice-residency-port %default-hermetic-memory-floor-port %default-hermetic-hybrid-offload-port))
+(def (substrate-residency-port-capability-sealed?) => :boolean
+  (and (fx= (substrate-residency-port-slice-count) 5)
+       (sparse-expert-residency-port-capability? %default-hermetic-sparse-expert-port)
+       (dispatch-residency-port-capability? %default-hermetic-dispatch-residency-port)
+       (slice-residency-port-capability? %default-hermetic-slice-residency-port)
+       (memory-floor-governor-port-capability? %default-hermetic-memory-floor-port)
+       (hybrid-offload-router-port-capability? %default-hermetic-hybrid-offload-port)
+       #t))
+
+(materialize-capability-slice! SparseExpertResidencyPortCap.)
+(materialize-capability-slice! DispatchResidencyPortCap.)
+(materialize-capability-slice! SliceResidencyPortCap.)
+(materialize-capability-slice! MemoryFloorGovernorPortCap.)
+(materialize-capability-slice! HybridOffloadRouterPortCap.)
+(materialize-capability-slice! %default-hermetic-sparse-expert-port)
+(materialize-capability-slice! %default-hermetic-dispatch-residency-port)
+(materialize-capability-slice! %default-hermetic-slice-residency-port)
+(materialize-capability-slice! %default-hermetic-memory-floor-port)
+(materialize-capability-slice! %default-hermetic-hybrid-offload-port)

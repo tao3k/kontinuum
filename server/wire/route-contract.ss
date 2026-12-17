@@ -30,57 +30,66 @@
         rc-query-string
         rc-http-request-line-match?
         rc-single-segment-tail
-        validate-canonical-generate-request)
+        validate-canonical-generate-request
+        route-contract-wire-format-valid?
+        route-contract-admitted-count
+        route-contract-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +rc-max-u32+ #xffffffff)
 (def +rc-max-u64+ #xffffffffffffffff)
 (def +rc-max-ts-ms+ #xfffffffffffffff)
 (def +rc-max-port+ 65535)
 
+;; Single-probe absent sentinel eliminates double hash-key?/hash-get lookups.
+(def +rc-absent+ (gensym 'rc-absent))
+
 ;;; Fail-closed exact integer extractor for JSON request hash tables (`ADR-0168`).
 ;;; Returns `default` when `key` is absent, the exact integer when in `[min-v, max-v]`,
 ;;; or `'invalid` when `obj` is not a hash table or `key` carries any non-exact-integer
 ;;; or out-of-range value.
 (def (rc-opt-exact-int obj (key : :string) default min-v max-v)
-  (cond
-   ((not (hash-table? obj)) 'invalid)
-   ((not (hash-key? obj key)) default)
-   (else
-    (let ((v (hash-get obj key)))
-      (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
-        v
-        'invalid)))))
+  (if (not (hash-table? obj))
+    'invalid
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (cond
+       ((eq? v +rc-absent+) default)
+       ((and (integer? v) (exact? v) (>= v min-v) (<= v max-v)) v)
+       (else 'invalid)))))
 
 ;;; Fail-closed strict JSON boolean extractor (`ADR-0170`).
 ;;; Rejects truthy strings (`"false"`, `"no"`) and numeric coercions (`0`/`1`).
 (def (rc-opt-bool obj (key : :string) default)
-  (cond
-   ((not (hash-table? obj)) 'invalid)
-   ((not (hash-key? obj key)) default)
-   (else
-    (let ((v (hash-get obj key)))
-      (if (boolean? v) v 'invalid)))))
+  (if (not (hash-table? obj))
+    'invalid
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (cond
+       ((eq? v +rc-absent+) default)
+       ((boolean? v) v)
+       (else 'invalid)))))
 
 ;;; Fail-closed finite real extractor (`ADR-0170`).
 ;;; Rejects `+nan.0`, `-nan.0`, `+inf.0`, `-inf.0`, non-reals, and out-of-range values.
 (def (rc-opt-finite-float obj (key : :string) default min-v max-v)
-  (cond
-   ((not (hash-table? obj)) 'invalid)
-   ((not (hash-key? obj key)) default)
-   (else
-    (let ((v (hash-get obj key)))
-      (if (and (real? v) (finite? v) (>= v min-v) (<= v max-v))
-        (exact->inexact v)
-        'invalid)))))
+  (if (not (hash-table? obj))
+    'invalid
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (cond
+       ((eq? v +rc-absent+) default)
+       ((and (real? v) (finite? v) (>= v min-v) (<= v max-v))
+        (exact->inexact v))
+       (else 'invalid)))))
 
 ;;; Fail-closed optional JSON string extractor (`ADR-0170`).
 (def (rc-opt-string obj (key : :string) default)
-  (cond
-   ((not (hash-table? obj)) 'invalid)
-   ((not (hash-key? obj key)) default)
-   (else
-    (let ((v (hash-get obj key)))
-      (if (string? v) v 'invalid)))))
+  (if (not (hash-table? obj))
+    'invalid
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (cond
+       ((eq? v +rc-absent+) default)
+       ((string? v) v)
+       (else 'invalid)))))
 
 (def (rc-any-invalid? xs)
   => :boolean
@@ -126,52 +135,54 @@
 (def (rc-query-string (req-or-path : :string) (key : :string) (default : :string))
   => :string
   (let* ((raw-n (string-length req-or-path))
-         (kn    (string-length key))
-         ;; If `req-or-path` begins with `METHOD SP TARGET`, advance to `TARGET` and stop at next SP.
-         (sp1   (let lp ((i 0))
-                  (cond
-                   ((fx>= i raw-n) #f)
-                   ((char=? (string-ref req-or-path i) #\space) i)
-                   (else (lp (fx+ i 1))))))
-         (start (if (and sp1 (fx< (fx+ sp1 1) raw-n) (char=? (string-ref req-or-path (fx+ sp1 1)) #\/))
-                  (fx+ sp1 1)
-                  0))
-         (end   (let lp ((i start))
-                  (cond
-                   ((fx>= i raw-n) raw-n)
-                   ((or (char=? (string-ref req-or-path i) #\space)
-                        (char=? (string-ref req-or-path i) #\#))
-                    i)
-                   (else (lp (fx+ i 1))))))
-         (q     (let lp ((i start))
-                  (cond
-                   ((fx>= i end) #f)
-                   ((char=? (string-ref req-or-path i) #\?) i)
-                   (else (lp (fx+ i 1)))))))
-    (if (not q)
+         (kn    (string-length key)))
+    (if (fx= kn 0)
       default
-      (let scan ((i (fx+ q 1)))
-        (if (fx>= i end)
+      (let* (;; If `req-or-path` begins with `METHOD SP TARGET`, advance to `TARGET` and stop at next SP.
+             (sp1   (let lp ((i 0))
+                      (cond
+                       ((fx>= i raw-n) #f)
+                       ((char=? (string-ref req-or-path i) #\space) i)
+                       (else (lp (fx+ i 1))))))
+             (start (if (and sp1 (fx< (fx+ sp1 1) raw-n) (char=? (string-ref req-or-path (fx+ sp1 1)) #\/))
+                      (fx+ sp1 1)
+                      0))
+             (end   (let lp ((i start))
+                      (cond
+                       ((fx>= i raw-n) raw-n)
+                       ((or (char=? (string-ref req-or-path i) #\space)
+                            (char=? (string-ref req-or-path i) #\#))
+                        i)
+                       (else (lp (fx+ i 1))))))
+             (q     (let lp ((i start))
+                      (cond
+                       ((fx>= i end) #f)
+                       ((char=? (string-ref req-or-path i) #\?) i)
+                       (else (lp (fx+ i 1)))))))
+        (if (not q)
           default
-          (let* ((amp (let lp2 ((j i))
-                        (if (or (fx>= j end) (char=? (string-ref req-or-path j) #\&))
-                          j
-                          (lp2 (fx+ j 1)))))
-                 (match-key?
-                  (and (fx> (fx- amp i) kn)
-                       (char=? (string-ref req-or-path (fx+ i kn)) #\=)
-                       (let ck ((k 0))
-                         (cond
-                          ((fx>= k kn) #t)
-                          ((char=? (string-ref req-or-path (fx+ i k)) (string-ref key k))
-                           (ck (fx+ k 1)))
-                          (else #f))))))
-            (if match-key?
-              (let ((vs (fx+ i kn 1)))
-                (if (fx< vs amp)
-                  (substring req-or-path vs amp)
-                  default))
-              (scan (fx+ amp 1)))))))))
+          (let scan ((i (fx+ q 1)))
+            (if (fx>= i end)
+              default
+              (let* ((amp (let lp2 ((j i))
+                            (if (or (fx>= j end) (char=? (string-ref req-or-path j) #\&))
+                              j
+                              (lp2 (fx+ j 1)))))
+                     (match-key?
+                      (and (fx> (fx- amp i) kn)
+                           (char=? (string-ref req-or-path (fx+ i kn)) #\=)
+                           (let ck ((k 0))
+                             (cond
+                              ((fx>= k kn) #t)
+                              ((char=? (string-ref req-or-path (fx+ i k)) (string-ref key k))
+                               (ck (fx+ k 1)))
+                              (else #f))))))
+                (if match-key?
+                  (let ((vs (fx+ i kn 1)))
+                    (if (fx< vs amp)
+                      (substring req-or-path vs amp)
+                      default))
+                  (scan (fx+ amp 1)))))))))))
 
 ;;; Fail-closed anchored HTTP/1.1 request-line matcher (`ADR-0172`).
 ;;; Verifies `req-line` begins with `method` + SP + `exact-path` terminated strictly by
@@ -181,7 +192,9 @@
   (let ((rn (string-length req-line))
         (mn (string-length method))
         (pn (string-length exact-path)))
-    (and (fx>= rn (fx+ mn 1 pn))
+    (and (fx> mn 0)
+         (fx> pn 0)
+         (fx>= rn (fx+ mn 1 pn))
          (let cm ((i 0))
            (cond
             ((fx>= i mn) #t)
@@ -201,59 +214,69 @@
                         (or (char=? c #\space) (char=? c #\?))))))))))
 
 ;;; Fail-closed anchored query-parameter exact integer extractor (`ADR-0169`).
-;;; Parses ONLY after `?` at exact `?key=` or `&key=` parameter boundaries,
-;;; requiring ASCII decimal digits (optional leading `-` only when `min-v < 0`).
-;;; Returns `default` when absent, exact integer in `[min-v, max-v]`, or `'invalid`.
+;;; Parses ONLY after `?` at exact `?key=` or `&key=` parameter boundaries (stopping
+;;; before `#` fragment or HTTP SP), requiring ASCII decimal digits with optional
+;;; leading `-` strictly when `min-v < 0`. Zero-allocation decimal parser.
 (def (rc-query-exact-int (path : :string) (key : :string) default min-v max-v)
-  (let* ((n  (string-length path))
-         (kn (string-length key))
-         (q  (let lp ((i 0))
-               (cond
-                ((fx>= i n) #f)
-                ((char=? (string-ref path i) #\?) i)
-                (else (lp (fx+ i 1)))))))
-    (if (not q)
+  (let* ((raw-n (string-length path))
+         (kn    (string-length key)))
+    (if (fx= kn 0)
       default
-      (let scan ((i (fx+ q 1)))
-        (if (fx>= i n)
+      (let* ((end (let lp ((i 0))
+                    (cond
+                     ((fx>= i raw-n) raw-n)
+                     ((or (char=? (string-ref path i) #\space)
+                          (char=? (string-ref path i) #\#))
+                      i)
+                     (else (lp (fx+ i 1))))))
+             (q   (let lp ((i 0))
+                    (cond
+                     ((fx>= i end) #f)
+                     ((char=? (string-ref path i) #\?) i)
+                     (else (lp (fx+ i 1)))))))
+        (if (not q)
           default
-          (let* ((amp (let lp2 ((j i))
-                        (if (or (fx>= j n) (char=? (string-ref path j) #\&)) j (lp2 (fx+ j 1)))))
-                 (match-key?
-                  (and (fx> (fx- amp i) kn)
-                       (char=? (string-ref path (fx+ i kn)) #\=)
-                       (let ck ((k 0))
-                         (cond
-                          ((fx>= k kn) #t)
-                          ((char=? (string-ref path (fx+ i k)) (string-ref key k)) (ck (fx+ k 1)))
-                          (else #f))))))
-            (if match-key?
-              (let ((vs (fx+ i kn 1)))
-                (if (fx>= vs amp)
-                  'invalid
-                  (let* ((neg? (char=? (string-ref path vs) #\-))
-                         (ds   (if neg? (fx+ vs 1) vs)))
-                    (if (or (fx>= ds amp)
-                            (let chk ((p ds))
-                              (cond
-                               ((fx>= p amp) #f)
-                               ((let ((c (string-ref path p)))
-                                  (or (char<? c #\0) (char>? c #\9))) #t)
-                               (else (chk (fx+ p 1))))))
+          (let scan ((i (fx+ q 1)))
+            (if (fx>= i end)
+              default
+              (let* ((amp (let lp2 ((j i))
+                            (if (or (fx>= j end) (char=? (string-ref path j) #\&)) j (lp2 (fx+ j 1)))))
+                     (match-key?
+                      (and (fx> (fx- amp i) kn)
+                           (char=? (string-ref path (fx+ i kn)) #\=)
+                           (let ck ((k 0))
+                             (cond
+                              ((fx>= k kn) #t)
+                              ((char=? (string-ref path (fx+ i k)) (string-ref key k)) (ck (fx+ k 1)))
+                              (else #f))))))
+                (if match-key?
+                  (let ((vs (fx+ i kn 1)))
+                    (if (fx>= vs amp)
                       'invalid
-                      (let ((v (string->number (substring path vs amp))))
-                        (if (and (integer? v) (exact? v) (>= v min-v) (<= v max-v))
-                          v
-                          'invalid))))))
-              (scan (fx+ amp 1)))))))))
+                      (let* ((neg? (char=? (string-ref path vs) #\-))
+                             (ds   (if neg? (fx+ vs 1) vs)))
+                        (if (or (and neg? (>= min-v 0)) (fx>= ds amp))
+                          'invalid
+                          ;; Zero-allocation exact ASCII decimal accumulator
+                          (let parse ((p ds) (acc 0))
+                            (if (fx>= p amp)
+                              (let ((v (if neg? (- acc) acc)))
+                                (if (and (>= v min-v) (<= v max-v)) v 'invalid))
+                              (let ((c (string-ref path p)))
+                                (if (or (char<? c #\0) (char>? c #\9))
+                                  'invalid
+                                  (parse (fx+ p 1)
+                                         (+ (* acc 10) (fx- (char->integer c) 48)))))))))))
+                  (scan (fx+ amp 1)))))))))))
 
 ;;; Strict single-segment tail extractor for REST item paths like `/v1/protocols/{id}` (`ADR-0169`).
 ;;; Returns the non-empty tail string when `path` starts with `prefix` and the tail
-;;; contains zero `/`, `?`, `#`, or `..` path-traversal segments; otherwise `#f`.
+;;; contains zero `/`, `\`, `?`, `#`, NUL, bare `.`, or `..` traversal segments; else `#f`.
 (def (rc-single-segment-tail (prefix : :string) (path : :string))
   (let ((pn (string-length prefix))
         (sn (string-length path)))
     (and (fx> sn pn)
+         (not (and (fx= (fx- sn pn) 1) (char=? (string-ref path pn) #\.)))
          (let ck ((i 0))
            (cond
             ((fx>= i pn) #t)
@@ -263,7 +286,8 @@
            (cond
             ((fx>= i sn) #t)
             ((let ((c (string-ref path i)))
-               (or (char=? c #\/) (char=? c #\?) (char=? c #\#))) #f)
+               (or (char=? c #\/) (char=? c #\\) (char=? c #\?) (char=? c #\#) (char=? c #\nul)))
+             #f)
             ((and (char=? (string-ref path i) #\.)
                   (fx< (fx+ i 1) sn)
                   (char=? (string-ref path (fx+ i 1)) #\.)) #f)
@@ -271,7 +295,10 @@
          (substring path pn sn))))
 
 (def (%rc-get obj (key : :string))
-  (and (hash-table? obj) (hash-key? obj key) (hash-ref obj key)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (if (eq? v +rc-absent+) #f v))
+    #f))
 
 (def +canonical-client-routes+
   '("/v1/chat/completions" "/v1/completions"))
@@ -280,13 +307,46 @@
   '("/health" "/v1/models" "/metrics"
     "/v1/chat/completions" "/v1/completions"))
 
+;; Load-time immutable O(1) route & wire-format sets (zero linear `member` scans).
+(def +canonical-client-route-set+
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (r) (hash-put! ht r #t)) +canonical-client-routes+)
+    ht))
+
+(def +admitted-server-route-set+
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (r) (hash-put! ht r #t)) +admitted-server-routes+)
+    ht))
+
+(def +context-graph-wire-format-set+
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "compact-canonical" #t)
+    (hash-put! ht "sorted-json" #t)
+    (hash-put! ht "canonical-sexpr" #t)
+    ht))
+
 (def (canonical-client-route? (path : :string))
   => :boolean
-  (if (member path +canonical-client-routes+) #t #f))
+  (if (hash-ref +canonical-client-route-set+ path #f) #t #f))
 
 (def (admitted-server-route? (path : :string))
   => :boolean
-  (if (member path +admitted-server-routes+) #t #f))
+  (if (hash-ref +admitted-server-route-set+ path #f) #t #f))
+
+(def (route-contract-wire-format-valid? wf)
+  => :boolean
+  (if (and (string? wf) (hash-ref +context-graph-wire-format-set+ wf #f)) #t #f))
+
+(def (route-contract-admitted-count)
+  => :fixnum
+  (hash-length +admitted-server-route-set+))
+
+(def (route-contract-sealed?)
+  => :boolean
+  (and (fx= (hash-length +canonical-client-route-set+) 2)
+       (fx= (hash-length +admitted-server-route-set+) 5)
+       (fx= (hash-length +context-graph-wire-format-set+) 3)
+       #t))
 
 (def (assert-admitted-server-route! (path : :string))
   => :string
@@ -296,15 +356,16 @@
 
 (def (%opt-bool? obj (key : :string))
   => :boolean
-  (if (and (hash-table? obj) (hash-key? obj key))
-    (boolean? (hash-get obj key))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (or (eq? v +rc-absent+) (boolean? v)))
     #t))
 
 (def (%opt-exact-int? obj (key : :string))
   => :boolean
-  (if (and (hash-table? obj) (hash-key? obj key))
-    (let ((v (hash-get obj key)))
-      (and (integer? v) (exact? v)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (or (eq? v +rc-absent+) (and (integer? v) (exact? v))))
     #t))
 
 (def (%producer-digest-hash? pd)
@@ -317,21 +378,22 @@
 
 (def (%opt-str? obj (key : :string))
   => :boolean
-  (if (and (hash-table? obj) (hash-key? obj key))
-    (let ((v (hash-get obj key)))
-      (and (string? v) (fx> (string-length v) 0)))
+  (if (hash-table? obj)
+    (let ((v (hash-ref obj key +rc-absent+)))
+      (or (eq? v +rc-absent+) (and (string? v) (fx> (string-length v) 0))))
     #t))
 
 (def (%opt-str-list? obj (key : :string))
   => :boolean
-  (if (and (hash-table? obj) (hash-key? obj key))
-    (let ((xs (hash-get obj key)))
-      (and (list? xs)
-           (let lp ((rs xs))
-             => :boolean
-             (cond ((null? rs) #t)
-                   ((and (string? (car rs)) (fx> (string-length (car rs)) 0)) (lp (cdr rs)))
-                   (else #f)))))
+  (if (hash-table? obj)
+    (let ((xs (hash-ref obj key +rc-absent+)))
+      (or (eq? xs +rc-absent+)
+          (and (list? xs)
+               (let lp ((rs xs))
+                 => :boolean
+                 (cond ((null? rs) #t)
+                       ((and (string? (car rs)) (fx> (string-length (car rs)) 0)) (lp (cdr rs)))
+                       (else #f))))))
     #t))
 
 (def (%derivation-item? d)
@@ -409,9 +471,7 @@
              (and (string? rid) (fx> (string-length rid) 0)))
            (if (hash-key? g "nodes") (list? (hash-get g "nodes")) #t)
            (if (hash-key? g "wire_format")
-             (let ((wf (hash-get g "wire_format")))
-               (and (string? wf)
-                    (if (member wf '("compact-canonical" "sorted-json" "canonical-sexpr")) #t #f)))
+             (route-contract-wire-format-valid? (hash-get g "wire_format"))
              #t)
            (if (hash-key? g "producer_digest")
              (%producer-digest-hash? (hash-get g "producer_digest"))

@@ -1,0 +1,36 @@
+{
+  "name": "server-wire-route-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_wire_route_contract_safety_spec.qnt",
+  "main": "server_wire_route_contract_safety_spec",
+  "sources": [
+    "server/wire/route-contract.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "routes-5-and-query-corner",
+      "predicate": "admittedRouteCount == 5 and not(travOrBadEnvelopeAdmitted) and routeContractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-trav-or-bad-envelope",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "trav-or-bad-envelope",
+      "traceFile": "dev/proofs/attacks/server-wire-route-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

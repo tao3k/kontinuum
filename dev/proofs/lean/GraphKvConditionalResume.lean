@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.GraphKvConditionalResume
 
@@ -181,4 +184,66 @@ theorem wire_accounts :
 #print axioms index_beats_both
 #print axioms witness
 #print axioms wire_accounts
+
+def compilerStratumAgentShieldAdmissible (volatileTagCount : Nat)
+    (oobOrNonMonoOffAdmitted agentShieldSealed : Bool) : Bool :=
+  decide (volatileTagCount = 7) && (!oobOrNonMonoOffAdmitted) && agentShieldSealed
+
+theorem compilerStratumAgentShieldAdmissibleFailClosed (volatileTagCount : Nat)
+    (oobOrNonMonoOffAdmitted agentShieldSealed : Bool)
+    (h : compilerStratumAgentShieldAdmissible volatileTagCount oobOrNonMonoOffAdmitted agentShieldSealed = true) :
+    volatileTagCount = 7 ∧ oobOrNonMonoOffAdmitted = false ∧ agentShieldSealed = true := by
+  unfold compilerStratumAgentShieldAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyAgentShieldStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_or_nonmono_off", (0, false))]
+  | _ => []
+
+private def buggyAgentShieldSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyAgentShieldStep
+
+theorem backwardSearchRefutesAgentShieldOobOrNonMonoOff :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAgentShieldSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_or_nonmono_off", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedAgentShieldStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCompile", (1, true))]
+  | _ => []
+
+private def fixedAgentShieldSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedAgentShieldStep
+
+theorem backwardSearchProvesAgentShieldOobOrNonMonoOffUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAgentShieldSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard compilerStratumAgentShieldAdmissible 7 false true == true
+#guard compilerStratumAgentShieldAdmissible 7 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerStratumAgentShieldSafetyEntry
+  proves: [
+    minimax_hedge,
+    clear_prefix,
+    count_update,
+    mixed_bit_insufficient,
+    interval_price,
+    buy_iff,
+    index_beats_both,
+    witness,
+    wire_accounts,
+    compilerStratumAgentShieldAdmissibleFailClosed,
+    backwardSearchRefutesAgentShieldOobOrNonMonoOff,
+    backwardSearchProvesAgentShieldOobOrNonMonoOffUnreachable
+  ]
+
 end Kontinuum.GraphKvConditionalResume

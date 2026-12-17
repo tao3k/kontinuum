@@ -24,10 +24,16 @@
   idwr-eval-top1-agree
   idwr-govern-5lane!
   idwr-fold-wv-head!
-  idwr-fused-gather-decide!)
+  idwr-fused-gather-decide!
+  idwr-valid-profile?
+  idwr-valid-trigger?
+  idwr-router-ops-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +idwr-min-options+           2)
 (def +idwr-max-options+           20)
+(def +idwr-max-milli+             1000)
 (def +idwr-max-brier-delta-milli+ 15)
 (def +idwr-max-prefetch-mb+       512)
 (def +idwr-max-tree-nodes+        64)
@@ -251,6 +257,27 @@
 (def (%idwr-valid-profile? (p : :fixnum)) => :boolean
   (and (fx>= p +idwr-profile-spec-3b+) (fx<= p +idwr-profile-base-35b+)))
 
+(def (idwr-valid-profile? p) => :boolean
+  (if (and (fixnum? p) (%idwr-valid-profile? p)) #t #f))
+
+(def (idwr-valid-trigger? t) => :boolean
+  (if (and (fixnum? t)
+           (or (fx= t +idwr-trig-none+)
+               (fx= t +idwr-trig-opt0-escape+)
+               (fx= t +idwr-trig-low-confidence+)
+               (fx= t +idwr-trig-utility-shift+)
+               (fx= t +idwr-trig-hysteresis-hold+)))
+    #t #f))
+
+(def (idwr-router-ops-sealed?) => :boolean
+  (and (fx= +idwr-min-options+ 2)
+       (fx= +idwr-max-options+ 20)
+       (fx= +idwr-max-milli+ 1000)
+       (fx= +idwr-max-brier-delta-milli+ 15)
+       (fx= +idwr-max-prefetch-mb+ 512)
+       (fx= +idwr-max-tree-nodes+ 64)
+       #t))
+
 (def (%idwr-ap-valid? (ap : :u8vector) (k : :fixnum)) => :boolean
   (let lp ((i 0))
     (cond ((fx>= i k) #t)
@@ -396,12 +423,17 @@
   (if (or (fx< (f32vector-length in-p) 21)
           (fx< (u32vector-length in-m) 3)
           (fx< (u32vector-length out4) 4)
-          (fx< req-mb 0) (fx< risk-milli 0) (fx< target-prof 0)
+          (fx< req-mb 0)
+          (fx< risk-milli 0) (fx> risk-milli +idwr-max-milli+)
+          (fx< tau-risk 0) (fx> tau-risk +idwr-max-milli+)
+          (fx< tau-escape 0) (fx> tau-escape +idwr-max-milli+)
+          (not (%idwr-valid-profile? target-prof))
           (not (%idwr-finite-fl? (f32vector-ref in-p 20))))
     0
     (let ((k (u32vector-ref in-m 1))
           (chosen (u32vector-ref in-m 0)))
-      (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+))
+      (if (or (fx< k +idwr-min-options+) (fx> k +idwr-max-options+)
+              (fx>= chosen k))
         0
         (let* ((conf-milli (%fl->u32-round (fl* (%clamp01 (f32vector-ref in-p 20)) 1000.0)))
                (clamped-mb (if (fx> req-mb +idwr-max-prefetch-mb+) +idwr-max-prefetch-mb+ req-mb))
@@ -475,6 +507,8 @@
                                 (tau-halt : :fixnum) (brier-delta : :fixnum)
                                 (out2 : :u32vector))
   (if (or (fx<= dim 0)
+          (fx<= tl 0)
+          (fx< tau-halt 0) (fx> tau-halt +idwr-max-milli+)
           (fx< brier-delta 0)
           (not (%idwr-finite-fl? pb))
           (fx< (f32vector-length h) dim)
@@ -516,13 +550,15 @@
           (%fl->u32-round (fl* clamped 1000.0)))
         (let ((y (u32vector-ref lb s))
               (base (fx* s k)))
-          (let k-lp ((j 0) (br b-ref) (bq b-q))
-            (if (fx>= j k)
-              (s-lp (fx+ s 1) br bq)
-              (let* ((tgt (if (fx= j y) 1.0 0.0))
-                     (dr (fl- (f32vector-ref rp (fx+ base j)) tgt))
-                     (dq (fl- (f32vector-ref qp (fx+ base j)) tgt)))
-                (k-lp (fx+ j 1) (fl+ br (fl* dr dr)) (fl+ bq (fl* dq dq)))))))))))
+          (if (fx>= y k)
+            1000
+            (let k-lp ((j 0) (br b-ref) (bq b-q))
+              (if (fx>= j k)
+                (s-lp (fx+ s 1) br bq)
+                (let* ((tgt (if (fx= j y) 1.0 0.0))
+                       (dr (fl- (f32vector-ref rp (fx+ base j)) tgt))
+                       (dq (fl- (f32vector-ref qp (fx+ base j)) tgt)))
+                  (k-lp (fx+ j 1) (fl+ br (fl* dr dr)) (fl+ bq (fl* dq dq))))))))))))
 
 (def (idwr-eval-top1-agree (rp : :f32vector) (qp : :f32vector)
                            (ns : :fixnum) (k : :fixnum))
@@ -554,9 +590,15 @@
                          (s0-sc : :fixnum) (slab-warm : :fixnum)
                          (amx-cap : :fixnum) (lookahead-mb-cap : :fixnum)
                          (out5 : :u32vector))
-  (if (fx< (u32vector-length out5) 5)
+  (if (or (fx< (u32vector-length out5) 5)
+          (fx< host-pressure 0)
+          (fx< risk-milli 0) (fx> risk-milli +idwr-max-milli+)
+          (fx< mmap-fault-milli 0) (fx> mmap-fault-milli +idwr-max-milli+)
+          (fx< opt-tree-nodes 0)
+          (fx< amx-cap 0)
+          (fx< lookahead-mb-cap 0))
     0
-    (let ((st-cap (max +idwr-min-options+ (min +idwr-max-tree-nodes+ opt-tree-nodes))))
+    (let ((st-cap (fxmax +idwr-min-options+ (fxmin +idwr-max-tree-nodes+ opt-tree-nodes))))
       (if (fx>= host-pressure 2)
         (begin
           (u32vector-set! out5 0 +idwr-amx-chunk-min+)
@@ -565,12 +607,12 @@
           (u32vector-set! out5 3 1)
           (u32vector-set! out5 4 +idwr-profile-spec-3b+)
           1)
-        (let* ((c0 (max +idwr-amx-chunk-min+ (min +idwr-amx-chunk-max+ amx-cap)))
+        (let* ((c0 (fxmax +idwr-amx-chunk-min+ (fxmin +idwr-amx-chunk-max+ amx-cap)))
                (chunk (cond ((and (fx>= mmap-fault-milli 600) (fx> c0 64)) 64)
                             ((and (fx>= mmap-fault-milli 300) (fx> c0 128)) 128)
                             (else c0)))
                (pf-mb (if (and (fx= s0-sc 0) (fx= slab-warm 0) (fx>= risk-milli 600))
-                        (min +idwr-max-prefetch-mb+ lookahead-mb-cap)
+                        (fxmin +idwr-max-prefetch-mb+ lookahead-mb-cap)
                         0))
                (tprof (if (fx>= risk-milli 750) +idwr-profile-base-35b+ +idwr-profile-openjev-4b+)))
           (u32vector-set! out5 0 chunk)

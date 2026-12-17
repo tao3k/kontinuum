@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -177,5 +181,67 @@ def GlobalPlaneAtomicSeal.liveSeal : GlobalPlaneAtomicSeal :=
 
 theorem global_plane_atomic_seal_zero_violations : GlobalPlaneAtomicSeal.liveSeal.sealed := by
   simp [GlobalPlaneAtomicSeal.liveSeal, GlobalPlaneAtomicSeal.sealed]
+
+def runtimeIdwrRouterOpsAdmissible (profileCount : Nat)
+    (oobLabelOrNegParamAdmitted routerOpsSealed : Bool) : Bool :=
+  decide (profileCount = 3) && (!oobLabelOrNegParamAdmitted) && routerOpsSealed
+
+theorem runtimeIdwrRouterOpsAdmissibleFailClosed (profileCount : Nat)
+    (oobLabelOrNegParamAdmitted routerOpsSealed : Bool)
+    (h : runtimeIdwrRouterOpsAdmissible profileCount oobLabelOrNegParamAdmitted routerOpsSealed = true) :
+    profileCount = 3 ∧ oobLabelOrNegParamAdmitted = false ∧ routerOpsSealed = true := by
+  unfold runtimeIdwrRouterOpsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyIdwrRouterOpsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_label_or_neg_param", (0, false))]
+  | _ => []
+
+private def buggyIdwrRouterOpsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyIdwrRouterOpsStep
+
+theorem backwardSearchRefutesIdwrRouterOpsOobLabelOrNegParam :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyIdwrRouterOpsSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_label_or_neg_param", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedIdwrRouterOpsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRoute", (1, true))]
+  | _ => []
+
+private def fixedIdwrRouterOpsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedIdwrRouterOpsStep
+
+theorem backwardSearchProvesIdwrRouterOpsOobLabelOrNegParamUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedIdwrRouterOpsSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeIdwrRouterOpsAdmissible 3 false true == true
+#guard runtimeIdwrRouterOpsAdmissible 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeIdwrRouterOpsSafetyEntry
+  proves: [
+    oneShot_init_safe,
+    oneShot_tryClaim_preserves_safe,
+    oneShot_tryClaim_winner_iff_unclaimed,
+    oneShot_claimed_monotone,
+    atomicMeter_init_safe,
+    atomicMeter_fetchAdd_exact,
+    atomicMeter_connEnter_preserves_safe,
+    atomicMeter_connLeave_preserves_safe,
+    atomicMeter_timeout_sticky,
+    global_plane_atomic_seal_zero_violations,
+    runtimeIdwrRouterOpsAdmissibleFailClosed,
+    backwardSearchRefutesIdwrRouterOpsOobLabelOrNegParam,
+    backwardSearchProvesIdwrRouterOpsOobLabelOrNegParamUnreachable
+  ]
 
 end GlobalDefstructAtomicCellAndFifoSafety

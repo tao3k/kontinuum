@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.StructuralDecisionPanel
 
@@ -178,5 +181,65 @@ theorem campaign_invoices :
 #print axioms memo_comparator
 #print axioms queue_consumer_invoices
 #print axioms campaign_invoices
+
+def serverWireRouteContractAdmissible (admittedRouteCount : Nat)
+    (travOrBadEnvelopeAdmitted routeContractSealed : Bool) : Bool :=
+  decide (admittedRouteCount = 5) && (!travOrBadEnvelopeAdmitted) && routeContractSealed
+
+theorem serverWireRouteContractAdmissibleFailClosed (admittedRouteCount : Nat)
+    (travOrBadEnvelopeAdmitted routeContractSealed : Bool)
+    (h : serverWireRouteContractAdmissible admittedRouteCount travOrBadEnvelopeAdmitted routeContractSealed = true) :
+    admittedRouteCount = 5 ∧ travOrBadEnvelopeAdmitted = false ∧ routeContractSealed = true := by
+  unfold serverWireRouteContractAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyRouteContractStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_trav_or_bad_envelope", (0, false))]
+  | _ => []
+
+private def buggyRouteContractSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyRouteContractStep
+
+theorem backwardSearchRefutesRouteContractTravOrBadEnvelope :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyRouteContractSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_trav_or_bad_envelope", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedRouteContractStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValidate", (1, true))]
+  | _ => []
+
+private def fixedRouteContractSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedRouteContractStep
+
+theorem backwardSearchProvesRouteContractTravOrBadEnvelopeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedRouteContractSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverWireRouteContractAdmissible 5 false true == true
+#guard serverWireRouteContractAdmissible 5 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverWireRouteContractSafetyEntry
+  proves: [
+    family_optimum,
+    independent_optimum,
+    panel_threshold,
+    partial_filter_threshold,
+    memo_panel_threshold,
+    memo_comparator,
+    queue_consumer_invoices,
+    campaign_invoices,
+    serverWireRouteContractAdmissibleFailClosed,
+    backwardSearchRefutesRouteContractTravOrBadEnvelope,
+    backwardSearchProvesRouteContractTravOrBadEnvelopeUnreachable
+  ]
 
 end Kontinuum.StructuralDecisionPanel

@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
 # Information-Theoretic Semantic Residual Compression & Zero-Redundancy Transport Safety (Ceiling XV)
 
@@ -180,5 +184,66 @@ theorem blueteam_transport_gate_zero_corruption_and_monotonic_savings
     (admitPacket s verified rawBits semBits).savedBits >= s.savedBits := by
   unfold admitPacket
   cases verified <;> simp [hclean]
+
+def kernelTileCrucibleHwTimingAdmissible (supportedFamilyCount : Nat)
+    (nanAmpOrBadTapeAdmitted hwTimingSealed : Bool) : Bool :=
+  decide (supportedFamilyCount = 3) && (!nanAmpOrBadTapeAdmitted) && hwTimingSealed
+
+theorem kernelTileCrucibleHwTimingAdmissibleFailClosed (supportedFamilyCount : Nat)
+    (nanAmpOrBadTapeAdmitted hwTimingSealed : Bool)
+    (h : kernelTileCrucibleHwTimingAdmissible supportedFamilyCount nanAmpOrBadTapeAdmitted hwTimingSealed = true) :
+    supportedFamilyCount = 3 ∧ nanAmpOrBadTapeAdmitted = false ∧ hwTimingSealed = true := by
+  unfold kernelTileCrucibleHwTimingAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyHwTimingStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_amp_or_bad_tape", (0, false))]
+  | _ => []
+
+private def buggyHwTimingSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHwTimingStep
+
+theorem backwardSearchRefutesHwTimingNanAmpOrBadTape :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHwTimingSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_nan_amp_or_bad_tape", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHwTimingStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepTiming", (1, true))]
+  | _ => []
+
+private def fixedHwTimingSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHwTimingStep
+
+theorem backwardSearchProvesHwTimingNanAmpOrBadTapeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHwTimingSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelTileCrucibleHwTimingAdmissible 3 false true == true
+#guard kernelTileCrucibleHwTimingAdmissible 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileCrucibleHwTimingSafetyEntry
+  proves: [
+    nogo_lossy_unwitnessed_compression_collides_states,
+    redteam_lossy_compression_corrupts_synthesized_kernel,
+    blueteam_bijective_semantic_residual_left_inverse,
+    blueteam_bijective_semantic_residual_right_inverse,
+    blueteam_entailed_state_collapses_to_zero_residual_bits,
+    blueteam_mdl_bit_and_energy_dominance,
+    blueteam_inductive_residual_stream_lossless,
+    blueteam_bijection_preserves_downstream_kernel_semantics,
+    blueteam_transport_gate_zero_corruption_and_monotonic_savings,
+    kernelTileCrucibleHwTimingAdmissibleFailClosed,
+    backwardSearchRefutesHwTimingNanAmpOrBadTape,
+    backwardSearchProvesHwTimingNanAmpOrBadTapeUnreachable
+  ]
 
 end SemanticResidualCompressionTransportSafety

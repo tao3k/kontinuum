@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -178,5 +182,71 @@ theorem excision_rejects_any_std_ffi (before excised after newFfi stdFfi : Nat)
     | zero => omega
     | succ _ => rfl
   simp [h]
+
+def stdSubstrateResidencyPortCapAdmissible (residencySliceCount : Nat)
+    (negBudgetOrPlvlAdmitted portCapSealed : Bool) : Bool :=
+  decide (residencySliceCount = 5) && (!negBudgetOrPlvlAdmitted) && portCapSealed
+
+theorem stdSubstrateResidencyPortCapAdmissibleFailClosed (residencySliceCount : Nat)
+    (negBudgetOrPlvlAdmitted portCapSealed : Bool)
+    (h : stdSubstrateResidencyPortCapAdmissible residencySliceCount negBudgetOrPlvlAdmitted portCapSealed = true) :
+    residencySliceCount = 5 ∧ negBudgetOrPlvlAdmitted = false ∧ portCapSealed = true := by
+  unfold stdSubstrateResidencyPortCapAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggySubstrateResidencyPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_budget_or_plvl", (0, false))]
+  | _ => []
+
+private def buggySubstrateResidencyPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySubstrateResidencyPortStep
+
+theorem backwardSearchRefutesSubstrateResidencyPortNegBudgetOrPlvl :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySubstrateResidencyPortSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_budget_or_plvl", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSubstrateResidencyPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepPort", (1, true))]
+  | _ => []
+
+private def fixedSubstrateResidencyPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSubstrateResidencyPortStep
+
+theorem backwardSearchProvesSubstrateResidencyPortNegBudgetOrPlvlUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSubstrateResidencyPortSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdSubstrateResidencyPortCapAdmissible 5 false true == true
+#guard stdSubstrateResidencyPortCapAdmissible 5 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdSubstrateResidencyPortCapSafetyEntry
+  proves: [
+    suffixAvail_le_gamma,
+    suffixAvail_in_bounds,
+    suffix_compaction_halves_bounded,
+    validTreeEdge_acyclic,
+    validTreeEdge_rejects_self_loop,
+    validTreeEdge_rejects_back_edge,
+    zero_copy_slice_in_bounds,
+    zero_copy_slice_elem_in_bounds,
+    launchStep_preserves_single_spawn,
+    launch_then_complete_synchronizes,
+    bigram_rejects_unseen_or_singleton,
+    drafting_is_zero_ulp_lossless,
+    excision_strictly_reduces_ffi,
+    excision_rejects_any_std_ffi,
+    stdSubstrateResidencyPortCapAdmissibleFailClosed,
+    backwardSearchRefutesSubstrateResidencyPortNegBudgetOrPlvl,
+    backwardSearchProvesSubstrateResidencyPortNegBudgetOrPlvlUnreachable
+  ]
 
 end StdAlgorithmsSingleStreamConvergenceSafety

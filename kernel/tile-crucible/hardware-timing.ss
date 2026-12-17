@@ -7,7 +7,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        (only-in :clan/poo/object .def .o .@ .call .cc .has? object?)
+        (only-in :clan/poo/object .def .o .@ .call .cc .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Symbol String Bool Or Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types
@@ -48,7 +48,40 @@
   make-deterministic-mock-tape-actuator
   stage-tile-op-metal-msl
   pack-tile-op-dispatch-words!
-  make-metal-crucible-measure-fn)
+  make-metal-crucible-measure-fn
+  hardware-timing-dtype-known?
+  hardware-timing-op-family-supported?
+  hardware-timing-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time immutable O(1) eq-hash registries for zero-allocation dispatch checks.
+(def +quant-seed-dtype-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'q4_0 #t)
+    (hash-put! ht 'q8_0 #t)
+    (hash-put! ht 'q2_lm64 #t)
+    (hash-put! ht 'fp16 #t)
+    ht))
+
+(def +cow-op-family-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'recurrent-gdn #t)
+    (hash-put! ht 'epistemic-super-attention #t)
+    ht))
+
+(def +supported-hw-op-family-set+
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'paired-k-verify #t)
+    (hash-put! ht 'recurrent-gdn #t)
+    (hash-put! ht 'epistemic-super-attention #t)
+    ht))
+
+(def (hardware-timing-dtype-known? sym) => :boolean
+  (if (and (symbol? sym) (hash-ref +quant-seed-dtype-set+ sym #f)) #t #f))
+
+(def (hardware-timing-op-family-supported? sym) => :boolean
+  (if (and (symbol? sym) (hash-ref +supported-hw-op-family-set+ sym #f)) #t #f))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Symbolic Policies & Composable `Record` Contracts (ZERO `Any`)
@@ -182,6 +215,10 @@
                               positive-only?: (pos-only? #f)
                               seed:           (seed #x243F6A88))
   => :u8vector
+  (unless (and (real? amp)
+               (let ((fa (exact->inexact amp)))
+                 (and (not (flnan? fa)) (not (flinfinite? fa)) (fl> fa 0.0))))
+    (error "seed-real-f32-tensor-u8: amplitude must be a positive finite real" amp))
   (let* ((cnt (fxmax 16 elem-count))
          (buf (make-u8vector (fx* cnt 4) 0))
          (a   (exact->inexact amp)))
@@ -189,11 +226,11 @@
       (if (fx>= i cnt)
         buf
         (let* ((nx   (%splitmix32 st))
-               (unit (/ (exact->inexact (fx+ 1 (fxmodulo nx 2047))) 2048.0))
+               (unit (fl/ (exact->inexact (fx+ 1 (fxmodulo nx 2047))) 2048.0))
                (val  (if pos-only?
-                       (+ 0.75 (* 0.50 unit))
-                       (let ((signed (* a (- (* 2.0 unit) 1.0))))
-                         (if (< (abs signed) 0.02) 0.125 signed)))))
+                       (fl+ 0.75 (fl* 0.50 unit))
+                       (let ((signed (fl* a (fl- (fl* 2.0 unit) 1.0))))
+                         (if (fl< (flabs signed) 0.02) 0.125 signed)))))
           (u8-put-u32-le! buf (fx* i 4) (##flonum->ieee754-32 val))
           (lp (fx+ i 1) nx))))))
 
@@ -204,9 +241,9 @@
     (let lp ((i 0))
       (if (fx>= i cnt)
         buf
-        (let* ((theta (* 0.0175 (exact->inexact (fxmodulo i 256))))
-               (val   (if is-sin? (sin theta) (cos theta))))
-          (u8-put-u32-le! buf (fx* i 4) (##flonum->ieee754-32 (exact->inexact val)))
+        (let* ((theta (fl* 0.0175 (exact->inexact (fxmodulo i 256))))
+               (val   (if is-sin? (flsin theta) (flcos theta))))
+          (u8-put-u32-le! buf (fx* i 4) (##flonum->ieee754-32 val))
           (lp (fx+ i 1)))))))
 
 (def (seed-real-u32-indices-u8 (elem-count : :fixnum)
@@ -256,6 +293,14 @@
        base-ns-per-dispatch:  (base-ns 18000)
        cb-commit-overhead-ns: (cb-ovh-ns 9500)
        bank-conflict-penalty: (bc-mult 1.42))
+  (unless (and (fixnum? base-ns) (fx> base-ns 0))
+    (error "make-deterministic-mock-tape-actuator: base-ns-per-dispatch must be positive fixnum" base-ns))
+  (unless (and (fixnum? cb-ovh-ns) (fx>= cb-ovh-ns 0))
+    (error "make-deterministic-mock-tape-actuator: cb-commit-overhead-ns must be non-negative fixnum" cb-ovh-ns))
+  (unless (and (real? bc-mult)
+               (let ((fb (exact->inexact bc-mult)))
+                 (and (not (flnan? fb)) (not (flinfinite? fb)) (fl> fb 0.0))))
+    (error "make-deterministic-mock-tape-actuator: bank-conflict-penalty must be positive finite real" bc-mult))
   (let ((gate      (make-completion-fifo-gate))
         (next-pso  10)
         (next-buf  100)
@@ -318,7 +363,8 @@
         is-healthy:  (lambda () 1)
         compile-pso!:
           (lambda (msl-src fn-name)
-            (if (or (fx= (string-length msl-src) 0) (fx= (string-length fn-name) 0))
+            (if (or (not (string? msl-src)) (not (string? fn-name))
+                    (fx= (string-length msl-src) 0) (fx= (string-length fn-name) 0))
               -1
               (call-with-completion-fifo-gate gate
                 (lambda ()
@@ -352,27 +398,30 @@
                   -1))))
         buf-xfer!:
           (lambda (buf-id byte-off u8-vec byte-len is-write)
-            (call-with-completion-fifo-gate gate
-              (lambda ()
-                (let ((entry (hash-ref buf-store buf-id #f)))
-                  (if (or (not (pair? entry)) (< byte-off 0) (<= byte-len 0)
-                          (> (+ byte-off byte-len) (car entry))
-                          (> byte-len (u8vector-length u8-vec)))
-                    -1
-                    (let* ((slab (cdr entry))
-                           (cap  (u8vector-length slab))
-                           (avail (max 0 (min byte-len (- cap byte-off)))))
-                      (if (fx= is-write 1)
-                        (when (fx> avail 0)
-                          (subu8vector-move! u8-vec 0 avail slab byte-off))
-                        (begin
+            (if (or (not (u8vector? u8-vec))
+                    (not (or (fx= is-write 0) (fx= is-write 1))))
+              -1
+              (call-with-completion-fifo-gate gate
+                (lambda ()
+                  (let ((entry (hash-ref buf-store buf-id #f)))
+                    (if (or (not (pair? entry)) (< byte-off 0) (<= byte-len 0)
+                            (> (+ byte-off byte-len) (car entry))
+                            (> byte-len (u8vector-length u8-vec)))
+                      -1
+                      (let* ((slab (cdr entry))
+                             (cap  (u8vector-length slab))
+                             (avail (max 0 (min byte-len (- cap byte-off)))))
+                        (if (fx= is-write 1)
                           (when (fx> avail 0)
-                            (subu8vector-move! slab byte-off (+ byte-off avail) u8-vec 0))
-                          (let lp-z ((i avail))
-                            (when (fx< i byte-len)
-                              (u8vector-set! u8-vec i 0)
-                              (lp-z (fx+ i 1))))))
-                      1))))))
+                            (subu8vector-move! u8-vec 0 avail slab byte-off))
+                          (begin
+                            (when (fx> avail 0)
+                              (subu8vector-move! slab byte-off (+ byte-off avail) u8-vec 0))
+                            (let lp-z ((i avail))
+                              (when (fx< i byte-len)
+                                (u8vector-set! u8-vec i 0)
+                                (lp-z (fx+ i 1))))))
+                        1)))))))
         dispatch-ns!:
           (lambda (ops-u32 n-ops iters)
             (if (or (<= n-ops 0) (<= iters 0)
@@ -430,7 +479,7 @@
 (def (%epilogue-buffer-and-scalar-layout op (B : :fixnum) (N : :fixnum) (K : :fixnum)
                                          w-bid w-up-bid x-bid y-bid idx-bid blk-i-bid
                                          pro-bids)
-  (if (memq (.@ op op-family) '(recurrent-gdn epistemic-super-attention))
+  (if (hash-ref +cow-op-family-set+ (.@ op op-family) #f)
     ;; Stateful CoW bindings: `idx-bid` = S_in/KV_in (`ro`), `blk-i-bid` = S_out/KV_out (`rw`)
     (values (append (list w-bid x-bid y-bid idx-bid blk-i-bid) pro-bids)
             (list N K B (if (eq? (.@ op op-family) 'epistemic-super-attention) 8125 920)))
@@ -461,7 +510,15 @@
        (idx-bid : :fixnum) (blk-i-bid : :fixnum)
        (pro-bids : :list))
   => :u32vector
-  (let* ((rot    (fxmax 1 (vector-length w-bids)))
+  (unless (and (fx>= pso-id 0) (fx> B 0) (fx> N 0) (fx> K 0)
+               (fx> (vector-length w-bids) 0)
+               (fx> (vector-length w-up-bids) 0)
+               (fx>= x-bid 0) (fx>= y-bid 0)
+               (fx>= idx-bid 0) (fx>= blk-i-bid 0))
+    (error "pack-tile-op-dispatch-words!: invalid pso-id, shape, rotation vectors, or buffer ids"
+           pso-id B N K (vector-length w-bids) (vector-length w-up-bids)
+           x-bid y-bid idx-bid blk-i-bid))
+  (let* ((rot    (vector-length w-bids))
          (bm     (fxmax 1 (.@ op bm)))
          (bn     (fxmax 1 (.@ op bn)))
          (gx     (%cdiv-pos N bn))
@@ -515,6 +572,11 @@
     (error "make-metal-crucible-measure-fn: invalid GpuTapeActuatorContract" act))
   (unless (element? MetalTimingFallbackPolicySymbol fb-policy)
     (error "make-metal-crucible-measure-fn: invalid fallback-policy" fb-policy))
+  (unless (and (fixnum? warmup) (fx>= warmup 0)
+               (fixnum? iters) (fx>= iters 1)
+               (fixnum? max-rot) (fx>= max-rot 1))
+    (error "make-metal-crucible-measure-fn: warmup >= 0 and iters/max-rot >= 1 required"
+           warmup iters max-rot))
   (let ((pso-cache    (make-concurrent-table))
         (arena-cache  (make-concurrent-table))
         (n-psos       (make-atomic-fxbox 0))
@@ -583,7 +645,7 @@
                       (vector-set! w-vec i b0)
                       (vector-set! wu-vec i (if (fx>= st-w 2) b1 b0))))
                   (lp (fx+ i 1)))))
-            (let* ((cow?      (if (memq (.@ op op-family) '(recurrent-gdn epistemic-super-attention)) #t #f))
+            (let* ((cow?      (if (hash-ref +cow-op-family-set+ (.@ op op-family) #f) #t #f))
                    (x-bid     (alloc-and-seed! xb-sz x-seed))
                    (y-bid     (alloc-and-seed! yb-sz #f))
                    (idx-bid   (if cow?
@@ -623,7 +685,7 @@
       (let ((eff-rot (fxmax 1 (fxmin max-rot rot))))
         (atomic-fxbox-set! last-rot eff-rot (memory-order release))
         (if (or (not (fx= ((.@ act is-healthy)) 1))
-                (not (memq (.@ op op-family) '(paired-k-verify recurrent-gdn epistemic-super-attention))))
+                (not (hash-ref +supported-hw-op-family-set+ (.@ op op-family) #f)))
           (fallback-us desc hw B N K)
           (let ((pid (ensure-pso! op)))
             (if (not pid)
@@ -668,3 +730,12 @@
           last-msl-bytes:      (atomic-fxbox-ref last-msl-len (memory-order acquire))
           last-rotation-slots: (atomic-fxbox-ref last-rot (memory-order acquire))))
     (values measure-fn stats-fn)))
+
+(def (hardware-timing-sealed?) => :boolean
+  (and (fx= (hash-length +quant-seed-dtype-set+) 4)
+       (fx= (hash-length +cow-op-family-set+) 2)
+       (fx= (hash-length +supported-hw-op-family-set+) 3)
+       (object? MetalTapeActuator.)
+       #t))
+
+(force-object MetalTapeActuator.)
