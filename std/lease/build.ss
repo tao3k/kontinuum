@@ -21,6 +21,7 @@
         "holographic-branch-corouting-closure"
         "fused-prefill-verify-and-hotcore-closure"
         "full-line-nodecode-closure"
+        "holedag-mcone-nodecode-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

@@ -35,8 +35,12 @@
                  make-closure-bpe-codec-iface make-lr-structural-oracle-iface
                  lr-structural-oracle-state lr-structural-oracle-accepted?
                  lr-structural-oracle-advance-lexeme!)
+        (only-in :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
+                 +nd2-open-mode-spec-kv-rewind+
+                 nd2-dfa-open-span-mode nd2-dfa-open-span-strategy-name
+                 nd2-kv-rewind-pos nd2-kv-rewind-in-bounds?)
         (only-in :tao3k/kontinuum/runtime/decode/device-program
-                 gpu-prog-op-count gpu-prog-pos gpu-prog-read-op
+                 gpu-prog-op-count gpu-prog-pos gpu-prog-set-pos! gpu-prog-read-op
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32! gpu-prog-wait-ticket!)
         (only-in :tao3k/kontinuum/runtime/decode/device-program-waves
@@ -66,6 +70,7 @@
 (def *dfa-zero-gpu-ff-bytes* (make-atomic-fxbox 0))
 (def *dfa-shortlist-hops*    (make-atomic-fxbox 0))
 (def *dfa-open-span-toks*    (make-atomic-fxbox 0))
+(def *dfa-spec-open-rewinds* (make-atomic-fxbox 0))
 (def *dfa-fano-escapes*      (make-atomic-fxbox 0))
 (def *dfa-faults*            (make-atomic-fxbox 0))
 
@@ -73,6 +78,7 @@
   (list (cons 'zero-gpu-ff-bytes (atomic-fxbox-ref *dfa-zero-gpu-ff-bytes* (memory-order acquire)))
         (cons 'shortlist-hops    (atomic-fxbox-ref *dfa-shortlist-hops*    (memory-order acquire)))
         (cons 'open-span-toks    (atomic-fxbox-ref *dfa-open-span-toks*    (memory-order acquire)))
+        (cons 'spec-open-rewinds (atomic-fxbox-ref *dfa-spec-open-rewinds* (memory-order acquire)))
         (cons 'fano-escapes      (atomic-fxbox-ref *dfa-fano-escapes*      (memory-order acquire)))
         (cons 'dfa-cache-hits    (slot-dfa-compiler-cache-hits))
         (cons 'faults            (fx+ (atomic-fxbox-ref *dfa-faults* (memory-order acquire))
@@ -82,6 +88,7 @@
   (atomic-fxbox-set! *dfa-zero-gpu-ff-bytes* 0 (memory-order release))
   (atomic-fxbox-set! *dfa-shortlist-hops*    0 (memory-order release))
   (atomic-fxbox-set! *dfa-open-span-toks*    0 (memory-order release))
+  (atomic-fxbox-set! *dfa-spec-open-rewinds* 0 (memory-order release))
   (atomic-fxbox-set! *dfa-fano-escapes*      0 (memory-order release))
   (atomic-fxbox-set! *dfa-faults*            0 (memory-order release))
   (reset-slot-dfa-compiler-stats!)
@@ -239,40 +246,52 @@
 ;; 2. `:gerbil-parser` LALR(1) State-Degree Collapse Execution Engine
 ;; ============================================================================
 
-(def (%run-lr-open-str! rt bk (eos : :fixnum) (cur-tok : :fixnum)
+(def (%maybe-rewind-spec-open-kv! prog bk (pos0 : :fixnum) (body-toks : :fixnum)) => :void
+  (when (fx= (nd2-dfa-open-span-mode (decode-backend-recurrent? bk) #f) +nd2-open-mode-spec-kv-rewind+)
+    (let* ((pos1 (:- (gpu-prog-pos prog) :fixnum))
+           (tgt  (nd2-kv-rewind-pos pos0 pos1 body-toks)))
+      (when (and (fx> pos1 tgt) (nd2-kv-rewind-in-bounds? pos0 pos1 body-toks))
+        (gpu-prog-set-pos! prog tgt)
+        (atomic-fxbox-fetch-add! *dfa-spec-open-rewinds* 1 (memory-order relaxed)))))
+  (void))
+
+(def (%run-lr-open-str! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
                         (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum)
                         (emit-text-str! : :procedure) (emit-token! : :procedure) (flush-wave! : :procedure))
   (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (tail-str "") (esc? #f) (closed? #f)
          (exact-tid -1) (slice-str "") (em-n 0)
-         (eng (make-decode-engine (resolve-decode-strategy "b1-baseline") bk))
-         (tel (decode-engine-run!
-                eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 max-toks) temp seed
-                (lambda (tid)
-                  (unless (atomic-box-ref stop?)
-                    (if (fx= tid eos)
-                      (atomic-box-try-set-once! stop? #t)
-                      (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
-                             (n    (string-length frag)))
-                        (let scan ((i 0) (e esc?))
-                          (cond
-                            ((fx>= i n)
-                             (set! esc? e) (set! toks-rev (cons tid toks-rev))
-                             (emit-token! tid) (set! em-n (fx+ em-n 1)))
-                            (e (scan (fx+ i 1) #f))
-                            ((char=? (string-ref frag i) #\\) (scan (fx+ i 1) #t))
-                            ((char=? (string-ref frag i) #\")
-                             (set! closed? #t) (set! em-n (fx+ em-n 1))
-                             (set! tail-str (substring frag 0 i))
-                             (if (fx= i (fx- n 1))
-                               (begin (emit-token! tid) (set! exact-tid tid))
-                               (let ((sl (substring frag 0 (fx+ i 1))))
-                                 (emit-text-str! sl) (set! slice-str sl)))
-                             (atomic-box-try-set-once! stop? #t))
-                            ((or (char=? (string-ref frag i) #\newline)
-                                 (char=? (string-ref frag i) #\return))
-                             (atomic-box-try-set-once! stop? #t))
-                            (else (scan (fx+ i 1) #f))))))))
-                flush-wave! #f (lambda () (atomic-box-ref stop?)))))
+         (pos0 (:- (gpu-prog-pos prog) :fixnum))
+         (snm  (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
+         (eng  (make-decode-engine (resolve-decode-strategy snm) bk))
+         (tel  (decode-engine-run!
+                 eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 max-toks) temp seed
+                 (lambda (tid)
+                   (unless (atomic-box-ref stop?)
+                     (if (fx= tid eos)
+                       (atomic-box-try-set-once! stop? #t)
+                       (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
+                              (n    (string-length frag)))
+                         (let scan ((i 0) (e esc?))
+                           (cond
+                             ((fx>= i n)
+                              (set! esc? e) (set! toks-rev (cons tid toks-rev))
+                              (emit-token! tid) (set! em-n (fx+ em-n 1)))
+                             (e (scan (fx+ i 1) #f))
+                             ((char=? (string-ref frag i) #\\) (scan (fx+ i 1) #t))
+                             ((char=? (string-ref frag i) #\")
+                              (set! closed? #t) (set! em-n (fx+ em-n 1))
+                              (set! tail-str (substring frag 0 i))
+                              (if (fx= i (fx- n 1))
+                                (begin (emit-token! tid) (set! exact-tid tid))
+                                (let ((sl (substring frag 0 (fx+ i 1))))
+                                  (emit-text-str! sl) (set! slice-str sl)))
+                              (atomic-box-try-set-once! stop? #t))
+                             ((or (char=? (string-ref frag i) #\newline)
+                                  (char=? (string-ref frag i) #\return))
+                              (atomic-box-try-set-once! stop? #t))
+                             (else (scan (fx+ i 1) #f))))))))
+                 flush-wave! #f (lambda () (atomic-box-ref stop?)))))
+    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
     (unless closed? (emit-text-str! "\"") (set! em-n (fx+ em-n 1)))
     (flush-wave!)
     (let* ((prefix (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string))
@@ -286,31 +305,34 @@
                          (else (model-session-encode-text rt "\"")))))
       (values (string-append "\"" safe "\"") npnd em-n (:- (decode-telemetry-waves tel) :fixnum)))))
 
-(def (%run-lr-open-num! rt bk (eos : :fixnum) (cur-tok : :fixnum)
+(def (%run-lr-open-num! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
                         (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum)
                         (emit-text-str! : :procedure) (emit-token! : :procedure) (flush-wave! : :procedure))
   (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (slice-str "") (em-n 0)
-         (eng (make-decode-engine (resolve-decode-strategy "b1-baseline") bk))
-         (tel (decode-engine-run!
-                eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 (fxmin 16 max-toks)) temp seed
-                (lambda (tid)
-                  (unless (atomic-box-ref stop?)
-                    (if (fx= tid eos)
-                      (atomic-box-try-set-once! stop? #t)
-                      (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
-                             (n    (string-length frag)))
-                        (let scan ((i 0))
-                          (cond
-                            ((fx>= i n)
-                             (set! toks-rev (cons tid toks-rev))
-                             (emit-token! tid) (set! em-n (fx+ em-n 1)))
-                            ((char-numeric? (string-ref frag i)) (scan (fx+ i 1)))
-                            (else
-                             (when (fx> i 0)
-                               (let ((sl (substring frag 0 i)))
-                                 (emit-text-str! sl) (set! slice-str sl) (set! em-n (fx+ em-n 1))))
-                             (atomic-box-try-set-once! stop? #t))))))))
-                flush-wave! #f (lambda () (atomic-box-ref stop?)))))
+         (pos0 (:- (gpu-prog-pos prog) :fixnum))
+         (snm  (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
+         (eng  (make-decode-engine (resolve-decode-strategy snm) bk))
+         (tel  (decode-engine-run!
+                 eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 (fxmin 16 max-toks)) temp seed
+                 (lambda (tid)
+                   (unless (atomic-box-ref stop?)
+                     (if (fx= tid eos)
+                       (atomic-box-try-set-once! stop? #t)
+                       (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
+                              (n    (string-length frag)))
+                         (let scan ((i 0))
+                           (cond
+                             ((fx>= i n)
+                              (set! toks-rev (cons tid toks-rev))
+                              (emit-token! tid) (set! em-n (fx+ em-n 1)))
+                             ((char-numeric? (string-ref frag i)) (scan (fx+ i 1)))
+                             (else
+                              (when (fx> i 0)
+                                (let ((sl (substring frag 0 i)))
+                                  (emit-text-str! sl) (set! slice-str sl) (set! em-n (fx+ em-n 1))))
+                              (atomic-box-try-set-once! stop? #t))))))))
+                 flush-wave! #f (lambda () (atomic-box-ref stop?)))))
+    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
     (flush-wave!)
     (let* ((raw  (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
            (npnd (if (fx> (string-length slice-str) 0) (model-session-encode-text rt slice-str) '())))
@@ -383,7 +405,7 @@
                      (emit-text-str! "\"")
                      (let ((cur-t (%flush-pending-to-cur-tok! rt (append pend1 (model-session-encode-text rt "\"")) first-in-tok)))
                        (let-values (((lex npnd on owvs)
-                                     (%run-lr-open-str! rt bk eos cur-t (fx- max-toks em1)
+                                     (%run-lr-open-str! rt prog bk eos cur-t (fx- max-toks em1)
                                                         temp seed emit-text-str! emit-token! flush-wave!)))
                          (when (fx> on 0) (atomic-fxbox-fetch-add! *dfa-open-span-toks* on (memory-order relaxed)))
                          (if (lr-structural-oracle-advance-lexeme! raw lex)
@@ -393,7 +415,7 @@
                     ((memq 'number kinds)
                      (let ((cur-t (%flush-pending-to-cur-tok! rt pend1 first-in-tok)))
                        (let-values (((lex npnd on owvs)
-                                     (%run-lr-open-num! rt bk eos cur-t (fx- max-toks em1)
+                                     (%run-lr-open-num! rt prog bk eos cur-t (fx- max-toks em1)
                                                         temp seed emit-text-str! emit-token! flush-wave!)))
                          (when (fx> on 0) (atomic-fxbox-fetch-add! *dfa-open-span-toks* on (memory-order relaxed)))
                          (if (and (fx> (string-length lex) 0) (lr-structural-oracle-advance-lexeme! raw lex))

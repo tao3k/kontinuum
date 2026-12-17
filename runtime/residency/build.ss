@@ -398,6 +398,7 @@
         "holographic-fused-prefill-verify"
         "holographic-closed-set-nodecode"
         "epistemic-chat-causal-cut"
+        "holographic-holedag-nodecode"
         "epistemic-chat-memory-evolution"
         "epistemic-chat-sedimentation"
         "epistemic-unified-pipeline"

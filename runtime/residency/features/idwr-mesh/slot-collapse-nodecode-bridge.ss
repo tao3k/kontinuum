@@ -32,9 +32,13 @@
                  dewc-depth-exit-admissible?
                  dewc-depth-exit-certified?
                  dewc-depth-exit-zero-recompute-resume-valid?)
+        (only-in :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
+                 +nd2-open-mode-spec-kv-rewind+
+                 nd2-dfa-open-span-mode nd2-dfa-open-span-strategy-name
+                 nd2-kv-rewind-pos nd2-kv-rewind-in-bounds?)
         (only-in :tao3k/kontinuum/runtime/decode/device-program
                  gpu-prog-op-count gpu-prog-op-kind gpu-prog-has-recurrent?
-                 gpu-prog-pos gpu-prog-max-seq
+                 gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq
                  gpu-prog-read-op gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32!
                  gpu-prog-wait-ticket!)
@@ -454,14 +458,16 @@
 ;; Run bounded Tier 4 open-span decode for a single `{{span:max-toks}}` hole,
 ;; stopping cleanly at EOS or the next skeleton's delimiter character.
 ;; Returns `(values emitted-toks-rev waves-used)`.
-(def (%run-open-span-hole! rt bk (cur-tok : :fixnum) (max-toks : :fixnum)
+(def (%run-open-span-hole! rt prog bk (cur-tok : :fixnum) (max-toks : :fixnum)
                            (temp : :flonum) (seed : :fixnum) (delim : :string)
                            (emit-text-str! : :procedure) (flush-wave! : :procedure))
   (let* ((out-u8  (make-u8vector 256 0))
          (stop?   (make-atomic-box #f))
          (em-rev  (make-atomic-box '()))
          (dlen    (string-length delim))
-         (strat   (resolve-decode-strategy "b1-baseline"))
+         (pos0    (:- (gpu-prog-pos prog) :fixnum))
+         (rec?    (decode-backend-recurrent? bk))
+         (strat   (resolve-decode-strategy (nd2-dfa-open-span-strategy-name rec? #f)))
          (eng     (make-decode-engine strat bk))
          (tel     (decode-engine-run!
                     eng cur-tok (model-session-last-prompt-ids rt)
@@ -483,8 +489,15 @@
                                (emit-text-str! txt)))))))
                     flush-wave!
                     #f
-                    (lambda () (atomic-box-ref stop?)))))
-    (values (atomic-box-ref em-rev) (:- (decode-telemetry-waves tel) :fixnum))))
+                    (lambda () (atomic-box-ref stop?))))
+         (em-xs   (atomic-box-ref em-rev)))
+    ;; `ND-2b`: Pure-Attention/MoE speculative overshoot exact O(1) KV rewind!
+    (when (fx= (nd2-dfa-open-span-mode rec? #f) +nd2-open-mode-spec-kv-rewind+)
+      (let* ((pos1 (:- (gpu-prog-pos prog) :fixnum))
+             (tgt  (nd2-kv-rewind-pos pos0 pos1 (length em-xs))))
+        (when (and (fx> pos1 tgt) (nd2-kv-rewind-in-bounds? pos0 pos1 (length em-xs)))
+          (gpu-prog-set-pos! prog tgt))))
+    (values em-xs (:- (decode-telemetry-waves tel) :fixnum))))
 
 ;; Execute Tier 1/2 (`ecc-nodecode:`) or Tier 3 (`ecc-holedag:`) real-silicon stream.
 ;; Returns the standard `tel-summary` vector consumed by `full-rt-worker-handle-stream!`:
@@ -602,7 +615,7 @@
                                         (else first-in-tok))))
                           (let-values (((em-rev wvs)
                                         (%run-open-span-hole!
-                                          rt bk cur-t lim temp seed delim emit-text-str! flush-wave!)))
+                                          rt prog bk cur-t lim temp seed delim emit-text-str! flush-wave!)))
                             (loop (cdr xs) '()
                                   (fx+ tot-toks (length em-rev))
                                   (fx+ dec-waves wvs)
