@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/span-stream
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability

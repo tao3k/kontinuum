@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Generation-Guarded Resumable Quiescent Weight PTE-Wiring Scheduler
-;;; (`runtime/residency/features/idwr-mesh/weight-wiring-scheduler.ss`).
+;;; (`runtime/residency/features/idwr-span-stream/weight-wiring-scheduler.ss`).
 ;;;
 ;;; Drives off-lock MAP_SHARED MADV_WILLNEED pre-wiring in 32 MiB slices,
 ;;; pausing cleanly on active inference turns while retaining its cursor so

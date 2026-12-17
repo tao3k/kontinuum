@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-schema-compiler
 ;;; Feature:   Pure CPU Yuanxu `(json-schema)` Normalization & `:gerbil-parser`
 ;;;            LALR(1) Grammar Compiler for Universal Structural Collapse.
 ;;;
@@ -31,14 +31,14 @@
                  yuanxu-json-schema-property-required?)
         (only-in :tao3k/kontinuum/std/algorithms/nodecode-value-refutation-policy
                  +nvpr-max-shortlist-branch+)
-        "slot-collapse-strategy-codec.ss"
+        "strategy-codec.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
                  grammar-turn-snapshot? pin-turn-grammar-snapshot)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-compiler-frontend
                  compile-antlr4-r1-grammar! compile-json-schema-r1-grammar!))
 
 (export
-  (import: "slot-collapse-strategy-codec.ss")
+  (import: "strategy-codec.ss")
   slot-dfa-normalize-and-compile-lr-snapshot
   slot-dfa-compiler-cache-hits
   slot-dfa-compiler-faults

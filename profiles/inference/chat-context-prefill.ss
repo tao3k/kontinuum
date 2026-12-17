@@ -33,7 +33,10 @@
       (list 'query-tail-window-chars            ProtoInteger +lcp-default-query-tail-chars+)
       (list 'coordinator-models-requires-worker ProtoBool    #f)
       (list 'plain-chunk-star-topology-only     ProtoBool    #t)
-      (list 'idf-boilerplate-max-df-pct         ProtoInteger +lcp-default-idf-max-df-pct+))))
+      (list 'idf-boilerplate-max-df-pct         ProtoInteger +lcp-default-idf-max-df-pct+)
+      (list 'max-contiguous-l1-stubs            ProtoInteger +lcp-default-max-contiguous-l1-stubs+)
+      (list 'oopp-hook-ticket-cap               ProtoInteger +lcp-default-oopp-hook-ticket-cap+)
+      (list 'require-per-layer-ticket-reap      ProtoBool    #t))))
 
 (def (validate-chat-context-prefill-spec! spec)
   (let ((hi-ram  (:- (.@ spec max-seq-high-ram-mib) :fixnum))
@@ -47,11 +50,16 @@
         (tchars  (:- (.@ spec query-tail-window-chars) :fixnum))
         (cnw?    (and (.@ spec coordinator-models-requires-worker) #t))
         (star?   (and (.@ spec plain-chunk-star-topology-only) #t))
-        (idf-pct (:- (.@ spec idf-boilerplate-max-df-pct) :fixnum)))
+        (idf-pct (:- (.@ spec idf-boilerplate-max-df-pct) :fixnum))
+        (mstubs  (:- (.@ spec max-contiguous-l1-stubs) :fixnum))
+        (tcap    (:- (.@ spec oopp-hook-ticket-cap) :fixnum))
+        (reap?   (and (.@ spec require-per-layer-ticket-reap) #t)))
     (unless (chat-context-policy-spec-bounds-valid?
-              hi-ram hi-cap lo-cap fpct fthr mseeds mforgs cchars tchars cnw? star? idf-pct)
+              hi-ram hi-cap lo-cap fpct fthr mseeds mforgs cchars tchars cnw? star? idf-pct
+              mstubs tcap reap?)
       (error "ChatContextPrefillContract violation"
-             hi-ram hi-cap lo-cap fpct fthr mseeds mforgs cchars tchars cnw? star? idf-pct))
+             hi-ram hi-cap lo-cap fpct fthr mseeds mforgs cchars tchars cnw? star? idf-pct
+             mstubs tcap reap?))
     spec))
 
 (def ChatContextPrefillDefaultJson

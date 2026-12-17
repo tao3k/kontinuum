@@ -47,7 +47,7 @@
         (only-in :tao3k/kontinuum/profiles/platforms/objects
                  active-machine-profile)
         (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-strategy-codec
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/strategy-codec
                  slot-collapse-strategy?
                  slot-dfa-strategy?
                  slot-dfa-encode-strategy

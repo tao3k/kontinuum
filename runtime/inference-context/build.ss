@@ -38,6 +38,7 @@
         "features/org-gql-jump-materializer/org-gql-jump"
         "features/org-gql-jump-materializer/org-contract-bridge"
         "features/org-gql-jump-materializer/org-babel-graph"
+        "features/org-gql-jump-materializer/org-babel-gql-compress-core"
         "features/org-gql-jump-materializer/org-babel-gql-compressor"
         "features/org-gql-jump-materializer/residency-resonance"
         "features/org-gql-jump-materializer/holographic-corouting"

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-strategy-codec
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/strategy-codec
 ;;; Feature:   Pure CPU Wire Strategy Codecs for Tier 1/2/3 Closed-Set,
 ;;;            Hole-DAG, and Standard `response_format` Collapse Strategies.
 ;;;            Decoupled from `:gerbil-parser` and Yuanxu `(json-schema)` so

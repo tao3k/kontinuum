@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/span-stream
 ;;; Feature:   Worker-side Span-First `'fast-abort` Continuation Streaming,
 ;;;            Zero-Reset Live-Cursor LCP KV+GDN Prefix Reuse, and Deadlock-Free
 ;;;            Adaptive Residency Circuit-Breaker Eviction for `full-rt-rpc`.
@@ -22,11 +22,13 @@
                  +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
+                 chat-context-multiturn-kv-reuse-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-snapshot-kv-coherent? wave-gov-oopp-prefill-chunk-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog)
-        "weight-wiring-scheduler.ss" "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-spine-slab-ledger.ss" "slot-emmu-org-gql-bridge.ss"
+        "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "../idwr-context-folding/context-folding.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry :tao3k/kontinuum/models/mtl-graph/dsl
@@ -323,16 +325,17 @@
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
                         mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?)))
-          (let* ((exact-sl? (eq? reuse-strat 'exact-slot)) (mt-sl? (eq? reuse-strat 'mt-slot))
-                 (live-ex?  (eq? reuse-strat 'live-exact))
-                 (gqa-rw?   (and (eq? reuse-strat 'gqa-rewind) (not (gpu-prog-oopp-compacted? prog))))
-                 (slot-ok?  (eq? reuse-strat 'prefix-slot)) (rl-slot (full-rt-worker-ctx-active-slot w))
+          (let* ((kv-reuse-ok? (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
+                 (exact-sl? (and kv-reuse-ok? (eq? reuse-strat 'exact-slot))) (mt-sl? (and kv-reuse-ok? (eq? reuse-strat 'mt-slot)))
+                 (live-ex?  (and kv-reuse-ok? (eq? reuse-strat 'live-exact))) (gqa-rw? (and kv-reuse-ok? (eq? reuse-strat 'gqa-rewind)))
+                 (slot-ok?  (and kv-reuse-ok? (eq? reuse-strat 'prefix-slot))) (rl-slot (full-rt-worker-ctx-active-slot w))
                  (rl-ack    (full-rt-worker-ctx-prefix-evict-ack w))
                  (rl-evp?   (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b w) (memory-order acquire)) :fixnum) rl-ack)))
-                 (best-live (if (eq? reuse-strat 'reset) 0 (:- reuse-len :fixnum))) (wbox (make-atomic-box 0))
+                 (best-live (if (or (not kv-reuse-ok?) (eq? reuse-strat 'reset)) 0 (:- reuse-len :fixnum))) (wbox (make-atomic-box 0))
              (snap-mt!
                (lambda ()
-                 (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
+                 (when (and nominal? (fx> new-anc 0) (fx> n-pids 1)
+                            (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
                    (let* ((pool   (model-session-gdn-pool rt))
                           (old-mt (full-rt-worker-ctx-mt-slot-id w))
                           (nep    (fx+ (full-rt-worker-ctx-mt-slot-epoch w) 1))
@@ -456,7 +459,8 @@
               (begin
                 (set! (full-rt-worker-ctx-prefix-hits w) (fx+ (full-rt-worker-ctx-prefix-hits w) 1))
                 (set! (full-rt-worker-ctx-prefix-saved w) (fx+ (full-rt-worker-ctx-prefix-saved w) sv)))
-              (when (and nominal? (list? opids) (fx> olen 1))
+              (when (and nominal? (list? opids) (fx> olen 1)
+                         (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) olen (:- (gpu-prog-max-seq prog) :fixnum)))
                 (let* ((pool   (model-session-gdn-pool rt))
                        (old-ex (full-rt-worker-ctx-prefix-slot-id w))
                        (nep    (fx+ (full-rt-worker-ctx-prefix-slot-epoch w) 1))

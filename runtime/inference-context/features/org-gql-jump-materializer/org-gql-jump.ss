@@ -33,24 +33,12 @@
                  org-gql-certify-kv-witness)
         (only-in "./materializer.ss"
                  org-indexing-satisfies-maxwell?)
-        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/org-contract/elements
-                 context-org-document)
-        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-projection
-                 agentic-ai-lab-ai-agentic-context-org-element-graph)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-gql
-                 agentic-ai-lab-ai-agentic-context-org-elements-select
                  agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable
                  agentic-ai-lab-ai-agentic-context-org-graph-scc-zero?
                  agentic-ai-lab-ai-agentic-context-org-graph-add-certified-edge)
-        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-repair
-                 agentic-ai-lab-ai-agentic-context-ast-auto-repair
-                 agentic-ai-lab-ai-agentic-context-endorse-org-trigger-proposal)
-        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice
-                 agentic-ai-lab-ai-agentic-context-endorsement-receipt)
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
-        "../../ics-types.ss"
-        "../dynamic-parser-plugins/parser-plugin-bridge.ss"
-        "../../causal-mvcc-ascent.ss")
+        "../../ics-types.ss")
 
 (export
   (struct-out ics-org-gql-store)

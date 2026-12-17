@@ -445,8 +445,13 @@
     (graph-tape-encode-oopp-op! enc 0 cb c0 #f #f)
     (cond
       ((and (eq? mode 'pyramid-moe) (graph-tape-has-range-submit-hook? enc))
-       (let ((cur-B cb) (last-tk -1))
-         (do ((l 0 (+ l 1))) ((= l nl) last-tk)
+       ;; Per-layer ticket reaping on the serial Metal queue (`LCP-9` / `[RED-NEG-LCP-7]`):
+       ;; `graph-tape-submit-range!` synchronously waits router `tk-A`, so `prev-tk` and
+       ;; `tk-pre` are ALREADY completed (~1us reap, 0 GPU stall), keeping peak active
+       ;; tickets strictly `<= 3` across arbitrary layer counts and chunk counts.
+       (let lp ((l 0) (cur-B cb) (prev-tk -1))
+         (if (= l nl)
+           prev-tk
            (let* ((ld      (vector-ref layers l))
                   (tgt-B   (vector-ref lt-vec l))
                   (kv-p0   (u32vector-ref lkv l))
@@ -471,10 +476,16 @@
                                            `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
                (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f))
              (let ((tk-pre (graph-tape-submit-oopp-wave! enc)))
-               (set! last-tk
+               (if (< tk-pre 0)
+                 (begin (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk)) tk-pre)
                  (if (>= rop 0)
-                   (graph-tape-submit-range! enc rop end-i cur-B kv-p0 0 0)
-                   tk-pre)))))))
+                   (let ((tk-post (graph-tape-submit-range! enc rop end-i cur-B kv-p0 0 0)))
+                     (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
+                     (gpu-prog-wait-ticket! prog tk-pre)
+                     (if (< tk-post 0) tk-post (lp (+ l 1) cur-B tk-post)))
+                   (begin
+                     (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
+                     (lp (+ l 1) cur-B tk-pre)))))))))
       ((eq? mode 'pyramid-moe)
        (let ((cur-B cb))
          (do ((l 0 (+ l 1))) ((= l nl))
@@ -638,7 +649,7 @@
           (let ((dr (drain! in-flight)))
             (gpu-prog-set-stage-slot! prog 0)
             (gpu-prog-release-tickets! prog)
-            (if (= dr 0) 0 -4))
+            (if (= dr 0) 0 -41))
           (let* ((cb  (car cs))
                  (c0  (gpu-prog-pos prog))
                  (use-oopp? (and elig? (>= cb 64))))
@@ -654,12 +665,17 @@
                     (let ((dr (drain! in-flight)))
                       (gpu-prog-set-stage-slot! prog 0)
                       (if (not (= dr 0))
-                        -4
+                        -42
                         (let* ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f))
                                (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops cb c0 0 0) -1))
                                (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
                                (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 1 cout st4) -1)))
-                          (if (not (= r2 0)) -4 (lp (cdr cs) (+ rel cb) -1 0)))))
+                          (cond
+                            ((not (= r0 0)) -43)
+                            ((< tk 0) -44)
+                            ((not (= r1 0)) -45)
+                            ((not (= r2 0)) -46)
+                            (else (lp (cdr cs) (+ rel cb) -1 0))))))
                     (begin
                       (when hook?
                         (let ((dr0 (drain! in-flight)))
@@ -669,17 +685,18 @@
                       (gpu-prog-set-stage-slot! prog slot)
                       (let ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f)))
                         (if (not (= r0 0))
-                          (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -4)
+                          (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -51)
                           (begin
                             (stage-oopp-wave-state! prog spine cb c0)
                             (let* ((tk  (oopp-submit-prefill-wave! prog enc meta plan cb c0))
                                    (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn))))
                               (if (< tk 0)
-                                (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -4)
+                                (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -52)
                                 (let ((dr (drain! (if hook? tk in-flight))))
                                   (if (not (= dr 0))
-                                    (begin (unless hook? (drain! tk)) (gpu-prog-set-stage-slot! prog 0) -4)
+                                    (begin (unless hook? (drain! tk)) (gpu-prog-set-stage-slot! prog 0) -53)
                                     (begin
+                                      (when hook? (gpu-prog-release-tickets! prog))
                                       (if py?
                                         (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan))
                                         (gpu-prog-set-pos! prog (+ c0 cb)))
@@ -687,9 +704,14 @@
               (let ((dr (drain! in-flight)))
                 (gpu-prog-set-stage-slot! prog 0)
                 (if (not (= dr 0))
-                  -4
+                  -61
                   (let* ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f))
                          (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops cb c0 0 0) -1))
                          (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
                          (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 1 cout st4) -1)))
-                    (if (not (= r2 0)) -4 (lp (cdr cs) (+ rel cb) -1 0)))))))))))))
+                    (cond
+                      ((not (= r0 0)) -62)
+                      ((< tk 0) -63)
+                      ((not (= r1 0)) -64)
+                      ((not (= r2 0)) -65)
+                      (else (lp (cdr cs) (+ rel cb) -1 0))))))))))))))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
 ;;;
 ;;; Constitutional Law 21 Compile-Only Zero-Recompile Slot Tape Pre-Warming Bridge:
 ;;;   - Invokes `mimo-coalescer-prewarm-tapes!` over dyadic prefill widths

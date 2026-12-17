@@ -77,8 +77,8 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
-        "slot-tape-prewarm-bridge.ss" "slot-natural-fork-bridge.ss" "slot-collapse-nodecode-bridge.ss"
-        "slot-emmu-org-gql-bridge.ss"
+        "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "../idwr-nodecode-collapse/nodecode-collapse.ss"
+        "../idwr-context-folding/context-folding.ss"
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
@@ -86,7 +86,7 @@
                  default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core
         "full-rt-rpc-client.ss"
-        "full-rt-span-bridge.ss"
+        "../idwr-span-stream/span-stream.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-hw-available-ram-bytes host-os-detailed-memory-telemetry
                  host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
@@ -451,9 +451,11 @@
       (let* ((os   (open-output-string))
              (_    (display-exception e os))
              (emsg (get-output-string os))
+             (ebuf (string->utf8 emsg))
+             (elen (fxmin 1024 (u8vector-length ebuf)))
              (ecod (if (str-find-sub emsg "host-uma-acquire-model-lease!") 1 4)))
         (%full-rt-rpc-step! "stream-error-reply" (lambda ()
-          (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list ecod)) 0 64 conn)
+          (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq 2 (list ecod elen)) ebuf elen)
           (force-output conn)))))
     (lambda ()
       (let* ((slot      (max 1 (%get-u32 req 4)))

@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/span-stream
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry

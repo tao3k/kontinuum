@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
 ;;;
 ;;; Constitutional `54.02` Live `K = 1` Zero-Prompt `StreamingNaturalFork`
 ;;; (`Trigger A` + `Trigger B` Zero-Re-Prefill Live Root KV/GDN Reuse) &

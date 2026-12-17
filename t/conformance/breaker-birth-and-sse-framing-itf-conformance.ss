@@ -7,7 +7,7 @@
 ;;;   - Quint spec: `dev/proofs/quint/breaker_birth_and_sse_framing_spec.qnt`
 ;;;   - Real SSOT policy: `std/algorithms/breaker-birth-and-sse-framing-policy.ss`
 ;;;   - Real Host-Probed Circuit Breaker: `runtime/residency/features/residency-guard/adaptive-circuit-breaker.ss`
-;;;   - Real Worker Begin-Chat Bridge: `runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss`
+;;;   - Real Worker Begin-Chat Bridge: `runtime/residency/features/idwr-span-stream/span-stream.ss`
 ;;;   - Real Gateway HTTP SSE Handler: `server/delimited-control/http-sse.ss`
 ;;;
 ;;; Modes:
@@ -90,7 +90,7 @@
     res))
 
 (def (source-open-breaker-refreshes-live-telemetry?)
-  (let ((p "runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss"))
+  (let ((p "runtime/residency/features/idwr-span-stream/span-stream.ss"))
     (and (file-exists? p)
          (let ((src (read-file-string p)))
            (and (str-contains? src "breaker-open-should-refresh-host-telemetry?")

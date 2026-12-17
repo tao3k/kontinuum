@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-spine-slab-ledger
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/spine-slab-ledger
 ;;;
 ;;; Constitutional Law 26/27/28 (`RC-1a..1d`, `TC-1a`, `SAC-22..32`) Live
 ;;; GPU-Zero Host-RAM Stratum-Spine EMUU-KV Slab Ledger for IDWR Serving:
@@ -55,7 +55,7 @@
                  ics-free-physical-emmu-kv-bundle!
                  ics-encode-physical-emmu-kv-bundle
                  ics-direct-live-mount-emkv2-transient!)
-        "slot-natural-fork-bridge.ss")
+        "../idwr-natural-fork/natural-fork.ss")
 
 (export
   (struct-out spine-branch-entry)

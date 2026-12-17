@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-nodecode-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/nodecode-collapse
 ;;; Feature:   Real-Silicon Tier 1/2 Frozen-Weight K=0 Closed-Set No-Decode
 ;;;            (`mg_lmhead_shortlist` Stride-16 Per-Option Exact Logit Extraction)
 ;;;            and Tier 3 `M-Cone Hole-DAG` Hybrid Skeleton + Closed-Hole +
@@ -61,8 +61,8 @@
                  model-session-last-prompt-ids
                  model-session-decode-token->utf8!
                  model-session-eos-ids)
-        (only-in "slot-dfa-collapse-bridge.ss" slot-dfa-run-stream!)
-        "slot-collapse-strategy-codec.ss")
+        (only-in "dfa-collapse.ss" slot-dfa-run-stream!)
+        "strategy-codec.ss")
 
 (export
   slot-collapse-strategy?

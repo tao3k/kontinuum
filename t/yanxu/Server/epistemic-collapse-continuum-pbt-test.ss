@@ -11,7 +11,7 @@
         :tao3k/kontinuum/std/algorithms/depth-exit-waterfill-continuum-policy
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
+        :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-schema-compiler
         :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
         :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway)
 

@@ -24,6 +24,8 @@
   +lcp-default-plain-chunk-chars+
   +lcp-default-query-tail-chars+
   +lcp-default-idf-max-df-pct+
+  +lcp-default-max-contiguous-l1-stubs+
+  +lcp-default-oopp-hook-ticket-cap+
   chat-context-policy-spec-bounds-valid?
   chat-context-resolve-max-seq
   chat-context-multiquant-ind-supported?
@@ -31,20 +33,27 @@
   chat-context-idf-term-weight
   chat-context-continue-encoded-cap
   chat-context-coordinator-metadata-nonblocking?
-  chat-context-kmsl-stamp-fresh?)
+  chat-context-kmsl-stamp-fresh?
+  chat-context-oopp-hook-peak-tickets
+  chat-context-oopp-hook-tickets-bounded?
+  chat-context-stub-coalesce-bounded?
+  chat-context-multiturn-kv-reuse-admissible?
+  chat-context-post-fold-tokens-within-ring?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +lcp-default-max-seq-high-ram-mib+ 10240)
-(def +lcp-default-max-seq-high-cap+     8192)
-(def +lcp-default-max-seq-low-cap+      4096)
-(def +lcp-default-focal-budget-pct+     70)
-(def +lcp-default-oversized-fold-toks+  640)
-(def +lcp-default-max-l3-seeds+         3)
-(def +lcp-default-max-focal-org-toks+   1200)
-(def +lcp-default-plain-chunk-chars+    900)
-(def +lcp-default-query-tail-chars+     512)
-(def +lcp-default-idf-max-df-pct+       50)
+(def +lcp-default-max-seq-high-ram-mib+   10240)
+(def +lcp-default-max-seq-high-cap+       8192)
+(def +lcp-default-max-seq-low-cap+        4096)
+(def +lcp-default-focal-budget-pct+       70)
+(def +lcp-default-oversized-fold-toks+    640)
+(def +lcp-default-max-l3-seeds+           3)
+(def +lcp-default-max-focal-org-toks+     1200)
+(def +lcp-default-plain-chunk-chars+      900)
+(def +lcp-default-query-tail-chars+       512)
+(def +lcp-default-idf-max-df-pct+         50)
+(def +lcp-default-max-contiguous-l1-stubs+ 2)
+(def +lcp-default-oopp-hook-ticket-cap+   256)
 
 ;; LCP-1: Validate declarative JSON-Prototype parameter bounds so misconfigured
 ;; profiles fail closed before serving starts (zero silent O(N) prefill blowup
@@ -61,7 +70,10 @@
        (tail-chars : :fixnum)
        (coord-needs-worker? : :boolean)
        (star-only? : :boolean)
-       (idf-max-df-pct : :fixnum)) => :boolean
+       (idf-max-df-pct : :fixnum)
+       (max-contig-stubs : :fixnum := +lcp-default-max-contiguous-l1-stubs+)
+       (ticket-cap : :fixnum := +lcp-default-oopp-hook-ticket-cap+)
+       (reap-per-layer? : :boolean := #t)) => :boolean
   (and (fx>= high-ram-mib 8192) (fx<= high-ram-mib 24576)
        (fx>= low-cap 2048) (fx<= low-cap 8192)
        (fx>= high-cap low-cap) (fx<= high-cap 8192)
@@ -73,7 +85,10 @@
        (fx>= tail-chars 128) (fx<= tail-chars 1024)
        (not coord-needs-worker?)
        star-only?
-       (fx>= idf-max-df-pct 25) (fx<= idf-max-df-pct 60)))
+       (fx>= idf-max-df-pct 25) (fx<= idf-max-df-pct 60)
+       (fx>= max-contig-stubs 1) (fx<= max-contig-stubs 4)
+       (fx>= ticket-cap 32) (fx<= ticket-cap 1024)
+       reap-per-layer?))
 
 ;; LCP-2: Zero-swap UMA-bounded `max-seq` selector (rejects >8192 under <24 GiB RAM
 ;; because `Runtime.InferenceContext` folds anything beyond 70% into scale-free `EMUU-KV`).
@@ -142,3 +157,58 @@
        (compiled-mtime : :fixnum)) => :boolean
   (and (fx>= cached-mtime source-mtime)
        (fx>= cached-mtime compiled-mtime)))
+
+;; LCP-9: Peak active Metal tickets across `n-chunks` prefill chunks × `n-layers`
+;; layers on the `pyramid-moe` + range-submit hook path (`[RED-NEG-LCP-7]`).
+;; Without per-layer reaping, each layer leaks 2 tickets (`tk-pre` + prior `tk-post`),
+;; reaching `n-chunks * (2 * n-layers - 1)` and overflowing `KONT_MAX_TICKET_CAP = 256`
+;; at Chunk 5 (`pos = 1024`). With per-layer reaping on the serial Metal queue, peak
+;; active tickets stay strictly bounded at `<= 3` for arbitrary `n-layers` and `n-chunks`.
+(def (chat-context-oopp-hook-peak-tickets
+       (n-layers : :fixnum)
+       (n-chunks : :fixnum)
+       (reap-per-layer? : :boolean)) => :fixnum
+  (if (or (fx<= n-layers 0) (fx<= n-chunks 0))
+    0
+    (if reap-per-layer?
+      3
+      (fx* n-chunks (fxmax 1 (fx- (fx* 2 n-layers) 1))))))
+
+(def (chat-context-oopp-hook-tickets-bounded?
+       (n-layers : :fixnum)
+       (n-chunks : :fixnum)
+       (reap-per-layer? : :boolean)
+       (ticket-cap : :fixnum := +lcp-default-oopp-hook-ticket-cap+)) => :boolean
+  (fx<= (chat-context-oopp-hook-peak-tickets n-layers n-chunks reap-per-layer?)
+        ticket-cap))
+
+;; LCP-10: Contiguous L1/L0 folded stub coalescing bound (`[RED-NEG-LCP-8]`):
+;; emitting one stub line per folded section grows `O(N)` (~28 BPE toks/chunk),
+;; causing a 15k-word paste to balloon to 5,649 tokens. Coalescing contiguous
+;; folded runs caps emitted stub runs to `O(max-l3-seeds)`.
+(def (chat-context-stub-coalesce-bounded?
+       (emitted-stubs : :fixnum)
+       (max-l3-seeds : :fixnum)
+       (max-contig : :fixnum := +lcp-default-max-contiguous-l1-stubs+)) => :boolean
+  (fx<= emitted-stubs (fx* (fx+ max-l3-seeds 2) (fxmax 1 max-contig))))
+
+;; LCP-11a: Multi-turn KV prefix reuse & snapshot admission (`[RED-NEG-LCP-9]`):
+;; when `oopp-compacted?` is `#t` or `n-pids > continue-encoded-cap(max-seq)`,
+;; live/slot prefix reuse against diverged per-layer KV geometry MUST fail closed
+;; to a clean `reset` (`st = 0`), preserving zero-reset reuse for uncompacted turns.
+(def (chat-context-multiturn-kv-reuse-admissible?
+       (oopp-compacted? : :boolean)
+       (n-pids : :fixnum)
+       (max-seq : :fixnum)) => :boolean
+  (and (not oopp-compacted?)
+       (fx> n-pids 1)
+       (fx<= n-pids (chat-context-continue-encoded-cap max-seq))))
+
+;; LCP-11b: Post-fold encoded BPE token count MUST strictly respect the physical
+;; KV ring cap (`encoded-toks <= continue-encoded-cap(max-seq)`) before GPU prefill
+;; (`[RED-NEG-LCP-10]`), regardless of adversarial CJK/hex/symbol BPE expansion.
+(def (chat-context-post-fold-tokens-within-ring?
+       (encoded-toks : :fixnum)
+       (max-seq : :fixnum)) => :boolean
+  (and (fx> encoded-toks 0)
+       (fx<= encoded-toks (chat-context-continue-encoded-cap max-seq))))

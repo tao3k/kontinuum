@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/records
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/egress-mailbox
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-span-bridge
+        :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/span-stream
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
         :tao3k/kontinuum/server/http-plane/decision-head-eval
         :tao3k/kontinuum/server/http-plane/turn-span-compiler)

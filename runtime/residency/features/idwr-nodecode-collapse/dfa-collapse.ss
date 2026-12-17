@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-collapse-bridge
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-collapse
 ;;; Feature:   Worker-Side GPU Universal Structural Collapse Execution Bridge
 ;;;            (`NVPR-T20..T22`, `:gerbil-parser` `LrStructuralZeroDramEngine` x
 ;;;             `mg_lmhead_shortlist` x `M-Cone` Open-Span Wavefront in `H(Y/~)`).
@@ -57,10 +57,10 @@
                  model-session-decode-tokens->string
                  model-session-prefill-delta! model-session-last-prompt-ids
                  model-session-eos-ids)
-        "slot-dfa-schema-compiler.ss")
+        "dfa-schema-compiler.ss")
 
 (export
-  (import: "slot-dfa-schema-compiler.ss")
+  (import: "dfa-schema-compiler.ss")
   slot-dfa-run-stream!
   slot-dfa-collapse-stats
   reset-slot-dfa-collapse-stats!)

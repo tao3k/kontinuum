@@ -196,8 +196,8 @@
       },
       "pattern": "${self.pat}",
       "$variants": [
-        { "tag": "slot-dfa-gpu-bridge", "pat": "idwr-mesh/slot-dfa-collapse-bridge" },
-        { "tag": "slot-collapse-gpu-bridge", "pat": "idwr-mesh/slot-collapse-nodecode-bridge" },
+        { "tag": "slot-dfa-gpu-bridge", "pat": "idwr-nodecode-collapse/dfa-collapse" },
+        { "tag": "slot-collapse-gpu-bridge", "pat": "idwr-nodecode-collapse/nodecode-collapse" },
         { "tag": "models-mtl-graph", "pat": "models/mtl-graph/" }
       ]
     },

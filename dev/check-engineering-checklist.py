@@ -1744,7 +1744,7 @@ def main() -> int:
         "runtime/residency/features/ensemble-peer-tx/tx.ss",
         "runtime/residency/features/ensemble-peer-rx/rx.ss",
         "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
-        "runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss",
+        "runtime/residency/features/idwr-span-stream/span-stream.ss",
         "runtime/residency/features/idwr-mesh/actor-amb.ss",
         "runtime/residency/cadence-orchestrator.ss",
     )
@@ -1783,7 +1783,7 @@ def main() -> int:
             ("full-rt-rpc-io-fault-count", "%full-rt-rpc-step!"),
         ),
         (
-            "runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss",
+            "runtime/residency/features/idwr-span-stream/span-stream.ss",
             ("full-rt-span-cleanup-fault-count", "%full-rt-span-cleanup-step!", "(cleanup-faults"),
         ),
         (

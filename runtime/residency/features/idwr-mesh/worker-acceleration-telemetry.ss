@@ -38,7 +38,7 @@
                  graph-tape-encoder? graph-tape-encoder-cache-hits graph-tape-encoder-cache-misses)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-stats)
-        (only-in "slot-spine-slab-ledger.ss"
+        (only-in "../idwr-span-stream/spine-slab-ledger.ss"
                  slot-spine-slab-ledger? slot-spine-slab-ledger-stats))
 
 (export

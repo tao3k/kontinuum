@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-dfa-schema-compiler
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-schema-compiler
                  slot-dfa-normalize-and-compile-lr-snapshot)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         (only-in :tao3k/kontinuum/std/telemetry/objects
@@ -31,7 +31,7 @@
                  response-format-spec-payload
                  canonical-json-string
                  parse-response-format)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-collapse-strategy-codec
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/strategy-codec
                  slot-dfa-encode-strategy
                  slot-collapse-encode-nodecode-strategy
                  slot-collapse-encode-nodecode-depth-strategy

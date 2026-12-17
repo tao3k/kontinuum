@@ -258,6 +258,11 @@
       +silicon-concurrency
       +triple-overlap-scheduler
       +request-cascade
+      +idwr-context-folding
+      +idwr-tape-prewarm
+      +idwr-natural-fork
+      +idwr-nodecode-collapse
+      +idwr-span-stream
       +idwr-mesh
       +offheap-session
       +expert-mesh

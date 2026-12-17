@@ -5,12 +5,12 @@
   Namespace: Kontinuum.ChatContextPrefill
   Feature:   ChatContextAndPrefillSafety
 
-  Universal safety theorems (`LCP-1..LCP-8`) and concrete anti-regression
-  refutation counterexamples (`[RED-NEG-LCP-1..6]`) bound to the JSON-Prototype
+  Universal safety theorems (`LCP-1..LCP-11b`) and concrete anti-regression
+  refutation counterexamples (`[RED-NEG-LCP-1..10]`) bound to the JSON-Prototype
   contract `profiles/inference/specs/chat-context-prefill-default.json`
   and Tier-1 policy `std/algorithms/chat-context-prefill-policy.ss`.
 
-  Formally prevents six real production regressions:
+  Formally prevents ten real production regressions:
     1. `[RED-NEG-LCP-1]`: `Q4_0`-only indirect dispatch rejecting heterogeneous
        `Q4_K` + `Q5_0`/`Q8_0` Sparse-MoE models;
     2. `[RED-NEG-LCP-2]`: Transitive `:AFTER:` chain on plain-text chunks collapsing
@@ -22,7 +22,15 @@
     5. `[RED-NEG-LCP-5]`: Unbounded multi-turn `continue-encoded` overflowing the
        physical GPU KV ring (`HTTP 500`);
     6. `[RED-NEG-LCP-6]`: Blocking 0-MB-GPU Coordinator metadata (`/v1/models`) on
-       GPU worker readiness.
+       GPU worker readiness;
+    7. `[RED-NEG-LCP-7]`: Unreaped `pyramid-moe` hook tickets leaking 59/chunk and
+       overflowing `KONT_MAX_TICKET_CAP = 256` at Chunk 5 (`pos = 1024`, `HTTP 500`);
+    8. `[RED-NEG-LCP-8]`: Uncoalesced `O(N)` L1 stub lines (150 stubs = 4,200 BPE
+       tokens) blowing up prefill latency and KV budget on 10k-1M word pastes;
+    9. `[RED-NEG-LCP-9]`: Multi-turn KV prefix reuse against diverged `oopp-compacted`
+       per-layer KV geometry on Turn 2+;
+   10. `[RED-NEG-LCP-10]`: Post-fold adversarial BPE expansion overflowing the
+       physical KV ring decode headroom.
 -/
 
 namespace Kontinuum.LiveChatContextPrefill
@@ -37,11 +45,16 @@ def defaultMaxFocalOrgToks : Nat := 1200
 def defaultPlainChunkChars : Nat := 900
 def defaultQueryTailChars : Nat := 512
 def defaultIdfMaxDfPct : Nat := 50
+def defaultMaxContigL1Stubs : Nat := 2
+def defaultOoppHookTicketCap : Nat := 256
 
 def liveChatPolicySpecBoundsValid
     (highRamMib highCap lowCap focalPct foldThresh maxSeeds maxFocalOrg chunkChars tailChars : Nat)
     (coordNeedsWorker starOnly : Bool)
-    (idfMaxDfPct : Nat) : Bool :=
+    (idfMaxDfPct : Nat)
+    (maxContigStubs : Nat := defaultMaxContigL1Stubs)
+    (ticketCap : Nat := defaultOoppHookTicketCap)
+    (reapPerLayer : Bool := true) : Bool :=
   highRamMib >= 8192 && highRamMib <= 24576
     && lowCap >= 2048 && lowCap <= 8192
     && highCap >= lowCap && highCap <= 8192
@@ -54,6 +67,9 @@ def liveChatPolicySpecBoundsValid
     && !coordNeedsWorker
     && starOnly
     && idfMaxDfPct >= 25 && idfMaxDfPct <= 60
+    && maxContigStubs >= 1 && maxContigStubs <= 4
+    && ticketCap >= 32 && ticketCap <= 1024
+    && reapPerLayer
 
 def liveChatResolveMaxSeq (availRamMib highRamMib highCap lowCap : Nat) : Nat :=
   let hi := Nat.min 8192 (Nat.max 2048 highCap)
@@ -81,6 +97,24 @@ def liveChatCoordinatorMetadataNonblocking (requiresWorker _workerReady : Bool) 
 
 def liveChatKmslStampFresh (cachedMtime sourceMtime compiledMtime : Nat) : Bool :=
   cachedMtime >= sourceMtime && cachedMtime >= compiledMtime
+
+def liveChatOoppHookPeakTickets (nLayers nChunks : Nat) (reapPerLayer : Bool) : Nat :=
+  if nLayers == 0 || nChunks == 0 then 0
+  else if reapPerLayer then 3
+  else nChunks * Nat.max 1 (2 * nLayers - 1)
+
+def liveChatOoppHookTicketsBounded
+    (nLayers nChunks : Nat) (reapPerLayer : Bool) (ticketCap : Nat := defaultOoppHookTicketCap) : Bool :=
+  liveChatOoppHookPeakTickets nLayers nChunks reapPerLayer <= ticketCap
+
+def liveChatStubCoalesceBounded (emittedStubs maxL3Seeds maxContig : Nat) : Bool :=
+  emittedStubs <= (maxL3Seeds + 2) * Nat.max 1 maxContig
+
+def liveChatMultiturnKvReuseAdmissible (ooppCompacted : Bool) (nPids maxSeq : Nat) : Bool :=
+  !ooppCompacted && nPids > 1 && nPids <= liveChatContinueEncodedCap maxSeq
+
+def liveChatPostFoldTokensWithinRing (encodedToks maxSeq : Nat) : Bool :=
+  encodedToks > 0 && encodedToks <= liveChatContinueEncodedCap maxSeq
 
 /-- LCP-1: Default JSON-Prototype specification satisfies all safety bounds. -/
 theorem lcp1_default_json_spec_valid :
@@ -187,6 +221,80 @@ theorem red_neg_lcp6_blocking_coordinator_models_rejected :
     liveChatPolicySpecBoundsValid
       10240 8192 4096 70 640 3 1200 900 512 true true 50 = false
     ∧ liveChatCoordinatorMetadataNonblocking true false = false := by
+  decide
+
+/-- LCP-9: With per-layer ticket reaping (`reapPerLayer = true`), peak active Metal
+    tickets NEVER exceed `ticketCap` for ANY layer count `nLayers` and ANY chunk count `nChunks`
+    (even 10M-token multi-chunk prefills) whenever `ticketCap >= 32`. -/
+theorem lcp9_per_layer_ticket_reap_unconditionally_bounded
+    (nLayers nChunks ticketCap : Nat) (hCap : ticketCap >= 32) :
+    liveChatOoppHookTicketsBounded nLayers nChunks true ticketCap = true := by
+  unfold liveChatOoppHookTicketsBounded liveChatOoppHookPeakTickets
+  split
+  · simp
+  · simp [decide_eq_true_eq]
+    omega
+
+/-- LCP-10: Any coalesced stub emission bounded by `maxL3Seeds + 1` range stubs satisfies
+    `liveChatStubCoalesceBounded` independently of document section count `nSections`. -/
+theorem lcp10_coalesced_stubs_constant_in_doc_length
+    (maxL3Seeds maxContig : Nat) (hC : maxContig >= 1) :
+    liveChatStubCoalesceBounded (maxL3Seeds + 1) maxL3Seeds maxContig = true := by
+  unfold liveChatStubCoalesceBounded
+  have h1 : Nat.max 1 maxContig = maxContig := Nat.max_eq_right hC
+  rw [h1]
+  simp [decide_eq_true_eq]
+  have h2 : maxL3Seeds + 1 <= (maxL3Seeds + 2) * 1 := by omega
+  exact Nat.le_trans h2 (Nat.mul_le_mul_left (maxL3Seeds + 2) hC)
+
+/-- LCP-11a: When `ooppCompacted = true`, multi-turn KV prefix reuse MUST fail closed
+    for EVERY `(nPids, maxSeq)` so diverged per-layer KV watermarks never corrupt Turn 2+. -/
+theorem lcp11a_compacted_oopp_forbids_kv_reuse (nPids maxSeq : Nat) :
+    liveChatMultiturnKvReuseAdmissible true nPids maxSeq = false := by
+  rfl
+
+/-- LCP-11b: Post-fold encoded BPE tokens admitted into the KV ring strictly preserve
+    at least 64 tokens of decode headroom for all `maxSeq >= 128`. -/
+theorem lcp11b_post_fold_tokens_preserve_decode_headroom
+    (encodedToks maxSeq : Nat) (hSeq : maxSeq >= 128)
+    (hOk : liveChatPostFoldTokensWithinRing encodedToks maxSeq = true) :
+    encodedToks + 64 <= maxSeq := by
+  unfold liveChatPostFoldTokensWithinRing at hOk
+  have hPair : encodedToks > 0 ∧ encodedToks <= liveChatContinueEncodedCap maxSeq := by
+    simpa [Bool.and_eq_true] using hOk
+  have hLe : encodedToks <= liveChatContinueEncodedCap maxSeq := hPair.2
+  have hCap := lcp6_continue_encoded_preserves_decode_headroom maxSeq hSeq
+  omega
+
+/-- `[RED-NEG-LCP-7]`: Unreaped 30-layer `pyramid-moe` hook tickets overflow `KONT_MAX_TICKET_CAP = 256`
+    on Chunk 5 (`pos = 1024`, `5 * 59 = 295 > 256`), whereas per-layer reaping holds peak at `3 <= 256`. -/
+theorem red_neg_lcp7_unreaped_hook_overflows_256_at_chunk5 :
+    liveChatOoppHookPeakTickets 30 5 false = 295
+    ∧ liveChatOoppHookTicketsBounded 30 5 false 256 = false
+    ∧ liveChatOoppHookTicketsBounded 30 5 true 256 = true
+    ∧ liveChatPolicySpecBoundsValid
+        10240 8192 4096 70 640 3 1200 900 512 false true 50 2 256 false = false := by
+  decide
+
+/-- `[RED-NEG-LCP-8]`: Uncoalesced 150 L1 stub lines on a 15k-word paste violate the
+    `O(maxSeeds)` stub bound (`150 > 10`), whereas 2 coalesced range stubs pass. -/
+theorem red_neg_lcp8_linear_150_l1_stubs_rejected :
+    liveChatStubCoalesceBounded 150 3 2 = false
+    ∧ liveChatStubCoalesceBounded 2 3 2 = true := by
+  decide
+
+/-- `[RED-NEG-LCP-9]`: Reusing KV prefix on Turn 2 while `ooppCompacted = true` is rejected,
+    while uncompacted short multi-turn reuse (`ooppCompacted = false`) remains admitted. -/
+theorem red_neg_lcp9_compacted_multiturn_reuse_rejected :
+    liveChatMultiturnKvReuseAdmissible true 1200 8192 = false
+    ∧ liveChatMultiturnKvReuseAdmissible false 1200 8192 = true := by
+  decide
+
+/-- `[RED-NEG-LCP-10]`: Post-fold adversarial BPE expansion (`8150 > 8128`) is rejected before
+    entering GPU prefill, whereas hard-capped `8128` passes with 64 decode headroom tokens. -/
+theorem red_neg_lcp10_post_fold_bpe_overflow_rejected :
+    liveChatPostFoldTokensWithinRing 8150 8192 = false
+    ∧ liveChatPostFoldTokensWithinRing 8128 8192 = true := by
   decide
 
 end Kontinuum.LiveChatContextPrefill

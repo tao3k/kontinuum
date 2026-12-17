@@ -41,11 +41,11 @@
         :tao3k/kontinuum/runtime/wavefront/causal-spec
         :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
         :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/weight-wiring-scheduler
+        :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/weight-wiring-scheduler
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-tape-prewarm-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-natural-fork-bridge
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/slot-spine-slab-ledger
+        :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
+        :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
+        :tao3k/kontinuum/runtime/residency/features/idwr-span-stream/spine-slab-ledger
         :tao3k/kontinuum/server/delimited-control/stratum-graph-wire)
 
 (export serving-acceleration-perf-guard-pbt-test
