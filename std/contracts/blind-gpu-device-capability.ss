@@ -32,6 +32,11 @@
   BlindGpuDeviceContract
   BlindGpuDeviceCap.
   UnregisteredBlindGpuDeviceCap.
+  +hermetic-gpu-max-buf-bytes+
+  blind-gpu-op-known?
+  blind-gpu-op-count
+  blind-gpu-range-valid?
+  blind-gpu-device-port-sealed?
   make-blind-gpu-device-capability
   make-hermetic-blind-gpu-device-capability
   hermetic-blind-gpu-stats
@@ -57,6 +62,31 @@
   blind-gpu-dev-release-tickets!)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Maximum single-buffer allocation permitted in the pure-Scheme hermetic GPU (64 MiB).
+(def +hermetic-gpu-max-buf-bytes+ 67108864)
+
+;; Immutable load-time O(1) `eq?` set of the 13 canonical blind GPU operations.
+(def +blind-gpu-op-set+
+  (let ((ht (make-hash-table-eq size: 32)))
+    (for-each (lambda (op) (hash-put! ht op #t))
+              '(dev-create dev-close! alloc-buf! bind-file-range!
+                write-buf! read-buf! copy-buf! load-library! resolve-pso!
+                submit-tape! poll-ticket wait-ticket! release-tickets!))
+    ht))
+
+(def (blind-gpu-op-known? op) => :boolean
+  (if (and (symbol? op) (hash-key? +blind-gpu-op-set+ op)) #t #f))
+
+(def (blind-gpu-op-count) => :fixnum
+  (:- (hash-length +blind-gpu-op-set+) :fixnum))
+
+(def (blind-gpu-range-valid? off nbytes buf-len) => :boolean
+  (if (and (fixnum? off) (fixnum? nbytes) (fixnum? buf-len)
+           (fx>= off 0) (fx>= nbytes 0) (fx>= buf-len 0)
+           (fx<= nbytes (fx- buf-len off)))
+    #t
+    #f))
 
 ;; ── 1. Typed POO Record Contract, Prototype & CLOS Multi-Dispatch Sentinels ─
 
@@ -108,6 +138,15 @@
        %write-buf! %read-buf! %copy-buf!
        %load-library! %resolve-pso!
        %submit-tape! %poll-ticket %wait-ticket! %release-tickets!)
+  (unless (and (symbol? id) (fx> (string-length (symbol->string id)) 0))
+    (error "blind GPU device capability id must be a non-empty symbol" id))
+  (unless (and (procedure? %dev-create) (procedure? %dev-close!)
+               (procedure? %alloc-buf!) (procedure? %bind-file-range!)
+               (procedure? %write-buf!) (procedure? %read-buf!) (procedure? %copy-buf!)
+               (procedure? %load-library!) (procedure? %resolve-pso!)
+               (procedure? %submit-tape!) (procedure? %poll-ticket)
+               (procedure? %wait-ticket!) (procedure? %release-tickets!))
+    (error "all 13 blind GPU device capability ops must be procedures" id))
   (.mix (.o provider-id:      id
             registered?:      #t
             dev-create:       %dev-create
@@ -183,59 +222,75 @@
                     (void))
                 alloc-buf!:
                   (lambda (_dev nbytes _kind)
-                    (let* ((sz  (if (and (integer? nbytes) (> nbytes 0)) (:- nbytes :fixnum) 0))
-                           (bid (atomic-fxbox-fetch-add! next-buf 1 (memory-order relaxed)))
-                           (u8  (make-u8vector sz 0)))
-                      (%gpu-cas-update! bufs-box (lambda (xs) (%gpu-alist-set xs bid u8)))
-                      bid))
+                    (if (and (fixnum? nbytes) (fx> nbytes 0) (fx<= nbytes +hermetic-gpu-max-buf-bytes+))
+                      (let* ((bid (atomic-fxbox-fetch-add! next-buf 1 (memory-order relaxed)))
+                             (u8  (make-u8vector nbytes 0)))
+                        ;; O(1) wait-free CAS prepend (monotonic `bid` guarantees uniqueness).
+                        (%gpu-cas-update! bufs-box (lambda (xs) (cons (cons bid u8) xs)))
+                        bid)
+                      -1))
                 bind-file-range!:
-                  (lambda (_dev _path _off byte-len)
-                    (let* ((sz  (if (and (integer? byte-len) (> byte-len 0)) (:- byte-len :fixnum) 0))
-                           (bid (atomic-fxbox-fetch-add! next-buf 1 (memory-order relaxed)))
-                           (u8  (make-u8vector sz 0)))
-                      (%gpu-cas-update! bufs-box (lambda (xs) (%gpu-alist-set xs bid u8)))
-                      bid))
+                  (lambda (_dev path off byte-len)
+                    (if (and (string? path) (fx> (string-length path) 0)
+                             (integer? off) (>= off 0)
+                             (fixnum? byte-len) (fx> byte-len 0) (fx<= byte-len +hermetic-gpu-max-buf-bytes+))
+                      (let* ((bid (atomic-fxbox-fetch-add! next-buf 1 (memory-order relaxed)))
+                             (u8  (make-u8vector byte-len 0)))
+                        (%gpu-cas-update! bufs-box (lambda (xs) (cons (cons bid u8) xs)))
+                        bid)
+                      -1))
                 write-buf!:
                   (lambda (_dev bid off src nbytes)
-                    (let ((dst (%buf-ref bid)))
-                      (if (and (u8vector? dst) (u8vector? src) (>= off 0) (>= nbytes 0)
-                               (<= (+ off nbytes) (u8vector-length dst))
-                               (<= nbytes (u8vector-length src)))
+                    (let ((dst (and (fixnum? bid) (%buf-ref bid))))
+                      (if (and (u8vector? dst) (u8vector? src)
+                               (blind-gpu-range-valid? off nbytes (u8vector-length dst))
+                               (fx<= nbytes (u8vector-length src)))
                         (begin (subu8vector-move! src 0 nbytes dst off) 0)
                         -1)))
                 read-buf!:
                   (lambda (_dev bid off dst nbytes)
-                    (let ((src (%buf-ref bid)))
-                      (if (and (u8vector? src) (u8vector? dst) (>= off 0) (>= nbytes 0)
-                               (<= (+ off nbytes) (u8vector-length src))
-                               (<= nbytes (u8vector-length dst)))
-                        (begin (subu8vector-move! src off (+ off nbytes) dst 0) 0)
+                    (let ((src (and (fixnum? bid) (%buf-ref bid))))
+                      (if (and (u8vector? src) (u8vector? dst)
+                               (blind-gpu-range-valid? off nbytes (u8vector-length src))
+                               (fx<= nbytes (u8vector-length dst)))
+                        (begin (subu8vector-move! src off (fx+ off nbytes) dst 0) 0)
                         -1)))
                 copy-buf!:
                   (lambda (_sdev sbid soff _ddev dbid doff nbytes)
-                    (let ((src (%buf-ref sbid))
-                          (dst (%buf-ref dbid)))
-                      (if (and (u8vector? src) (u8vector? dst) (>= soff 0) (>= doff 0) (>= nbytes 0)
-                               (<= (+ soff nbytes) (u8vector-length src))
-                               (<= (+ doff nbytes) (u8vector-length dst)))
-                        (begin (subu8vector-move! src soff (+ soff nbytes) dst doff) 0)
+                    (let ((src (and (fixnum? sbid) (%buf-ref sbid)))
+                          (dst (and (fixnum? dbid) (%buf-ref dbid))))
+                      (if (and (u8vector? src) (u8vector? dst)
+                               (blind-gpu-range-valid? soff nbytes (u8vector-length src))
+                               (blind-gpu-range-valid? doff nbytes (u8vector-length dst)))
+                        (begin (subu8vector-move! src soff (fx+ soff nbytes) dst doff) 0)
                         -1)))
                 load-library!:
                   (lambda (_dev slot src _fast-math)
-                    (%gpu-cas-update! libs-box (lambda (xs) (%gpu-alist-set xs slot src)))
-                    0)
+                    (if (and (fixnum? slot) (fx>= slot 0) (string? src) (fx> (string-length src) 0))
+                      (begin
+                        (%gpu-cas-update! libs-box (lambda (xs) (%gpu-alist-set xs slot src)))
+                        0)
+                      -1))
                 resolve-pso!:
                   (lambda (_dev slot fn-name _hc0 _c0 _hc1 _c1)
-                    (let ((pid (atomic-fxbox-fetch-add! next-pso 1 (memory-order relaxed))))
-                      (%gpu-cas-update! psos-box (lambda (xs) (%gpu-alist-set xs pid (cons slot fn-name))))
-                      pid))
+                    (if (and (fixnum? slot) (fx>= slot 0) (string? fn-name) (fx> (string-length fn-name) 0))
+                      (let ((pid (atomic-fxbox-fetch-add! next-pso 1 (memory-order relaxed))))
+                        (%gpu-cas-update! psos-box (lambda (xs) (cons (cons pid (cons slot fn-name)) xs)))
+                        pid)
+                      -1))
                 submit-tape!:
-                  (lambda (_dev _tape n-disp)
-                    (atomic-fxbox-fetch-add! sub-box (if (and (fixnum? n-disp) (fx> n-disp 0)) n-disp 1)
-                                             (memory-order acquire-release))
-                    (atomic-fxbox-fetch-add! next-tkt 1 (memory-order relaxed)))
-                poll-ticket:      (lambda (_dev _tkt) 1)
-                wait-ticket!:     (lambda (_dev _tkt) 0)
+                  (lambda (_dev tape n-disp)
+                    (if (and (u8vector? tape) (fixnum? n-disp) (fx> n-disp 0))
+                      (begin
+                        (atomic-fxbox-fetch-add! sub-box n-disp (memory-order acquire-release))
+                        (atomic-fxbox-fetch-add! next-tkt 1 (memory-order relaxed)))
+                      -1))
+                poll-ticket:
+                  (lambda (_dev tkt)
+                    (if (and (fixnum? tkt) (fx> tkt 0)) 1 -1))
+                wait-ticket!:
+                  (lambda (_dev tkt)
+                    (if (and (fixnum? tkt) (fx> tkt 0)) 0 -1))
                 release-tickets!: (lambda (_dev) (void)))
             BlindGpuDeviceCap.))))
 
@@ -253,6 +308,8 @@
 (def (active-blind-gpu-device-capability)
   (active-capability-slice 'device.blind-gpu))
 (def (with-blind-gpu-device-capability cap thunk)
+  (unless (procedure? thunk)
+    (error "with-blind-gpu-device-capability requires procedure thunk" thunk))
   (with-capability-slice 'device.blind-gpu cap thunk))
 
 ;; ── 3. CLOS-MOP 13-Primitive Blind GPU Dispatch Surface ────────────────────
@@ -321,3 +378,9 @@
   (invoke-capability-slice/fallback 'device.blind-gpu UnregisteredBlindGpuDeviceCap. 'release-tickets! dev))
 
 (for-each materialize-capability-slice! (list BlindGpuDeviceCap. UnregisteredBlindGpuDeviceCap.))
+
+(def (blind-gpu-device-port-sealed?) => :boolean
+  (and (fx= (blind-gpu-op-count) 13)
+       (fx= +hermetic-gpu-max-buf-bytes+ 67108864)
+       (eq? (.@ BlindGpuDeviceCap. slice-name) 'device.blind-gpu)
+       (eq? (.@ UnregisteredBlindGpuDeviceCap. slice-name) 'device.blind-gpu)))

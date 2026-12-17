@@ -12,7 +12,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
 
-(import (only-in :clan/poo/object .def force-object)
+(import (only-in :clan/poo/object .def .@ .slot? object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/objects
                  make-feature-scope-contract))
 
@@ -24,7 +24,15 @@
   DecisionStreamPolicyBase.
   DecisionStreamFeatureContract
   (struct-out decoupled-sse-chunk)
-  (struct-out decoupled-sse-channel))
+  (struct-out decoupled-sse-channel)
+  model-architecture-profile-known?
+  resolve-model-architecture-profile
+  decoupled-sse-chunk-kind-valid?
+  decoupled-sse-chunk-valid?
+  make-checked-decoupled-sse-chunk
+  model-architecture-profile-valid?
+  decision-stream-policy-valid?
+  decision-stream-types-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -111,4 +119,114 @@
                 QwenArchitectureProfile.
                 GemmaArchitectureProfile.
                 LlamaArchitectureProfile.
-                DecisionStreamPolicyBase.))
+                DecisionStreamPolicyBase.
+                DecisionStreamFeatureContract))
+
+;; ============================================================================
+;; 4. Load-Time Immutable O(1) LUTs & Fail-Closed Contract Validators
+;; ============================================================================
+
+;; Immutable load-time `eq?` LUT mapping canonical family-id -> materialized profile.
+(def +model-architecture-profile-lut+
+  (let ((ht (make-hash-table-eq size: 8)))
+    (hash-put! ht 'generic ModelArchitectureProfileBase.)
+    (hash-put! ht 'qwen    QwenArchitectureProfile.)
+    (hash-put! ht 'gemma   GemmaArchitectureProfile.)
+    (hash-put! ht 'llama   LlamaArchitectureProfile.)
+    ht))
+
+;; Immutable load-time `eq?` set for valid decoupled SSE chunk kinds.
+(def +decoupled-sse-chunk-kinds+
+  (let ((ht (make-hash-table-eq size: 8)))
+    (hash-put! ht 'delta #t)
+    (hash-put! ht 'meta  #t)
+    (hash-put! ht 'done  #t)
+    (hash-put! ht 'error #t)
+    ht))
+
+(def (model-architecture-profile-known? family) => :boolean
+  (if (and (symbol? family) (hash-key? +model-architecture-profile-lut+ family)) #t #f))
+
+(def (resolve-model-architecture-profile family)
+  (let ((p (and (symbol? family) (hash-get +model-architecture-profile-lut+ family))))
+    (if p
+      p
+      (error "unknown model architecture profile family" family))))
+
+(def (decoupled-sse-chunk-kind-valid? kind) => :boolean
+  (if (and (symbol? kind) (hash-key? +decoupled-sse-chunk-kinds+ kind)) #t #f))
+
+(def (decoupled-sse-chunk-valid? chunk) => :boolean
+  (if (and (decoupled-sse-chunk? chunk)
+           (decoupled-sse-chunk-kind-valid? (decoupled-sse-chunk-kind chunk))
+           (let ((s (decoupled-sse-chunk-seq chunk)))
+             (and (fixnum? s) (fx>= s 0))))
+    #t
+    #f))
+
+(def (make-checked-decoupled-sse-chunk kind seq payload)
+  (unless (decoupled-sse-chunk-kind-valid? kind)
+    (error "invalid decoupled SSE chunk kind" kind))
+  (unless (and (fixnum? seq) (fx>= seq 0))
+    (error "decoupled SSE chunk seq must be non-negative fixnum" seq))
+  (make-decoupled-sse-chunk kind seq payload))
+
+(def (model-architecture-profile-valid? prof) => :boolean
+  (if (and (object? prof)
+           (.slot? prof 'family-id)
+           (.slot? prof 'eos-token-id)
+           (.slot? prof 'think-end-token-id)
+           (.slot? prof 'pretokenizer-family)
+           (.slot? prof 'max-sessions)
+           (.slot? prof 'max-options)
+           (.slot? prof 'max-chat-tokens)
+           (.slot? prof 'vsync-min-slice-us)
+           (.slot? prof 'vsync-max-slice-us)
+           (.slot? prof 'vsync-check-stride)
+           (let ((fid  (.@ prof family-id))
+                 (eos  (.@ prof eos-token-id))
+                 (thk  (.@ prof think-end-token-id))
+                 (ptok (.@ prof pretokenizer-family))
+                 (ms   (.@ prof max-sessions))
+                 (mo   (.@ prof max-options))
+                 (mct  (.@ prof max-chat-tokens))
+                 (vmin (.@ prof vsync-min-slice-us))
+                 (vmax (.@ prof vsync-max-slice-us))
+                 (vstr (.@ prof vsync-check-stride)))
+             (and (symbol? fid)
+                  (fixnum? eos) (fx>= eos -1)
+                  (fixnum? thk) (fx>= thk -1)
+                  (symbol? ptok)
+                  (fixnum? ms) (fx> ms 0)
+                  (fixnum? mo) (fx> mo 0)
+                  (fixnum? mct) (fx> mct 0)
+                  (fixnum? vmin) (fx> vmin 0)
+                  (fixnum? vmax) (fx>= vmax vmin)
+                  (fixnum? vstr) (fx> vstr 0))))
+    #t
+    #f))
+
+(def (decision-stream-policy-valid? pol) => :boolean
+  (if (and (object? pol)
+           (.slot? pol 'policy-id)
+           (.slot? pol 'allow-lock-held-io?)
+           (.slot? pol 'max-buffered-chunks)
+           (.slot? pol 'step-chunk-batch-size)
+           (let ((pid   (.@ pol policy-id))
+                 (lio   (.@ pol allow-lock-held-io?))
+                 (mbuf  (.@ pol max-buffered-chunks))
+                 (batch (.@ pol step-chunk-batch-size)))
+             (and (symbol? pid)
+                  (eq? lio #f)
+                  (fixnum? mbuf) (fx> mbuf 0)
+                  (fixnum? batch) (fx> batch 0) (fx<= batch mbuf))))
+    #t
+    #f))
+
+(def (decision-stream-types-sealed?) => :boolean
+  (and (model-architecture-profile-valid? ModelArchitectureProfileBase.)
+       (model-architecture-profile-valid? QwenArchitectureProfile.)
+       (model-architecture-profile-valid? GemmaArchitectureProfile.)
+       (model-architecture-profile-valid? LlamaArchitectureProfile.)
+       (decision-stream-policy-valid? DecisionStreamPolicyBase.)
+       (object? DecisionStreamFeatureContract)))

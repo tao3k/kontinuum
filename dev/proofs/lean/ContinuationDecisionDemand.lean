@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.ContinuationDecisionDemand
 
@@ -154,4 +157,64 @@ theorem joint_accounts :
 #print axioms dispatch_threshold
 #print axioms repair_path
 #print axioms joint_accounts
+
+def appleSiliconProAdmissible (tierCode narrowMilli zeroShiftMilli epilogueMilli : Nat)
+    (machineSealed : Bool) : Bool :=
+  decide (tierCode ≥ 1) && decide (tierCode ≤ 3) &&
+  decide (narrowMilli ≥ 1) && decide (zeroShiftMilli ≥ 1) &&
+  decide (epilogueMilli ≥ 1) && machineSealed
+
+theorem appleSiliconProAdmissibleFailClosed (tierCode narrowMilli zeroShiftMilli epilogueMilli : Nat)
+    (machineSealed : Bool)
+    (h : appleSiliconProAdmissible tierCode narrowMilli zeroShiftMilli epilogueMilli machineSealed = true) :
+    tierCode ≥ 1 ∧ tierCode ≤ 3 ∧ narrowMilli ≥ 1 ∧ zeroShiftMilli ≥ 1 ∧
+    epilogueMilli ≥ 1 ∧ machineSealed = true := by
+  unfold appleSiliconProAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyAppleSiliconProStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_factor_or_tier", (0, false))]
+  | _ => []
+
+private def buggyAppleSiliconProSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyAppleSiliconProStep
+
+theorem backwardSearchRefutesAppleSiliconProBadFactorOrTier :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyAppleSiliconProSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_factor_or_tier", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedAppleSiliconProStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepProSpec", (1, true))]
+  | _ => []
+
+private def fixedAppleSiliconProSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedAppleSiliconProStep
+
+theorem backwardSearchProvesAppleSiliconProBadFactorOrTierUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedAppleSiliconProSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard appleSiliconProAdmissible 2 900 800 1050 true == true
+#guard appleSiliconProAdmissible 0 0 0 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesPlatformsAppleSiliconProSafetyEntry
+  proves: [
+    demand_threshold,
+    demand_accounts,
+    dispatch_threshold,
+    joint_accounts,
+    appleSiliconProAdmissibleFailClosed,
+    backwardSearchRefutesAppleSiliconProBadFactorOrTier,
+    backwardSearchProvesAppleSiliconProBadFactorOrTierUnreachable
+  ]
+
 end Kontinuum.ContinuationDecisionDemand

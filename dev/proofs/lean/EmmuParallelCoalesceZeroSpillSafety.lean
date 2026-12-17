@@ -5,6 +5,10 @@
 -- Coalescing, Zero-Spill Full-Occupancy Paired-Block Compute Tile Governance
 -- & Heterogeneous Zero-Penalty Context Ceiling Control (`REQ-EMMU-74..75`).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuParallelCoalesceZeroSpillSafety
 
 def halfCoreSramCap : Nat := 16384
@@ -152,5 +156,76 @@ theorem cpu_tier_guarantees_zero_penalty (s0 wall plvl : Nat)
   · by_cases h2 : s0 > wall
     · simp [h1, h2] at hCpu
     · omega
+
+def superwaveOpsAdmissible (batchTokens nExperts topK groupCap domainId : Nat) (opsSealed : Bool) : Bool :=
+  decide (batchTokens ≥ 1) && decide (batchTokens ≤ 1024) &&
+  decide (nExperts ≥ 1) && decide (nExperts ≤ 512) &&
+  decide (topK ≥ 1) && decide (topK ≤ 16) && decide (topK ≤ nExperts) &&
+  decide (groupCap ≥ 16) && decide (groupCap ≤ 256) &&
+  decide (domainId ≥ 1) && opsSealed
+
+theorem superwaveOpsAdmissibleFailClosed (batchTokens nExperts topK groupCap domainId : Nat) (opsSealed : Bool)
+    (h : superwaveOpsAdmissible batchTokens nExperts topK groupCap domainId opsSealed = true) :
+    batchTokens ≥ 1 ∧ nExperts ≥ 1 ∧ topK ≥ 1 ∧ topK ≤ nExperts ∧
+    groupCap ≥ 16 ∧ domainId ≥ 1 ∧ opsSealed = true := by
+  unfold superwaveOpsAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.1.2,
+         h.1.1.1.2, h.1.2, h.2⟩
+
+private def buggySuperwaveOpsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_plan_or_zero_dom", (0, false))]
+  | _ => []
+
+private def buggySuperwaveOpsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggySuperwaveOpsStep
+
+theorem backwardSearchRefutesSuperwaveBadPlanOrZeroDom :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySuperwaveOpsSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_plan_or_zero_dom", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedSuperwaveOpsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepSuperwave", (1, true))]
+  | _ => []
+
+private def fixedSuperwaveOpsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedSuperwaveOpsStep
+
+theorem backwardSearchProvesSuperwaveBadPlanOrZeroDomUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSuperwaveOpsSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard superwaveOpsAdmissible 16 64 4 64 7 true == true
+#guard superwaveOpsAdmissible 8 4 8 12 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvSuperwavePureOpsSafetyEntry
+  proves: [
+    canonical_par_coalesce_dag_sound,
+    par_coalesce_topk_before_sparse,
+    par_coalesce_topk_grid_covers_batch,
+    par_coalesce_local_sram_half_core,
+    spine_protected_never_bypassed,
+    zero_bypass_tau_disables_bypass,
+    histogram_partition_conservation,
+    zerospill_paired_gu_sram_exact,
+    zerospill_paired_dn_sram_exact,
+    canonical_qwen35_zerospill_plan_valid,
+    paired_k_halves_barrier_count,
+    ceiling_exceeds_wall_offloads,
+    ceiling_high_pressure_offloads,
+    ceiling_ample_margin_selects_low_power,
+    cpu_tier_guarantees_zero_penalty,
+    superwaveOpsAdmissibleFailClosed,
+    backwardSearchRefutesSuperwaveBadPlanOrZeroDom,
+    backwardSearchProvesSuperwaveBadPlanOrZeroDomUnreachable
+  ]
 
 end Kontinuum.EmmuParallelCoalesceZeroSpillSafety

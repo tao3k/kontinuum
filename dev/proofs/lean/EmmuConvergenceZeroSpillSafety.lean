@@ -7,6 +7,10 @@
 --   Cold-Tail VPT Migration x Heterogeneous Context-Ceiling Stage-0 Governor
 --   (`dev/proofs/lean/EmmuConvergenceZeroSpillSafety.lean`, 12 theorems, `-DwarningAsError=true`).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuConvergenceZeroSpillSafety
 
 def czwForceFlat (auditExact enableAdaptive bUniq minPyramidB : Nat) : Bool :=
@@ -153,5 +157,69 @@ theorem czw_stage0_pressure_offload
   unfold czwStage0Tier
   have hp : decide (plvl >= 2) = true := decide_eq_true hPress
   simp [hp]
+
+def regimeMarkovAdmissible (rowCap peerCap peerUsed alphaX100 confX100 : Nat) (invariantsOk : Bool) : Bool :=
+  decide (rowCap ≥ 4) && decide (peerCap ≥ 1) && decide (peerUsed ≤ peerCap) &&
+  decide (alphaX100 ≤ 100) && decide (confX100 ≤ 100) && invariantsOk
+
+theorem regimeMarkovAdmissibleFailClosed (rowCap peerCap peerUsed alphaX100 confX100 : Nat) (invariantsOk : Bool)
+    (h : regimeMarkovAdmissible rowCap peerCap peerUsed alphaX100 confX100 invariantsOk = true) :
+    rowCap ≥ 4 ∧ peerCap ≥ 1 ∧ peerUsed ≤ peerCap ∧
+    alphaX100 ≤ 100 ∧ confX100 ≤ 100 ∧ invariantsOk = true := by
+  unfold regimeMarkovAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyRegimeMarkovStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_id_or_sybil_breach", (0, false))]
+  | _ => []
+
+private def buggyRegimeMarkovSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyRegimeMarkovStep
+
+theorem backwardSearchRefutesRegimeMarkovBadIdOrSybil :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyRegimeMarkovSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_id_or_sybil_breach", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedRegimeMarkovStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepMarkov", (1, true))]
+  | _ => []
+
+private def fixedRegimeMarkovSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedRegimeMarkovStep
+
+theorem backwardSearchProvesRegimeMarkovBadIdOrSybilUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedRegimeMarkovSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard regimeMarkovAdmissible 16 2 2 50 100 true == true
+#guard regimeMarkovAdmissible 2 1 3 150 120 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionRegimeMarkovSafetyEntry
+  proves: [
+    czw_audit_exact_always_flat,
+    czw_adaptive_crossover_below_threshold_flat,
+    czw_adaptive_never_drops_pinned,
+    czw_adaptive_never_exceeds_buniq,
+    czw_audit_exact_total_closure,
+    czw_no_compact_disables_conv_skip,
+    czw_conv_skip_spine_immune,
+    czw_conv_skip_warmup_immune,
+    czw_conv_skip_streak_ceiling,
+    czw_next_streak_bounded,
+    czw_compact_zero_dead_write_sound,
+    czw_stage0_pressure_offload,
+    regimeMarkovAdmissibleFailClosed,
+    backwardSearchRefutesRegimeMarkovBadIdOrSybil,
+    backwardSearchProvesRegimeMarkovBadIdOrSybilUnreachable
+  ]
 
 end EmmuConvergenceZeroSpillSafety

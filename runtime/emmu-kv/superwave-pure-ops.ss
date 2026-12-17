@@ -23,11 +23,22 @@
         emmu-sw-gather-f32-pure!
         emmu-sw-scatter-f32-pure!
         emmu-batched-tree-ext-caps-pure
+        emmu-merkle-lcp-blocks-pure
         emmu-merkle-seal-wave-pure!
         emmu-spec-tree-verify-prefix-pure!
         emmu-shadow-price-pure
         emmu-split-merkle-pure!
-        emmu-plan-gdn-strat-pure!)
+        emmu-classify-gdn-head-pure
+        emmu-tier-bytes-128x128-pure
+        emmu-plan-gdn-strat-pure!
+        superwave-pure-ops-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Load-time pre-interned domain separator bytevectors & O(1) GDN tier-bytes LUT.
+(def +emmu-spine-domain-bytes+ (string->bytes "kont-emmu-spine-v1"))
+(def +emmu-dirty-domain-bytes+ (string->bytes "kont-emmu-dirty-v1"))
+(def +emmu-tier-bytes-lut+     (u32vector 0 0 9216 17408 32768))
 
 ;; ============================================================================
 ;; 1. 64-Bit FNV-1a Exact Helpers (Bit-Identical to C11 `uint64_t`)
@@ -98,7 +109,7 @@
                (%sw-u32? hidden-dim) (%sw-u32? ffn-dim) (%sw-u32? group-cap))) 0)
     ((or (<= batch-tokens 0) (> batch-tokens 1024)) 0)
     ((or (<= n-experts 0) (> n-experts 512)) 0)
-    ((or (<= top-k 0) (> top-k 16)) 0)
+    ((or (<= top-k 0) (> top-k 16) (> top-k n-experts)) 0)
     ((or (< group-cap 16) (> group-cap 256) (not (pow2-u32? group-cap))) 0)
     (else
      (let* ((pairs (* batch-tokens top-k))
@@ -156,9 +167,9 @@
              0
              (check (fx+ r 1))))
           (else
-           ;; Native Gambit/Gerbil hash table keyed by (vector h1 pol dom p) -> list of unique-idx
-           ;; (handles hypothetical hash collisions with exact prefix equality check).
-           (let ((buckets (make-hash-table))
+           ;; Pre-sized Gambit hash table keyed by (vector h1 pol dom p) -> list of unique-idx
+           ;; (avoids mid-wave rehashing and handles hash collisions with exact prefix equality).
+           (let ((buckets (make-hash-table size: (fx* b-log 2)))
                  (uniq    0))
              (let rlp ((r 0 :- :fixnum))
                (if (fx>= r n-reqs)
@@ -269,7 +280,9 @@
 
 (def (emmu-merkle-lcp-blocks-pure (hashes : :u64vector) (doms : :u32vector)
                                   (B : :fixnum) (n-blocks : :fixnum)) => :fixnum
-  (if (or (fx<= B 0) (fx<= n-blocks 0))
+  (if (or (fx<= B 0) (fx<= n-blocks 0)
+          (fx< (u32vector-length doms) B)
+          (fx< (u64vector-length hashes) (fx* B n-blocks)))
     0
     (let ((dom0 (u32vector-ref doms 0)))
       (if (or (fx= dom0 0)
@@ -296,34 +309,32 @@
                                   (B : :fixnum) (n-blocks : :fixnum)
                                   (blk-tokens : :fixnum) (layer-kind : :fixnum)
                                   (out-hashes : :u64vector) (out-lcp1 : :u32vector)) => :fixnum
-  (let ((n-hb (fx* B n-blocks)))
-    (if (or (fx<= B 0) (fx> B 64)
-            (fx<= n-blocks 0) (fx> n-blocks 1024)
-            (fx<= blk-tokens 0)
-            (fx< (u32vector-length branch-domains) B)
-            (fx< (u64vector-length out-hashes) n-hb)
-            (fx< (u32vector-length tok-ids) (fx* n-hb blk-tokens))
-            (fx< (u32vector-length out-lcp1) 1))
-      0
-      (let blp ((b 0 :- :fixnum))
-        (if (fx>= b B)
-          (begin
-            (u32vector-set! out-lcp1 0 (emmu-merkle-lcp-blocks-pure out-hashes branch-domains B n-blocks))
-            1)
-          (let ((dom (u32vector-ref branch-domains b)))
-            (if (fx= dom 0)
-              0
-              (let klp ((blk 0 :- :fixnum) (parent +fnv64-offset+))
-                (if (fx>= blk n-blocks)
-                  (blp (fx+ b 1))
-                  (let* ((idx  (fx+ (fx* b n-blocks) blk))
-                         (toff (fx* idx blk-tokens))
-                         (h    (emmu-merkle-block-hash-pure parent dom layer-kind tok-ids toff blk-tokens)))
-                    (if (= h 0)
-                      0
-                      (begin
-                        (u64vector-set! out-hashes idx h)
-                        (klp (fx+ blk 1) h)))))))))))))
+  (if (or (fx<= B 0) (fx> B 64)
+          (fx<= n-blocks 0) (fx> n-blocks 1024)
+          (fx<= blk-tokens 0) (fx> blk-tokens 4096)
+          (fx< layer-kind 0)
+          (fx< (u32vector-length branch-domains) B)
+          (fx< (u32vector-length out-lcp1) 1))
+    0
+    (let ((n-hb (fx* B n-blocks)))
+      (if (or (fx< (u64vector-length out-hashes) n-hb)
+              (fx< (u32vector-length tok-ids) (fx* n-hb blk-tokens)))
+        0
+        (let blp ((b 0 :- :fixnum) (row-idx 0 :- :fixnum) (row-toff 0 :- :fixnum))
+          (if (fx>= b B)
+            (begin
+              (u32vector-set! out-lcp1 0 (emmu-merkle-lcp-blocks-pure out-hashes branch-domains B n-blocks))
+              1)
+            (let ((dom (u32vector-ref branch-domains b)))
+              (if (fx= dom 0)
+                0
+                (let klp ((blk 0 :- :fixnum) (idx row-idx :- :fixnum) (toff row-toff :- :fixnum)
+                          (parent +fnv64-offset+))
+                  (if (fx>= blk n-blocks)
+                    (blp (fx+ b 1) idx toff)
+                    (let ((h (emmu-merkle-block-hash-pure parent dom layer-kind tok-ids toff blk-tokens)))
+                      (u64vector-set! out-hashes idx h)
+                      (klp (fx+ blk 1) (fx+ idx 1) (fx+ toff blk-tokens) h))))))))))))
 
 (def (emmu-spec-tree-verify-prefix-pure! (parent : :u32vector)
                                          (ancestor-mask : :u16vector)
@@ -357,11 +368,11 @@
              0
              (vlp (fx+ i 1)))))
         (else
-         (let ((valid (make-u8vector K 0))
-               (depth (make-u32vector K 0)))
-           (u8vector-set! valid 0 1)
+         ;; Unboxed 16-bit fixnum valid-mask (K <= 16) eliminates heap u8vector allocation.
+         (let ((depth (make-u32vector K 0)))
            (u32vector-set! depth 0 1)
-           (let dlp ((i 1 :- :fixnum) (best-node 0 :- :fixnum) (best-depth 1 :- :fixnum))
+           (let dlp ((i 1 :- :fixnum) (valid-mask 1 :- :fixnum)
+                     (best-node 0 :- :fixnum) (best-depth 1 :- :fixnum))
              (if (fx>= i K)
                (begin
                  (let rlp ((d best-depth :- :fixnum) (cur best-node :- :fixnum))
@@ -373,15 +384,15 @@
                  (u32vector-set! out-res2 1 (u32vector-ref target-tok best-node))
                  1)
                (let ((p (u32vector-ref parent i)))
-                 (if (and (fx= (u8vector-ref valid p) 1)
+                 (if (and (fxbit-set? p valid-mask)
                           (fx= (u32vector-ref target-tok p) (u32vector-ref draft-tok i)))
-                   (let ((di (fx+ (u32vector-ref depth p) 1)))
-                     (u8vector-set! valid i 1)
+                   (let ((di (fx+ (u32vector-ref depth p) 1))
+                         (vm (fxior valid-mask (fxarithmetic-shift-left 1 i))))
                      (u32vector-set! depth i di)
                      (if (fx> di best-depth)
-                       (dlp (fx+ i 1) i di)
-                       (dlp (fx+ i 1) best-node best-depth)))
-                   (dlp (fx+ i 1) best-node best-depth)))))))))))
+                       (dlp (fx+ i 1) vm i di)
+                       (dlp (fx+ i 1) vm best-node best-depth)))
+                   (dlp (fx+ i 1) valid-mask best-node best-depth)))))))))))
 
 (def (emmu-shadow-price-pure flops-k work-us bytes decay gamma) => :flonum
   (if (not (and (%sw-u64? flops-k) (%sw-u64? work-us) (%sw-u64? bytes)
@@ -412,9 +423,8 @@
     0
     (let* ((sig-slice  (if (fx= slen (u8vector-length sig-u8)) sig-u8 (subu8vector sig-u8 0 slen)))
            (sig-hash   (host-crypto-sha256 sig-slice))
-           (spine-buf  (make-u8vector 54 0))
-           (dom-spine  (string->bytes "kont-emmu-spine-v1")))
-      (subu8vector-move! dom-spine 0 18 spine-buf 0)
+           (spine-buf  (make-u8vector 54 0)))
+      (subu8vector-move! +emmu-spine-domain-bytes+ 0 18 spine-buf 0)
       (u8vector-u32-set! spine-buf 18 domain-tag big)
       (subu8vector-move! sig-hash 0 32 spine-buf 22)
       (let* ((h-spine    (host-crypto-sha256 spine-buf))
@@ -423,21 +433,20 @@
              (child-acc  (make-u8vector 32 0))
              (step       (make-u8vector 64 0)))
         (subu8vector-move! h-spine 0 32 out-sp 0)
-        (let lp ((i 0 :- :fixnum) (acc child-acc))
+        (let lp ((i 0 :- :fixnum) (off 0 :- :fixnum) (acc child-acc))
           (if (fx>= i nch)
-            (let ((dirty-buf (make-u8vector 114 0))
-                  (dom-dirty (string->bytes "kont-emmu-dirty-v1")))
-              (subu8vector-move! dom-dirty 0 18 dirty-buf 0)
+            (let ((dirty-buf (make-u8vector 114 0)))
+              (subu8vector-move! +emmu-dirty-domain-bytes+ 0 18 dirty-buf 0)
               (subu8vector-move! h-spine   0 32 dirty-buf 18)
               (subu8vector-move! body-hash 0 32 dirty-buf 50)
               (subu8vector-move! acc       0 32 dirty-buf 82)
               (let ((h-dirty (host-crypto-sha256 dirty-buf)))
                 (subu8vector-move! h-dirty 0 32 out-dr 0)
                 1))
-            (begin
+            (let ((next-off (fx+ off 32)))
               (subu8vector-move! acc 0 32 step 0)
-              (subu8vector-move! ch-u8 (fx* i 32) (fx* (fx+ i 1) 32) step 32)
-              (lp (fx+ i 1) (host-crypto-sha256 step)))))))))
+              (subu8vector-move! ch-u8 off next-off step 32)
+              (lp (fx+ i 1) next-off (host-crypto-sha256 step)))))))))
 
 (def (emmu-classify-gdn-head-pure rho-milli delta-milli chunk-len parent-immutable) => :fixnum
   (cond
@@ -448,11 +457,16 @@
     (else 3)))
 
 (def (emmu-tier-bytes-128x128-pure (tier : :fixnum)) => :fixnum
-  (case tier
-    ((0 1) 0)
-    ((2)   9216)
-    ((3)   17408)
-    (else  32768)))
+  (if (and (fx>= tier 0) (fx<= tier 4))
+    (:- (u32vector-ref +emmu-tier-bytes-lut+ tier) :fixnum)
+    32768))
+
+(def (superwave-pure-ops-sealed?) => :boolean
+  (and (fx= (u8vector-length +emmu-spine-domain-bytes+) 18)
+       (fx= (u8vector-length +emmu-dirty-domain-bytes+) 18)
+       (fx= (u32vector-length +emmu-tier-bytes-lut+) 5)
+       (fx= (superwave-unify-caps-pure) 15)
+       (fx= (emmu-batched-tree-ext-caps-pure) 3)))
 
 (def (emmu-plan-gdn-strat-pure! (rv : :u32vector) (dv : :u32vector)
                                 (nh : :fixnum) (cl : :fixnum) (pi : :fixnum)

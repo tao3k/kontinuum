@@ -22,10 +22,12 @@
 (export blend-lane-weights-convex
         update-adaptive-prestage-alpha
         scale-alpha-by-confidence-x100
+        markov-regime-id-valid?
         encode-order2-transition-hint
         parse-transition-hint
         regime-markov-table
         regime-markov-table?
+        regime-markov-table-invariants-ok?
         new-regime-markov-table
         markov-record-local!
         markov-seed-federated!
@@ -48,6 +50,8 @@
         markov-tx2-row-count
         markov-tx2-evictions)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 ;; Pure-integer exact-sum & convex-hull-preserving N-lane weight blend
 ;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 4–5):
 ;;   - `alpha-x100 = 0` -> exact `lw-cur`; `alpha-x100 = 100` -> exact `lw-next`.
@@ -66,31 +70,49 @@
         lw-next
         lw-cur))
      (else
-      (let* ((sum-c (apply + (map cdr lw-cur)))
-             (sum-n (apply + (map cdr lw-next)))
-             (ok?   (and (= sum-c sum-n)
-                         (= (length lw-cur) (length lw-next))
-                         (andmap (lambda (e) (and (assq (car e) lw-next) #t)) lw-cur))))
-        (if (not ok?)
-          lw-cur
-          (let* ((bases (map (lambda (e)
-                               (let* ((k  (car e))
-                                      (c  (:- (cdr e) :integer))
-                                      (n  (:- (cdr (assq k lw-next)) :integer))
-                                      (b  (quotient (+ (* c (- 100 a)) (* n a)) 100))
-                                      (hi (max c n)))
-                                 (list k b (- hi b))))
-                             lw-cur))
-                 (rem0  (- sum-c (apply + (map cadr bases)))))
-            (let lp ((xs bases) (rem rem0) (acc '()))
-              (if (null? xs)
-                (reverse acc)
-                (let* ((item  (car xs))
-                       (k     (car item))
-                       (b     (:- (cadr item) :integer))
-                       (slack (:- (caddr item) :integer))
-                       (give  (if (and (> rem 0) (> slack 0)) (min rem slack) 0)))
-                  (lp (cdr xs) (- rem give) (cons (cons k (+ b give)) acc))))))))))))
+      ;; Single-pass O(N) `eq?` map construction with duplicate-key and non-negative validation.
+      (let ((nmap (make-hash-table-eq))
+            (cseen (make-hash-table-eq)))
+        (let nloop ((xs lw-next) (sn 0) (ncnt 0))
+          (cond
+           ((null? xs)
+            (let cloop ((ys lw-cur) (sc 0) (ccnt 0) (bases '()) (bsum 0))
+              (cond
+               ((null? ys)
+                (if (and (= sc sn) (fx= ccnt ncnt))
+                  (let lp ((rs (reverse bases)) (rem (- sc bsum)) (acc '()))
+                    (if (null? rs)
+                      (reverse acc)
+                      (let* ((item  (car rs))
+                             (k     (car item))
+                             (b     (:- (cadr item) :integer))
+                             (slack (:- (caddr item) :integer))
+                             (give  (if (and (> rem 0) (> slack 0)) (min rem slack) 0)))
+                        (lp (cdr rs) (- rem give) (cons (cons k (+ b give)) acc)))))
+                  lw-cur))
+               (else
+                (let ((e (car ys)))
+                  (if (not (and (pair? e) (symbol? (car e)) (integer? (cdr e)) (>= (cdr e) 0)))
+                    lw-cur
+                    (let* ((k (car e))
+                           (c (:- (cdr e) :integer))
+                           (n (hash-get nmap k)))
+                      (if (or (not n) (hash-key? cseen k))
+                        lw-cur
+                        (let* ((nv (:- n :integer))
+                               (b  (quotient (+ (* c (- 100 a)) (* nv a)) 100))
+                               (hi (max c nv)))
+                          (hash-put! cseen k #t)
+                          (cloop (cdr ys) (+ sc c) (fx+ ccnt 1)
+                                 (cons (list k b (- hi b)) bases) (+ bsum b)))))))))))
+           (else
+            (let ((e (car xs)))
+              (if (not (and (pair? e) (symbol? (car e)) (integer? (cdr e)) (>= (cdr e) 0)
+                            (not (hash-key? nmap (car e)))))
+                lw-cur
+                (begin
+                  (hash-put! nmap (car e) (cdr e))
+                  (nloop (cdr xs) (+ sn (:- (cdr e) :integer)) (fx+ ncnt 1)))))))))))))
 
 ;; Closed-loop hit/miss adaptive pre-staging alpha controller
 ;; (`RegimeMemoryAgingAndAntiFlap.lean` Thms 8–10, 12):
@@ -141,36 +163,67 @@
             i)
            (else (lp (fx+ i 1)))))))))
 
+;; Zero-allocation single-pass regime identifier validator:
+;; rejects empty strings, ASCII control chars (<= 31), and internal delimiters ("->", "=>").
+(def (markov-regime-id-valid? s) => :boolean
+  (if (not (string? s))
+    #f
+    (let ((len (string-length s)))
+      (if (fx= len 0)
+        #f
+        (:- (let lp ((i 0) (prev-ch #\nul))
+              (if (fx>= i len)
+                #t
+                (let* ((ch   (string-ref s i))
+                       (code (char->integer ch)))
+                  (cond
+                   ((fx<= code 31) #f)
+                   ((and (char=? ch #\>)
+                         (or (char=? prev-ch #\-) (char=? prev-ch #\=)))
+                    #f)
+                   (else (lp (fx+ i 1) ch))))))
+            :boolean)))))
+
+;; In-place vector insertion sort over `(key . val)` string pairs (zero append/reverse churn).
 (def (%sort-str-pairs (xs : :list)) => :list
-  (let lp ((rem xs) (acc '()))
-    (if (null? rem)
-      acc
-      (let ((item (car rem)))
-        (let ins ((ys acc) (pre '()))
-          (if (or (null? ys) (string<=? (car item) (caar ys)))
-            (lp (cdr rem) (append (reverse pre) (cons item ys)))
-            (ins (cdr ys) (cons (car ys) pre))))))))
+  (let* ((vec (list->vector xs))
+         (n   (vector-length vec)))
+    (let lp ((i 1))
+      (when (fx< i n)
+        (let* ((cur  (vector-ref vec i))
+               (ckey (car cur)))
+          (let shift ((j (fx- i 1)))
+            (if (and (fx>= j 0) (string>? (car (vector-ref vec j)) ckey))
+              (begin
+                (vector-set! vec (fx+ j 1) (vector-ref vec j))
+                (shift (fx- j 1)))
+              (vector-set! vec (fx+ j 1) cur))))
+        (lp (fx+ i 1))))
+    (vector->list vec)))
 
 ;; Zero-wire-churn canonical encoding for federated 2nd-order conditional Markov hints
 ;; carried inside the existing FNV-64-authenticated `predicted_next_regime` string field.
 (def (encode-order2-transition-hint (prev-r : :string) (to-r : :string)) => :string
+  (unless (and (markov-regime-id-valid? prev-r) (markov-regime-id-valid? to-r))
+    (error "invalid regime identifier for order2 transition hint" prev-r to-r))
   (string-append prev-r "=>" to-r))
 
 ;; Returns `(values prev-r to-r)` where `prev-r = ""` for 1st-order hints, or `(values #f #f)`
-;; if malformed (empty, missing side of `=>`, or nested `=>`).
+;; if malformed (empty, control chars, embedded `->`, missing side of `=>`, or nested `=>`).
 (def (parse-transition-hint hint)
-  (if (not (and (string? hint) (> (string-length hint) 0)))
+  (if (not (and (string? hint) (fx> (string-length hint) 0)))
     (values #f #f)
     (let ((idx (%string-index-of hint "=>")))
       (if (not idx)
-        (values "" hint)
+        (if (markov-regime-id-valid? hint)
+          (values "" hint)
+          (values #f #f))
         (let ((prev-r (substring hint 0 idx))
-              (to-r   (substring hint (+ idx 2) (string-length hint))))
-          (if (or (= (string-length prev-r) 0)
-                  (= (string-length to-r) 0)
-                  (%string-index-of to-r "=>"))
-            (values #f #f)
-            (values prev-r to-r)))))))
+              (to-r   (substring hint (fx+ idx 2) (string-length hint))))
+          (if (and (markov-regime-id-valid? prev-r)
+                   (markov-regime-id-valid? to-r))
+            (values prev-r to-r)
+            (values #f #f)))))))
 
 ;; Caller holds the enclosing regime-memory completion gate when mutating/reading this table.
 (defstruct regime-markov-table
@@ -264,15 +317,16 @@
 (def (markov-drift-ttl-expirations (mt : regime-markov-table)) => :integer
   (:- (atomic-fxbox-ref (regime-markov-table-drift-ttl-expirations-b mt) (memory-order acquire)) :integer))
 
+;; Zero-allocation hash traversal for row totals & LFU-LRU eviction.
 (def (%row-total row) => :integer
   (if (not (hash-table? row))
     0
-    (:- (let lp ((ks (hash-keys row)) (acc 0))
-          (if (null? ks)
-            acc
-            (let ((v (hash-get row (car ks))))
-              (lp (cdr ks) (+ acc (if (integer? v) v 0))))))
-        :integer)))
+    (let ((acc 0))
+      (hash-for-each
+        (lambda (_k v)
+          (when (integer? v) (set! acc (+ acc v))))
+        row)
+      (:- acc :integer))))
 
 ;; Deterministic LFU-LRU hybrid eviction (`ContextualMarkovFederatedBounds.lean` Thms 4–5):
 ;; Evicts strictly by `(row-total, last-touch-seq, key)`: preserves heavy backbones (LFU),
@@ -283,9 +337,9 @@
   (when (and (not (hash-key? tbl key)) (>= (hash-length tbl) mcap))
     (let ((victim #f) (vtot 0) (vts 0)
           (pq (regime-markov-table-peer-quota mt)))
-      (for-each
-        (lambda (k)
-          (let* ((t  (%row-total (hash-get tbl k)))
+      (hash-for-each
+        (lambda (k row)
+          (let* ((t  (%row-total row))
                  (ts (let ((v (hash-get touch-tbl k))) (if (integer? v) v 0))))
             (when (or (not victim)
                       (< t vtot)
@@ -294,7 +348,7 @@
               (set! victim k)
               (set! vtot t)
               (set! vts ts))))
-        (hash-keys tbl))
+        tbl)
       (when victim
         (hash-remove! tbl victim)
         (hash-remove! touch-tbl victim)
@@ -346,16 +400,15 @@
     (if (not (hash-table? row))
       (values #f 0 0)
       (let ((tot 0) (best-r #f) (best-c 0))
-        (for-each
-          (lambda (to-r)
-            (let ((c (hash-get row to-r)))
-              (when (and (integer? c) (> c 0))
-                (set! tot (+ tot c))
-                (when (or (> c best-c)
-                          (and (= c best-c) best-r (string<? to-r best-r)))
-                  (set! best-c c)
-                  (set! best-r to-r)))))
-          (hash-keys row))
+        (hash-for-each
+          (lambda (to-r c)
+            (when (and (integer? c) (> c 0))
+              (set! tot (+ tot c))
+              (when (or (> c best-c)
+                        (and (= c best-c) best-r (string<? to-r best-r)))
+                (set! best-c c)
+                (set! best-r to-r))))
+          row)
         (if (or (<= tot 0) (< tot min-obs) (not best-r))
           (values #f 0 tot)
           (let ((conf (quotient (* best-c 100) tot)))
@@ -375,15 +428,13 @@
         (t1t (regime-markov-table-tx1-touch mt))
         (t2t (regime-markov-table-tx2-touch mt))
         (pq  (regime-markov-table-peer-quota mt)))
-    (when (and (string? prev1-r) (string? cur-r)
-               (> (string-length prev1-r) 0)
-               (> (string-length cur-r) 0)
+    (when (and (markov-regime-id-valid? prev1-r)
+               (markov-regime-id-valid? cur-r)
                (not (string=? prev1-r cur-r)))
       (%ensure-tx1-capacity! mt prev1-r)
       (%record-row! mt tx1 t1t prev1-r cur-r cap
                     (lambda () (%halve-hash-values! (hash-get pq prev1-r))))
-      (when (and (string? prev2-r)
-                 (> (string-length prev2-r) 0)
+      (when (and (markov-regime-id-valid? prev2-r)
                  (not (string=? prev2-r prev1-r)))
         (let ((k2 (%tx2-key prev2-r prev1-r)))
           (%ensure-tx2-capacity! mt k2)
@@ -450,9 +501,8 @@
                              (weight : :integer := 1)
                              (origin-id : :string := "")
                              (local-drifting? : :boolean := #f))
-  (if (not (and (string? from-r) (string? to-r)
-                (> (string-length from-r) 0)
-                (> (string-length to-r) 0)
+  (if (not (and (markov-regime-id-valid? from-r)
+                (markov-regime-id-valid? to-r)
                 (not (string=? from-r to-r))))
     #f
     (%seed-table-with-quota! mt (regime-markov-table-tx1 mt) from-r to-r weight origin-id #f local-drifting?)))
@@ -466,7 +516,7 @@
                                   (weight : :integer := 1)
                                   (origin-id : :string := "")
                                   (local-drifting? : :boolean := #f))
-  (if (not (and (string? from-r) (> (string-length from-r) 0)))
+  (if (not (markov-regime-id-valid? from-r))
     #f
     (let-values (((prev-r to-r) (parse-transition-hint hint)))
       (cond
@@ -487,7 +537,7 @@
                                (min-obs : :integer)
                                (min-conf : :integer))
   => :string
-  (if (not (and (string? from-r) (> (string-length from-r) 0)))
+  (if (or (not (markov-regime-id-valid? from-r)) (< min-obs 1) (< min-conf 0) (> min-conf 100))
     ""
     (let-values (((p1 _c1 _t1) (%predict-row (regime-markov-table-tx1 mt) from-r min-obs min-conf)))
       (if (and (string? p1) (not (string=? p1 from-r)))
@@ -496,17 +546,17 @@
                (suffix (string-append "->" from-r))
                (suflen (string-length suffix))
                (cands  '()))
-          (for-each
-            (lambda (k2)
+          (hash-for-each
+            (lambda (k2 _row)
               (let ((klen (string-length k2)))
-                (when (and (> klen suflen)
+                (when (and (fx> klen suflen)
                            (string-suffix? suffix k2))
-                  (let ((prev-r (substring k2 0 (- klen suflen))))
-                    (when (and (> (string-length prev-r) 0) (not (string=? prev-r from-r)))
+                  (let ((prev-r (substring k2 0 (fx- klen suflen))))
+                    (when (and (markov-regime-id-valid? prev-r) (not (string=? prev-r from-r)))
                       (let-values (((p2 _c2 _t2) (%predict-row tx2 k2 min-obs min-conf)))
                         (when (and (string? p2) (not (string=? p2 from-r)))
                           (set! cands (cons (cons prev-r p2) cands)))))))))
-            (hash-keys tx2))
+            tx2)
           (if (null? cands)
             ""
             (let* ((sorted (%sort-str-pairs cands))
@@ -526,33 +576,32 @@
                              (cur-r : :string)
                              (min-obs : :integer)
                              (min-conf : :integer))
-  (let ((tx1 (regime-markov-table-tx1 mt))
-        (tx2 (regime-markov-table-tx2 mt)))
-    (if (and (string? prev-r) (> (string-length prev-r) 0)
-             (string? cur-r) (> (string-length cur-r) 0)
-             (not (string=? prev-r cur-r)))
-      (let-values (((p2 c2 t2) (%predict-row tx2 (%tx2-key prev-r cur-r) min-obs min-conf)))
-        (if p2
-          (values p2 c2 t2 2)
-          (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
-            (cond
-             (p1 (values p1 c1 t1 1))
-             ((> t2 t1) (values #f c2 t2 0))
-             (else (values #f c1 t1 0))))))
-      (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
-        (values p1 c1 t1 (if p1 1 0))))))
+  (if (or (< min-obs 1) (< min-conf 0) (> min-conf 100) (not (markov-regime-id-valid? cur-r)))
+    (values #f 0 0 0)
+    (let ((tx1 (regime-markov-table-tx1 mt))
+          (tx2 (regime-markov-table-tx2 mt)))
+      (if (and (markov-regime-id-valid? prev-r)
+               (not (string=? prev-r cur-r)))
+        (let-values (((p2 c2 t2) (%predict-row tx2 (%tx2-key prev-r cur-r) min-obs min-conf)))
+          (if p2
+            (values p2 c2 t2 2)
+            (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
+              (cond
+               (p1 (values p1 c1 t1 1))
+               ((> t2 t1) (values #f c2 t2 0))
+               (else (values #f c1 t1 0))))))
+        (let-values (((p1 c1 t1) (%predict-row tx1 cur-r min-obs min-conf)))
+          (values p1 c1 t1 (if p1 1 0)))))))
 
 (def (%copy-nested-hash src)
   (let ((out (make-hash-table)))
-    (for-each
-      (lambda (k)
-        (let ((row (hash-get src k)))
-          (when (hash-table? row)
-            (let ((cp (make-hash-table)))
-              (for-each (lambda (tr) (hash-put! cp tr (hash-get row tr)))
-                        (hash-keys row))
-              (hash-put! out k cp)))))
-      (hash-keys src))
+    (hash-for-each
+      (lambda (k row)
+        (when (hash-table? row)
+          (let ((cp (make-hash-table)))
+            (hash-for-each (lambda (tr v) (hash-put! cp tr v)) row)
+            (hash-put! out k cp))))
+      src)
     out))
 
 (def (markov-export-json (mt : regime-markov-table))
@@ -616,3 +665,20 @@
 
 (def (markov-tx2-evictions (mt : regime-markov-table)) => :integer
   (:- (atomic-fxbox-ref (regime-markov-table-tx2-evictions-b mt) (memory-order acquire)) :integer))
+
+(def (regime-markov-table-invariants-ok? (mt : regime-markov-table)) => :boolean
+  (let ((rc  (:- (regime-markov-table-row-cap mt) :integer))
+        (pc  (:- (regime-markov-table-fed-peer-cap mt) :integer))
+        (m1  (:- (regime-markov-table-max-tx1-rows mt) :integer))
+        (m2  (:- (regime-markov-table-max-tx2-rows mt) :integer))
+        (tx1 (regime-markov-table-tx1 mt))
+        (tx2 (regime-markov-table-tx2 mt))
+        (ok? #t))
+    (if (and (>= rc 4) (>= pc 1) (>= m1 2) (>= m2 2)
+             (<= (hash-length tx1) m1)
+             (<= (hash-length tx2) m2))
+      (begin
+        (hash-for-each (lambda (_k r) (when (> (%row-total r) rc) (set! ok? #f))) tx1)
+        (hash-for-each (lambda (_k r) (when (> (%row-total r) rc) (set! ok? #f))) tx2)
+        (:- ok? :boolean))
+      #f)))

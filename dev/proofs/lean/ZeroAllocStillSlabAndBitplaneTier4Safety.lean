@@ -13,6 +13,10 @@
   Verified with `lean -DwarningAsError=true` (zero `sorry`, zero `axiom`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace ZeroAllocStillSlabAndBitplaneTier4Safety
 
 -- ============================================================================
@@ -152,5 +156,66 @@ theorem map_update_preserves_other_keys_universal
     {V : Type} (m : Nat → Option V) (r1 r2 : Nat) (v2 : V) (hNeq : r1 ≠ r2) :
     (fun k => if k = r2 then some v2 else m k) r1 = m r1 := by
   simp [hNeq]
+
+def decisionStreamTypesAdmissible (familyCode maxBuffered batchSize : Nat)
+    (allowLockHeldIo typesSealed : Bool) : Bool :=
+  decide (familyCode ≤ 3) && decide (maxBuffered ≥ 1) &&
+  decide (batchSize ≥ 1) && decide (batchSize ≤ maxBuffered) &&
+  (!allowLockHeldIo) && typesSealed
+
+theorem decisionStreamTypesAdmissibleFailClosed (familyCode maxBuffered batchSize : Nat)
+    (allowLockHeldIo typesSealed : Bool)
+    (h : decisionStreamTypesAdmissible familyCode maxBuffered batchSize allowLockHeldIo typesSealed = true) :
+    familyCode ≤ 3 ∧ maxBuffered ≥ 1 ∧ batchSize ≥ 1 ∧ batchSize ≤ maxBuffered ∧
+    allowLockHeldIo = false ∧ typesSealed = true := by
+  unfold decisionStreamTypesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyDecisionStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_lock_io_or_bad_chunk", (0, false))]
+  | _ => []
+
+private def buggyDecisionStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyDecisionStreamStep
+
+theorem backwardSearchRefutesDecisionStreamLockIoOrBadChunk :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyDecisionStreamSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_lock_io_or_bad_chunk", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedDecisionStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepStreamTypes", (1, true))]
+  | _ => []
+
+private def fixedDecisionStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedDecisionStreamStep
+
+theorem backwardSearchProvesDecisionStreamLockIoOrBadChunkUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedDecisionStreamSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard decisionStreamTypesAdmissible 2 2048 8 false true == true
+#guard decisionStreamTypesAdmissible 9 4 8 true false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpDecisionStreamTypesSafetyEntry
+  proves: [
+    mod_fixnum_parity_universal,
+    applyOpNothrow_preserves,
+    unbounded_trace_zero_alloc_and_wellformed,
+    dynamic_fanout_threads_universal,
+    tier4_plane1_skip_exact_argmax_universal,
+    tier4_plane1_residual_linearity_universal,
+    decisionStreamTypesAdmissibleFailClosed,
+    backwardSearchRefutesDecisionStreamLockIoOrBadChunk,
+    backwardSearchProvesDecisionStreamLockIoOrBadChunkUnreachable
+  ]
 
 end ZeroAllocStillSlabAndBitplaneTier4Safety

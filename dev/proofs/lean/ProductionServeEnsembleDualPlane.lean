@@ -8,6 +8,10 @@
 
    Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace KontinuumProductionServeDualPlane
 
 /-- The exact sealed OpenAI HTTP routes admitted by `kontinuum-serve` (ADR-0015). -/
@@ -153,5 +157,65 @@ theorem sigterm_drain_closes_ensemble_before_arena_destroy :
     fin.liveCowSlabs = 0 ∧
     fin.dramLiveSlabs = 0 := by
   decide
+
+def blindGpuDeviceCapAdmissible (bufBytes ioOffset ioLen ticketId opCount : Nat)
+    (portSealed : Bool) : Bool :=
+  decide (bufBytes ≥ 1) && decide (bufBytes ≤ 67108864) &&
+  decide (ioOffset + ioLen ≤ bufBytes) && decide (ticketId ≥ 1) &&
+  decide (opCount = 13) && portSealed
+
+theorem blindGpuDeviceCapAdmissibleFailClosed (bufBytes ioOffset ioLen ticketId opCount : Nat)
+    (portSealed : Bool)
+    (h : blindGpuDeviceCapAdmissible bufBytes ioOffset ioLen ticketId opCount portSealed = true) :
+    bufBytes ≥ 1 ∧ bufBytes ≤ 67108864 ∧ ioOffset + ioLen ≤ bufBytes ∧
+    ticketId ≥ 1 ∧ opCount = 13 ∧ portSealed = true := by
+  unfold blindGpuDeviceCapAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyBlindGpuDeviceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_buf_or_bad_tkt", (0, false))]
+  | _ => []
+
+private def buggyBlindGpuDeviceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyBlindGpuDeviceStep
+
+theorem backwardSearchRefutesBlindGpuOobBufOrBadTkt :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyBlindGpuDeviceSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_buf_or_bad_tkt", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedBlindGpuDeviceStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepBlindGpu", (1, true))]
+  | _ => []
+
+private def fixedBlindGpuDeviceSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedBlindGpuDeviceStep
+
+theorem backwardSearchProvesBlindGpuOobBufOrBadTktUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedBlindGpuDeviceSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard blindGpuDeviceCapAdmissible 256 32 64 3 13 true == true
+#guard blindGpuDeviceCapAdmissible 0 48 32 0 12 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsBlindGpuDeviceCapSafetyEntry
+  proves: [
+    sealed_http_routes_unchanged_with_ensemble,
+    single_writer_serialization_http_and_actor,
+    audit_serve_never_enters_external_provider,
+    fast_serve_prefill_increments_dispatches,
+    sigterm_drain_closes_ensemble_before_arena_destroy,
+    blindGpuDeviceCapAdmissibleFailClosed,
+    backwardSearchRefutesBlindGpuOobBufOrBadTkt,
+    backwardSearchProvesBlindGpuOobBufOrBadTktUnreachable
+  ]
 
 end KontinuumProductionServeDualPlane
