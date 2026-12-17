@@ -18,7 +18,8 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
-        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice)
+        :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
+        :tao3k/kontinuum/std/lease/tight-causality-cold-convergence)
 
 (export (struct-out nd-grounded-clause) (struct-out nd-style-template) (struct-out nd-style-lifter)
         nd-extract-grounded-clauses nd-rank-clauses-for-query create-nd-style-lifter
@@ -51,7 +52,7 @@
   transparent: #t final: #t)
 
 (defstruct nd-style-lifter
-  ((model-fp : :integer) (tenant-id : :integer) (live-epoch : :fixnum) (templates-ht : :t)
+  ((model-fp : :integer) (tenant-id : :integer) (live-epoch : :fixnum) (templates-ht : :t) (hyst-ht : :t)
    (miss-streak : :fixnum) (lifted-count : :fixnum) (cold-proposals : :fixnum)
    (cold-hits : :fixnum) (cold-misses : :fixnum) (breaker-skips : :fixnum) (ungrounded-skips : :fixnum))
   transparent: #t final: #t)
@@ -59,7 +60,7 @@
 (def (create-nd-style-lifter (model-fp : :integer := 0)
                              (tenant-id : :integer := 0)
                              (live-epoch : :fixnum := 1)) => nd-style-lifter
-  (make-nd-style-lifter model-fp tenant-id live-epoch (make-hash-table) 0 0 0 0 0 0 0))
+  (make-nd-style-lifter model-fp tenant-id live-epoch (make-hash-table) (make-hash-table) 0 0 0 0 0 0 0))
 
 (def (nd-style-lifter-reset-epoch! (l : nd-style-lifter) (new-epoch : :fixnum)) => :void
   (set! (nd-style-lifter-live-epoch l) new-epoch)
@@ -360,6 +361,7 @@
                      ((string=? ql kl) kp)
                      ((and (%ends-with-word-suffix? ql kl) (fx= (%word-count ql) (fx+ kw 1))) ql)
                      ((and (%ends-with-word-suffix? kl ql) (fx>= (string-length ql) 4)) ql)
+                     ((nd7-elide-non-adjacent-topic-prefix #f kl ql) => (lambda (el) el))
                      (else (lp (cdr xs)))))))))
       (if (string=? best kp) c
         (make-nd-grounded-clause kp (nd-grounded-clause-short-key c)
@@ -548,14 +550,32 @@
                           (nd-style-lifter-tenant-id lifter)
                           thinking? m prp? #f
                           cmode kstyle kv-sep csep c2cas term))
-                   (htk (list thinking? m prp?)))
-              (hash-put! (nd-style-lifter-templates-ht lifter) htk tpl)
-              ;; `ND-6e`: Also populate polymorphic multi-clause bucket (`m >= 2`) for cross-arity cold hits!
-              (when (fx> m 2)
-                (hash-put! (nd-style-lifter-templates-ht lifter) (list thinking? 2 prp?) tpl))
+                   (tht (nd-style-lifter-templates-ht lifter))
+                   (hht (nd-style-lifter-hyst-ht lifter))
+                   (put-hyst!
+                     (lambda (bk)
+                       (let ((st (hash-ref hht bk #f)))
+                         (if (not st)
+                           (begin (hash-put! hht bk (vector tpl 1 #f 0)) (hash-put! tht bk tpl))
+                           (let* ((dom  (:- (vector-ref st 0) nd-style-template))
+                                  (dv   (:- (vector-ref st 1) :fixnum))
+                                  (same? (and (eq? (nd-style-template-clause-sep-kind dom) csep)
+                                              (eq? (nd-style-template-casing-mode dom) cmode)
+                                              (eq? (nd-style-template-kv-sep-kind dom) kv-sep))))
+                             (if same?
+                               (begin (vector-set! st 0 tpl) (vector-set! st 1 (fx+ dv 1)) (hash-put! tht bk tpl))
+                               (let* ((ch   (vector-ref st 2))
+                                      (cv0  (:- (vector-ref st 3) :fixnum))
+                                      (cv   (if (and (nd-style-template? ch)
+                                                     (eq? (nd-style-template-clause-sep-kind (:- ch nd-style-template)) csep))
+                                              (fx+ cv0 1) 1)))
+                                 (if (nd7-style-hysteresis-switch? #f dv cv #f)
+                                   (begin (hash-put! hht bk (vector tpl cv dom dv)) (hash-put! tht bk tpl))
+                                   (begin (vector-set! st 2 tpl) (vector-set! st 3 cv)))))))))))
+              (put-hyst! (list thinking? m prp?))
+              (when (fx> m 2) (put-hyst! (list thinking? 2 prp?)))
               (set! (nd-style-lifter-lifted-count lifter)
                 (fx+ (nd-style-lifter-lifted-count lifter) 1))
-              ;; Crystallizing a verified template rearms the ROI circuit breaker!
               (set! (nd-style-lifter-miss-streak lifter) 0)
               #t)))))))
 
@@ -601,6 +621,9 @@
                              (else
                               (let* ((raw-k (cond
                                               ((eq? key-style 'short-2w) (nd-grounded-clause-short-key c))
+                                              ((eq? key-style 'head-1w)
+                                               (if (fx= idx 0) (nd7-tail-one-word (nd-grounded-clause-query-key c))
+                                                   (nd-grounded-clause-query-key c)))
                                               ((eq? key-style 'query-aligned) (nd-grounded-clause-query-key c))
                                               (else (nd-grounded-clause-key-phrase c))))
                                      (rk    (if (nd-grounded-clause-is-prop? c)
@@ -679,9 +702,11 @@
             (add! (%render-clauses-with-style clauses 'sentence 'full 'is-space 'semi-space 'same 'period))
             (add! (%render-clauses-with-style clauses 'sentence 'full 'colon-space 'semi-space 'same 'period)))
            (else
-            ;; Multi-clause grounded answers: query-aligned `; `, query-aligned `\n`, short `; `, title `, `
+            ;; Multi-clause grounded answers: query-aligned `; `, query-aligned `\n`, head-1w tree (`ND-7a`), short `; `, title `, `
             (add! (%render-clauses-with-style clauses 'sentence 'query-aligned 'colon-space 'semi-space 'same 'period))
             (add! (%render-clauses-with-style clauses 'sentence 'query-aligned 'colon-space 'newline 'same 'none))
+            (when (nd7-head-noun-tree-branch-admissible? prp? #f max-branches (%word-count (nd-grounded-clause-query-key c0)))
+              (add! (%render-clauses-with-style clauses 'sentence 'head-1w 'colon-space 'newline 'same 'none)))
             (add! (%render-clauses-with-style clauses 'sentence 'short-2w 'colon-space 'semi-space 'same 'period))
             (add! (%render-clauses-with-style clauses 'title 'query-aligned 'colon-space 'comma-space 'same 'none))))
          (let take ((xs cands) (k 0) (acc '()))

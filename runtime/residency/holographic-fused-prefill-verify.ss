@@ -28,6 +28,7 @@
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
+        :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
@@ -263,8 +264,8 @@
   (when (and (not warm-hit?) (pair? ranked) (not enable-thinking?) (not has-ple?))
     (let* ((c-strs   (nd-style-lifter-synthesize-candidates
                        lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
-           ;; `ND-6c`: Derive bounded `<= 8` head-trimmed & period-boundary BPE-clean sub-slices!
-           (sub-strs (nd6-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
+           ;; `ND-6c`/`ND-7b`: Derive bounded `<= 8` head-trimmed & separator-triad BPE-clean sub-slices!
+           (sub-strs (nd7-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
            (cnt      (length sub-strs))
            (rk-n     (length ranked)))
       (when (nd6-cold-subslice-admissible?

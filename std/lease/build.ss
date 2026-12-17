@@ -26,6 +26,7 @@
         "dependent-tier-fpv-and-zero-spill-moe"
         "hotcore-invariant-prefix-and-cold-fpv"
         "granular-list-fold-and-cold-subslice"
+        "tight-causality-cold-convergence"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

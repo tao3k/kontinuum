@@ -22,6 +22,8 @@
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
         "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss"
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
+        (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
+                 current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
@@ -123,19 +125,6 @@
   (let ((stk (epistemic-chat-driver-c4-stack drv)))
     (and stk (c4-rewriter-stack-active-certified-super32 stk))))
 
-(def (%seed-drafters! (drv : epistemic-chat-driver) (full-tape : :list)) => :void
-  (let* ((ws  (epistemic-chat-driver-wave-sess drv))
-         (s32 (%list->s32 full-tape)))
-    (mb-pool-reset! (epistemic-wave-session-mb-pool ws))
-    (suffix-drafter-reset! (epistemic-wave-session-suffix-drv ws))
-    (pb-session-seed-tokens! ws s32)
-    (set! (epistemic-chat-driver-drafter-seeded? drv) #t)
-    (epistemic-session-warmup-decode-psos!
-      (model-session-graph (epistemic-chat-driver-sess drv))
-      (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv))
-      '(1 2 4 8 16)))
-  (void))
-
 ;; 1. Records: Lazy `1M+` Logical Session & Query / `M-Cone` Reports
 
 (defstruct epistemic-causal-cut-session
@@ -171,8 +160,9 @@
    ;; Law 38 (`HC-1a`/`HC-1d`): Multi-branch physical `EMUU-KV` + GDN bundle cache
    (branch-kv-cache             : hc-branch-kv-cache)
    (active-branch-key-opt       : :t)
-   ;; Engineering Rules (`FP-1a`/`FP-1d`): Fused Query-Prefill-Verify & epoch-isolated memo
-   (fp-memo                     : fp-session-memo))
+   ;; Engineering Rules (`FP-1a`/`FP-1d`/`ND-7c`): Fused Query-Prefill-Verify, memo & GDN clean bit
+   (fp-memo                     : fp-session-memo)
+   (gdn-tip-clean?              : :boolean))
   transparent: #t final: #t)
 
 (defstruct epistemic-causal-cut-query-report
@@ -238,7 +228,7 @@
         ekv drv idx raw-text-by-id dht ms 0 '() '() 0 -1 0 0 0
         '() 1 #f 0 0 0 0
         (make-hash-table) (make-hash-table) 0 0 0 0
-        (hc-branch-kv-cache-create live-epoch: 1) #f (fp-session-memo-create 1)))))
+        (hc-branch-kv-cache-create live-epoch: 1) #f (fp-session-memo-create 1) #f))))
 
 (def (epistemic-chat-causal-cut-open-corpus!
        (ekv : epistemic-chat-ics-emmu-kv)
@@ -316,13 +306,14 @@
         (set! ls.active-branch-key-opt bkey)
         (if (and (fx> ls.active-cut-len 0) (= cut-key ls.active-cut-digest))
           (begin
-            (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
-            (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
-            (gpu-prog-set-pos! prog ls.active-cut-len)
-            (when (and pool (fx>= ls.gdn-tip-slot-id 0))
-              (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
-                (unless (fx= rc 0)
-                  (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
+            (unless (nd7-gdn-restore-skippable? ls.gdn-tip-clean? (fx= (:- (gpu-prog-pos prog) :fixnum) ls.active-cut-len) #t ls.active-cut-len)
+              (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+              (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
+              (gpu-prog-set-pos! prog ls.active-cut-len)
+              (when (and pool (fx>= ls.gdn-tip-slot-id 0))
+                (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
+                  (unless (fx= rc 0) (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
+              (set! ls.gdn-tip-clean? #t))
             (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total ls.active-cut-len))
             (values #t 0.0 0 0 proj-ht))
           ;; Law 38 (`HC-1a`/`HC-1d`): Multi-branch physical `EMUU-KV` + GDN 1-CB blit restore (`~1.1 ms`)!
@@ -348,6 +339,7 @@
                 (set! ls.active-cut-len clen)
                 (set! ls.mounted-prefix-entries pents)
                 (set! ls.gdn-tip-slot-id tip-sl)
+                (set! ls.gdn-tip-clean? #t)
                 (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total clen))
                 (values #t (flmax 0.0 (fl- (%now-ms) tm0)) 0 0 proj-ht))
               ;; Law 34 + Law 35 (`FG-1a` + `SF-1c`/`SF-1d`): Fold-mask-isolated C4 LCP Delta Mount!
@@ -438,53 +430,81 @@
                     (set! ls.active-cut-len cur-pos)
                     (set! ls.mounted-prefix-entries final-e)
                     (set! ls.gdn-tip-slot-id tip-sl)
+                    (set! ls.gdn-tip-clean? #t)
                     (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
                     (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht))))))))))))
+
+;; `ND-7c`: Turn-scoped epoch/tenant/cut-fenced resolve+mount memo (eliminates redundant C4 + fold).
+(def (%resolve-and-mount-turn-cut!
+       (csess : epistemic-causal-cut-session) raw-query (prompt-text : :string)
+       (query-vt : :fixnum) (query-kt : :fixnum) (active-branch : :fixnum) (max-hops : :fixnum)
+       tenant cert (external-defeats : :list) (enable-folding? : :boolean))
+  (using (ls csess :- epistemic-causal-cut-session)
+    (let* ((dom  (ics-tenant-scope-domain-id tenant))
+           (mht  (current-nd7-turn-cut-memo))
+           (ent  (and (hash-table? mht) (hash-ref mht raw-query #f)))
+           (prog (model-session-graph (epistemic-chat-driver-sess ls.drv)))
+           (pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge ls.drv))))
+      (if (and (vector? ent)
+               (fx> ls.active-cut-len 0)
+               (= (:- (vector-ref ent 11) :integer) ls.active-cut-digest)
+               (nd7-turn-cut-memo-hit?
+                 #t (vector-ref ent 0) ls.corpus-epoch (vector-ref ent 1) query-vt
+                 (vector-ref ent 2) query-kt (vector-ref ent 3) active-branch (vector-ref ent 4) max-hops
+                 (equal? (vector-ref ent 5) raw-query) (string=? (vector-ref ent 6) dom)
+                 (equal? (vector-ref ent 7) external-defeats) (eq? (vector-ref ent 8) cert)
+                 (eq? (vector-ref ent 9) enable-folding?)))
+        (begin
+          (unless (nd7-gdn-restore-skippable? ls.gdn-tip-clean? (fx= (:- (gpu-prog-pos prog) :fixnum) ls.active-cut-len) #t ls.active-cut-len)
+            (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess ls.drv))
+            (pb-session-flush! (epistemic-chat-driver-wave-sess ls.drv) #t)
+            (gpu-prog-set-pos! prog ls.active-cut-len)
+            (when (and pool (fx>= ls.gdn-tip-slot-id 0)) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
+            (set! ls.gdn-tip-clean? #t))
+          (values (vector-ref ent 10) 0.0 #t 0.0 0 0 (vector-ref ent 12)))
+        (let* ((ctx   (make-epistemic-mvcc-query-ctx query-vt query-kt active-branch dom (fxmax 1 max-hops)))
+               (tc0   (%now-ms))
+               (cplan (epistemic-resolve-causal-cut
+                        ls.graph-index ctx raw-query max-hops: max-hops external-defeats: external-defeats
+                        materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid "")))))
+               (c4-ms (flmax 0.0 (fl- (%now-ms) tc0))))
+          (if (not (epistemic-causal-cut-plan-admitted? cplan))
+            (values cplan c4-ms #f 0.0 0 0 #f)
+            (let-values (((hit? mnt-ms pf-base evals proj-ht)
+                          (%ensure-causal-cut-mounted! csess cplan cert raw-query prompt-text enable-folding?)))
+              (when (hash-table? mht)
+                (hash-put! mht raw-query
+                  (vector ls.corpus-epoch query-vt query-kt active-branch max-hops
+                          raw-query dom external-defeats cert enable-folding?
+                          cplan ls.active-cut-digest proj-ht)))
+              (values cplan c4-ms hit? mnt-ms pf-base evals proj-ht))))))))
 
 ;; 3. Scale-Free Epistemic Causal-Cut Query + Anti-Chatter Turn Output Commit
 
 (def (epistemic-chat-causal-cut-query!
-       (csess : epistemic-causal-cut-session)
-       raw-query
-       (prompt-text : :string)
-       (max-tokens : :fixnum)
-       query-vt:         (query-vt : :fixnum := 10)
-       query-kt:         (query-kt : :fixnum := 10)
-       active-branch:    (active-branch : :fixnum := 0)
-       max-hops:         (max-hops : :fixnum := 4)
-       tenant:           (tenant (make-default-ics-tenant-scope))
-       certificate:      (cert ArgmaxInvariantCert.)
-       external-defeats: (external-defeats : :list := '())
-       evict-turn-chatter?: (evict-chatter? : :boolean := #t)
-       enable-thinking?: (enable-thinking? : :boolean := #f)
-       enable-folding?:  (enable-folding? : :boolean := #t)
-       stale-in-cut:     (stale-in-cut : :fixnum := 0)) => epistemic-causal-cut-query-report
+       (csess : epistemic-causal-cut-session) raw-query (prompt-text : :string) (max-tokens : :fixnum)
+       query-vt: (query-vt : :fixnum := 10) query-kt: (query-kt : :fixnum := 10)
+       active-branch: (active-branch : :fixnum := 0) max-hops: (max-hops : :fixnum := 4)
+       tenant: (tenant (make-default-ics-tenant-scope)) certificate: (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '()) evict-turn-chatter?: (evict-chatter? : :boolean := #t)
+       enable-thinking?: (enable-thinking? : :boolean := #f) enable-folding?: (enable-folding? : :boolean := #t)
+       stale-in-cut: (stale-in-cut : :fixnum := 0)) => epistemic-causal-cut-query-report
   (using (ls csess :- epistemic-causal-cut-session)
-    (let* ((ctx    (make-epistemic-mvcc-query-ctx
-                     query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
-           (tc0    (%now-ms))
-           (cplan  (epistemic-resolve-causal-cut
-                     ls.graph-index ctx raw-query
-                     max-hops: max-hops
-                     external-defeats: external-defeats
-                     materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid "")))))
-           (c4-ms  (flmax 0.0 (fl- (%now-ms) tc0)))
-           (log-t  (epistemic-causal-cut-plan-logical-est-tokens cplan)))
+    (let-values (((cplan c4-ms hit? mnt-ms pf-base evals proj-ht)
+                  (%resolve-and-mount-turn-cut!
+                    csess raw-query prompt-text query-vt query-kt active-branch max-hops
+                    tenant cert external-defeats enable-folding?)))
+      (let ((log-t (epistemic-causal-cut-plan-logical-est-tokens cplan)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (make-epistemic-causal-cut-query-report
           #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0.0 0.0 0.0
           log-t 0 100.0 0 (length (epistemic-causal-cut-plan-shadowed-ids cplan)) 0 0 0.0 0 0 #f "")
-        (let-values (((hit? mnt-ms pf-base evals proj-ht)
-                      (%ensure-causal-cut-mounted!
-                        csess cplan cert raw-query prompt-text enable-folding?)))
-          (let* ((drv    ls.drv)
+        (let* ((drv    ls.drv)
                  (sess   (epistemic-chat-driver-sess drv))
                  (prog   (model-session-graph sess))
                  (pool   (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
-                 ;; `FP-1d` Rule: Epoch- and digest-isolated query BPE memoization!
                  (q-raw  (fp-session-memo-encode-query!
                            ls.fp-memo sess prompt-text ls.active-cut-len enable-thinking? ls.corpus-epoch))
-                 ;; Law 34 (`FG-1b`): Model-native algebraic grounded empty-thought closure!
                  (th-pr  (%probe-empty-thought-suffixes! csess))
                  (th-del (fg-empty-thought-closure-delta
                            #t stale-in-cut enable-thinking?
@@ -495,7 +515,7 @@
             (when (pair? th-del)
               (set! ls.empty-thought-bypasses-tot (fx+ ls.empty-thought-bypasses-tot 1))
               (set! ls.empty-thought-delta-toks (fx+ ls.empty-thought-delta-toks (length th-del))))
-            ;; `FP-1a`/`FP-1e` + `ND-1a/1b/1e`: Single-Wave Fused Query-Prefill-Verify (Warm + Cold-FPV)!
+            (set! ls.gdn-tip-clean? #f)
             (let-values (((rtxt rids qpf-ms dms)
                           (fp-execute-fused-query-verify-turn!
                             ls.fp-memo drv ls.corpus-epoch ls.active-cut-digest ls.active-cut-tokens
@@ -514,7 +534,8 @@
                   (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
                   (gpu-prog-set-pos! prog ls.active-cut-len)
                   (when (and pool (fx>= ls.gdn-tip-slot-id 0))
-                    (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
+                    (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
+                  (set! ls.gdn-tip-clean? #t))
                 (make-epistemic-causal-cut-query-report
                   #t 'epistemic-causal-cut-executed cplan hit? c4-ms mnt-ms qpf-ms dms
                   log-t ls.active-cut-len (epistemic-causal-cut-plan-skipped-logical-pct cplan)
@@ -523,14 +544,10 @@
                   evals ntoks tps 0 0 arec rtxt)))))))))
 
 (def (epistemic-chat-causal-cut-commit-turn-output!
-       (csess : epistemic-causal-cut-session)
-       (raw-output : :string)
-       (new-section-id : :string)
-       parent-section-id: (parent-id #f)
-       supersedes-ids:    (supersedes-ids : :list := '())
-       supports-ids:      (supports-ids : :list := '())
-       authority:         (authority : :fixnum := 2)
-       tenant:            (tenant (make-default-ics-tenant-scope))) => causal-admission-receipt
+       (csess : epistemic-causal-cut-session) (raw-output : :string) (new-section-id : :string)
+       parent-section-id: (parent-id #f) supersedes-ids: (supersedes-ids : :list := '())
+       supports-ids: (supports-ids : :list := '()) authority: (authority : :fixnum := 2)
+       tenant: (tenant (make-default-ics-tenant-scope))) => causal-admission-receipt
   (using (ls csess :- epistemic-causal-cut-session)
     (let ((arec (epistemic-admit-turn-output-verbatim
                   raw-output
@@ -581,45 +598,31 @@
             ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv))
             (fx+ ls.corpus-epoch 1))
           (fp-session-memo-flush-epoch! ls.fp-memo (fx+ ls.corpus-epoch 1))
+          (set! ls.gdn-tip-clean? #f)
           (set! ls.corpus-epoch (fx+ ls.corpus-epoch 1))))
       arec)))
 
 ;; 4. Scale-Free Causal Cut × `K = 1` `M-Cone` Multi-Hole Acceleration
 
 (def (epistemic-chat-causal-cut-execute-mcone!
-       (csess : epistemic-causal-cut-session)
-       raw-query
-       (hole-prompts-alist : :list)
-       max-gen-per-hole: (max-gen-per-hole : :fixnum := 28)
-       max-lanes:        (max-lanes : :fixnum := 6)
-       query-vt:         (query-vt : :fixnum := 10)
-       query-kt:         (query-kt : :fixnum := 10)
-       active-branch:    (active-branch : :fixnum := 0)
-       max-hops:         (max-hops : :fixnum := 4)
-       tenant:           (tenant (make-default-ics-tenant-scope))
-       certificate:      (cert ArgmaxInvariantCert.)
+       (csess : epistemic-causal-cut-session) raw-query (hole-prompts-alist : :list)
+       max-gen-per-hole: (max-gen-per-hole : :fixnum := 28) max-lanes: (max-lanes : :fixnum := 6)
+       query-vt: (query-vt : :fixnum := 10) query-kt: (query-kt : :fixnum := 10)
+       active-branch: (active-branch : :fixnum := 0) max-hops: (max-hops : :fixnum := 4)
+       tenant: (tenant (make-default-ics-tenant-scope)) certificate: (cert ArgmaxInvariantCert.)
        external-defeats: (external-defeats : :list := '())) => epistemic-causal-cut-mcone-report
   (using (ls csess :- epistemic-causal-cut-session)
-    (let* ((ctx   (make-epistemic-mvcc-query-ctx
-                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
-           (tc0   (%now-ms))
-           (cplan (epistemic-resolve-causal-cut
-                    ls.graph-index ctx raw-query
-                    max-hops: max-hops
-                    external-defeats: external-defeats
-                    materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid "")))))
-           (c4-ms (flmax 0.0 (fl- (%now-ms) tc0)))
-           (log-t (epistemic-causal-cut-plan-logical-est-tokens cplan)))
+    (let-values (((cplan c4-ms hit? _mnt-ms pf-base _evals _proj-ht)
+                  (%resolve-and-mount-turn-cut!
+                    csess raw-query (string-join (map (lambda (pr) (:- (cdr pr) :string)) hole-prompts-alist) " ")
+                    query-vt query-kt active-branch max-hops tenant cert external-defeats #t)))
+      (let ((log-t (epistemic-causal-cut-plan-logical-est-tokens cplan)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (make-epistemic-causal-cut-mcone-report
           #f (epistemic-causal-cut-plan-reason cplan) cplan #f c4-ms 0 0 0.0 0.0 0.0 1.0 0
           log-t 0 100.0 0 0 '())
-        (let-values (((hit? _mnt-ms pf-base _evals _proj-ht)
-                      (%ensure-causal-cut-mounted!
-                        csess cplan cert raw-query
-                        (string-join (map (lambda (pr) (:- (cdr pr) :string)) hole-prompts-alist) " ")
-                        #t)))
-          (let* ((drv   ls.drv)
+        (let* ((_dirty (set! ls.gdn-tip-clean? #f))
+               (drv   ls.drv)
                  (sess  (epistemic-chat-driver-sess drv))
                  (prog  (model-session-graph sess))
                  (tenc  (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv drv)))
@@ -688,6 +691,7 @@
       (set! ls.active-cut-digest 0)
       (set! ls.mounted-prefix-entries '())
       (set! ls.gdn-tip-slot-id -1)
+      (set! ls.gdn-tip-clean? #f)
       (set! ls.section-fold-index-ht (make-hash-table))
       (set! ls.section-tok-cache-ht (make-hash-table))
       (hc-branch-kv-cache-flush-all!
@@ -704,57 +708,43 @@
         ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv)) -1)
       (%release-prefix-gdn-slots! pool ls.mounted-prefix-entries)
       (set! ls.mounted-prefix-entries '())
-      (set! ls.gdn-tip-slot-id -1)))
+      (set! ls.gdn-tip-slot-id -1)
+      (set! ls.gdn-tip-clean? #f)))
   (void))
 
 ;; `ND-1c`: Unified Scale-Free `KONTGAR1` x Quotient-DFA Closed-Set `K = 0` No-Decode!
-;; Collapses a finite `2..64`-option decision in ONE fused `mg_lmhead_shortlist` wave
-;; under `stale-in-cut == 0` & additive risk `<= 105 mnats`, or fails closed (Fano escape).
 (def (epistemic-chat-causal-cut-collapse-closed-set!
-       (csess : epistemic-causal-cut-session)
-       raw-query
-       (prompt-text : :string)
-       (candidate-strings : :list)
-       query-vt:         (query-vt : :fixnum := 10)
-       query-kt:         (query-kt : :fixnum := 10)
-       active-branch:    (active-branch : :fixnum := 0)
-       max-hops:         (max-hops : :fixnum := 4)
-       tenant:           (tenant (make-default-ics-tenant-scope))
-       certificate:      (cert ArgmaxInvariantCert.)
-       external-defeats: (external-defeats : :list := '())
-       enable-folding?:  (enable-folding? : :boolean := #t)
-       stale-in-cut:     (stale-in-cut : :fixnum := 0)
-       max-risk-mnats:   (max-risk-mnats : :fixnum := 105)) => nd-closed-set-result
+       (csess : epistemic-causal-cut-session) raw-query (prompt-text : :string) (candidate-strings : :list)
+       query-vt: (query-vt : :fixnum := 10) query-kt: (query-kt : :fixnum := 10)
+       active-branch: (active-branch : :fixnum := 0) max-hops: (max-hops : :fixnum := 4)
+       tenant: (tenant (make-default-ics-tenant-scope)) certificate: (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '()) enable-folding?: (enable-folding? : :boolean := #t)
+       stale-in-cut: (stale-in-cut : :fixnum := 0) max-risk-mnats: (max-risk-mnats : :fixnum := 105)) => nd-closed-set-result
   (using (ls csess :- epistemic-causal-cut-session)
-    (let* ((ctx   (make-epistemic-mvcc-query-ctx
-                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
-           (cplan (epistemic-resolve-causal-cut
-                    ls.graph-index ctx raw-query
-                    max-hops: max-hops external-defeats: external-defeats
-                    materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid ""))))))
+    (let-values (((cplan _c4 _hit _mnt _pf _ev _pht)
+                  (%resolve-and-mount-turn-cut!
+                    csess raw-query prompt-text query-vt query-kt active-branch max-hops
+                    tenant cert external-defeats enable-folding?)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (make-nd-closed-set-result #f 2 'cut-not-admitted "" '() 0 0 0 0 0 0.0)
-        (let-values (((_hit? _mnt-ms _pf _ev _pht)
-                      (%ensure-causal-cut-mounted! csess cplan cert raw-query prompt-text enable-folding?)))
-          (let* ((drv   ls.drv)
-                 (sess  (epistemic-chat-driver-sess drv))
-                 (prog  (model-session-graph sess))
-                 (pool  (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
-                 (q-raw (fp-session-memo-encode-query!
-                          ls.fp-memo sess prompt-text ls.active-cut-len #f ls.corpus-epoch))
-                 (th-pr (%probe-empty-thought-suffixes! csess))
-                 (th-dl (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) q-raw))
-                 (q-tks (if (pair? th-dl) (append q-raw th-dl) q-raw))
-                 (res   (nd-execute-closed-set-collapse!
-                          drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
+        (let* ((drv   ls.drv)
+               (sess  (epistemic-chat-driver-sess drv))
+               (prog  (model-session-graph sess))
+               (pool  (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+               (q-raw (fp-session-memo-encode-query!
+                        ls.fp-memo sess prompt-text ls.active-cut-len #f ls.corpus-epoch))
+               (th-pr (%probe-empty-thought-suffixes! csess))
+               (th-dl (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) q-raw))
+               (q-tks (if (pair? th-dl) (append q-raw th-dl) q-raw)))
+          (set! ls.gdn-tip-clean? #f)
+          (let ((res (nd-execute-closed-set-collapse!
+                       drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
             (if (nd-closed-set-result-collapsed? res)
-              (set! (fp-session-memo-closed-set-hits ls.fp-memo)
-                (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
-              (set! (fp-session-memo-closed-set-escapes ls.fp-memo)
-                (fx+ (fp-session-memo-closed-set-escapes ls.fp-memo) 1)))
+              (set! (fp-session-memo-closed-set-hits ls.fp-memo) (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
+              (set! (fp-session-memo-closed-set-escapes ls.fp-memo) (fx+ (fp-session-memo-closed-set-escapes ls.fp-memo) 1)))
             (gpu-prog-set-pos! prog ls.active-cut-len)
-            (when (and pool (fx>= ls.gdn-tip-slot-id 0))
-              (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
+            (when (and pool (fx>= ls.gdn-tip-slot-id 0)) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
+            (set! ls.gdn-tip-clean? #t)
             res))))))
 
 ;; `ND-3b`/`ND-3c`: Mount the unified causal cut ONCE and encode all sibling closed-set queries.
@@ -766,24 +756,20 @@
        external-defeats: (external-defeats : :list := '()) enable-folding?: (enable-folding? : :boolean := #t)
        stale-in-cut: (stale-in-cut : :fixnum := 0))
   (using (ls csess :- epistemic-causal-cut-session)
-    (let* ((ctx   (make-epistemic-mvcc-query-ctx
-                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
-           (cplan (epistemic-resolve-causal-cut
-                    ls.graph-index ctx raw-query max-hops: max-hops external-defeats: external-defeats
-                    materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid ""))))))
+    (let-values (((cplan _c4 _hit _mnt _pf _ev _pht)
+                  (%resolve-and-mount-turn-cut!
+                    csess raw-query (if (pair? prompt-texts) (car prompt-texts) "")
+                    query-vt query-kt active-branch max-hops tenant cert external-defeats enable-folding?)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (values #f '())
-        (let-values (((_hit? _mnt-ms _pf _ev _pht)
-                      (%ensure-causal-cut-mounted!
-                        csess cplan cert raw-query (if (pair? prompt-texts) (car prompt-texts) "") enable-folding?)))
-          (let* ((sess  (epistemic-chat-driver-sess ls.drv))
-                 (th-pr (%probe-empty-thought-suffixes! csess)))
-            (values #t
-              (map (lambda (pt)
-                     (let* ((qr (fp-session-memo-encode-query! ls.fp-memo sess pt ls.active-cut-len #f ls.corpus-epoch))
-                            (td (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) qr)))
-                       (if (pair? td) (append qr td) qr)))
-                   prompt-texts))))))))
+        (let* ((sess  (epistemic-chat-driver-sess ls.drv))
+               (th-pr (%probe-empty-thought-suffixes! csess)))
+          (values #t
+            (map (lambda (pt)
+                   (let* ((qr (fp-session-memo-encode-query! ls.fp-memo sess pt ls.active-cut-len #f ls.corpus-epoch))
+                          (td (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) qr)))
+                     (if (pair? td) (append qr td) qr)))
+                 prompt-texts)))))))
 
 (.def EpistemicChatCausalCutSession.
   feature-name:          'law10-epistemic-causal-cut-emmu-kv-session

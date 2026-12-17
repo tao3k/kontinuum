@@ -30,6 +30,7 @@
         :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
+        :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/device-program-waves
@@ -116,8 +117,11 @@
            (rec?  (and (gpu-prog-has-recurrent? prog) #t))
            (tip   ls.gdn-tip-slot-id)
            (tip?  (and pool (fx>= tip 0) #t)))
-      (gpu-prog-set-pos! prog ls.active-cut-len)
-      (when tip? (gdn-pool-restore-slot! pool tip 0))
+      (unless (nd7-gdn-restore-skippable?
+                ls.gdn-tip-clean? (fx= (:- (gpu-prog-pos prog) :fixnum) ls.active-cut-len) #t ls.active-cut-len)
+        (gpu-prog-set-pos! prog ls.active-cut-len)
+        (when tip? (gdn-pool-restore-slot! pool tip 0))
+        (set! ls.gdn-tip-clean? #t))
       (nd2-cut-isolation-preserved?
         ls.active-cut-len (:- (gpu-prog-pos prog) :fixnum) 0 rec? tip? tip?))))
 
@@ -180,7 +184,8 @@
       (if live?
         ;; `ND-4b`: Pre-stratified live-cut direct `M-Cone` (`is_tree = 2`) with shared-stem
         ;; batched prefix folding (`0` redundant `:gerbil-parser` AST roundtrip, `0` re-prefill!).
-        (let* ((tenc   (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv ls.drv)))
+        (let* ((_dirty (set! ls.gdn-tip-clean? #f))
+               (tenc   (jacobi-device-driver-tenc (epistemic-chat-driver-jdrv ls.drv)))
                (eos    (filter (lambda (id) (and (fixnum? id) (fx>= id 0))) (model-session-eos-ids sess)))
                (b1b    (entropy-tree-governor-b1-bytes
                          (epistemic-wave-session-entropy-gov (epistemic-chat-driver-wave-sess ls.drv))))
@@ -377,8 +382,9 @@
            (has-p?  (and (gpu-prog-has-ple? prog) #t))
            (uf-ht   (%build-union-fold-table hole-specs default-raw-query))
            (eff-mr  (fxmin +nd2-max-risk-mnats+ (fxmax 0 max-turn-risk-mnats))))
-      ;; `ND-3b`: Bind per-section union fold prompts ONCE for the entire Hole-DAG turn (`0` toggles!).
-      (parameterize ((current-nd3-union-fold-table uf-ht))
+      ;; `ND-3b`/`ND-7c`: Bind union fold prompts & turn-scoped cut memo ONCE for the entire Hole-DAG turn!
+      (parameterize ((current-nd3-union-fold-table uf-ht)
+                     (current-nd7-turn-cut-memo (make-hash-table)))
       (let-values (((all-ok? tiers blocked-specs) (nd2-stratify-hole-dag hole-specs)))
         ;; Record all cycle / missing-dep / unresolved-defeater holes as fail-closed blocked (`ND-2a`)!
         (for-each
@@ -439,9 +445,11 @@
                                       (if (null? bs)
                                         (values ra ar io cn cw ce mq tt tdm)
                                         (let-values (((coal? ral)
-                                                      (nd3-execute-coalesced-closed-set-batch!
-                                                        ls.drv (car bs) stale-in-cut #t cert
-                                                        max-risk-mnats: (fxmax 0 (fx- eff-mr ar)))))
+                                                      (begin
+                                                        (set! ls.gdn-tip-clean? #f)
+                                                        (nd3-execute-coalesced-closed-set-batch!
+                                                          ls.drv (car bs) stale-in-cut #t cert
+                                                          max-risk-mnats: (fxmax 0 (fx- eff-mr ar))))))
                                           (let ((iso-c (%restore-cut-and-verify! csess)))
                                             (if (not coal?)
                                               (batch-lp (cdr bs) ra ar (and io iso-c) cn cw ce mq tt tdm)
@@ -535,18 +543,20 @@
                                       csess default-raw-query mq-ord tier-idx max-lanes
                                       query-vt query-kt active-branch max-hops
                                       tenant cert external-defeats enable-thinking? stale-in-cut)))
-                        (let* ((res2 (let up ((os outs) (ra res-acc))
-                                       (if (null? os) ra
-                                         (let* ((row  (car os))
-                                                (hid  (:- (car row) :symbol))
-                                                (txt  (:- (cadr row) :string))
-                                                (tids (if (pair? (cddr row)) (caddr row) '()))
-                                                (ntk  (if (list? tids) (length tids) 0)))
-                                           (hash-put! res-ht hid
-                                             (make-nd2-hole-result
-                                               hid tier-idx +nd2-stage-mcone-open+ 'mcone-batched-open
-                                               txt mw ntk 0 mdm))
-                                           (up (cdr os) (cons (cons hid txt) ra)))))))
+                        (let* ((m-cnt (fxmax 1 (length outs)))
+                               (per-m (fl/ mdm (exact->inexact m-cnt)))
+                               (res2  (let up ((os outs) (hi 0) (ra res-acc))
+                                        (if (null? os) ra
+                                          (let* ((row  (car os))
+                                                 (hid  (:- (car row) :symbol))
+                                                 (txt  (:- (cadr row) :string))
+                                                 (tids (if (pair? (cddr row)) (caddr row) '()))
+                                                 (ntk  (if (list? tids) (length tids) 0)))
+                                            (hash-put! res-ht hid
+                                              (make-nd2-hole-result
+                                                hid tier-idx +nd2-stage-mcone-open+ 'mcone-batched-open
+                                                txt (nd7-mcone-hole-wave-share hi mw) ntk 0 per-m))
+                                            (up (cdr os) (fx+ hi 1) (cons (cons hid txt) ra)))))))
                           (tier-lp (cdr rem-tiers) (fx+ tier-idx 1) res2 ar (and io miso)
                                    sn cn cw ce fn fw (fx+ mc-n (length mq-ord)) (fx+ mc-w mw)
                                    (fx+ tt mt) (fl+ tdm mdm) (fx+ nan-tot mn) (fx+ pf-rep mpr)))))))
