@@ -126,6 +126,7 @@
         "features/graph-ast/per-expert-sliced-moe-tiles"
         "features/graph-ast/per-expert-sliced-moe-multiquant-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-tiles"
+        "features/graph-ast/per-expert-sliced-moe-split-grouped-tiles"
         "features/graph-ast/expert-grouped-moe-tiles"
         "features/graph-ast/zero-shift-hoisted-tiles"
         "features/msl-staging/cross-backend-ast-kernels"

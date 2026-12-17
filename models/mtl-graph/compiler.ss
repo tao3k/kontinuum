@@ -20,6 +20,9 @@
                  substrate-sparse-expert-register-spine!
                  substrate-sparse-expert-register!
                  substrate-sparse-expert-partition-micro-waves)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-effective-avail-mib)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -32,6 +35,9 @@
         :std/sync/atomic)
 
 (export
+  *mtp-rollout-cap*
+  *mtp-force-compile-on-tight-uma*
+  mtp-uma-compile-admissible?
   compile-model-proto->builder
   compile-model-sparse-residency-controller
   register-model-proto!
@@ -40,6 +46,13 @@
 (def *mtp-concat-order* (make-parameter 0))
 (def *mtp-shortlist-cap* (make-parameter 4096))
 (def *mtp-rollout-cap* (make-parameter 1))
+(def *mtp-force-compile-on-tight-uma* (make-parameter #f))
+(def +mtp-tight-uma-min-avail-mib+ 24576)
+(def (mtp-uma-compile-admissible? (pre-wired? : :boolean)
+                                  (force? : :boolean)
+                                  (eff-avail-mib : :fixnum)
+                                  (min-avail-mib : :fixnum := +mtp-tight-uma-min-avail-mib+)) => :boolean
+  (or (not pre-wired?) force? (fx>= eff-avail-mib min-avail-mib)))
 (def *mtp-draft-topk* (make-parameter 4))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
 
@@ -85,6 +98,7 @@
                (mg-has-tensor? store (t "nextn.hnorm.weight"))
                (mg-has-tensor? store (t "nextn.hc_head_norm.weight"))
                (mg-has-tensor? store (t "attn_q.weight")))
+      (parameterize ((current-gpu-prog-bind-weight-hook #f))
       (let* ((mg         (gpu-prog-create store max-seq-len))
              (_          (when mg (.call (active-graph-pipeline-profile) .stage-libraries! mg)))
              (CH         (* ns H))
@@ -308,7 +322,7 @@
                                   (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
                         (lp (+ off 1))))))
                 (when (>= final-lslot 0)
-                  (atomic-box-set! last-slot-box final-lslot))))))))))
+                  (atomic-box-set! last-slot-box final-lslot)))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))
@@ -469,7 +483,14 @@
               (list w-output) (list vocab-size H) (list 0.0))
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
     (let ((all-eos (cons eos-id (.@ proto eos-ids))))
-      (when (> nextn 0)
+      (when (and (> nextn 0)
+                 (let ((pw? (and (current-gpu-prog-bind-weight-hook) #t)))
+                   (mtp-uma-compile-admissible?
+                     pw?
+                     (*mtp-force-compile-on-tight-uma*)
+                     (if (and pw? (not (*mtp-force-compile-on-tight-uma*)))
+                       (host-memory-telemetry-effective-avail-mib (host-os-detailed-memory-telemetry))
+                       +mtp-tight-uma-min-avail-mib+))))
         (%compile-hc-mtp-graph! store g b-h4 n-layers max-seq-len
                                 H ns hc-lr n-q n-kv hd rot-dim rope-base eps
                                 n-experts top-k moe-ffn sh-ffn vocab-size all-eos))

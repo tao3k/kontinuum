@@ -24,9 +24,11 @@
   gpu-prog-recur-restore!
   gpu-prog-recur-replay!
   gpu-prog-recur-restore-and-replay!
-  gpu-prog-commit-wave-1cb!)
+  gpu-prog-commit-wave-1cb!
+  gpu-prog-advance-ple-host!)
 
 (def +emmu-kv-plan-bytes+     1120)
+(def +emmu-kv-off-acc+        768)
 (def +emmu-kv-off-spine-pos0+ 1032)
 (def (%now-ms) (* 1000.0 (host-clock-now-s)))
 (def (%get-u32-le u off)
@@ -277,6 +279,13 @@
       (set! (ple-host-state-x-tm1 ple) (ple-host-state-saved-x-tm1 ple))
       (set! (ple-host-state-x-tm2 ple) (ple-host-state-saved-x-tm2 ple)))))
 
+(def (gpu-prog-advance-ple-host! prog)
+  (let ((ple (gpu-program-ple prog)))
+    (when ple
+      (set! (ple-host-state-x-tm1 ple) (ple-host-state-wave-x-tm1 ple))
+      (set! (ple-host-state-x-tm2 ple) (ple-host-state-wave-x-tm2 ple))))
+  (void))
+
 (def (gpu-prog-recur-snapshot! prog)
   (%ensure-recur-scanned! prog)
   (let ((ple (gpu-program-ple prog)))
@@ -403,6 +412,8 @@
               (alidx   (gpu-program-oopp-attn-lidx prog))
               (gdn-qkv (gpu-program-recur-gdn-qkv prog)) (gdn-ba (gpu-program-recur-gdn-ba prog))
               (n-gdn   (vector-length gdn-qkv))
+              (ple-h4  (gpu-program-recur-ple-h4 prog)) (ple-k (gpu-program-recur-ple-k prog))
+              (ple-v   (gpu-program-recur-ple-v prog))
               (rpairs  (if include-restore?
                          (let lp ((xs (gpu-program-recur-entries prog)) (acc '()))
                            (if (null? xs) (reverse acc)
@@ -410,6 +421,7 @@
                          '()))
               (p-kv    (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0))
               (p-cmp   (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0))
+              (p-ple   (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_b" -1 0 0 0 0))
               (p-conv  (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
               (p-l2    (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
               (p-rec   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
@@ -426,6 +438,16 @@
          (do ((i 0 (+ i 1))) ((= i nops))
            (let* ((op (vector-ref ops i)) (k (u32vector-ref op 0)))
              (cond
+               ((and (= k +mg-op-ple-gate-conv+) (>= ple-h4 0) (>= p-ple 0))
+                (let* ((H (u32vector-ref op 25)) (ns (u32vector-ref op 26)) (CH (* ns H)))
+                  (when (>= p-cmp 0)
+                    (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp CH 1 1 256 1 1 `((0 ,ple-h4) (1 ,plan-b)) `((2 ,CH))) (set! nd (+ nd 1))
+                    (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp CH 1 1 256 1 1 `((0 ,ple-k)  (1 ,plan-b)) `((2 ,CH))) (set! nd (+ nd 1))
+                    (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp H  1 1 256 1 1 `((0 ,ple-v)  (1 ,plan-b)) `((2 ,H)))  (set! nd (+ nd 1)))
+                  (%write-compute-rec! tape nd +dev-disp-tg+ p-ple ns 1 1 256 1 1
+                    `((0 ,ple-h4) (1 ,ple-k) (2 ,ple-v) (3 ,(hw (u32vector-ref op 9))) (4 ,(hw (u32vector-ref op 10))) (5 ,(hw (u32vector-ref op 11))) (6 ,(hw (u32vector-ref op 12))) (7 ,(u32vector-ref op 4)))
+                    `((8 ,H) (9 ,pos0) (10 ,ns) (11 ,(u32vector-ref op 27)) (12 ,n-acc) (13 ,(u32vector-ref op 33)) (14 ,(u32vector-ref op 20))))
+                  (set! nd (+ nd 1))))
                ((and (= k +mg-op-qkv-prep+) (>= p-kv 0))
                 (let* ((stride (* (u32vector-ref op 26) (u32vector-ref op 27)))
                        (pov (if (and comp? (< qkv-i (vector-length alidx))) (u32vector-ref lkv (vector-ref alidx qkv-i)) #xFFFFFFFF)))
@@ -452,5 +474,13 @@
                   (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
          (let* ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd))
                 (rc (if (>= tk 0) (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) -3)))
-           (when (= rc 0) (set! (gpu-program-wave-gdn-readonly? prog) 0))
+           (when (= rc 0)
+             (let ((ple (gpu-program-ple prog)) (wtoks (gpu-program-recur-wave-toks prog)))
+               (when ple
+                 (do ((b 0 (+ b 1))) ((= b n-acc))
+                   (let* ((src-i (%get-u32-le plan-u8-opt (+ +emmu-kv-off-acc+ (* b 4))))
+                          (idx   (if (and (>= src-i 0) (< src-i (s32vector-length wtoks))) src-i b)))
+                     (set! (ple-host-state-x-tm2 ple) (ple-host-state-x-tm1 ple))
+                     (set! (ple-host-state-x-tm1 ple) (s32vector-ref wtoks idx))))))
+             (set! (gpu-program-wave-gdn-readonly? prog) 0))
            rc))))))

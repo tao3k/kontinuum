@@ -146,7 +146,7 @@
 ;; `model-session-mtp-advance!`) directly into `SubMsDraftSlotIface` (Lean Theorem 33).
 (def (make-mtp-sub-ms-draft-slot sess)
   (let ((draft-fn (model-session-mtp-draft-fn sess)))
-    (and draft-fn
+    (and draft-fn (epistemic-session-mtp-roi-admissible? (model-session-graph sess))
          (make-closure-sub-ms-draft-slot-iface
            (lambda (anchor-tok out-toks max-j)
              (let ((xs (draft-fn anchor-tok max-j)))
@@ -479,7 +479,7 @@
                     (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
                   (model-session-prefill-delta! d.sess delta-v n-pf)))))
           (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
-          (when (fx> del-n 0) (c4-rewriter-stack-sync-hologram-after-prefill! d.c4-stack tenc))
+          (when (fx> del-n 0) (c4-rewriter-stack-sync-hologram-after-prefill! d.c4-stack tenc) (epistemic-session-sync-mtp-after-prefill! d.sess s32 eff-st del-n))
           (when (and exact? (fx= eff-st 0) (fx>= n-pf 256))
             (cross-turn-capture-checkpoint! d.cartridge (s32vector-ref s32 n-pf)))
           ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
@@ -601,7 +601,7 @@
     (when commit-tape? (set! d.tape-ids (append d.tape-ids ids)))
     (set! d.total-dec-ms (fl+ d.total-dec-ms ms))
     (set! d.total-dec-toks (fx+ d.total-dec-toks n-em))
-    (when commit-tape? (cross-turn-capture-checkpoint! d.cartridge d.cur-tok))
+    (when commit-tape? (cross-turn-capture-checkpoint! d.cartridge d.cur-tok) (epistemic-session-quiescent-promote-turn-end! (model-session-graph d.sess)))
     (values txt ids ms nan-c)))
 
 (def (epistemic-chat-generate-turn! (drv : epistemic-chat-driver)

@@ -121,7 +121,9 @@
 
 (def (pre-wired-expert-slab-driver-bind-hook (drv : pre-wired-expert-slab-driver))
   (lambda (prog tensor-name)
-    (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
+    (if (not (eq? prog (pre-wired-expert-slab-driver-prog drv)))
+      (parameterize ((current-gpu-prog-bind-weight-hook #f)) (gpu-prog-bind-weight! prog tensor-name))
+      (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
       (cond
         ((or (not path) (<= nb 0)) -1)
         ((or (%str-suffix? tensor-name "ffn_gate_up_exps.weight")
@@ -147,7 +149,7 @@
                (cons wid (pre-wired-expert-slab-driver-dense-wids-rev drv)))
              (set! (pre-wired-expert-slab-driver-dense-bytes drv)
                (+ (pre-wired-expert-slab-driver-dense-bytes drv) nb)))
-           wid))))))
+           wid)))))))
 
 (def (%ensure-work-tape! (drv : pre-wired-expert-slab-driver) (need-recs : :fixnum)) => :u8vector
   (if (fx<= need-recs (pre-wired-expert-slab-driver-work-tape-cap drv))
@@ -390,7 +392,7 @@
                      (groups (pre-wired-transient-chunk-by-n w-eids 8))
                      (ng     (length groups))
                      (ng4    (if sp? (%ceil-div (length w-eids) 4) 0)))
-                (%ensure-bk-slot-buf! drv (fx* (fx+ 1 (fxmax (fx* 2 (fxmax 1 ng)) (fx+ ng4 ng))) pstr-u32))
+                (%ensure-bk-slot-buf! drv (fx* (fx+ 1 (fxmax (fx* 2 (fxmax 1 (if sp? (fx+ ng4 ng) ng))) (fx+ ng4 ng))) pstr-u32))
                 (let* ((bk-id (pre-wired-expert-slab-driver-bk-slot-buf drv))
                        (h-bks (%h-dev bk-id))
                        (bks   (pre-wired-expert-slab-driver-tmp-bks-u32 drv)))
@@ -401,13 +403,26 @@
                                   (values #f 0 0))))
                     (let ((moe-nd
                             (if sp?
-                              (let ((tape (%ensure-work-tape! drv (fx+ (fx+ ng4 ng) tail-nd))))
-                                (pre-wired-split-pack-batch-dispatches!
-                                  prog tape pool stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
-                                  li B E K H ff-e act (pre-wired-slab-layer-pso-gu8b lay) (pre-wired-slab-layer-pso-dn8b lay)
-                                  (pre-wired-slab-layer-slot-gu-wids lay) (pre-wired-slab-layer-slot-up-wids lay)
-                                  (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s w-eids ids-u32
-                                  pstr-u32 gmap bks bk-id h-bks h-hm h-ma h-tw h-ym wi))
+                              (if use-grp?
+                                (let-values (((mnd tot-t)
+                                              (pre-wired-split-pack-grouped-dispatches!
+                                                prog (lambda (need) (%ensure-work-tape! drv need)) tail-nd
+                                                pool stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
+                                                li B E K H ff-e act (pre-wired-slab-layer-dn-type lay)
+                                                p-gu8g p-dn8g p-redk
+                                                (pre-wired-slab-layer-slot-gu-wids lay) (pre-wired-slab-layer-slot-up-wids lay)
+                                                (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s w-eids ids-u32
+                                                pstr-u32 gmap bks bk-id h-bks h-hm h-ma h-tw h-ym h-ymp wi last?)))
+                                  (set! (pre-wired-expert-slab-driver-eg-grouped-tiles drv)
+                                    (fx+ (pre-wired-expert-slab-driver-eg-grouped-tiles drv) tot-t))
+                                  mnd)
+                                (let ((tape (%ensure-work-tape! drv (fx+ (fx+ ng4 ng) tail-nd))))
+                                  (pre-wired-split-pack-batch-dispatches!
+                                    prog tape pool stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
+                                    li B E K H ff-e act (pre-wired-slab-layer-pso-gu8b lay) (pre-wired-slab-layer-pso-dn8b lay)
+                                    (pre-wired-slab-layer-slot-gu-wids lay) (pre-wired-slab-layer-slot-up-wids lay)
+                                    (pre-wired-slab-layer-slot-dn-wids lay) stage-e2s w-eids ids-u32
+                                    pstr-u32 gmap bks bk-id h-bks h-hm h-ma h-tw h-ym wi)))
                               (if use-grp?
                               (let-values (((tot-u32 nt-list tot-t)
                                             (pre-wired-transient-pack-grouped-tiles!
@@ -476,7 +491,8 @@
                                              tape (fx* moe-nd +dev-disp-bytes+)))
                         (pre-wired-pool-mark-wave-submitted! pool li (if last? res-e '()) ep)
                         (when (pair? tc) (pre-wired-transient-mark-stage-submitted! stg ep))
-                        (let ((tk (gpu-prog-submit-tape! prog tape (fx+ moe-nd tail-nd) 0)))
+                        (let ((tk (gpu-prog-submit-tape! prog tape (fx+ moe-nd tail-nd)
+                                    (if (and last? (fx= tail-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0))))
                           (if last? tk
                             (begin (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
                                    (pre-wired-pool-complete-epoch! pool ep) (lp (cdr cs) (fx+ wi 1)))))))))))))))))
@@ -683,7 +699,7 @@
                (gpath   (let ((gp (pre-wired-expert-slab-driver-gguf-path drv))) (if (fx> (string-length gp) 0) gp (pre-wired-slab-layer-gu-path lay0))))
                (wprof   (host-uma-probe-gguf-weight-profile gpath 640 read-only-mmap?: #t per-expert-sliced-gpu?: #t))
                (um2a-fl (fxmax (fx+ dkvmib (fx+ 1 (:- (pre-wired-pool-ceil-mib (* nl K sbyte)) :fixnum))) (host-uma-weight-profile-active-working-set-mib wprof)))
-               (sc-min  (fxmax +fp-fused-staging-slots+ +be-default-staging-slots+))
+               (sc-min  (pre-wired-ndb1-min-stage-cap sbyte))
                (sm-min  (:- (pre-wired-pool-ceil-mib (* sc-min sbyte)) :fixnum))
                (sc-req  (let-values (((ec eb) (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib sm-min um2a-fl (current-per-expert-sliced-cap-per-layer))))
                           (pre-wired-select-adaptive-stage-cap dkvmib eb nl ec sbyte min-sc: sc-min)))
@@ -696,8 +712,7 @@
                              um2a-wired-budget-mib: eff-bud cap-per-layer: eff-cap policy: FusedHotCorePreWiredPoolPolicy.))
                    (cap    (pre-wired-pool-state-cap-per-layer pool))
                    (p-redk (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_f32" -1 0 0 0 0)))
-              (when (fx<= cap 0) (pre-wired-split-up-staging-close! stg-up) (pre-wired-transient-staging-close! stg)
-                (error "pre-wired-expert-slab-driver-finalize!: cap init failed" cap))
+              (when (fx<= cap 0) (pre-wired-split-up-staging-close! stg-up) (pre-wired-transient-staging-close! stg) (error "pre-wired-expert-slab-driver-finalize!: cap init failed" cap))
               (do ((l 0 (fx+ l 1))) ((fx>= l nl))
                 (let ((lay (:- (vector-ref ord l) pre-wired-slab-layer)))
                   (pre-wired-transient-set-layer-strides! stg l (pre-wired-slab-layer-gu-stride lay) (pre-wired-slab-layer-dn-stride lay))
@@ -722,21 +737,18 @@
                          (pre-wired-pool-certificate-um2a-wired-budget-mib cert))))
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
               (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
-              (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap)
-              (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
+              (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (unless (pre-wired-slab-layer-split-gu? lay0)
                 (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord
                   pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo
                   pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (graph-tape-set-policy! tenc (.+ (graph-tape-encoder-policy tenc) (.o tape-cache-max-entries: (wave-gov-tape-cache-target nl (:- (.@ WaveExecutionGovernorSpec. tape-cache-min-entries) :fixnum) (:- (.@ WaveExecutionGovernorSpec. tape-cache-entries-per-layer) :fixnum)))))
               (%ensure-bk-slot-buf! drv 4096)
-              (graph-tape-set-range-submit-hook!
-                tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
+              (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
               (concurrent-table-set! +pool-drivers-by-prog+ prog drv)
               #t)))))))
 
-(def (pre-wired-expert-slab-driver-for-prog prog)
-  (concurrent-table-ref +pool-drivers-by-prog+ prog #f))
+(def (pre-wired-expert-slab-driver-for-prog prog) (concurrent-table-ref +pool-drivers-by-prog+ prog #f))
 
 ;; Quiescent turn-boundary batched Hot-Core promotion (`0` active-turn IOMMU stalls).
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
@@ -764,8 +776,7 @@
               (when (and (fx< s (s32vector-length uwv)) (fx>= (s32vector-ref uwv s) 0)) (gpu-prog-unbind-weight-slice! prog (s32vector-ref uwv s)) (s32vector-set! uwv s -1))
               (when (fx>= (s32vector-ref dwv s) 0) (gpu-prog-unbind-weight-slice! prog (s32vector-ref dwv s)) (s32vector-set! dwv s -1)))))
         (for-each (lambda (wid) (gpu-prog-unbind-weight-slice! prog wid)) (pre-wired-expert-slab-driver-dense-wids-rev drv))
-        (when (fx>= (pre-wired-expert-slab-driver-bk-slot-buf drv) 0)
-          (gpu-prog-free-buf! prog (pre-wired-expert-slab-driver-bk-slot-buf drv)) (set! (pre-wired-expert-slab-driver-bk-slot-buf drv) -1)))))
+        (when (fx>= (pre-wired-expert-slab-driver-bk-slot-buf drv) 0) (gpu-prog-free-buf! prog (pre-wired-expert-slab-driver-bk-slot-buf drv)) (set! (pre-wired-expert-slab-driver-bk-slot-buf drv) -1)))))
   (void))
 
 (def (pre-wired-expert-slab-driver-stats drv) => :list

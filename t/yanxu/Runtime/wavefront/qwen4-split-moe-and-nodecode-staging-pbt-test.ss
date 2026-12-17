@@ -19,8 +19,12 @@
         :tao3k/kontinuum/std/lease/host-uma-weight-profile
         :tao3k/kontinuum/std/lease/host-uma-process-lease
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles
         :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
+        :tao3k/kontinuum/models/mtl-graph/compiler
+        :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
 
 (export qwen4-split-moe-and-nodecode-staging-pbt-test)
@@ -120,4 +124,39 @@
         (check (host-uma-weight-profile-active-working-set-mib p-sp) => 5784)
         (check (host-uma-admission-verdict-action v-sp) => 'admit-now)
         (check (host-uma-admission-verdict-reason v-dn) => 'reject-model-exceeds-host-uma-cap)
-        (check (host-uma-admission-verdict-reason v-pk) => 'reject-model-exceeds-host-uma-cap)))))
+        (check (host-uma-admission-verdict-reason v-pk) => 'reject-model-exceeds-host-uma-cap)))
+
+    (test-case "MGS-1: pre-wired-ndb1-min-stage-cap keeps Q4_K_M staging <= 128 MiB"
+      (let* ((sc-q4km (pre-wired-ndb1-min-stage-cap 4341760))
+             (sc-qwen (pre-wired-ndb1-min-stage-cap 1441792))
+             (sc-huge (pre-wired-ndb1-min-stage-cap 16777216)))
+        (check (and (fx>= sc-q4km 16) (fx<= sc-q4km 33)) => #t)
+        (check (<= (* sc-q4km 4341760) (* 128 1048576)) => #t)
+        (check sc-qwen => 48)
+        (check sc-huge => 16)))
+
+    (test-case "MGS-2/3/4: Split grouped, Q8_0 MTP, and superblock indirect Down AST kernels emit cleanly"
+      (let* ((grp-ast (emit-per-expert-sliced-moe-split-grouped-tiles-ast))
+             (grp-nms (map cadr grp-ast))
+             (mtp-ast (emit-base-reduce-and-mtp-ops-ast))
+             (mtp-nms (map cadr mtp-ast)))
+        (check (length grp-ast) => 11)
+        (check (and (memq 'mg_moe_gu_split_4slice_grouped_iq4xs grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_gu_split_4slice_grouped_q4_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_gu_split_4slice_grouped_q5_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_gu_split_4slice_grouped_q8_0 grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_8slice_grouped_q4_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_8slice_grouped_q5_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_8slice_grouped_q6_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_ind_q4_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_ind_q5_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_ind_q6_k grp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_gu_split_q8_0 mtp-nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_q8_0 mtp-nms) #t) => #t)))
+
+    (test-case "MGS-6: UMA-adaptive MTP compile admission & residency ROI guard prevent tight-UMA starvation"
+      (check (mtp-uma-compile-admissible? #f #f 8192) => #t)
+      (check (mtp-uma-compile-admissible? #t #f 14336) => #f)
+      (check (mtp-uma-compile-admissible? #t #t 14336) => #t)
+      (check (mtp-uma-compile-admissible? #t #f 24576) => #t)
+      (check (epistemic-session-mtp-roi-admissible? #f) => #t))))

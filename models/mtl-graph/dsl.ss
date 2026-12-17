@@ -58,7 +58,7 @@
   mg-tok-encode-list mg-parse-turns-wire mg-clean-spm-bytes
   register-model-arch! registered-model-arches open-model-session model-session-close! model-session-reset!
   model-session-vocab-size model-session-op-count model-session-arch model-session-graph model-session-eos-ids
-  model-session-mtp-draft-fn model-session-mtp-advance! model-session-ranked-shortlist-core
+  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-reset! model-session-mtp-prefill-chunk! model-session-ranked-shortlist-core
   model-session-next-input-tok model-session-last-prompt-ids model-session-decode-token->utf8! model-session-decode-tokens->string
   model-session-hidden-size model-session-read-hidden-f32! model-session-encode-text model-session-encode-chat-tokens
   model-session-forward-hidden! model-session-copy-hidden-to-buf! model-session-blit-hidden-to-buf-async!
@@ -361,6 +361,13 @@
 (def (model-session-mtp-advance! sess n-acc last-slot . rest)
   (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
     (when mtp (apply (vector-ref mtp 1) n-acc last-slot rest))))
+(def (model-session-mtp-reset! sess . rest)
+  (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+    (when mtp (apply (vector-ref mtp 2) rest))))
+(def (model-session-mtp-prefill-chunk! sess next-toks-s32 n-toks chunk-pos0 (final-lslot -1))
+  (let* ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13)))
+         (pf  (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5))))
+    (when pf (pf next-toks-s32 n-toks chunk-pos0 final-lslot))))
 
 (def (model-session-ranked-shortlist-core sess (cap 8192))
   (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15)))

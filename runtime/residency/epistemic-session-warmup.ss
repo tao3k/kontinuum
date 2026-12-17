@@ -30,9 +30,17 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch)
+                 pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch
+                 pre-wired-expert-slab-driver-quiescent-promote!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
-                 pre-wired-pool-state? pre-wired-pool-complete-epoch!)
+                 pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-complete-epoch!
+                 pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-remove-overlay!)
         :tao3k/kontinuum/runtime/emmu-kv/types
@@ -43,6 +51,9 @@
   epistemic-session-target-warmup-batch-cap
   epistemic-session-warmup-decode-psos!
   epistemic-session-warmup-gpu-residency!
+  epistemic-session-sync-mtp-after-prefill!
+  epistemic-session-mtp-roi-admissible?
+  epistemic-session-quiescent-promote-turn-end!
   EpistemicSessionWarmup.)
 
 (def +epistemic-warmup-pow2-batches+ '(1 2 4 8 16 32))
@@ -154,6 +165,55 @@
                   (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch pdrv))))
               (lineage-expert-reloader-remove-overlay! prog 'gpu-residency-warmup max-removes-per-layer: 64))))))
     cap))
+
+;; Synchronize native GGUF MTP head (`blk.N.nextn`) prompt KV cache and
+;; `last-slot` right after `epistemic-chat-begin-turn-tokens!` prefills `del-n`
+;; tokens (`MGS-3`: restores `mtpKvPos == mainKvPos` before Turn k Wave 1).
+(def (epistemic-session-sync-mtp-after-prefill! sess (s32 : :s32vector)
+                                                (eff-st : :fixnum) (del-n : :fixnum)) => :void
+  (when (and (model-session-mtp-draft-fn sess) (fx> del-n 0))
+    (let ((n (s32vector-length s32)))
+      (when (fx= eff-st 0)
+        (let ((pids (let lp ((i 0) (acc '()))
+                      (if (fx>= i n) (reverse acc) (lp (fx+ i 1) (cons (s32vector-ref s32 i) acc))))))
+          (model-session-mtp-reset! sess pids)))
+      (let* ((last-cb (if (fx<= del-n 2048) del-n (let ((r (fxremainder del-n 2048))) (if (fx= r 0) 2048 r))))
+             (c0      (fx- (fx+ eff-st del-n) last-cb))
+             (mc      (fxmin last-cb (fxmax 0 (fx- (fx- n 2) c0)))))
+        (if (fx> mc 0)
+          (let ((min2 (make-s32vector mc 0)))
+            (do ((j 0 (fx+ j 1))) ((fx>= j mc))
+              (s32vector-set! min2 j (s32vector-ref s32 (fx+ c0 (fx+ j 1)))))
+            (model-session-mtp-prefill-chunk! sess min2 mc c0 (fx- last-cb 1)))
+          (model-session-mtp-prefill-chunk! sess '#s32() 0 c0 (fx- last-cb 1))))))
+  (void))
+
+;; Shannon/Maxwell residency-ratio ROI guard for native MTP (`cap / E >= 50%`
+;; on pre-wired tight-UMA MoE so cold-expert Coupon-Collector latency does not
+;; exceed expected accepted tokens per wave `E[L]`).
+(def (epistemic-session-mtp-roi-admissible? prog (min-pct : :fixnum := 50)) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (if (not (pre-wired-expert-slab-driver? pdrv))
+      #t
+      (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
+        (if (not (pre-wired-pool-state? pool))
+          #t
+          (let ((cap (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
+                (E   (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state))))
+            (or (fx<= E 0) (fx>= (fx* cap 100) (fx* E min-pct)))))))))
+
+;; Quiescent turn-boundary Hot-Core promotion (`MGS-5`: runs ONLY after turn
+;; completion under calm UMA headroom with `0 ms` active-decode IOMMU stall).
+(def (epistemic-session-quiescent-promote-turn-end! prog (max-per-layer : :fixnum := 4)) => :fixnum
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (if (not (pre-wired-expert-slab-driver? pdrv))
+      0
+      (let* ((tel (host-os-detailed-memory-telemetry))
+             (swp (host-memory-telemetry-swapout-pages-per-s tel))
+             (prs (host-memory-telemetry-kernel-pressure-level tel)))
+        (if (wave-gov-quiescent-promote-admissible? #t swp prs)
+          (pre-wired-expert-slab-driver-quiescent-promote! pdrv max-per-layer)
+          0)))))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])
   feature-name:        'residency-pow2-gpu-session-warmup

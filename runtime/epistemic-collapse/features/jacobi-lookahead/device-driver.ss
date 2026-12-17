@@ -476,11 +476,13 @@
                          (new-p (emmu-kv-commit-result-new-spine-len cres))
                          (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
                     ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
-                    (when (or ncmp? need-rep?)
-                      (gpu-prog-set-pos! prog pos0)
-                      (gpu-prog-commit-wave-1cb!
-                        prog n-acc (and need-rep? (not ro-gdn?))
-                        (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?))
+                    (if (or ncmp? need-rep?)
+                      (begin
+                        (gpu-prog-set-pos! prog pos0)
+                        (gpu-prog-commit-wave-1cb!
+                          prog n-acc need-rep?
+                          (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?))
+                      (gpu-prog-advance-ple-host! prog))
                     (gpu-prog-set-pos! prog new-p)
                     (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))
                            (w-drops (if (and use-conf? (fx> eff-jn 0))

@@ -128,6 +128,7 @@
     "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"

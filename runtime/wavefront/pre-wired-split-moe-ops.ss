@@ -26,6 +26,7 @@
   +split-ggml-iq4-xs+
   split-gu-dtype-supported?
   split-dn-dtype-supported?
+  pre-wired-ndb1-min-stage-cap
   pre-wired-select-adaptive-stage-cap
   (struct-out pre-wired-split-up-staging)
   pre-wired-split-up-staging-create!
@@ -35,7 +36,8 @@
   pre-wired-split-resolve-layer-psos
   pre-wired-split-build-4args
   pre-wired-split-pack-b1-dispatches!
-  pre-wired-split-pack-batch-dispatches!)
+  pre-wired-split-pack-batch-dispatches!
+  pre-wired-split-pack-grouped-dispatches!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -64,6 +66,15 @@
       (fx= gt +split-ggml-q4-k+)
       (fx= gt +split-ggml-q5-k+)
       (fx= gt +split-ggml-q6-k+)))
+
+;; Lean 4 `MGS-1` (`NDB-1`): exact 128 MiB Tier-2 staging minimum-slot bound
+;; `min(48, max(16, floor(128 MiB / slice-bytes)))` preventing staging bloat on
+;; wide heterogeneous slices (`Q4_K_M`, `Q6_K`) and reclaiming Tier-1 Hot-Core slots.
+(def (pre-wired-ndb1-min-stage-cap (slice-bytes : :integer)) => :fixnum
+  (if (<= slice-bytes 0)
+    48
+    (let ((fit (:- (quotient 134217728 slice-bytes) :fixnum)))
+      (fxmin 48 (fxmax 16 fit)))))
 
 ;; Lean 4 `NDB-1`/`NDB-2`: select largest shared Tier-2 staging capacity in
 ;; `[min-sc .. max-sc]` that keeps total wired MiB strictly within `budget-mib`
@@ -164,7 +175,8 @@
           (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_" dn-tag) -1 0 0 0 0)
           (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_gu_split_4slice_batch_" gu-tag) -1 0 0 0 0)
           (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_batch_" dn-tag) -1 0 0 0 0)
-          -1 -1)))))
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_gu_split_4slice_grouped_" gu-tag) -1 0 0 0 0)
+          (gpu-prog-resolve-pso! prog 1 (string-append "mg_moe_down_8slice_grouped_" dn-tag) -1 0 0 0 0))))))
 
 (def (%resolve-split-arg
        (pool : pre-wired-pool-state) (li : :fixnum) (slot-wids : :s32vector)
@@ -294,3 +306,69 @@
             (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 aflag)))
           (lp8 (cdr gs) (fx+ gi 1)))))
     (fx+ ng4 ng8)))
+
+;; Pack B>1 split Gate+Up (`groups-4` grouped) + Down (`groups-8` grouped) +
+;; optional final `mg_moe_reduce_k_f32` (`MGS-2`: 12 bufs <= 12 ABI, 0 dead launches!).
+;; Returns `(values total-moe-dispatches total-tiles)`.
+(def (pre-wired-split-pack-grouped-dispatches!
+       prog (ensure-tape! : :procedure) (tail-nd : :fixnum)
+       (pool : pre-wired-pool-state)
+       (stg : pre-wired-transient-staging)
+       (stg-up : pre-wired-split-up-staging)
+       (li : :fixnum) (B : :fixnum) (E : :fixnum) (K : :fixnum)
+       (H : :fixnum) (ff-e : :fixnum) (act : :fixnum) (dn-type : :fixnum)
+       (pso-gug : :fixnum) (pso-dng : :fixnum) (pso-redk : :fixnum)
+       (slot-g-wids : :s32vector) (slot-u-wids : :s32vector) (slot-d-wids : :s32vector)
+       (stage-e2s : :t) (w-eids : :list) (ids-u32 : :u32vector)
+       (pstr-u32 : :fixnum) (gmap : :s32vector) (bks : :u32vector)
+       (bk-id : :fixnum) (h-bks : :fixnum)
+       (h-hm : :fixnum) (h-ma : :fixnum) (h-tw : :fixnum) (h-ym : :fixnum) (h-ymp : :fixnum)
+       (wi : :fixnum) (last? : :boolean))
+  (let* ((tot-p  (fx* B K))
+         (gx-gu  (%ceil-div ff-e 4))
+         (gx-dn  (%ceil-div H 4))
+         (gx-rd  (%ceil-div H 256))
+         (dn-tg  (if (or (fx= dn-type +split-ggml-q4-k+)
+                         (fx= dn-type +split-ggml-q5-k+)
+                         (fx= dn-type +split-ggml-q6-k+))
+                   32 64))
+         (g4s    (pre-wired-transient-chunk-by-n w-eids 4))
+         (g8s    (pre-wired-transient-chunk-by-n w-eids 8))
+         (ng4    (length g4s))
+         (all-gs (append g4s g8s)))
+    (let-values (((tot-u32 nt-list tot-t)
+                  (pre-wired-transient-pack-grouped-tiles!
+                    all-gs ids-u32 tot-p E pstr-u32 gmap bks (fx= wi 0))))
+      (gpu-prog-write-u32! prog bk-id 0 bks tot-u32)
+      (let* ((act-n (let c ((ns nt-list) (a 0))
+                      (if (null? ns) a (c (cdr ns) (if (fx> (car ns) 0) (fx+ a 1) a)))))
+             (mnd   (fx+ act-n (if last? 1 0)))
+             (tape  (ensure-tape! (fx+ mnd tail-nd))))
+        (let lp ((gs all-gs) (ns nt-list) (gi 0) (ri 0))
+          (when (pair? gs)
+            (let ((nt (:- (car ns) :fixnum)))
+              (if (fx<= nt 0)
+                (lp (cdr gs) (cdr ns) (fx+ gi 1) ri)
+                (let* ((gv   (list->vector (car gs)))
+                       (moff (fx* (fx+ 1 (fx* 2 gi)) pstr-u32 4))
+                       (boff (fx+ moff (fx* pstr-u32 4))))
+                  (if (fx< gi ng4)
+                    (pack-gpu-dispatch-256b!
+                      tape ri +dev-disp-tg+ pso-gug gx-gu nt 1 32 1 1
+                      (pre-wired-split-build-4args
+                        pool stg stg-up li slot-g-wids slot-u-wids stage-e2s gv 0 (vector-length gv)
+                        (list (list 8 h-hm) (list 9 h-ma) (list 10 h-bks moff) (list 11 h-bks boff)))
+                      (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 act)))
+                    (pack-gpu-dispatch-256b!
+                      tape ri +dev-disp-tg+ pso-dng gx-dn nt 1 dn-tg 1 1
+                      (pre-wired-transient-build-8args
+                        pool stg li slot-d-wids stage-e2s gv #f
+                        (list (list 8 h-ma) (list 9 h-ymp) (list 10 h-bks moff) (list 11 h-bks boff)))
+                      (list (list 12 H) (list 13 ff-e))))
+                  (lp (cdr gs) (cdr ns) (fx+ gi 1) (fx+ ri 1)))))))
+        (when last?
+          (pack-gpu-dispatch-256b!
+            tape act-n +dev-disp-tg+ pso-redk gx-rd B 1 256 1 1
+            (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bks 0) (list 3 h-ym))
+            (list (list 4 H) (list 5 K))))
+        (values mnd tot-t)))))
