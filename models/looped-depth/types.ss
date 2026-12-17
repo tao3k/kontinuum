@@ -6,12 +6,16 @@
 ;;; Latent Depth (`Looped-Qwen3.8-27B`), Pass-Indexed Hybrid KV/DeltaNet COW,
 ;;; and Executable `PTQ1_0` + FWHT Reference Oracles (`Models.looped-depth`).
 ;;; Strictly ZERO `Any` / `:t` types.
-(import (only-in :clan/poo/object .cc)
+(import (only-in :clan/poo/object .cc force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Or Exactly Bool Symbol String Object)
         (only-in :clan/poo/number Integer Real)
         :tao3k/kontinuum/models/spec/types
         :tao3k/kontinuum/models/hybrid-ssm/types)
 (export (struct-out looped-depth-config)
+        loop-segment-sym?
+        hadamard-block-valid?
+        looped-depth-config-valid?
+        validate-looped-depth-config!
         LoopSegmentSymbol
         LoopedDepthConfigType
         SchemeVectorType
@@ -20,6 +24,9 @@
 
 (def (loop-segment-sym? x) => :boolean
   (if (memq x '(prelude core coda)) #t #f))
+
+(def (hadamard-block-valid? n) => :boolean
+  (if (and (fixnum? n) (fx>= n 2) (fx= (fxand n (fx- n 1)) 0)) #t #f))
 
 (defstruct looped-depth-config
   ((core-start        : :fixnum)
@@ -39,11 +46,48 @@
   final: #t
   id: tao3k/kontinuum#looped-depth-config)
 
+(def (looped-depth-config-valid? cfg) => :boolean
+  (if (and (looped-depth-config? cfg)
+           (let ((cs (looped-depth-config-core-start cfg))
+                 (ce (looped-depth-config-core-end cfg))
+                 (mp (looped-depth-config-max-passes cfg))
+                 (ap (looped-depth-config-active-passes cfg))
+                 (er (looped-depth-config-entry-rank cfg))
+                 (mr (looped-depth-config-mixer-rank cfg))
+                 (lr (looped-depth-config-lora-rank cfg))
+                 (la (looped-depth-config-lora-alpha cfg))
+                 (cl (looped-depth-config-coda-lora-layers cfg))
+                 (om (looped-depth-config-loop-cd-omega cfg))
+                 (rf (looped-depth-config-loop-cd-ref-first? cfg))
+                 (rm (looped-depth-config-loop-cd-rms-match? cfg))
+                 (hb (looped-depth-config-hadamard-block cfg)))
+             (and (fixnum? cs) (fx>= cs 0)
+                  (fixnum? ce) (fx> ce cs)
+                  (fixnum? mp) (fx>= mp 1)
+                  (fixnum? ap) (fx>= ap 1) (fx<= ap mp)
+                  (fixnum? er) (fx>= er 0)
+                  (fixnum? mr) (fx>= mr 0)
+                  (fixnum? lr) (fx>= lr 0)
+                  (flonum? la) (finite? la) (>= la 0.0)
+                  (or (fx= lr 0) (> la 0.0))
+                  (fixnum? cl) (fx>= cl 0)
+                  (flonum? om) (finite? om) (>= om 0.0)
+                  (boolean? rf)
+                  (boolean? rm)
+                  (hadamard-block-valid? hb))))
+    #t
+    #f))
+
+(def (validate-looped-depth-config! cfg) => looped-depth-config
+  (unless (looped-depth-config-valid? cfg)
+    (error "validate-looped-depth-config!: invalid looped-depth-config domain invariants" cfg))
+  (:- cfg looped-depth-config))
+
 (define-type LoopSegmentSymbol
   (Or (Exactly 'prelude) (Exactly 'core) (Exactly 'coda)))
 
 (define-type (LoopedDepthConfigType @ Type.)
-  .element?: looped-depth-config?)
+  .element?: looped-depth-config-valid?)
 
 (define-type (SchemeVectorType @ Type.)
   .element?: vector?)
@@ -102,3 +146,9 @@
                  [(.cc Function. inputs: [Symbol] outputs: [SchemeListType])])
        identity: 'models-looped-depth/scope
        sealed: #t))
+
+(for-each force-object
+          (list LoopSegmentSymbol
+                LoopedDepthConfigType
+                SchemeVectorType
+                SchemeListType))

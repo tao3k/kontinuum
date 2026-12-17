@@ -23,6 +23,12 @@
         KontinuumTieringProfiles
         KontinuumAssuranceProfiles
         KontinuumProfileRegistry
+        monotonic-require-meet
+        kontinuum-slot-value-valid?
+        kontinuum-slots-satisfy-governance-floor?
+        resolve-kontinuum-profile
+        model-profile-catalog-unique-keys?
+        resolve-model-profile/strict
         ProfileBase.
         ModelProfile.
         HardwareProfile.
@@ -138,7 +144,35 @@
 
 (def (monotonic-require-meet (a : :boolean) (b : :boolean))
   => :boolean
-  (or a b))
+  (if (or a b) #t #f))
+
+(def (kontinuum-slot-value-valid? (slot : :symbol) val) => :boolean
+  (if (case slot
+        ((backend-tier)
+         (memq val '(baseline-sim graph-capture persistent-megakernel)))
+        ((kv-tiering-mode)
+         (memq val '(hbm-only eta-predictive disaggregated-rdma)))
+        ((require-poo-contract? require-batch-invariance? require-formal-proof?)
+         (boolean? val))
+        (else #f))
+    #t
+    #f))
+
+(def (kontinuum-slots-satisfy-governance-floor? slots) => :boolean
+  (if (and (object? slots)
+           (.has? slots backend-tier)
+           (.has? slots kv-tiering-mode)
+           (.has? slots require-poo-contract?)
+           (.has? slots require-batch-invariance?)
+           (.has? slots require-formal-proof?)
+           (kontinuum-slot-value-valid? 'backend-tier (.@ slots backend-tier))
+           (kontinuum-slot-value-valid? 'kv-tiering-mode (.@ slots kv-tiering-mode))
+           (boolean? (.@ slots require-poo-contract?))
+           (eq? (.@ slots require-poo-contract?) #t)
+           (boolean? (.@ slots require-batch-invariance?))
+           (boolean? (.@ slots require-formal-proof?)))
+    #t
+    #f))
 
 (def KontinuumSlotSpecs
   (list
@@ -260,6 +294,25 @@
 (def (list-model-profiles) => :list
   (map car +model-profile-entries+))
 
+(def (resolve-kontinuum-profile key)
+  (if (and (symbol? key) (.slot? KontinuumProfileRegistry key))
+    (.ref KontinuumProfileRegistry key)
+    #f))
+
+(def (model-profile-catalog-unique-keys?) => :boolean
+  (if (let lp ((es +model-profile-entries+) (seen '()))
+        (cond
+          ((null? es) #t)
+          ((not (pair? (car es))) #f)
+          (else
+            (let ((k (caar es)) (v (cdar es)))
+              (and (symbol? k)
+                   (not (memq k seen))
+                   (object? v)
+                   (lp (cdr es) (cons k seen)))))))
+    #t
+    #f))
+
 (def (resolve-model-profile (key : :symbol))
   (let ((hit (assq key +model-profile-entries+)))
     (if hit
@@ -271,3 +324,25 @@
         ((gemma4 gemma4-moe)  Gemma4Moe26BModelProfile.)
         ((gemma4-dense)       Gemma4Dense31BModelProfile.)
         (else                 #f)))))
+
+(def (resolve-model-profile/strict key)
+  (unless (symbol? key)
+    (error "resolve-model-profile/strict: model profile key must be a symbol" key))
+  (let ((hit (resolve-model-profile key)))
+    (unless hit
+      (error "resolve-model-profile/strict: unknown model profile key" key))
+    hit))
+
+(for-each force-object
+          (list KontinuumDefaultSlots
+                KontinuumGovernanceFloor
+                KontinuumExecProfiles
+                KontinuumTieringProfiles
+                KontinuumAssuranceProfiles
+                KontinuumProfileRegistry
+                ModelProfileCatalog))
+
+(unless (kontinuum-slots-satisfy-governance-floor? KontinuumDefaultSlots)
+  (error "profiles/inference/objects: KontinuumDefaultSlots violates Band-5 governance floor"))
+(unless (model-profile-catalog-unique-keys?)
+  (error "profiles/inference/objects: duplicate or invalid key in ModelProfileCatalog"))

@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "profileIdx": 0,
+        "backendTierId": 0,
+        "kvTieringId": 1,
+        "requirePooContract": true,
+        "requireBatchInv": false,
+        "requireFormalProof": false,
+        "catalogCount": 14,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_weaken_band5_governance_floor_or_forged_model",
+      "state": {
+        "profileIdx": 99,
+        "backendTierId": 9,
+        "kvTieringId": 9,
+        "requirePooContract": false,
+        "requireBatchInv": false,
+        "requireFormalProof": false,
+        "catalogCount": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

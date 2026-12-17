@@ -1,0 +1,36 @@
+{
+  "name": "models-looped-depth-config-and-hadamard-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_looped_depth_config_and_hadamard_types_safety_spec.qnt",
+  "main": "models_looped_depth_config_and_hadamard_types_safety_spec",
+  "sources": [
+    "models/looped-depth/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cs < 0 or ce <= cs or mp < 1 or ap < 1 or ap > mp or hb < 2 or lr < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "qwen38-core-pass-corner",
+      "predicate": "cfgIdx == 2 and coreStart == 24 and coreEnd == 48 and maxPasses == 6 and activePasses == 4 and hadamardBlock == 1024 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-pass-or-fwht",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-pass-or-fwht",
+      "traceFile": "dev/proofs/attacks/models-looped-depth-config-and-hadamard-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

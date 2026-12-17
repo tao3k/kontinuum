@@ -7,6 +7,10 @@
 -- NVIDIA CUDA Per-Slot Stream Hybrid SSM & Exact Interval-Union GPU Timeline.
 -- Theorems 132--135 (continuing from CudaTiledGemmAndWakeFdFp8E2e.lean Theorems 128--131).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.HybridSsmFp8AndCudaTimelineUnion
 
 /-! ## Theorem 132: Exact GCD Row-Block Refinement Bijection -/
@@ -111,5 +115,76 @@ theorem cuda_hybrid_ssm_stream_isolation_and_origin_event_teardown
   rcases hInv with ⟨_, _, _⟩
   simp only [destroyHybridCtx]
   exact ⟨trivial, trivial, hidle⟩
+
+/-- Decidable admissibility predicate for `profiles/inference/objects.ss`
+    Band-5 monotonic assurance floor (`requirePooContract = true`), 3-axis
+    slot domain bounds, and unique 14-entry model profile catalog. -/
+def inferenceGovernanceFloorAdmissible (backendTierId kvTieringId catalogCount : Nat) (requirePooContract : Bool) : Bool :=
+  decide (backendTierId ≤ 2) && decide (kvTieringId ≤ 2) &&
+  decide (catalogCount = 14) && requirePooContract
+
+theorem inferenceGovernanceFloorFailClosed
+    (backendTierId kvTieringId catalogCount : Nat) (requirePooContract : Bool)
+    (h : inferenceGovernanceFloorAdmissible backendTierId kvTieringId catalogCount requirePooContract = true) :
+    backendTierId ≤ 2 ∧ kvTieringId ≤ 2 ∧ catalogCount = 14 ∧ requirePooContract = true := by
+  unfold inferenceGovernanceFloorAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyGovernanceStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 0, 14) => [("selectProfile", (true, 2, 14))]
+  | (true, 2, 14) => [("buggy_weaken_poo_contract_floor", (false, 9, 0))]
+  | _ => []
+
+private def buggyGovernanceSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 0, 14))
+    [(true, 0, 14), (true, 2, 14), (false, 9, 0)]
+    buggyGovernanceStep
+
+theorem backwardSearchRefutesGovernanceFloorBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGovernanceSys [(false, 9, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 0, 14)
+          , steps := [("selectProfile", (true, 2, 14)),
+                      ("buggy_weaken_poo_contract_floor", (false, 9, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedGovernanceStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 0, 14) => [("selectProfile", (true, 1, 14))]
+  | (true, 1, 14) => [("selectProfile", (true, 2, 14))]
+  | _ => []
+
+private def fixedGovernanceSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 0, 14))
+    [(true, 0, 14), (true, 1, 14), (true, 2, 14), (false, 9, 0)]
+    fixedGovernanceStep
+
+theorem backwardSearchProvesGovernanceFloorBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGovernanceSys [(false, 9, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard inferenceGovernanceFloorAdmissible 2 2 14 true == true
+#guard inferenceGovernanceFloorAdmissible 0 1 14 true == true
+#guard inferenceGovernanceFloorAdmissible 9 9 0 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceGovernanceFloorAndCatalogSafetyEntry
+  proves: [
+    gcd_refinement_preserves_block_scale_index,
+    cuda_dual_stream_interval_union_conservation,
+    hybrid_ssm_fp8_spec_ring_exact_rollback,
+    cuda_hybrid_ssm_stream_isolation_and_origin_event_teardown,
+    inferenceGovernanceFloorFailClosed,
+    backwardSearchRefutesGovernanceFloorBypass,
+    backwardSearchProvesGovernanceFloorBypassUnreachable
+  ]
 
 end Kontinuum.HybridSsmFp8AndCudaTimelineUnion

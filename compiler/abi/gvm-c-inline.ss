@@ -21,7 +21,11 @@
         "./c-ast.ss")
 
 (export
+  c-abi-power-of-two?
   c-abi-scalar-size-align
+  c-abi-layout-valid?
+  gvm-abi-arg-tag-valid?
+  gvm-abi-ret-tag-valid?
   compute-c-abi-struct-layout
   c-abi-layout->c-nodes
   build-gvm-c-code-stmt
@@ -34,6 +38,19 @@
      form ...)))
 
 (%def-both-phases
+  (def (c-abi-power-of-two? n) => :boolean
+    (if (and (fixnum? n) (fx> n 0) (fx= (fxand n (fx- n 1)) 0)) #t #f))
+
+  (def (gvm-abi-arg-tag-valid? tag) => :boolean
+    (if (memq tag '(fixnum i32 int32 u32 uint32 i64 int64 u64 uint64
+                    bool f64 u8vector u8vector-ro u16vector u32vector
+                    s32vector u64vector f32vector f32vector-ro f64vector scmobj))
+      #t
+      #f))
+
+  (def (gvm-abi-ret-tag-valid? tag) => :boolean
+    (if (memq tag '(fixnum i32 int32 u32 uint32 bool void scmobj)) #t #f))
+
   (def (c-abi-scalar-size-align ty)
     (case ty
       ((uint8_t int8_t uchar char bool)     (cons 1 1))
@@ -46,8 +63,30 @@
     (let ((rem (fxmodulo off al)))
       (if (fx= rem 0) off (fx+ off (fx- al rem)))))
 
+  (def (c-abi-layout-valid? layout) => :boolean
+    (if (and (list? layout)
+             (let ((sn (assq 'struct-name layout))
+                   (sz (assq 'sizeof layout))
+                   (al (assq 'align layout))
+                   (tp (assq 'tail-pad layout))
+                   (fs (assq 'fields layout)))
+               (and (pair? sn) (symbol? (cdr sn))
+                    (pair? sz) (fixnum? (cdr sz)) (fx> (cdr sz) 0)
+                    (pair? al) (c-abi-power-of-two? (cdr al))
+                    (fx= (fxmodulo (cdr sz) (cdr al)) 0)
+                    (pair? tp) (fixnum? (cdr tp)) (fx>= (cdr tp) 0) (fx< (cdr tp) (cdr al))
+                    (pair? fs) (list? (cdr fs)) (pair? (cdr fs)))))
+      #t
+      #f))
+
   (def (compute-c-abi-struct-layout struct-name field-specs (min-align 1))
-    (let lp ((fs field-specs) (off 0) (max-al (fxmax 1 min-align)) (acc '()) (pad-idx 0))
+    (unless (symbol? struct-name)
+      (error "compute-c-abi-struct-layout: struct-name must be a symbol" struct-name))
+    (unless (c-abi-power-of-two? min-align)
+      (error "compute-c-abi-struct-layout: min-align must be a positive power of two" min-align))
+    (unless (and (list? field-specs) (pair? field-specs))
+      (error "compute-c-abi-struct-layout: field-specs must be a non-empty list" field-specs))
+    (let lp ((fs field-specs) (off 0) (max-al (fxmax 1 min-align)) (acc '()) (pad-idx 0) (seen '()))
       (if (null? fs)
         (let* ((tot  (%align-up off max-al))
                (tpad (fx- tot off)))
@@ -56,35 +95,44 @@
             (align       . ,max-al)
             (tail-pad    . ,tpad)
             (fields      . ,(reverse acc))))
-        (let* ((sp    (car fs))
-               (fty   (car sp))
-               (fname (cadr sp))
-               (cnt   (if (pair? (cddr sp)) (caddr sp) #f))
-               (sa    (c-abi-scalar-size-align fty))
-               (esz   (car sa))
-               (eal   (cdr sa))
-               (ecnt  (if cnt
-                        (begin
-                          (unless (and (fixnum? cnt) (fx> cnt 0))
-                            (error "Invalid c-abi array count" sp))
-                          cnt)
-                        1))
-               (aoff  (%align-up off eal))
-               (ipad  (fx- aoff off))
-               (fsz   (fx* esz ecnt))
-               (acc1  (if (fx> ipad 0)
-                        (cons (list (string->symbol (string-append "_pad_" (number->string pad-idx)))
-                                    'uint8_t ipad off ipad #t)
-                              acc)
-                        acc))
-               (acc2  (cons (list fname fty cnt aoff fsz #f) acc1)))
-          (lp (cdr fs)
-              (fx+ aoff fsz)
-              (fxmax max-al eal)
-              acc2
-              (if (fx> ipad 0) (fx+ pad-idx 1) pad-idx))))))
+        (let ((sp (car fs)))
+          (unless (and (list? sp) (fx>= (length sp) 2) (fx<= (length sp) 3))
+            (error "compute-c-abi-struct-layout: malformed field spec" sp))
+          (let* ((fty   (car sp))
+                 (fname (cadr sp))
+                 (cnt   (if (pair? (cddr sp)) (caddr sp) #f)))
+            (unless (symbol? fname)
+              (error "compute-c-abi-struct-layout: field name must be a symbol" sp))
+            (when (or (eq? fname '_pad_tail) (memq fname seen))
+              (error "compute-c-abi-struct-layout: duplicate or reserved field name" fname))
+            (let* ((sa    (c-abi-scalar-size-align fty))
+                   (esz   (car sa))
+                   (eal   (cdr sa))
+                   (ecnt  (if cnt
+                            (begin
+                              (unless (and (fixnum? cnt) (fx> cnt 0))
+                                (error "Invalid c-abi array count" sp))
+                              cnt)
+                            1))
+                   (aoff  (%align-up off eal))
+                   (ipad  (fx- aoff off))
+                   (fsz   (fx* esz ecnt))
+                   (acc1  (if (fx> ipad 0)
+                            (cons (list (string->symbol (string-append "_pad_" (number->string pad-idx)))
+                                        'uint8_t ipad off ipad #t)
+                                  acc)
+                            acc))
+                   (acc2  (cons (list fname fty cnt aoff fsz #f) acc1)))
+              (lp (cdr fs)
+                  (fx+ aoff fsz)
+                  (fxmax max-al eal)
+                  acc2
+                  (if (fx> ipad 0) (fx+ pad-idx 1) pad-idx)
+                  (cons fname seen))))))))
 
   (def (c-abi-layout->c-nodes layout)
+    (unless (c-abi-layout-valid? layout)
+      (error "c-abi-layout->c-nodes: invalid C11 ABI struct layout" layout))
     (let* ((sname (cdr (assq 'struct-name layout)))
            (tot   (cdr (assq 'sizeof layout)))
            (tpad  (cdr (assq 'tail-pad layout)))
@@ -105,6 +153,12 @@
               (string-append (symbol->string sname) " c-abi static sizeof mismatch")))))
 
   (def (build-gvm-c-code-stmt c-callee arg-tags ret-tag)
+    (unless (and (symbol? c-callee) (fx> (string-length (symbol->string c-callee)) 0))
+      (error "build-gvm-c-code-stmt: c-callee must be a non-empty symbol" c-callee))
+    (unless (and (list? arg-tags) (fx<= (length arg-tags) 64))
+      (error "build-gvm-c-code-stmt: arg-tags must be a list of at most 64 tags" arg-tags))
+    (unless (gvm-abi-ret-tag-valid? ret-tag)
+      (error "build-gvm-c-code-stmt: unsupported GVM ABI return tag" ret-tag))
     (let* ((arg-nodes
              (let lp ((ts arg-tags) (idx 1) (acc '()))
                (if (null? ts)

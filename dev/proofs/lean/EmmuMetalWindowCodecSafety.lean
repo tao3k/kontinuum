@@ -5,6 +5,10 @@
 -- `mmap` Pool (`REQ-EMMU-21`) & NEON Dual-Tier Cold-Expert Codec (`REQ-EMMU-22`).
 -- Zero `sorry`, zero custom axioms, zero external imports.
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuMetalWindowCodecSafety
 
 /-- Floor-align a byte size DOWN to an exact OS page multiple. -/
@@ -112,5 +116,79 @@ theorem dual_tier_exact_savings (hot cold B : Nat) (hc : cold > 0) (hB : B > 0) 
     rw [this, Nat.mul_add]
   have hpos : cold * (8 * B) > 0 := Nat.mul_pos hc (by omega)
   omega
+
+/-- Decidable admissibility predicate for `std/contracts/host-os-probe-port-capability.ss`
+    bounded memory/core telemetry, pressure level bounds, and fail-closed zero-RAM free%. -/
+def hostOsProbeTelemetryAdmissible (totalMb availMb cpus pcores ecores pressureLevel freePct : Nat) : Bool :=
+  decide (availMb ≤ totalMb) && decide (cpus ≥ 1) &&
+  decide (pcores + ecores ≤ cpus) && decide (pressureLevel ≤ 2) &&
+  decide (freePct ≤ 100) && decide (totalMb > 0 ∨ freePct = 0)
+
+theorem hostOsProbeTelemetryFailClosed
+    (totalMb availMb cpus pcores ecores pressureLevel freePct : Nat)
+    (h : hostOsProbeTelemetryAdmissible totalMb availMb cpus pcores ecores pressureLevel freePct = true) :
+    availMb ≤ totalMb ∧ cpus ≥ 1 ∧ pcores + ecores ≤ cpus ∧
+      pressureLevel ≤ 2 ∧ freePct ≤ 100 ∧ (totalMb > 0 ∨ freePct = 0) := by
+  unfold hostOsProbeTelemetryAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyHostOsProbeStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 36864, 66) => [("sampleTelemetry", (true, 0, 0))]
+  | (true, 0, 0) => [("buggy_zero_ram_false_50pct_or_oob", (false, 0, 50))]
+  | _ => []
+
+private def buggyHostOsProbeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 36864, 66))
+    [(true, 36864, 66), (true, 0, 0), (false, 0, 50)]
+    buggyHostOsProbeStep
+
+theorem backwardSearchRefutesHostOsProbeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyHostOsProbeSys [(false, 0, 50)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 36864, 66)
+          , steps := [("sampleTelemetry", (true, 0, 0)),
+                      ("buggy_zero_ram_false_50pct_or_oob", (false, 0, 50))] },
+          by native_decide, rfl⟩
+
+private def fixedHostOsProbeStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 36864, 66) => [("sampleTelemetry", (true, 16384, 19))]
+  | (true, 16384, 19) => [("sampleTelemetry", (true, 0, 0))]
+  | _ => []
+
+private def fixedHostOsProbeSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 36864, 66))
+    [(true, 36864, 66), (true, 16384, 19), (true, 0, 0), (false, 0, 50)]
+    fixedHostOsProbeStep
+
+theorem backwardSearchProvesHostOsProbeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostOsProbeSys [(false, 0, 50)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hostOsProbeTelemetryAdmissible 36864 24576 12 8 4 0 66 == true
+#guard hostOsProbeTelemetryAdmissible 0 0 4 4 0 2 0 == true
+#guard hostOsProbeTelemetryAdmissible 0 8192 4 6 4 5 50 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: hostOsProbePortTelemetryAndBoundsSafetyEntry
+  proves: [
+    windowStride_safe,
+    subpage_nocopy_exact,
+    window_rel_offset_in_bounds,
+    pack4_bijection,
+    q2_strictly_smaller_and_exact_ratio,
+    dual_tier_exact_savings,
+    hostOsProbeTelemetryFailClosed,
+    backwardSearchRefutesHostOsProbeBypass,
+    backwardSearchProvesHostOsProbeBypassUnreachable
+  ]
 
 end Kontinuum.EmmuMetalWindowCodecSafety

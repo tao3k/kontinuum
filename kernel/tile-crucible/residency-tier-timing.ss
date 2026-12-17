@@ -15,7 +15,7 @@
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO raw mutexes.
 
 (import :std/encoding/json
-        (only-in :clan/poo/object .o .@ .cc)
+        (only-in :clan/poo/object .o .@ .cc force-object object?)
         (only-in :clan/poo/type define-type Record Symbol Bool List)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
@@ -27,6 +27,10 @@
   CrossTierMigrationTrialContract
   CrossTierUmaComparisonReportContract
   CrossTierResidencySuiteReportContract
+  residency-tier-symbol-valid?
+  explicit-staging-bytes-for-edge
+  compute-staged-copy-overhead-us
+  cross-tier-comparison-invariants-ok?
   compare-cross-tier-residency-migration!
   compare-cross-tier-uma-migration!
   compare-cold-bitplane-stream-migration!
@@ -78,7 +82,12 @@
 ;; ---------------------------------------------------------------------------
 
 (def (%round-3 (v : :flonum)) => :flonum
+  (unless (finite? v)
+    (error "residency-tier-timing: non-finite latency value" v))
   (/ (round (* v 1000.0)) 1000.0))
+
+(def (residency-tier-symbol-valid? x) => :boolean
+  (if (memq x '(hot-gpu warm-uma cold-bitplane packstore)) #t #f))
 
 ;; Exact extra host/bounce-buffer bytes required when an unspecialized pipeline
 ;; falls back to `emmu/explicit-staged-transfer` instead of Kontinuum's native
@@ -86,9 +95,13 @@
 ;;   - `warm-uma -> hot-gpu`      : `idx-map` (`max(256, 4*B)`) + `mid` (`4*B*N_mid`)
 ;;   - `cold-bitplane -> hot-gpu` : host-unpacked FP16 slab (`2*N_mid*K_in`) + `mid` (`4*B*N_mid`)
 ;;   - `packstore -> warm-uma`    : user-space Q4_0 bounce read (`ceil(0.5625*N_mid*K_in)`) + `mid`
-(def (%explicit-staging-bytes-for-edge (src-tier : :symbol) (B : :fixnum)
-                                       (K-in : :fixnum) (N-mid : :fixnum))
+(def (explicit-staging-bytes-for-edge (src-tier : :symbol) (B : :fixnum)
+                                      (K-in : :fixnum) (N-mid : :fixnum))
   => :fixnum
+  (unless (residency-tier-symbol-valid? src-tier)
+    (error "explicit-staging-bytes-for-edge: invalid source residency tier" src-tier))
+  (unless (and (fx> B 0) (fx> K-in 0) (fx> N-mid 0))
+    (error "explicit-staging-bytes-for-edge: dimensions must be strictly positive" B K-in N-mid))
   (let ((mid-b (fx* B (fx* N-mid 4))))
     (case src-tier
       ((cold-bitplane)
@@ -99,6 +112,44 @@
       (else
        (fx+ (fxmax 256 (fx* B 4)) mid-b)))))
 
+(def (%explicit-staging-bytes-for-edge (src-tier : :symbol) (B : :fixnum)
+                                       (K-in : :fixnum) (N-mid : :fixnum))
+  => :fixnum
+  (explicit-staging-bytes-for-edge src-tier B K-in N-mid))
+
+(def (compute-staged-copy-overhead-us (stg-bytes : :fixnum) (dma-gbps : :flonum) (copy-ovh-us : :flonum))
+  => :flonum
+  (unless (fx>= stg-bytes 0)
+    (error "compute-staged-copy-overhead-us: staging bytes must be non-negative" stg-bytes))
+  (unless (and (finite? dma-gbps) (> dma-gbps 0.0))
+    (error "compute-staged-copy-overhead-us: dma-gbps must be finite positive" dma-gbps))
+  (unless (and (finite? copy-ovh-us) (>= copy-ovh-us 0.0))
+    (error "compute-staged-copy-overhead-us: copy-ovh-us must be finite non-negative" copy-ovh-us))
+  (%round-3 (+ copy-ovh-us (/ (exact->inexact stg-bytes) (* dma-gbps 1000.0)))))
+
+(def (cross-tier-comparison-invariants-ok? rep) => :boolean
+  (if (and (object? rep)
+           (residency-tier-symbol-valid? (.@ rep source-tier))
+           (residency-tier-symbol-valid? (.@ rep target-tier))
+           (not (eq? (.@ rep source-tier) (.@ rep target-tier)))
+           (.@ rep silent-cross-tier-blocked?)
+           (.@ rep output-digest-parity?)
+           (.@ rep cow-parent-intact?)
+           (real? (.@ rep zero-copy-uma-us)) (finite? (.@ rep zero-copy-uma-us))
+           (> (.@ rep zero-copy-uma-us) 0.0)
+           (real? (.@ rep explicit-staged-us)) (finite? (.@ rep explicit-staged-us))
+           (> (.@ rep explicit-staged-us) 0.0)
+           (real? (.@ rep saved-migration-us)) (finite? (.@ rep saved-migration-us))
+           (>= (.@ rep saved-migration-us) 0.0)
+           (real? (.@ rep speedup-vs-staged)) (finite? (.@ rep speedup-vs-staged))
+           (> (.@ rep speedup-vs-staged) 0.0)
+           (fixnum? (.@ rep extra-staging-bytes-saved))
+           (fx> (.@ rep extra-staging-bytes-saved) 0)
+           (list? (.@ rep trials))
+           (fx= (length (.@ rep trials)) 3))
+    #t
+    #f))
+
 (def (compare-cross-tier-residency-migration!
        wave-spec
        actuator:              (act MetalTapeActuator.)
@@ -108,16 +159,33 @@
        staged-dma-gbps:       (dma-gbps 24.0)
        staged-copy-launch-us: (copy-ovh-us 3.2)
        limits:                (lims DefaultDistortionRiskLimits.))
-  (let* ((src-sym   (.@ wave-spec prod-tier))
+  (unless (and (fixnum? warmup) (fx>= warmup 0))
+    (error "compare-cross-tier-residency-migration!: warmup-iters must be non-negative" warmup))
+  (unless (and (fixnum? iters) (fx>= iters 1))
+    (error "compare-cross-tier-residency-migration!: timed-iters must be >= 1" iters))
+  (unless (and (fixnum? max-rot) (fx>= max-rot 1))
+    (error "compare-cross-tier-residency-migration!: max-rot must be >= 1" max-rot))
+  (let* ((dma-f     (exact->inexact dma-gbps))
+         (ovh-f     (exact->inexact copy-ovh-us))
+         (src-sym   (.@ wave-spec prod-tier))
          (dst-sym   (.@ wave-spec cons-tier))
-         (src-proto (or (residency-tier-symbol->proto src-sym) WarmUmaTier.))
-         (dst-proto (or (residency-tier-symbol->proto dst-sym) HotGpuTier.))
+         (_check-t  (begin
+                      (unless (and (residency-tier-symbol-valid? src-sym)
+                                   (residency-tier-symbol-valid? dst-sym))
+                        (error "compare-cross-tier-residency-migration!: unknown residency tier"
+                               src-sym dst-sym))
+                      (when (eq? src-sym dst-sym)
+                        (error "compare-cross-tier-residency-migration!: source and target tiers must differ"
+                               src-sym dst-sym))))
+         (src-proto (residency-tier-symbol->proto src-sym))
+         (dst-proto (residency-tier-symbol->proto dst-sym))
          (clos-mig  (resolve-tier-migration/cached
                       src-proto dst-proto (.@ wave-spec producer-op)))
          (B         (.@ wave-spec batch-m))
          (K-in      (.@ wave-spec dim-in))
          (N-mid     (.@ wave-spec dim-mid))
-         (stg-bytes (%explicit-staging-bytes-for-edge src-sym B K-in N-mid))
+         (stg-bytes (explicit-staging-bytes-for-edge src-sym B K-in N-mid))
+         (copy-us   (compute-staged-copy-overhead-us stg-bytes dma-f ovh-f))
          ;; 1. Illegal silent cross-tier probe (`no-migration-needed` on `src != dst`)
          (silent-sp (.cc wave-spec residency-migration: 'no-migration-needed))
          (r-silent  (measure-operator-wave-boundary!
@@ -130,7 +198,7 @@
                         measured-wave-us: 0.0 staged-copy-bytes: 0
                         cb-submissions-per-iter: 0 output-digest-fnv64: 0
                         nonzero-output-words: 0 nan-inf-words: 0 cow-parent-intact?: #t))
-         ;; 2. Explicit Staged Transfer + 2-CB Completion-Drain
+         ;; 2. Explicit Staged Transfer + 2-CB Completion-Drain (leak-free unwind-protect)
          (staged-sp (.cc wave-spec residency-migration: 'emmu/explicit-staged-transfer))
          (r-staged  (measure-operator-wave-boundary!
                       staged-sp 'completion-drain
@@ -138,15 +206,15 @@
                       max-rot: max-rot limits: lims))
          (stg-cap   (min stg-bytes 262144))
          (stg-bid   ((.@ act buf-alloc!) stg-cap))
-         (stg-pay   (seed-real-f32-tensor-u8 (fxmax 16 (fxquotient stg-cap 4)) seed: #x5A5AA5A5))
-         (_stg-xf   (when (fx>= stg-bid 0)
-                      (let lp ((k 0))
-                        (when (fx< k (fxmax 1 iters))
-                          ((.@ act buf-xfer!) stg-bid 0 stg-pay stg-cap 1)
-                          (lp (fx+ k 1))))))
-         (copy-us   (+ (exact->inexact copy-ovh-us)
-                       (/ (exact->inexact stg-bytes)
-                          (* (max 1.0 (exact->inexact dma-gbps)) 1000.0))))
+         (_stg-xf   (unwind-protect
+                      (when (fx>= stg-bid 0)
+                        (let ((stg-pay (seed-real-f32-tensor-u8 (fxmax 16 (fxquotient stg-cap 4)) seed: #x5A5AA5A5)))
+                          (let lp ((k 0))
+                            (when (fx< k (fxmax 1 iters))
+                              ((.@ act buf-xfer!) stg-bid 0 stg-pay stg-cap 1)
+                              (lp (fx+ k 1))))))
+                      (when (fx>= stg-bid 0)
+                        ((.@ act buf-free!) stg-bid))))
          (staged-us (%round-3 (+ (.@ r-staged measured-wave-us) copy-us)))
          (t-staged  (.o migration-effect: 'emmu/explicit-staged-transfer
                         sync-mode: 'completion-drain
@@ -326,3 +394,8 @@
 
 (def (cross-tier-residency-suite->json srep) => :string
   (:- (json->string (cross-tier-residency-suite->hash srep)) :string))
+
+(for-each force-object
+          (list CrossTierMigrationTrialContract
+                CrossTierUmaComparisonReportContract
+                CrossTierResidencySuiteReportContract))

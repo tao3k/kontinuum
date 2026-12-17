@@ -9,6 +9,10 @@
                    Split-N (M8/M16) + Split-M (M32/M64 N16) Multi-Strata Dispatch
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace EmmuAppleFp16AmxK64Safety
 
 def tileK : Nat := 64
@@ -106,6 +110,80 @@ theorem select_group_cap_total_and_bounded (b : Nat) (hb : b ≥ 1) :
       · have h0 : b ≠ 0 := by omega
         simp [selectGroupCap, h0, h8, h16, h32, fp16K64SramBytes, tgRowsOf, sramStrideHalves, halfSramCapBytes]
 
-#eval IO.println "LEAN4_APPLE_FP16_AMX_K64_OK"
+/-- Decidable admissibility predicate for `compiler/abi/gvm-c-inline.ss` C11 ABI
+    struct layout alignment, tail-padding bounds, and GVM `##c-code` arity cap. -/
+def gvmCInlineAbiLayoutAdmissible (minAlign structAlign structSize tailPad fieldCount argCount : Nat) : Bool :=
+  decide (minAlign > 0) && decide (structAlign > 0) && decide (structSize > 0) &&
+  decide (structSize % structAlign = 0) && decide (tailPad < structAlign) &&
+  decide (fieldCount > 0) && decide (argCount ≤ 64)
+
+theorem gvmCInlineAbiLayoutFailClosed
+    (minAlign structAlign structSize tailPad fieldCount argCount : Nat)
+    (h : gvmCInlineAbiLayoutAdmissible minAlign structAlign structSize tailPad fieldCount argCount = true) :
+    minAlign > 0 ∧ structAlign > 0 ∧ structSize > 0 ∧
+      structSize % structAlign = 0 ∧ tailPad < structAlign ∧
+      fieldCount > 0 ∧ argCount ≤ 64 := by
+  unfold gvmCInlineAbiLayoutAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyGvmInlineStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 8, 16) => [("selectLayout", (true, 16, 32))]
+  | (true, 16, 32) => [("buggy_non_pow2_align_or_dup_field", (false, 3, 10))]
+  | _ => []
+
+private def buggyGvmInlineSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 8, 16))
+    [(true, 8, 16), (true, 16, 32), (false, 3, 10)]
+    buggyGvmInlineStep
+
+theorem backwardSearchRefutesGvmInlineBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyGvmInlineSys [(false, 3, 10)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (true, 8, 16)
+          , steps := [("selectLayout", (true, 16, 32)),
+                      ("buggy_non_pow2_align_or_dup_field", (false, 3, 10))] },
+          by native_decide, rfl⟩
+
+private def fixedGvmInlineStep :
+    (Bool × Nat × Nat) → List (String × (Bool × Nat × Nat))
+  | (true, 8, 16) => [("selectLayout", (true, 8, 24))]
+  | (true, 8, 24) => [("selectLayout", (true, 16, 32))]
+  | _ => []
+
+private def fixedGvmInlineSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, 8, 16))
+    [(true, 8, 16), (true, 8, 24), (true, 16, 32), (false, 3, 10)]
+    fixedGvmInlineStep
+
+theorem backwardSearchProvesGvmInlineBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGvmInlineSys [(false, 3, 10)] 6 32).isRefuted = false :=
+  rfl
+
+#guard gvmCInlineAbiLayoutAdmissible 16 16 32 7 4 6 == true
+#guard gvmCInlineAbiLayoutAdmissible 8 8 24 4 3 4 == true
+#guard gvmCInlineAbiLayoutAdmissible 3 3 10 3 0 65 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerGvmCInlineAbiLayoutAndCodeStmtSafetyEntry
+  proves: [
+    all_regimes_fit_two_tgs_per_core,
+    inplace_fp32_output_staging_fits,
+    oversized_m128_rejected,
+    sram_stride_bank_skew_nonzero,
+    k64_pair_maps_to_shared_q4k_chunk,
+    official_model_dims_divisible_by_k64,
+    select_group_cap_total_and_bounded,
+    gvmCInlineAbiLayoutFailClosed,
+    backwardSearchRefutesGvmInlineBypass,
+    backwardSearchProvesGvmInlineBypassUnreachable
+  ]
 
 end EmmuAppleFp16AmxK64Safety

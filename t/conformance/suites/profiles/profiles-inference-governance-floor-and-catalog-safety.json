@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-governance-floor-and-catalog-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_governance_floor_and_catalog_safety_spec.qnt",
+  "main": "profiles_inference_governance_floor_and_catalog_safety_spec",
+  "sources": [
+    "profiles/inference/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bt < 0 or bt > 2 or kt < 0 or kt > 2 or not(requirePooContract) or catalogCount != 14) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "formal-bounded-corner",
+      "predicate": "profileIdx == 2 and backendTierId == 2 and kvTieringId == 2 and requirePooContract and requireBatchInv and requireFormalProof and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-floor-weaken",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "floor-weaken",
+      "traceFile": "dev/proofs/attacks/profiles-inference-governance-floor-and-catalog-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "layoutIdx": 0,
+        "minAlign": 1,
+        "structAlign": 8,
+        "structSize": 16,
+        "tailPad": 0,
+        "fieldCount": 2,
+        "argCount": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_non_pow2_min_align_dup_field_or_arg_overflow",
+      "state": {
+        "layoutIdx": 99,
+        "minAlign": 3,
+        "structAlign": 3,
+        "structSize": 10,
+        "tailPad": 3,
+        "fieldCount": 0,
+        "argCount": 65,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
