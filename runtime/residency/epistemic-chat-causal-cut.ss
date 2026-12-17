@@ -3,27 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/epistemic-chat-causal-cut
-;;;
-;;; Constitutional Law 10 — Scale-Free Uncompressed Epistemic Causal-Cut
-;;; `EMUU-KV` Working-Set Controller × `K = 1` `M-Cone` × Anti-Chatter Admission Gate
-;;; (`epistemic-chat-causal-cut.ss`).
-;;;
-;;; Formal Proofs:
-;;;   - Lean 4: `EpistemicCausalCutAdmissionSafety.lean`
-;;;     (Theorems `LC-1a..1c`, `LC-2a..2c`, `LC-3a..3c`, `[RED-NEG-LC-1..5]`)
-;;;   - Two-Layer `LeanPoo.Quint`: `IcsEpistemicCausalCutAdmissionSpec.lean` (7/7 PASS).
-;;;
-;;; Architectural Properties:
-;;;   - `0 B` GPU VRAM on open (`epistemic-chat-causal-cut-open-corpus!`): a `1M+`
-;;;     logical token Org+GQL corpus stays indexed in RAM/SSOT!
-;;;   - `:clan/poo/object` precedence linearization & on-demand slot materialization
-;;;     mount ONLY the minimal, non-shadowed, premise-before-dependent causal cut
-;;;     (`< 0.5%` of `1M` logical tokens) 100% VERBATIM UNCOMPRESSED (`0` summary loss!).
-;;;   - Output-side `CausalExperienceAdmissionGate.` immediately strips non-causal
-;;;     chatter/duplicates from GPU `EMUU-KV` (`chatter-in-gpu-kv = 0`) while admitting
-;;;     verified verbatim causal experience back into the C4 DAG!
-;;;
-;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO raw I/O, ZERO `eval`.
+;;; Scale-Free Uncompressed Epistemic Causal-Cut `EMUU-KV` Session (Laws 10/34/35/38).
+;;; Pure Gerbil Scheme + POO: ZERO C/FFI, ZERO raw I/O, ZERO `eval`.
 
 (import (only-in :clan/poo/object .def)
         (only-in :std/list/list filter)
@@ -36,43 +17,32 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
+                 trace-jit-wave-bridge trace-jit-wave-bridge?
+                 trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
+        "holographic-branch-kv-cache.ss"
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
-                 certified-super32-bank
-                 certified-super32-bank?
-                 certified-super32-bank-set-certificate!
-                 certified-super32-bank-set-org-anchors!
-                 certified-super32-bank-clear-org-excludes!
-                 certified-super32-bank-sync-full!
-                 certified-super32-bank-reset-silicon-stats!
-                 certified-super32-bank-read-silicon-stats!)
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
-                 with-six-law-oopp-context)
-        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-                 ArgmaxInvariantCert.)
-        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
-                 +six-law-track-flat-strict-zero-ulp+)
-        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
-                 jacobi-device-driver-tenc)
+                 certified-super32-bank certified-super32-bank?
+                 certified-super32-bank-set-certificate! certified-super32-bank-set-org-anchors!
+                 certified-super32-bank-clear-org-excludes! certified-super32-bank-sync-full!
+                 certified-super32-bank-reset-silicon-stats! certified-super32-bank-read-silicon-stats!)
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate ArgmaxInvariantCert.)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing +six-law-track-flat-strict-zero-ulp+)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver jacobi-device-driver-tenc)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
-                 mb-pool-reset!
-                 suffix-drafter-reset!)
+                 mb-pool-reset! suffix-drafter-reset!)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
-                 epistemic-wave-session-mb-pool
-                 epistemic-wave-session-suffix-drv
-                 epistemic-wave-session-epistemic-ctx-opt
-                 epistemic-wave-session-entropy-gov
-                 pb-session-discard-pending-r1!
-                 pb-session-flush!
-                 pb-session-seed-tokens!)
+                 epistemic-wave-session-mb-pool epistemic-wave-session-suffix-drv
+                 epistemic-wave-session-epistemic-ctx-opt epistemic-wave-session-trace-jit-opt
+                 epistemic-wave-session-entropy-gov pb-session-discard-pending-r1!
+                 pb-session-flush! pb-session-seed-tokens!)
         (only-in :tao3k/kontinuum/runtime/decode/epistemic-context-wave-bridge
-                 epistemic-context-wave-bridge?
-                 epistemic-context-bridge-seed-grounded-nodes!
-                 epistemic-context-bridge-seed-prompt!
-                 epistemic-context-bridge-seed-focal-facts!
-                 epistemic-context-bridge-set-thought-delimiters!
-                 epistemic-context-bridge-begin-turn!)
+                 epistemic-context-wave-bridge? epistemic-context-bridge-seed-grounded-nodes!
+                 epistemic-context-bridge-seed-prompt! epistemic-context-bridge-seed-focal-facts!
+                 epistemic-context-bridge-set-thought-delimiters! epistemic-context-bridge-begin-turn!)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-fact-skeleton-drafter
                  fg-empty-thought-closure-delta)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
@@ -188,9 +158,7 @@
       '(1 2 4 8 16)))
   (void))
 
-;; ============================================================================
 ;; 1. Records: Lazy `1M+` Logical Session & Query / `M-Cone` Reports
-;; ============================================================================
 
 (defstruct epistemic-causal-cut-session
   ((ekv                     : epistemic-chat-ics-emmu-kv)
@@ -221,7 +189,10 @@
    (folded-bytes-saved-tot      : :fixnum)
    (auto-unfold-triggers-tot    : :fixnum)
    (tok-cache-hits-tot          : :fixnum)
-   (tok-cache-misses-tot        : :fixnum))
+   (tok-cache-misses-tot        : :fixnum)
+   ;; Law 38 (`HC-1a`/`HC-1d`): Multi-branch physical `EMUU-KV` + GDN bundle cache
+   (branch-kv-cache             : hc-branch-kv-cache)
+   (active-branch-key-opt       : :t))
   transparent: #t
   final: #t)
 
@@ -289,7 +260,8 @@
       (make-epistemic-causal-cut-session
         ekv drv idx raw-text-by-id dht ms 0 '() '() 0 -1 0 0 0
         '() 1 #f 0 0 0 0
-        (make-hash-table) (make-hash-table) 0 0 0 0))))
+        (make-hash-table) (make-hash-table) 0 0 0 0
+        (hc-branch-kv-cache-create live-epoch: 1) #f))))
 
 (def (epistemic-chat-causal-cut-open-corpus!
        (ekv : epistemic-chat-ics-emmu-kv)
@@ -355,124 +327,144 @@
                       (when (org-fold-projection-receipt-auto-unfold-triggered? frec)
                         (set! ls.auto-unfold-triggers-tot (fx+ ls.auto-unfold-triggers-tot 1)))
                       (vector sid fmsk dig #f sh? ptxt)))
-                  mnt-ids))
-           (cut-key  (epistemic-fnv1a-64-normalized
-                       (string-join
-                         (map (lambda (sv)
-                                (string-append (:- (vector-ref sv 0) :string) ":"
-                                               (number->string (:- (vector-ref sv 1) :fixnum))))
-                              sec-data)
-                         "|")))
-           (drv      ls.drv)
-           (sess     (epistemic-chat-driver-sess drv))
-           (prog     (model-session-graph sess))
-           (pool     (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
-           (topo     (:- (epistemic-chat-ics-emmu-kv-topology-opt ls.ekv) ics-gpu-topology))
-           (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
-           (bk       (%active-super32-bank drv)))
-      (if (and (fx> ls.active-cut-len 0) (= cut-key ls.active-cut-digest))
-        (begin
-          (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
-          (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
-          (gpu-prog-set-pos! prog ls.active-cut-len)
-          (when (and pool (fx>= ls.gdn-tip-slot-id 0))
-            (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
-              (unless (fx= rc 0)
-                (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
-          (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total ls.active-cut-len))
-          (values #t 0.0 0 0 proj-ht))
-        ;; Law 34 + Law 35 (`FG-1a` + `SF-1c`/`SF-1d`): Fold-mask-isolated C4 LCP Delta Mount!
-        (let* ((tm0     (%now-ms))
-               (evals   (length sec-data))
-               (lcp     (sf-compute-lcp-len
-                          ls.mounted-prefix-entries sec-data ls.corpus-epoch
-                          require-gdn-slot?: (and has-gdn? (not (not pool)))))
-               (kept-e  (%take-first ls.mounted-prefix-entries lcp))
-               (drop-e  (%drop-first ls.mounted-prefix-entries lcp))
-               (rem-d   (%drop-first sec-data lcp)))
-          (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
-          (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
-          (%release-prefix-gdn-slots! pool drop-e)
-          (let* ((lcp-pos (if (fx> lcp 0)
-                            (folded-cut-prefix-entry-end-tok-pos
-                              (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
-                            0))
-                 (lcp-gdn (if (fx> lcp 0)
-                            (folded-cut-prefix-entry-gdn-slot-id
-                              (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
-                            -1))
-                 (toks-acc (if (fx> lcp 0) (%take-first ls.active-cut-tokens lcp-pos) '()))
-                 (cur-pos  lcp-pos)
-                 (pf-spent 0)
-                 (new-ent  (reverse kept-e)))
-            (if (fx> lcp 0)
-              (begin
-                (gpu-prog-set-pos! prog lcp-pos)
-                (when (and has-gdn? pool (fx>= lcp-gdn 0))
-                  (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool lcp-gdn 0)))
-                    (unless (fx= rc 0)
-                      (error "epistemic-chat-causal-cut: lcp gdn restore failed" rc))))
-                (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total lcp-pos))
-                (set! ls.lcp-partial-hits-total (fx+ ls.lcp-partial-hits-total 1)))
-              (begin
-                (set! ls.gdn-tip-slot-id -1)
-                (epistemic-chat-reset! drv)))
-            (let lp ((xs rem-d) (first? (fx= lcp 0)))
-              (when (pair? xs)
-                (let* ((sv    (:- (car xs) :vector))
-                       (sid   (:- (vector-ref sv 0) :string))
-                       (fmsk  (:- (vector-ref sv 1) :fixnum))
-                       (dig   (:- (vector-ref sv 2) :integer))
-                       (txt   (:- (vector-ref sv 5) :string))
-                       (ckey  (sf-tok-cache-key sid fmsk dig ls.corpus-epoch first?))
-                       (ctok  (hash-ref ls.section-tok-cache-ht ckey #f))
-                       (ts    (if ctok
-                                (begin
-                                  (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot 1))
-                                  ctok)
-                                (let ((enc (if first?
-                                             (ics-session-encode-anchor-tokens sess txt)
-                                             (model-session-encode-text sess txt))))
-                                  (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot 1))
-                                  (hash-put! ls.section-tok-cache-ht ckey enc)
-                                  enc)))
-                       (tn    (length ts))
-                       (npos  (fx+ cur-pos tn)))
-                  (when (fx> tn 0)
-                    (with-six-law-oopp-context
-                      (lambda () (model-session-prefill-delta! sess (%list->s32 ts) npos))
-                      verify-track: +six-law-track-flat-strict-zero-ulp+
-                      capturing-emmu-slab?: #t))
-                  (let ((gslot (if (and has-gdn? pool (fx> npos 0))
-                                 (gdn-pool-alloc-and-snapshot! pool -1 1 0)
-                                 -1)))
-                    (set! toks-acc (append toks-acc ts))
-                    (set! cur-pos npos)
-                    (set! pf-spent (fx+ pf-spent tn))
-                    (set! new-ent
-                      (cons (make-folded-cut-prefix-entry sid fmsk dig ls.corpus-epoch npos gslot) new-ent)))
-                  (lp (cdr xs) #f))))
-            (let* ((final-e (reverse new-ent))
-                   (tip-sl  (if (pair? final-e)
-                              (folded-cut-prefix-entry-gdn-slot-id
-                                (:- (list-ref final-e (fx- (length final-e) 1)) folded-cut-prefix-entry))
-                              -1)))
-              (when (and bk (certified-super32-bank? bk) (fx> cur-pos 32))
-                (certified-super32-bank-clear-org-excludes! (:- bk certified-super32-bank))
-                (certified-super32-bank-set-certificate! (:- bk certified-super32-bank) cert)
-                (certified-super32-bank-sync-full! (:- bk certified-super32-bank) cur-pos))
-              (set! ls.active-cut-digest cut-key)
-              (set! ls.active-cut-ids mnt-ids)
-              (set! ls.active-cut-tokens toks-acc)
-              (set! ls.active-cut-len cur-pos)
-              (set! ls.mounted-prefix-entries final-e)
-              (set! ls.gdn-tip-slot-id tip-sl)
-              (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
-              (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht))))))))
+                  mnt-ids)))
+      (let-values (((cut-key bkey) (hc-branch-kv-make-key sec-data ls.corpus-epoch cert)))
+      (let* ((drv      ls.drv)
+             (sess     (epistemic-chat-driver-sess drv))
+             (prog     (model-session-graph sess))
+             (pool     (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+             (topo     (:- (epistemic-chat-ics-emmu-kv-topology-opt ls.ekv) ics-gpu-topology))
+             (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
+             (bk       (%active-super32-bank drv)))
+        (set! ls.active-branch-key-opt bkey)
+        (if (and (fx> ls.active-cut-len 0) (= cut-key ls.active-cut-digest))
+          (begin
+            (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+            (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
+            (gpu-prog-set-pos! prog ls.active-cut-len)
+            (when (and pool (fx>= ls.gdn-tip-slot-id 0))
+              (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))
+                (unless (fx= rc 0)
+                  (error "epistemic-chat-causal-cut: gdn restore failed" rc))))
+            (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total ls.active-cut-len))
+            (values #t 0.0 0 0 proj-ht))
+          ;; Law 38 (`HC-1a`/`HC-1d`): Multi-branch physical `EMUU-KV` + GDN 1-CB blit restore (`~1.1 ms`)!
+          (let* ((tm0  (%now-ms))
+                 (chit (hc-branch-kv-cache-lookup ls.branch-kv-cache bkey ls.corpus-epoch)))
+            (if (and (hc-cached-branch-entry? chit)
+                     (begin
+                       (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+                       (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
+                       (%release-prefix-gdn-slots! pool ls.mounted-prefix-entries)
+                       (hc-branch-kv-cache-mount! ls.branch-kv-cache prog topo (:- chit hc-cached-branch-entry))))
+              (let* ((ce     (:- chit hc-cached-branch-entry))
+                     (clen   (hc-cached-branch-entry-tok-len ce))
+                     (tip-sl (if (and has-gdn? pool (fx> clen 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1))
+                     (pents  (hc-branch-kv-meta->entries (hc-cached-branch-entry-prefix-meta ce) tip-sl)))
+                (when (and bk (certified-super32-bank? bk) (fx> clen 32))
+                  (certified-super32-bank-clear-org-excludes! (:- bk certified-super32-bank))
+                  (certified-super32-bank-set-certificate! (:- bk certified-super32-bank) cert)
+                  (certified-super32-bank-sync-full! (:- bk certified-super32-bank) clen))
+                (set! ls.active-cut-digest cut-key)
+                (set! ls.active-cut-ids (hc-cached-branch-entry-cut-ids ce))
+                (set! ls.active-cut-tokens (hc-cached-branch-entry-cut-tokens ce))
+                (set! ls.active-cut-len clen)
+                (set! ls.mounted-prefix-entries pents)
+                (set! ls.gdn-tip-slot-id tip-sl)
+                (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total clen))
+                (values #t (flmax 0.0 (fl- (%now-ms) tm0)) 0 0 proj-ht))
+              ;; Law 34 + Law 35 (`FG-1a` + `SF-1c`/`SF-1d`): Fold-mask-isolated C4 LCP Delta Mount!
+              (let* ((evals   (length sec-data))
+                     (lcp     (sf-compute-lcp-len
+                                ls.mounted-prefix-entries sec-data ls.corpus-epoch
+                                require-gdn-slot?: (and has-gdn? (not (not pool)))))
+                     (kept-e  (%take-first ls.mounted-prefix-entries lcp))
+                     (drop-e  (%drop-first ls.mounted-prefix-entries lcp))
+                     (rem-d   (%drop-first sec-data lcp)))
+                (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+                (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
+                (%release-prefix-gdn-slots! pool drop-e)
+                (let* ((lcp-pos (if (fx> lcp 0)
+                                  (folded-cut-prefix-entry-end-tok-pos
+                                    (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
+                                  0))
+                       (lcp-gdn (if (fx> lcp 0)
+                                  (folded-cut-prefix-entry-gdn-slot-id
+                                    (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
+                                  -1))
+                       (toks-acc (if (fx> lcp 0) (%take-first ls.active-cut-tokens lcp-pos) '()))
+                       (cur-pos  lcp-pos)
+                       (pf-spent 0)
+                       (new-ent  (reverse kept-e)))
+                  (if (fx> lcp 0)
+                    (begin
+                      (gpu-prog-set-pos! prog lcp-pos)
+                      (when (and has-gdn? pool (fx>= lcp-gdn 0))
+                        (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool lcp-gdn 0)))
+                          (unless (fx= rc 0)
+                            (error "epistemic-chat-causal-cut: lcp gdn restore failed" rc))))
+                      (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total lcp-pos))
+                      (set! ls.lcp-partial-hits-total (fx+ ls.lcp-partial-hits-total 1)))
+                    (begin
+                      (set! ls.gdn-tip-slot-id -1)
+                      (epistemic-chat-reset! drv)))
+                  (let lp ((xs rem-d) (first? (fx= lcp 0)))
+                    (when (pair? xs)
+                      (let* ((sv    (:- (car xs) :vector))
+                             (sid   (:- (vector-ref sv 0) :string))
+                             (fmsk  (:- (vector-ref sv 1) :fixnum))
+                             (dig   (:- (vector-ref sv 2) :integer))
+                             (txt   (:- (vector-ref sv 5) :string))
+                             (ckey  (sf-tok-cache-key sid fmsk dig ls.corpus-epoch first?))
+                             (ctok  (hash-ref ls.section-tok-cache-ht ckey #f))
+                             (ts    (if ctok
+                                      (begin
+                                        (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot 1))
+                                        ctok)
+                                      (let ((enc (if first?
+                                                   (ics-session-encode-anchor-tokens sess txt)
+                                                   (model-session-encode-text sess txt))))
+                                        (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot 1))
+                                        (hash-put! ls.section-tok-cache-ht ckey enc)
+                                        enc)))
+                             (tn    (length ts))
+                             (npos  (fx+ cur-pos tn)))
+                        (when (fx> tn 0)
+                          (with-six-law-oopp-context
+                            (lambda () (model-session-prefill-delta! sess (%list->s32 ts) npos))
+                            verify-track: +six-law-track-flat-strict-zero-ulp+
+                            capturing-emmu-slab?: #t))
+                        (let ((gslot (if (and has-gdn? pool (fx> npos 0))
+                                       (gdn-pool-alloc-and-snapshot! pool -1 1 0)
+                                       -1)))
+                          (set! toks-acc (append toks-acc ts))
+                          (set! cur-pos npos)
+                          (set! pf-spent (fx+ pf-spent tn))
+                          (set! new-ent
+                            (cons (make-folded-cut-prefix-entry sid fmsk dig ls.corpus-epoch npos gslot) new-ent)))
+                        (lp (cdr xs) #f))))
+                  (let* ((final-e (reverse new-ent))
+                         (tip-sl  (if (pair? final-e)
+                                    (folded-cut-prefix-entry-gdn-slot-id
+                                      (:- (list-ref final-e (fx- (length final-e) 1)) folded-cut-prefix-entry))
+                                    -1)))
+                    (when (and bk (certified-super32-bank? bk) (fx> cur-pos 32))
+                      (certified-super32-bank-clear-org-excludes! (:- bk certified-super32-bank))
+                      (certified-super32-bank-set-certificate! (:- bk certified-super32-bank) cert)
+                      (certified-super32-bank-sync-full! (:- bk certified-super32-bank) cur-pos))
+                    (hc-branch-kv-cache-store!
+                      ls.branch-kv-cache prog topo bkey cur-pos mnt-ids toks-acc
+                      (hc-branch-kv-entries->meta final-e))
+                    (set! ls.active-cut-digest cut-key)
+                    (set! ls.active-cut-ids mnt-ids)
+                    (set! ls.active-cut-tokens toks-acc)
+                    (set! ls.active-cut-len cur-pos)
+                    (set! ls.mounted-prefix-entries final-e)
+                    (set! ls.gdn-tip-slot-id tip-sl)
+                    (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
+                    (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht))))))))))))
 
-;; ============================================================================
 ;; 3. Scale-Free Epistemic Causal-Cut Query + Anti-Chatter Turn Output Commit
-;; ============================================================================
 
 (def (epistemic-chat-causal-cut-query!
        (csess : epistemic-causal-cut-session)
@@ -570,7 +562,17 @@
                     (epistemic-context-bridge-seed-focal-facts!
                       ecb dom f-sps (lambda (txt) (model-session-encode-text sess txt)) clear-prev?: #t)
                     (epistemic-context-bridge-begin-turn! ecb))))
+              (let ((tjb (epistemic-wave-session-trace-jit-opt (epistemic-chat-driver-wave-sess drv))))
+                (when (trace-jit-wave-bridge? tjb)
+                  (trace-jit-bridge-set-context-scope!
+                    (:- tjb trace-jit-wave-bridge) ls.corpus-epoch ls.active-cut-digest
+                    (epistemic-fnv1a-64-normalized prompt-text))))
               (let-values (((rtxt rids dms _nanc) (epistemic-chat-generate-turn! drv max-tokens)))
+                (let ((tjb (epistemic-wave-session-trace-jit-opt (epistemic-chat-driver-wave-sess drv))))
+                  (when (trace-jit-wave-bridge? tjb)
+                    (trace-jit-bridge-flush-tail! (:- tjb trace-jit-wave-bridge))))
+                (when ls.active-branch-key-opt
+                  (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
                 (let* ((arec (and evict-chatter?
                                   (epistemic-admit-turn-output-verbatim
                                     rtxt known-digests-ht: ls.known-digests-ht)))
@@ -643,12 +645,14 @@
           (hash-put! ls.raw-text-by-id new-section-id proj)
           (hash-remove! ls.section-fold-index-ht new-section-id)
           (set! ls.graph-index (epistemic-build-org-graph-index ng))
-          (set! ls.total-admitted-causal-n (fx+ ls.total-admitted-causal-n 1))))
+          (set! ls.total-admitted-causal-n (fx+ ls.total-admitted-causal-n 1))
+          (hc-branch-kv-cache-flush-all!
+            ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv))
+            (fx+ ls.corpus-epoch 1))
+          (set! ls.corpus-epoch (fx+ ls.corpus-epoch 1))))
       arec)))
 
-;; ============================================================================
 ;; 4. Scale-Free Causal Cut × `K = 1` `M-Cone` Multi-Hole Acceleration
-;; ============================================================================
 
 (def (epistemic-chat-causal-cut-execute-mcone!
        (csess : epistemic-causal-cut-session)
@@ -754,12 +758,17 @@
       (set! ls.gdn-tip-slot-id -1)
       (set! ls.section-fold-index-ht (make-hash-table))
       (set! ls.section-tok-cache-ht (make-hash-table))
+      (hc-branch-kv-cache-flush-all!
+        ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv))
+        (fx+ ls.corpus-epoch 1))
       (set! ls.corpus-epoch (fx+ ls.corpus-epoch 1))))
   (void))
 
 (def (epistemic-chat-causal-cut-release! (csess : epistemic-causal-cut-session)) => :void
   (using (ls csess :- epistemic-causal-cut-session)
     (let ((pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge ls.drv))))
+      (hc-branch-kv-cache-flush-all!
+        ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv)) -1)
       (%release-prefix-gdn-slots! pool ls.mounted-prefix-entries)
       (set! ls.mounted-prefix-entries '())
       (set! ls.gdn-tip-slot-id -1)))

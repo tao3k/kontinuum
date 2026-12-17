@@ -49,12 +49,13 @@ import QuintProjection.IcsFactSeededOoppAndLcpCutSpec
 import QuintProjection.IcsOrgSubSectionStructuralFoldSpec
 import QuintProjection.IcsBeladyMoeEnvelopeResidencySpec
 import QuintProjection.IcsExpertGroupedDecodeConvergenceSpec
+import QuintProjection.IcsHolographicBranchCoRoutingClosureSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (50/50 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (51/51 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -261,6 +262,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_expert_grouped_decode_convergence_spec.qnt"
       "ics_expert_grouped_decode_convergence_spec"
-      (fun _ => IcsExpertGroupedDecodeConvergence.artifact) ]
+      (fun _ => IcsExpertGroupedDecodeConvergence.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_holographic_branch_corouting_closure_spec.qnt"
+      "ics_holographic_branch_corouting_closure_spec"
+      (fun _ => IcsHolographicBranchCoRoutingClosure.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

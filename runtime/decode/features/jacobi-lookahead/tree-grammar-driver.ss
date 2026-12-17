@@ -716,7 +716,7 @@
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else
                      (pb-session-flush! s)
-                     (let ((eff-cap (if tj-hit? (trace-jit-linear-wave-cap has-r? has-m? hot? room) wave-cap)))
+                     (let ((eff-cap (if tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room) wave-cap)))
                      (let-values (((n-acc nanf jn _drops)
                                    (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
                        (if (or (fx<= n-acc 0) (fx> nanf 0))

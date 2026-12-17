@@ -523,6 +523,7 @@
              (lay0 (:- (vector-ref lvec 0) pre-wired-slab-layer))
              (tk-A (graph-tape-submit-range-raw!
                      enc op-start (pre-wired-slab-layer-router-end lay0) B pos0 0 akb)))
+        (pre-wired-transient-begin-wave! stg)
         (if (fx= B 1)
           (set! (pre-wired-expert-slab-driver-b1-waves drv)
             (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
@@ -680,7 +681,7 @@
                (wprof   (host-uma-probe-gguf-weight-profile gpath 640 read-only-mmap?: #t per-expert-sliced-gpu?: #t))
                (um2a-fl (fxmax (fx+ dkvmib (fx+ 1 (:- (pre-wired-pool-ceil-mib (* nl K sbyte)) :fixnum)))
                                (host-uma-weight-profile-active-working-set-mib wprof)))
-               (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st +be-default-staging-slots+))
+               (stg     (pre-wired-transient-staging-create! prog gpath nl E gu-st dn-st (fxmax 32 +be-default-staging-slots+)))
                (smib    (pre-wired-transient-staging-staging-mib stg)))
           (let-values (((eff-cap eff-bud)
                         (pre-wired-transient-resolve-live-envelope

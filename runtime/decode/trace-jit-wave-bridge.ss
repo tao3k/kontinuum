@@ -2,38 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live GPU Decode Wave Bridge for Non-Prefix Relocatable `EpistemicTraceJit.`
-;;; with POO/CLOS-MOP Hierarchical Anchor Cascade (`W_hi = 6 -> W_lo = 4`)
-;;; (`runtime/decode/trace-jit-wave-bridge.ss`).
-;;;
-;;; Connects Dimension 4 (`runtime/decode/epistemic-trace-jit.ss`) directly into
-;;; live Metal 3 GPU decode waves (`EpistemicWaveDriver.` + `EpistemicChatSession.`)
-;;; with Formal Red-Blue guarantees (`LiveSessionTraceJitMimoClosure.lean` +
-;;; `StreamingConeAndTraceCascadeSafety.lean` Theorem 45 & `[RED-NEG 44]`):
-;;;   1. Structural `model-fingerprint` derived deterministically from `gpu-program`
-;;;      metadata for fail-closed cross-model `< 256 B` Byzantine gossip isolation.
-;;;   2. Position-independent local anchor window surviving context compaction,
-;;;      session reset, and 0%-prefix-overlap turns while keeping L2 cartridges intact.
-;;;   3. POO/CLOS-MOP Hierarchical Anchor Cascade (`TraceJitCascadePolicy.`):
-;;;      longest-anchor dominance (`W_hi = 6` strictly dominates `W_lo = 4`),
-;;;      Maxwell's Demon adaptive gate for `W_lo` (auto-throttling `W_lo` off if
-;;;      acceptance drops below `min-lo-accept-per-wave`), and unconditional GPU
-;;;      `0-ULP` target verification (NEVER spliced unverified into KV!).
-;;;   4. Linear macro-draft chain staging strictly bounded by hardware wave caps
-;;;      (GDN `<= 16`, MoE cold `<= 8` / hot `<= 16`, dense `<= 32`).
-;;;
-;;; Strictly pure Gerbil Scheme + native POO/CLOS-MOP: ZERO C/FFI, ZERO `server/`,
-;;; ZERO `Any`, ZERO raw mutexes.
+;;; Live GPU Decode Wave Bridge for Relocatable `EpistemicTraceJit.` with
+;;; POO/CLOS-MOP Hierarchical Cascade (`W_hi=6 -> W_lo=4`) & Law 38 (`HC-1b`)
+;;; Context-Scoped Holographic Turn Trajectories (`trace-jit-wave-bridge.ss`).
+;;; Pure Gerbil Scheme + POO/CLOS-MOP: ZERO C/FFI, ZERO `server/`, ZERO raw mutexes.
 
 (import (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         (only-in :tao3k/kontinuum/kernel/tile-schedule/ordered-egraph-cps-mimo
                  KernelHardwareEnvelope.)
         "canonical-quotient-verifier.ss"
         "device-program.ss"
-        "epistemic-trace-jit.ss")
+        "epistemic-trace-jit.ss"
+        "holographic-scoped-trace-cache.ss")
 
 (export
   +trace-jit-bridge-ring-cap+
@@ -50,6 +34,8 @@
   create-trace-jit-wave-bridge
   trace-jit-bridge-set-quotient!
   trace-jit-bridge-set-eos-ids!
+  trace-jit-bridge-set-context-scope!
+  trace-jit-bridge-effective-wave-cap
   trace-jit-bridge-tier-window
   trace-jit-bridge-reset-context!
   trace-jit-bridge-seed-tokens!
@@ -178,9 +164,6 @@
 
     (.defmethod (trace-jit-maxwell-admit-lo? (p (prototype TraceJitCascadePolicy.))
                                              lo-waves-exec lo-draft-acc has-moe? hot?)
-      ;; On Routed MoE (`has-moe? = #t`), Coupon-Collector expert blowup penalizes cold
-      ;; shorter `W_lo = 4` probes (ADR 54.02 + Lean Thm 11/45): require `hot?` unless
-      ;; explicitly overridden via `moe-allow-cold-lo4?`.
       (if (and has-moe? (not hot?) (not (.@ p moe-allow-cold-lo4?)))
         #f
         (let ((warm (:- (.@ p lo-warmup-waves) :fixnum))
@@ -189,9 +172,6 @@
               (fl>= (fl/ (exact->inexact (:- lo-draft-acc :fixnum))
                          (exact->inexact (fxmax 1 (:- lo-waves-exec :fixnum))))
                     min-a)))))
-
-    ;; Longest-anchor dominance (`Lean Theorem 45` + `[RED-NEG 44]`):
-    ;; `hi-draft` (`W_hi = 6`) ALWAYS dominates `lo-draft` (`W_lo = 4`).
     (.defmethod (trace-jit-select-cascade-proposal (p (prototype TraceJitCascadePolicy.))
                                                    hi-draft lo-draft maxwell-allow-lo?)
       (cond
@@ -201,14 +181,11 @@
 
 (defstruct trace-jit-wave-bridge
   ((jit                    : epistemic-trace-jit)
-   (jit-lo                 : :t)       ;; optional secondary `W_lo = 4` cascade table (strict mode)
-   (q-jit                  : :t)       ;; lazy dedicated `W_hi = 6` table for opt-in canonical-quotient mode
-   (q-jit-lo               : :t)       ;; lazy dedicated `W_lo = 4` table for opt-in canonical-quotient mode
-   (quotient-opt           : :t)       ;; `#f` (strict-bit-zero-ulp) or active `canonical-quotient-session`
-   (cascade-policy         : :t)       ;; POO `TraceJitCascadePolicy.`
-   ;; Cached policy fastpath (resolved ONCE via CLOS-MOP on create/attach -> ~2 ns hot path,
-   ;; zero per-token MOP dispatch overhead per ADR 54.02 Maxwell's Demon Observer Law;
-   ;; custom subclasses of `TraceJitCascadePolicy.` automatically dispatch dynamically!)
+   (jit-lo                 : :t)
+   (q-jit                  : :t)
+   (q-jit-lo               : :t)
+   (quotient-opt           : :t)
+   (cascade-policy         : :t)
    (fast-default-policy?   : :boolean)
    (canonical-active?      : :boolean)
    (canon-table-opt        : :t)
@@ -243,7 +220,8 @@
    (quotient-hits          : :fixnum)
    (quotient-spans-harvest : :fixnum)
    (spans-harvested        : :fixnum)
-   (spans-promoted         : :fixnum))
+   (spans-promoted         : :fixnum)
+   (scoped-store           : hc-scoped-trace-store))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#trace-jit-wave-bridge)
@@ -322,7 +300,7 @@
                        (trace-jit-tile-aligned-span-len
                          (gpu-prog-has-recurrent? prog-opt)
                          (gpu-program-has-moe? prog-opt)
-                         #f)
+                         #t)
                        15)))
          (slen     (fxmax 4 (fxmin 48 raw-slen)))
          (strd     (fxmax 1 learn-stride))
@@ -362,7 +340,8 @@
                  (make-u32vector hi-w 0)
                  (make-u32vector (fxmax 1 lo-w) 0)
                  (make-u32vector slen 0)
-                 0 0 0 0 0 0 0 0 0 0 0)))
+                 0 0 0 0 0 0 0 0 0 0 0
+                 (hc-scoped-trace-store-create))))
     (when q-on? (%bridge-ensure-quotient-tables! b))
     b))
 
@@ -417,24 +396,33 @@
           (set! b.spans-promoted (fx+ b.spans-promoted 1))))))
   (void))
 
-;; Configure EOS token IDs so `observe-committed!` retains the deterministic
-;; `EOS` token at `b.ring` tail while dropping `100%` of post-EOS speculative
-;; bonus tokens BEFORE pushing or harvesting (`[RED-NEG 63]`).
 (def (trace-jit-bridge-set-eos-ids! (bridge : trace-jit-wave-bridge) (eos-ids : :list)) => :void
   (using (b bridge :- trace-jit-wave-bridge)
     (set! b.eos-ids eos-ids))
   (void))
 
-;; Exact verified anchor context depth `W_tj` for a cascade tier (`'hi6`, `'lo4`, `'miss`).
+;; Law 38 (`HC-1b`): Bind structural `(corpus-epoch, cut-digest, query-digest)` scope!
+(def (trace-jit-bridge-set-context-scope!
+       (bridge : trace-jit-wave-bridge)
+       (corpus-epoch : :fixnum) (cut-digest : :integer) (query-digest : :integer)) => :integer
+  (hc-scoped-trace-store-set-scope!
+    (trace-jit-wave-bridge-scoped-store bridge) corpus-epoch cut-digest query-digest))
+
+;; Law 38 (`HC-1b`): Effective verified wave cap (unlocks `W = 16` on `'scoped-w16` or `hot?`!).
+(def (trace-jit-bridge-effective-wave-cap
+       bridge-opt (has-rec? : :boolean) (has-moe? : :boolean) (hot? : :boolean) (room : :fixnum)) => :fixnum
+  (let ((scoped? (and (trace-jit-wave-bridge? bridge-opt)
+                      (eq? (trace-jit-wave-bridge-last-hit-tier (:- bridge-opt trace-jit-wave-bridge))
+                           'scoped-w16))))
+    (hc-moe-wave-cap has-moe? (or hot? scoped?) room)))
+
 (def (trace-jit-bridge-tier-window (bridge : trace-jit-wave-bridge) (tier : :symbol)) => :fixnum
   (using (b bridge :- trace-jit-wave-bridge)
     (cond
-      ((eq? tier 'hi6) b.anchor-window)
+      ((or (eq? tier 'hi6) (eq? tier 'scoped-w16)) b.anchor-window)
       ((eq? tier 'lo4) b.lo-window)
       (else 0))))
 
-;; Trim `n-extra` trailing post-EOS tokens from the rolling anchor ring so
-;; speculative waves that accept past EOS never shift `flush-tail!` alignment!
 (def (trace-jit-bridge-trim-ring! (bridge : trace-jit-wave-bridge) (n-extra : :fixnum)) => :void
   (using (b bridge :- trace-jit-wave-bridge)
     (when (fx> n-extra 0)
@@ -442,11 +430,9 @@
       (set! b.gen-in-turn (fxmax 0 (fx- b.gen-in-turn n-extra)))))
   (void))
 
-;; Flush trailing tail spans (`4 <= tail-len < learn-span-len`) at turn end /
-;; before context reset or gossip export so post-bonus-token wave tails never
-;; drop back to `B = 1`!
 (def (trace-jit-bridge-flush-tail! (bridge : trace-jit-wave-bridge)) => :fixnum
   (using (b bridge :- trace-jit-wave-bridge)
+    (hc-scoped-trace-store-commit-turn! b.scoped-store)
     (if (or (not b.auto-learn?) (fx< b.gen-in-turn 4))
       0
       (let-values (((q-on? hi-jit lo-jit) (%bridge-active-tiers b)))
@@ -467,9 +453,6 @@
                                      lo-w b.lo-scratch spn tlen q-on?))
               (set! cnt (fx+ cnt 1)))))))))
 
-;; Reset ONLY the rolling context window (e.g., on session reset / context
-;; compaction / disjoint turn) and increment `session-seq` for distinct-session
-;; `k-anonymity` accounting. Preserves ALL learned L2 cartridges (`Lean Thm 3`)!
 (def (trace-jit-bridge-reset-context! (bridge : trace-jit-wave-bridge)) => :void
   (using (b bridge :- trace-jit-wave-bridge)
     (trace-jit-bridge-flush-tail! b)
@@ -485,6 +468,7 @@
   (using (b bridge :- trace-jit-wave-bridge)
     (when reset-ring?
       (trace-jit-bridge-flush-tail! b)
+      (hc-scoped-trace-store-begin-turn! b.scoped-store)
       (set! b.ring-len 0)
       (set! b.gen-in-turn 0))
     (let* ((s32 (cond
@@ -526,43 +510,50 @@
                                    (buf-cap : :fixnum := 64))
   (using (b bridge :- trace-jit-wave-bridge)
     (%bridge-ensure-tail-tok! b cur-tok)
-    (let-values (((_q-on? hi-jit lo-jit) (%bridge-active-tiers b)))
-      (let* ((aw      b.anchor-window)
-             (lo-w    b.lo-window)
-             (hi-cnt  (hash-length (epistemic-trace-jit-active hi-jit)))
-             (lo-cnt  (if (epistemic-trace-jit? lo-jit)
-                        (hash-length (epistemic-trace-jit-active (:- lo-jit epistemic-trace-jit)))
-                        0))
-             (cap     (fxmin (trace-jit-linear-wave-cap has-rec? has-moe? hot? room) buf-cap))
-             (max-len (fx- cap 1)))
-        (if (or (fx<= max-len 0)
-                (and (fx= hi-cnt 0) (fx= lo-cnt 0))
-                (and (fx< b.ring-len aw) (or (fx<= lo-w 0) (fx< b.ring-len lo-w))))
-          (values 1 #f 'miss max-len)
-          (let* ((_p   (set! b.live-proposals (fx+ b.live-proposals 1)))
-                 (hi-d (if (and (fx> hi-cnt 0) (fx>= b.ring-len aw))
-                         (let ((st (fx- b.ring-len aw)) (anc b.anchor-scratch))
-                           (do ((i 0 (fx+ i 1))) ((fx>= i aw))
-                             (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
-                           (trace-jit-propose-macro-draft hi-jit anc max-len: max-len))
-                         #f))
-                 (allow-lo? (and (not hi-d) (fx> lo-cnt 0) (epistemic-trace-jit? lo-jit)
-                                 (fx> lo-w 0) (fx>= b.ring-len lo-w)
-                                 (%bridge-admit-lo? b has-moe? hot?)))
-                 (lo-d (if allow-lo?
-                         (let ((st (fx- b.ring-len lo-w)) (anc b.lo-scratch))
-                           (do ((i 0 (fx+ i 1))) ((fx>= i lo-w))
-                             (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
-                           (trace-jit-propose-macro-draft (:- lo-jit epistemic-trace-jit) anc max-len: max-len))
-                         #f)))
-            (let-values (((draft tier)
-                          (%bridge-select-proposal b hi-d lo-d allow-lo?)))
-              (if (not (u32vector? draft))
-                (values 1 #f 'miss max-len)
-                (let ((dn (fxmin max-len (u32vector-length (:- draft :u32vector)))))
-                  (if (fx<= dn 0)
+    ;; Law 38 (`HC-1b`): Context-scoped Turn-0/turn trajectory check FIRST (zero boilerplate collision, W=16!).
+    (let* ((sc-cap (fx- (fxmin (hc-moe-wave-cap has-moe? #t room) buf-cap) 1))
+           (sc-d   (hc-scoped-trace-store-peek b.scoped-store b.gen-in-turn sc-cap)))
+      (if (u32vector? sc-d)
+        (let ((dn (u32vector-length (:- sc-d :u32vector))))
+          (set! b.live-proposals (fx+ b.live-proposals 1))
+          (values (fx+ 1 dn) sc-d 'scoped-w16 dn))
+        (let-values (((_q-on? hi-jit lo-jit) (%bridge-active-tiers b)))
+          (let* ((aw      b.anchor-window)
+                 (lo-w    b.lo-window)
+                 (hi-cnt  (hash-length (epistemic-trace-jit-active hi-jit)))
+                 (lo-cnt  (if (epistemic-trace-jit? lo-jit)
+                            (hash-length (epistemic-trace-jit-active (:- lo-jit epistemic-trace-jit)))
+                            0))
+                 (cap     (fxmin (trace-jit-linear-wave-cap has-rec? has-moe? hot? room) buf-cap))
+                 (max-len (fx- cap 1)))
+            (if (or (fx<= max-len 0)
+                    (and (fx= hi-cnt 0) (fx= lo-cnt 0))
+                    (and (fx< b.ring-len aw) (or (fx<= lo-w 0) (fx< b.ring-len lo-w))))
+              (values 1 #f 'miss max-len)
+              (let* ((_p   (set! b.live-proposals (fx+ b.live-proposals 1)))
+                     (hi-d (if (and (fx> hi-cnt 0) (fx>= b.ring-len aw))
+                             (let ((st (fx- b.ring-len aw)) (anc b.anchor-scratch))
+                               (do ((i 0 (fx+ i 1))) ((fx>= i aw))
+                                 (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
+                               (trace-jit-propose-macro-draft hi-jit anc max-len: max-len))
+                             #f))
+                     (allow-lo? (and (not hi-d) (fx> lo-cnt 0) (epistemic-trace-jit? lo-jit)
+                                     (fx> lo-w 0) (fx>= b.ring-len lo-w)
+                                     (%bridge-admit-lo? b has-moe? hot?)))
+                     (lo-d (if allow-lo?
+                             (let ((st (fx- b.ring-len lo-w)) (anc b.lo-scratch))
+                               (do ((i 0 (fx+ i 1))) ((fx>= i lo-w))
+                                 (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
+                               (trace-jit-propose-macro-draft (:- lo-jit epistemic-trace-jit) anc max-len: max-len))
+                             #f)))
+                (let-values (((draft tier)
+                              (%bridge-select-proposal b hi-d lo-d allow-lo?)))
+                  (if (not (u32vector? draft))
                     (values 1 #f 'miss max-len)
-                    (values (fx+ 1 dn) draft tier max-len)))))))))))
+                    (let ((dn (fxmin max-len (u32vector-length (:- draft :u32vector)))))
+                      (if (fx<= dn 0)
+                        (values 1 #f 'miss max-len)
+                        (values (fx+ 1 dn) draft tier max-len)))))))))))))
 
 ;; Record a committed Trace-JIT proposal hit for callers that graft `peek-chain!`
 ;; results directly into a multi-branch tree or linear draft chain.
@@ -669,6 +660,7 @@
                               ((fx>= k n-acc) n-acc)
                               ((memv (s32vector-ref out-accepted k) eids) (fx+ k 1))
                               (else (ck (fx+ k 1))))))))
+            (hc-scoped-trace-store-observe-tokens! b.scoped-store out-accepted eff-n)
             (do ((i 0 (fx+ i 1))) ((fx>= i eff-n))
               (let ((tk (s32vector-ref out-accepted i)))
                 (%bridge-push-tok! b tk)

@@ -18,6 +18,7 @@
         "holographic-residency-corouting"
         "belady-moe-envelope-residency"
         "expert-grouped-decode-convergence"
+        "holographic-branch-corouting-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

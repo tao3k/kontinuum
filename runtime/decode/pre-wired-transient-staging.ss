@@ -32,6 +32,7 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence
+        :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         "device-program.ss")
 
 (export
@@ -39,10 +40,13 @@
   pre-wired-transient-staging-create!
   pre-wired-transient-staging-close!
   pre-wired-transient-layer-live-hot
+  pre-wired-transient-begin-wave!
   pre-wired-transient-plan-layer-wave!
   pre-wired-transient-stage-chunk!
   pre-wired-transient-mark-stage-submitted!
   pre-wired-transient-advise-next-layer!
+  pre-wired-transient-snapshot-affinity
+  pre-wired-transient-prewarm-affinity!
   pre-wired-transient-chunk-by-n
   pre-wired-transient-sort-freq-desc
   pre-wired-transient-build-8args
@@ -70,6 +74,10 @@
    (layer-live-hot    : :s32vector)  ;; exact count of occupied Tier-1 slots per layer
    (ghost-freq-vec    : :vector)     ;; per-layer `s32vector(E)` cold-miss frequency
    (decode-touch-vec  : :vector)     ;; Law 37 (`EG-1b`): per-layer `s32vector(E)` decode-warm flag (`1` = decode-touched)
+   (wave-touch-cnt-vec : :vector)    ;; Law 38 (`HC-1c`): per-layer `s32vector(E)` distinct decode-wave touch count
+   (wave-touch-ep-vec  : :vector)    ;; Law 38 (`HC-1c`): per-layer `s32vector(E)` last decode wave-seq seen
+   (wave-seq          : :fixnum)     ;; Law 38 (`HC-1c`): monotonically increasing wave counter
+   (wave-promotes     : :fixnum)     ;; Law 38 (`HC-1c`): replacement promotes used in current wave (`<= 4`)
    (stage-e2s         : :s32vector)  ;; scratch `E`-entry map `eid -> stage-slot | -1`
    ;; Telemetry
    (stage-copies      : :fixnum)
@@ -81,6 +89,8 @@
    (madvise-prefetches : :fixnum)
    (aging-sweeps      : :fixnum)
    (prefill-shielded  : :fixnum)
+   (hc-cap-bypassed   : :fixnum)
+   (hc-affinity-advises : :fixnum)
    (closed?           : :boolean))
   transparent: #t
   final: #t)
@@ -102,7 +112,9 @@
          (sdn  (if (and (fx>= mi 0) (fx>= sgu 0)) (gpu-prog-alloc-raw-buf! prog dn-b 0) -1))
          (smib (:- (pre-wired-pool-ceil-mib (+ gu-b dn-b)) :fixnum))
          (gfv  (make-vector n-layers #f))
-         (dtv  (make-vector n-layers #f)))
+         (dtv  (make-vector n-layers #f))
+         (wtc  (make-vector n-layers #f))
+         (wte  (make-vector n-layers #f)))
     (when (or (fx< mi 0) (fx< sgu 0) (fx< sdn 0))
       (when (fx>= sgu 0) (gpu-prog-free-buf! prog sgu))
       (when (fx>= sdn 0) (gpu-prog-free-buf! prog sdn))
@@ -110,12 +122,14 @@
              mi sgu sdn gu-b dn-b))
     (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
       (vector-set! gfv l (make-s32vector n-experts 0))
-      (vector-set! dtv l (make-s32vector n-experts 0)))
+      (vector-set! dtv l (make-s32vector n-experts 0))
+      (vector-set! wtc l (make-s32vector n-experts 0))
+      (vector-set! wte l (make-s32vector n-experts -1)))
     (make-pre-wired-transient-staging
       prog n-layers n-experts sc gu-stride dn-stride smib mi sgu sdn
       +be-default-promote-hysteresis+ +be-default-corouter-prefetch-k+
-      0 (make-s32vector n-layers 0) gfv dtv (make-s32vector n-experts -1)
-      0 0 0 0 0 0 0 0 0 #f)))
+      0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 (make-s32vector n-experts -1)
+      0 0 0 0 0 0 0 0 0 0 0 #f)))
 
 (def (pre-wired-transient-staging-close! (stg : pre-wired-transient-staging)) => :void
   (when (and (pre-wired-transient-staging? stg)
@@ -136,6 +150,13 @@
     (if (and (fx>= li 0) (fx< li (s32vector-length v)))
       (s32vector-ref v li)
       0)))
+
+;; Law 38 (`HC-1c`): Start a new wave epoch for distinct-wave tracking & rate-capped IOMMU promotes (`<= 4`).
+(def (pre-wired-transient-begin-wave! (stg : pre-wired-transient-staging)) => :void
+  (set! (pre-wired-transient-staging-wave-seq stg)
+    (fx+ (pre-wired-transient-staging-wave-seq stg) 1))
+  (set! (pre-wired-transient-staging-wave-promotes stg) 0)
+  (void))
 
 ;; Find the coldest unpinned, GPU-quiesced Tier-1 slot in `slots` (or `-1` if none).
 ;; Law 37 (`EG-1b`): When `is-prefill?` is `#t`, skips ALL decode-touched Tier-1 slots
@@ -222,12 +243,12 @@
          (live-v (pre-wired-transient-staging-layer-live-hot stg))
          (gfreq  (:- (vector-ref (pre-wired-transient-staging-ghost-freq-vec stg) li) :s32vector))
          (dtv-l  (:- (vector-ref (pre-wired-transient-staging-decode-touch-vec stg) li) :s32vector))
+         (wtc-l  (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
+         (wte-l  (:- (vector-ref (pre-wired-transient-staging-wave-touch-ep-vec stg) li) :s32vector))
+         (wseq   (pre-wired-transient-staging-wave-seq stg))
          (pf?    (or is-prefill? (fx> batch 16)))
-         ;; Law 37 (`EG-1b`): Hysteresis `>= decodeFreqBoost + 2` (`6`) prevents 1-shot cold decode
-         ;; misses (`gf = 5`) from thrashing IOMMU `slice-binds`, while 2-shot recurring decode
-         ;; experts (`gf >= 10`) immediately promote over capped prefill boilerplate (`freq = 1`)!
          (hyst   (fxmax (pre-wired-transient-staging-promote-hyst stg)
-                        (fx+ +eg-decode-freq-boost+ 2)))
+                        (fxmax +hc-min-promotion-hyst+ (fx+ +eg-decode-freq-boost+ 2))))
          (need-age? #f)
          (res-e  '())
          (miss-e '()))
@@ -257,11 +278,12 @@
               (set! miss-e (cons e miss-e))))))
       ordered-eids)
     (when need-age? (%age-layer-slots! stg slots cap))
-    ;; Pass 2: Classify cold misses via `BE-1b` + `EG-1b` Decode-Priority Shield!
+    ;; Pass 2: Classify cold misses via `BE-1b` + `EG-1b` + Law 38 (`HC-1c`) Zero-Thrash Rate-Capped Gate!
     (let ((bind-plans '())
           (unbind-sl  '())
           (trans-e    '())
           (reserved   '())
+          (layer-prom 0)
           (live-n     (s32vector-ref live-v li)))
       (for-each
         (lambda (e)
@@ -270,8 +292,15 @@
                           1))
                  (inc   (eg-wave-freq-increment pf? batch raw-c))
                  (gf    (fxmin +eg-slot-freq-cap+ (fx+ (s32vector-ref gfreq e) inc)))
-                 (free-s (%find-free-slot slots cap reserved)))
+                 ;; Law 38 (`HC-1c`): Prefill fills at most half of Tier-1 (`cap / 2`), reserving
+                 ;; the upper half as zero-eviction free Hot-Core slots exclusively for Decode!
+                 (free-s (if (and pf? (fx>= live-n (fxquotient cap 2)))
+                           -1
+                           (%find-free-slot slots cap reserved))))
             (s32vector-set! gfreq e gf)
+            (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
+              (s32vector-set! wte-l e wseq)
+              (s32vector-set! wtc-l e (fxmin 255 (fx+ (s32vector-ref wtc-l e) 1))))
             (if (fx>= free-s 0)
               ;; `'fill-free-hot-core`: zero evictions!
               (let* ((sl (:- (vector-ref slots free-s) pre-wired-pool-slot))
@@ -293,25 +322,26 @@
                 (set! reserved (cons free-s reserved))
                 (set! bind-plans (cons (cons e free-s) bind-plans))
                 (set! res-e (cons e res-e)))
-              ;; Tier-1 full: check `BE-1b` + `EG-1b` decode-priority promotion gate vs transient bypass!
+              ;; Tier-1 full: Law 38 (`HC-1c`) rate-capped + multi-wave persistence gate!
               (let-values (((vic vf) (%find-coldest-quiesced-slot slots dtv-l pf? cap wave-ep comp reserved)))
                 (let* ((vic-sl  (and (fx>= vic 0) (:- (vector-ref slots vic) pre-wired-pool-slot)))
                        (vic-e   (if vic-sl (pre-wired-pool-slot-expert-id vic-sl) -1))
                        (vic-dt? (and (fx>= vic-e 0) (not (fx= (s32vector-ref dtv-l vic-e) 0))))
-                       (can-p?  (and vic-sl
-                                     (eg-decode-priority-can-promote?
-                                       pf? batch vic-dt? gf vf hyst
-                                       (pre-wired-pool-slot-last-gpu-epoch vic-sl) comp #f)))
-                       (act     (if can-p?
-                                  (belady-classify-cold-miss
-                                    0 gf vf hyst
-                                    (pre-wired-pool-slot-last-gpu-epoch vic-sl)
-                                    comp #f)
+                       (dwaves  (s32vector-ref wtc-l e))
+                       (hc-act  (if (and vic-sl
+                                         (eg-decode-priority-can-promote?
+                                           pf? batch vic-dt? gf vf hyst
+                                           (pre-wired-pool-slot-last-gpu-epoch vic-sl) comp #f))
+                                  (hc-decide-cold-expert-action
+                                    pf? batch #f
+                                    layer-prom (pre-wired-transient-staging-wave-promotes stg)
+                                    dwaves gf vf hyst
+                                    (pre-wired-pool-slot-last-gpu-epoch vic-sl) comp)
                                   'stage-transient-bypass)))
                   (when (and pf? (fx< vic 0))
                     (set! (pre-wired-transient-staging-prefill-shielded stg)
                       (fx+ (pre-wired-transient-staging-prefill-shielded stg) 1)))
-                  (if (eq? act 'promote-hot-core)
+                  (if (eq? hc-act 'promote-replace)
                     (let* ((sl    (:- vic-sl pre-wired-pool-slot))
                            (old-e (pre-wired-pool-slot-expert-id sl))
                            (ogpu  (pre-wired-pool-slot-last-gpu-epoch sl))
@@ -331,14 +361,21 @@
                       (unless pf? (s32vector-set! dtv-l e 1))
                       (s32vector-set! e2s e vic)
                       (s32vector-set! gfreq e 0)
+                      (s32vector-set! wtc-l e 0)
+                      (set! layer-prom (fx+ layer-prom 1))
+                      (set! (pre-wired-transient-staging-wave-promotes stg)
+                        (fx+ (pre-wired-transient-staging-wave-promotes stg) 1))
                       (set! (pre-wired-transient-staging-hot-core-promotes stg)
                         (fx+ (pre-wired-transient-staging-hot-core-promotes stg) 1))
                       (set! reserved (cons vic reserved))
                       (set! unbind-sl (cons vic unbind-sl))
                       (set! bind-plans (cons (cons e vic) bind-plans))
                       (set! res-e (cons e res-e)))
-                    ;; `'stage-transient-bypass`: ZERO Hot-Core eviction, ZERO IOMMU churn!
-                    (set! trans-e (cons e trans-e))))))))
+                    (begin
+                      (unless pf?
+                        (set! (pre-wired-transient-staging-hc-cap-bypassed stg)
+                          (fx+ (pre-wired-transient-staging-hc-cap-bypassed stg) 1)))
+                      (set! trans-e (cons e trans-e)))))))))
         (reverse miss-e))
       (values (reverse res-e) (reverse trans-e) (reverse bind-plans) (reverse unbind-sl)))))
 
@@ -416,6 +453,54 @@
               (set! (pre-wired-transient-staging-madvise-prefetches stg)
                 (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
               (lp (cdr xs) (fx+ issued 1)))))))))
+
+;; Law 38 (`HC-1d`): Capture compact Top-K decode-affinity expert signature per layer (`<= 8` / layer).
+(def (pre-wired-transient-snapshot-affinity
+       (stg : pre-wired-transient-staging)
+       (pool : pre-wired-pool-state)) => :vector
+  (let* ((nl  (pre-wired-transient-staging-n-layers stg))
+         (E   (pre-wired-transient-staging-n-experts stg))
+         (out (make-vector nl '())))
+    (do ((li 0 (fx+ li 1))) ((fx>= li nl) out)
+      (let* ((gfreq (:- (vector-ref (pre-wired-transient-staging-ghost-freq-vec stg) li) :s32vector))
+             (wtc   (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
+             (pairs '()))
+        (do ((e 0 (fx+ e 1))) ((fx>= e E))
+          (let ((w (fx+ (s32vector-ref gfreq e) (fx* 4 (s32vector-ref wtc e)))))
+            (when (and (fx> w 0) (fx< (pre-wired-pool-lookup-slot pool li e) 0))
+              (set! pairs (cons (cons e w) pairs)))))
+        (let ((sorted (pre-wired-transient-sort-freq-desc pairs)))
+          (vector-set! out li
+            (hc-affinity-trim-topk (map car sorted) +hc-affinity-topk-per-layer+)))))))
+
+;; Law 38 (`HC-1d`): Non-blocking early-layer page-cache pre-warming (`0 B` extra wired RAM, `ΔSwapouts = 0`!).
+;; Bounded to early layers (`0..3`, `<= 2` experts/layer) so branch-switch mount stays `< 2 ms`,
+;; while GPU-overlapped `L -> L+1` co-router pre-advises cover deeper layers asynchronously.
+(def (pre-wired-transient-prewarm-affinity!
+       (stg : pre-wired-transient-staging)
+       (pool : pre-wired-pool-state)
+       (gu-paths : :vector) (gu-bases : :vector)
+       (dn-paths : :vector) (dn-bases : :vector)
+       (affinity-vec : :vector)) => :fixnum
+  (let* ((prog (pre-wired-transient-staging-prog stg))
+         (nl   (fxmin 4 (fxmin (pre-wired-transient-staging-n-layers stg) (vector-length affinity-vec))))
+         (gs   (pre-wired-transient-staging-gu-stride stg))
+         (ds   (pre-wired-transient-staging-dn-stride stg))
+         (tot  0))
+    (do ((li 0 (fx+ li 1))) ((fx>= li nl) tot)
+      (let ((gp (:- (vector-ref gu-paths li) :string))
+            (gb (:- (vector-ref gu-bases li) :integer))
+            (dp (:- (vector-ref dn-paths li) :string))
+            (db (:- (vector-ref dn-bases li) :integer)))
+        (for-each
+          (lambda (e)
+            (when (fx< (pre-wired-pool-lookup-slot pool li e) 0)
+              (gpu-prog-advise-file-range! prog gp (+ gb (* e gs)) gs)
+              (gpu-prog-advise-file-range! prog dp (+ db (* e ds)) ds)
+              (set! tot (fx+ tot 1))
+              (set! (pre-wired-transient-staging-hc-affinity-advises stg)
+                (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))))
+          (hc-affinity-trim-topk (:- (vector-ref affinity-vec li) :list) 2))))))
 
 (def (pre-wired-transient-chunk-by-n (xs : :list) (chunk-n : :fixnum)) => :list
   (let lp ((r xs) (acc '()))
@@ -548,4 +633,6 @@
       (two-tier-multi-mw       . ,(pre-wired-transient-staging-multi-mw-waves stg))
       (madvise-prefetches      . ,(pre-wired-transient-staging-madvise-prefetches stg))
       (eg-aging-sweeps         . ,(pre-wired-transient-staging-aging-sweeps stg))
-      (eg-prefill-shielded     . ,(pre-wired-transient-staging-prefill-shielded stg)))))
+      (eg-prefill-shielded     . ,(pre-wired-transient-staging-prefill-shielded stg))
+      (hc-cap-bypassed         . ,(pre-wired-transient-staging-hc-cap-bypassed stg))
+      (hc-affinity-advises     . ,(pre-wired-transient-staging-hc-affinity-advises stg)))))

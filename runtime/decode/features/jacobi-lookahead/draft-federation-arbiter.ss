@@ -63,6 +63,7 @@
     ((fx<= sn 1)
      (if (and (fx> tn 1) (not (eq? tj-tier 'miss))) 'trace-jit 'none))
     ((fx<= tn 1) 'suffix)
+    ((eq? tj-tier 'scoped-w16) 'trace-jit)
     ((eq? tj-tier 'hi6)
      (cond
        ((fx> tw sd) 'trace-jit)

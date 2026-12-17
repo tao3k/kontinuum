@@ -34,6 +34,7 @@
         "eagle-tree-draft-engine"
         "engine"
         "epistemic-trace-jit"
+        "holographic-scoped-trace-cache"
         "trace-jit-wave-bridge"
         "epistemic-context-wave-bridge"
         "epistemic-wave-governor"
