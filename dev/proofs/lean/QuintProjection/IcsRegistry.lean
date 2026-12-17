@@ -62,12 +62,13 @@ import QuintProjection.IcsTightMoeZeroSpillAndTitleColdSubsliceSpec
 import QuintProjection.IcsSingleAuthorityCoroutingAndMconeBulkPrefillSpec
 import QuintProjection.IcsLineageDemandExpertHotReloadSpec
 import QuintProjection.IcsExpertBaseCoreAndAscentDynamicSpec
+import QuintProjection.IcsPreMountColdHydrationAndTopicLifecycleSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (63/63 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (64/64 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -326,6 +327,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_expert_base_core_and_ascent_dynamic_spec.qnt"
       "ics_expert_base_core_and_ascent_dynamic_spec"
-      (fun _ => IcsExpertBaseCoreAndAscentDynamic.artifact) ]
+      (fun _ => IcsExpertBaseCoreAndAscentDynamic.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_pre_mount_cold_hydration_and_topic_lifecycle_spec.qnt"
+      "ics_pre_mount_cold_hydration_and_topic_lifecycle_spec"
+      (fun _ => IcsPreMountColdHydrationAndTopicLifecycle.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -17,6 +17,7 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/lineage-demand-expert-hot-reload
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
+        :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         "device-program.ss"
@@ -37,6 +38,7 @@
   expert-unbind-all-layers-ascent!
   expert-fill-free-dynamic-layers!
   expert-bind-base-core-layers!
+  expert-promote-base-core-slot!
   expert-sediment-save!
   expert-sediment-load
   expert-decode-layer-top-lists!)
@@ -352,10 +354,13 @@
           (values rem-n def-n))))))
 
 ;; Reclaim epoch-quiesced `safe_evict` dynamic slots across all `L` layers via `:gerbil-ascent`.
+;; Optional `protect-eids-vec` injects incoming-cut experts into `causal_active` (`desired-eids`)
+;; so departed-cut reclamation (`ND-12a`) never evicts an expert needed by the incoming cut.
 (def (expert-unbind-all-layers-ascent!
        (drv : pre-wired-expert-slab-driver) (n-layers : :fixnum)
        (base-cap : :fixnum) (floor-count : :fixnum)
-       active-overlays-ht retracted-vec (max-removes-per-layer : :fixnum))
+       active-overlays-ht retracted-vec (max-removes-per-layer : :fixnum)
+       protect-eids-vec: (protect-eids-vec #f))
   (let ((tot-rem 0) (tot-def 0))
     (do ((li 0 (fx+ li 1))) ((fx>= li n-layers) (values tot-rem tot-def))
       (let ((des-ls '())
@@ -363,6 +368,9 @@
                       (map (lambda (x) (if (pair? x) (:- (car x) :fixnum) (:- x :fixnum)))
                            (:- (vector-ref retracted-vec li) :list))
                       '())))
+        (when (and (vector? protect-eids-vec) (fx< li (vector-length protect-eids-vec)))
+          (for-each (lambda (x) (set! des-ls (cons (if (pair? x) (car x) x) des-ls)))
+                    (vector-ref protect-eids-vec li)))
         (when active-overlays-ht
           (hash-for-each
             (lambda (_k ov)
@@ -378,16 +386,19 @@
           (set! tot-def (fx+ tot-def def)))))))
 
 ;; Lazy-load overlay experts directly into FREE dynamic Tier-1 slots `[base-cap .. cap - 1]`
-;; (`0` evictions, `free-fills > 0`).
+;; with targeted slice `MADV_WILLNEED` (`0` evictions, `free-fills > 0`).
 (def (expert-fill-free-dynamic-layers!
        (drv : pre-wired-expert-slab-driver) (n-layers : :fixnum) (n-experts : :fixnum)
        (base-cap : :fixnum) (layer-eids-vec : :vector) (max-free-per-layer : :fixnum)) => :fixnum
-  (let* ((pool   (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+  (let* ((prog   (pre-wired-expert-slab-driver-prog drv))
+         (pool   (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg    (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
          (lays   (pre-wired-expert-slab-driver-layers drv))
          (cap    (pre-wired-pool-state-cap-per-layer pool))
          (live-v (pre-wired-transient-staging-layer-live-hot stg))
          (hcnts  (pre-wired-pool-state-hot-counts pool))
+         (gs     (pre-wired-transient-staging-gu-stride stg))
+         (ds     (pre-wired-transient-staging-dn-stride stg))
          (tot-f  0))
     (do ((li 0 (fx+ li 1))) ((fx>= li n-layers) tot-f)
       (let* ((lay    (:- (vector-ref lays li) pre-wired-slab-layer))
@@ -406,7 +417,13 @@
                   (let ((fs (expert-find-free-t1-slot slots base-cap cap res)))
                     (when (fx>= fs 0)
                       (let* ((sl (:- (vector-ref slots fs) pre-wired-pool-slot))
-                             (tk (fx+ (pre-wired-pool-state-tick-counter pool) 1)))
+                             (tk (fx+ (pre-wired-pool-state-tick-counter pool) 1))
+                             (gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
+                             (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
+                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
+                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
+                        (set! (pre-wired-transient-staging-hc-affinity-advises stg)
+                          (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))
                         (set! (pre-wired-pool-state-tick-counter pool) tk)
                         (set! (pre-wired-pool-slot-expert-id sl) eid)
                         (set! (pre-wired-pool-slot-freq sl) sc)
@@ -463,6 +480,7 @@
                  (raw-ls (if (fx< li (vector-length layer-eids-vec))
                            (:- (vector-ref layer-eids-vec li) :list)
                            '()))
+                 (adv-s  (make-vector bcap #f))
                  (binds  '())
                  (next-s 0))
             (let lp ((xs raw-ls))
@@ -486,6 +504,7 @@
                         ;; Targeted `MADV_WILLNEED` ONLY for this Base-Core expert's slices (`ΔSwapouts = 0`!).
                         (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
                         (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
+                        (vector-set! adv-s next-s #t)
                         (set! tot-a (fx+ tot-a 2))
                         (set! (pre-wired-transient-staging-hc-affinity-advises stg)
                           (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))
@@ -504,9 +523,102 @@
                         (set! tot-b (fx+ tot-b 1))
                         (set! next-s (fx+ next-s 1))))))
                 (lp (cdr xs))))
+            ;; `ND-12c`: Also advise any already-resident Base-Core slot `[0 .. bcap - 1]`
+            ;; populated during cold calibration so `advs == 2 * L * bound` deterministically!
+            (do ((s 0 (fx+ s 1))) ((fx>= s bcap))
+              (unless (vector-ref adv-s s)
+                (let* ((sl  (:- (vector-ref slots s) pre-wired-pool-slot))
+                       (eid (pre-wired-pool-slot-expert-id sl)))
+                  (when (and (fx>= eid 0) (fx< eid E))
+                    (let ((gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
+                          (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
+                      (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
+                      (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
+                      (set! tot-a (fx+ tot-a 2))
+                      (set! (pre-wired-transient-staging-hc-affinity-advises stg)
+                        (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1)))))))
             (when (pair? binds)
               (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay (reverse binds) '()))))
         (values tot-b tot-a)))))
+
+;; `ND-12c`: Online cross-topic Base-Core promotion into a non-floor Base-Core slot
+;; `[floor-count .. base-cap - 1]` under strict quiescence & zero slot aliasing.
+(def (expert-promote-base-core-slot!
+       (drv : pre-wired-expert-slab-driver) (li : :fixnum) (cand-eid : :fixnum)
+       (distinct-scopes : :fixnum) (min-promo-scopes : :fixnum)
+       (floor-count : :fixnum) (base-cap : :fixnum)
+       (cand-stability : :fixnum) (stability-vec : :s32vector)
+       (tenant-match? : :boolean) (digest-match? : :boolean)) => :boolean
+  (let* ((prog     (pre-wired-expert-slab-driver-prog drv))
+         (pool     (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+         (stg      (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
+         (lay      (:- (vector-ref (pre-wired-expert-slab-driver-layers drv) li) pre-wired-slab-layer))
+         (slots    (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
+         (e2s      (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
+         (E        (pre-wired-pool-state-n-experts pool))
+         (cap      (pre-wired-pool-state-cap-per-layer pool))
+         (comp-ep  (pre-wired-pool-state-completed-epoch pool))
+         (next-wep (fx+ (pre-wired-expert-slab-driver-wave-epoch drv) 1))
+         (live-v   (pre-wired-transient-staging-layer-live-hot stg))
+         (hcnts    (pre-wired-pool-state-hot-counts pool))
+         (gs       (pre-wired-transient-staging-gu-stride stg))
+         (ds       (pre-wired-transient-staging-dn-stride stg))
+         (cur-s    (if (and (fx>= cand-eid 0) (fx< cand-eid E)) (s32vector-ref e2s cand-eid) -2)))
+    (if (or (fx< cand-eid 0) (fx>= cand-eid E) (fx<= base-cap floor-count) (fx> base-cap cap)
+            (and (fx>= cur-s 0) (fx< cur-s base-cap)))
+      #f
+      ;; Pick weakest quiescent non-floor Base-Core slot `[floor-count .. base-cap - 1]`.
+      (let ((best-s -1) (best-vs 1000000000))
+        (do ((s floor-count (fx+ s 1))) ((fx>= s base-cap))
+          (let* ((sl (:- (vector-ref slots s) pre-wired-pool-slot))
+                 (ve (pre-wired-pool-slot-expert-id sl))
+                 (vs (if (and (fx>= ve 0) (fx< ve E)) (s32vector-ref stability-vec ve) 0)))
+            (when (and (fx< vs best-vs)
+                       (nd12-base-core-promotion-admissible?
+                         distinct-scopes min-promo-scopes s floor-count base-cap cap
+                         cand-stability vs
+                         (pre-wired-pool-slot-last-gpu-epoch sl) comp-ep
+                         (pre-wired-pool-slot-pinned-wave-epoch sl) next-wep
+                         tenant-match? digest-match?))
+              (set! best-s s)
+              (set! best-vs vs))))
+        (if (fx< best-s 0)
+          #f
+          ;; If `cand-eid` is resident in a dynamic slot `cur-s >= base-cap`, ensure `cur-s` is quiescent too.
+          (let ((unb '()))
+            (when (fx>= cur-s base-cap)
+              (let ((dsl (:- (vector-ref slots cur-s) pre-wired-pool-slot)))
+                (if (or (fx> (pre-wired-pool-slot-last-gpu-epoch dsl) comp-ep)
+                        (fx>= (pre-wired-pool-slot-pinned-wave-epoch dsl) next-wep))
+                  (set! best-s -1)
+                  (begin
+                    (set! (pre-wired-pool-slot-expert-id dsl) -1)
+                    (set! (pre-wired-pool-slot-freq dsl) 0)
+                    (set! (pre-wired-pool-slot-hot? dsl) #f)
+                    (set! unb (list cur-s))))))
+            (if (fx< best-s 0)
+              #f
+              (let* ((bsl   (:- (vector-ref slots best-s) pre-wired-pool-slot))
+                     (old-e (pre-wired-pool-slot-expert-id bsl))
+                     (live0 (s32vector-ref live-v li))
+                     (delta (fx- (if (fx< old-e 0) 1 0) (if (pair? unb) 1 0)))
+                     (live1 (fxmax 0 (fxmin cap (fx+ live0 delta))))
+                     (tk    (fx+ (pre-wired-pool-state-tick-counter pool) 1))
+                     (gu-o  (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) cand-eid gs))
+                     (dn-o  (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) cand-eid ds)))
+                (when (and (fx>= old-e 0) (fx< old-e E)) (s32vector-set! e2s old-e -1))
+                (set! (pre-wired-pool-state-tick-counter pool) tk)
+                (set! (pre-wired-pool-slot-expert-id bsl) cand-eid)
+                (set! (pre-wired-pool-slot-freq bsl) (fxmax 8 (fxmin 24 cand-stability)))
+                (set! (pre-wired-pool-slot-last-used-tick bsl) tk)
+                (set! (pre-wired-pool-slot-hot? bsl) #t)
+                (s32vector-set! e2s cand-eid best-s)
+                (s32vector-set! live-v li live1)
+                (s32vector-set! hcnts li live1)
+                (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-o gs)
+                (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-o ds)
+                (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay (list (cons cand-eid best-s)) unb)
+                #t))))))))
 
 ;; ============================================================================
 ;; 4. Signed Persistent Base-Core & Lineage Sediment Store (`ND-11d`)

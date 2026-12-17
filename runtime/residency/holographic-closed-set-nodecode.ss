@@ -19,6 +19,7 @@
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
+        :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
@@ -383,24 +384,32 @@
                                (lp (cdr xs) (append acc (:- (vector-ref (car xs) 7) :list)))))))
              (cnt-u      (length union-toks))
              (v-sh       (nd-shortlist-stride-padded-len cnt-u vocab))
-             (b-tot      (fx+ p-len sum-suf)))
-        (if (or (not all-valid?) (fx<= v-sh 0)
-                (not (nd3-multi-closed-set-coalesce-admissible?
-                       n-holes p-len sum-suf cnt-u pos0 max-seq stale-in-cut has-rec? has-ple?)))
+             (direct?    (and all-valid? (fx> v-sh 0)
+                              (nd3-multi-closed-set-coalesce-admissible?
+                                n-holes p-len sum-suf cnt-u pos0 max-seq stale-in-cut has-rec? has-ple?)))
+             (preadv?    (and all-valid? (fx> v-sh 0) (not direct?)
+                              (nd12-prefix-preadvance-coalesce-admissible?
+                                n-holes p-len sum-suf cnt-u pos0 max-seq stale-in-cut has-rec? has-ple?)))
+             (eff-pfx    (if preadv? (list (list-ref shared-pfx (fx- p-len 1))) shared-pfx))
+             (eff-p-len  (if preadv? 1 p-len))
+             (b-tot      (fx+ eff-p-len sum-suf))
+             (eff-pos0   (if preadv? (fx+ pos0 (fx- p-len 1)) pos0)))
+        (if (not (or direct? preadv?))
           (values #f '())
-          ;; 2. Pack block-diagonal prefix-shared tree (`parent[start_h] = p-len - 1`, `0` cross-hole leak!).
+          ;; 2. Pack block-diagonal prefix-shared tree (`parent[start_h] = eff-p-len - 1`, `0` cross-hole leak!).
+          ;; For `ND-12d` (`preadv?`), pre-advance `P[0 .. p-len - 2]` in 1 wave and root tree at `P[p-len - 1]`.
           (let* ((v-toks (make-s32vector b-tot 0))
                  (v-pars (make-s32vector b-tot -1))
                  (spines (make-s32vector n-holes 0))
                  (st     (make-emmu-kv-tree max-seq)))
-            (let lp ((xs shared-pfx) (i 0))
+            (let lp ((xs eff-pfx) (i 0))
               (when (pair? xs)
                 (s32vector-set! v-toks i (:- (car xs) :fixnum))
                 (s32vector-set! v-pars i (fx- i 1))
                 (lp (cdr xs) (fx+ i 1))))
-            (let lp ((xs prepared) (hi 0) (cur p-len) (smask 0) (min-sp b-tot))
+            (let lp ((xs prepared) (hi 0) (cur eff-p-len) (smask 0) (min-sp b-tot))
               (if (null? xs)
-                (if (not (emmu-kv-stage-tree! st pos0 v-toks v-pars b-tot #f #f #f))
+                (if (not (emmu-kv-stage-tree! st eff-pos0 v-toks v-pars b-tot #f #f #f))
                   (values #f '())
                   (let* ((lmB      (fx- b-tot min-sp))
                          (sl-u32   (make-u32vector v-sh 0))
@@ -427,12 +436,15 @@
                               (lambda ()
                                 (let* ((run-fn
                                          (lambda ()
+                                           (when preadv?
+                                             (let ((head-toks (%take-n shared-pfx (fx- p-len 1))))
+                                               (model-session-prefill-delta! sess (%list->s32 head-toks) eff-pos0)))
                                            (parameterize ((current-fused-prefill-spine-row min-sp)
                                                           (current-nd3-spine-mask smask))
                                              (let* ((r0 (gpu-prog-begin-wave!
                                                           prog (emmu-kv-tree-state-eff-tokens st)
                                                           b-tot 0 (emmu-kv-tree-state-plan-u8 st)))
-                                                    (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops b-tot pos0 1 0) -1))
+                                                    (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops b-tot eff-pos0 1 0) -1))
                                                     (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
                                                (gpu-prog-release-tickets! prog)
                                                (if (fx= r1 0) (gpu-prog-end-wave! prog b-tot 1 0 out-v st4) -1)))))
@@ -472,7 +484,7 @@
                                                 (let* ((win-tid (:- (list-ref fts wi) :fixnum))
                                                        (mb      (fxmax 0 (fx- wb rb)))
                                                        (r-h     (nd-prob-bp->risk-lcb-mnats wb))
-                                                       (w-tag   (if (fx= hi2 0) 1 0))
+                                                       (w-tag   (if (fx= hi2 0) (if preadv? 2 1) 0))
                                                        (next-al
                                                          (let filt ((cs al1) (fa '()))
                                                            (if (null? cs) (reverse fa)
@@ -496,7 +508,7 @@
                                                                (cons (cons hid
                                                                        (make-nd-closed-set-result
                                                                          #t +nd-action-shortlist-collapse+
-                                                                         'nd3-coalesced-tree-shortlist
+                                                                         (if preadv? 'nd12-preadvance-coalesced-shortlist 'nd3-coalesced-tree-shortlist)
                                                                          (car w) (model-session-encode-text sess (car w))
                                                                          1 w-tag r-h wb mb per-ms))
                                                                      out-acc))))
@@ -510,7 +522,7 @@
                                                                      acc-r)))
                                                        (gpu-prog-set-pos! prog pos0)
                                                        (res-lp (cdr ps) (fx+ hi2 1) nr (cons (cons hid solo) out-acc)))))))))))))))
-                              (lambda () (graph-tape-set-shortlist! tenc old-b old-l)))
+                              (lambda () (gpu-prog-set-pos! prog pos0) (graph-tape-set-shortlist! tenc old-b old-l)))
                             (gpu-prog-free-buf! prog sl-buf)))))))
                 (let* ((pv (car xs))
                        (br (:- (vector-ref pv 8) :list))
@@ -520,7 +532,7 @@
                     (when (pair? ys)
                       (let ((idx (fx+ cur k)))
                         (s32vector-set! v-toks idx (:- (car ys) :fixnum))
-                        (s32vector-set! v-pars idx (if (fx= k 0) (fx- p-len 1) (fx- idx 1))))
+                        (s32vector-set! v-pars idx (if (fx= k 0) (fx- eff-p-len 1) (fx- idx 1))))
                       (fill (cdr ys) (fx+ k 1))))
                   (s32vector-set! spines hi sp)
                   (lp (cdr xs) (fx+ hi 1) (fx+ cur bl)

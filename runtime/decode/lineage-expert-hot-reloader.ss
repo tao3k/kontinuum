@@ -38,6 +38,7 @@
   lineage-expert-reloader-flush-epoch!
   lineage-expert-reloader-save-sediment!
   lineage-expert-reloader-load-sediment!
+  lineage-expert-reloader-collect-strata
   lineage-expert-reloader-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -490,7 +491,7 @@
 ;; 4. Proactive Pre-Wave Trigger (`ND-10a..10d` + `ND-11c`/`ND-11d`)
 ;; ============================================================================
 
-(def (%collect-admissible-strata
+(def (lineage-expert-reloader-collect-strata
        (r : lineage-expert-reloader) (tenant-h : :integer) (epoch : :fixnum)
        (branch : :fixnum) (cut-digest : :integer) (focal-ids : :list)
        (precedence-list : :list) (shadowed-ids : :list) (external-defeats : :list)
@@ -593,7 +594,7 @@
              (values 0 0 0))
             (else
              (let-values (((strata sem-hit?)
-                           (%collect-admissible-strata
+                           (lineage-expert-reloader-collect-strata
                              r tenant-h corpus-epoch active-branch cut-digest
                              focal-ids precedence-list shadowed-ids external-defeats
                              stale-in-cut clamped graph-index

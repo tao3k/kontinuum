@@ -179,6 +179,7 @@
         "expert-trigger"
         "expert-lazy-loader"
         "lineage-expert-hot-reloader"
+        "topic-expert-lifecycle"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"

@@ -19,17 +19,16 @@
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
+        (only-in :tao3k/kontinuum/runtime/decode/topic-expert-lifecycle
+                 topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!)
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
         "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss"
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
-        (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
-                 current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
-        (only-in :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
-                 nd8-pure-attn-cut-coalesce-admissible?)
-        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
-                 c4-rewriter-stack-active-certified-super32)
+        (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
+        (only-in :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice nd8-pure-attn-cut-coalesce-admissible?)
+        (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-set-certificate! certified-super32-bank-set-org-anchors!
@@ -451,7 +450,8 @@
 (def (%resolve-and-mount-turn-cut!
        (csess : epistemic-causal-cut-session) raw-query (prompt-text : :string)
        (query-vt : :fixnum) (query-kt : :fixnum) (active-branch : :fixnum) (max-hops : :fixnum)
-       tenant cert (external-defeats : :list) (enable-folding? : :boolean))
+       tenant cert (external-defeats : :list) (enable-folding? : :boolean)
+       stale-in-cut: (stale-in-cut : :fixnum := 0))
   (using (ls csess :- epistemic-causal-cut-session)
     (let* ((dom  (ics-tenant-scope-domain-id tenant))
            (mht  (current-nd7-turn-cut-memo))
@@ -483,14 +483,19 @@
                (c4-ms (flmax 0.0 (fl- (%now-ms) tc0))))
           (if (not (epistemic-causal-cut-plan-admitted? cplan))
             (values cplan c4-ms #f 0.0 0 0 #f)
-            (let-values (((hit? mnt-ms pf-base evals proj-ht)
-                          (%ensure-causal-cut-mounted! csess cplan cert raw-query prompt-text enable-folding?)))
-              (when (hash-table? mht)
-                (hash-put! mht raw-query
-                  (vector ls.corpus-epoch query-vt query-kt active-branch max-hops
-                          raw-query dom external-defeats cert enable-folding?
-                          cplan ls.active-cut-digest proj-ht)))
-              (values cplan c4-ms hit? mnt-ms pf-base evals proj-ht))))))))
+            (begin
+              (topic-lifecycle-pre-mount-hydrate!
+                prog dom ls.corpus-epoch active-branch (epistemic-causal-cut-plan-mount-order-ids cplan)
+                (epistemic-causal-cut-plan-focal-ids cplan) (epistemic-causal-cut-plan-precedence-list cplan)
+                (epistemic-causal-cut-plan-shadowed-ids cplan) external-defeats stale-in-cut: stale-in-cut graph-index: ls.graph-index)
+              (let-values (((hit? mnt-ms pf-base evals proj-ht)
+                            (%ensure-causal-cut-mounted! csess cplan cert raw-query prompt-text enable-folding?)))
+                (when (hash-table? mht)
+                  (hash-put! mht raw-query
+                    (vector ls.corpus-epoch query-vt query-kt active-branch max-hops
+                            raw-query dom external-defeats cert enable-folding?
+                            cplan ls.active-cut-digest proj-ht)))
+                (values cplan c4-ms hit? mnt-ms pf-base evals proj-ht)))))))))
 
 ;; 3. Scale-Free Epistemic Causal-Cut Query + Anti-Chatter Turn Output Commit
 
@@ -506,7 +511,7 @@
     (let-values (((cplan c4-ms hit? mnt-ms pf-base evals proj-ht)
                   (%resolve-and-mount-turn-cut!
                     csess raw-query prompt-text query-vt query-kt active-branch max-hops
-                    tenant cert external-defeats enable-folding?)))
+                    tenant cert external-defeats enable-folding? stale-in-cut: stale-in-cut)))
       (let ((log-t (epistemic-causal-cut-plan-logical-est-tokens cplan)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (make-epistemic-causal-cut-query-report
@@ -536,7 +541,8 @@
                             ls.active-cut-len q-toks prompt-text max-tokens cert tenant cplan
                             proj-ht ls.raw-text-by-id th-pr th-del (%active-super32-bank drv)
                             enable-thinking?)))
-              (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
+              (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
+                (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|")))
               (when ls.active-branch-key-opt
                 (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
               (let* ((arec  (and evict-chatter?
@@ -713,12 +719,9 @@
 (def (epistemic-chat-causal-cut-release! (csess : epistemic-causal-cut-session)) => :void
   (using (ls csess :- epistemic-causal-cut-session)
     (let ((pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge ls.drv))))
-      (hc-branch-kv-cache-flush-all!
-        ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv)) -1)
+      (hc-branch-kv-cache-flush-all! ls.branch-kv-cache (model-session-graph (epistemic-chat-driver-sess ls.drv)) -1)
       (%release-prefix-gdn-slots! pool ls.mounted-prefix-entries)
-      (set! ls.mounted-prefix-entries '())
-      (set! ls.gdn-tip-slot-id -1)
-      (set! ls.gdn-tip-clean? #f)))
+      (set! ls.mounted-prefix-entries '()) (set! ls.gdn-tip-slot-id -1) (set! ls.gdn-tip-clean? #f)))
   (void))
 
 ;; `ND-1c`: Unified Scale-Free `KONTGAR1` x Quotient-DFA Closed-Set `K = 0` No-Decode!
@@ -731,24 +734,18 @@
        stale-in-cut: (stale-in-cut : :fixnum := 0) max-risk-mnats: (max-risk-mnats : :fixnum := 105)) => nd-closed-set-result
   (using (ls csess :- epistemic-causal-cut-session)
     (let-values (((cplan _c4 _hit _mnt _pf _ev _pht)
-                  (%resolve-and-mount-turn-cut!
-                    csess raw-query prompt-text query-vt query-kt active-branch max-hops
-                    tenant cert external-defeats enable-folding?)))
+                  (%resolve-and-mount-turn-cut! csess raw-query prompt-text query-vt query-kt active-branch max-hops tenant cert external-defeats enable-folding? stale-in-cut: stale-in-cut)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (make-nd-closed-set-result #f 2 'cut-not-admitted "" '() 0 0 0 0 0 0.0)
-        (let* ((drv   ls.drv)
-               (sess  (epistemic-chat-driver-sess drv))
-               (prog  (model-session-graph sess))
-               (pool  (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
-               (q-raw (fp-session-memo-encode-query!
-                        ls.fp-memo sess prompt-text ls.active-cut-len #f ls.corpus-epoch))
+        (let* ((drv ls.drv) (sess (epistemic-chat-driver-sess drv)) (prog (model-session-graph sess))
+               (pool (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+               (q-raw (fp-session-memo-encode-query! ls.fp-memo sess prompt-text ls.active-cut-len #f ls.corpus-epoch))
                (th-pr (%probe-empty-thought-suffixes! csess))
                (th-dl (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) q-raw))
                (q-tks (if (pair? th-dl) (append q-raw th-dl) q-raw)))
           (set! ls.gdn-tip-clean? #f)
           (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'closed-set-collapse stale-in-cut)
-          (let ((res (nd-execute-closed-set-collapse!
-                       drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
+          (let ((res (nd-execute-closed-set-collapse! drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
             (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
             (if (nd-closed-set-result-collapsed? res)
               (set! (fp-session-memo-closed-set-hits ls.fp-memo) (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
@@ -770,7 +767,7 @@
     (let-values (((cplan _c4 _hit _mnt _pf _ev _pht)
                   (%resolve-and-mount-turn-cut!
                     csess raw-query (if (pair? prompt-texts) (car prompt-texts) "")
-                    query-vt query-kt active-branch max-hops tenant cert external-defeats enable-folding?)))
+                    query-vt query-kt active-branch max-hops tenant cert external-defeats enable-folding? stale-in-cut: stale-in-cut)))
       (if (not (epistemic-causal-cut-plan-admitted? cplan))
         (values #f '())
         (let* ((sess  (epistemic-chat-driver-sess ls.drv))

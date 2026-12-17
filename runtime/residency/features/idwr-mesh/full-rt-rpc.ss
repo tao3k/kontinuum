@@ -36,6 +36,8 @@
                  pre-wired-expert-slab-driver-for-prog)
         (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
+        (only-in :tao3k/kontinuum/runtime/decode/topic-expert-lifecycle
+                 topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!)
         (only-in :tao3k/kontinuum/profiles/inference/gemma-family
                  Gemma4Moe26BExpertResidencyProfile.)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
@@ -292,8 +294,9 @@
                               (dynamic-wind
                                 void
                                 (lambda ()
-                                  (let* ((toks (model-session-encode-text rt "The system status summary is nominal and ready."))
-                                         (n    (fxmin 8 (length toks))))
+                                  (let* ((toks (model-session-encode-text
+                                                 rt "The system status summary is nominal and ready. Telemetry voltage and latency metrics remain within operating bounds."))
+                                         (n    (fxmin 16 (length toks))))
                                     (when (fx> n 0)
                                       (let ((sv (make-s32vector n 0)))
                                         (let lp ((xs toks) (i 0))
@@ -448,6 +451,12 @@
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
               (let ((c4-pre (full-rt-worker-ctx-c4-stack st))) (when (c4-rewriter-stack? c4-pre) (c4-rewriter-stack-on-turn-reset! c4-pre)))
+              ;; `ND-12b`: Free-topic automatic `:gerbil-ascent` Remove & topic-recall Expand BEFORE prefill Layer 0!
+              (let ((rt-pre (full-rt-worker-ctx-rt st)))
+                (when rt-pre
+                  (topic-lifecycle-begin-turn!
+                    (model-session-graph rt-pre) turns-str (full-rt-worker-ctx-live-kv-len st)
+                    tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)))
               (let-values (((ntoks saved-toks) (parameterize ((current-enable-thinking? think-val)) (full-rt-worker-begin-chat-lcp-locked! st turns-str))))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
@@ -601,6 +610,9 @@
                              ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
                              (_kv-sync (unless (or use-span? use-ecc?)
                                          (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
+                             (_tl-cmit (topic-lifecycle-commit-turn!
+                                         prog (not (atomic-box-ref broken?))
+                                         sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))))
                              (eos-len (if (atomic-box-ref broken?) 0
                                           (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (host-os-port-footprint-kb) 1024)))
