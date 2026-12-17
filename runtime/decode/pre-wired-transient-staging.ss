@@ -24,6 +24,7 @@
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-compressor-mib
                  host-memory-telemetry-kernel-pressure-level
                  host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
@@ -34,6 +35,7 @@
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
+        :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         "device-program.ss")
 
 (export
@@ -606,13 +608,15 @@
   (let* ((tel    (host-os-detailed-memory-telemetry))
          (tram   (host-memory-telemetry-total-ram-mib tel))
          (eavail (host-memory-telemetry-effective-avail-mib tel))
+         (comp   (host-memory-telemetry-compressor-mib tel))
          (press  (host-memory-telemetry-kernel-pressure-level tel))
          (swp    (host-memory-telemetry-swapout-pages-per-s tel))
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
-         (sbud   (fp-safe-budget-mib eavail margin hcap um2a-fl press swp))
-         (be-cap (fp-safe-envelope-cap nl E K sbyte dkvmib smib eavail margin hcap um2a-fl press swp))
+         (sbud   (nd3-compressor-adjusted-budget-mib eavail margin hcap um2a-fl tram comp press swp))
+         (be-cap (nd3-compressor-adjusted-envelope-cap
+                   nl E K sbyte dkvmib smib eavail margin hcap um2a-fl tram comp press swp))
          (eff-c  (cond
                    ((fixnum? cap-ovr) (:- cap-ovr :fixnum))
                    ((fx> be-cap 0) be-cap)

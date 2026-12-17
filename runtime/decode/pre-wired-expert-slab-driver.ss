@@ -17,7 +17,7 @@
                  host-uma-weight-profile-active-working-set-mib)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/holographic-residency-corouting
-        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/full-line-nodecode-closure
+        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss"
@@ -370,7 +370,7 @@
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
                   (if fused?
-                    (nd-prune-fused-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) sp-row)
+                    (nd3-prune-fused-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) sp-row (current-nd3-spine-mask))
                     (belady-prune-envelope-batch! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv) liveh cap (hr-default-k-min K) pf? 1))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?

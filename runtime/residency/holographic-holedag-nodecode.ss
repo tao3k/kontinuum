@@ -27,6 +27,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
                  entropy-tree-governor-b1-bytes)
         :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
+        :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
@@ -209,6 +210,94 @@
                (pf-r  (if (epistemic-causal-cut-mcone-report-cut-cache-hit? mrep) 0 0)))
           (values outs wvs toks dms nans iso? pf-r))))))
 
+(def (%build-union-fold-table (hole-specs : :list) default-raw-query)
+  (let ((buckets (make-hash-table))
+        (out     (make-hash-table)))
+    (for-each
+      (lambda (h)
+        (let* ((hs (:- h nd2-hole-spec))
+               (rq (or (nd2-hole-spec-raw-query hs) default-raw-query))
+               (pt (nd2-hole-spec-prompt-text hs)))
+          (when (and (string? pt) (fx> (string-length pt) 0)
+                     (not (fx= (nd2-hole-spec-kind hs) +nd2-kind-skeleton+)))
+            (hash-put! buckets rq (cons pt (hash-ref buckets rq '()))))))
+      hole-specs)
+    (hash-for-each
+      (lambda (rq ps)
+        (hash-put! out rq (nd3-build-union-fold-prompt (reverse ps))))
+      buckets)
+    out))
+
+(def (%nd3-list-common-prefix (a : :list) (b : :list)) => :list
+  (let lp ((xs a) (ys b) (acc '()))
+    (if (and (pair? xs) (pair? ys) (fx= (:- (car xs) :fixnum) (:- (car ys) :fixnum)))
+      (lp (cdr xs) (cdr ys) (cons (car xs) acc))
+      (reverse acc))))
+
+(def (%nd3-lists-common-prefix (xss : :list)) => :list
+  (if (null? xss) '()
+    (let lp ((cur (cdr xss)) (pfx (:- (car xss) :list)))
+      (if (or (null? cur) (null? pfx)) pfx
+        (lp (cdr cur) (%nd3-list-common-prefix pfx (:- (car cur) :list)))))))
+
+;; Greedy `<= 64`-node bin-packer for `ND-3c` multi-hole closed-set tree waves.
+;; Sorts candidate holes shortest-first and packs maximal `>= 2`-hole subsets whose
+;; shared prefix + distinct suffixes fit cleanly within `+nd-max-fused-nodes+` (`64`).
+(def (%pack-coalescible-closed-batches (items : :list)) => :list
+  (let* ((sorted
+           (let slp ((xs items) (acc '()))
+             (if (null? xs) acc
+               (let ((cur (car xs)))
+                 (slp (cdr xs)
+                      (let ins ((ys acc))
+                        (if (or (null? ys)
+                                (fx<= (length (:- (vector-ref cur 1) :list))
+                                      (length (:- (vector-ref (car ys) 1) :list))))
+                          (cons cur ys)
+                          (cons (car ys) (ins (cdr ys))))))))))
+         (fits?
+           (lambda (grp)
+             (let* ((qs  (map (lambda (v) (:- (vector-ref v 1) :list)) grp))
+                    (pfx (%nd3-lists-common-prefix qs))
+                    (pl  (length pfx))
+                    (ss  (let lp ((r qs) (a 0))
+                           (if (null? r) a (lp (cdr r) (fx+ a (fxmax 1 (fx- (length (car r)) pl))))))))
+               (and (fx>= pl 1) (fx<= (fx+ pl ss) 64))))))
+    (let pack ((rem sorted) (batches '()))
+      (if (null? rem)
+        (reverse batches)
+        (let pick ((cur (list (car rem))) (rest (cdr rem)) (leftover '()))
+          (if (null? rest)
+            (let ((b (reverse cur)))
+              (pack (reverse leftover) (if (fx>= (length b) 2) (cons b batches) batches)))
+            (let ((cand (cons (car rest) cur)))
+              (if (fits? cand)
+                (pick cand (cdr rest) leftover)
+                (pick cur (cdr rest) (cons (car rest) leftover))))))))))
+
+(def (%tier-coalescible-closed-holes
+       (tier-hs : :list) default-raw-query (res-acc : :list)
+       (stale-in-cut : :fixnum) (acc-risk : :fixnum) (eff-mr : :fixnum)) => :list
+  (let lp ((xs tier-hs) (acc '()))
+    (if (null? xs)
+      (reverse acc)
+      (let* ((h     (:- (car xs) nd2-hole-spec))
+             (hk    (nd2-hole-spec-kind h))
+             (rq    (or (nd2-hole-spec-raw-query h) default-raw-query))
+             (cands (nd2-hole-spec-candidates h))
+             (deg   (length cands))
+             (deps  (nd2-hole-spec-deps h))
+             (stg   (nd2-hole-dispatch-stage
+                      hk deg #t #t stale-in-cut acc-risk
+                      (nd2-hole-spec-risk-estimate-mnats h) eff-mr
+                      #f #t (pair? deps) #t (nd2-hole-spec-upstream-defeaters h))))
+        (if (and (fx= stg +nd2-stage-closed-shortlist+)
+                 (equal? rq default-raw-query)
+                 (fx>= deg 2))
+          (let ((prompt (nd2-substitute-upstream-bindings (nd2-hole-spec-prompt-text h) deps res-acc)))
+            (lp (cdr xs) (cons (cons h prompt) acc)))
+          (lp (cdr xs) acc))))))
+
 ;; Execute a heterogeneous `K = 1` multi-hole `Hole-DAG` over a `10M+` `KONTGAR1` cut.
 (def (epistemic-chat-causal-cut-execute-holedag!
        (csess : epistemic-causal-cut-session)
@@ -227,10 +316,16 @@
        max-turn-risk-mnats: (max-turn-risk-mnats : :fixnum := +nd2-max-risk-mnats+)
        max-lanes:           (max-lanes : :fixnum := 6)) => nd2-holedag-report
   (using (ls csess :- epistemic-causal-cut-session)
-    (let ((t-start (%now-ms))
-          (res-ht  (make-hash-table-eq))
-          (ws      (epistemic-chat-driver-wave-sess ls.drv))
-          (eff-mr  (fxmin +nd2-max-risk-mnats+ (fxmax 0 max-turn-risk-mnats))))
+    (let* ((t-start (%now-ms))
+           (res-ht  (make-hash-table-eq))
+           (ws      (epistemic-chat-driver-wave-sess ls.drv))
+           (prog    (model-session-graph (epistemic-chat-driver-sess ls.drv)))
+           (has-r?  (and (gpu-prog-has-recurrent? prog) #t))
+           (has-p?  (and (gpu-prog-has-ple? prog) #t))
+           (uf-ht   (%build-union-fold-table hole-specs default-raw-query))
+           (eff-mr  (fxmin +nd2-max-risk-mnats+ (fxmax 0 max-turn-risk-mnats))))
+      ;; `ND-3b`: Bind per-section union fold prompts ONCE for the entire Hole-DAG turn (`0` toggles!).
+      (parameterize ((current-nd3-union-fold-table uf-ht))
       (let-values (((all-ok? tiers blocked-specs) (nd2-stratify-hole-dag hole-specs)))
         ;; Record all cycle / missing-dep / unresolved-defeater holes as fail-closed blocked (`ND-2a`)!
         (for-each
@@ -260,11 +355,84 @@
                 skel-n cl-n cl-w cl-esc fpv-n fpv-w mc-n mc-w (length blocked-specs)
                 tot-w tot-toks acc-risk pf-rep nan-tot wall-ms tot-dec-ms eff-tps ordered synth))
             ;; Process one topological tier (`0 = independent`, `1+ = upstream-resolved`)
-            (let hole-lp ((hs (car rem-tiers))
-                          (res-acc resolved) (ar acc-risk) (io iso-ok?)
-                          (sn skel-n) (cn cl-n) (cw cl-w) (ce cl-esc)
-                          (fn fpv-n) (fw fpv-w) (mqueue '())
-                          (tt tot-toks) (tdm tot-dec-ms))
+            ;; `ND-3c`: Coalesce `M >= 2` independent pure-Attn/MoE closed-set holes into 1 GPU tree wave!
+            (let* ((tier-hs (car rem-tiers))
+                   (c-pairs (if (and (fx= stale-in-cut 0) (not has-r?) (not has-p?))
+                              (%tier-coalescible-closed-holes tier-hs default-raw-query resolved stale-in-cut acc-risk eff-mr)
+                              '()))
+                   (c-done-ht (make-hash-table-eq)))
+              (let-values (((res0 ar0 io0 cn0 cw0 ce0 mq0 tt0 tdm0)
+                            (if (fx< (length c-pairs) 2)
+                              (values resolved acc-risk iso-ok? cl-n cl-w cl-esc '() tot-toks tot-dec-ms)
+                              (let-values (((adm? qlists)
+                                            (epistemic-chat-causal-cut-mount-and-encode-queries!
+                                              csess default-raw-query (map cdr c-pairs)
+                                              query-vt: query-vt query-kt: query-kt
+                                              active-branch: active-branch max-hops: max-hops
+                                              tenant: tenant certificate: cert
+                                              external-defeats: external-defeats
+                                              enable-folding?: enable-folding?
+                                              stale-in-cut: stale-in-cut)))
+                                (if (not adm?)
+                                  (values resolved acc-risk iso-ok? cl-n cl-w cl-esc '() tot-toks tot-dec-ms)
+                                  (let* ((items   (map (lambda (pr ql)
+                                                         (let ((h (:- (car pr) nd2-hole-spec)))
+                                                           (vector (nd2-hole-spec-id h) ql (nd2-hole-spec-candidates h))))
+                                                       c-pairs qlists))
+                                         (batches (%pack-coalescible-closed-batches items)))
+                                    (let batch-lp ((bs batches) (ra resolved) (ar acc-risk) (io iso-ok?)
+                                                   (cn cl-n) (cw cl-w) (ce cl-esc) (mq '())
+                                                   (tt tot-toks) (tdm tot-dec-ms))
+                                      (if (null? bs)
+                                        (values ra ar io cn cw ce mq tt tdm)
+                                        (let-values (((coal? ral)
+                                                      (nd3-execute-coalesced-closed-set-batch!
+                                                        ls.drv (car bs) stale-in-cut #t cert
+                                                        max-risk-mnats: (fxmax 0 (fx- eff-mr ar)))))
+                                          (let ((iso-c (%restore-cut-and-verify! csess)))
+                                            (if (not coal?)
+                                              (batch-lp (cdr bs) ra ar (and io iso-c) cn cw ce mq tt tdm)
+                                              (let fold-c ((ps c-pairs) (ra2 ra) (ar2 ar)
+                                                           (cn2 cn) (cw2 cw) (ce2 ce) (mq2 mq)
+                                                           (tt2 tt) (tdm2 tdm))
+                                                (if (null? ps)
+                                                  (batch-lp (cdr bs) ra2 ar2 (and io iso-c) cn2 cw2 ce2 mq2 tt2 tdm2)
+                                                  (let* ((pr   (car ps))
+                                                         (h    (:- (car pr) nd2-hole-spec))
+                                                         (hid  (nd2-hole-spec-id h))
+                                                         (pt   (:- (cdr pr) :string))
+                                                         (hit  (and (not (hash-ref c-done-ht hid #f)) (assq hid ral))))
+                                                    (if (not hit)
+                                                      (fold-c (cdr ps) ra2 ar2 cn2 cw2 ce2 mq2 tt2 tdm2)
+                                                      (let* ((cres (:- (cdr hit) nd-closed-set-result))
+                                                             (hrsk (nd-closed-set-result-sum-risk-mnats cres))
+                                                             (hwvs (nd-closed-set-result-waves-used cres))
+                                                             (hms  (nd-closed-set-result-wall-ms cres)))
+                                                        (hash-put! c-done-ht hid #t)
+                                                        (if (and (nd-closed-set-result-collapsed? cres)
+                                                                 (nd2-joint-turn-risk-admissible? ar2 hrsk eff-mr stale-in-cut))
+                                                          (let* ((wtxt (nd-closed-set-result-winner-text cres))
+                                                                 (wtks (fxmax 1 (length (nd-closed-set-result-winner-ids cres))))
+                                                                 (ar3  (nd2-joint-risk-next ar2 hrsk eff-mr stale-in-cut)))
+                                                            (set! (fp-session-memo-closed-set-hits ls.fp-memo)
+                                                              (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
+                                                            (hash-put! res-ht hid
+                                                              (make-nd2-hole-result
+                                                                hid tier-idx +nd2-stage-closed-shortlist+
+                                                                (nd-closed-set-result-reason cres) wtxt hwvs wtks hrsk hms))
+                                                            (fold-c (cdr ps) (cons (cons hid wtxt) ra2) ar3
+                                                                    (fx+ cn2 1) (fx+ cw2 hwvs) ce2 mq2
+                                                                    (fx+ tt2 wtks) (fl+ tdm2 hms)))
+                                                          (begin
+                                                            (set! (fp-session-memo-closed-set-escapes ls.fp-memo)
+                                                              (fx+ (fp-session-memo-closed-set-escapes ls.fp-memo) 1))
+                                                            (fold-c (cdr ps) ra2 ar2 cn2 (fx+ cw2 hwvs) (fx+ ce2 1)
+                                                                    (cons (cons h pt) mq2) tt2 (fl+ tdm2 hms))))))))))))))))))))
+            (let hole-lp ((hs (filter (lambda (h) (not (hash-ref c-done-ht (nd2-hole-spec-id (:- h nd2-hole-spec)) #f))) tier-hs))
+                          (res-acc res0) (ar ar0) (io io0)
+                          (sn skel-n) (cn cn0) (cw cw0) (ce ce0)
+                          (fn fpv-n) (fw fpv-w) (mqueue mq0)
+                          (tt tt0) (tdm tdm0))
               (if (null? hs)
                 ;; Flush Stage 3 batched `M-Cone` holes (including any Fano escapes) for this tier!
                 (if (null? mqueue)
@@ -380,7 +548,7 @@
                      (hash-put! res-ht hid
                        (make-nd2-hole-result hid tier-idx +nd2-stage-blocked+ 'causal-order-blocked "" 0 0 0 0.0))
                      (hole-lp (cdr hs) res-acc ar io
-                              sn cn cw ce fn fw mqueue tt tdm))))))))))))
+                              sn cn cw ce fn fw mqueue tt tdm)))))))))))))))
 
 (.def HoleDagMconeNoDecodeExecutor.
   feature-name:        'nd-2-holedag-mcone-quotient-dfa-nodecode-executor

@@ -20,9 +20,8 @@
         (only-in :tao3k/kontinuum/runtime/decode/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
-        "holographic-branch-kv-cache.ss"
-        "holographic-fused-prefill-verify.ss"
-        "holographic-closed-set-nodecode.ss"
+        "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss"
+        (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/runtime/decode/composable-rewriter-stack
                  c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/decode/certified-super32-driver
@@ -48,27 +47,15 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-fact-skeleton-drafter
                  fg-empty-thought-closure-delta)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
-                 folded-cut-prefix-entry
-                 make-folded-cut-prefix-entry
-                 folded-cut-prefix-entry-end-tok-pos
-                 folded-cut-prefix-entry-gdn-slot-id
-                 org-fold-projection-receipt-projected-text
-                 org-fold-projection-receipt-unfold-mask
-                 org-fold-projection-receipt-folded-bytes-saved
-                 org-fold-projection-receipt-auto-unfold-triggered?
-                 sf-parse-org-subsection-index
-                 sf-project-org-section-for-query
-                 sf-compute-lcp-len
-                 sf-tok-cache-key)
+                 folded-cut-prefix-entry make-folded-cut-prefix-entry folded-cut-prefix-entry-end-tok-pos
+                 folded-cut-prefix-entry-gdn-slot-id org-fold-projection-receipt-projected-text
+                 org-fold-projection-receipt-unfold-mask org-fold-projection-receipt-folded-bytes-saved
+                 org-fold-projection-receipt-auto-unfold-triggered? sf-parse-org-subsection-index
+                 sf-project-org-section-for-query sf-compute-lcp-len sf-tok-cache-key)
         (only-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/thought-graph-mcone-engine
-                 execute-mcone-single-request!
-                 thought-mcone-report-converged?
-                 thought-mcone-report-total-tokens
-                 thought-mcone-report-decode-ms
-                 thought-mcone-report-bpat-gb
-                 thought-mcone-report-bpat-reduction-x
-                 thought-mcone-report-nan-count
-                 thought-mcone-report-hole-outputs)
+                 execute-mcone-single-request! thought-mcone-report-converged? thought-mcone-report-total-tokens
+                 thought-mcone-report-decode-ms thought-mcone-report-bpat-gb thought-mcone-report-bpat-reduction-x
+                 thought-mcone-report-nan-count thought-mcone-report-hole-outputs)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
@@ -76,28 +63,16 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        "epistemic-session-warmup.ss"
-        "cross-turn-cartridge.ss"
-        "epistemic-chat-session.ss"
-        "epistemic-chat-ics-bridge.ss"
-        "epistemic-chat-ics-emmu-kv-store.ss"
-        "epistemic-chat-emmu-kv-gdn-chain.ss")
+        "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss"
+        "epistemic-chat-ics-bridge.ss" "epistemic-chat-ics-emmu-kv-store.ss" "epistemic-chat-emmu-kv-gdn-chain.ss")
 
 (export
   EpistemicChatCausalCutSession.
-  (struct-out epistemic-causal-cut-session)
-  (struct-out epistemic-causal-cut-query-report)
-  (struct-out epistemic-causal-cut-mcone-report)
-  epistemic-chat-causal-cut-open-corpus!
-  epistemic-chat-causal-cut-open-graph!
-  epistemic-chat-causal-cut-reload-corpus!
-  epistemic-chat-causal-cut-query!
-  epistemic-chat-causal-cut-collapse-closed-set!
-  epistemic-chat-causal-cut-law34-stats
-  epistemic-chat-causal-cut-law35-stats
-  epistemic-chat-causal-cut-commit-turn-output!
-  epistemic-chat-causal-cut-execute-mcone!
-  epistemic-chat-causal-cut-release!)
+  (struct-out epistemic-causal-cut-session) (struct-out epistemic-causal-cut-query-report) (struct-out epistemic-causal-cut-mcone-report)
+  epistemic-chat-causal-cut-open-corpus! epistemic-chat-causal-cut-open-graph! epistemic-chat-causal-cut-reload-corpus!
+  epistemic-chat-causal-cut-query! epistemic-chat-causal-cut-collapse-closed-set! epistemic-chat-causal-cut-mount-and-encode-queries!
+  epistemic-chat-causal-cut-law34-stats epistemic-chat-causal-cut-law35-stats
+  epistemic-chat-causal-cut-commit-turn-output! epistemic-chat-causal-cut-execute-mcone! epistemic-chat-causal-cut-release!)
 
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
@@ -198,8 +173,7 @@
    (active-branch-key-opt       : :t)
    ;; Engineering Rules (`FP-1a`/`FP-1d`): Fused Query-Prefill-Verify & epoch-isolated memo
    (fp-memo                     : fp-session-memo))
-  transparent: #t
-  final: #t)
+  transparent: #t final: #t)
 
 (defstruct epistemic-causal-cut-query-report
   ((admitted?              : :boolean)
@@ -222,8 +196,7 @@
    (chatter-in-gpu-kv-toks : :fixnum)   ;; ALWAYS `0`
    (admission-receipt-opt  : :t)
    (reply-text             : :string))
-  transparent: #t
-  final: #t)
+  transparent: #t final: #t)
 
 (defstruct epistemic-causal-cut-mcone-report
   ((admitted?              : :boolean)
@@ -244,8 +217,7 @@
    (base-re-prefill-toks   : :fixnum)   ;; `0` on cut hit!
    (summary-loss-tokens    : :fixnum)   ;; ALWAYS `0`
    (hole-outputs           : :list))
-  transparent: #t
-  final: #t)
+  transparent: #t final: #t)
 
 ;; ============================================================================
 ;; 2. Zero-GPU-VRAM Logical Corpus Open (`1M / 10M+` Logical -> `0` GPU KV!)
@@ -320,7 +292,7 @@
                                    (hash-ref ls.raw-text-by-id sid "")))
                            (fidx (%ensure-section-fold-index! ls sid raw))
                            (frec (sf-project-org-section-for-query
-                                   fidx raw-query prompt-text enable-folding?: enable-folding?))
+                                   fidx raw-query (nd3-resolve-fold-prompt raw-query prompt-text) enable-folding?: enable-folding?))
                            (ptxt (org-fold-projection-receipt-projected-text frec))
                            (fmsk (org-fold-projection-receipt-unfold-mask frec))
                            (dig  (epistemic-fnv1a-64-normalized ptxt))
@@ -784,6 +756,34 @@
             (when (and pool (fx>= ls.gdn-tip-slot-id 0))
               (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0))
             res))))))
+
+;; `ND-3b`/`ND-3c`: Mount the unified causal cut ONCE and encode all sibling closed-set queries.
+(def (epistemic-chat-causal-cut-mount-and-encode-queries!
+       (csess : epistemic-causal-cut-session) raw-query (prompt-texts : :list)
+       query-vt: (query-vt : :fixnum := 10) query-kt: (query-kt : :fixnum := 10)
+       active-branch: (active-branch : :fixnum := 0) max-hops: (max-hops : :fixnum := 4)
+       tenant: (tenant (make-default-ics-tenant-scope)) certificate: (cert ArgmaxInvariantCert.)
+       external-defeats: (external-defeats : :list := '()) enable-folding?: (enable-folding? : :boolean := #t)
+       stale-in-cut: (stale-in-cut : :fixnum := 0))
+  (using (ls csess :- epistemic-causal-cut-session)
+    (let* ((ctx   (make-epistemic-mvcc-query-ctx
+                    query-vt query-kt active-branch (ics-tenant-scope-domain-id tenant) (fxmax 1 max-hops)))
+           (cplan (epistemic-resolve-causal-cut
+                    ls.graph-index ctx raw-query max-hops: max-hops external-defeats: external-defeats
+                    materialize-fn: (lambda (uid _nd) (cons uid (hash-ref ls.raw-text-by-id uid ""))))))
+      (if (not (epistemic-causal-cut-plan-admitted? cplan))
+        (values #f '())
+        (let-values (((_hit? _mnt-ms _pf _ev _pht)
+                      (%ensure-causal-cut-mounted!
+                        csess cplan cert raw-query (if (pair? prompt-texts) (car prompt-texts) "") enable-folding?)))
+          (let* ((sess  (epistemic-chat-driver-sess ls.drv))
+                 (th-pr (%probe-empty-thought-suffixes! csess)))
+            (values #t
+              (map (lambda (pt)
+                     (let* ((qr (fp-session-memo-encode-query! ls.fp-memo sess pt ls.active-cut-len #f ls.corpus-epoch))
+                            (td (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) qr)))
+                       (if (pair? td) (append qr td) qr)))
+                   prompt-texts))))))))
 
 (.def EpistemicChatCausalCutSession.
   feature-name:          'law10-epistemic-causal-cut-emmu-kv-session

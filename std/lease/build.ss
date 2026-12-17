@@ -22,6 +22,7 @@
         "fused-prefill-verify-and-hotcore-closure"
         "full-line-nodecode-closure"
         "holedag-mcone-nodecode-closure"
+        "tight-moe-shared-cut-nodecode"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

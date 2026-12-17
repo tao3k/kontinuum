@@ -53,12 +53,13 @@ import QuintProjection.IcsHolographicBranchCoRoutingClosureSpec
 import QuintProjection.IcsFusedPrefillVerifyAndHotCoreClosureSpec
 import QuintProjection.IcsFullLineNoDecodeClosureSpec
 import QuintProjection.IcsHoleDagMconeNodecodeClosureSpec
+import QuintProjection.IcsTightMoeSharedCutNodecodeSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (54/54 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (55/55 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -281,6 +282,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_holedag_mcone_nodecode_closure_spec.qnt"
       "ics_holedag_mcone_nodecode_closure_spec"
-      (fun _ => IcsHoleDagMconeNodecodeClosure.artifact) ]
+      (fun _ => IcsHoleDagMconeNodecodeClosure.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_tight_moe_shared_cut_nodecode_spec.qnt"
+      "ics_tight_moe_shared_cut_nodecode_spec"
+      (fun _ => IcsTightMoeSharedCutNodecode.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
