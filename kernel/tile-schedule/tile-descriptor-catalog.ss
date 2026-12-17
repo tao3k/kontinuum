@@ -21,7 +21,14 @@
   +baseline-fallback-tile-descriptors+
   +unified-tile-descriptors+
   +q4-gpu-compute-ops+
-  +q4-gpu-tile-descriptors+)
+  +q4-gpu-tile-descriptors+
+  assign-batch-ranges/strict
+  tile-descriptor-geometry-valid?
+  tile-descriptor-catalog-valid?
+  tile-catalog-has-no-inverted-ranges?
+  tile-catalog-q4-gpu-excludes-pack?
+  tile-catalog-find-by-pso
+  tile-catalog-lookup-op-dtype)
 
 (def (%build-compact-mma-family op-kind pso-prefix dtypes tile-n staged-w)
   (apply append
@@ -62,7 +69,9 @@
                     (64 fp16-high-throughput ,(if (fx= staged-w 2) 2 4))))))
          dtypes)))
 
-(def (%assign-batch-ranges specs)
+(def (assign-batch-ranges/strict specs)
+  (unless (and (pair? specs) (list? specs))
+    (error "tile-descriptor-catalog: batch specs must be a non-empty list" specs))
   (let lp ((xs specs) (prev 0) (acc '()))
     (if (null? xs)
       (reverse acc)
@@ -70,7 +79,15 @@
              (bm (if (pair? it) (car it) it))
              (bn (if (pair? it) (cdr it) #f))
              (lo (fx+ prev 1)))
+        (unless (and (fixnum? bm) (fx> bm prev))
+          (error "tile-descriptor-catalog: batch sizes must be strictly increasing positive fixnums"
+                 bm prev))
+        (when (and bn (not (and (fixnum? bn) (fx> bn 0))))
+          (error "tile-descriptor-catalog: tile-n must be a positive fixnum" bn))
         (lp (cdr xs) bm (cons (list lo bm bn) acc))))))
+
+(def (%assign-batch-ranges specs)
+  (assign-batch-ranges/strict specs))
 
 (def (%build-register-gemv-family op-kind pso-prefix dtypes bm-bn-specs (tg-threads 128) (warps 4))
   (let ((ranges (%assign-batch-ranges bm-bn-specs)))
@@ -96,22 +113,32 @@
            dtypes))))
 
 (def (%build-sxhalf-simd-family op-kind pso-prefix dtypes tile-n max-b (min-b 5))
-  (map (lambda (dt)
-         (let ((qstr (if (eq? dt 'ptq1_0) "ptq1" (symbol->string dt))))
-           (make-algebraic-tile-descriptor
-             'bank-free-half-staging-simd
-             'bank-free-sxhalf-256t-simd
-             'bank-free-half-staging-simd op-kind dt
-             (string-append pso-prefix qstr "_m8")
-             8 tile-n 256 256
-             bank-pad: 8 staged-weights: (if (eq? op-kind 'gated-linear-unit) 2 1) warps-per-tg: 8
-             accumulator-precision: 'fp32-zero-ulp
-             operand-a-reuse: 2
-             batch-coverage-mode: 'multi-pass-tiled
-             min-batch: min-b max-batch: max-b
-             requires-half-staging?: #t
-             uses-matrix-engine?: #f)))
-       dtypes))
+  (unless (and (symbol? op-kind) (string? pso-prefix) (fx> (string-length pso-prefix) 0)
+               (fixnum? tile-n) (fx> tile-n 0)
+               (fixnum? min-b) (fx>= min-b 1)
+               (fixnum? max-b))
+    (error "tile-descriptor-catalog: invalid sxhalf-simd family spec"
+           op-kind pso-prefix tile-n max-b min-b))
+  ;; Elide disabled empty batch windows (`min-b > max-b`) instead of emitting
+  ;; unreachable inverted-range descriptors into the live solver catalog.
+  (if (fx> min-b max-b)
+    '()
+    (map (lambda (dt)
+           (let ((qstr (if (eq? dt 'ptq1_0) "ptq1" (symbol->string dt))))
+             (make-algebraic-tile-descriptor
+               'bank-free-half-staging-simd
+               'bank-free-sxhalf-256t-simd
+               'bank-free-half-staging-simd op-kind dt
+               (string-append pso-prefix qstr "_m8")
+               8 tile-n 256 256
+               bank-pad: 8 staged-weights: (if (eq? op-kind 'gated-linear-unit) 2 1) warps-per-tg: 8
+               accumulator-precision: 'fp32-zero-ulp
+               operand-a-reuse: 2
+               batch-coverage-mode: 'multi-pass-tiled
+               min-batch: min-b max-batch: max-b
+               requires-half-staging?: #t
+               uses-matrix-engine?: #f)))
+         dtypes)))
 
 (def (%build-ternary-lut-family op-kind pso-prefix tile-n)
   (map (lambda (r)
@@ -240,3 +267,121 @@
 
 (def +q4-gpu-tile-descriptors+
   (tile-op-catalog-descriptors +q4-gpu-compute-ops+))
+
+(def (tile-descriptor-geometry-valid? desc) => :boolean
+  (if (tile-kernel-descriptor? desc)
+    (let ((pso   (tile-kernel-descriptor-pso-name desc))
+          (tm    (tile-kernel-descriptor-tile-m desc))
+          (tn    (tile-kernel-descriptor-tile-n desc))
+          (sn    (tile-kernel-descriptor-stripe-n desc))
+          (tk    (tile-kernel-descriptor-tile-k desc))
+          (tg    (tile-kernel-descriptor-tg-threads desc))
+          (warps (tile-kernel-descriptor-warps-per-tg desc))
+          (sw    (tile-kernel-descriptor-staged-weights desc))
+          (sram  (tile-kernel-descriptor-sram-bytes desc))
+          (acc   (tile-kernel-descriptor-live-mma-accumulators desc))
+          (lo    (tile-kernel-descriptor-min-batch desc))
+          (hi    (tile-kernel-descriptor-max-batch desc)))
+      (if (and (string? pso) (fx> (string-length pso) 0)
+               (fixnum? tm) (fx> tm 0)
+               (fixnum? tn) (fx> tn 0)
+               (fixnum? sn) (fx> sn 0) (fx<= sn tn)
+               (fixnum? tk) (fx> tk 0)
+               (fixnum? tg) (fx> tg 0)
+               (fixnum? warps) (fx> warps 0)
+               (fixnum? sw) (fx>= sw 1)
+               (fixnum? sram) (fx>= sram 0)
+               (fixnum? acc) (fx>= acc 0)
+               (fixnum? lo) (fx>= lo 1)
+               (fixnum? hi) (fx>= hi lo))
+        #t
+        #f))
+    #f))
+
+(def (tile-catalog-has-no-inverted-ranges? descs) => :boolean
+  (if (and (pair? descs) (list? descs)
+           (let lp ((xs descs))
+             (cond
+               ((null? xs) #t)
+               ((and (tile-kernel-descriptor? (car xs))
+                     (fx>= (tile-kernel-descriptor-min-batch (car xs)) 1)
+                     (fx<= (tile-kernel-descriptor-min-batch (car xs))
+                           (tile-kernel-descriptor-max-batch (car xs))))
+                (lp (cdr xs)))
+               (else #f))))
+    #t
+    #f))
+
+(def (tile-descriptor-catalog-valid? descs) => :boolean
+  (if (and (pair? descs) (list? descs)
+           (let lp ((xs descs))
+             (cond
+               ((null? xs) #t)
+               ((tile-descriptor-geometry-valid? (car xs)) (lp (cdr xs)))
+               (else #f))))
+    #t
+    #f))
+
+(def (tile-catalog-q4-gpu-excludes-pack? ops) => :boolean
+  (if (and (pair? ops) (list? ops)
+           (let lp ((xs ops))
+             (cond
+               ((null? xs) #t)
+               ((not (eq? (.@ (car xs) op-kind) 'pack)) (lp (cdr xs)))
+               (else #f))))
+    #t
+    #f))
+
+(def +unified-pso-index+
+  (let ((ht (make-hash-table)))
+    (for-each
+      (lambda (d)
+        (when (tile-kernel-descriptor? d)
+          (let ((pso (tile-kernel-descriptor-pso-name d)))
+            (unless (hash-key? ht pso)
+              (hash-put! ht pso d)))))
+      +unified-tile-descriptors+)
+    ht))
+
+(def +unified-op-dtype-index+
+  (let ((ht (make-hash-table-eq)))
+    (for-each
+      (lambda (d)
+        (when (tile-kernel-descriptor? d)
+          (let* ((op  (tile-kernel-descriptor-op-kind d))
+                 (dt  (tile-kernel-descriptor-weight-dtype d))
+                 (sub (or (hash-get ht op)
+                          (let ((m (make-hash-table-eq)))
+                            (hash-put! ht op m)
+                            m))))
+            (hash-put! sub dt (cons d (or (hash-get sub dt) '()))))))
+      (reverse +unified-tile-descriptors+))
+    ht))
+
+(def (tile-catalog-lookup-op-dtype op-kind weight-dtype)
+  (unless (and (symbol? op-kind) (symbol? weight-dtype))
+    (error "tile-catalog-lookup-op-dtype: expected op-kind and weight-dtype symbols"
+           op-kind weight-dtype))
+  (let ((sub (hash-get +unified-op-dtype-index+ op-kind)))
+    (if sub
+      (or (hash-get sub weight-dtype) '())
+      '())))
+
+(def (tile-catalog-find-by-pso pso-name (descs +unified-tile-descriptors+))
+  (unless (and (string? pso-name) (fx> (string-length pso-name) 0))
+    (error "tile-catalog-find-by-pso: expected non-empty PSO string" pso-name))
+  (if (eq? descs +unified-tile-descriptors+)
+    (hash-get +unified-pso-index+ pso-name)
+    (let lp ((xs descs))
+      (cond
+        ((null? xs) #f)
+        ((and (tile-kernel-descriptor? (car xs))
+              (string=? (tile-kernel-descriptor-pso-name (car xs)) pso-name))
+         (car xs))
+        (else (lp (cdr xs)))))))
+
+(unless (and (tile-descriptor-catalog-valid? +baseline-fallback-tile-descriptors+)
+             (tile-descriptor-catalog-valid? +unified-tile-descriptors+)
+             (tile-descriptor-catalog-valid? +q4-gpu-tile-descriptors+)
+             (tile-catalog-q4-gpu-excludes-pack? +q4-gpu-compute-ops+))
+  (error "kernel/tile-schedule/tile-descriptor-catalog: catalog invariant violation"))

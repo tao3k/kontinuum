@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "familyIdx": 0,
+        "minBatch": 1,
+        "maxBatch": 8,
+        "tileM": 8,
+        "tileN": 16,
+        "stripeN": 16,
+        "packOpsCount": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_inverted_batch_window_or_stripe_overflow",
+      "state": {
+        "familyIdx": 99,
+        "minBatch": 9,
+        "maxBatch": 8,
+        "tileM": 8,
+        "tileN": 16,
+        "stripeN": 32,
+        "packOpsCount": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

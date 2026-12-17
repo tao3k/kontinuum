@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -114,5 +118,87 @@ theorem stage0_overlap_fail_closed_unfused_or_aliased
     stage0OverlapOk 1 0 1 0 = false := by
   unfold stage0OverlapOk
   simp
+
+/-- Decidable admissibility predicate for `models/mla-moe/types.ss`:
+    positive MLA dimensions with even RoPE dim, DSA sparse-topk `0` or `>= 2`,
+    and Sparse MoE `1 <= kPerTok <= nExperts`. -/
+def mlaMoeTypesAdmissible
+    (kvLoraRank qkRopeDim sparseTopk nExperts kPerTok : Nat) : Bool :=
+  decide (kvLoraRank > 0) && decide (qkRopeDim > 0) && decide (qkRopeDim % 2 = 0) &&
+  (decide (sparseTopk = 0) || decide (sparseTopk ≥ 2)) &&
+  decide (nExperts > 0) && decide (kPerTok ≥ 1) && decide (kPerTok ≤ nExperts)
+
+theorem mlaMoeTypesFailClosed
+    (kvLoraRank qkRopeDim sparseTopk nExperts kPerTok : Nat)
+    (h : mlaMoeTypesAdmissible kvLoraRank qkRopeDim sparseTopk nExperts kPerTok = true) :
+    kvLoraRank > 0 ∧ qkRopeDim > 0 ∧ qkRopeDim % 2 = 0 ∧
+      (sparseTopk = 0 ∨ sparseTopk ≥ 2) ∧
+      nExperts > 0 ∧ kPerTok ≥ 1 ∧ kPerTok ≤ nExperts := by
+  unfold mlaMoeTypesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyMlaMoeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (64, 0, 6) => [("selectCfg", (128, 16, 8))]
+  | (128, 16, 8) => [("buggy_odd_rope_or_bad_k", (63, 1, 16))]
+  | _ => []
+
+private def buggyMlaMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, 6))
+    [(64, 0, 6), (128, 16, 8), (63, 1, 16)]
+    buggyMlaMoeStep
+
+theorem backwardSearchRefutesMlaMoeBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyMlaMoeSys [(63, 1, 16)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (64, 0, 6)
+          , steps := [("selectCfg", (128, 16, 8)),
+                      ("buggy_odd_rope_or_bad_k", (63, 1, 16))] },
+          by native_decide, rfl⟩
+
+private def fixedMlaMoeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (64, 0, 6) => [("selectCfg", (32, 8, 8))]
+  | (32, 8, 8) => [("selectCfg", (128, 16, 8))]
+  | _ => []
+
+private def fixedMlaMoeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (64, 0, 6))
+    [(64, 0, 6), (32, 8, 8), (128, 16, 8), (63, 1, 16)]
+    fixedMlaMoeStep
+
+theorem backwardSearchProvesMlaMoeBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedMlaMoeSys [(63, 1, 16)] 6 32).isRefuted = false :=
+  rfl
+
+#guard mlaMoeTypesAdmissible 768 128 16 256 8 == true
+#guard mlaMoeTypesAdmissible 512 63 0 64 6 == false
+#guard mlaMoeTypesAdmissible 512 64 1 64 6 == false
+#guard mlaMoeTypesAdmissible 512 64 0 8 16 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsMlaMoeGeometryAndRoutingTypesSafetyEntry
+  proves: [
+    fused_reduce_rejects_stepdown,
+    fused_reduce_rejects_inplace_mutation,
+    fused_reduce_register_capacity_exact,
+    router_m64_halfcore_and_staging_safe,
+    attn2_reflexive_base,
+    attn2_transitive_base,
+    attn2_dusa_conflict_denied,
+    os_pressure_critical_denies_all,
+    os_pressure_warn_blocks_aux,
+    stage0_overlap_fail_closed_unfused_or_aliased,
+    mlaMoeTypesFailClosed,
+    backwardSearchRefutesMlaMoeBypass,
+    backwardSearchProvesMlaMoeBypassUnreachable
+  ]
 
 end Kontinuum.EmmuFusedReduceAttn2

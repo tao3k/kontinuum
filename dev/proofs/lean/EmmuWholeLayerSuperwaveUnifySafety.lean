@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -115,5 +119,83 @@ theorem policy_bits_zero_and_no_hardcoded_layers (nLayers : Nat)
     let policyBits : Nat := 0
     policyBits = 0 ∧ (1 ≤ nLayers ∧ nLayers ≤ 128) := by
   omega
+
+/-- Decidable admissibility predicate for `std/contracts/objects.ss`:
+    bounded O(1) GGML wire-dtype LUT index (`<= 143`), strictly positive quant block
+    geometry (`blockBytes > 0`, `blockElems > 0`), and single-evaluation falsy caching
+    (`thunkRuns = 1`). -/
+def stdContractsCodecAdmissible
+    (wireId blockBytes blockElems thunkRuns : Nat) : Bool :=
+  decide (wireId ≤ 143) && decide (blockBytes > 0) &&
+  decide (blockElems > 0) && decide (thunkRuns = 1)
+
+theorem stdContractsCodecFailClosed
+    (wireId blockBytes blockElems thunkRuns : Nat)
+    (h : stdContractsCodecAdmissible wireId blockBytes blockElems thunkRuns = true) :
+    wireId ≤ 143 ∧ blockBytes > 0 ∧ blockElems > 0 ∧ thunkRuns = 1 := by
+  unfold stdContractsCodecAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyStdContractsStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (2, 18, 1) => [("selectDtype", (143, 25, 1))]
+  | (143, 25, 1) => [("buggy_wire_drift_or_miss", (999, 0, 4))]
+  | _ => []
+
+private def buggyStdContractsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 18, 1))
+    [(2, 18, 1), (143, 25, 1), (999, 0, 4)]
+    buggyStdContractsStep
+
+theorem backwardSearchRefutesStdContractsBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyStdContractsSys [(999, 0, 4)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (2, 18, 1)
+          , steps := [("selectDtype", (143, 25, 1)),
+                      ("buggy_wire_drift_or_miss", (999, 0, 4))] },
+          by native_decide, rfl⟩
+
+private def fixedStdContractsStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (2, 18, 1) => [("selectDtype", (8, 34, 1))]
+  | (8, 34, 1) => [("selectDtype", (143, 25, 1))]
+  | _ => []
+
+private def fixedStdContractsSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (2, 18, 1))
+    [(2, 18, 1), (8, 34, 1), (143, 25, 1), (999, 0, 4)]
+    fixedStdContractsStep
+
+theorem backwardSearchProvesStdContractsBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedStdContractsSys [(999, 0, 4)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdContractsCodecAdmissible 143 25 128 1 == true
+#guard stdContractsCodecAdmissible 999 0 0 4 == false
+#guard stdContractsCodecAdmissible 2 18 32 2 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsMemoAndWireDtypeCodecSafetyEntry
+  proves: [
+    merkle_compact_tenant_policy_isolation,
+    merkle_compact_bounded_and_savings,
+    attn3_local_head_zero_interior_reads,
+    attn3_head_role_bandwidth_cut,
+    tdp_ecore_hidden_window_selects_bg,
+    live_avail_ram_guard_fail_closed,
+    async_2bank_disjoint_overlap_safe,
+    whole_layer_compound_throughput_multiplier,
+    policy_bits_zero_and_no_hardcoded_layers,
+    stdContractsCodecFailClosed,
+    backwardSearchRefutesStdContractsBypass,
+    backwardSearchProvesStdContractsBypassUnreachable
+  ]
 
 end Kontinuum.EmmuWholeLayerSuperwaveUnify

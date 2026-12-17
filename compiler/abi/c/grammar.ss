@@ -22,7 +22,15 @@
 (export c-syntax
         c-grammar
         c-parser-ir
-        c-parser)
+        c-parser
+        +c-grammar-schema+
+        +c-parser-ir-schema+
+        +c-grammar-recovery-tag+
+        c-grammar-has-keyword?
+        c-grammar-has-rule?
+        c-grammar-ir-valid?
+        c-parser-ir-valid?
+        c-grammar-spec-valid?)
 
 ;;; =========================================================================
 ;;; 1. Reusable Closed Lexical Profiles (`deftext-profile`)
@@ -406,3 +414,138 @@
        (node BoolExpr   (field value (choice (literal "true") (literal "false"))))
        (node GroupedExpr (seq (literal "(") (field expr expr) (literal ")"))))))
   )
+
+;;; =========================================================================
+;;; 4. Declarative Grammar-IR & Parser-IR Self-Verification Contracts
+;;; =========================================================================
+
+(def +c-grammar-schema+ "gerbil-parser.grammar-ir.v1")
+(def +c-parser-ir-schema+ "gerbil-parser.parser-ir.v1")
+(def +c-grammar-recovery-tag+ "KONTINUUM-C-V1")
+
+(def (%c-alist-ref alist key)
+  (and (pair? alist)
+       (let ((p (assq key alist)))
+         (and p (cdr p)))))
+
+(def +c-grammar-keyword-set+
+  (let ((ht (make-hash-table))
+        (kws (%c-alist-ref c-grammar 'keywords)))
+    (when (pair? kws)
+      (for-each (lambda (k) (when (string? k) (hash-put! ht k #t))) kws))
+    ht))
+
+(def +c-grammar-rule-set+
+  (let ((ht (make-hash-table-eq))
+        (rules (%c-alist-ref c-grammar 'rules)))
+    (when (pair? rules)
+      (for-each (lambda (r) (when (and (pair? r) (symbol? (car r))) (hash-put! ht (car r) #t)))
+                rules))
+    ht))
+
+(def +c-grammar-keyword-count+ (hash-length +c-grammar-keyword-set+))
+(def +c-grammar-rule-count+ (hash-length +c-grammar-rule-set+))
+
+(def (c-grammar-has-keyword? kw (grammar-ir c-grammar)) => :boolean
+  (if (and (string? kw) (fx> (string-length kw) 0))
+    (if (eq? grammar-ir c-grammar)
+      (if (hash-key? +c-grammar-keyword-set+ kw) #t #f)
+      (if (pair? grammar-ir)
+        (let ((kws (%c-alist-ref grammar-ir 'keywords)))
+          (if (and (pair? kws) (member kw kws)) #t #f))
+        #f))
+    #f))
+
+(def (c-grammar-has-rule? rule-sym (grammar-ir c-grammar)) => :boolean
+  (if (symbol? rule-sym)
+    (if (eq? grammar-ir c-grammar)
+      (if (hash-key? +c-grammar-rule-set+ rule-sym) #t #f)
+      (if (pair? grammar-ir)
+        (let ((rules (%c-alist-ref grammar-ir 'rules)))
+          (if (and (pair? rules) (assq rule-sym rules)) #t #f))
+        #f))
+    #f))
+
+(def (c-grammar-ir-valid? grammar-ir) => :boolean
+  (if (and (pair? grammar-ir)
+           (let ((s (%c-alist-ref grammar-ir 'schema)))
+             (and (string? s) (string=? s +c-grammar-schema+)))
+           (eq? (%c-alist-ref grammar-ir 'conflict-policy) 'selective-glr)
+           (let ((ci (assq 'case-insensitive? grammar-ir)))
+             (and ci (eq? (cdr ci) #f))))
+    (let ((kws (%c-alist-ref grammar-ir 'keywords))
+          (rules (%c-alist-ref grammar-ir 'rules))
+          (recs (%c-alist-ref grammar-ir 'recoveries)))
+      (if (and (pair? kws)
+               (if (eq? grammar-ir c-grammar)
+                 (fx> +c-grammar-keyword-count+ 0)
+                 (fx> (length kws) 0))
+               (pair? rules)
+               (if (eq? grammar-ir c-grammar)
+                 (fx> +c-grammar-rule-count+ 0)
+                 (fx> (length rules) 0))
+               (pair? recs)
+               (let ((rec0 (car recs)))
+                 (and (pair? rec0)
+                      (eq? (car rec0) 'translation-unit)
+                      (pair? (cdr rec0))
+                      (string? (cadr rec0))
+                      (string=? (cadr rec0) +c-grammar-recovery-tag+)
+                      (pair? (cddr rec0))
+                      (eq? (caddr rec0) 'preserve-source))))
+        #t
+        #f))
+    #f))
+
+(def (c-parser-ir-valid? parser-ir (grammar-ir c-grammar)) => :boolean
+  (if (and (pair? parser-ir)
+           (c-grammar-ir-valid? grammar-ir)
+           (let ((s (%c-alist-ref parser-ir 'schema)))
+             (and (string? s) (string=? s +c-parser-ir-schema+)))
+           (eq? (%c-alist-ref parser-ir 'root-rule) 'translation-unit)
+           (eq? (%c-alist-ref parser-ir 'root-kind) 'TranslationUnit)
+           (eq? (%c-alist-ref parser-ir 'conflict-policy) 'selective-glr)
+           (let ((ci (assq 'case-insensitive? parser-ir)))
+             (and ci (eq? (cdr ci) #f))))
+    (let ((g-kw-n (if (eq? grammar-ir c-grammar)
+                    +c-grammar-keyword-count+
+                    (length (%c-alist-ref grammar-ir 'keywords))))
+          (g-rule-n (if (eq? grammar-ir c-grammar)
+                      +c-grammar-rule-count+
+                      (length (%c-alist-ref grammar-ir 'rules))))
+          (p-kws (%c-alist-ref parser-ir 'keywords))
+          (p-rules (%c-alist-ref parser-ir 'rules)))
+      (if (and (pair? p-kws)
+               (pair? p-rules)
+               (fx= g-kw-n (length p-kws))
+               (fx= g-rule-n (length p-rules)))
+        #t
+        #f))
+    #f))
+
+(def +c-required-keywords+
+  '("typedef" "struct" "kernel" "__global__" "threadgroup" "__shared__"
+    "_Static_assert" "simdgroup_half8x8" "simdgroup_float8x8"))
+
+(def +c-required-rules+
+  '(translation-unit typedef-struct-decl struct-decl static-assert-decl
+    kernel-decl inline-fn-decl shared-decl expr))
+
+(def (c-grammar-spec-valid?) => :boolean
+  (if (and (c-grammar-ir-valid? c-grammar)
+           (c-parser-ir-valid? c-parser-ir c-grammar)
+           (let lp ((ks +c-required-keywords+))
+             (cond
+               ((null? ks) #t)
+               ((c-grammar-has-keyword? (car ks) c-grammar) (lp (cdr ks)))
+               (else #f)))
+           (let lp ((rs +c-required-rules+))
+             (cond
+               ((null? rs) #t)
+               ((c-grammar-has-rule? (car rs) c-grammar) (lp (cdr rs)))
+               (else #f))))
+    #t
+    #f))
+
+(unless (c-grammar-spec-valid?)
+  (error "compiler/abi/c/grammar: C11/MSL/CUDA grammar IR contract violation"))

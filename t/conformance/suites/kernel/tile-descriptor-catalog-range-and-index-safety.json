@@ -1,0 +1,36 @@
+{
+  "name": "tile-descriptor-catalog-range-and-index-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_descriptor_catalog_range_and_index_safety_spec.qnt",
+  "main": "tile_descriptor_catalog_range_and_index_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/tile-descriptor-catalog.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (lo < 1 or lo > hi or tm <= 0 or tn <= 0 or sn <= 0 or sn > tn) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "q4-gpu-and-moe-corner",
+      "predicate": "familyIdx == 2 and minBatch == 9 and maxBatch == 4096 and tileM == 32 and tileN == 64 and stripeN == 64 and packOpsCount == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-inverted-batch-win",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "inverted-batch-win",
+      "traceFile": "dev/proofs/attacks/tile-descriptor-catalog-range-and-index-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

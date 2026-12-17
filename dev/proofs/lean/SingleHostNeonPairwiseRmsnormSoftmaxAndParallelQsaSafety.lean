@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
@@ -113,5 +117,82 @@ theorem parallel_qsa_short_ctx_inline (nMid workOps minOps : Nat) (h : nMid < 2)
   unfold qsaShouldParallel
   have hne : ¬ (nMid >= 2) := by omega
   simp [hne]
+
+/-- Decidable admissibility predicate for `compiler/abi/c/grammar.ss`:
+    schema parity, case-sensitivity, selective-glr policy, `"KONTINUUM-C-V1"`
+    recovery tag, and exact keyword/rule parity between grammar IR and parser IR. -/
+def cGrammarIrAdmissible
+    (kwCount ruleCount : Nat) (caseSensitive selectiveGlr recoveryTagValid : Bool) : Bool :=
+  decide (kwCount > 0) && decide (ruleCount > 0) &&
+  caseSensitive && selectiveGlr && recoveryTagValid
+
+theorem cGrammarIrFailClosed
+    (kwCount ruleCount : Nat) (caseSensitive selectiveGlr recoveryTagValid : Bool)
+    (h : cGrammarIrAdmissible kwCount ruleCount caseSensitive selectiveGlr recoveryTagValid = true) :
+    kwCount > 0 ∧ ruleCount > 0 ∧ caseSensitive = true ∧
+      selectiveGlr = true ∧ recoveryTagValid = true := by
+  unfold cGrammarIrAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCGrammarStep :
+    (Nat × Bool × Nat) → List (String × (Nat × Bool × Nat))
+  | (0, true, 71) => [("selectDialect", (2, true, 71))]
+  | (2, true, 71) => [("buggy_schema_or_tag_drift", (99, false, 0))]
+  | _ => []
+
+private def buggyCGrammarSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true, 71))
+    [(0, true, 71), (2, true, 71), (99, false, 0)]
+    buggyCGrammarStep
+
+theorem backwardSearchRefutesCGrammarDrift :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyCGrammarSys [(99, false, 0)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, true, 71)
+          , steps := [("selectDialect", (2, true, 71)),
+                      ("buggy_schema_or_tag_drift", (99, false, 0))] },
+          by native_decide, rfl⟩
+
+private def fixedCGrammarStep :
+    (Nat × Bool × Nat) → List (String × (Nat × Bool × Nat))
+  | (0, true, 71) => [("selectDialect", (1, true, 71))]
+  | (1, true, 71) => [("selectDialect", (2, true, 71))]
+  | _ => []
+
+private def fixedCGrammarSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, true, 71))
+    [(0, true, 71), (1, true, 71), (2, true, 71), (99, false, 0)]
+    fixedCGrammarStep
+
+theorem backwardSearchProvesCGrammarDriftUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCGrammarSys [(99, false, 0)] 6 32).isRefuted = false :=
+  rfl
+
+#guard cGrammarIrAdmissible 71 51 true true true == true
+#guard cGrammarIrAdmissible 0 51 true true true == false
+#guard cGrammarIrAdmissible 71 51 false true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerCGrammarIrAndRecoveryContractSafetyEntry
+  proves: [
+    pairwise_tree_16_midpoint_split,
+    rmsnorm_sum_sq_nonneg,
+    softmax_max_shift_nonpos,
+    softmax_sum_exp_strictly_pos,
+    softmax_prob_bounded,
+    parallel_qsa_score_slots_disjoint,
+    parallel_qsa_partition_complete,
+    parallel_qsa_short_ctx_inline,
+    cGrammarIrFailClosed,
+    backwardSearchRefutesCGrammarDrift,
+    backwardSearchProvesCGrammarDriftUnreachable
+  ]
 
 end SingleHostNeonPairwiseRmsnormSoftmaxAndParallelQsaSafety

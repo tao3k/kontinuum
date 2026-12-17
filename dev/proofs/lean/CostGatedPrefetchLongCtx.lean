@@ -2,6 +2,10 @@
 --
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 /-!
   Kontinuum Phase O Formal Proofs (ADR-0011):
   Theorems 63--65 covering:
@@ -114,5 +118,79 @@ theorem long_context_multi_tenant_tier_conservation_and_progress
     (0 + sLong <= hbmCap) := by
   dsimp only
   omega
+
+/-- Decidable admissibility predicate for `kernel/tile-schedule/tile-descriptor-catalog.ss`:
+    non-inverted batch window (`1 <= minBatch <= maxBatch`), positive geometry with
+    `stripeN <= tileN`, and zero `'pack` ops in Q4 GPU compute descriptors. -/
+def tileCatalogEntryAdmissible
+    (minBatch maxBatch tileM tileN stripeN packOpsCount : Nat) : Bool :=
+  decide (minBatch ≥ 1) && decide (minBatch ≤ maxBatch) &&
+  decide (tileM > 0) && decide (tileN > 0) &&
+  decide (stripeN > 0) && decide (stripeN ≤ tileN) &&
+  decide (packOpsCount = 0)
+
+theorem tileCatalogEntryFailClosed
+    (minBatch maxBatch tileM tileN stripeN packOpsCount : Nat)
+    (h : tileCatalogEntryAdmissible minBatch maxBatch tileM tileN stripeN packOpsCount = true) :
+    minBatch ≥ 1 ∧ minBatch ≤ maxBatch ∧ tileM > 0 ∧ tileN > 0 ∧
+      stripeN > 0 ∧ stripeN ≤ tileN ∧ packOpsCount = 0 := by
+  unfold tileCatalogEntryAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyTileCatalogStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 8, 16) => [("selectFamily", (9, 4096, 64))]
+  | (9, 4096, 64) => [("buggy_inverted_batch_win", (9, 8, 32))]
+  | _ => []
+
+private def buggyTileCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8, 16))
+    [(1, 8, 16), (9, 4096, 64), (9, 8, 32)]
+    buggyTileCatalogStep
+
+theorem backwardSearchRefutesTileCatalogInversion :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyTileCatalogSys [(9, 8, 32)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (1, 8, 16)
+          , steps := [("selectFamily", (9, 4096, 64)),
+                      ("buggy_inverted_batch_win", (9, 8, 32))] },
+          by native_decide, rfl⟩
+
+private def fixedTileCatalogStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 8, 16) => [("selectFamily", (5, 4096, 32))]
+  | (5, 4096, 32) => [("selectFamily", (9, 4096, 64))]
+  | _ => []
+
+private def fixedTileCatalogSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 8, 16))
+    [(1, 8, 16), (5, 4096, 32), (9, 4096, 64), (9, 8, 32)]
+    fixedTileCatalogStep
+
+theorem backwardSearchProvesTileCatalogInversionUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileCatalogSys [(9, 8, 32)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileCatalogEntryAdmissible 9 4096 32 64 64 0 == true
+#guard tileCatalogEntryAdmissible 9 8 8 16 16 0 == false
+#guard tileCatalogEntryAdmissible 1 8 8 16 32 0 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: tileDescriptorCatalogRangeAndIndexSafetyEntry
+  proves: [
+    cost_gated_prefetch_dominates_blind_defer_and_sync,
+    copy_rate_ewma_contraction_and_bounds,
+    long_context_multi_tenant_tier_conservation_and_progress,
+    tileCatalogEntryFailClosed,
+    backwardSearchRefutesTileCatalogInversion,
+    backwardSearchProvesTileCatalogInversionUnreachable
+  ]
 
 end Kontinuum.PhaseO

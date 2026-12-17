@@ -1,0 +1,36 @@
+{
+  "name": "profiles-platforms-catalog-and-factor-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_platforms_catalog_and_factor_types_safety_spec.qnt",
+  "main": "profiles_platforms_catalog_and_factor_types_safety_spec",
+  "sources": [
+    "profiles/platforms/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (idx < 0 or idx > 2 or sc < 0 or nf <= 0 or zf <= 0 or ef <= 0 or not(uniqueKeys)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "verified-platform-corner",
+      "predicate": "tierIdx == 2 and softcapX100 == 5000 and narrowX100 == 92 and zshiftX100 == 78 and fp32EpiX100 == 103 and uniqueKeys and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-key-or-bad-fac",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-key-or-bad-fac",
+      "traceFile": "dev/proofs/attacks/profiles-platforms-catalog-and-factor-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

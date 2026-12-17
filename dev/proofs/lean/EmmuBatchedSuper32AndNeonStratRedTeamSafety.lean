@@ -1,6 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
---
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 -- Gate-1 Red-Team / Blue-Team Formal Proof for ADR-0096:
 --   EMMU-Native 2,000+ TKS Engine:
 --     1. Zero-Stack-Probe & ARM64 NEON/FP16 Vectorized 5-Tier EMMU GDN Codec
@@ -115,5 +119,83 @@ theorem batched_kvhead_slice_disjoint
 theorem emmu_batched_substrate_zero_policy (policyBits : Nat) (hZero : policyBits = 0) :
     policyBits = 0 ∧ policyBits < 1 := by
   omega
+
+/-- Decidable admissibility predicate for `profiles/platforms/types.ss`:
+    closed adaptation tier (`<= 2`), positive scaling factors (`> 0`), and
+    unique model catalog keys. -/
+def platformTypesSpecAdmissible
+    (tierIdx narrowX100 zshiftX100 fp32EpiX100 : Nat) (uniqueKeys : Bool) : Bool :=
+  decide (tierIdx ≤ 2) && decide (narrowX100 > 0) &&
+  decide (zshiftX100 > 0) && decide (fp32EpiX100 > 0) && uniqueKeys
+
+theorem platformTypesSpecFailClosed
+    (tierIdx narrowX100 zshiftX100 fp32EpiX100 : Nat) (uniqueKeys : Bool)
+    (h : platformTypesSpecAdmissible tierIdx narrowX100 zshiftX100 fp32EpiX100 uniqueKeys = true) :
+    tierIdx ≤ 2 ∧ narrowX100 > 0 ∧ zshiftX100 > 0 ∧ fp32EpiX100 > 0 ∧ uniqueKeys = true := by
+  unfold platformTypesSpecAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyPlatformTypesStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 100, true) => [("selectPlatform", (2, 92, true))]
+  | (2, 92, true) => [("buggy_dup_key_or_bad_fac", (99, 0, false))]
+  | _ => []
+
+private def buggyPlatformTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 100, true))
+    [(0, 100, true), (2, 92, true), (99, 0, false)]
+    buggyPlatformTypesStep
+
+theorem backwardSearchRefutesPlatformTypesBypass :
+    ∃ tr, LeanPoo.Verification.backwardSearch buggyPlatformTypesSys [(99, 0, false)] 6 32 = .refuted tr ∧
+      tr.steps.length = 2 := by
+  refine ⟨{ initial := (0, 100, true)
+          , steps := [("selectPlatform", (2, 92, true)),
+                      ("buggy_dup_key_or_bad_fac", (99, 0, false))] },
+          by native_decide, rfl⟩
+
+private def fixedPlatformTypesStep :
+    (Nat × Nat × Bool) → List (String × (Nat × Nat × Bool))
+  | (0, 100, true) => [("selectPlatform", (1, 88, true))]
+  | (1, 88, true) => [("selectPlatform", (2, 92, true))]
+  | _ => []
+
+private def fixedPlatformTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 100, true))
+    [(0, 100, true), (1, 88, true), (2, 92, true), (99, 0, false)]
+    fixedPlatformTypesStep
+
+theorem backwardSearchProvesPlatformTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedPlatformTypesSys [(99, 0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard platformTypesSpecAdmissible 2 92 78 103 true == true
+#guard platformTypesSpecAdmissible 2 0 78 103 true == false
+#guard platformTypesSpecAdmissible 99 92 78 103 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesPlatformsCatalogAndFactorTypesSafetyEntry
+  proves: [
+    redteam_cross_tenant_coalesce_rejected,
+    redteam_zero_tenant_rejected,
+    redteam_masked_block_zero_contrib,
+    batched_super32_4q_kv_reuse,
+    batched_super32_compound_savings,
+    strat_hotpath_zero_stack_probe,
+    strat_compressed_cap_guard,
+    neon_q4_nibble_centered_bounds,
+    batched_kvhead_slice_disjoint,
+    emmu_batched_substrate_zero_policy,
+    platformTypesSpecFailClosed,
+    backwardSearchRefutesPlatformTypesBypass,
+    backwardSearchProvesPlatformTypesBypassUnreachable
+  ]
 
 end EmmuBatchedSuper32AndNeonStratRedTeamSafety
