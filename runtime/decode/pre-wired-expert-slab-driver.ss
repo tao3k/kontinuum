@@ -35,6 +35,9 @@
   pre-wired-expert-slab-driver-set-certificate!
   pre-wired-expert-slab-driver-set-mass-floor-q16!
   pre-wired-expert-slab-driver-mass-floor-q16
+  pre-wired-expert-slab-driver-materialize-tier1-binds!
+  pre-wired-expert-slab-driver-set-observe-hook!
+  pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-close!
   pre-wired-expert-slab-driver-stats)
 
@@ -43,6 +46,9 @@
 (def +ggml-type-q4-0+   2)
 (def +slot-absent-u32+  65535)
 (def +pool-drivers-by-prog+ (make-concurrent-table 16 eq? eq?-hash))
+(def +pool-slab-hooks+ (make-concurrent-table 4 eq? eq?-hash))
+(def (pre-wired-expert-slab-driver-set-observe-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'observe fn) (void))
+(def (pre-wired-expert-slab-driver-set-stats-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'stats fn) (void))
 
 (def (%str-suffix? (s : :string) (suf : :string)) => :boolean
   (let ((n (string-length s)) (m (string-length suf)))
@@ -267,6 +273,9 @@
           (set! (pre-wired-expert-slab-driver-slice-binds drv) (fx+ (pre-wired-expert-slab-driver-slice-binds drv) 2))))
       bind-plans))
   (void))
+
+(def (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay bind-plans unbind-slots) => :void
+  (%materialize-tier1-binds! drv lay bind-plans unbind-slots))
 
 ;; Emit `B = 1` fused `CB C_L` with Two-Tier Hot-Core + Shared Pre-Wired Staging (`nw = 1`!).
 (def (%submit-layer-b1-two-tier!
@@ -555,6 +564,7 @@
                   (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch drv))
                   (gpu-prog-read-u32! prog (pre-wired-slab-layer-b-top-ids lay) 0 ids need)
                   (gpu-prog-read-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws need)
+                  (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'observe #f))) (when hk (hk drv li B K E ids ws)))
                   (let* ((top1-0 (let ((e0 (u32vector-ref ids 0))) (if (and (fx>= e0 0) (fx< e0 E)) e0 -1)))
                          (tk-C
                            (if (fx= B 1)
@@ -767,25 +777,16 @@
       (append
         (if (pre-wired-pool-state? pool) (pre-wired-pool-stats (:- pool pre-wired-pool-state)) '())
         (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '())
+        (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'stats #f))) (if hk (hk drv) '()))
         (list (cons 'backing-mode         'two-tier-belady-envelope)
-              (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg)
-                                            (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))
-              (cons 'dense-bytes          (pre-wired-expert-slab-driver-dense-bytes drv))
-              (cons 'b1-waves             (pre-wired-expert-slab-driver-b1-waves drv))
-              (cons 'batch-waves          (pre-wired-expert-slab-driver-batch-waves drv))
-              (cons 'micro-waves          (pre-wired-expert-slab-driver-micro-waves drv))
-              (cons 'slice-binds          (pre-wired-expert-slab-driver-slice-binds drv))
-              (cons 'slice-unbinds        (pre-wired-expert-slab-driver-slice-unbinds drv))
-              (cons 'cert-kind            (pre-wired-expert-slab-driver-cert-kind drv))
-              (cons 'res-mass-floor-q16   (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
-              (cons 'hr-zero-w-skipped    (pre-wired-expert-slab-driver-hr-zero-w-skipped drv))
-              (cons 'hr-cold-dropped      (pre-wired-expert-slab-driver-hr-cold-dropped drv))
-              (cons 'hr-rows-pruned       (pre-wired-expert-slab-driver-hr-rows-pruned drv))
-              (cons 'hr-rows-exact        (pre-wired-expert-slab-driver-hr-rows-exact drv))
-              (cons 'hr-renorm-writes     (pre-wired-expert-slab-driver-hr-renorm-writes drv))
-              (cons 'be-prefill-pruned    (pre-wired-expert-slab-driver-be-prefill-pruned drv))
-              (cons 'be-env-cap           (pre-wired-expert-slab-driver-be-env-cap drv))
-              (cons 'be-safe-budget-mib   (pre-wired-expert-slab-driver-be-safe-budget-mib drv))
-              (cons 'eg-grouped-waves     (pre-wired-expert-slab-driver-eg-grouped-waves drv))
-              (cons 'eg-grouped-tiles     (pre-wired-expert-slab-driver-eg-grouped-tiles drv))
-              (cons 'closed?              (pre-wired-expert-slab-driver-closed? drv)))))))
+              (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg) (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))
+              (cons 'dense-bytes (pre-wired-expert-slab-driver-dense-bytes drv)) (cons 'b1-waves (pre-wired-expert-slab-driver-b1-waves drv))
+              (cons 'batch-waves (pre-wired-expert-slab-driver-batch-waves drv)) (cons 'micro-waves (pre-wired-expert-slab-driver-micro-waves drv))
+              (cons 'slice-binds (pre-wired-expert-slab-driver-slice-binds drv)) (cons 'slice-unbinds (pre-wired-expert-slab-driver-slice-unbinds drv))
+              (cons 'cert-kind (pre-wired-expert-slab-driver-cert-kind drv)) (cons 'res-mass-floor-q16 (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))
+              (cons 'hr-zero-w-skipped (pre-wired-expert-slab-driver-hr-zero-w-skipped drv)) (cons 'hr-cold-dropped (pre-wired-expert-slab-driver-hr-cold-dropped drv))
+              (cons 'hr-rows-pruned (pre-wired-expert-slab-driver-hr-rows-pruned drv)) (cons 'hr-rows-exact (pre-wired-expert-slab-driver-hr-rows-exact drv))
+              (cons 'hr-renorm-writes (pre-wired-expert-slab-driver-hr-renorm-writes drv)) (cons 'be-prefill-pruned (pre-wired-expert-slab-driver-be-prefill-pruned drv))
+              (cons 'be-env-cap (pre-wired-expert-slab-driver-be-env-cap drv)) (cons 'be-safe-budget-mib (pre-wired-expert-slab-driver-be-safe-budget-mib drv))
+              (cons 'eg-grouped-waves (pre-wired-expert-slab-driver-eg-grouped-waves drv)) (cons 'eg-grouped-tiles (pre-wired-expert-slab-driver-eg-grouped-tiles drv))
+              (cons 'closed? (pre-wired-expert-slab-driver-closed? drv)))))))

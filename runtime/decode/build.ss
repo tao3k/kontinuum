@@ -176,6 +176,7 @@
         "per-expert-sliced-driver"
         "pre-wired-transient-staging"
         "pre-wired-expert-slab-driver"
+        "lineage-expert-hot-reloader"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"

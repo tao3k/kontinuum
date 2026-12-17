@@ -46,6 +46,8 @@
                  mimo-queue-report-nan-count)
         (only-in :tao3k/kontinuum/runtime/decode/mimo-bulk-suffix-prefill
                  mimo-try-pure-attn-joint-tree-prefill!)
+        (only-in :tao3k/kontinuum/runtime/decode/lineage-expert-hot-reloader
+                 lineage-expert-reloader-commit-turn!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
         (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
@@ -441,6 +443,7 @@
                                 (let ((hr (hash-ref res-ht (nd2-hole-spec-id (:- (car xs) nd2-hole-spec)) #f)))
                                   (mk (cdr xs) (if hr (cons hr acc) acc))))))
                    (synth   (%render-holedag-synthesis hole-specs res-ht)))
+              (lineage-expert-reloader-commit-turn! prog (and all-ok? (fx= (length blocked-specs) 0)) ls.corpus-epoch)
               (make-nd2-holedag-report
                 (and all-ok? (fx= (length blocked-specs) 0)) iso-ok? tier-idx
                 skel-n cl-n cl-w cl-esc fpv-n fpv-w mc-n mc-w (length blocked-specs)

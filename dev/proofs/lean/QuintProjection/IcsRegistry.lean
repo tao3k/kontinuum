@@ -60,12 +60,13 @@ import QuintProjection.IcsGranularListFoldAndColdSubsliceSpec
 import QuintProjection.IcsTightCausalityColdConvergenceSpec
 import QuintProjection.IcsTightMoeZeroSpillAndTitleColdSubsliceSpec
 import QuintProjection.IcsSingleAuthorityCoroutingAndMconeBulkPrefillSpec
+import QuintProjection.IcsLineageDemandExpertHotReloadSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-`LeanPoo.Quint` family registry for `inference-context-system/` (61/61 complete).
+`LeanPoo.Quint` family registry for `inference-context-system/` (62/62 complete).
 -/
 
 namespace Kontinuum.QuintProjection.IcsRegistry
@@ -316,6 +317,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_single_authority_corouting_and_mcone_bulk_prefill_spec.qnt"
       "ics_single_authority_corouting_and_mcone_bulk_prefill_spec"
-      (fun _ => IcsSingleAuthorityCoroutingAndMconeBulkPrefill.artifact) ]
+      (fun _ => IcsSingleAuthorityCoroutingAndMconeBulkPrefill.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_lineage_demand_expert_hot_reload_spec.qnt"
+      "ics_lineage_demand_expert_hot_reload_spec"
+      (fun _ => IcsLineageDemandExpertHotReload.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
