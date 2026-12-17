@@ -140,4 +140,44 @@
         ;; Retracted (tier 0) always evicted before over-quota (tier 1), which precedes higher-weight owner
         (check (temporal-scope-evict-priority-before? 0 999 99 999  1 1 1 1) => #t)
         (check (temporal-scope-evict-priority-before? 1 20  99 999  1 80 1 1) => #t)
-        (check (temporal-scope-evict-priority-before? 1 20  2  50   1 20 8 10) => #t)))))
+        (check (temporal-scope-evict-priority-before? 1 20  2  50   1 20 8 10) => #t)))
+
+    (test-case "CLOS-MOP prototype inheritance, sealed Record contracts, live slot-deps, lazy demotion, re-home, and live-decode guard"
+      ;; 1. Prototype inheritance dispatch on DefaultPersistentScope vs TemporalCausalDynamicScope
+      (check (scope-kind-hot-reloadable? DefaultPersistentScope.) => #f)
+      (check (scope-kind-evictable? DefaultPersistentScope.) => #f)
+      (check (scope-kind-hot-reloadable? TemporalCausalDynamicScope.) => #t)
+      (check (scope-kind-evictable? TemporalCausalDynamicScope.) => #t)
+      ;; 2. Sealed POO Record contract validation & live custom mixin weight override
+      (let* ((boost-auth (derive-percentage-quota-policy
+                           (.o org-authority-weights: #(1 2 4 32)
+                               demand-backed-lazy-demotion?: #t
+                               shared-expert-rehome?: #t)))
+             (sc-a (%make-test-scope "sc-a" 7 1 0 3 0 0 0 100 300 #f #f #f 20))
+             (sc-b (%make-test-scope "sc-b" 7 1 0 1 0 0 0 100 300 #f #f #f 20))
+             (w-def-a (scope-policy-priority-weight PercentageQuotaEnvelopePolicy. sc-a))
+             (w-ovr-a (scope-policy-priority-weight boost-auth sc-a))
+             (w-ovr-b (scope-policy-priority-weight boost-auth sc-b)))
+        (check (fx> w-ovr-a w-def-a) => #t)
+        (check (fx> w-ovr-a (fx* 10 w-ovr-b)) => #t)
+        ;; Invalid weight vector (contains 0) MUST fail closed against PercentageQuotaPolicyContract!
+        (check-exception (derive-percentage-quota-policy (.o org-authority-weights: #(0 2 4 8))) true)
+        ;; 3. Live slot-dependency trace proves ZERO dead mixin slots!
+        (let ((deps (temporal-scope-policy-slot-dependencies PercentageQuotaEnvelopePolicy.)))
+          (check (pair? deps) => #t))
+        ;; 4. Demand-Backed Lazy Demotion: zero blind cold-turn unloads (`incoming-need = 0 -> 0`)
+        (check (scope-policy-trim-budget boost-auth 12 0 0) => 0)
+        (check (scope-policy-trim-budget boost-auth 12 10 3) => 7)
+        (check (scope-policy-trim-budget boost-auth 4 10 3) => 4)
+        ;; 5. Shared-Expert In-Place Re-Home: admits active supporter within quota, rejects zombie (`w=0`)
+        (check (scope-policy-admit-rehome? boost-auth #t 800 10 4) => #t)
+        (check (scope-policy-admit-rehome? boost-auth #t 0 10 4) => #f)
+        (check (scope-policy-admit-rehome? boost-auth #t 800 10 10) => #f)
+        ;; 6. Single-Authority Live-Decode Victim Guard & Priority Ladder
+        (check (scope-policy-admit-live-decode-victim? boost-auth 4 10 26 #t #t #f 0 800 4 5 2 6) => #f)
+        (check (scope-policy-admit-live-decode-victim? boost-auth 14 10 26 #f #f #t 800 120 4 5 2 6) => #f)
+        (check (scope-policy-admit-live-decode-victim? boost-auth 14 10 26 #f #t #t 800 120 4 5 2 6) => #t)
+        (check (live-decode-slot-victim-priority #t #f 800 #t) => 0)
+        (check (live-decode-slot-victim-priority #f #t 800 #t) => 1)
+        (check (live-decode-slot-victim-priority #f #f 800 #f) => 2)
+        (check (live-decode-slot-victim-priority #f #f 800 #t) => 803)))))

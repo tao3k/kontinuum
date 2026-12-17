@@ -28,6 +28,11 @@ module ics_temporal_scope_percentage_quota_residency_base {
   var scheduledEvictErr: int
   var crossTenantErr: int
   var inflightGpuErr: int
+  var ownerDriftErr: int
+  var blindColdUnloadErr: int
+  var zombieRehomeErr: int
+  var rehomedSlots: int
+  var lazyDemotesSaved: int
 
   action init = all {
     capPerLayer' = 27,
@@ -52,6 +57,11 @@ module ics_temporal_scope_percentage_quota_residency_base {
     scheduledEvictErr' = 0,
     crossTenantErr' = 0,
     inflightGpuErr' = 0,
+    ownerDriftErr' = 0,
+    blindColdUnloadErr' = 0,
+    zombieRehomeErr' = 0,
+    rehomedSlots' = 0,
+    lazyDemotesSaved' = 0,
   }
 
   action mountHighPriorityScopeA: bool = all {
@@ -62,7 +72,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt,
     scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action rebalanceConcurrentScopeAB: bool = all {
@@ -74,7 +84,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt,
     scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action scheduleUpcomingPrewarmC: bool = all {
@@ -85,7 +95,8 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, queryVt' = queryVt,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr,
-    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr,
+    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots,
+    lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action activateScheduledScopeC: bool = all {
@@ -99,6 +110,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, scheduledAdvises' = scheduledAdvises, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt,
     scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr,
     expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr,
+    ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action expireScopeBDeadline: bool = all {
@@ -109,7 +121,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises, scopeCStartVt' = scopeCStartVt,
     scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action closeScopeB: bool = all {
@@ -120,7 +132,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises, queryVt' = queryVt,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action defeatScopeCDred: bool = all {
@@ -131,7 +143,7 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeB' = quotaScopeB, scheduledAdvises' = scheduledAdvises, queryVt' = queryVt,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action advanceGpuEpoch: bool = all {
@@ -141,7 +153,30 @@ module ics_temporal_scope_percentage_quota_residency_base {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
     scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr,
-    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr,
+    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots,
+    lazyDemotesSaved' = lazyDemotesSaved,
+  }
+
+  action coldVisitLazyPreserve: bool = all {
+    (defaultIntact == defaultCap),
+    lazyDemotesSaved' = (lazyDemotesSaved + 1),
+    capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
+    scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
+    compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr,
+    zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots,
+  }
+
+  action rehomeSharedRetiredSlot: bool = all {
+    (scopeCDefeated == 1),
+    ((((defaultCap + quotaScopeA) + quotaScopeB) + quotaScopeC) < capPerLayer),
+    quotaScopeA' = (quotaScopeA + 1),
+    rehomedSlots' = (rehomedSlots + 1),
+    capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises,
+    queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch,
+    nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr,
+    scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr,
+    lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action baseStep = any {
@@ -153,6 +188,8 @@ module ics_temporal_scope_percentage_quota_residency_base {
     closeScopeB,
     defeatScopeCDred,
     advanceGpuEpoch,
+    coldVisitLazyPreserve,
+    rehomeSharedRetiredSlot,
   }
 
   val temporalScopeQuotaConservationInv = and {
@@ -173,7 +210,10 @@ module ics_temporal_scope_percentage_quota_residency_base {
     (defeatedRetainErr == 0),
     (scheduledEvictErr == 0),
     (crossTenantErr == 0),
-    (inflightGpuErr == 0)
+    (inflightGpuErr == 0),
+    (ownerDriftErr == 0),
+    (blindColdUnloadErr == 0),
+    (zombieRehomeErr == 0)
   }
 
   val invAll = all {
@@ -196,6 +236,7 @@ module ics_temporal_scope_percentage_quota_residency_spec {
       .then(activateScheduledScopeC)
       .then(expireScopeBDeadline)
       .then(defeatScopeCDred)
+      .then(coldVisitLazyPreserve)
       .then(advanceGpuEpoch)
       .expect(and {
     (defaultCap <= capPerLayer),
@@ -211,7 +252,10 @@ module ics_temporal_scope_percentage_quota_residency_spec {
     (defeatedRetainErr == 0),
     (scheduledEvictErr == 0),
     (crossTenantErr == 0),
-    (inflightGpuErr == 0)
+    (inflightGpuErr == 0),
+    (ownerDriftErr == 0),
+    (blindColdUnloadErr == 0),
+    (zombieRehomeErr == 0)
   })
 }
 
@@ -225,7 +269,7 @@ module neg1_quota_envelope_bloat {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises, queryVt' = queryVt,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -243,7 +287,8 @@ module neg2_default_scope_evict {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises,
     queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch,
     nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr,
-    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr,
+    crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots,
+    lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -262,7 +307,7 @@ module neg3_expired_deadline_retain {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -281,7 +326,7 @@ module neg4_closed_scope_retain {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeC' = quotaScopeC, scheduledAdvises' = scheduledAdvises,
     queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -300,7 +345,7 @@ module neg5_defeated_dred_retain {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, scheduledAdvises' = scheduledAdvises,
     queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -319,7 +364,7 @@ module neg6_scheduled_tier1_claim {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, scheduledAdvises' = scheduledAdvises,
     scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated, compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch,
     bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr, defeatedRetainErr' = defeatedRetainErr, crossTenantErr' = crossTenantErr,
-    inflightGpuErr' = inflightGpuErr,
+    inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr, rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -336,7 +381,8 @@ module neg7_cross_tenant_scope_leak {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
     scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
     compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
-    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, inflightGpuErr' = inflightGpuErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr,
+    rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
@@ -353,11 +399,66 @@ module neg8_inflight_gpu_slot_evict {
     capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
     scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
     compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
-    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr,
+    rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
   }
 
   action step = any {
     baseStep,
     attackInflightGpuSlotEvict,
+  }
+}
+
+module neg9_owner_drift_hijack {
+  import ics_temporal_scope_percentage_quota_residency_base.*
+
+  action attackOwnerDriftHijack: bool = all {
+    ownerDriftErr' = 1,
+    capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
+    scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
+    compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, blindColdUnloadErr' = blindColdUnloadErr, zombieRehomeErr' = zombieRehomeErr,
+    rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
+  }
+
+  action step = any {
+    baseStep,
+    attackOwnerDriftHijack,
+  }
+}
+
+module neg10_blind_cold_demotion {
+  import ics_temporal_scope_percentage_quota_residency_base.*
+
+  action attackBlindColdDemotion: bool = all {
+    blindColdUnloadErr' = 1,
+    capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
+    scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
+    compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, zombieRehomeErr' = zombieRehomeErr,
+    rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
+  }
+
+  action step = any {
+    baseStep,
+    attackBlindColdDemotion,
+  }
+}
+
+module neg11_zombie_rehome_without_supporter {
+  import ics_temporal_scope_percentage_quota_residency_base.*
+
+  action attackZombieRehomeWithoutSupporter: bool = all {
+    zombieRehomeErr' = 1,
+    capPerLayer' = capPerLayer, defaultCap' = defaultCap, defaultIntact' = defaultIntact, quotaScopeA' = quotaScopeA, quotaScopeB' = quotaScopeB, quotaScopeC' = quotaScopeC,
+    scheduledAdvises' = scheduledAdvises, queryVt' = queryVt, scopeCStartVt' = scopeCStartVt, scopeBDeadlineVt' = scopeBDeadlineVt, scopeBClosed' = scopeBClosed, scopeCDefeated' = scopeCDefeated,
+    compEpoch' = compEpoch, nextWaveEpoch' = nextWaveEpoch, bloatErr' = bloatErr, defaultEvictErr' = defaultEvictErr, expiredRetainErr' = expiredRetainErr, closedRetainErr' = closedRetainErr,
+    defeatedRetainErr' = defeatedRetainErr, scheduledEvictErr' = scheduledEvictErr, crossTenantErr' = crossTenantErr, inflightGpuErr' = inflightGpuErr, ownerDriftErr' = ownerDriftErr, blindColdUnloadErr' = blindColdUnloadErr,
+    rehomedSlots' = rehomedSlots, lazyDemotesSaved' = lazyDemotesSaved,
+  }
+
+  action step = any {
+    baseStep,
+    attackZombieRehomeWithoutSupporter,
   }
 }

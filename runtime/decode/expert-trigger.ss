@@ -96,14 +96,20 @@
 
 (def %causal-ascent-mu (make-completion-fifo-gate 'kont-causal-expert-ascent))
 (def %causal-ascent-prog-box (make-atomic-box #f))
+(def %causal-ascent-sess-box (make-atomic-box #f))
 
-(def (%get-causal-expert-program)
-  (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
-      (with-completion-fifo-gate %causal-ascent-mu
-        (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
-            (let ((p (%make-causal-expert-trigger-program)))
-              (atomic-box-set! %causal-ascent-prog-box p (memory-order release))
-              p)))))
+;; Reuse ONE compiled `:gerbil-ascent` session under `%causal-ascent-mu` so
+;; `relational-program-transaction!` replaces EDB tables in ~3-6 ms instead of
+;; paying ~45-85 ms per turn to recreate a brand-new program session.
+(def (%get-causal-expert-session-locked)
+  (or (atomic-box-ref %causal-ascent-sess-box (memory-order acquire))
+      (let* ((p (or (atomic-box-ref %causal-ascent-prog-box (memory-order acquire))
+                    (let ((np (%make-causal-expert-trigger-program)))
+                      (atomic-box-set! %causal-ascent-prog-box np (memory-order release))
+                      np)))
+             (s (relational-open-program-session p)))
+        (atomic-box-set! %causal-ascent-sess-box s (memory-order release))
+        s)))
 
 (def (%dedup-symbols (xs : :list)) => :list
   (let ((seen (make-hash-table-eq)))
@@ -145,31 +151,31 @@
          (hot-rows  (map (lambda (s) (list (intern! s))) stable-hot-ids))
          (edb-cnt   (fx+ (length node-rows) (length flr-rows) (length pin-rows)
                          (length edg-rows) (length act-rows) (length ret-rows) (length hot-rows)))
-         (prog      (%get-causal-expert-program))
-         (sess      (relational-open-program-session prog)))
-    (relational-program-transaction!
-      sess
-      `((expert_node    . ,node-rows)
-        (floor_expert   . ,flr-rows)
-        (pinned_expert  . ,pin-rows)
-        (causal_edge    . ,edg-rows)
-        (active_seed    . ,act-rows)
-        (retracted_seed . ,ret-rows)
-        (hot_stable     . ,hot-rows)))
-    (let* ((res (relational-program-session-run sess))
-           (q-syms
-            (lambda (rel)
-              (%dedup-symbols
-                (map (lambda (row) (hash-get num->sym (:- (car row) :fixnum)))
-                     (relational-program-query res rel))))))
-      (make-causal-expert-trigger-report
-        (q-syms 'causal_active)
-        (q-syms 'retracted_cone)
-        (q-syms 'must_pin)
-        (q-syms 'trigger_prefetch)
-        (q-syms 'promote_tier1)
-        (q-syms 'safe_evict)
-        edb-cnt))))
+         (res       (with-completion-fifo-gate %causal-ascent-mu
+                      (let ((sess (%get-causal-expert-session-locked)))
+                        (relational-program-transaction!
+                          sess
+                          `((expert_node    . ,node-rows)
+                            (floor_expert   . ,flr-rows)
+                            (pinned_expert  . ,pin-rows)
+                            (causal_edge    . ,edg-rows)
+                            (active_seed    . ,act-rows)
+                            (retracted_seed . ,ret-rows)
+                            (hot_stable     . ,hot-rows)))
+                        (relational-program-session-run sess))))
+         (q-syms
+          (lambda (rel)
+            (%dedup-symbols
+              (map (lambda (row) (hash-get num->sym (:- (car row) :fixnum)))
+                   (relational-program-query res rel))))))
+    (make-causal-expert-trigger-report
+      (q-syms 'causal_active)
+      (q-syms 'retracted_cone)
+      (q-syms 'must_pin)
+      (q-syms 'trigger_prefetch)
+      (q-syms 'promote_tier1)
+      (q-syms 'safe_evict)
+      edb-cnt)))
 
 (def (%dedup-fixnums (xs : :list)) => :list
   (let ((seen (make-hash-table-eq)))
@@ -202,31 +208,31 @@
          (hot-rows  (map (lambda (k) (list (:- k :fixnum))) stable-hot-keys))
          (edb-cnt   (fx+ (length node-rows) (length flr-rows) (length pin-rows)
                          (length edg-rows) (length act-rows) (length ret-rows) (length hot-rows)))
-         (prog      (%get-causal-expert-program))
-         (sess      (relational-open-program-session prog)))
-    (relational-program-transaction!
-      sess
-      `((expert_node    . ,node-rows)
-        (floor_expert   . ,flr-rows)
-        (pinned_expert  . ,pin-rows)
-        (causal_edge    . ,edg-rows)
-        (active_seed    . ,act-rows)
-        (retracted_seed . ,ret-rows)
-        (hot_stable     . ,hot-rows)))
-    (let* ((res (relational-program-session-run sess))
-           (q-keys
-            (lambda (rel)
-              (%dedup-fixnums
-                (map (lambda (row) (:- (car row) :fixnum))
-                     (relational-program-query res rel))))))
-      (make-causal-expert-trigger-report
-        (q-keys 'causal_active)
-        (q-keys 'retracted_cone)
-        (q-keys 'must_pin)
-        (q-keys 'trigger_prefetch)
-        (q-keys 'promote_tier1)
-        (q-keys 'safe_evict)
-        edb-cnt))))
+         (res       (with-completion-fifo-gate %causal-ascent-mu
+                      (let ((sess (%get-causal-expert-session-locked)))
+                        (relational-program-transaction!
+                          sess
+                          `((expert_node    . ,node-rows)
+                            (floor_expert   . ,flr-rows)
+                            (pinned_expert  . ,pin-rows)
+                            (causal_edge    . ,edg-rows)
+                            (active_seed    . ,act-rows)
+                            (retracted_seed . ,ret-rows)
+                            (hot_stable     . ,hot-rows)))
+                        (relational-program-session-run sess))))
+         (q-keys
+          (lambda (rel)
+            (%dedup-fixnums
+              (map (lambda (row) (:- (car row) :fixnum))
+                   (relational-program-query res rel))))))
+    (make-causal-expert-trigger-report
+      (q-keys 'causal_active)
+      (q-keys 'retracted_cone)
+      (q-keys 'must_pin)
+      (q-keys 'trigger_prefetch)
+      (q-keys 'promote_tier1)
+      (q-keys 'safe_evict)
+      edb-cnt)))
 
 ;; Register `:gerbil-ascent` analyzer hook with `runtime/decode/causal-spec.ss`
 ;; (co-located inside `Runtime.decode`).

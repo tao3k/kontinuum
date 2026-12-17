@@ -16,6 +16,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/decode/expert-trigger
+        :tao3k/kontinuum/runtime/decode/temporal-scope-choice-engine
         :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
 
 (export temporal-scope-expert-bridge-pbt-test)
@@ -194,4 +195,73 @@
         (check (not (memv k-act0 safe)) => #t)
         ;; Defeated/expired scope experts are in BOTH retracted_cone AND safe_evict!
         (check (and (memv k-ret0 retc) (memv k-ret0 safe) #t) => #t)
-        (check (and (memv k-ret1 retc) (memv k-ret1 safe) #t) => #t)))))
+        (check (and (memv k-ret1 retc) (memv k-ret1 safe) #t) => #t))
+      ;; Verify reused persistent `:gerbil-ascent` session has zero state bleed across transactions!
+      (let* ((k-fresh (batched-layer-expert-key 5 99))
+             (rep2    (ascent-analyze-causal-experts-int
+                        (list k-fresh) '() '() '() (list k-fresh) '() '())))
+        (check (causal-expert-trigger-report-safe-evict rep2) => '())
+        (check (causal-expert-trigger-report-retracted-cone rep2) => '())
+        (check (causal-expert-trigger-report-causal-active rep2) => (list k-fresh))))
+
+    (test-case "Ascent min/max Lattices + Dusa Finite-Choice transitive defeat, :CONFLICTS_WITH: multi-model selection, and provenance"
+      ;; 1. Ascent `min`-lattice shortest GQL hop computation over diamond + shortcut
+      (let ((hops (ascent-lattice-gql-hops
+                    '("n0")
+                    '(("n0" . "n1") ("n1" . "n2") ("n2" . "n3") ("n0" . "n4") ("n4" . "n3")))))
+        (check (hash-ref hops "n0" -1) => 0)
+        (check (hash-ref hops "n1" -1) => 1)
+        (check (hash-ref hops "n4" -1) => 1)
+        (check (hash-ref hops "n3" -1) => 2))
+      ;; 2. Ascent `max`-lattice shared-expert best active supporter weight
+      (let ((sups (ascent-lattice-best-supporters '((101 . 120) (101 . 800) (101 . 320) (202 . 45)))))
+        (check (hash-ref sups 101 -1) => 800)
+        (check (hash-ref sups 202 -1) => 45))
+      ;; 3. Auto-derived focal scope IDs & Org causal edge extraction
+      (let* ((org-cfl
+               (string-append
+                 "* TODO [#A] Hypothesis Alpha :physics:\n"
+                 "DEADLINE: <2026-12-17 Thu 20:00> SCHEDULED: <2026-12-17 Thu 08:00>\n"
+                 ":PROPERTIES:\n:ID: sc-hyp-a\n:CONFLICTS_WITH: sc-hyp-b\n:TENANT_DOMAIN: lab-a\n:END:\n"
+                 "Primary high-priority hypothesis.\n\n"
+                 "* TODO [#C] Hypothesis Beta :physics:\n"
+                 "DEADLINE: <2026-12-17 Thu 20:00> SCHEDULED: <2026-12-17 Thu 08:00>\n"
+                 ":PROPERTIES:\n:ID: sc-hyp-b\n:TENANT_DOMAIN: lab-a\n:END:\n"
+                 "Competing mutually-exclusive low-priority hypothesis.\n\n"
+                 "* TODO [#B] Scope Gamma :quant:\n"
+                 "DEADLINE: <2026-12-17 Thu 20:00> SCHEDULED: <2026-12-17 Thu 08:00>\n"
+                 ":PROPERTIES:\n:ID: sc-gamma\n:TENANT_DOMAIN: lab-a\n:END:\n"
+                 "Upstream scope.\n\n"
+                 "* TODO [#B] Scope Delta Downstream :quant:\n"
+                 "DEADLINE: <2026-12-17 Thu 20:00> SCHEDULED: <2026-12-17 Thu 08:00>\n"
+                 ":PROPERTIES:\n:ID: sc-delta\n:DEPENDS_ON: sc-gamma\n:TENANT_DOMAIN: lab-a\n:END:\n"
+                 "Transitively depends on Gamma.\n\n"
+                 "* DONE [#A] Rectify Gamma :quant:\n"
+                 "DEADLINE: <2026-12-17 Thu 20:00> SCHEDULED: <2026-12-17 Thu 09:00>\n"
+                 ":PROPERTIES:\n:ID: sc-fix\n:RECTIFIES: sc-gamma\n:WITNESS_DIGEST: sha256:w9\n:TENANT_DOMAIN: lab-a\n:END:\n"
+                 "Rectifies Gamma.\n"))
+             (doc   (ics-extract-org-epistemic-graph org-cfl "pbt/dusa-choice.org"))
+             (idx   (epistemic-build-org-graph-index (ics-org-sexpr-extracted-doc-epistemic-graph doc)))
+             (ctx   (make-epistemic-mvcc-query-ctx 202612171000 202612171000 0 "lab-a" 2))
+             (cplan (epistemic-resolve-causal-cut idx ctx '(id "sc-hyp-a"))))
+        (check (epistemic-causal-cut-plan-focal-scope-ids idx cplan) => '("sc-hyp-a"))
+        (let-values (((descs _rev) (epistemic-extract-temporal-scope-descriptors idx ctx 1 17 cplan-opt: cplan))
+                     ((dep-edges cfl-edges) (epistemic-extract-scope-causal-edges idx)))
+          (check (pair? dep-edges) => #t)
+          (check (pair? cfl-edges) => #t)
+          (let* ((req-ten (temporal-scope-descriptor-tenant-hash (car descs)))
+                 (rec     (dusa-arbitrate-temporal-scopes
+                            descs PercentageQuotaEnvelopePolicy.
+                            req-ten 1 0 202612171000 100
+                            depends-on-edges: dep-edges
+                            conflict-edges: cfl-edges))
+                 (acts    (dusa-scope-arbitration-receipt-actions-ht rec)))
+            ;; Multi-model finite-choice resolves `:CONFLICTS_WITH:` by choosing higher-weight `sc-hyp-a`!
+            (check (fx>= (dusa-scope-arbitration-receipt-feasible-models rec) 2) => #t)
+            (check (hash-ref acts "sc-hyp-a" #f) => 'active)
+            (check (hash-ref acts "sc-hyp-b" #f) => 'retired-dusa)
+            ;; Transitive DRed defeat propagates `sc-gamma -> sc-delta` automatically!
+            (check (hash-ref acts "sc-gamma" #f) => 'retired-dusa)
+            (check (hash-ref acts "sc-delta" #f) => 'retired-dusa)
+            ;; Machine-checked Dusa `provenance?: #t` receipt is non-empty!
+            (check (pair? (dusa-scope-arbitration-receipt-provenance rec)) => #t)))))))

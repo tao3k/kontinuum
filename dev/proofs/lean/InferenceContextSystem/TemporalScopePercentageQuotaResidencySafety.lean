@@ -492,7 +492,125 @@ theorem dynamic_victim_protects_default_and_gpu
   rcases hadm with ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩
   exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
 
-/-! ## 6. Eight Constructive Refutation Witnesses (`RED-NEG-TSQ-1..8`) -/
+/-! ## 5b. Single-Authority Live Decode Control Plane, Demand-Backed Lazy Demotion & Shared Re-Home -/
+
+/-- Demand-backed lazy demotion budget:
+    when `lazyDemotion = true`, active over-quota scopes are trimmed ONLY up to
+    the actual incoming mount deficit `incomingNeed - freeDynSlots`, eliminating
+    blind cold-turn unloads while guaranteeing every mountable expert still fits. -/
+def demandBackedTrimBudget
+    (overQuotaExcess incomingNeed freeDynSlots : Nat) (lazyDemotion : Bool) : Nat :=
+  if lazyDemotion then
+    min overQuotaExcess (incomingNeed - freeDynSlots)
+  else
+    overQuotaExcess
+
+theorem demand_backed_lazy_zero_blind_cold_unload
+    (overQuotaExcess freeDynSlots : Nat) :
+    demandBackedTrimBudget overQuotaExcess 0 freeDynSlots true = 0 := by
+  unfold demandBackedTrimBudget
+  simp
+
+theorem demand_backed_trim_bounded_and_sufficient
+    (overQuotaExcess incomingNeed freeDynSlots : Nat) :
+    demandBackedTrimBudget overQuotaExcess incomingNeed freeDynSlots true ≤ overQuotaExcess ∧
+    freeDynSlots + demandBackedTrimBudget overQuotaExcess incomingNeed freeDynSlots true ≥
+      min (freeDynSlots + overQuotaExcess) incomingNeed := by
+  unfold demandBackedTrimBudget
+  simp only [↓reduceIte]
+  omega
+
+/-- Multi-scope shared-expert in-place re-home admission:
+    a retired scope's dynamic slot may ONLY be transferred in-place (zero unbind/rebind)
+    when a surviving active scope strictly needs it (`activeSupporterWeight > 0`)
+    and has remaining quota headroom (`supporterLiveOwned < supporterQuota`). -/
+def sharedExpertRehomeAdmissible
+    (retiredOwner : Bool)
+    (activeSupporterWeight supporterQuota supporterLiveOwned : Nat)
+    (rehomeEnabled : Bool) : Bool :=
+  retiredOwner &&
+  rehomeEnabled &&
+  decide (0 < activeSupporterWeight) &&
+  decide (supporterLiveOwned < supporterQuota)
+
+theorem shared_rehome_preserves_anti_zombie_and_quota
+    (retiredOwner : Bool)
+    (activeSupporterWeight supporterQuota supporterLiveOwned : Nat)
+    (rehomeEnabled : Bool)
+    (hadm : sharedExpertRehomeAdmissible retiredOwner activeSupporterWeight
+              supporterQuota supporterLiveOwned rehomeEnabled = true) :
+    retiredOwner = true ∧ rehomeEnabled = true ∧
+    0 < activeSupporterWeight ∧ supporterLiveOwned < supporterQuota := by
+  unfold sharedExpertRehomeAdmissible at hadm
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hadm
+  rcases hadm with ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+  exact ⟨h1, h2, h3, h4⟩
+
+theorem shared_rehome_rejects_zombie_without_active_supporter
+    (retiredOwner rehomeEnabled : Bool) (supporterQuota supporterLiveOwned : Nat) :
+    sharedExpertRehomeAdmissible retiredOwner 0 supporterQuota supporterLiveOwned rehomeEnabled = false := by
+  unfold sharedExpertRehomeAdmissible
+  simp
+
+/-- Unified live-decode slot victim priority tier:
+    `0` = unowned or retired (evict first);
+    `1` = active over-quota (soft-borrowable, evict second);
+    `2` = active within-quota non-desired;
+    `3 + ownerWeight` = active within-quota desired (strongly protected). -/
+def liveDecodeSlotVictimPriority
+    (ownerRetired ownerOverQuota : Bool) (ownerWeight : Nat) (inDesired : Bool) : Nat :=
+  if ownerRetired || ownerWeight == 0 then 0
+  else if ownerOverQuota then 1
+  else if !inDesired then 2
+  else 3 + ownerWeight
+
+/-- Single-authority live-decode victim admission:
+    forbids touching `DefaultPersistentScope` `[0 .. defaultCap - 1]`, forbids
+    evicting in-flight GPU slots, and forbids a lower-priority focal turn from
+    hijacking a higher-priority within-quota desired dynamic slot. -/
+def liveDecodeVictimAdmissible
+    (slotIdx defaultCap cap : Nat)
+    (ownerRetired ownerOverQuota inDesired : Bool)
+    (ownerWeight focalWeight lastGpuEpoch compEpoch pinWaveEpoch nextWaveEpoch : Nat) : Bool :=
+  decide (defaultCap ≤ slotIdx) &&
+  decide (slotIdx < cap) &&
+  decide (lastGpuEpoch ≤ compEpoch) &&
+  decide (pinWaveEpoch < nextWaveEpoch) &&
+  !((!ownerRetired) && (!ownerOverQuota) && inDesired && decide (focalWeight < ownerWeight))
+
+theorem live_decode_protects_default_and_higher_priority_focal
+    (slotIdx defaultCap cap : Nat)
+    (ownerRetired ownerOverQuota inDesired : Bool)
+    (ownerWeight focalWeight lastGpuEpoch compEpoch pinWaveEpoch nextWaveEpoch : Nat)
+    (hadm : liveDecodeVictimAdmissible slotIdx defaultCap cap
+              ownerRetired ownerOverQuota inDesired
+              ownerWeight focalWeight lastGpuEpoch compEpoch pinWaveEpoch nextWaveEpoch = true) :
+    defaultCap ≤ slotIdx ∧ slotIdx < cap ∧
+    lastGpuEpoch ≤ compEpoch ∧ pinWaveEpoch < nextWaveEpoch ∧
+    (ownerRetired = false → ownerOverQuota = false → inDesired = true → ownerWeight ≤ focalWeight) := by
+  unfold liveDecodeVictimAdmissible at hadm
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hadm
+  rcases hadm with ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩
+  refine ⟨h1, h2, h3, h4, ?_⟩
+  intro hnr hno hdes
+  have hle : ¬ (focalWeight < ownerWeight) := by
+    intro hlt
+    simp [hnr, hno, hdes, hlt] at h5
+  omega
+
+/-- Synchronous single-authority owner mutation on live decode preserves the
+    `DefaultPersistentScope` frame and achieves zero ownership drift (`owner(slotIdx) = activeFocal`). -/
+theorem single_authority_owner_mutation_zero_drift
+    (defaultCap slotIdx activeFocal : Nat) (st : SlotState)
+    (hdyn : defaultCap ≤ slotIdx) :
+    ((Patch.set (Key := Nat) (Value := SlotVal) slotIdx activeFocal).apply st slotIdx = activeFocal) ∧
+    (∀ s, defaultScopeSlot defaultCap s →
+      (Patch.set (Key := Nat) (Value := SlotVal) slotIdx activeFocal).apply st s = st s) := by
+  constructor
+  · simp [Patch.set]; rfl
+  · exact dynamic_rebalance_preserves_default_scope defaultCap slotIdx activeFocal st hdyn
+
+/-! ## 6. Eleven Constructive Refutation Witnesses (`RED-NEG-TSQ-1..11`) -/
 
 /-- RED-NEG-TSQ-1: Bloating `defaultCap + sum dynQuotas > cap` is refuted by conservation. -/
 theorem refutation_tsq1_bloat_impossible :
@@ -547,6 +665,22 @@ theorem refutation_tsq7_cross_tenant_or_epoch_rejected :
 /-- RED-NEG-TSQ-8: In-flight GPU slot (`lastGpuEpoch > compEpoch`) cannot be unloaded. -/
 theorem refutation_tsq8_inflight_gpu_evict_rejected :
     dynamicVictimAdmissible 14 10 27 25 false false false 6 5 2 6 = false := by
+  decide
+
+/-- RED-NEG-TSQ-9: Cold unseen scope (`incomingNeed = 0`) trims `0` warm slots under lazy demotion. -/
+theorem refutation_tsq9_cold_turn_zero_blind_unload :
+    demandBackedTrimBudget 12 0 0 true = 0 := by
+  decide
+
+/-- RED-NEG-TSQ-10: Re-homing a retired slot with zero active supporter weight is strictly rejected. -/
+theorem refutation_tsq10_zombie_rehome_without_supporter_rejected :
+    sharedExpertRehomeAdmissible true 0 10 4 true = false := by
+  decide
+
+/-- RED-NEG-TSQ-11: Live decode evicting a higher-priority within-quota desired slot is strictly rejected. -/
+theorem refutation_tsq11_live_decode_higher_priority_hijack_rejected :
+    liveDecodeVictimAdmissible 14 10 27 false false true 800 120 4 5 2 6 = false ∧
+    liveDecodeVictimAdmissible 4 10 27 true true false 0 800 4 5 2 6 = false := by
   decide
 
 end Kontinuum.InferenceContextSystem.TemporalScopePercentageQuotaResidencySafety

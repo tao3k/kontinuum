@@ -182,6 +182,8 @@
         "topic-sediment-store"
         "lineage-expert-hot-reloader"
         "topic-expert-lifecycle"
+        "temporal-scope-choice-engine"
+        "temporal-scope-slot-ops"
         "temporal-scope-expert-scheduler"
         "prewarm-egraph-autolock"
         "certified-mimo-splitk-plan"

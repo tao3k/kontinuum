@@ -48,6 +48,7 @@
   pre-wired-transient-layer-dn-stride
   pre-wired-transient-resolve-layer-psos
   pre-wired-transient-set-base-core-cap!
+  pre-wired-transient-set-scope-hooks!
   pre-wired-transient-arm-shift-boost!
   pre-wired-transient-clear-shift-armed!
   pre-wired-transient-reset-prefill-hist!
@@ -113,9 +114,12 @@
    (handoff-fills     : :fixnum)
    (handoff-swaps     : :fixnum)
    (handoff-advises   : :fixnum)
-   (closed?           : :boolean))
+   (closed?           : :boolean)
+   (scope-victim-eval-fn  : :t)      ;; `#f` or `(li sl eid is-prefill?) => fixnum` (`<0` forbidden)
+   (scope-slot-mutated-fn : :t))     ;; `#f` or `(li sl old-eid new-eid is-prefill?) => void`
   transparent: #t
-  final: #t)
+  final: #t
+  id: tao3k/kontinuum#pre-wired-transient-staging)
 
 (def (pre-wired-transient-staging-create!
        prog
@@ -155,7 +159,7 @@
       smib mi sgu sdn
       +be-default-promote-hysteresis+ +be-default-corouter-prefetch-k+
       0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 0 0 #f #f phv (make-s32vector n-experts -1)
-      0 0 0 0 0 0 0 0 0 0 0 0 0 0 #f)))
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 #f #f #f)))
 
 (def (pre-wired-transient-set-layer-strides!
        (stg : pre-wired-transient-staging) (li : :fixnum)
@@ -243,6 +247,12 @@
   (set! (pre-wired-transient-staging-shift-armed? stg) #f)
   (void))
 
+(def (pre-wired-transient-set-scope-hooks! (stg : pre-wired-transient-staging)
+                                           victim-eval-fn slot-mutated-fn) => :void
+  (set! (pre-wired-transient-staging-scope-victim-eval-fn stg) victim-eval-fn)
+  (set! (pre-wired-transient-staging-scope-slot-mutated-fn stg) slot-mutated-fn)
+  (void))
+
 (def (pre-wired-transient-layer-live-hot (stg : pre-wired-transient-staging) (li : :fixnum)) => :fixnum
   (let ((v (pre-wired-transient-staging-layer-live-hot stg)))
     (if (and (fx>= li 0) (fx< li (s32vector-length v)))
@@ -260,6 +270,7 @@
 ;; Law 37 (`EG-1b`): When `is-prefill?` is `#t`, skips ALL decode-touched Tier-1 slots
 ;; so prefill NEVER evicts decode-warm Hot-Core experts!
 (def (%find-coldest-quiesced-slot
+       (li : :fixnum)
        (slots : :vector)
        (dtv-l : :s32vector)
        (is-prefill? : :boolean)
@@ -267,28 +278,35 @@
        (cap : :fixnum)
        (wave-ep : :fixnum)
        (comp-ep : :fixnum)
-       (reserved : :list))
-  (let lp ((s (fxmax 0 (fxmin base-cap cap))) (best -1) (bf 999999) (bt 0))
+       (reserved : :list)
+       vfn)
+  (let lp ((s (fxmax 0 (fxmin base-cap cap))) (best -1) (bp 999999) (bf 999999) (bt 0))
     (if (fx>= s cap)
       (values best bf)
       (if (memv s reserved)
-        (lp (fx+ s 1) best bf bt)
+        (lp (fx+ s 1) best bp bf bt)
         (let* ((sl (:- (vector-ref slots s) pre-wired-pool-slot))
                (e  (pre-wired-pool-slot-expert-id sl)))
           (cond
-            ((fx< e 0) (lp (fx+ s 1) best bf bt))
+            ((fx< e 0) (lp (fx+ s 1) best bp bf bt))
             ((and is-prefill? (not (fx= (s32vector-ref dtv-l e) 0)))
-             (lp (fx+ s 1) best bf bt))
+             (lp (fx+ s 1) best bp bf bt))
             ((fx>= (pre-wired-pool-slot-pinned-wave-epoch sl) wave-ep)
-             (lp (fx+ s 1) best bf bt))
+             (lp (fx+ s 1) best bp bf bt))
             ((fx> (pre-wired-pool-slot-last-gpu-epoch sl) comp-ep)
-             (lp (fx+ s 1) best bf bt))
+             (lp (fx+ s 1) best bp bf bt))
             (else
-             (let ((f (pre-wired-pool-slot-freq sl))
-                   (t (pre-wired-pool-slot-last-used-tick sl)))
-               (if (or (fx< best 0) (fx< f bf) (and (fx= f bf) (fx< t bt)))
-                 (lp (fx+ s 1) s f t)
-                 (lp (fx+ s 1) best bf bt))))))))))
+             (let ((vp (if vfn (:- (vfn li s e is-prefill?) :fixnum) 0)))
+               (if (fx< vp 0)
+                 (lp (fx+ s 1) best bp bf bt)
+                 (let ((f (pre-wired-pool-slot-freq sl))
+                       (t (pre-wired-pool-slot-last-used-tick sl)))
+                   (if (or (fx< best 0)
+                           (fx< vp bp)
+                           (and (fx= vp bp)
+                                (or (fx< f bf) (and (fx= f bf) (fx< t bt)))))
+                     (lp (fx+ s 1) s vp f t)
+                     (lp (fx+ s 1) best bp bf bt))))))))))))
 
 ;; Law 37 (`EG-1b`): Monotonic rank-preserving aging sweep (`freq >>= 1`, floor `1`).
 (def (%age-layer-slots! (stg : pre-wired-transient-staging) (slots : :vector) (cap : :fixnum)) => :void
@@ -301,9 +319,9 @@
     (fx+ (pre-wired-transient-staging-aging-sweeps stg) 1))
   (void))
 
-;; Find an empty Tier-1 slot (`expert-id < 0`) not in `reserved`, or `-1`.
-(def (%find-free-slot (slots : :vector) (cap : :fixnum) (reserved : :list)) => :fixnum
-  (let lp ((s 0))
+;; Find an empty dynamic Tier-1 slot (`expert-id < 0`, `s >= start-s`) not in `reserved`, or `-1`.
+(def (%find-free-slot (slots : :vector) (start-s : :fixnum) (cap : :fixnum) (reserved : :list)) => :fixnum
+  (let lp ((s (fxmax 0 (fxmin start-s cap))))
     (cond
       ((fx>= s cap) -1)
       ((and (not (memv s reserved))
@@ -396,7 +414,9 @@
           (trans-e    '())
           (reserved   '())
           (layer-prom 0)
-          (live-n     (s32vector-ref live-v li)))
+          (live-n     (s32vector-ref live-v li))
+          (vfn        (pre-wired-transient-staging-scope-victim-eval-fn stg))
+          (mfn        (pre-wired-transient-staging-scope-slot-mutated-fn stg)))
       (for-each
         (lambda (e)
           (let* ((raw-c (if (pair? freq-alist)
@@ -408,7 +428,7 @@
                  ;; the upper half as zero-eviction free Hot-Core slots exclusively for Decode!
                  (free-s (if (and pf? (fx>= live-n (fxquotient cap 2)))
                            -1
-                           (%find-free-slot slots cap reserved))))
+                           (%find-free-slot slots bcap cap reserved))))
             (s32vector-set! gfreq e gf)
             (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
               (s32vector-set! wte-l e wseq)
@@ -431,11 +451,12 @@
                 (s32vector-set! hcnts li live-n)
                 (set! (pre-wired-transient-staging-hot-core-fills stg)
                   (fx+ (pre-wired-transient-staging-hot-core-fills stg) 1))
+                (when mfn (mfn li free-s -1 e pf?))
                 (set! reserved (cons free-s reserved))
                 (set! bind-plans (cons (cons e free-s) bind-plans))
                 (set! res-e (cons e res-e)))
               ;; Tier-1 full: rate-capped + multi-wave persistence gate with Base-Core protection.
-              (let-values (((vic vf) (%find-coldest-quiesced-slot slots dtv-l pf? bcap cap wave-ep comp reserved)))
+              (let-values (((vic vf) (%find-coldest-quiesced-slot li slots dtv-l pf? bcap cap wave-ep comp reserved vfn)))
                 (let* ((vic-sl  (and (fx>= vic 0) (:- (vector-ref slots vic) pre-wired-pool-slot)))
                        (vic-e   (if vic-sl (pre-wired-pool-slot-expert-id vic-sl) -1))
                        (vic-dt? (and (fx>= vic-e 0) (not (fx= (s32vector-ref dtv-l vic-e) 0))))
@@ -490,6 +511,7 @@
                         (fx+ (pre-wired-transient-staging-wave-promotes stg) 1))
                       (set! (pre-wired-transient-staging-hot-core-promotes stg)
                         (fx+ (pre-wired-transient-staging-hot-core-promotes stg) 1))
+                      (when mfn (mfn li vic old-e e pf?))
                       (set! reserved (cons vic reserved))
                       (set! unbind-sl (cons vic unbind-sl))
                       (set! bind-plans (cons (cons e vic) bind-plans))

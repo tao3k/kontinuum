@@ -45,6 +45,11 @@ structure TemporalScopeTraceState where
   scheduledEvictErr  : Nat
   crossTenantErr     : Nat
   inflightGpuErr     : Nat
+  ownerDriftErr      : Nat
+  blindColdUnloadErr : Nat
+  zombieRehomeErr    : Nat
+  rehomedSlots       : Nat
+  lazyDemotesSaved   : Nat
 
 inductive TemporalScopeEffect where
   | mountHighPriorityScopeA
@@ -55,6 +60,9 @@ inductive TemporalScopeEffect where
   | closeScopeB
   | defeatScopeCDred
   | advanceGpuEpoch
+  | coldVisitLazyPreserve
+  | rehomeSharedRetiredSlot
+  | singleAuthorityLiveMutate
 
 def temporalScopeInv (s : TemporalScopeTraceState) : Prop :=
   s.defaultCap ≤ s.capPerLayer ∧
@@ -72,7 +80,10 @@ def temporalScopeInv (s : TemporalScopeTraceState) : Prop :=
   s.defeatedRetainErr = 0 ∧
   s.scheduledEvictErr = 0 ∧
   s.crossTenantErr = 0 ∧
-  s.inflightGpuErr = 0
+  s.inflightGpuErr = 0 ∧
+  s.ownerDriftErr = 0 ∧
+  s.blindColdUnloadErr = 0 ∧
+  s.zombieRehomeErr = 0
 
 def temporalScopeAuth (_s : TemporalScopeTraceState) : TemporalScopeEffect → Prop
   | _ => True
@@ -141,6 +152,19 @@ def temporalScopeTransition (s : TemporalScopeTraceState) :
       { s with
           compEpoch := s.compEpoch + 1,
           nextWaveEpoch := s.nextWaveEpoch + 1 }
+  | .coldVisitLazyPreserve =>
+      { s with lazyDemotesSaved := s.lazyDemotesSaved + 1 }
+  | .rehomeSharedRetiredSlot =>
+      if s.scopeCDefeated && decide (s.defaultCap + s.quotaScopeA + s.quotaScopeB + s.quotaScopeC < s.capPerLayer) then
+        { s with
+            quotaScopeA := s.quotaScopeA + 1,
+            rehomedSlots := s.rehomedSlots + 1 }
+      else
+        s
+  | .singleAuthorityLiveMutate =>
+      { s with
+          compEpoch := s.compEpoch + 1,
+          nextWaveEpoch := s.nextWaveEpoch + 1 }
 
 @[instance_reducible]
 def temporalScopeProtocol : Protocol TemporalScopeTraceState TemporalScopeEffect where
@@ -152,54 +176,62 @@ def temporalScopeProtocol : Protocol TemporalScopeTraceState TemporalScopeEffect
     subst hstep
     unfold temporalScopeInv at hinv ⊢
     rcases hinv with ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch,
-                      he1, he2, he3, he4, he5, he6, he7, he8⟩
+                      he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
     cases e <;> simp only [temporalScopeTransition]
-    · refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩ <;>
+    · refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩ <;>
         intro _ <;> trivial
     · split
       · rename_i hcond
         simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
         dsimp only
-        refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+        refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
         · intro hge; omega
         · intro hcb; simp [hcond.2] at hcb
         · intro _; trivial
         · intro _; trivial
-      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
     · split
       · dsimp only
-        refine ⟨hcap, hdef, by omega, hexp, hcls, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩ <;>
+        refine ⟨hcap, hdef, by omega, hexp, hcls, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩ <;>
           intro _ <;> trivial
-      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
     · split
       · rename_i hnd
         simp only [Bool.not_eq_true'] at hnd
         by_cases hbl : (decide (max s.queryVt s.scopeCStartVt < s.scopeBDeadlineVt) && !s.scopeBClosed) = true
         · simp only [hbl, ↓reduceIte]
           simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hbl
-          refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+          refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
           · intro hge; omega
           · intro hcb; simp [hbl.2] at hcb
           · intro hdf; simp [hnd] at hdf
           · intro hlt; omega
         · simp only [hbl, Bool.false_eq_true, ↓reduceIte]
-          refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+          refine ⟨hcap, hdef, by omega, ?_, ?_, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
           · intro _; trivial
           · intro _; trivial
           · intro hdf; simp [hnd] at hdf
           · intro hlt; omega
-      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
-    · refine ⟨hcap, hdef, by omega, ?_, ?_, hdfd, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
+    · refine ⟨hcap, hdef, by omega, ?_, ?_, hdfd, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
       · intro _; trivial
       · intro _; trivial
       · intro hlt; exact hsch (by omega)
-    · refine ⟨hcap, hdef, by omega, ?_, ?_, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+    · refine ⟨hcap, hdef, by omega, ?_, ?_, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
       · intro _; trivial
       · intro _; trivial
-    · refine ⟨hcap, hdef, by omega, hexp, hcls, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8⟩
+    · refine ⟨hcap, hdef, by omega, hexp, hcls, ?_, ?_, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
       · intro _; trivial
       · intro _; trivial
-    · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, by omega, he1, he2, he3, he4, he5, he6, he7, he8⟩
+    · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, by omega, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
+    · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
+    · split
+      · rename_i hcond
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+        dsimp only
+        exact ⟨hcap, hdef, by omega, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
+      · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, hepoch, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
+    · exact ⟨hcap, hdef, hsum, hexp, hcls, hdfd, hsch, by omega, he1, he2, he3, he4, he5, he6, he7, he8, he9, he10, he11⟩
 
 theorem temporal_scope_trace_soundness
     {s0 s1 : TemporalScopeTraceState} {tr : List TemporalScopeEffect}
@@ -221,6 +253,7 @@ def positiveSpec : QntSpec :=
                 .call "activateScheduledScopeC" [],
                 .call "expireScopeBDeadline" [],
                 .call "defeatScopeCDred" [],
+                .call "coldVisitLazyPreserve" [],
                 .call "advanceGpuEpoch" [],
                 .expect (.conj
                   [ (v "defaultCap").le (v "capPerLayer"),
@@ -236,7 +269,10 @@ def positiveSpec : QntSpec :=
                     (v "defeatedRetainErr").eq (.int 0),
                     (v "scheduledEvictErr").eq (.int 0),
                     (v "crossTenantErr").eq (.int 0),
-                    (v "inflightGpuErr").eq (.int 0) ]) ] } ],
+                    (v "inflightGpuErr").eq (.int 0),
+                    (v "ownerDriftErr").eq (.int 0),
+                    (v "blindColdUnloadErr").eq (.int 0),
+                    (v "zombieRehomeErr").eq (.int 0) ]) ] } ],
       QntSpec.addInvariants
         [ { name := "temporalScopeQuotaConservationInv",
             expr := .conj
@@ -257,7 +293,10 @@ def positiveSpec : QntSpec :=
                 (v "defeatedRetainErr").eq (.int 0),
                 (v "scheduledEvictErr").eq (.int 0),
                 (v "crossTenantErr").eq (.int 0),
-                (v "inflightGpuErr").eq (.int 0) ] } ],
+                (v "inflightGpuErr").eq (.int 0),
+                (v "ownerDriftErr").eq (.int 0),
+                (v "blindColdUnloadErr").eq (.int 0),
+                (v "zombieRehomeErr").eq (.int 0) ] } ],
       QntSpec.addActions
         [ { name := "mountHighPriorityScopeA",
             guards := [ (v "quotaScopeA").eq (.int 0) ],
@@ -312,7 +351,18 @@ def positiveSpec : QntSpec :=
             guards := [ (v "compEpoch").lt (v "nextWaveEpoch") ],
             updates :=
               [ ("compEpoch",     (v "compEpoch").add (.int 1)),
-                ("nextWaveEpoch", (v "nextWaveEpoch").add (.int 1)) ] } ],
+                ("nextWaveEpoch", (v "nextWaveEpoch").add (.int 1)) ] },
+          { name := "coldVisitLazyPreserve",
+            guards := [ (v "defaultIntact").eq (v "defaultCap") ],
+            updates :=
+              [ ("lazyDemotesSaved", (v "lazyDemotesSaved").add (.int 1)) ] },
+          { name := "rehomeSharedRetiredSlot",
+            guards :=
+              [ (v "scopeCDefeated").eq (.int 1),
+                ((((v "defaultCap").add (v "quotaScopeA")).add (v "quotaScopeB")).add (v "quotaScopeC")).lt (v "capPerLayer") ],
+            updates :=
+              [ ("quotaScopeA",  (v "quotaScopeA").add (.int 1)),
+                ("rehomedSlots", (v "rehomedSlots").add (.int 1)) ] } ],
       QntSpec.addVars
         [ { name := "capPerLayer",       ty := .int, init := .int 27 },
           { name := "defaultCap",        ty := .int, init := .int 10 },
@@ -334,11 +384,16 @@ def positiveSpec : QntSpec :=
           { name := "closedRetainErr",   ty := .int, init := .int 0 },
           { name := "defeatedRetainErr", ty := .int, init := .int 0 },
           { name := "scheduledEvictErr", ty := .int, init := .int 0 },
-          { name := "crossTenantErr",    ty := .int, init := .int 0 },
-          { name := "inflightGpuErr",    ty := .int, init := .int 0 } ] ]
+          { name := "crossTenantErr",     ty := .int, init := .int 0 },
+          { name := "inflightGpuErr",     ty := .int, init := .int 0 },
+          { name := "ownerDriftErr",      ty := .int, init := .int 0 },
+          { name := "blindColdUnloadErr", ty := .int, init := .int 0 },
+          { name := "zombieRehomeErr",    ty := .int, init := .int 0 },
+          { name := "rehomedSlots",       ty := .int, init := .int 0 },
+          { name := "lazyDemotesSaved",   ty := .int, init := .int 0 } ] ]
     (QntSpec.empty "ics_temporal_scope_percentage_quota_residency_spec")
 
-/-! ## 3. 8 Oracle-Preserving Adversarial Delta Mutants -/
+/-! ## 3. 11 Oracle-Preserving Adversarial Delta Mutants -/
 
 private def mkMutant (modName actionName errVar : String)
     (extraUpdates : List (String × QntExpr) := []) : QntSpec :=
@@ -378,6 +433,15 @@ def neg7CrossTenantScopeLeak : QntSpec :=
 
 def neg8InflightGpuSlotEvict : QntSpec :=
   mkMutant "neg8_inflight_gpu_slot_evict" "attackInflightGpuSlotEvict" "inflightGpuErr"
+
+def neg9OwnerDriftHijack : QntSpec :=
+  mkMutant "neg9_owner_drift_hijack" "attackOwnerDriftHijack" "ownerDriftErr"
+
+def neg10BlindColdDemotion : QntSpec :=
+  mkMutant "neg10_blind_cold_demotion" "attackBlindColdDemotion" "blindColdUnloadErr"
+
+def neg11ZombieRehomeWithoutSupporter : QntSpec :=
+  mkMutant "neg11_zombie_rehome_without_supporter" "attackZombieRehomeWithoutSupporter" "zombieRehomeErr"
 
 private theorem mkMutant_preserves_oracle (modName actionName errVar : String)
     (extraUpdates : List (String × QntExpr)) :
@@ -430,6 +494,21 @@ theorem neg8_preserves_oracle :
     neg8InflightGpuSlotEvict.invariants = positiveSpec.invariants :=
   mkMutant_preserves_oracle _ _ _ _
 
+theorem neg9_preserves_oracle :
+    neg9OwnerDriftHijack.vars = positiveSpec.vars ∧
+    neg9OwnerDriftHijack.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg10_preserves_oracle :
+    neg10BlindColdDemotion.vars = positiveSpec.vars ∧
+    neg10BlindColdDemotion.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg11_preserves_oracle :
+    neg11ZombieRehomeWithoutSupporter.vars = positiveSpec.vars ∧
+    neg11ZombieRehomeWithoutSupporter.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/inference-context-system/ics_temporal_scope_percentage_quota_residency_spec.qnt"
   header :=
@@ -448,7 +527,10 @@ def artifact : QntArtifact where
       neg5DefeatedDredRetain,
       neg6ScheduledTier1Claim,
       neg7CrossTenantScopeLeak,
-      neg8InflightGpuSlotEvict ]
+      neg8InflightGpuSlotEvict,
+      neg9OwnerDriftHijack,
+      neg10BlindColdDemotion,
+      neg11ZombieRehomeWithoutSupporter ]
   deltaBase := some "ics_temporal_scope_percentage_quota_residency_base"
 
 end Kontinuum.QuintProjection.IcsTemporalScopePercentageQuotaResidency
