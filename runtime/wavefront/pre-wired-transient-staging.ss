@@ -150,7 +150,7 @@
 
 (def (pre-wired-transient-resolve-layer-psos prog (gu-type : :fixnum) (dn-type : :fixnum))
   (let ((gu-tag (case gu-type ((2) "q4_0") ((12) "q4_k") (else #f)))
-        (dn-tag (case dn-type ((2) "q4_0") ((6) "q5_0") ((8) "q8_0") (else #f))))
+        (dn-tag (case dn-type ((2) "q4_0") ((6) "q5_0") ((8) "q8_0") ((12) "q4_k") ((13) "q5_k") ((14) "q6_k") (else #f))))
     (if (not (and gu-tag dn-tag))
       (values -1 -1 -1 -1 -1 -1)
       (values

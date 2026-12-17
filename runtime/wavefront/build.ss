@@ -96,6 +96,7 @@
         "device-cps-annihilation-driver"
         "persistent-megakernel-rewriter"
         "pre-wired-transient-staging"
+        "pre-wired-split-moe-ops"
         "pre-wired-expert-slab-driver"
         "entropy-certificate-bridge"
         "expert-overlay-loader"

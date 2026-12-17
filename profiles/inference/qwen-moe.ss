@@ -23,6 +23,7 @@
         "model-spec-contracts.ss")
 
 (export Qwen4MoeModelProfile.
+        Qwen4MoeUncensoredModelProfile.
         Qwen4MoeMxfp4ModelProfile.
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
@@ -41,6 +42,8 @@
 
 (def QwenMoeBaseJson
   (json-proto ModelFamilySpecContract "./specs/qwen-moe-base.json"))
+(def QwenMoeUncensoredJson
+  (json-proto ModelFamilySpecContract "./specs/qwen-moe-uncensored.json"))
 (def QwenMoeMxfpJson
   (json-proto ModelFamilySpecContract "./specs/qwen-moe-mxfp.json"))
 (def QwenMoePtqJson
@@ -52,7 +55,8 @@
 (.def (Qwen4MoeModelProfile. @ [QwenMoeBaseJson ModelProfile.])
   weight-bindings: +hc-qsa-ple-weight-bindings+)
 
-;; Quantization variants via 2-slot JSON POO prototype inheritance:
+;; Quantization & fine-tune variants via JSON POO prototype inheritance:
+(.def (Qwen4MoeUncensoredModelProfile. @ [QwenMoeUncensoredJson Qwen4MoeModelProfile.]))
 (.def (Qwen4MoeMxfp4ModelProfile. @ [QwenMoeMxfpJson Qwen4MoeModelProfile.]))
 (.def (Qwen4MoePtq1ModelProfile. @ [QwenMoePtqJson Qwen4MoeModelProfile.]))
 
@@ -138,10 +142,12 @@
 ;; Eagerly materialize all POO prototypes for multicore cold-start safety.
 (for-each force-object
           (list QwenMoeBaseJson
+                QwenMoeUncensoredJson
                 QwenMoeMxfpJson
                 QwenMoePtqJson
                 QwenMoeSpecJson
                 Qwen4MoeModelProfile.
+                Qwen4MoeUncensoredModelProfile.
                 Qwen4MoeMxfp4ModelProfile.
                 Qwen4MoePtq1ModelProfile.
                 Qwen4MoeSpecProfile.
@@ -149,6 +155,7 @@
 
 (for-each validate-qwen4-moe-profile!
           (list Qwen4MoeModelProfile.
+                Qwen4MoeUncensoredModelProfile.
                 Qwen4MoeMxfp4ModelProfile.
                 Qwen4MoePtq1ModelProfile.))
 
@@ -157,6 +164,7 @@
   (let ((ht (make-hash-table-eq)))
     (for-each (lambda (p) (hash-put! ht p (.call p .lower)))
               (list Qwen4MoeModelProfile.
+                    Qwen4MoeUncensoredModelProfile.
                     Qwen4MoeMxfp4ModelProfile.
                     Qwen4MoePtq1ModelProfile.))
     ht))
@@ -168,6 +176,7 @@
   (let ((ht (make-hash-table-eq)))
     (for-each (lambda (p) (hash-put! ht p (%compile-qwen4-moe-wbt p 1)))
               (list Qwen4MoeModelProfile.
+                    Qwen4MoeUncensoredModelProfile.
                     Qwen4MoeMxfp4ModelProfile.
                     Qwen4MoePtq1ModelProfile.))
     ht))

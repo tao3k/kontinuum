@@ -208,7 +208,9 @@
                               (fx+ acc (if (eq? (host-uma-process-reservation-role
                                                   (:- (car xs) host-uma-process-reservation))
                                                 'primary) 1 0))))))
-           (comm-mib  wp.committed-pool-mib)
+           (comm-mib  (if (and wp.verified-sparse-moe? (fx> wp.committed-pool-mib cap-mib))
+                        wp.active-working-set-mib
+                        wp.committed-pool-mib))
            (pool-proj (fx+ al-res comm-mib))
            (live-need (fx+ wp.active-working-set-mib margin))
            (kv-need   (fx+ wp.kv-scratch-mib margin))
@@ -671,14 +673,19 @@
                            (cond
                              ((eq? act 'admit-now)
                               (let* ((waits2 (%remove-waiter-by-id waits1 lid))
+                                     (cap-m  (host-uma-effective-cap-mib policy tel))
+                                     (res-m  (if (and (host-uma-weight-profile-verified-sparse-moe? wprof)
+                                                      (fx> total-mib cap-m))
+                                               (host-uma-weight-profile-active-working-set-mib wprof)
+                                               total-mib))
                                      (entry  (make-host-uma-process-reservation
-                                               lid pid role model-mib kv-mib total-mib tag
+                                               lid pid role model-mib kv-mib res-m tag
                                                (inexact->exact (floor now-s))))
                                      (acts2  (append acts (list entry))))
                                 (%write-ledger-locked! lpath pid acts2 waits2)
                                 (cons 'admitted
                                       (make-host-uma-lease-handle
-                                        lid dir pid role total-mib
+                                        lid dir pid role res-m
                                         (fl* 1000.0 (flmax 0.0 (fl- (host-clock-now-s) t-start)))
                                         (make-atomic-box 'held)))))
                              ((eq? act 'queue-fifo-wait)

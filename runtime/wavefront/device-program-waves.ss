@@ -336,7 +336,7 @@
                           ((and (= k +mg-op-ple-gate-conv+) (>= ple-h4 0) (>= p-ple 0))
                            (%write-compute-rec! tape nd +dev-disp-tg+ p-ple (u32vector-ref op 26) 1 1 256 1 1
                              `((0 ,ple-h4) (1 ,ple-k) (2 ,ple-v) (3 ,(hw (u32vector-ref op 9))) (4 ,(hw (u32vector-ref op 10))) (5 ,(hw (u32vector-ref op 11))) (6 ,(hw (u32vector-ref op 12))) (7 ,(u32vector-ref op 4)))
-                             `((8 ,(u32vector-ref op 25)) (9 ,pos0) (10 ,(u32vector-ref op 26)) (11 ,(u32vector-ref op 27)) (12 ,n-acc) (13 ,(u32vector-ref op 33))))
+                             `((8 ,(u32vector-ref op 25)) (9 ,pos0) (10 ,(u32vector-ref op 26)) (11 ,(u32vector-ref op 27)) (12 ,n-acc) (13 ,(u32vector-ref op 33)) (14 ,(u32vector-ref op 20))))
                            (set! pos-offs (cons (+ (* nd +dev-disp-bytes+) 180) pos-offs)) (set! nd (+ nd 1)))
                           ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn) (>= p-conv 0))
                            (let ((nch (u32vector-ref op 25)) (sf (quotient (u32vector-ref op 37) 4)))

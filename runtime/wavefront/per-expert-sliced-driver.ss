@@ -94,12 +94,18 @@
 (def (gguf-store-supports-per-expert-sliced? store) => :boolean
   (if (not store)
     #f
-    (let-values (((p-gu _o1 gt-gu nb-gu) (gguf-mmap-store-tensor-span store "blk.0.ffn_gate_up_exps.weight"))
-                 ((p-dn _o2 gt-dn nb-dn) (gguf-mmap-store-tensor-span store "blk.0.ffn_down_exps.weight")))
-      (and (string? p-gu) (string? p-dn)
-           (> nb-gu 0) (> nb-dn 0)
-           (or (fx= gt-gu +ggml-type-q4-0+) (fx= gt-gu +ggml-type-q4-k+))
-           (or (fx= gt-dn +ggml-type-q4-0+) (fx= gt-dn +ggml-type-q5-0+) (fx= gt-dn +ggml-type-q8-0+))))))
+    (let-values (((p-dn _o2 gt-dn nb-dn) (gguf-mmap-store-tensor-span store "blk.0.ffn_down_exps.weight")))
+      (and (string? p-dn) (> nb-dn 0)
+           (or (fx= gt-dn +ggml-type-q4-0+) (fx= gt-dn +ggml-type-q5-0+) (fx= gt-dn +ggml-type-q8-0+)
+               (fx= gt-dn +ggml-type-q4-k+) (fx= gt-dn 13) (fx= gt-dn 14))
+           (let-values (((p-gu _o1 gt-gu nb-gu) (gguf-mmap-store-tensor-span store "blk.0.ffn_gate_up_exps.weight")))
+             (if (and (string? p-gu) (> nb-gu 0))
+               (or (fx= gt-gu +ggml-type-q4-0+) (fx= gt-gu +ggml-type-q4-k+))
+               (let-values (((p-g _og gt-g nb-g) (gguf-mmap-store-tensor-span store "blk.0.ffn_gate_exps.weight"))
+                            ((p-u _ou gt-u nb-u) (gguf-mmap-store-tensor-span store "blk.0.ffn_up_exps.weight")))
+                 (and (string? p-g) (string? p-u) (> nb-g 0) (> nb-u 0) (fx= gt-g gt-u)
+                      (or (fx= gt-g +ggml-type-q4-0+) (fx= gt-g +ggml-type-q8-0+)
+                          (fx= gt-g +ggml-type-q4-k+) (fx= gt-g 13) (fx= gt-g 23))))))))))
 
 (defstruct per-expert-sliced-layer
   ((layer-idx   : :fixnum)

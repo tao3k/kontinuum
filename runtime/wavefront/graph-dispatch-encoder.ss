@@ -559,7 +559,7 @@
        (let ((base (%emit-btg! enc col (%pso enc 1 "mg_ple_gate_and_conv_b") u1 1 256
                                `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
                                  (3 ,(%h-weight w0)) (4 ,(%h-weight w1)) (5 ,(%h-weight w2)) (6 ,(%h-weight w3)) (7 ,(%h-scratch b3)))
-                               `((8 ,u0) (9 ,pos0) (10 ,u1) (11 ,u2) (12 ,B) (13 ,f0)) 192)))
+                               `((8 ,u0) (9 ,pos0) (10 ,u1) (11 ,u2) (12 ,B) (13 ,f0) (14 ,(u32vector-ref op 20))) 192)))
          (tape-patch-record-pos! col (fx+ base 180))))
       ((17) ;; GDN_CONV_SILU (`ro-flag`: 0=write, 1=ro-linear, 3=ro-tree)
        (let* ((ro-flag (cond ((= gdn-ro-mode 2) 3) ((= gdn-ro-mode 1) 1) (else 0)))

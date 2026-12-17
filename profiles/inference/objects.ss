@@ -44,6 +44,7 @@
         HybridSsmSpecProfile.
         TightMem4GBSpecProfile.
         Qwen4MoeModelProfile.
+        Qwen4MoeUncensoredModelProfile.
         Qwen4MoeMxfp4ModelProfile.
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
@@ -280,6 +281,7 @@
 (def +model-profile-entries+
   (list
     (cons 'qwen4-35b-a3b-moe             Qwen4MoeModelProfile.)
+    (cons 'qwen4-35b-a3b-moe-uncensored  Qwen4MoeUncensoredModelProfile.)
     (cons 'qwen4-35b-a3b-moe-mxfp4       Qwen4MoeMxfp4ModelProfile.)
     (cons 'qwen4-35b-a3b-moe-ptq1        Qwen4MoePtq1ModelProfile.)
     (cons 'deepseek-v3-671b-mla-moe      DeepSeekV3ModelProfile.)
@@ -356,6 +358,8 @@
       (cdr hit)
       (case key
         ((qwen4-moe)          Qwen4MoeModelProfile.)
+        ((qwen4-moe-uncensored qwen4-35b-a3b-uncensored)
+         Qwen4MoeUncensoredModelProfile.)
         ((deepseek-v3)        DeepSeekV3ModelProfile.)
         ((llama4-moe)         Llama4MoeModelProfile.)
         ((gemma4 gemma4-moe)  Gemma4Moe26BModelProfile.)

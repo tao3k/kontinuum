@@ -68,7 +68,7 @@
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss"
+        "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss" "epistemic-temporal-scope-expert-bridge.ss"
         "epistemic-chat-ics-bridge.ss" "epistemic-chat-ics-emmu-kv-store.ss" "epistemic-chat-emmu-kv-gdn-chain.ss")
 
 (export
@@ -79,26 +79,19 @@
   epistemic-chat-causal-cut-law34-stats epistemic-chat-causal-cut-law35-stats
   epistemic-chat-causal-cut-commit-turn-output! epistemic-chat-causal-cut-execute-mcone! epistemic-chat-causal-cut-release!)
 
-(def (%now-ms) => :flonum
-  (fl* (host-clock-now-s) 1000.0))
+(def (%now-ms) => :flonum (fl* (host-clock-now-s) 1000.0))
 
 (def (%list->s32 (xs : :list)) => :s32vector
   (let* ((n (length xs)) (v (make-s32vector n 0)))
-    (let lp ((cur xs) (i 0))
-      (when (fx< i n)
-        (s32vector-set! v i (:- (car cur) :fixnum))
-        (lp (cdr cur) (fx+ i 1))))
+    (let lp ((cur xs) (i 0)) (when (fx< i n) (s32vector-set! v i (:- (car cur) :fixnum)) (lp (cdr cur) (fx+ i 1))))
     v))
 
 (def (%take-first (xs : :list) (k : :fixnum)) => :list
   (let lp ((cur xs) (rem k) (acc '()))
-    (if (or (fx<= rem 0) (null? cur))
-      (reverse acc)
-      (lp (cdr cur) (fx- rem 1) (cons (car cur) acc)))))
+    (if (or (fx<= rem 0) (null? cur)) (reverse acc) (lp (cdr cur) (fx- rem 1) (cons (car cur) acc)))))
 
 (def (%drop-first (xs : :list) (k : :fixnum)) => :list
-  (let lp ((cur xs) (rem k))
-    (if (or (fx<= rem 0) (null? cur)) cur (lp (cdr cur) (fx- rem 1)))))
+  (let lp ((cur xs) (rem k)) (if (or (fx<= rem 0) (null? cur)) cur (lp (cdr cur) (fx- rem 1)))))
 
 (def (%find-sublist-after (hay : :list) (ndl : :list))
   (let ((hlen (length hay)) (nlen (length ndl)))
@@ -170,8 +163,12 @@
 
 (def (%fire-nd10-trigger! (ls : epistemic-causal-cut-session) (cplan : epistemic-causal-cut-plan)
                           tenant (active-branch : :fixnum) (external-defeats : :list)
-                          (demand-kind : :symbol) (stale-in-cut : :fixnum)) => :void
+                          (demand-kind : :symbol) (stale-in-cut : :fixnum)
+                          (query-vt : :fixnum := 10) (query-kt : :fixnum := 10)) => :void
   (let ((prog (model-session-graph (epistemic-chat-driver-sess (epistemic-causal-cut-session-drv ls)))))
+    (epistemic-temporal-scope-dispatch-nodecode-turn!
+      prog (epistemic-causal-cut-session-graph-index ls) cplan (ics-tenant-scope-domain-id tenant)
+      query-vt query-kt active-branch (epistemic-causal-cut-session-corpus-epoch ls) external-defeats: external-defeats)
     (lineage-expert-reloader-begin-turn-trigger!
       prog (ics-tenant-scope-domain-id tenant) (epistemic-causal-cut-session-corpus-epoch ls)
       active-branch (epistemic-causal-cut-session-active-cut-digest ls)
@@ -534,13 +531,14 @@
               (set! ls.empty-thought-bypasses-tot (fx+ ls.empty-thought-bypasses-tot 1))
               (set! ls.empty-thought-delta-toks (fx+ ls.empty-thought-delta-toks (length th-del))))
             (set! ls.gdn-tip-clean? #f)
-            (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'query-decode stale-in-cut)
+            (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'query-decode stale-in-cut query-vt query-kt)
             (let-values (((rtxt rids qpf-ms dms)
                           (fp-execute-fused-query-verify-turn!
                             ls.fp-memo drv ls.corpus-epoch ls.active-cut-digest ls.active-cut-tokens
                             ls.active-cut-len q-toks prompt-text max-tokens cert tenant cplan
                             proj-ht ls.raw-text-by-id th-pr th-del (%active-super32-bank drv)
                             enable-thinking?)))
+              (epistemic-temporal-scope-commit-nodecode-turn! prog ls.graph-index cplan)
               (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
                 (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|")))
               (when ls.active-branch-key-opt
@@ -653,7 +651,7 @@
                                (cons (:- (car pr) :symbol)
                                      (model-session-encode-text sess (:- (cdr pr) :string))))
                              hole-prompts-alist))
-                 (_trig (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'mcone-multi-hole 0))
+                 (_trig (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'mcone-multi-hole 0 query-vt query-kt))
                  (rep   (execute-mcone-single-request!
                           prog tenc ls.active-cut-tokens stems
                           (lambda (ts) (model-session-decode-tokens->string sess ts))
@@ -664,7 +662,7 @@
                           reuse-live-prefix-pos: ls.active-cut-len
                           pending-dirty?: #f
                           gdn-pool-opt: (epistemic-chat-driver-mimo-gdn-pool drv)))
-                 (_cmit (lineage-expert-reloader-commit-turn! prog (thought-mcone-report-converged? rep) ls.corpus-epoch))
+                 (_cmit (begin (epistemic-temporal-scope-commit-nodecode-turn! prog ls.graph-index cplan) (lineage-expert-reloader-commit-turn! prog (thought-mcone-report-converged? rep) ls.corpus-epoch)))
                  (toks  (thought-mcone-report-total-tokens rep))
                  (dms   (flmax 0.01 (thought-mcone-report-decode-ms rep)))
                  (tps   (fl/ (fl* (exact->inexact toks) 1000.0) dms)))
@@ -744,8 +742,9 @@
                (th-dl (fg-empty-thought-closure-delta #t stale-in-cut #f (car th-pr) (cdr th-pr) q-raw))
                (q-tks (if (pair? th-dl) (append q-raw th-dl) q-raw)))
           (set! ls.gdn-tip-clean? #f)
-          (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'closed-set-collapse stale-in-cut)
+          (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'closed-set-collapse stale-in-cut query-vt query-kt)
           (let ((res (nd-execute-closed-set-collapse! drv q-tks candidate-strings stale-in-cut #t cert max-risk-mnats: max-risk-mnats)))
+            (epistemic-temporal-scope-commit-nodecode-turn! prog ls.graph-index cplan)
             (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
             (if (nd-closed-set-result-collapsed? res)
               (set! (fp-session-memo-closed-set-hits ls.fp-memo) (fx+ (fp-session-memo-closed-set-hits ls.fp-memo) 1))
@@ -772,7 +771,7 @@
         (values #f '())
         (let* ((sess  (epistemic-chat-driver-sess ls.drv))
                (th-pr (%probe-empty-thought-suffixes! csess)))
-          (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'holedag-nodecode stale-in-cut)
+          (%fire-nd10-trigger! csess cplan tenant active-branch external-defeats 'holedag-nodecode stale-in-cut query-vt query-kt)
           (values #t
             (map (lambda (pt)
                    (let* ((qr (fp-session-memo-encode-query! ls.fp-memo sess pt ls.active-cut-len #f ls.corpus-epoch))

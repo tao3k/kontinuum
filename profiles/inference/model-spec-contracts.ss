@@ -33,7 +33,7 @@
   (%make-eq-symbol-set '(paged-kv mla-latent ssm-snapshot)))
 
 (def +model-spec-weight-dtype-set+
-  (%make-eq-symbol-set '(fp8_e4m3 q4_0 q4_k q5_0 q8_0 mxfp4 f16 ptq1_0 q2t f32 bf16)))
+  (%make-eq-symbol-set '(fp8_e4m3 q4_0 q4_k q5_0 q5_k q6_k q8_0 iq4_xs mxfp4 f16 ptq1_0 q2t f32 bf16)))
 
 (def +model-spec-attention-kind-set+
   (%make-eq-symbol-set '(gqa mla sparse-mla hybrid-deltanet)))
@@ -70,7 +70,7 @@
       (list 'ssm-slot-bytes          ProtoInteger 0)
       (list 'kv-block-bytes          ProtoInteger 131072)
       (list 'n-layers                ProtoInteger 1)
-      (list 'weight-dtype            (ProtoSymbolEnum '(fp8_e4m3 q4_0 q4_k q5_0 q8_0 mxfp4 f16 ptq1_0 q2t f32 bf16)) 'q4_0)
+      (list 'weight-dtype            (ProtoSymbolEnum '(fp8_e4m3 q4_0 q4_k q5_0 q5_k q6_k q8_0 iq4_xs mxfp4 f16 ptq1_0 q2t f32 bf16)) 'q4_0)
       (list 'attention-kind          (ProtoSymbolEnum '(gqa mla sparse-mla hybrid-deltanet)) 'gqa)
       (list 'ffn-kind                (ProtoSymbolEnum '(sparse-moe dense-swiglu dense-geglu)) 'dense-swiglu)
       (list 'hidden-dim              ProtoInteger 1024)

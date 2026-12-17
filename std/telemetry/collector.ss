@@ -99,7 +99,7 @@
 ;; 2. Sealed `still-telemetry-sink` Implementing Both Native Vtable Interfaces
 ;; ============================================================================
 
-(def +metric-slot-u60-max+ (fx- (fxarithmetic-shift-left 1 60) 1))
+(def +metric-slot-u60-max+ (fxior (fx- (fxarithmetic-shift-left 1 59) 1) (fxarithmetic-shift-left 1 59)))
 
 ;; Saturating 60-bit non-negative addition preventing fixnum overflow/wraparound.
 (def (telemetry-u60-saturating-add (a : :fixnum) (b : :fixnum)) => :fixnum

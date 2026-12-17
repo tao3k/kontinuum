@@ -68,6 +68,7 @@ import QuintProjection.IcsAdaptiveStreamCertAndMemoryRectificationSpec
 import QuintProjection.IcsOnlineExpertResidencyConvergenceSpec
 import QuintProjection.IcsTemporalScopePercentageQuotaResidencySpec
 import QuintProjection.IcsEntropyWeightedLayerQuotaSpec
+import QuintProjection.IcsNoDecodeBatchStagingSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -356,6 +357,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_entropy_weighted_layer_quota_spec.qnt"
       "ics_entropy_weighted_layer_quota_spec"
-      (fun _ => IcsEntropyWeightedLayerQuota.artifact) ]
+      (fun _ => IcsEntropyWeightedLayerQuota.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_nodecode_batch_staging_spec.qnt"
+      "ics_nodecode_batch_staging_spec"
+      (fun _ => IcsNoDecodeBatchStaging.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

@@ -30,4 +30,5 @@
         "llama-moe"
         "qwen-moe"
         "objects"
+        "interface-queries"
         "interface")))
