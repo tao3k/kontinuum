@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-graceful-drain-checkpoint-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_graceful_drain_checkpoint_safety_spec.qnt",
+  "main": "runtime_emmu_graceful_drain_checkpoint_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/graceful-drain-checkpoint.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "states-4-and-seal-corner",
+      "predicate": "drainStateCount == 4 and not(negEpochOrForgedSealAdmitted) and drainCheckpointSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-neg-epoch-or-forged-seal",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "neg-epoch-or-forged-seal",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-graceful-drain-checkpoint-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-idwr-online-compaction-stress-safety",
+  "description": "Adversarial trace attempting out-of-range TCP port or out-of-range u32 compaction metric admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "tenantCorpusCount": 4,
+        "badPortOrU32OobAdmitted": false,
+        "compactionStressSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_port_or_u32_oob",
+      "state": {
+        "tenantCorpusCount": 4,
+        "badPortOrU32OobAdmitted": true,
+        "compactionStressSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

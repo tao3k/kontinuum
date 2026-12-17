@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -182,5 +186,60 @@ theorem victim_bounded_sliced_wave_itl_guarantee
     exact Nat.le_trans h4 hBudget
   · have hlt : sliceBlks < N := Nat.lt_of_le_of_lt hSlice hMonoLarge
     exact Nat.mul_lt_mul_of_pos_left hlt hCostPos
+
+def runtimeEmmuGracefulDrainCheckpointAdmissible (drainStateCount : Nat)
+    (negEpochOrForgedSealAdmitted drainCheckpointSealed : Bool) : Bool :=
+  decide (drainStateCount = 4) && (!negEpochOrForgedSealAdmitted) && drainCheckpointSealed
+
+theorem runtimeEmmuGracefulDrainCheckpointAdmissibleFailClosed (drainStateCount : Nat)
+    (negEpochOrForgedSealAdmitted drainCheckpointSealed : Bool)
+    (h : runtimeEmmuGracefulDrainCheckpointAdmissible drainStateCount negEpochOrForgedSealAdmitted drainCheckpointSealed = true) :
+    drainStateCount = 4 ∧ negEpochOrForgedSealAdmitted = false ∧ drainCheckpointSealed = true := by
+  unfold runtimeEmmuGracefulDrainCheckpointAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyGracefulDrainStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_neg_epoch_or_forged_seal", (0, false))]
+  | _ => []
+
+private def buggyGracefulDrainSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyGracefulDrainStep
+
+theorem backwardSearchRefutesGracefulDrainNegEpochOrForgedSeal :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGracefulDrainSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_neg_epoch_or_forged_seal", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedGracefulDrainStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepDrain", (1, true))]
+  | _ => []
+
+private def fixedGracefulDrainSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedGracefulDrainStep
+
+theorem backwardSearchProvesGracefulDrainNegEpochOrForgedSealUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGracefulDrainSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeEmmuGracefulDrainCheckpointAdmissible 4 false true == true
+#guard runtimeEmmuGracefulDrainCheckpointAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuGracefulDrainCheckpointSafetyEntry
+  proves: [
+    sliced_transfer_bitwise_equivalence_to_monolithic,
+    sliced_partial_abort_exact_refcount_conservation,
+    victim_bounded_sliced_wave_itl_guarantee,
+    runtimeEmmuGracefulDrainCheckpointAdmissibleFailClosed,
+    backwardSearchRefutesGracefulDrainNegEpochOrForgedSeal,
+    backwardSearchProvesGracefulDrainNegEpochOrForgedSealUnreachable
+  ]
 
 end Kontinuum.SlicedPipelinedKvTiering

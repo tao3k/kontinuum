@@ -8,7 +8,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw vendor tokens, ZERO `Any`, ZERO raw mutex.
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object?)
+(import (only-in :clan/poo/object .def .o .@ .call .mix .cc .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly List element?)
         :std/sync/atomic
         :tao3k/kontinuum/std/contracts/types
@@ -40,22 +40,54 @@
   expand-tile-crucible-candidates attribute-tile-bottleneck evaluate-tile-crucible-trial
   calibrate-solver-from-crucible-report
   TileCrucibleEngine. TileCrucibleSpecBase. run-tile-crucible-sweep!
-  crucible->algorithm-verification-spec)
+  crucible->algorithm-verification-spec
+  tile-crucible-cache-regime-valid?
+  tile-crucible-bottleneck-valid?
+  tile-crucible-core-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (%make-eq-set syms)
+  (let ((t (make-hash-table-eq size: (fx* 2 (length syms)))))
+    (for-each (lambda (s) (hash-put! t s #t)) syms)
+    t))
+
+;; Load-time immutable O(1) validation & classification sets (zero runtime mutation).
+(def +crucible-cache-regimes+ (%make-eq-set '(cold-dram warm-slc)))
+(def +crucible-bottlenecks+
+  (%make-eq-set '(bank-conflict-layout sram-warp-occupancy-starved
+                  sub-128b-dram-burst-scatter grid-cu-starvation
+                  compute-mma-bound memory-transfer-bound)))
+(def +crucible-allowed-tier-effects+
+  (%make-eq-set '(emmu/zero-copy-uma-map emmu/stream-bitplane-unpack emmu/explicit-staged-transfer)))
+(def +crucible-pk-families+ (%make-eq-set '(paired-k-verify paired-k-mega)))
+(def +crucible-cal-bucket-lut+
+  (let ((t (make-hash-table-eq size: 12)))
+    (for-each (lambda (kv) (hash-put! t (car kv) (cdr kv)))
+              '((zero-shift-hoisted . zs) (recurrent-gdn . zs)
+                (coalesced-narrow . cn) (paired-k-verify . fp)
+                (paired-k-mega . fp) (epistemic-super-attention . fp)))
+    t))
+
+(def +gdn-cow-s0+ '#(0.25 -0.50 0.75 -0.125 0.625 0.375 -0.875 0.125))
+(def +gdn-cow-ka+ '#(0.50 0.25 -0.25 0.75 -0.50 0.125 0.375 -0.625))
+(def +gdn-cow-kb+ '#(-0.375 0.625 0.50 -0.25 0.25 -0.75 0.125 0.50))
+
+(def (tile-crucible-cache-regime-valid? r) => :boolean
+  (and (symbol? r) (hash-key? +crucible-cache-regimes+ r)))
+
+(def (tile-crucible-bottleneck-valid? b) => :boolean
+  (and (symbol? b) (hash-key? +crucible-bottlenecks+ b)))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Domain Symbols & Sealed / Composable `Record` Contracts (ZERO `Any`)
 ;; ---------------------------------------------------------------------------
 
-(define-type CacheRegimeSymbol
-  (Or (Exactly 'cold-dram) (Exactly 'warm-slc)))
-
+(define-type CacheRegimeSymbol (Or (Exactly 'cold-dram) (Exactly 'warm-slc)))
 (define-type TileBottleneckSymbol
-  (Or (Exactly 'bank-conflict-layout)
-      (Exactly 'sram-warp-occupancy-starved)
-      (Exactly 'sub-128b-dram-burst-scatter)
-      (Exactly 'grid-cu-starvation)
-      (Exactly 'compute-mma-bound)
-      (Exactly 'memory-transfer-bound)))
+  (Or (Exactly 'bank-conflict-layout) (Exactly 'sram-warp-occupancy-starved)
+      (Exactly 'sub-128b-dram-burst-scatter) (Exactly 'grid-cu-starvation)
+      (Exactly 'compute-mma-bound) (Exactly 'memory-transfer-bound)))
 
 (define-type TileCrucibleTrialReceiptContract
   (.cc (Record pso-name:            [String]
@@ -107,34 +139,21 @@
                pareto-winners:      [(List TileCrucibleWinnerContract)])
        identity: 'kontinuum.kernel.tile-crucible.report))
 
-;; ---------------------------------------------------------------------------
 ;; 2. Default Portable Workstation Hardware Profile & L1 Invariant Cache
-;; ---------------------------------------------------------------------------
-
 (.def (DefaultCrucibleHardwareProfile. self [])
-  name:                    'unified-workstation-reference
-  backend-id:              'metal
-  bandwidth-gbps:          200
-  l2-bandwidth-gbps:       800
-  mma-tflops-x10:          136
-  simd-tflops-x10:         68
-  mma-stage-overhead-us:   2
-  mem-compute-overlap-pct: 75
-  core-sram-bytes:         32768
-  max-live-mma-tiles:      8
-  compute-units:           19
-  min-tgs-per-core:        2
-  fp16-mma-2x?:            #t
-  slc-capacity-bytes:      25165824
-  async-blit-us:           8
-  recur-replay-base-us:    24)
+  name: 'unified-workstation-reference backend-id: 'metal
+  bandwidth-gbps: 200 l2-bandwidth-gbps: 800
+  mma-tflops-x10: 136 simd-tflops-x10: 68
+  mma-stage-overhead-us: 2 mem-compute-overlap-pct: 75
+  core-sram-bytes: 32768 max-live-mma-tiles: 8
+  compute-units: 19 min-tgs-per-core: 2
+  fp16-mma-2x?: #t slc-capacity-bytes: 25165824
+  async-blit-us: 8 recur-replay-base-us: 24)
 
 (define-cache-domain TileInvariantL1CacheDomain. ()
   (feature: 'tile-crucible-invariant-l1-cas)
   (implementation: 'bounded-causal-epoch-op-invariant-cache)
-  (capacity: 512)
-  (ttl-ms: 0)
-  (policy: LruEvictionPolicy.))
+  (capacity: 512) (ttl-ms: 0) (policy: LruEvictionPolicy.))
 
 (def +default-inv-l1-store-box+ (make-atomic-box #f))
 
@@ -173,55 +192,69 @@
                                        (staged-weights : :fixnum := 1)
                                        (slc-bytes : :fixnum := 25165824))
   => :fixnum
+  (unless (tile-crucible-cache-regime-valid? regime)
+    (error "compute-cold-dram-rotation-slots: unknown cache regime" regime))
+  (unless (and (fx> N 0) (fx> K 0) (fx> staged-weights 0) (fx> slc-bytes 0))
+    (error "compute-cold-dram-rotation-slots: dimensions and slc-bytes must be positive"
+           N K staged-weights slc-bytes))
   (if (eq? regime 'warm-slc)
     1
     (let* ((bpw     (quant-dtype-bytes-per-weight dtype))
-           (w-bytes (max 64 (inexact->exact
-                              (ceiling (* (exact->inexact (max 1 staged-weights))
-                                          (exact->inexact (max 1 N))
-                                          (exact->inexact (max 1 K)) bpw)))))
+           (w-bytes (fxmax 64 (inexact->exact
+                                (ceiling (fl* (exact->inexact staged-weights)
+                                              (exact->inexact N)
+                                              (exact->inexact K)
+                                              (exact->inexact bpw))))))
            (target  (fx+ slc-bytes (fxquotient slc-bytes 2))))
       (fxmax 2 (%cdiv target w-bytes)))))
 
 (def (%verify-port-slot-canary-arena? (slots : :list)) => :boolean
   (and (pair? slots)
        (port-slots-aliasing-sound? slots)
-       (let* ((guard-b 64)
-              (max-end (let lp ((xs slots) (m 0))
-                         (if (null? xs) m
-                           (let* ((s   (:- (car xs) tensor-port-slot))
-                                  (end (fx+ (tensor-port-slot-byte-offset s)
-                                            (tensor-port-slot-byte-length s))))
-                             (lp (cdr xs) (fxmax m end))))))
-              (arena   (make-u8vector (fx+ max-end (fx* 2 guard-b)) #xA5)))
-         (for-each
-           (lambda ((s : tensor-port-slot))
-             (when (eq? (tensor-port-slot-ownership s) 'dps-out)
-               (let ((start (fx+ guard-b (tensor-port-slot-byte-offset s)))
-                     (len   (tensor-port-slot-byte-length s)))
-                 (let lp ((i 0))
-                   (when (fx< i len)
-                     (u8vector-set! arena (fx+ start i) #x5C)
-                     (lp (fx+ i 1)))))))
-           slots)
-         (and (let lp-pre ((i 0))
-                (or (fx>= i guard-b)
-                    (and (fx= (u8vector-ref arena i) #xA5) (lp-pre (fx+ i 1)))))
-              (let lp-post ((i (fx+ guard-b max-end)))
-                (or (fx>= i (u8vector-length arena))
-                    (and (fx= (u8vector-ref arena i) #xA5) (lp-post (fx+ i 1)))))
-              (let lp-ro ((xs slots))
-                (if (null? xs) #t
-                  (let ((s (:- (car xs) tensor-port-slot)))
-                    (if (eq? (tensor-port-slot-ownership s) 'dps-out)
-                      (lp-ro (cdr xs))
+       (let ((bounds-ok?
+               (let lp ((xs slots))
+                 (or (null? xs)
+                     (let ((s (:- (car xs) tensor-port-slot)))
+                       (and (fx>= (tensor-port-slot-byte-offset s) 0)
+                            (fx>= (tensor-port-slot-byte-length s) 0)
+                            (lp (cdr xs))))))))
+         (and bounds-ok?
+              (let* ((guard-b 64)
+                     (max-end (let lp ((xs slots) (m 0))
+                                (if (null? xs) m
+                                  (let* ((s   (:- (car xs) tensor-port-slot))
+                                         (end (fx+ (tensor-port-slot-byte-offset s)
+                                                   (tensor-port-slot-byte-length s))))
+                                    (lp (cdr xs) (fxmax m end))))))
+                     (arena   (make-u8vector (fx+ max-end (fx* 2 guard-b)) #xA5)))
+                (for-each
+                  (lambda ((s : tensor-port-slot))
+                    (when (eq? (tensor-port-slot-ownership s) 'dps-out)
                       (let ((start (fx+ guard-b (tensor-port-slot-byte-offset s)))
                             (len   (tensor-port-slot-byte-length s)))
-                        (and (let lp-b ((k 0))
-                               (or (fx>= k len)
-                                   (and (fx= (u8vector-ref arena (fx+ start k)) #xA5)
-                                        (lp-b (fx+ k 1)))))
-                             (lp-ro (cdr xs))))))))))))
+                        (let lp ((i 0))
+                          (when (fx< i len)
+                            (u8vector-set! arena (fx+ start i) #x5C)
+                            (lp (fx+ i 1)))))))
+                  slots)
+                (and (let lp-pre ((i 0))
+                       (or (fx>= i guard-b)
+                           (and (fx= (u8vector-ref arena i) #xA5) (lp-pre (fx+ i 1)))))
+                     (let lp-post ((i (fx+ guard-b max-end)))
+                       (or (fx>= i (u8vector-length arena))
+                           (and (fx= (u8vector-ref arena i) #xA5) (lp-post (fx+ i 1)))))
+                     (let lp-ro ((xs slots))
+                       (if (null? xs) #t
+                         (let ((s (:- (car xs) tensor-port-slot)))
+                           (if (eq? (tensor-port-slot-ownership s) 'dps-out)
+                             (lp-ro (cdr xs))
+                             (let ((start (fx+ guard-b (tensor-port-slot-byte-offset s)))
+                                   (len   (tensor-port-slot-byte-length s)))
+                               (and (let lp-b ((k 0))
+                                      (or (fx>= k len)
+                                          (and (fx= (u8vector-ref arena (fx+ start k)) #xA5)
+                                               (lp-b (fx+ k 1)))))
+                                    (lp-ro (cdr xs))))))))))))))
 
 ;; Audit explicit EMMU multi-tier residency edges & MoE sparse-gather `'idx-map`
 ;; invariants (`'warm-uma` -> `'hot-gpu` requires explicit `emmu/zero-copy-uma-map`).
@@ -252,9 +285,7 @@
                             (not (can-fuse-port-tiers? tier 'hot-gpu))
                             (not (port-edge-admitted? tier 'hot-gpu #f))
                             (port-edge-admitted? tier 'hot-gpu #t)
-                            (not (not (memq eff '(emmu/zero-copy-uma-map
-                                                  emmu/stream-bitplane-unpack
-                                                  emmu/explicit-staged-transfer))))
+                            (hash-key? +crucible-allowed-tier-effects+ eff)
                             (lp (cdr xs)))))))))
       #t
       #f)))
@@ -265,12 +296,17 @@
   (let* ((n   (vector-length s0))
          (dot (let lp ((i 0) (acc 0.0))
                 (if (fx>= i n) acc
-                  (lp (fx+ i 1) (+ acc (* (vector-ref s0 i) (vector-ref k-vec i)))))))
-         (err (- v-scalar dot))
+                  (lp (fx+ i 1)
+                      (fl+ acc (fl* (:- (vector-ref s0 i) :flonum)
+                                    (:- (vector-ref k-vec i) :flonum)))))))
+         (err (fl- v-scalar dot))
+         (be  (fl* beta err))
          (out (make-vector n 0.0)))
     (let lp ((i 0))
       (when (fx< i n)
-        (vector-set! out i (+ (* alpha (vector-ref s0 i)) (* beta err (vector-ref k-vec i))))
+        (vector-set! out i
+                     (fl+ (fl* alpha (:- (vector-ref s0 i) :flonum))
+                          (fl* be (:- (vector-ref k-vec i) :flonum))))
         (lp (fx+ i 1))))
     out))
 
@@ -297,15 +333,12 @@
                              LinearStoreEpilogue. RecurrentGdnTileOp.))
              (fusion-blocked? (and (not (op-fusion-admissible? gdn-prod op hw))
                                    (not (fuse-op-pair gdn-prod op))))
-             (s0      (vector 0.25 -0.50 0.75 -0.125 0.625 0.375 -0.875 0.125))
-             (s0-ref  (vector-copy s0))
-             (ka      (vector 0.50 0.25 -0.25 0.75 -0.50 0.125 0.375 -0.625))
-             (kb      (vector -0.375 0.625 0.50 -0.25 0.25 -0.75 0.125 0.50))
-             (sa-1    (%eval-gdn-cow-delta-step s0 ka 0.90 0.92 0.35))
-             (sb-1    (%eval-gdn-cow-delta-step s0 kb -0.45 0.92 0.35))
-             (sa-rep  (%eval-gdn-cow-delta-step s0 ka 0.90 0.92 0.35)))
+             (s0      (vector-copy +gdn-cow-s0+))
+             (sa-1    (%eval-gdn-cow-delta-step s0 +gdn-cow-ka+ 0.90 0.92 0.35))
+             (sb-1    (%eval-gdn-cow-delta-step s0 +gdn-cow-kb+ -0.45 0.92 0.35))
+             (sa-rep  (%eval-gdn-cow-delta-step s0 +gdn-cow-ka+ 0.90 0.92 0.35)))
         (and slots-ok? fusion-blocked?
-             (equal? s0 s0-ref)
+             (equal? s0 +gdn-cow-s0+)
              (not (equal? sa-1 sb-1))
              (equal? sa-1 sa-rep))))))
 
@@ -423,7 +456,7 @@
                             (lambda (pc)
                               (for-each
                                 (lambda (xfs)
-                                  (when (or (not (memq (.@ sk op-family) '(paired-k-verify paired-k-mega)))
+                                  (when (or (not (hash-key? +crucible-pk-families+ (.@ sk op-family)))
                                             (.@ qu pk-supported?))
                                     (let* ((op0 (.mix pc pr qu sc ep sk))
                                            (op1 (if (pair? xfs) (.cc op0 transforms: xfs) op0)))
@@ -482,31 +515,42 @@
                                    invariants-ok?: (inv-ok? #t)
                                    calibration:    (cal +default-tile-solver-calibration+)
                                    measure-us-fn:  (measure-fn #f))
+  (unless (and (fx> B 0) (fx> N 0) (fx> K 0))
+    (error "evaluate-tile-crucible-trial: batch B and matrix dims N, K must be positive" B N K))
+  (unless (tile-crucible-cache-regime-valid? regime)
+    (error "evaluate-tile-crucible-trial: invalid cache-regime" regime))
   (let* ((desc      (.call op .to-descriptor))
          (dt        (tile-kernel-descriptor-weight-dtype desc))
-         (st-w      (max 1 (tile-kernel-descriptor-staged-weights desc)))
+         (st-w      (fxmax 1 (tile-kernel-descriptor-staged-weights desc)))
          (slc-b     (if (.has? hw slc-capacity-bytes) (.@ hw slc-capacity-bytes) 25165824))
          (rot       (compute-cold-dram-rotation-slots regime dt N K st-w slc-b))
-         (pred-us   (max 0.05 (tile-descriptor-predict-us desc hw B N K cal)))
-         (meas-us   (max 0.05 (if (procedure? measure-fn)
-                                (exact->inexact (measure-fn op desc hw B N K rot))
-                                pred-us)))
-         (bpw       (quant-dtype-bytes-per-weight dt))
-         (w-bytes   (* (exact->inexact st-w) (exact->inexact N) (exact->inexact K) bpw))
-         (io-bytes  (+ w-bytes (* 4.0 (exact->inexact B) (exact->inexact (+ K N)))))
-         (dram-gbps (max 0.01 (/ (* io-bytes 1e-3) meas-us)))
-         (peak-gbps (exact->inexact (max 1 (.@ hw bandwidth-gbps))))
-         (dram-pct  (max 0.01 (* 100.0 (/ dram-gbps peak-gbps))))
-         (flops     (* (exact->inexact st-w) 2.0 (exact->inexact B)
-                       (exact->inexact N) (exact->inexact K)))
-         (tflops    (max 0.001 (/ (* flops 1e-6) meas-us)))
+         (pred-us   (flmax 0.05 (exact->inexact (tile-descriptor-predict-us desc hw B N K cal))))
+         (raw-meas  (if (procedure? measure-fn)
+                      (let ((v (measure-fn op desc hw B N K rot)))
+                        (unless (and (real? v) (finite? v) (> v 0.0))
+                          (error "evaluate-tile-crucible-trial: measure-us-fn returned non-finite/non-positive value" v))
+                        (exact->inexact v))
+                      pred-us))
+         (meas-us   (flmax 0.05 raw-meas))
+         (bpw       (exact->inexact (quant-dtype-bytes-per-weight dt)))
+         (f-sw      (exact->inexact st-w))
+         (f-B       (exact->inexact B))
+         (f-N       (exact->inexact N))
+         (f-K       (exact->inexact K))
+         (w-bytes   (fl* f-sw f-N f-K bpw))
+         (io-bytes  (fl+ w-bytes (fl* 4.0 f-B (fl+ f-K f-N))))
+         (dram-gbps (flmax 0.01 (fl/ (fl* io-bytes 1e-3) meas-us)))
+         (peak-gbps (exact->inexact (fxmax 1 (.@ hw bandwidth-gbps))))
+         (dram-pct  (flmax 0.01 (fl* 100.0 (fl/ dram-gbps peak-gbps))))
+         (flops     (fl* f-sw 2.0 f-B f-N f-K))
+         (tflops    (flmax 0.001 (fl/ (fl* flops 1e-6) meas-us)))
          (mma?      (tile-kernel-descriptor-uses-matrix-engine? desc))
          (fp16?     (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp16-high-throughput))
          (peak-tf   (if mma?
-                      (* (if (and fp16? (.@ hw fp16-mma-2x?)) 2.0 1.0)
-                         (* 0.1 (exact->inexact (max 1 (.@ hw mma-tflops-x10)))))
-                      (* 0.1 (exact->inexact (max 1 (.@ hw simd-tflops-x10))))))
-         (comp-pct  (max 0.01 (* 100.0 (/ tflops (max 0.05 peak-tf)))))
+                      (fl* (if (and fp16? (.@ hw fp16-mma-2x?)) 2.0 1.0)
+                           (fl* 0.1 (exact->inexact (fxmax 1 (.@ hw mma-tflops-x10)))))
+                      (fl* 0.1 (exact->inexact (fxmax 1 (.@ hw simd-tflops-x10))))))
+         (comp-pct  (flmax 0.01 (fl* 100.0 (fl/ tflops (flmax 0.05 peak-tf)))))
          (lay       (.@ op sA-layout))
          (bank-ok?  (if (and mma? (tile-layout? lay)) (tile-layout-bank-conflict-free? lay) #t))
          (bneck     (attribute-tile-bottleneck op desc hw B N K dram-pct comp-pct)))
@@ -527,7 +571,7 @@
         invariants-ok?:      inv-ok?
         predicted-us:        pred-us
         measured-us:         meas-us
-        residual-ratio:      (/ meas-us pred-us)
+        residual-ratio:      (fl/ meas-us pred-us)
         achieved-dram-gbps:  dram-gbps
         dram-roof-pct:       dram-pct
         achieved-tflops:     tflops
@@ -541,59 +585,43 @@
         (zs-sum 0.0) (zs-n 0) (cn-sum 0.0) (cn-n 0) (fp-sum 0.0) (fp-n 0))
     (for-each
       (lambda (tr)
-        (let ((fam (.@ tr op-family)) (rr (.@ tr residual-ratio)))
-          (cond
-            ((memq fam '(zero-shift-hoisted recurrent-gdn))
-             (set! zs-sum (+ zs-sum rr)) (set! zs-n (fx+ zs-n 1)))
-            ((eq? fam 'coalesced-narrow)
-             (set! cn-sum (+ cn-sum rr)) (set! cn-n (fx+ cn-n 1)))
-            ((memq fam '(paired-k-verify paired-k-mega epistemic-super-attention))
-             (set! fp-sum (+ fp-sum rr)) (set! fp-n (fx+ fp-n 1))))))
+        (let ((bkt (hash-get +crucible-cal-bucket-lut+ (.@ tr op-family)))
+              (rr  (.@ tr residual-ratio)))
+          (when bkt
+            (unless (and (real? rr) (finite? rr) (> rr 0.0))
+              (error "calibrate-solver-from-crucible-report: invalid residual-ratio" rr))
+            (let ((rf (exact->inexact rr)))
+              (cond
+                ((eq? bkt 'zs) (set! zs-sum (fl+ zs-sum rf)) (set! zs-n (fx+ zs-n 1)))
+                ((eq? bkt 'cn) (set! cn-sum (fl+ cn-sum rf)) (set! cn-n (fx+ cn-n 1)))
+                (else          (set! fp-sum (fl+ fp-sum rf)) (set! fp-n (fx+ fp-n 1))))))))
       trials)
-    (let ((clamp-f (lambda (x) (max 0.40 (min 2.50 x)))))
+    (let ((clamp-f (lambda (x) (flmax 0.40 (flmin 2.50 (exact->inexact x))))))
       (make-tile-solver-calibration
-        (clamp-f (* (tile-solver-calibration-coalesced-narrow-factor base-cal)
-                    (if (fx> cn-n 0) (/ cn-sum (exact->inexact cn-n)) 1.0)))
-        (clamp-f (* (tile-solver-calibration-zero-shift-factor base-cal)
-                    (if (fx> zs-n 0) (/ zs-sum (exact->inexact zs-n)) 1.0)))
-        (clamp-f (* (tile-solver-calibration-fp32-epilogue-factor base-cal)
-                    (if (fx> fp-n 0) (/ fp-sum (exact->inexact fp-n)) 1.0)))))))
+        (clamp-f (fl* (exact->inexact (tile-solver-calibration-coalesced-narrow-factor base-cal))
+                      (if (fx> cn-n 0) (fl/ cn-sum (exact->inexact cn-n)) 1.0)))
+        (clamp-f (fl* (exact->inexact (tile-solver-calibration-zero-shift-factor base-cal))
+                      (if (fx> zs-n 0) (fl/ zs-sum (exact->inexact zs-n)) 1.0)))
+        (clamp-f (fl* (exact->inexact (tile-solver-calibration-fp32-epilogue-factor base-cal))
+                      (if (fx> fp-n 0) (fl/ fp-sum (exact->inexact fp-n)) 1.0)))))))
 
-;; ---------------------------------------------------------------------------
 ;; 6. Native POO Crucible Engine, Declarative Spec Prototype & Sweep Runner
-;; ---------------------------------------------------------------------------
-
 (.def (TileCrucibleEngine. self [AlgorithmEngineBase.])
-  feature-name:        'poo-tile-crucible-engine
+  feature-name: 'poo-tile-crucible-engine
   implementation-name: 'funflow-cas-and-pareto-attribution-crucible
-  zero-ulp-exact?:     #t
-  zero-ffi?:           #t)
+  zero-ulp-exact?: #t zero-ffi?: #t)
 
 (.def (TileCrucibleSpecBase. self [])
-  crucible-id:        'unspecified-tile-crucible
-  hardware:           DefaultCrucibleHardwareProfile.
-  formal-units:       '()
-  formal-policy:      'cas-skip-unchanged
-  formal-l1-store:    #f
-  formal-cas-dir:     #f
-  invariant-l1-store: #f
-  precisions:         (list Fp16HighThroughput.)
-  prologues:          (list IdentityPrologue.)
-  quants:             (list QuantQ4_0.)
-  schedules:          (list NarrowVerify8Pad4Schedule.)
-  epilogues:          (list LinearStoreEpilogue.)
-  skeletons:          (list PairedKVerifyMatrixOp.)
-  transforms:         '(())
-  json-specs:         '()
-  shapes:             '((4096 . 2048))
-  batches:            '(1 8)
-  cache-regime:       'cold-dram
-  check-canary?:      #t
-  check-5-backends?:  #t
-  check-oracle?:      #t
-  check-cow-guard?:   #t
-  calibration:        +default-tile-solver-calibration+
-  measure-us-fn:      #f
+  crucible-id: 'unspecified-tile-crucible hardware: DefaultCrucibleHardwareProfile.
+  formal-units: '() formal-policy: 'cas-skip-unchanged
+  formal-l1-store: #f formal-cas-dir: #f invariant-l1-store: #f
+  precisions: (list Fp16HighThroughput.) prologues: (list IdentityPrologue.)
+  quants: (list QuantQ4_0.) schedules: (list NarrowVerify8Pad4Schedule.)
+  epilogues: (list LinearStoreEpilogue.) skeletons: (list PairedKVerifyMatrixOp.)
+  transforms: '(()) json-specs: '() shapes: '((4096 . 2048)) batches: '(1 8)
+  cache-regime: 'cold-dram check-canary?: #t check-5-backends?: #t
+  check-oracle?: #t check-cow-guard?: #t
+  calibration: +default-tile-solver-calibration+ measure-us-fn: #f
   .candidates:
     (lambda ()
       (expand-tile-crucible-candidates
@@ -628,19 +656,23 @@
           formal-gate: fgate candidate-count: (length cands)
           invariant-l1-hits: 0 trials-executed: 0 all-invariants-ok?: #f
           trial-receipts: '() pareto-winners: '())
-      (let ((dag-dig   (.@ fgate dag-digest))
-            (inv-hits  0)
-            (all-inv?  #t)
-            (inv-table (make-hash-table))
-            (now       (%now-ms)))
+      (let* ((dag-dig   (.@ fgate dag-digest))
+             (chk-can?  (.@ spec check-canary?))
+             (chk-5b?   (.@ spec check-5-backends?))
+             (chk-ora?  (.@ spec check-oracle?))
+             (chk-cow?  (.@ spec check-cow-guard?))
+             (flag-sfx  (string-append (if chk-can? "|c1" "|c0")
+                                       (if chk-5b?  "|b1" "|b0")
+                                       (if chk-ora? "|o1" "|o0")
+                                       (if chk-cow? "|w1" "|w0")))
+             (inv-hits  0)
+             (all-inv?  #t)
+             (inv-table (make-hash-table))
+             (now       (%now-ms)))
         (for-each
           (lambda (op)
             (let* ((ck  (.@ op content-key))
-                   (ik  (string-append dag-dig "|" ck
-                                       (if (.@ spec check-canary?) "|c1" "|c0")
-                                       (if (.@ spec check-5-backends?) "|b1" "|b0")
-                                       (if (.@ spec check-oracle?) "|o1" "|o0")
-                                       (if (.@ spec check-cow-guard?) "|w1" "|w0")))
+                   (ik  (string-append dag-dig "|" ck flag-sfx))
                    (hit (and inv-l1 (cache-store-lookup! inv-l1 ik now))))
               (if hit
                 (begin
@@ -649,10 +681,10 @@
                   (unless (eq? hit 'invariant-ok) (set! all-inv? #f)))
                 (let ((ok? (verify-tile-op-invariants
                              op hw
-                             check-canary?:     (.@ spec check-canary?)
-                             check-5-backends?: (.@ spec check-5-backends?)
-                             check-oracle?:     (.@ spec check-oracle?)
-                             check-cow-guard?:  (.@ spec check-cow-guard?))))
+                             check-canary?:     chk-can?
+                             check-5-backends?: chk-5b?
+                             check-oracle?:     chk-ora?
+                             check-cow-guard?:  chk-cow?)))
                   (when inv-l1
                     (cache-store-insert! inv-l1 ik "tile-invariant"
                                          (if ok? 'invariant-ok 'invariant-fail) now))
@@ -731,3 +763,12 @@
             (lambda (_s) (.call cspec .run!))
             (lambda (_s _fx) (.call cspec .run!))
             iters: 20 warmup: 4 samples: 3))))
+
+(for-each force-object
+  (list DefaultCrucibleHardwareProfile. TileInvariantL1CacheDomain.
+        TileCrucibleEngine. TileCrucibleSpecBase.))
+(def (tile-crucible-core-sealed?) => :boolean
+  (and (fx= (hash-length +crucible-cache-regimes+) 2)
+       (fx= (hash-length +crucible-bottlenecks+) 6)
+       (fx= (hash-length +crucible-allowed-tier-effects+) 3)
+       (fx= (hash-length +crucible-cal-bucket-lut+) 6)))

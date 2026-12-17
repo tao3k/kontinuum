@@ -11,7 +11,52 @@
         "../../runtime/continuation/objects.ss"
         "./types.ss")
 (export run-control-atomic-stress
-        probe-oneshot-barrier-precheck)
+        probe-oneshot-barrier-precheck
+        control-atomic-params-valid?
+        control-atomic-report-admitted?
+        barrier-precheck-verdict-valid?
+        control-atomic-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +ca-max-contenders+   4096)
+(def +ca-max-cow-branches+ 1024)
+
+(def +ca-barrier-verdicts+
+  (let ((t (make-hash-table-eq size: 6)))
+    (hash-put! t 'preserves-live              #t)
+    (hash-put! t 'burned-before-barrier-check #t)
+    (hash-put! t 'portable-skip               #t)
+    t))
+
+(def (control-atomic-params-valid? contenders cow-branches) => :boolean
+  (and (fixnum? contenders) (fx>= contenders 1) (fx<= contenders +ca-max-contenders+)
+       (fixnum? cow-branches) (fx>= cow-branches 1) (fx<= cow-branches +ca-max-cow-branches+)))
+
+(def (barrier-precheck-verdict-valid? v) => :boolean
+  (and (symbol? v) (hash-key? +ca-barrier-verdicts+ v)))
+
+(def (control-atomic-report-admitted? rep) => :boolean
+  (and (control-atomic-report? rep)
+       (let ((c (control-atomic-report-contenders rep))
+             (w (control-atomic-report-oneshot-winners rep))
+             (r (control-atomic-report-oneshot-rejected rep))
+             (b (control-atomic-report-multishot-cow-branches rep))
+             (t (control-atomic-report-tail-effects-executed rep)))
+         (and (control-atomic-params-valid? c b)
+              (fx= w 1)
+              (fx= r (fx- c 1))
+              (fx= (fx+ w r) c)
+              (control-atomic-report-consumed-promotion-blocked? rep)
+              (control-atomic-report-barrier-blocked-capture? rep)
+              (fx= t (fx* b 2))
+              (= (control-atomic-report-live-blocks-after rep) 0)
+              (eq? (control-atomic-report-zero-leak? rep) #t)))))
+
+(def (control-atomic-sealed?) => :boolean
+  (and (fx= +ca-max-contenders+ 4096)
+       (fx= +ca-max-cow-branches+ 1024)
+       (fx= (hash-length +ca-barrier-verdicts+) 3)))
 
 (cond-expand
  (,(with-catch (lambda (_) #f) (lambda () (import-module ':std/control) #t))
@@ -23,7 +68,7 @@
   (def (%run-algebraic-cow-effects (cow-branches : :fixnum))
     (let ((tail-count 0) (expanded-cow 0))
       (let-values (((_ zero-leak?)
-                    (with-cow-arena (+ (* cow-branches 4) 32) 256 2
+                    (with-cow-arena (fx+ (fx* cow-branches 4) 32) 256 2
                       (lambda (_arena root)
                         (ctrl.with-handler
                           ((tail: (%eff-tail-score x)
@@ -73,7 +118,7 @@
   (def (%run-algebraic-cow-effects (cow-branches : :fixnum))
     (let ((tail-count 0) (expanded-cow 0))
       (let-values (((_ zero-leak?)
-                    (with-cow-arena (+ (* cow-branches 4) 32) 256 2
+                    (with-cow-arena (fx+ (fx* cow-branches 4) 32) 256 2
                       (lambda (_arena root)
                         (let ((tag-cow (make-inference-prompt-tag 'cow-branches)))
                           (call-with-prompt-tag
@@ -102,6 +147,9 @@
 (def (run-control-atomic-stress (contenders : :fixnum := 32)
                                 (cow-branches : :fixnum := 8))
   => control-atomic-report
+  (unless (control-atomic-params-valid? contenders cow-branches)
+    (error "run-control-atomic-stress: contenders (1..4096) and cow-branches (1..1024) out of bounds"
+           contenders cow-branches))
   (let ((winners (make-fx-counter 0))
         (rejected (make-fx-counter 0))
         (gate (make-sync-barrier contenders))

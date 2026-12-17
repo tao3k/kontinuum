@@ -112,6 +112,8 @@
                  +default-tile-solver-calibration+ 'gemm 'q4_0 16 1024 1024 #t #t)))
       (cf-assert-true! "cat-sol-ok" (tile-dispatch-plan? sol))
       (cf-assert-eq! "cat-sol-pso" (tile-dispatch-plan-pso-name sol) "test_q4_gemm_fp32"))
+    (cf-assert-false! "cat-b0-none"
+      (solve-tile-dispatch-plan-for-catalog %test-profile 'unit-cat (list %test-desc-good) +default-tile-solver-calibration+ 'gemm 'q4_0 0 256 256))
     (cf-assert-rejects! "solve-plan-b0" (lambda () (solve-tile-dispatch-plan %test-profile 'gemm 'q4_0 0 256 256)))
     (cf-assert-rejects! "cat-empty-id"
       (lambda () (solve-tile-dispatch-plan-for-catalog %test-profile '|| (list %test-desc-good) +default-tile-solver-calibration+ 'gemm 'q4_0 8 256 256)))

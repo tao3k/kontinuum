@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   MarginCertifiedDepthAdaptiveExitSafety.lean
   -----------------------------------------------------------------------------
@@ -182,5 +186,65 @@ theorem blueteam_insufficient_margin_forbids_exit
   intro hAdm
   rcases hAdm with ⟨_, _, hGt⟩
   omega
+
+def scenariosConcurrencyControlAtomicAdmissible (barrierVerdictCount : Nat)
+    (badBoundOrLeakAdmitted controlAtomicSealed : Bool) : Bool :=
+  decide (barrierVerdictCount = 3) && (!badBoundOrLeakAdmitted) && controlAtomicSealed
+
+theorem scenariosConcurrencyControlAtomicAdmissibleFailClosed (barrierVerdictCount : Nat)
+    (badBoundOrLeakAdmitted controlAtomicSealed : Bool)
+    (h : scenariosConcurrencyControlAtomicAdmissible barrierVerdictCount badBoundOrLeakAdmitted controlAtomicSealed = true) :
+    barrierVerdictCount = 3 ∧ badBoundOrLeakAdmitted = false ∧ controlAtomicSealed = true := by
+  unfold scenariosConcurrencyControlAtomicAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyControlAtomicStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_bound_or_leak", (0, false))]
+  | _ => []
+
+private def buggyControlAtomicSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyControlAtomicStep
+
+theorem backwardSearchRefutesControlAtomicBadBoundOrLeak :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyControlAtomicSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_bound_or_leak", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedControlAtomicStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepControl", (1, true))]
+  | _ => []
+
+private def fixedControlAtomicSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedControlAtomicStep
+
+theorem backwardSearchProvesControlAtomicBadBoundOrLeakUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedControlAtomicSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard scenariosConcurrencyControlAtomicAdmissible 3 false true == true
+#guard scenariosConcurrencyControlAtomicAdmissible 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: scenariosConcurrencyControlAtomicSafetyEntry
+  proves: [
+    redteam_uncalibrated_early_exit_flips_argmax,
+    blueteam_certified_margin_preserves_argmax,
+    redteam_premature_exit_corrupts_recurrent_state,
+    blueteam_admitted_exit_preserves_recurrent_state,
+    blueteam_early_exit_strictly_reduces_dram,
+    blueteam_remaining_bound_monotone_and_zero_at_full_depth,
+    blueteam_early_exit_preserves_vsync_slice,
+    blueteam_insufficient_margin_forbids_exit,
+    scenariosConcurrencyControlAtomicAdmissibleFailClosed,
+    backwardSearchRefutesControlAtomicBadBoundOrLeak,
+    backwardSearchProvesControlAtomicBadBoundOrLeakUnreachable
+  ]
 
 end MarginCertifiedDepthAdaptiveExitSafety

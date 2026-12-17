@@ -57,34 +57,87 @@
         graceful-drain-allow-fenced-write?
         begin-graceful-drain-and-seal!
         accept-graceful-handoff!
-        graceful-drain-telemetry graceful-drain-checkpoint-fault-count reset-graceful-drain-checkpoint-fault-count!)
-(def *graceful-drain-checkpoint-fault-count* (make-atomic-fxbox 0)) (def (graceful-drain-checkpoint-fault-count) => :fixnum (atomic-fxbox-ref *graceful-drain-checkpoint-fault-count* (memory-order acquire))) (def (reset-graceful-drain-checkpoint-fault-count!) => :void (atomic-fxbox-set! *graceful-drain-checkpoint-fault-count* 0 (memory-order release)) (void)) (def (%graceful-drain-checkpoint-record-fault-zero! _e) => :fixnum (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) 0) (def (%graceful-drain-checkpoint-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) #f) (def (%graceful-drain-checkpoint-record-fault-empty-list! _e) => :list (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) '())
+        graceful-drain-telemetry
+        graceful-drain-state-valid?
+        graceful-drain-checkpoint-sealed?
+        graceful-drain-checkpoint-fault-count
+        reset-graceful-drain-checkpoint-fault-count!)
 
-(def +gdc-caps-all+       31)
-(def +gdc-ticket-magic+   #x4B474443)
-(def +gdc-ticket-version+ 1)
-(def +gdc-dir-domain+     (string->utf8 "KONTINUUM_EMMU_GDC_DIR_V1:"))
-(def +gdc-ticket-domain+  (string->utf8 "KONTINUUM_EMMU_GDC_TICKET_V1:"))
-(def +gdc-state-active+   0)
-(def +gdc-state-draining+ 1)
-(def +gdc-state-sealed+   2)
-(def +gdc-state-stopped+  3)
+(declare (block) (standard-bindings) (extended-bindings))
+(def *graceful-drain-checkpoint-fault-count* (make-atomic-fxbox 0))
+(def (graceful-drain-checkpoint-fault-count) => :fixnum
+  (atomic-fxbox-ref *graceful-drain-checkpoint-fault-count* (memory-order acquire)))
+(def (reset-graceful-drain-checkpoint-fault-count!) => :void
+  (atomic-fxbox-set! *graceful-drain-checkpoint-fault-count* 0 (memory-order release))
+  (void))
+(def (%graceful-drain-checkpoint-record-fault-zero! _e) => :fixnum
+  (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) 0)
+(def (%graceful-drain-checkpoint-record-fault-false! _e) => :boolean
+  (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) #f)
+(def (%graceful-drain-checkpoint-record-fault-empty-list! _e) => :list
+  (atomic-fxbox-fetch-add! *graceful-drain-checkpoint-fault-count* 1 (memory-order relaxed)) '())
 
-(def (graceful-drain-checkpoint-caps)
+(def +gdc-caps-all+           31)
+(def +gdc-ticket-magic+       #x4B474443)
+(def +gdc-ticket-version+     1)
+(def +gdc-dir-domain+         (string->utf8 "KONTINUUM_EMMU_GDC_DIR_V1:"))
+(def +gdc-dir-domain-len+     (u8vector-length +gdc-dir-domain+))
+(def +gdc-ticket-domain+      (string->utf8 "KONTINUUM_EMMU_GDC_TICKET_V1:"))
+(def +gdc-ticket-domain-len+  (u8vector-length +gdc-ticket-domain+))
+(def +gdc-ticket-frame-bytes+ (fx+ +gdc-ticket-domain-len+ 72))
+(def +gdc-state-active+       0)
+(def +gdc-state-draining+     1)
+(def +gdc-state-sealed+       2)
+(def +gdc-state-stopped+      3)
+
+;; Load-time immutable O(1) state LUTs (zero runtime mutation, zero symbol-intern DoS).
+(def +gdc-state-code-vec+ '#(active draining sealed stopped))
+(def +gdc-state-sym-lut+
+  (let ((t (make-hash-table-eq size: 8)))
+    (hash-put! t 'active   +gdc-state-active+)
+    (hash-put! t 'draining +gdc-state-draining+)
+    (hash-put! t 'sealed   +gdc-state-sealed+)
+    (hash-put! t 'stopped  +gdc-state-stopped+)
+    t))
+(def +gdc-state-str-lut+
+  (let ((t (make-hash-table size: 8)))
+    (hash-put! t "active"   'active)
+    (hash-put! t "draining" 'draining)
+    (hash-put! t "sealed"   'sealed)
+    (hash-put! t "stopped"  'stopped)
+    t))
+
+(def (graceful-drain-state-valid? s) => :boolean
+  (and (symbol? s) (hash-key? +gdc-state-sym-lut+ s)))
+
+(def (graceful-drain-checkpoint-sealed?) => :boolean
+  (and (fx= +gdc-caps-all+ 31)
+       (fx= (vector-length +gdc-state-code-vec+) 4)
+       (fx= (hash-length +gdc-state-sym-lut+) 4)
+       (fx= (hash-length +gdc-state-str-lut+) 4)))
+
+(def (graceful-drain-checkpoint-caps) => :fixnum
   +gdc-caps-all+)
 
-(def (emmu-has-graceful-drain-checkpoint?)
-  (= (graceful-drain-checkpoint-caps) +gdc-caps-all+))
+(def (emmu-has-graceful-drain-checkpoint?) => :boolean
+  (fx= (graceful-drain-checkpoint-caps) +gdc-caps-all+))
 
 (def (%gdc-put-le32! buf off v) (u8-put-u32-le! buf off v))
 (def (%gdc-put-le64! buf off v) (u8-put-u64-le! buf off v))
 (def (%gdc-load-le64 u)         (u8-ref-u64-le u 0))
 (def (%gdc-hex->u8-32 s)        (hex-decode-fixed s 32))
 
+;; Single-allocation domain-prefixed directory digest (fail-closed on empty/non-string path).
 (def (graceful-drain-directory-digest dir-path)
-  (let* ((pbytes (if (string? dir-path) (string->utf8 dir-path) (u8vector)))
-         (v      (%gdc-load-le64 (host-crypto-sha256 (u8vector-append +gdc-dir-domain+ pbytes)))))
-    (if (= v 0) 1 v)))
+  (unless (and (string? dir-path) (fx> (string-length dir-path) 0))
+    (error "graceful-drain-directory-digest: expected non-empty dir-path string" dir-path))
+  (let* ((pbytes (string->utf8 dir-path))
+         (plen   (u8vector-length pbytes))
+         (frame  (make-u8vector (fx+ +gdc-dir-domain-len+ plen) 0)))
+    (subu8vector-move! +gdc-dir-domain+ 0 +gdc-dir-domain-len+ frame 0)
+    (subu8vector-move! pbytes 0 plen frame +gdc-dir-domain-len+)
+    (let ((v (%gdc-load-le64 (host-crypto-sha256 frame))))
+      (if (= v 0) 1 v))))
 
 (defstruct GracefulHandoffTicket
   (source-pid
@@ -101,31 +154,34 @@
    seal-sha256)
   final: #t)
 
+;; Single-buffer 102B domain-prefixed SHA-256 ticket hash (eliminates u8vector-append).
 (def (%gdc-ticket-hash-u8 (t : GracefulHandoffTicket))
-  (let ((buf (make-u8vector 72 0)))
-    (%gdc-put-le32! buf 0  +gdc-ticket-magic+)
-    (%gdc-put-le32! buf 4  +gdc-ticket-version+)
-    (%gdc-put-le32! buf 8  (GracefulHandoffTicket-source-pid t))
-    (%gdc-put-le32! buf 12 (%sym->state-code (GracefulHandoffTicket-source-drain-state t)))
-    (%gdc-put-le64! buf 16 (GracefulHandoffTicket-source-fence-epoch t))
-    (%gdc-put-le64! buf 24 (GracefulHandoffTicket-target-min-epoch t))
-    (%gdc-put-le32! buf 32 (GracefulHandoffTicket-sealed-sessions-count t))
-    (%gdc-put-le32! buf 36 (GracefulHandoffTicket-quarantined-sessions-count t))
-    (%gdc-put-le32! buf 40 (GracefulHandoffTicket-remaining-active-slots t))
-    (%gdc-put-le32! buf 44 (GracefulHandoffTicket-remaining-open-handles t))
-    (%gdc-put-le32! buf 48 (GracefulHandoffTicket-remaining-inflight-waves t))
-    (%gdc-put-le32! buf 52 0)
-    (%gdc-put-le64! buf 56 (GracefulHandoffTicket-directory-digest t))
-    (%gdc-put-le64! buf 64 (GracefulHandoffTicket-sessions-merkle-root t))
-    (host-crypto-sha256 (u8vector-append +gdc-ticket-domain+ buf))))
+  (let ((buf (make-u8vector +gdc-ticket-frame-bytes+ 0))
+        (off +gdc-ticket-domain-len+))
+    (subu8vector-move! +gdc-ticket-domain+ 0 off buf 0)
+    (%gdc-put-le32! buf (fx+ off 0)  +gdc-ticket-magic+)
+    (%gdc-put-le32! buf (fx+ off 4)  +gdc-ticket-version+)
+    (%gdc-put-le32! buf (fx+ off 8)  (GracefulHandoffTicket-source-pid t))
+    (%gdc-put-le32! buf (fx+ off 12) (%sym->state-code (GracefulHandoffTicket-source-drain-state t)))
+    (%gdc-put-le64! buf (fx+ off 16) (GracefulHandoffTicket-source-fence-epoch t))
+    (%gdc-put-le64! buf (fx+ off 24) (GracefulHandoffTicket-target-min-epoch t))
+    (%gdc-put-le32! buf (fx+ off 32) (GracefulHandoffTicket-sealed-sessions-count t))
+    (%gdc-put-le32! buf (fx+ off 36) (GracefulHandoffTicket-quarantined-sessions-count t))
+    (%gdc-put-le32! buf (fx+ off 40) (GracefulHandoffTicket-remaining-active-slots t))
+    (%gdc-put-le32! buf (fx+ off 44) (GracefulHandoffTicket-remaining-open-handles t))
+    (%gdc-put-le32! buf (fx+ off 48) (GracefulHandoffTicket-remaining-inflight-waves t))
+    (%gdc-put-le32! buf (fx+ off 52) 0)
+    (%gdc-put-le64! buf (fx+ off 56) (GracefulHandoffTicket-directory-digest t))
+    (%gdc-put-le64! buf (fx+ off 64) (GracefulHandoffTicket-sessions-merkle-root t))
+    (host-crypto-sha256 buf)))
 
 (def (graceful-drain-seal-ticket (t : GracefulHandoffTicket))
   (hex-encode (%gdc-ticket-hash-u8 t)))
 
-;; Pure pre-lock structural + cryptographic SHA-256 seal verification:
-;; Must pass BEFORE standby takeover touches live serving state or OS flock.
-(def (graceful-drain-verify-ticket-seal-pure (t : GracefulHandoffTicket))
+;; Shared pure pre-lock structural validator (rejects negative epochs/counts/pid).
+(def (%gdc-ticket-structural-check (t : GracefulHandoffTicket))
   (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
+        (pid     (GracefulHandoffTicket-source-pid t))
         (src-ep  (GracefulHandoffTicket-source-fence-epoch t))
         (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
         (sealed  (GracefulHandoffTicket-sealed-sessions-count t))
@@ -138,9 +194,18 @@
           (not (= (GracefulHandoffTicket-remaining-open-handles t) 0))
           (not (= (GracefulHandoffTicket-remaining-inflight-waves t) 0)))
       (values #f 'leaked-handles 409))
-     ((> quar sealed) (values #f 'invalid 422))
-     ((or (= src-ep 0) (<= tmin-ep src-ep))
+     ((or (<= pid 0) (< sealed 0) (< quar 0) (> quar sealed))
+      (values #f 'invalid 422))
+     ((or (<= src-ep 0) (<= tmin-ep src-ep))
       (values #f 'stale-epoch 409))
+     (else (values claimed 'ok 200)))))
+
+;; Pure pre-lock structural + cryptographic SHA-256 seal verification:
+;; Must pass BEFORE standby takeover touches live serving state or OS flock.
+(def (graceful-drain-verify-ticket-seal-pure (t : GracefulHandoffTicket))
+  (let-values (((claimed st http) (%gdc-ticket-structural-check t)))
+    (cond
+     ((not claimed) (values #f st http))
      ((not (dsc-ct-eq-u8? claimed (%gdc-ticket-hash-u8 t)))
       (values #f 'seal-mismatch 422))
      (else (values #t 'ok 200)))))
@@ -150,36 +215,30 @@
                                         expected-dir-digest rehydrated-count
                                         actual-merkle-root: (actual-mroot #f)
                                         actual-quarantined-count: (actual-quar #f))
-  (let ((claimed (%gdc-hex->u8-32 (GracefulHandoffTicket-seal-sha256 t)))
-        (src-ep  (GracefulHandoffTicket-source-fence-epoch t))
-        (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
-        (sealed  (GracefulHandoffTicket-sealed-sessions-count t))
-        (quar    (GracefulHandoffTicket-quarantined-sessions-count t)))
-    (cond
-     ((not claimed) (values #f 'seal-mismatch 422))
-     ((not (eq? (GracefulHandoffTicket-source-drain-state t) 'sealed))
-      (values #f 'state-not-sealed 409))
-     ((or (not (= (GracefulHandoffTicket-remaining-active-slots t) 0))
-          (not (= (GracefulHandoffTicket-remaining-open-handles t) 0))
-          (not (= (GracefulHandoffTicket-remaining-inflight-waves t) 0)))
-      (values #f 'leaked-handles 409))
-     ((> quar sealed) (values #f 'invalid 422))
-     ((not (= (GracefulHandoffTicket-directory-digest t) expected-dir-digest))
-      (values #f 'dir-mismatch 409))
-     ((or (not target-lock-held?) (= src-ep 0)
-          (<= tmin-ep src-ep) (<= target-fence-epoch src-ep)
-          (< target-fence-epoch tmin-ep))
-      (values #f 'stale-epoch 409))
-     ((not (dsc-ct-eq-u8? claimed (%gdc-ticket-hash-u8 t)))
-      (values #f 'seal-mismatch 422))
-     ((< rehydrated-count sealed)
-      (values #f 'unsealed-sessions 409))
-     ((and actual-mroot
-           (not (= (GracefulHandoffTicket-sessions-merkle-root t) actual-mroot)))
-      (values #f 'merkle-mismatch 409))
-     ((and actual-quar (< actual-quar quar))
-      (values #f 'quarantine-mismatch 409))
-     (else (values #t 'ok 200)))))
+  (let-values (((claimed st http) (%gdc-ticket-structural-check t)))
+    (if (not claimed)
+      (values #f st http)
+      (let ((src-ep  (GracefulHandoffTicket-source-fence-epoch t))
+            (tmin-ep (GracefulHandoffTicket-target-min-epoch t))
+            (sealed  (GracefulHandoffTicket-sealed-sessions-count t))
+            (quar    (GracefulHandoffTicket-quarantined-sessions-count t)))
+        (cond
+         ((not (= (GracefulHandoffTicket-directory-digest t) expected-dir-digest))
+          (values #f 'dir-mismatch 409))
+         ((or (not target-lock-held?)
+              (<= target-fence-epoch src-ep)
+              (< target-fence-epoch tmin-ep))
+          (values #f 'stale-epoch 409))
+         ((not (dsc-ct-eq-u8? claimed (%gdc-ticket-hash-u8 t)))
+          (values #f 'seal-mismatch 422))
+         ((< rehydrated-count sealed)
+          (values #f 'unsealed-sessions 409))
+         ((and actual-mroot
+               (not (= (GracefulHandoffTicket-sessions-merkle-root t) actual-mroot)))
+          (values #f 'merkle-mismatch 409))
+         ((and actual-quar (< actual-quar quar))
+          (values #f 'quarantine-mismatch 409))
+         (else (values #t 'ok 200)))))))
 
 (def (%gdc-admit-request-pure state-sym lock-held? writer-ep is-new-start? req-ep)
   (cond
@@ -219,40 +278,14 @@
   (and lock-held? (> writer-ep 0) (>= writer-ep committed-ep)))
 
 (def (%state-code->sym c)
-  (cond ((= c +gdc-state-active+)   'active)
-        ((= c +gdc-state-draining+) 'draining)
-        ((= c +gdc-state-sealed+)   'sealed)
-        ((= c +gdc-state-stopped+)  'stopped)
-        (else 'stopped)))
+  (if (and (fixnum? c) (fx>= c 0) (fx< c 4))
+    (vector-ref +gdc-state-code-vec+ c)
+    'stopped))
 
-(def (%sym->state-code s)
-  (cond ((eq? s 'active)   +gdc-state-active+)
-        ((eq? s 'draining) +gdc-state-draining+)
-        ((eq? s 'sealed)   +gdc-state-sealed+)
-        ((eq? s 'stopped)  +gdc-state-stopped+)
-        (else +gdc-state-stopped+)))
-
-(def (%admit-code->sym c)
-  (cond ((= c 0) 'ok)
-        ((= c 1) 'reject-draining)
-        ((= c 2) 'reject-stopped)
-        ((= c 3) 'reject-lock-not-held)
-        ((= c 4) 'reject-stale-epoch)
-        (else 'reject-invalid-state)))
-
-(def (%handoff-code->sym c)
-  (cond ((= c 0) 'ok)
-        ((= c 1) 'seal-mismatch)
-        ((= c 2) 'stale-epoch)
-        ((= c 3) 'state-not-sealed)
-        ((= c 4) 'unsealed-sessions)
-        ((= c 5) 'leaked-handles)
-        ((= c 6) 'dir-mismatch)
-        (else 'invalid)))
-
-(def (%unpack-admitted v) (fxand v #xFF))
-(def (%unpack-code v)     (fxand (fxarithmetic-shift-right v 8) #xFF))
-(def (%unpack-http v)     (fxand (fxarithmetic-shift-right v 16) #xFFF))
+(def (%sym->state-code s) => :fixnum
+  (if (symbol? s)
+    (:- (hash-ref +gdc-state-sym-lut+ s +gdc-state-stopped+) :fixnum)
+    +gdc-state-stopped+))
 
 (def (handoff-ticket->hash (t : GracefulHandoffTicket))
   (hash
@@ -281,9 +314,9 @@
 (def (%parse-state-field h key)
   (let ((v (hash-get h key)))
     (cond
-     ((symbol? v) v)
-     ((string? v) (string->symbol v))
-     ((integer? v) (%state-code->sym v))
+     ((symbol? v) (if (hash-key? +gdc-state-sym-lut+ v) v 'stopped))
+     ((string? v) (hash-ref +gdc-state-str-lut+ v 'stopped))
+     ((fixnum? v) (%state-code->sym v))
      (else 'stopped))))
 
 (def (hash->handoff-ticket h)
@@ -370,9 +403,6 @@
           (with-catch %graceful-drain-checkpoint-record-fault-false!
             (lambda () (when (host-storage-file-exists? tmp) (host-storage-delete-file tmp)))))))))
 
-(def (%seal-ticket-bytes (t : GracefulHandoffTicket))
-  (graceful-drain-seal-ticket t))
-
 (def (%insert-sorted-entry e acc)
   (cond
    ((null? acc) (list e))
@@ -404,6 +434,8 @@
 
 ;; Acquire exclusive POSIX kernel flock(LOCK_EX|LOCK_NB) and advance monotonic fence epoch.
 (def (acquire-graceful-drain-coordinator! checkpoint-dir)
+  (unless (and (string? checkpoint-dir) (fx> (string-length checkpoint-dir) 0))
+    (error "acquire-graceful-drain-coordinator!: expected non-empty checkpoint-dir string" checkpoint-dir))
   (dsc-ensure-dir! checkpoint-dir)
   (let* ((lpath (string-append checkpoint-dir "/.emmu-writer.lock"))
          (epath (string-append checkpoint-dir "/.emmu-fence-epoch")))
@@ -602,7 +634,7 @@
                               (GracefulDrainCoordinator-directory-digest coord)
                               mroot
                               ""))
-                           (seal-hex (%seal-ticket-bytes raw-ticket))
+                           (seal-hex (graceful-drain-seal-ticket raw-ticket))
                            (signed-ticket
                             (make-GracefulHandoffTicket
                               (GracefulHandoffTicket-source-pid raw-ticket)

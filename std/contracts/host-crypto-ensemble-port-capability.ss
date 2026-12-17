@@ -85,6 +85,9 @@
   host-ensemble-open-capability-context
   host-ensemble-capability-context-close!
   hermetic-host-ensemble-stats
+  host-crypto-slice-known?
+  host-crypto-ctr-key-iv-valid?
+  host-crypto-ensemble-sealed?
   ;; Re-exported static ensemble interface types & constants (sole import edge)
   Network NetworkConfig NetworkLimits ConnectionLimits StreamLimits
   NetworkMonitor Connection Stream DIRECTION-IN DIRECTION-OUT
@@ -93,16 +96,31 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;;; ============================================================================
-;;; 0. Lock-Free CAS Helpers & Pure-Scheme FIPS 180-4 SHA-256 / HMAC / CTR
+;;; 0. Wait-Free Atomic Counters, LUTs & Fixnum FIPS 180-4 SHA-256 / HMAC / CTR
 ;;; ============================================================================
 
-(def (%ce-cas-inc! abox)
-  (let lp ()
-    (let* ((old (:- (atomic-box-ref abox (memory-order acquire)) :fixnum))
-           (nxt (fx+ old 1)))
-      (if (eq? (atomic-box-compare-and-swap! abox old nxt (memory-order acquire-release)) old)
-        nxt
-        (lp)))))
+(def +ce-known-slices+
+  (let ((t (make-hash-table-eq size: 4)))
+    (hash-put! t 'host.crypto #t)
+    (hash-put! t 'host.ensemble #t)
+    t))
+
+(def +ce-blake2s-tag-u8+ (string->utf8 "kontinuum:blake2s256:"))
+(def +ce-blake2b-tag-u8+ (string->utf8 "kontinuum:blake2b512:"))
+
+(def (host-crypto-slice-known? s) => :boolean
+  (and (symbol? s) (hash-key? +ce-known-slices+ s)))
+
+(def (host-crypto-ctr-key-iv-valid? key iv) => :boolean
+  (and (or (u8vector? key) (string? key))
+       (or (u8vector? iv) (string? iv))
+       (let ((kb (%ce->u8 key))
+             (ib (%ce->u8 iv)))
+         (and (fx= (u8vector-length kb) 32)
+              (fx= (u8vector-length ib) 16)))))
+
+(def (%ce-fx-inc! abox) => :fixnum
+  (fx+ (atomic-fxbox-fetch-add! abox 1 (memory-order acquire-release)) 1))
 
 (def (%ce-cas-update! abox fn)
   (let lp ()
@@ -118,7 +136,24 @@
     ((string? x)   (:- (string->utf8 (:- x :string)) :u8vector))
     (else (:- (error "host-crypto: expected u8vector or string" x) :u8vector))))
 
-;; Pure-Scheme FIPS 180-4 SHA-256 constants (64 round keys) & 32-bit helpers.
+(def (%ce-require-ctr-key-iv! key iv)
+  (let ((kb (%ce->u8 key))
+        (ib (%ce->u8 iv)))
+    (unless (fx= (u8vector-length kb) 32)
+      (error "host-crypto: AES-256-CTR key must be 32 bytes" (u8vector-length kb)))
+    (unless (fx= (u8vector-length ib) 16)
+      (error "host-crypto: AES-256-CTR IV must be 16 bytes" (u8vector-length ib)))
+    (values kb ib)))
+
+(def (%ce-require-proc-opt! name fn)
+  (when (and fn (not (procedure? fn)))
+    (error "host-crypto: capability override must be a procedure or #f" name fn)))
+
+(def (%ce-require-nonempty-string! name s)
+  (unless (and (string? s) (fx> (string-length s) 0))
+    (error "host-ensemble: expected non-empty string" name s)))
+
+;; Pure-Scheme FIPS 180-4 SHA-256 constants (64 round keys) & unboxed 32-bit fixnum ops.
 (def +sha256-k+
   '#u32(#x428a2f98 #x71374491 #xb5c0fbcf #xe9b5dba5 #x3956c25b #x59f111f1 #x923f82a4 #xab1c5ed5
         #xd807aa98 #x12835b01 #x243185be #x550c7dc3 #x72be5d74 #x80deb1fe #x9bdc06a7 #xc19bf174
@@ -129,109 +164,111 @@
         #x19a4c116 #x1e376c08 #x2748774c #x34b0bcb5 #x391c0cb3 #x4ed8aa4a #x5b9cca4f #x682e6ff3
         #x748f82ee #x78a5636f #x84c87814 #x8cc70208 #x90befffa #xa4506ceb #xbef9a3f7 #xc67178f2))
 
-(def (%u32 x) (bitwise-and x #xffffffff))
-(def (%u32+ a b) (bitwise-and (+ a b) #xffffffff))
-(def (%rotr32 x n)
-  (bitwise-and (bitwise-ior (arithmetic-shift x (- n))
-                            (arithmetic-shift x (- 32 n)))
-               #xffffffff))
+(def (%u32 (x : :fixnum)) => :fixnum (fxand x #xffffffff))
+(def (%u32+ (a : :fixnum) (b : :fixnum)) => :fixnum (fxand (fx+ a b) #xffffffff))
+(def (%rotr32 (x : :fixnum) (n : :fixnum)) => :fixnum
+  (fxand (fxior (fxarithmetic-shift-right x n)
+                (fxarithmetic-shift-left x (fx- 32 n)))
+         #xffffffff))
 
 (def (%pure-sha256 data) => :u8vector
   (let* ((msg (%ce->u8 data))
          (mlen (u8vector-length msg))
-         (bit-len (* mlen 8))
-         (rem (modulo (+ mlen 9) 64))
-         (pad-zeros (if (= rem 0) 0 (- 64 rem)))
-         (total (+ mlen 9 pad-zeros))
+         (bit-len (fx* mlen 8))
+         (rem (fxand (fx+ mlen 9) 63))
+         (pad-zeros (if (fx= rem 0) 0 (fx- 64 rem)))
+         (total (fx+ mlen 9 pad-zeros))
          (padded (make-u8vector total 0)))
     (subu8vector-move! msg 0 mlen padded 0)
     (u8vector-set! padded mlen #x80)
     (let lp-len ((i 0))
-      (when (< i 8)
-        (u8vector-set! padded (- total 1 i)
-                       (bitwise-and (arithmetic-shift bit-len (* -8 i)) #xff))
-        (lp-len (+ i 1))))
+      (when (fx< i 8)
+        (u8vector-set! padded (fx- total 1 i)
+                       (fxand (fxarithmetic-shift-right bit-len (fx* 8 i)) #xff))
+        (lp-len (fx+ i 1))))
     (let ((h0 #x6a09e667) (h1 #xbb67ae85) (h2 #x3c6ef372) (h3 #xa54ff53a)
           (h4 #x510e527f) (h5 #x9b05688c) (h6 #x1f83d9ab) (h7 #x5be0cd19)
-          (w  (make-vector 64 0)))
+          (w  (make-u32vector 64 0)))
       (let lp-blk ((off 0))
-        (when (< off total)
+        (when (fx< off total)
           (let lp-load ((i 0))
-            (when (< i 16)
-              (let ((b (+ off (* i 4))))
-                (vector-set! w i
-                  (bitwise-ior (arithmetic-shift (u8vector-ref padded b) 24)
-                               (arithmetic-shift (u8vector-ref padded (+ b 1)) 16)
-                               (arithmetic-shift (u8vector-ref padded (+ b 2)) 8)
-                               (u8vector-ref padded (+ b 3)))))
-              (lp-load (+ i 1))))
+            (when (fx< i 16)
+              (let ((b (fx+ off (fxarithmetic-shift-left i 2))))
+                (u32vector-set! w i
+                  (fxior (fxarithmetic-shift-left (u8vector-ref padded b) 24)
+                         (fxarithmetic-shift-left (u8vector-ref padded (fx+ b 1)) 16)
+                         (fxarithmetic-shift-left (u8vector-ref padded (fx+ b 2)) 8)
+                         (u8vector-ref padded (fx+ b 3)))))
+              (lp-load (fx+ i 1))))
           (let lp-ext ((i 16))
-            (when (< i 64)
-              (let* ((w15 (vector-ref w (- i 15)))
-                     (w2  (vector-ref w (- i 2)))
-                     (s0  (bitwise-xor (%rotr32 w15 7) (%rotr32 w15 18) (arithmetic-shift w15 -3)))
-                     (s1  (bitwise-xor (%rotr32 w2 17) (%rotr32 w2 19) (arithmetic-shift w2 -10))))
-                (vector-set! w i (%u32 (+ (vector-ref w (- i 16)) s0 (vector-ref w (- i 7)) s1))))
-              (lp-ext (+ i 1))))
+            (when (fx< i 64)
+              (let* ((w15 (u32vector-ref w (fx- i 15)))
+                     (w2  (u32vector-ref w (fx- i 2)))
+                     (s0  (fxxor (%rotr32 w15 7) (%rotr32 w15 18) (fxarithmetic-shift-right w15 3)))
+                     (s1  (fxxor (%rotr32 w2 17) (%rotr32 w2 19) (fxarithmetic-shift-right w2 10))))
+                (u32vector-set! w i
+                  (fxand (fx+ (u32vector-ref w (fx- i 16)) s0 (u32vector-ref w (fx- i 7)) s1)
+                         #xffffffff)))
+              (lp-ext (fx+ i 1))))
           (let lp-rnd ((i 0) (a h0) (b h1) (c h2) (d h3) (e h4) (f h5) (g h6) (h h7))
-            (if (< i 64)
-              (let* ((S1 (bitwise-xor (%rotr32 e 6) (%rotr32 e 11) (%rotr32 e 25)))
-                     (ch (bitwise-xor (bitwise-and e f) (bitwise-and (%u32 (bitwise-not e)) g)))
-                     (t1 (%u32 (+ h S1 ch (u32vector-ref +sha256-k+ i) (vector-ref w i))))
-                     (S0 (bitwise-xor (%rotr32 a 2) (%rotr32 a 13) (%rotr32 a 22)))
-                     (maj (bitwise-xor (bitwise-and a b) (bitwise-and a c) (bitwise-and b c)))
+            (if (fx< i 64)
+              (let* ((S1 (fxxor (%rotr32 e 6) (%rotr32 e 11) (%rotr32 e 25)))
+                     (ch (fxxor (fxand e f) (fxand (fxand (fxnot e) #xffffffff) g)))
+                     (t1 (fxand (fx+ h S1 ch (u32vector-ref +sha256-k+ i) (u32vector-ref w i))
+                                #xffffffff))
+                     (S0 (fxxor (%rotr32 a 2) (%rotr32 a 13) (%rotr32 a 22)))
+                     (maj (fxxor (fxand a b) (fxand a c) (fxand b c)))
                      (t2 (%u32+ S0 maj)))
-                (lp-rnd (+ i 1) (%u32+ t1 t2) a b c (%u32+ d t1) e f g))
+                (lp-rnd (fx+ i 1) (%u32+ t1 t2) a b c (%u32+ d t1) e f g))
               (begin
                 (set! h0 (%u32+ h0 a)) (set! h1 (%u32+ h1 b))
                 (set! h2 (%u32+ h2 c)) (set! h3 (%u32+ h3 d))
                 (set! h4 (%u32+ h4 e)) (set! h5 (%u32+ h5 f))
                 (set! h6 (%u32+ h6 g)) (set! h7 (%u32+ h7 h)))))
-          (lp-blk (+ off 64))))
+          (lp-blk (fx+ off 64))))
       (let ((out (make-u8vector 32 0))
-            (hs  (vector h0 h1 h2 h3 h4 h5 h6 h7)))
+            (hs  (u32vector h0 h1 h2 h3 h4 h5 h6 h7)))
         (let lp-out ((i 0))
-          (when (< i 8)
-            (let ((v (vector-ref hs i))
-                  (b (* i 4)))
-              (u8vector-set! out b       (bitwise-and (arithmetic-shift v -24) #xff))
-              (u8vector-set! out (+ b 1) (bitwise-and (arithmetic-shift v -16) #xff))
-              (u8vector-set! out (+ b 2) (bitwise-and (arithmetic-shift v -8)  #xff))
-              (u8vector-set! out (+ b 3) (bitwise-and v #xff)))
-            (lp-out (+ i 1))))
+          (when (fx< i 8)
+            (let ((v (u32vector-ref hs i))
+                  (b (fxarithmetic-shift-left i 2)))
+              (u8vector-set! out b        (fxand (fxarithmetic-shift-right v 24) #xff))
+              (u8vector-set! out (fx+ b 1) (fxand (fxarithmetic-shift-right v 16) #xff))
+              (u8vector-set! out (fx+ b 2) (fxand (fxarithmetic-shift-right v 8)  #xff))
+              (u8vector-set! out (fx+ b 3) (fxand v #xff)))
+            (lp-out (fx+ i 1))))
         out))))
 
 (def (%pure-hmac-sha256 key data) => :u8vector
   (let* ((k0 (%ce->u8 key))
          (m  (%ce->u8 data))
-         (k  (if (> (u8vector-length k0) 64) (%pure-sha256 k0) k0))
+         (k  (if (fx> (u8vector-length k0) 64) (%pure-sha256 k0) k0))
          (kp (make-u8vector 64 0))
-         (ipad (make-u8vector (+ 64 (u8vector-length m)) 0))
+         (ipad (make-u8vector (fx+ 64 (u8vector-length m)) 0))
          (opad (make-u8vector 96 0)))
     (subu8vector-move! k 0 (u8vector-length k) kp 0)
     (let lp ((i 0))
-      (when (< i 64)
+      (when (fx< i 64)
         (let ((kb (u8vector-ref kp i)))
-          (u8vector-set! ipad i (bitwise-xor kb #x36))
-          (u8vector-set! opad i (bitwise-xor kb #x5c)))
-        (lp (+ i 1))))
+          (u8vector-set! ipad i (fxxor kb #x36))
+          (u8vector-set! opad i (fxxor kb #x5c)))
+        (lp (fx+ i 1))))
     (subu8vector-move! m 0 (u8vector-length m) ipad 64)
     (let ((inner (%pure-sha256 ipad)))
       (subu8vector-move! inner 0 32 opad 64)
       (%pure-sha256 opad))))
 
-(def (%pure-domain-digest (tag : :string) data (want-len : :fixnum)) => :u8vector
-  (let* ((tbytes (string->utf8 tag))
-         (dbytes (%ce->u8 data))
+(def (%pure-domain-digest (tbytes : :u8vector) data (want-len : :fixnum)) => :u8vector
+  (let* ((dbytes (%ce->u8 data))
          (tn (u8vector-length tbytes))
          (dn (u8vector-length dbytes))
-         (buf (make-u8vector (+ tn dn 1) 0)))
+         (buf (make-u8vector (fx+ tn dn 1) 0)))
     (subu8vector-move! tbytes 0 tn buf 0)
     (subu8vector-move! dbytes 0 dn buf tn)
     (if (fx<= want-len 32)
       (%pure-sha256 buf)
       (let* ((h1 (%pure-sha256 buf))
-             (_  (u8vector-set! buf (+ tn dn) 1))
+             (_  (u8vector-set! buf (fx+ tn dn) 1))
              (h2 (%pure-sha256 buf))
              (out (make-u8vector 64 0)))
         (subu8vector-move! h1 0 32 out 0)
@@ -239,34 +276,31 @@
         out))))
 
 ;; Involutive pure-Scheme SHA-256-CTR stream cipher (`decrypt(encrypt(pt)) = pt`).
+;; Enforces strict AES-256-CTR key (32B) and IV (16B) lengths fail-closed.
 (def (%pure-ctr-xor key iv bytes) => :u8vector
-  (let* ((kb (%ce->u8 key))
-         (ib (%ce->u8 iv))
-         (in (%ce->u8 bytes))
-         (n  (u8vector-length in))
-         (out (make-u8vector n 0))
-         (kn (u8vector-length kb))
-         (ivn (u8vector-length ib))
-         (seed (make-u8vector (+ kn ivn 4) 0)))
-    (subu8vector-move! kb 0 kn seed 0)
-    (subu8vector-move! ib 0 ivn seed kn)
-    (let lp-blk ((off 0) (ctr 0))
-      (when (< off n)
-        (let ((base (+ kn ivn)))
-          (u8vector-set! seed base       (bitwise-and (arithmetic-shift ctr -24) #xff))
-          (u8vector-set! seed (+ base 1) (bitwise-and (arithmetic-shift ctr -16) #xff))
-          (u8vector-set! seed (+ base 2) (bitwise-and (arithmetic-shift ctr -8)  #xff))
-          (u8vector-set! seed (+ base 3) (bitwise-and ctr #xff)))
-        (let ((ks (%pure-sha256 seed))
-              (lim (min 32 (- n off))))
-          (let lp-b ((j 0))
-            (when (< j lim)
-              (u8vector-set! out (+ off j)
-                             (bitwise-xor (u8vector-ref in (+ off j))
-                                          (u8vector-ref ks j)))
-              (lp-b (+ j 1)))))
-        (lp-blk (+ off 32) (+ ctr 1))))
-    out))
+  (let-values (((kb ib) (%ce-require-ctr-key-iv! key iv)))
+    (let* ((in (%ce->u8 bytes))
+           (n  (u8vector-length in))
+           (out (make-u8vector n 0))
+           (seed (make-u8vector 52 0)))
+      (subu8vector-move! kb 0 32 seed 0)
+      (subu8vector-move! ib 0 16 seed 32)
+      (let lp-blk ((off 0) (ctr 0))
+        (when (fx< off n)
+          (u8vector-set! seed 48 (fxand (fxarithmetic-shift-right ctr 24) #xff))
+          (u8vector-set! seed 49 (fxand (fxarithmetic-shift-right ctr 16) #xff))
+          (u8vector-set! seed 50 (fxand (fxarithmetic-shift-right ctr 8)  #xff))
+          (u8vector-set! seed 51 (fxand ctr #xff))
+          (let ((ks (%pure-sha256 seed))
+                (lim (fxmin 32 (fx- n off))))
+            (let lp-b ((j 0))
+              (when (fx< j lim)
+                (u8vector-set! out (fx+ off j)
+                               (fxxor (u8vector-ref in (fx+ off j))
+                                      (u8vector-ref ks j)))
+                (lp-b (fx+ j 1)))))
+          (lp-blk (fx+ off 32) (fx+ ctr 1))))
+      out)))
 
 ;;; ============================================================================
 ;;; 1. Slice #14: `HostCryptoCap.` (`host.crypto`)
@@ -295,8 +329,12 @@
 (def (%openssl-blake2s256 data)  (blake2s256 (%ce->u8 data)))
 (def (%openssl-blake2b512 data)  (blake2b512 (%ce->u8 data)))
 (def (%openssl-hmac-sha256 k d)  (hmac-sha256 (%ce->u8 k) (%ce->u8 d)))
-(def (%openssl-aes-ctr-enc k iv pt) (encrypt (make-Cipher::aes-256-ctr) (%ce->u8 k) (%ce->u8 iv) (%ce->u8 pt)))
-(def (%openssl-aes-ctr-dec k iv ct) (decrypt (make-Cipher::aes-256-ctr) (%ce->u8 k) (%ce->u8 iv) (%ce->u8 ct)))
+(def (%openssl-aes-ctr-enc k iv pt)
+  (let-values (((kb ib) (%ce-require-ctr-key-iv! k iv)))
+    (encrypt (make-Cipher::aes-256-ctr) kb ib (%ce->u8 pt))))
+(def (%openssl-aes-ctr-dec k iv ct)
+  (let-values (((kb ib) (%ce-require-ctr-key-iv! k iv)))
+    (decrypt (make-Cipher::aes-256-ctr) kb ib (%ce->u8 ct))))
 
 (.def (OpenSslHostCryptoCap. self [HostCryptoCap.])
   provider-id:     'openssl-host-crypto
@@ -318,6 +356,13 @@
        (%hmac  #f)
        (%enc   #f)
        (%dec   #f))
+  (%ce-require-proc-opt! 'aead-available? %aead?)
+  (%ce-require-proc-opt! 'sha256 %sha)
+  (%ce-require-proc-opt! 'blake2s256 %b2s)
+  (%ce-require-proc-opt! 'blake2b512 %b2b)
+  (%ce-require-proc-opt! 'hmac-sha256 %hmac)
+  (%ce-require-proc-opt! 'aes-256-ctr-enc %enc)
+  (%ce-require-proc-opt! 'aes-256-ctr-dec %dec)
   (.mix (.o provider-id:     id
             registered?:     #t
             aead-available?: (or %aead? %openssl-aead-available?)
@@ -330,21 +375,21 @@
         HostCryptoCap.))
 
 (def (make-hermetic-host-crypto-capability (id : :symbol := 'hermetic-host-crypto))
-  (let ((ops-box (make-atomic-box 0)))
+  (let ((ops-box (make-atomic-fxbox 0)))
     (.mix (.o provider-id:      id
               registered?:      #t
               hermetic-ops-box: ops-box
-              aead-available?:  (lambda () (%ce-cas-inc! ops-box) #t)
-              sha256:           (lambda (d) (%ce-cas-inc! ops-box) (%pure-sha256 d))
-              blake2s256:       (lambda (d) (%ce-cas-inc! ops-box) (%pure-domain-digest "kontinuum:blake2s256:" d 32))
-              blake2b512:       (lambda (d) (%ce-cas-inc! ops-box) (%pure-domain-digest "kontinuum:blake2b512:" d 64))
-              hmac-sha256:      (lambda (k d) (%ce-cas-inc! ops-box) (%pure-hmac-sha256 k d))
-              aes-256-ctr-enc:  (lambda (k iv pt) (%ce-cas-inc! ops-box) (%pure-ctr-xor k iv pt))
-              aes-256-ctr-dec:  (lambda (k iv ct) (%ce-cas-inc! ops-box) (%pure-ctr-xor k iv ct)))
+              aead-available?:  (lambda () (%ce-fx-inc! ops-box) #t)
+              sha256:           (lambda (d) (%ce-fx-inc! ops-box) (%pure-sha256 d))
+              blake2s256:       (lambda (d) (%ce-fx-inc! ops-box) (%pure-domain-digest +ce-blake2s-tag-u8+ d 32))
+              blake2b512:       (lambda (d) (%ce-fx-inc! ops-box) (%pure-domain-digest +ce-blake2b-tag-u8+ d 64))
+              hmac-sha256:      (lambda (k d) (%ce-fx-inc! ops-box) (%pure-hmac-sha256 k d))
+              aes-256-ctr-enc:  (lambda (k iv pt) (%ce-fx-inc! ops-box) (%pure-ctr-xor k iv pt))
+              aes-256-ctr-dec:  (lambda (k iv ct) (%ce-fx-inc! ops-box) (%pure-ctr-xor k iv ct)))
           HostCryptoCap.)))
 
 (def (hermetic-host-crypto-op-count cap) => :fixnum
-  (:- (atomic-box-ref (.@ cap hermetic-ops-box) (memory-order acquire)) :fixnum))
+  (atomic-fxbox-ref (.@ cap hermetic-ops-box) (memory-order acquire)))
 
 (def (host-crypto-capability? x) => :boolean
   (capability-slice-instance? x HostCryptoCap.))
@@ -448,16 +493,16 @@
   (.mix (.mix (.o provider-id: id registered?: #t) overrides)
         PosixHostEnsembleCap.))
 
-;; Wait-free CAS-COW in-memory hermetic ensemble provider (ZERO mTLS / SQLite / Keystore I/O).
+;; Wait-free atomic-fxbox + CAS-COW in-memory hermetic ensemble provider (ZERO mTLS / SQLite / Keystore I/O).
 (def (make-hermetic-host-ensemble-capability
        (id : :symbol := 'hermetic-host-ensemble)
        keys: (default-keys : :list := '("did:key:hermetic-local")))
-  (let ((nets-box  (make-atomic-box 0))
-        (list-box  (make-atomic-box 0))
-        (conn-box  (make-atomic-box 0))
-        (strm-box  (make-atomic-box 0))
-        (ks-box    (make-atomic-box 0))
-        (cap-box   (make-atomic-box 0))
+  (let ((nets-box  (make-atomic-fxbox 0))
+        (list-box  (make-atomic-fxbox 0))
+        (conn-box  (make-atomic-fxbox 0))
+        (strm-box  (make-atomic-fxbox 0))
+        (ks-box    (make-atomic-fxbox 0))
+        (cap-box   (make-atomic-fxbox 0))
         (closed-box (make-atomic-box '())))
     (let ((%mark-closed! (lambda (obj) (%ce-cas-update! closed-box (lambda (xs) (cons obj xs))) (void))))
       (.mix (.o provider-id: id
@@ -471,21 +516,28 @@
                 hermetic-closed-box: closed-box
                 new-network:
                   (lambda (did cap-ctx monitor lim cfg)
-                    (let ((nid (%ce-cas-inc! nets-box)))
+                    (unless did (error "host-ensemble: new-network requires non-#f did"))
+                    (let ((nid (%ce-fx-inc! nets-box)))
                       (vector 'hermetic-network nid did cap-ctx monitor lim cfg)))
                 network-listen!:
                   (lambda (_net addr)
-                    (%ce-cas-inc! list-box)
+                    (when (or (not addr) (and (string? addr) (fx= (string-length addr) 0)))
+                      (error "host-ensemble: network-listen! requires non-empty addr" addr))
+                    (%ce-fx-inc! list-box)
                     addr)
                 network-connect!:
                   (lambda (net peer-did addrs _tmo)
-                    (let ((cid (%ce-cas-inc! conn-box)))
+                    (when (or (not peer-did) (and (string? peer-did) (fx= (string-length peer-did) 0)))
+                      (error "host-ensemble: network-connect! requires non-empty peer-did" peer-did))
+                    (let ((cid (%ce-fx-inc! conn-box)))
                       (vector 'hermetic-connection cid net peer-did addrs)))
                 network-close!:
                   (lambda (net) (%mark-closed! net))
                 connection-open-stream!:
                   (lambda (conn proto-id _tmo)
-                    (let ((sid (%ce-cas-inc! strm-box)))
+                    (when (or (not proto-id) (and (string? proto-id) (fx= (string-length proto-id) 0)))
+                      (error "host-ensemble: connection-open-stream! requires non-empty proto-id" proto-id))
+                    (let ((sid (%ce-fx-inc! strm-box)))
                       (vector 'hermetic-stream sid conn proto-id DIRECTION-IN #f #f)))
                 connection-peer:
                   (lambda (conn)
@@ -506,7 +558,8 @@
                   (lambda (st) (%mark-closed! st))
                 open-persistent-keystore:
                   (lambda (dir _pass)
-                    (let ((kid (%ce-cas-inc! ks-box)))
+                    (%ce-require-nonempty-string! 'keystore-dir dir)
+                    (let ((kid (%ce-fx-inc! ks-box)))
                       (vector 'hermetic-keystore kid dir default-keys)))
                 keystore-list-keys:
                   (lambda (ks)
@@ -517,19 +570,20 @@
                   (lambda (ks) (%mark-closed! ks))
                 open-capability-context:
                   (lambda (ucan-db ks)
-                    (let ((cid (%ce-cas-inc! cap-box)))
+                    (%ce-require-nonempty-string! 'ucan-db ucan-db)
+                    (let ((cid (%ce-fx-inc! cap-box)))
                       (vector 'hermetic-cap-ctx cid ucan-db ks)))
                 capability-context-close!:
                   (lambda (cap) (%mark-closed! cap)))
             HostEnsembleCap.))))
 
 (def (hermetic-host-ensemble-stats cap) => :list
-  `((networks     . ,(atomic-box-ref (.@ cap hermetic-nets-box) (memory-order acquire)))
-    (listeners    . ,(atomic-box-ref (.@ cap hermetic-list-box) (memory-order acquire)))
-    (connections  . ,(atomic-box-ref (.@ cap hermetic-conn-box) (memory-order acquire)))
-    (streams      . ,(atomic-box-ref (.@ cap hermetic-strm-box) (memory-order acquire)))
-    (keystores    . ,(atomic-box-ref (.@ cap hermetic-ks-box)   (memory-order acquire)))
-    (cap-contexts . ,(atomic-box-ref (.@ cap hermetic-cap-box)  (memory-order acquire)))
+  `((networks     . ,(atomic-fxbox-ref (.@ cap hermetic-nets-box) (memory-order acquire)))
+    (listeners    . ,(atomic-fxbox-ref (.@ cap hermetic-list-box) (memory-order acquire)))
+    (connections  . ,(atomic-fxbox-ref (.@ cap hermetic-conn-box) (memory-order acquire)))
+    (streams      . ,(atomic-fxbox-ref (.@ cap hermetic-strm-box) (memory-order acquire)))
+    (keystores    . ,(atomic-fxbox-ref (.@ cap hermetic-ks-box)   (memory-order acquire)))
+    (cap-contexts . ,(atomic-fxbox-ref (.@ cap hermetic-cap-box)  (memory-order acquire)))
     (closed       . ,(length (:- (atomic-box-ref (.@ cap hermetic-closed-box) (memory-order acquire)) :list)))))
 
 (def (host-ensemble-capability? x) => :boolean
@@ -591,4 +645,13 @@
 (def (host-ensemble-capability-context-close! cap-ctx)
   ((.@ (active-host-ensemble-capability) capability-context-close!) cap-ctx))
 
-(for-each materialize-capability-slice! (list HostCryptoCap. OpenSslHostCryptoCap. HostEnsembleCap. PosixHostEnsembleCap.))
+(materialize-capability-slice! HostCryptoCap.)
+(materialize-capability-slice! OpenSslHostCryptoCap.)
+(materialize-capability-slice! HostEnsembleCap.)
+(materialize-capability-slice! PosixHostEnsembleCap.)
+
+(def (host-crypto-ensemble-sealed?) => :boolean
+  (and (host-crypto-capability? OpenSslHostCryptoCap.)
+       (host-ensemble-capability? PosixHostEnsembleCap.)
+       (fx= (hash-length +ce-known-slices+) 2)
+       (fx= (u32vector-length +sha256-k+) 64)))

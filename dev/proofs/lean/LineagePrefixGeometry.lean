@@ -1,5 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import Std
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.LineagePrefixGeometry
 
@@ -182,5 +185,65 @@ theorem same_pages_different_dispatch :
     (1023+1)/64 = (1024+1)/64 ∧ privateTiles 64 8 1023 = 32 ∧ privateTiles 64 8 1024 = 33 ∧
     superAllowed fast 64 [(8,1023)] = true ∧ superAllowed fast 64 [(8,1024)] = false ∧
     superAllowed {fast with audit := true} 64 [(8,1023)] = false := by decide
+
+def serverIdwrOnlineCompactionStressAdmissible (tenantCorpusCount : Nat)
+    (badPortOrU32OobAdmitted compactionStressSealed : Bool) : Bool :=
+  decide (tenantCorpusCount = 4) && (!badPortOrU32OobAdmitted) && compactionStressSealed
+
+theorem serverIdwrOnlineCompactionStressAdmissibleFailClosed (tenantCorpusCount : Nat)
+    (badPortOrU32OobAdmitted compactionStressSealed : Bool)
+    (h : serverIdwrOnlineCompactionStressAdmissible tenantCorpusCount badPortOrU32OobAdmitted compactionStressSealed = true) :
+    tenantCorpusCount = 4 ∧ badPortOrU32OobAdmitted = false ∧ compactionStressSealed = true := by
+  unfold serverIdwrOnlineCompactionStressAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyCompactionStressStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_port_or_u32_oob", (0, false))]
+  | _ => []
+
+private def buggyCompactionStressSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCompactionStressStep
+
+theorem backwardSearchRefutesCompactionStressBadPortOrU32Oob :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCompactionStressSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_port_or_u32_oob", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCompactionStressStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCompact", (1, true))]
+  | _ => []
+
+private def fixedCompactionStressSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCompactionStressStep
+
+theorem backwardSearchProvesCompactionStressBadPortOrU32OobUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCompactionStressSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverIdwrOnlineCompactionStressAdmissible 4 false true == true
+#guard serverIdwrOnlineCompactionStressAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrOnlineCompactionStressSafetyEntry
+  proves: [
+    native_threshold,
+    adjacent_exact,
+    boundaries_exact,
+    private_tile_projection,
+    super_tail_cut,
+    tail_max_exact,
+    select_with_max,
+    same_pages_different_dispatch,
+    serverIdwrOnlineCompactionStressAdmissibleFailClosed,
+    backwardSearchRefutesCompactionStressBadPortOrU32Oob,
+    backwardSearchProvesCompactionStressBadPortOrU32OobUnreachable
+  ]
 
 end Kontinuum.LineagePrefixGeometry

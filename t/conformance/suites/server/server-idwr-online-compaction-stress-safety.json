@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-online-compaction-stress-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_online_compaction_stress_safety_spec.qnt",
+  "main": "server_idwr_online_compaction_stress_safety_spec",
+  "sources": [
+    "server/idwr-mesh/online-compaction-stress.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "corpora-4-and-u32-corner",
+      "predicate": "tenantCorpusCount == 4 and not(badPortOrU32OobAdmitted) and compactionStressSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-port-or-u32-oob",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-port-or-u32-oob",
+      "traceFile": "dev/proofs/attacks/server-idwr-online-compaction-stress-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

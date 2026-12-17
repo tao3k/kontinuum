@@ -548,46 +548,48 @@
     (error "solve-tile-dispatch-plan-for-catalog: catalog-id must be non-empty symbol" catalog-id))
   (unless (and (list? descriptors) (andmap tile-kernel-descriptor? descriptors))
     (error "solve-tile-dispatch-plan-for-catalog: descriptors must be list of tile-kernel-descriptor"))
-  (unless (and (fx> B 0) (fx> N 0) (fx> K 0) (tile-solver-calibration-valid? cal))
+  (unless (and (fx> N 0) (fx> K 0) (tile-solver-calibration-valid? cal))
     (error "solve-tile-dispatch-plan-for-catalog: invalid dimensions or calibration" B N K cal))
-  (let* ((dtype  (ggml-wire-dtype->symbol dtype-or-id))
-         (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
-         (k64?   (fx= (bitwise-and K 63) 0))
-         (dlen   (length descriptors))
-         (head-p (if (pair? descriptors) (tile-kernel-descriptor-pso-name (car descriptors)) ""))
-         (ckey   (list catalog-id dlen head-p))
-         (mkey   (list 'cat catalog-id dlen head-p
-                       (tile-solver-calibration-coalesced-narrow-factor cal)
-                       (tile-solver-calibration-zero-shift-factor cal)
-                       (tile-solver-calibration-fp32-epilogue-factor cal)
-                       (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K)
-                       k64? sxhalf? require-0ulp-body?))
-         (cached
-           (.call UnifiedTileEngine. memo-ref-or-compute +tile-engine-cache+ mkey
-             (lambda ()
-               (let* ((snap  (snapshot-profile-physics profile))
-                      (cands (%catalog-candidates-for ckey descriptors op-kind dtype)))
-                 (let-values (((best best-us)
-                               (.call UnifiedTileEngine. select-pareto cands
-                                 (lambda (c)
-                                   (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
-                                        (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
-                                            (fx= (bitwise-and K 63) 0))
-                                        (tile-descriptor-predict-us c snap b-cls N K cal))))))
-                   (if (not best)
-                     'none
-                     (make-tile-dispatch-plan
-                       (tile-kernel-descriptor-feature-name best)
-                       (tile-kernel-descriptor-implementation-name best)
-                       (tile-kernel-descriptor-pso-name best)
-                       (tile-kernel-descriptor-tile-n best)
-                       (%cdiv b-cls (tile-kernel-descriptor-tile-m best))
-                       (tile-kernel-descriptor-tg-threads best)
-                       best-us
-                       (tile-kernel-descriptor-tile-m best)
-                       (tile-kernel-descriptor-sram-bytes best)
-                       (tile-kernel-descriptor-live-mma-accumulators best)))))))))
-    (%regrid-plan cached B)))
+  (if (fx<= B 0)
+    #f
+    (let* ((dtype  (ggml-wire-dtype->symbol dtype-or-id))
+           (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
+           (k64?   (fx= (bitwise-and K 63) 0))
+           (dlen   (length descriptors))
+           (head-p (if (pair? descriptors) (tile-kernel-descriptor-pso-name (car descriptors)) ""))
+           (ckey   (list catalog-id dlen head-p))
+           (mkey   (list 'cat catalog-id dlen head-p
+                         (tile-solver-calibration-coalesced-narrow-factor cal)
+                         (tile-solver-calibration-zero-shift-factor cal)
+                         (tile-solver-calibration-fp32-epilogue-factor cal)
+                         (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K)
+                         k64? sxhalf? require-0ulp-body?))
+           (cached
+             (.call UnifiedTileEngine. memo-ref-or-compute +tile-engine-cache+ mkey
+               (lambda ()
+                 (let* ((snap  (snapshot-profile-physics profile))
+                        (cands (%catalog-candidates-for ckey descriptors op-kind dtype)))
+                   (let-values (((best best-us)
+                                 (.call UnifiedTileEngine. select-pareto cands
+                                   (lambda (c)
+                                     (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
+                                          (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
+                                              (fx= (bitwise-and K 63) 0))
+                                          (tile-descriptor-predict-us c snap b-cls N K cal))))))
+                     (if (not best)
+                       'none
+                       (make-tile-dispatch-plan
+                         (tile-kernel-descriptor-feature-name best)
+                         (tile-kernel-descriptor-implementation-name best)
+                         (tile-kernel-descriptor-pso-name best)
+                         (tile-kernel-descriptor-tile-n best)
+                         (%cdiv b-cls (tile-kernel-descriptor-tile-m best))
+                         (tile-kernel-descriptor-tg-threads best)
+                         best-us
+                         (tile-kernel-descriptor-tile-m best)
+                         (tile-kernel-descriptor-sram-bytes best)
+                         (tile-kernel-descriptor-live-mma-accumulators best)))))))))
+      (%regrid-plan cached B))))
 
 (force-object UnifiedTileEngine.)
 (for-each (lambda (s) (.ref UnifiedTileEngine. s))

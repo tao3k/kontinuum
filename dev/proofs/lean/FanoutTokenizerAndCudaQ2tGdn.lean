@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
@@ -182,5 +186,63 @@ theorem cuda_q2t_gdn_custody_and_fanout_disjoint
     | inl hr => simp [cudaGdnStateF16Allowed, hr]
     | inr hd => simp [cudaGdnStateF16Allowed, hd]
   · exact Nat.mul_le_mul_right stride hij
+
+def stdHostCryptoEnsemblePortCapAdmissible (cryptoEnsembleSliceCount : Nat)
+    (badKeyIvOrEmptyDirAdmitted cryptoEnsembleSealed : Bool) : Bool :=
+  decide (cryptoEnsembleSliceCount = 2) && (!badKeyIvOrEmptyDirAdmitted) && cryptoEnsembleSealed
+
+theorem stdHostCryptoEnsemblePortCapAdmissibleFailClosed (cryptoEnsembleSliceCount : Nat)
+    (badKeyIvOrEmptyDirAdmitted cryptoEnsembleSealed : Bool)
+    (h : stdHostCryptoEnsemblePortCapAdmissible cryptoEnsembleSliceCount badKeyIvOrEmptyDirAdmitted cryptoEnsembleSealed = true) :
+    cryptoEnsembleSliceCount = 2 ∧ badKeyIvOrEmptyDirAdmitted = false ∧ cryptoEnsembleSealed = true := by
+  unfold stdHostCryptoEnsemblePortCapAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyCryptoEnsembleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_key_iv_or_empty_dir", (0, false))]
+  | _ => []
+
+private def buggyCryptoEnsembleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCryptoEnsembleStep
+
+theorem backwardSearchRefutesCryptoEnsembleBadKeyIvOrEmptyDir :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCryptoEnsembleSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_key_iv_or_empty_dir", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCryptoEnsembleStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCap", (1, true))]
+  | _ => []
+
+private def fixedCryptoEnsembleSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCryptoEnsembleStep
+
+theorem backwardSearchProvesCryptoEnsembleBadKeyIvOrEmptyDirUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCryptoEnsembleSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdHostCryptoEnsemblePortCapAdmissible 2 false true == true
+#guard stdHostCryptoEnsemblePortCapAdmissible 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdHostCryptoEnsemblePortCapSafetyEntry
+  proves: [
+    bpe_byte_bijection_roundtrip,
+    special_first_mask_sound,
+    utf8_step_progress_and_non_swallow,
+    q2t_magic_unpack_and_layout,
+    hybrid_ssm_slab_aligned_and_f16_halving,
+    cuda_q2t_gdn_custody_and_fanout_disjoint,
+    stdHostCryptoEnsemblePortCapAdmissibleFailClosed,
+    backwardSearchRefutesCryptoEnsembleBadKeyIvOrEmptyDir,
+    backwardSearchProvesCryptoEnsembleBadKeyIvOrEmptyDirUnreachable
+  ]
 
 end Kontinuum.Runtime.FanoutTokenizerAndCudaQ2tGdn

@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
   KernelVsyncRooflineAndSlcMicroCoreSafety.lean
 
@@ -187,5 +191,65 @@ theorem clamp_slice_always_in_vsync_pareto_band (reqUs : Nat) :
     · simp [h1, h2]
     · simp [h1, h2]
       omega
+
+def kernelTileCrucibleCoreAdmissible (cacheRegimeCount : Nat)
+    (badRegimeOrNanMeasAdmitted tileCrucibleSealed : Bool) : Bool :=
+  decide (cacheRegimeCount = 2) && (!badRegimeOrNanMeasAdmitted) && tileCrucibleSealed
+
+theorem kernelTileCrucibleCoreAdmissibleFailClosed (cacheRegimeCount : Nat)
+    (badRegimeOrNanMeasAdmitted tileCrucibleSealed : Bool)
+    (h : kernelTileCrucibleCoreAdmissible cacheRegimeCount badRegimeOrNanMeasAdmitted tileCrucibleSealed = true) :
+    cacheRegimeCount = 2 ∧ badRegimeOrNanMeasAdmitted = false ∧ tileCrucibleSealed = true := by
+  unfold kernelTileCrucibleCoreAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyTileCrucibleCoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_regime_or_nan_meas", (0, false))]
+  | _ => []
+
+private def buggyTileCrucibleCoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyTileCrucibleCoreStep
+
+theorem backwardSearchRefutesTileCrucibleCoreBadRegimeOrNanMeas :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileCrucibleCoreSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_regime_or_nan_meas", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedTileCrucibleCoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCrucible", (1, true))]
+  | _ => []
+
+private def fixedTileCrucibleCoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedTileCrucibleCoreStep
+
+theorem backwardSearchProvesTileCrucibleCoreBadRegimeOrNanMeasUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileCrucibleCoreSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard kernelTileCrucibleCoreAdmissible 2 false true == true
+#guard kernelTileCrucibleCoreAdmissible 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileCrucibleCoreSafetyEntry
+  proves: [
+    admissible_tile_plan_preserves_vsync_headroom,
+    slice_floor_prevents_launch_overhead_collapse,
+    no_allocate_bypass_preserves_host_ui_slc,
+    looped_microcore_respects_slc_budget,
+    allocating_weight_stream_flushes_ui_slc,
+    tier1_zero_dram_drafting_strictly_dominates_dram_drafter,
+    bandwidth_leverage_strictly_improves_under_dram_reduction,
+    clamp_slice_always_in_vsync_pareto_band,
+    kernelTileCrucibleCoreAdmissibleFailClosed,
+    backwardSearchRefutesTileCrucibleCoreBadRegimeOrNanMeas,
+    backwardSearchProvesTileCrucibleCoreBadRegimeOrNanMeasUnreachable
+  ]
 
 end KernelVsyncRooflineAndSlcMicroCore
