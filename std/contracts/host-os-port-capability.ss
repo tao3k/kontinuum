@@ -103,6 +103,9 @@
   hermetic-host-os-telemetry-gc-count
   hermetic-host-os-telemetry-thread-priority
   ;; Host Signal Operations
+  host-signal-symbol-valid?
+  host-os-telemetry-bounds-valid?
+  host-os-port-capability-sealed?
   host-signal-install-handler!
   host-signal-remove-handler!
   host-signal-raise-self!
@@ -244,33 +247,42 @@
   (let ((pid (processor-id (current-processor))))
     (if (and (fixnum? pid) (fx>= pid 0)) (:- pid :fixnum) 0)))
 
-(def (%posix-arch-name) => :symbol
+(def +cached-posix-arch+
   (let ((a (symbol->string (car (system-type)))))
     (cond
       ((or (string=? a "arm64") (string=? a "aarch64")) 'arm64)
       ((or (string=? a "x86_64") (string=? a "amd64"))  'x86_64)
       ((string=? a "riscv64")                           'riscv64)
       (else (string->symbol a)))))
-
-(def (%posix-system-os-tag) => :symbol
-  (let ((v (caddr (system-type))))
-    (if (symbol? v) (:- v :symbol) 'posix)))
-
-(def (%posix-os-kind) => :symbol
-  (let ((s (symbol->string (%posix-system-os-tag))))
+(def +cached-posix-os-tag+
+  (let ((v (caddr (system-type)))) (if (symbol? v) (:- v :symbol) 'posix)))
+(def +cached-posix-os-kind+
+  (let ((s (symbol->string +cached-posix-os-tag+)))
     (cond
       ((%str-starts-with? s "darwin") 'macos)
       ((%str-starts-with? s "linux")  'linux)
       (else 'portable))))
+(def +cached-posix-page-size+
+  (if (and (eq? +cached-posix-os-kind+ 'macos) (eq? +cached-posix-arch+ 'arm64)) 16384 4096))
 
-(def (%posix-page-size) => :fixnum
-  (if (and (eq? (%posix-os-kind) 'macos)
-           (eq? (%posix-arch-name) 'arm64))
-    16384
-    4096))
+(def (%posix-arch-name) => :symbol +cached-posix-arch+)
+(def (%posix-system-os-tag) => :symbol +cached-posix-os-tag+)
+(def (%posix-os-kind) => :symbol +cached-posix-os-kind+)
+(def (%posix-page-size) => :fixnum +cached-posix-page-size+)
 
-(def (%posix-default-memory-headroom-mb)
-  (values 32768 16384))
+(def (%posix-default-memory-headroom-mb) (values 32768 16384))
+
+(def (host-signal-symbol-valid? sig-sym) => :boolean
+  (if (or (eq? sig-sym 'sighup) (eq? sig-sym 'sigterm) (eq? sig-sym 'sigint)) #t #f))
+
+(def (host-os-telemetry-bounds-valid? page-sz footprint-kb proc-cnt proc-id total-mb avail-mb) => :boolean
+  (if (and (fixnum? page-sz) (fx> page-sz 0)
+           (fixnum? footprint-kb) (fx>= footprint-kb 0)
+           (fixnum? proc-cnt) (fx> proc-cnt 0)
+           (fixnum? proc-id) (fx>= proc-id 0)
+           (fixnum? total-mb) (fx> total-mb 0)
+           (fixnum? avail-mb) (fx>= avail-mb 0) (fx<= avail-mb total-mb))
+    #t #f))
 
 (def (%sig-sym->posix (sig-sym : :symbol)) => :fixnum
   (cond
@@ -280,31 +292,29 @@
     (else (error "host-signal: unsupported symbolic signal" sig-sym))))
 
 (def (%posix-signal-install-handler! (sig-sym : :symbol) thunk) => :boolean
-  (add-signal-handler! (%sig-sym->posix sig-sym) thunk)
-  #t)
-
+  (add-signal-handler! (%sig-sym->posix sig-sym) thunk) #t)
 (def (%posix-signal-remove-handler! (sig-sym : :symbol)) => :boolean
-  (remove-signal-handler! (%sig-sym->posix sig-sym))
-  #t)
-
+  (remove-signal-handler! (%sig-sym->posix sig-sym)) #t)
 (def (%posix-signal-raise-self! (sig-sym : :symbol)) => :boolean
-  (kill (getpid) (%sig-sym->posix sig-sym))
-  #t)
+  (kill (getpid) (%sig-sym->posix sig-sym)) #t)
+
+;; Zero-extra-copy reverse-prepend avoiding `(append (reverse acc) tail)` intermediate list allocation.
+(def (%rev-append acc tail) => :list
+  (let lp ((a acc) (t tail)) => :list
+    (if (null? a) (:- t :list) (lp (cdr a) (cons (car a) t)))))
 
 (def (%alist-set-by eqf xs k v) => :list
-  (let lp ((cur xs) (acc '() :- :list))
-    => :list
+  (let lp ((cur xs) (acc '() :- :list)) => :list
     (cond
-      ((null? cur) (:- (reverse (cons (cons k v) acc)) :list))
-      ((eqf (caar cur) k) (:- (append (reverse acc) (cons (cons k v) (cdr cur))) :list))
+      ((null? cur) (%rev-append acc (list (cons k v))))
+      ((eqf (caar cur) k) (%rev-append acc (cons (cons k v) (cdr cur))))
       (else (lp (cdr cur) (cons (car cur) acc))))))
 
 (def (%alist-del-by eqf xs k) => :list
-  (let lp ((cur xs) (acc '() :- :list))
-    => :list
+  (let lp ((cur xs) (acc '() :- :list)) => :list
     (cond
-      ((null? cur) (:- (reverse acc) :list))
-      ((eqf (caar cur) k) (:- (append (reverse acc) (cdr cur)) :list))
+      ((null? cur) (%rev-append acc '()))
+      ((eqf (caar cur) k) (%rev-append acc (cdr cur)))
       (else (lp (cdr cur) (cons (car cur) acc))))))
 
 (def (%alist-get-by eqf xs k)
@@ -345,12 +355,11 @@
   env-unset!:  %posix-env-unset!)
 
 (def (make-host-env-capability (id : :symbol) %env-get (%env-set! #f) (%env-unset! #f))
-  (.mix (.o provider-id: id
-            registered?: #t
-            env-get:     %env-get
-            env-set!:    (or %env-set! %posix-env-set!)
-            env-unset!:  (or %env-unset! %posix-env-unset!))
-        HostEnvCap.))
+  (materialize-capability-slice!
+    (.mix (.o provider-id: id registered?: #t env-get: %env-get
+              env-set!: (or %env-set! %posix-env-set!)
+              env-unset!: (or %env-unset! %posix-env-unset!))
+          HostEnvCap.)))
 
 (def (make-hermetic-host-env-capability (id : :symbol) entries)
   (let* ((init (cond
@@ -358,19 +367,18 @@
                  ((list? entries) (filter pair? entries))
                  (else '())))
          (ebox (make-atomic-box init)))
-    (.mix (.o provider-id: id
-              registered?: #t
-              env-box:     ebox
-              env-get:     (lambda (name default)
+    (materialize-capability-slice!
+      (.mix (.o provider-id: id registered?: #t env-box: ebox
+                env-get:   (lambda (name default)
                              (let ((p (%str-alist-get (:- (atomic-box-ref ebox (memory-order acquire)) :list) name)))
                                (if p (cdr p) default)))
-              env-set!:    (lambda (name val)
+                env-set!:  (lambda (name val)
                              (%cas-update-sig-box! ebox (lambda (xs) (%str-alist-set xs name val)))
                              (void))
-              env-unset!:  (lambda (name)
-                             (%cas-update-sig-box! ebox (lambda (xs) (%str-alist-del xs name)))
-                             (void)))
-          HostEnvCap.)))
+                env-unset!: (lambda (name)
+                              (%cas-update-sig-box! ebox (lambda (xs) (%str-alist-del xs name)))
+                              (void)))
+            HostEnvCap.))))
 
 (def (host-env-capability? x) => :boolean
   (capability-slice-instance? x HostEnvCap.))
@@ -427,24 +435,18 @@
   exit!:             %posix-exit!)
 
 (def (make-host-process-capability (id : :symbol) %run-capture %spawn %signal-pid!
-                                   (%current-pid #f)
-                                   (%current-directory #f)
-                                   (%command-line #f)
-                                   (%exit! #f)
-                                   (%proc-pid #f)
-                                   (%proc-status #f))
-  (.mix (.o provider-id:       id
-            registered?:       #t
-            run-capture:       %run-capture
-            spawn:             %spawn
-            process-pid:       (or %proc-pid %posix-handle-pid)
-            process-status:    (or %proc-status %posix-handle-status)
-            signal-pid!:       %signal-pid!
-            current-pid:       (or %current-pid %posix-current-pid)
-            current-directory: (or %current-directory %posix-current-directory)
-            command-line:      (or %command-line %posix-command-line)
-            exit!:             (or %exit! %posix-exit!))
-        HostProcessCap.))
+                                   (%current-pid #f) (%current-directory #f) (%command-line #f)
+                                   (%exit! #f) (%proc-pid #f) (%proc-status #f))
+  (materialize-capability-slice!
+    (.mix (.o provider-id: id registered?: #t run-capture: %run-capture spawn: %spawn
+              process-pid:       (or %proc-pid %posix-handle-pid)
+              process-status:    (or %proc-status %posix-handle-status)
+              signal-pid!:       %signal-pid!
+              current-pid:       (or %current-pid %posix-current-pid)
+              current-directory: (or %current-directory %posix-current-directory)
+              command-line:      (or %command-line %posix-command-line)
+              exit!:             (or %exit! %posix-exit!))
+          HostProcessCap.)))
 
 (def (make-hermetic-host-process-capability
        (id : :symbol)
@@ -457,29 +459,26 @@
        exit!:          (ex #f)
        process-pid:    (pp #f)
        process-status: (ps #f))
+  (unless (and (fixnum? pid) (fx> pid 0))
+    (error "hermetic-host-process: pid must be positive fixnum" pid))
   (let ((e-box    (make-atomic-box '()))
         (next-pid (make-atomic-fxbox (fx+ pid 1))))
-    (.mix (.o provider-id:       id
-              registered?:       #t
-              exits-box:         e-box
-              run-capture:       rc
-              spawn:             (or sp
-                                     (lambda (_exe _args _in _out _err)
-                                       (make-hermetic-process-handle
-                                         (atomic-fxbox-fetch-add! next-pid 1 (memory-order relaxed))
-                                         0)))
-              process-pid:       (or pp (lambda (h) (if (hermetic-process-handle? h) (hermetic-process-handle-pid h) 0)))
-              process-status:    (or ps (lambda (h) (if (hermetic-process-handle? h) (hermetic-process-handle-status h) 0)))
-              signal-pid!:       sg
-              current-pid:       (lambda () pid)
-              current-directory: (lambda () cwd)
-              command-line:      (lambda () argv)
-              exit!:             (or ex
-                                     (lambda (code)
-                                       (let ((c (if (fixnum? code) (:- code :fixnum) 1)))
-                                         (%cas-update-sig-box! e-box (lambda (xs) (cons c xs)))
-                                         (raise (make-hermetic-process-exit c))))))
-          HostProcessCap.)))
+    (materialize-capability-slice!
+      (.mix (.o provider-id: id registered?: #t exits-box: e-box run-capture: rc
+                spawn:             (or sp (lambda (_exe _args _in _out _err)
+                                            (make-hermetic-process-handle
+                                              (atomic-fxbox-fetch-add! next-pid 1 (memory-order relaxed)) 0)))
+                process-pid:       (or pp (lambda (h) (if (hermetic-process-handle? h) (hermetic-process-handle-pid h) 0)))
+                process-status:    (or ps (lambda (h) (if (hermetic-process-handle? h) (hermetic-process-handle-status h) 0)))
+                signal-pid!:       sg
+                current-pid:       (lambda () pid)
+                current-directory: (lambda () cwd)
+                command-line:      (lambda () argv)
+                exit!:             (or ex (lambda (code)
+                                            (let ((c (if (fixnum? code) (:- code :fixnum) 1)))
+                                              (%cas-update-sig-box! e-box (lambda (xs) (cons c xs)))
+                                              (raise (make-hermetic-process-exit c))))))
+            HostProcessCap.))))
 
 (def (host-process-capability? x) => :boolean
   (capability-slice-instance? x HostProcessCap.))
@@ -606,30 +605,22 @@
 
 (def (make-host-os-telemetry-capability
        (id : :symbol) %os-kind %page-size %footprint-kb
-       (%processor-count      #f)
-       (%arch-name            #f)
-       (%system-os-tag        #f)
-       (%memory-headroom-mb   #f)
-       (%gc-collect!          #f)
-       (%vm-statistics        #f)
-       (%set-thread-priority! #f)
-       (%procfs-root          #f)
-       (%current-processor-id #f))
-  (.mix (.o provider-id:          id
-            registered?:          #t
-            os-kind:              %os-kind
-            page-size:            %page-size
-            footprint-kb:         %footprint-kb
-            processor-count:      (or %processor-count %posix-processor-count)
-            current-processor-id: (or %current-processor-id %posix-current-processor-id)
-            arch-name:            (or %arch-name %posix-arch-name)
-            system-os-tag:        (or %system-os-tag %posix-system-os-tag)
-            memory-headroom-mb:   (or %memory-headroom-mb %posix-default-memory-headroom-mb)
-            gc-collect!:          (or %gc-collect! %posix-gc-collect!)
-            vm-statistics:        (or %vm-statistics %posix-vm-statistics)
-            set-thread-priority!: (or %set-thread-priority! %posix-set-thread-priority!)
-            procfs-root:          (or %procfs-root %posix-procfs-root))
-        HostOsTelemetryCap.))
+       (%processor-count #f) (%arch-name #f) (%system-os-tag #f)
+       (%memory-headroom-mb #f) (%gc-collect! #f) (%vm-statistics #f)
+       (%set-thread-priority! #f) (%procfs-root #f) (%current-processor-id #f))
+  (materialize-capability-slice!
+    (.mix (.o provider-id: id registered?: #t
+              os-kind: %os-kind page-size: %page-size footprint-kb: %footprint-kb
+              processor-count:      (or %processor-count %posix-processor-count)
+              current-processor-id: (or %current-processor-id %posix-current-processor-id)
+              arch-name:            (or %arch-name %posix-arch-name)
+              system-os-tag:        (or %system-os-tag %posix-system-os-tag)
+              memory-headroom-mb:   (or %memory-headroom-mb %posix-default-memory-headroom-mb)
+              gc-collect!:          (or %gc-collect! %posix-gc-collect!)
+              vm-statistics:        (or %vm-statistics %posix-vm-statistics)
+              set-thread-priority!: (or %set-thread-priority! %posix-set-thread-priority!)
+              procfs-root:          (or %procfs-root %posix-procfs-root))
+          HostOsTelemetryCap.)))
 
 (def (make-hermetic-host-os-telemetry-capability
        (id : :symbol)
@@ -644,29 +635,28 @@
        avail-mb:           (%avail-mb : :fixnum := 16384)
        virtual-heap-bytes: (%virtual-heap-bytes : :flonum := 0.0)
        procfs-root:        (%vprocfs : :string := "/hermetic/proc"))
+  (unless (host-os-telemetry-bounds-valid? %page-size %footprint-kb %processor-count %processor-id %total-mb %avail-mb)
+    (error "hermetic-host-os-telemetry: invalid telemetry bounds"
+           %page-size %footprint-kb %processor-count %processor-id %total-mb %avail-mb))
   (let ((gc-box   (make-atomic-fxbox 0))
         (prio-box (make-atomic-fxbox 5)))
-    (.mix (.o provider-id:          id
-              registered?:          #t
-              hermetic-gc-box:      gc-box
-              hermetic-prio-box:    prio-box
-              os-kind:              (lambda () %os-kind)
-              page-size:            (lambda () %page-size)
-              footprint-kb:         (lambda () %footprint-kb)
-              processor-count:      (lambda () (fxmax 1 %processor-count))
-              current-processor-id: (lambda () (fxmax 0 %processor-id))
-              arch-name:            (lambda () %arch-name)
-              system-os-tag:        (lambda () %system-os-tag)
-              memory-headroom-mb:   (lambda () (values %total-mb (fxmin %total-mb (fxmax 0 %avail-mb))))
-              gc-collect!:          (lambda ()
-                                      (atomic-fxbox-fetch-add! gc-box 1 (memory-order acquire-release))
-                                      (void))
-              vm-statistics:        (lambda () (%make-virtual-vm-statistics %virtual-heap-bytes))
-              set-thread-priority!: (lambda (_th prio)
-                                      (atomic-fxbox-set! prio-box (if (fixnum? prio) (:- prio :fixnum) 5) (memory-order release))
-                                      (void))
-              procfs-root:          (lambda () %vprocfs))
-          HostOsTelemetryCap.)))
+    (materialize-capability-slice!
+      (.mix (.o provider-id: id registered?: #t hermetic-gc-box: gc-box hermetic-prio-box: prio-box
+                os-kind:              (lambda () %os-kind)
+                page-size:            (lambda () %page-size)
+                footprint-kb:         (lambda () %footprint-kb)
+                processor-count:      (lambda () %processor-count)
+                current-processor-id: (lambda () %processor-id)
+                arch-name:            (lambda () %arch-name)
+                system-os-tag:        (lambda () %system-os-tag)
+                memory-headroom-mb:   (lambda () (values %total-mb %avail-mb))
+                gc-collect!:          (lambda () (atomic-fxbox-fetch-add! gc-box 1 (memory-order acquire-release)) (void))
+                vm-statistics:        (lambda () (%make-virtual-vm-statistics %virtual-heap-bytes))
+                set-thread-priority!: (lambda (_th prio)
+                                        (atomic-fxbox-set! prio-box (if (fixnum? prio) (:- prio :fixnum) 5) (memory-order release))
+                                        (void))
+                procfs-root:          (lambda () %vprocfs))
+            HostOsTelemetryCap.))))
 
 (def (hermetic-host-os-telemetry-gc-count cap) => :fixnum
   (atomic-fxbox-ref (.@ cap hermetic-gc-box) (memory-order acquire)))
@@ -726,61 +716,69 @@
   raise-self!:      %posix-signal-raise-self!)
 
 (def (make-host-signal-capability (id : :symbol) %install! %remove! %raise!)
-  (.mix (.o provider-id:      id
-            registered?:      #t
-            install-handler!: %install!
-            remove-handler!:  %remove!
-            raise-self!:      %raise!)
-        HostSignalCap.))
+  (materialize-capability-slice!
+    (.mix (.o provider-id: id registered?: #t
+              install-handler!: %install! remove-handler!: %remove! raise-self!: %raise!)
+          HostSignalCap.)))
 
 ;; Wait-free CAS-COW in-memory signal bus (ZERO OS kill(), ZERO POSIX signal
-;; delivery; deterministic synchronous handler invocation for tests/sandboxes).
+;; delivery; fail-closed on unsupported symbolic signal names).
 (def (make-hermetic-host-signal-capability (id : :symbol := 'hermetic-host-signal))
   (let ((h-box (make-atomic-box '()))
         (r-box (make-atomic-box '())))
-    (.mix (.o provider-id:  id
-              registered?:  #t
-              handlers-box: h-box
-              raised-box:   r-box
-              install-handler!:
-                (lambda (sig-sym thunk)
-                  (%cas-update-sig-box! h-box
-                    (lambda (xs) (%sym-alist-set xs sig-sym thunk)))
-                  #t)
-              remove-handler!:
-                (lambda (sig-sym)
-                  (%cas-update-sig-box! h-box
-                    (lambda (xs) (%sym-alist-del xs sig-sym)))
-                  #t)
-              raise-self!:
-                (lambda (sig-sym)
-                  (%cas-update-sig-box! r-box (lambda (xs) (cons sig-sym xs)))
-                  (let ((pair (%sym-alist-get
-                                (:- (atomic-box-ref h-box (memory-order acquire)) :list)
-                                sig-sym)))
-                    (when (and pair (procedure? (cdr pair)))
-                      ((cdr pair))))
-                  #t))
-          HostSignalCap.)))
+    (materialize-capability-slice!
+      (.mix (.o provider-id: id registered?: #t handlers-box: h-box raised-box: r-box
+                install-handler!:
+                  (lambda (sig-sym thunk)
+                    (unless (and (host-signal-symbol-valid? sig-sym) (procedure? thunk))
+                      (error "hermetic-host-signal: invalid signal or handler" sig-sym))
+                    (%cas-update-sig-box! h-box (lambda (xs) (%sym-alist-set xs sig-sym thunk)))
+                    #t)
+                remove-handler!:
+                  (lambda (sig-sym)
+                    (unless (host-signal-symbol-valid? sig-sym)
+                      (error "hermetic-host-signal: unsupported symbolic signal" sig-sym))
+                    (%cas-update-sig-box! h-box (lambda (xs) (%sym-alist-del xs sig-sym)))
+                    #t)
+                raise-self!:
+                  (lambda (sig-sym)
+                    (unless (host-signal-symbol-valid? sig-sym)
+                      (error "hermetic-host-signal: unsupported symbolic signal" sig-sym))
+                    (%cas-update-sig-box! r-box (lambda (xs) (cons sig-sym xs)))
+                    (let ((pair (%sym-alist-get (:- (atomic-box-ref h-box (memory-order acquire)) :list) sig-sym)))
+                      (when (and pair (procedure? (cdr pair))) ((cdr pair))))
+                    #t))
+            HostSignalCap.))))
 
-(def (host-signal-capability? x) => :boolean
-  (capability-slice-instance? x HostSignalCap.))
-
+(def (host-signal-capability? x) => :boolean (capability-slice-instance? x HostSignalCap.))
 (def (register-host-signal-capability! cap)  (register-capability-slice! 'host.signal cap))
 (def (unregister-host-signal-capability!)    (unregister-capability-slice! 'host.signal))
 (def (active-host-signal-capability)         (or (active-capability-slice 'host.signal) PosixHostSignalCap.))
 (def (with-host-signal-capability cap thunk) (with-capability-slice 'host.signal cap thunk))
 
 (def (host-signal-install-handler! (sig-sym : :symbol) thunk) => :boolean
-  (let ((cap (or (active-capability-slice 'host.signal) PosixHostSignalCap.)))
-    (and ((.@ cap install-handler!) sig-sym thunk) #t)))
-
+  (and ((.@ (active-host-signal-capability) install-handler!) sig-sym thunk) #t))
 (def (host-signal-remove-handler! (sig-sym : :symbol)) => :boolean
-  (let ((cap (or (active-capability-slice 'host.signal) PosixHostSignalCap.)))
-    (and ((.@ cap remove-handler!) sig-sym) #t)))
-
+  (and ((.@ (active-host-signal-capability) remove-handler!) sig-sym) #t))
 (def (host-signal-raise-self! (sig-sym : :symbol)) => :boolean
-  (let ((cap (or (active-capability-slice 'host.signal) PosixHostSignalCap.)))
-    (and ((.@ cap raise-self!) sig-sym) #t)))
+  (and ((.@ (active-host-signal-capability) raise-self!) sig-sym) #t))
 
-(for-each materialize-capability-slice! (list HostEnvCap. PosixHostEnvCap. HostProcessCap. PosixHostProcessCap. HostOsTelemetryCap. PortableDefaultHostOsTelemetryCap. HostSignalCap. PosixHostSignalCap.))
+;; 3-layer POO/CLOS eager materialization & dispatch warming for multicore p8 safety.
+(for-each materialize-capability-slice!
+          (list HostEnvContract HostEnvCap. PosixHostEnvCap.
+                HostProcessContract HostProcessCap. PosixHostProcessCap.
+                HostOsTelemetryContract HostOsTelemetryCap. PortableDefaultHostOsTelemetryCap.
+                HostSignalContract HostSignalCap. PosixHostSignalCap.))
+(with-host-env-capability PosixHostEnvCap. void)
+(with-host-process-capability PosixHostProcessCap. void)
+(with-host-os-telemetry-capability PortableDefaultHostOsTelemetryCap. void)
+(with-host-signal-capability PosixHostSignalCap. void)
+
+(def (host-os-port-capability-sealed?) => :boolean
+  (if (and (host-env-capability? PosixHostEnvCap.)
+           (host-process-capability? PosixHostProcessCap.)
+           (host-os-telemetry-capability? PortableDefaultHostOsTelemetryCap.)
+           (host-signal-capability? PosixHostSignalCap.)
+           (host-signal-symbol-valid? 'sighup)
+           (host-os-telemetry-bounds-valid? +cached-posix-page-size+ 65536 1 0 32768 16384))
+    #t #f))

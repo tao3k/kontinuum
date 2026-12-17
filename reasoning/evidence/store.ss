@@ -41,25 +41,19 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))
 
-(export (struct-out producer-digest)
-        (struct-out evidence-entry)
-        (struct-out evidence-store)
-        producer-digest-equal?
-        producer-digest->hash
-        producer-digest->string
-        hash->producer-digest
-        create-evidence-store
-        evidence-store-close!
-        evidence-store-closed?
-        evidence-store-count
-        evidence-store-get
-        evidence-store-seal!
-        evidence-admit-quarantine-promotion
-        evidence-assess-calibration
-        admissible-causal-tiers
-        evidence-store-build-provenance-seal
-        evidence-store-provenance-matches?
+(export (struct-out producer-digest) (struct-out evidence-entry) (struct-out evidence-store)
+        producer-digest-valid? evidence-provenance-inputs-valid?
+        evidence-seal-inputs-valid? evidence-store-sealed?
+        producer-digest-equal? producer-digest->hash producer-digest->string hash->producer-digest
+        create-evidence-store evidence-store-close! evidence-store-closed?
+        evidence-store-count evidence-store-get evidence-store-seal!
+        evidence-admit-quarantine-promotion evidence-assess-calibration admissible-causal-tiers
+        evidence-store-build-provenance-seal evidence-store-provenance-matches?
         evidence-store-execute-or-bypass!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +sixty-bit-mask+ (- (arithmetic-shift 1 60) 1))
 
 (def (%now-s)
   (host-clock-now-s))
@@ -93,13 +87,19 @@
               (write (list 'kontinuum.evidence-payload.v1 qdig cdig payload) port))))))))
 
 (def (%sha256-sixty-bit-digest (tag : :symbol) (payload : :string)) => :fixnum
-  (let* ((raw  (host-crypto-sha256 (string->utf8 (string-append (symbol->string tag) ":" payload))))
-         (mask (- (arithmetic-shift 1 60) 1)))
+  (let ((raw (host-crypto-sha256 (string->utf8 (string-append (symbol->string tag) ":" payload)))))
     (let lp ((i 0 :- :fixnum) (acc 0)) => :fixnum
       (if (fx>= i 8)
-        (:- (bitwise-and acc mask) :fixnum)
+        (:- (bitwise-and acc +sixty-bit-mask+) :fixnum)
         (lp (fx+ i 1)
             (bitwise-ior acc (arithmetic-shift (u8vector-ref raw i) (fx* i 8))))))))
+
+(def (evidence-provenance-inputs-valid? model-id grammar-id runtime-abi-id policy-epoch) => :boolean
+  (if (and (%nonempty-str? model-id)
+           (%nonempty-str? grammar-id)
+           (%nonempty-str? runtime-abi-id)
+           (fixnum? policy-epoch) (fx>= policy-epoch 0))
+    #t #f))
 
 ;; Build a deterministic 4-tuple Epistemic Provenance Seal (`REQ-EZPR-2`)
 ;; binding `(model-id, grammar-id, runtime-abi-id, policy-epoch)` into 60-bit unboxed lanes.
@@ -107,6 +107,8 @@
                                            (grammar-id : :string)
                                            (runtime-abi-id : :string)
                                            (policy-epoch : :fixnum))
+  (unless (evidence-provenance-inputs-valid? model-id grammar-id runtime-abi-id policy-epoch)
+    (error "invalid provenance seal inputs" model-id grammar-id runtime-abi-id policy-epoch))
   (epistemic-provenance-seal-create
     (%sha256-sixty-bit-digest 'model model-id)
     (%sha256-sixty-bit-digest 'grammar grammar-id)
@@ -148,6 +150,24 @@
    (numeric-mode : :fixnum)
    (kv-layout    : :fixnum))
   final: #t)
+
+(def (producer-digest-valid? p) => :boolean
+  (if (producer-digest? p)
+    (using (pd p :- producer-digest)
+      (and (fixnum? pd.weights-id) (fx>= pd.weights-id 0)
+           (fixnum? pd.prefix-layer) (fx>= pd.prefix-layer 0)
+           (fixnum? pd.numeric-mode) (fx>= pd.numeric-mode 0)
+           (fixnum? pd.kv-layout) (fx>= pd.kv-layout 0)))
+    #f))
+
+(def (evidence-seal-inputs-valid? prod sealed-vt sealed-kt tokens-count vt-dom kt-dom) => :boolean
+  (if (and (producer-digest-valid? prod)
+           (fixnum? sealed-vt) (fx>= sealed-vt 0)
+           (fixnum? sealed-kt) (fx>= sealed-kt 0)
+           (fixnum? tokens-count) (fx>= tokens-count 0)
+           (%nonempty-str? vt-dom)
+           (%nonempty-str? kt-dom))
+    #t #f))
 
 (def (producer-digest-equal? (a : producer-digest) (b : producer-digest))
   => :boolean
@@ -220,14 +240,13 @@
 (def (evidence-store-closed? (es : evidence-store))
   => :boolean
   (using (s es :- evidence-store)
-    (not (fx= (atomic-fxbox-ref s.closed-b) 0))))
+    (not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))))
 
 (def (evidence-store-close! (es : evidence-store))
   => :boolean
   (using (s es :- evidence-store)
     (with-completion-fifo-gate s.mx
-      
-        (let ((first? (fx= (atomic-fxbox-compare-and-swap! s.closed-b 0 1) 0)))
+        (let ((first? (fx= (atomic-fxbox-compare-and-swap! s.closed-b 0 1 (memory-order acquire-release)) 0)))
           (when first?
             (hash-clear! s.entries))
           first?))))
@@ -428,6 +447,7 @@
                            (self-claimed-success? : :boolean := #f))
   (using (s es :- evidence-store)
     (if (and (not (evidence-store-closed? s))
+             (evidence-seal-inputs-valid? prod sealed-vt sealed-kt tokens-count sealed-vt-domain sealed-kt-domain)
              from-0ulp? taint-clean? policy-auth? (eq? sealed-modality 'observed))
       (let* ((norm-origin (%normalize-origin-trust origin-trust))
              (defs (%string-list open-defeaters))
@@ -466,6 +486,8 @@
       (hash ("sealed" #f)
             ("reason" (cond
                        ((evidence-store-closed? s) "evidence-store-closed")
+                       ((not (evidence-seal-inputs-valid? prod sealed-vt sealed-kt tokens-count sealed-vt-domain sealed-kt-domain))
+                        "invalid-seal-inputs")
                        ((not (eq? sealed-modality 'observed)) "unobserved-temporal-modality-forbidden")
                        (else "promotion-requires-0ulp-untainted-authorized")))
             ("query_digest" qdig)))))
@@ -647,7 +669,7 @@
                        ("tokens_saved" 0)
                        ("wall_ms" (* (- (%now-s) t0) 1000.0))
                        ("text" ""))))
-              ((eq? best 'tier-bypass)
+              ((and (eq? best 'tier-bypass) has-entry?)
                (using (e entry :- evidence-entry)
                  (attach-receipts!
                    (hash ("selected_tier" "tier-bypass")
@@ -680,6 +702,9 @@
                              (and (not (fx= post-decode-epoch pre-decode-epoch))
                                   (pair? deps)
                                   (let* ((dep-ks (map canon-dep-key deps))
+                                         (dep-set (let ((ht (make-hash-table)))
+                                                    (for-each (lambda (dk) (hash-put! ht dk #t)) dep-ks)
+                                                    ht))
                                          (cur-log (fact-store-temporal-log-snapshot facts))
                                          (new-n (fxmax 0 (fx- (length cur-log) pre-log-len))))
                                     (or (let lp ((xs cur-log) (k new-n))
@@ -687,8 +712,7 @@
                                                (let ((ev (car xs)))
                                                  (or (and (vector? ev)
                                                           (fx>= (vector-length ev) 1)
-                                                          (member (canon-dep-key (vector-ref ev 0)) dep-ks)
-                                                          #t)
+                                                          (hash-key? dep-set (canon-dep-key (vector-ref ev 0))))
                                                      (lp (cdr xs) (fx- k 1))))))
                                         (let lp2 ((ks dep-ks))
                                           (and (pair? ks)
@@ -754,3 +778,10 @@
                                        (cal-rejected? "evidence-calibration-rejected")
                                        (else "decode-unverified-or-rejected"))))
                          (attach-receipts! out))))))))))))))
+
+(def (evidence-store-sealed?) => :boolean
+  (if (and (producer-digest-valid? (make-producer-digest 1 0 1 16))
+           (evidence-provenance-inputs-valid? "m" "g" "abi" 0)
+           (evidence-seal-inputs-valid? (make-producer-digest 1 0 1 16) 0 0 0
+                                        default-valid-time-domain default-knowledge-time-domain))
+    #t #f))

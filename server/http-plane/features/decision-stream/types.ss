@@ -81,7 +81,7 @@
   step-chunk-batch-size: 4)
 
 (defstruct decoupled-sse-chunk
-  ((kind    : :symbol)   ;; 'delta | 'meta | 'done | 'error
+  ((kind    : :symbol)   ;; 'delta | 'meta | 'tool | 'final | 'done | 'error
    (seq     : :fixnum)
    (payload : :t))
   final: #t)
@@ -140,6 +140,8 @@
   (let ((ht (make-hash-table-eq size: 8)))
     (hash-put! ht 'delta #t)
     (hash-put! ht 'meta  #t)
+    (hash-put! ht 'tool  #t)
+    (hash-put! ht 'final #t)
     (hash-put! ht 'done  #t)
     (hash-put! ht 'error #t)
     ht))

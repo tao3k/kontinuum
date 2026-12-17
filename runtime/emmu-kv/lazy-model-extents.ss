@@ -11,7 +11,7 @@
 ;;; and 29 explicit FFI bindings with prototype-inherited Scheme objects.
 ;;; ZERO `csrc/ffi*` imports!
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix)
+(import (only-in :clan/poo/object .def .o .@ .call .mix object? force-object)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range +u64-mask+)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  +gguf-magic+ gguf-scalar-bytes str-prefix? str-suffix? str-find-sub
@@ -22,29 +22,36 @@
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-read-subu8vector!) :std/sync/atomic)
 
-(export LazyModelBacking.
-        GgufExtentBacking.
-        gguf-index-model-extents
-        make-lazy-model-backing
-        lazy-model-physical-floor-report
-        lazy-model-attach-ctx
-        lazy-model-slot-mmap-offset
-        lazy-model-slot-segment-count
-        lazy-model-slot-segment-offset
-        lazy-model-slot-segment-len
-        lazy-model-resident-mmap-bytes
-        lazy-model-slot-hits
-        lazy-model-slot-in-hot-pool?
-        lazy-model-sync-hot-pool!
-        lazy-model-verify-hot-pool-0ulp?
-        lazy-model-expert-slab-bytes
-        lazy-model-export-slab-u8
-        lazy-model-import-slab-u8!
-        lazy-model-hot-reload-expert-slab!
-        lazy-model-expert-reload-gen
-        lazy-model-record-wave!
-        lazy-model-record-routed-experts! lazy-model-extents-fault-count reset-lazy-model-extents-fault-count!)
-(def *lazy-model-extents-fault-count* (make-atomic-fxbox 0)) (def (lazy-model-extents-fault-count) => :fixnum (atomic-fxbox-ref *lazy-model-extents-fault-count* (memory-order acquire))) (def (reset-lazy-model-extents-fault-count!) => :void (atomic-fxbox-set! *lazy-model-extents-fault-count* 0 (memory-order release)) (void)) (def (%lazy-model-extents-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *lazy-model-extents-fault-count* 1 (memory-order relaxed)) #f)
+(export LazyModelBacking. GgufExtentBacking.
+        lazy-model-slot-bounds-valid? lazy-model-floor-budget-valid? lazy-model-extents-sealed?
+        gguf-index-model-extents make-lazy-model-backing lazy-model-physical-floor-report
+        lazy-model-attach-ctx lazy-model-slot-mmap-offset lazy-model-slot-segment-count
+        lazy-model-slot-segment-offset lazy-model-slot-segment-len lazy-model-resident-mmap-bytes
+        lazy-model-slot-hits lazy-model-slot-in-hot-pool? lazy-model-sync-hot-pool!
+        lazy-model-verify-hot-pool-0ulp? lazy-model-expert-slab-bytes lazy-model-export-slab-u8
+        lazy-model-import-slab-u8! lazy-model-hot-reload-expert-slab! lazy-model-expert-reload-gen
+        lazy-model-record-wave! lazy-model-record-routed-experts!
+        lazy-model-extents-fault-count reset-lazy-model-extents-fault-count!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+(def *lazy-model-extents-fault-count* (make-atomic-fxbox 0))
+(def (lazy-model-extents-fault-count) => :fixnum (atomic-fxbox-ref *lazy-model-extents-fault-count* (memory-order acquire)))
+(def (reset-lazy-model-extents-fault-count!) => :void (atomic-fxbox-set! *lazy-model-extents-fault-count* 0 (memory-order release)) (void))
+(def (%lazy-model-extents-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *lazy-model-extents-fault-count* 1 (memory-order relaxed)) #f)
+
+(def (lazy-model-slot-bounds-valid? layer expert n-layers n-experts) => :boolean
+  (if (and (fixnum? layer) (fixnum? expert) (fixnum? n-layers) (fixnum? n-experts)
+           (fx> n-layers 0) (fx> n-experts 0)
+           (fx>= layer 0) (fx< layer n-layers)
+           (fx>= expert 0) (fx< expert n-experts))
+    #t #f))
+
+(def (lazy-model-floor-budget-valid? floor-b per-exp usable-b) => :boolean
+  (if (and (integer? floor-b) (> floor-b 0)
+           (integer? per-exp) (> per-exp 0)
+           (integer? usable-b) (>= usable-b 0)
+           (or (= usable-b 0) (>= usable-b (+ floor-b per-exp))))
+    #t #f))
 
 (def +u64-max+ +u64-mask+)
 
@@ -111,37 +118,24 @@
                (lp (+ i 1)))))))
       (else (error "gguf-bad-vtype")))))
 
-;; Exact GGML tensor byte length from `(ggml-type n-elems)`.
+;; Exact zero-alloc GGML tensor byte length from `(ggml-type n-elems)`.
+(def (%ggml-blk-bytes (be : :fixnum) (bb : :fixnum) n-elems)
+  (* (quotient (+ n-elems (fx- be 1)) be) bb))
+
 (def (%ggml-tensor-bytes (gtype : :fixnum) n-elems)
-  (let ((blk (case gtype
-               ((0)  (cons 1 4))      ; F32
-               ((1)  (cons 1 2))      ; F16
-               ((30) (cons 1 2))      ; BF16
-               ((2)  (cons 32 18))    ; Q4_0
-               ((3)  (cons 32 20))    ; Q4_1
-               ((6)  (cons 32 22))    ; Q5_0
-               ((7)  (cons 32 24))    ; Q5_1
-               ((8)  (cons 32 34))    ; Q8_0
-               ((9)  (cons 32 36))    ; Q8_1
-               ((10) (cons 256 84))   ; Q2_K
-               ((11) (cons 256 110))  ; Q3_K
-               ((12) (cons 256 144))  ; Q4_K
-               ((13) (cons 256 176))  ; Q5_K
-               ((14) (cons 256 210))  ; Q6_K
-               ((15) (cons 256 292))  ; Q8_K
-               ((16) (cons 256 66))   ; IQ2_XXS
-               ((17) (cons 256 74))   ; IQ2_XS
-               ((18) (cons 256 110))  ; IQ3_XXS
-               ((19) (cons 256 54))   ; IQ1_S
-               ((20) (cons 32 18))    ; IQ4_NL
-               ((21) (cons 256 110))  ; IQ3_S
-               ((22) (cons 256 82))   ; IQ2_S
-               ((23) (cons 256 136))  ; IQ4_XS
-               ((29) (cons 256 56))   ; IQ1_M
-               ((143) (cons 128 28))  ; MXFP4
-               (else (cons 1 4)))))
-    (let ((be (car blk)) (bb (cdr blk)))
-      (* (quotient (+ n-elems (- be 1)) be) bb))))
+  (if (<= n-elems 0) 0
+    (case gtype
+      ((0) (%ggml-blk-bytes 1 4 n-elems))       ((1 30) (%ggml-blk-bytes 1 2 n-elems))
+      ((2 20) (%ggml-blk-bytes 32 18 n-elems))  ((3) (%ggml-blk-bytes 32 20 n-elems))
+      ((6) (%ggml-blk-bytes 32 22 n-elems))     ((7) (%ggml-blk-bytes 32 24 n-elems))
+      ((8) (%ggml-blk-bytes 32 34 n-elems))     ((9) (%ggml-blk-bytes 32 36 n-elems))
+      ((10) (%ggml-blk-bytes 256 84 n-elems))   ((11 18 21) (%ggml-blk-bytes 256 110 n-elems))
+      ((12) (%ggml-blk-bytes 256 144 n-elems))  ((13) (%ggml-blk-bytes 256 176 n-elems))
+      ((14) (%ggml-blk-bytes 256 210 n-elems))  ((15) (%ggml-blk-bytes 256 292 n-elems))
+      ((16) (%ggml-blk-bytes 256 66 n-elems))   ((17) (%ggml-blk-bytes 256 74 n-elems))
+      ((19) (%ggml-blk-bytes 256 54 n-elems))   ((22) (%ggml-blk-bytes 256 82 n-elems))
+      ((23) (%ggml-blk-bytes 256 136 n-elems))  ((29) (%ggml-blk-bytes 256 56 n-elems))
+      ((143) (%ggml-blk-bytes 128 28 n-elems))  (else (%ggml-blk-bytes 1 4 n-elems)))))
 
 (def (%align-up x align)
   (let ((a (max 1 align)))
@@ -400,6 +394,10 @@
             ("mmap_backed"               mm-flag)))))
 
 ;; Prototype hierarchy for lazy model backing (`LazyModelBacking.` -> `GgufExtentBacking.`).
+(def (%segs-total-bytes segs)
+  (let lp ((xs segs) (sum 0))
+    (if (null? xs) sum (lp (cdr xs) (+ sum (%seg-len (car xs)))))))
+
 (.def (LazyModelBacking. self [])
   path: #f
   file-size: 0
@@ -413,13 +411,12 @@
       (let ((nl (.@ self n-layers))
             (ne (.@ self n-experts))
             (ev (.@ self slot-extents)))
-        (if (and (fx>= layer 0) (fx< layer nl) (fx>= expert 0) (fx< expert ne))
+        (if (lazy-model-slot-bounds-valid? layer expert nl ne)
           (vector-ref ev (fx+ (fx* layer ne) expert))
           '())))
   .slab-bytes:
     (lambda (layer expert)
-      (let lp ((xs (.call self .slot-segs layer expert)) (sum 0))
-        (if (null? xs) sum (lp (cdr xs) (+ sum (%seg-len (car xs)))))))
+      (%segs-total-bytes (.call self .slot-segs layer expert)))
   .read-slab-u8:
     (lambda (_layer _expert) #f))
 
@@ -428,11 +425,14 @@
     (lambda (layer expert)
       (let* ((def-p (.@ self path))
              (segs  (.call self .slot-segs layer expert))
-             (tot   (.call self .slab-bytes layer expert)))
+             (tot   (%segs-total-bytes segs)))
         (if (or (null? segs) (<= tot 0))
           #f
           (with-catch
-            (lambda (e) (display-exception e (host-console-error-port)) #f)
+            (lambda (e)
+              (atomic-fxbox-fetch-add! *lazy-model-extents-fault-count* 1 (memory-order relaxed))
+              (display-exception e (host-console-error-port))
+              #f)
             (lambda ()
               (let ((buf (make-u8vector tot 0)))
                 (let lp ((xs segs) (cur 0))
@@ -451,6 +451,8 @@
                       (lp (cdr xs) (+ cur len)))))
                 buf)))))))
 
+(for-each force-object (list LazyModelBacking. GgufExtentBacking.))
+
 (def (make-lazy-model-backing gguf-idx nl ne nept trb)
   (let* ((exts  (if gguf-idx (%build-gguf-slot-extents gguf-idx nl ne)
                   (make-vector (fxmax 1 (fx* nl (fxmax 1 ne))) '())))
@@ -463,52 +465,53 @@
                     n-experts: ne
                     n-experts-per-tok: k-tok
                     total-routed-bytes: trb
-                    slot-extents: exts)))
-    (if gguf-idx
-      (.mix base GgufExtentBacking.)
-      (.mix base LazyModelBacking.))))
+                    slot-extents: exts))
+         (bk    (if gguf-idx
+                  (.mix base GgufExtentBacking.)
+                  (.mix base LazyModelBacking.))))
+    (force-object bk)
+    bk))
 
 (def (lazy-model-attach-ctx gguf-idx n-layers hidden-dim vocab-size
                             n-experts n-experts-per-tok kv-blk-bytes mmap-bytes
                             usable-bytes rolling-window-layers active-batch-cap cooldown-epochs)
-  (let* ((rep     (lazy-model-physical-floor-report
-                    gguf-idx n-layers hidden-dim vocab-size n-experts
-                    kv-blk-bytes mmap-bytes rolling-window-layers active-batch-cap))
-         (eb      (max 4096 (hash-get rep "per_expert_bytes")))
-         (floor-b (hash-get rep "emergent_floor_bytes"))
-         (min-req (+ floor-b eb)))
-    ;; Fail closed whenever a positive hard memory ceiling `usable-bytes`
-    ;; cannot even cover `emergent_floor_bytes + per_expert_bytes` (zero silent inflation!).
-    (if (and (> usable-bytes 0) (> min-req usable-bytes))
-      #f
-      (let* ((eff-use (if (> usable-bytes 0) usable-bytes min-req))
-             (ne      (max 1 n-experts))
-             (ctx     (lazy-overclock-create n-layers ne eb eff-use floor-b (max 1 cooldown-epochs))))
-        (when ctx
-          (let ((bk (make-lazy-model-backing
-                      gguf-idx n-layers ne n-experts-per-tok
-                      (hash-get rep "total_routed_expert_bytes"))))
-            (lazy-overclock-ctx-backing-set! ctx bk)))
-        ctx))))
+  (if (not (and (fixnum? n-layers) (fx> n-layers 0)
+                (fixnum? hidden-dim) (fx> hidden-dim 0)
+                (fixnum? vocab-size) (fx> vocab-size 0)
+                (fixnum? n-experts) (fx>= n-experts 0)
+                (integer? usable-bytes) (>= usable-bytes 0)))
+    #f
+    (let* ((rep     (lazy-model-physical-floor-report
+                      gguf-idx n-layers hidden-dim vocab-size n-experts
+                      kv-blk-bytes mmap-bytes rolling-window-layers active-batch-cap))
+           (eb      (max 4096 (hash-get rep "per_expert_bytes")))
+           (floor-b (hash-get rep "emergent_floor_bytes"))
+           (min-req (+ floor-b eb)))
+      ;; Fail closed whenever a positive hard memory ceiling `usable-bytes`
+      ;; cannot even cover `emergent_floor_bytes + per_expert_bytes` (zero silent inflation!).
+      (if (not (lazy-model-floor-budget-valid? floor-b eb usable-bytes))
+        #f
+        (let* ((eff-use (if (> usable-bytes 0) usable-bytes min-req))
+               (ne      (max 1 n-experts))
+               (ctx     (lazy-overclock-create n-layers ne eb eff-use floor-b (max 1 cooldown-epochs))))
+          (when ctx
+            (let ((bk (make-lazy-model-backing
+                        gguf-idx n-layers ne n-experts-per-tok
+                        (hash-get rep "total_routed_expert_bytes"))))
+              (lazy-overclock-ctx-backing-set! ctx bk)))
+          ctx)))))
 
 (def (lazy-model-slot-segment-count ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
   (let ((bk (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx))))
     (if bk (:- (length (.call bk .slot-segs layer expert)) :fixnum) 0)))
-
 (def (lazy-model-slot-segment-offset ctx (layer : :fixnum) (expert : :fixnum) (seg : :fixnum))
-  (let* ((bk   (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx)))
+  (let* ((bk (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx)))
          (segs (if bk (.call bk .slot-segs layer expert) '())))
-    (if (and (fx>= seg 0) (fx< seg (length segs)))
-      (%seg-off (list-ref segs seg))
-      +u64-max+)))
-
+    (if (and (fx>= seg 0) (fx< seg (length segs))) (%seg-off (list-ref segs seg)) +u64-max+)))
 (def (lazy-model-slot-segment-len ctx (layer : :fixnum) (expert : :fixnum) (seg : :fixnum))
-  (let* ((bk   (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx)))
+  (let* ((bk (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx)))
          (segs (if bk (.call bk .slot-segs layer expert) '())))
-    (if (and (fx>= seg 0) (fx< seg (length segs)))
-      (%seg-len (list-ref segs seg))
-      0)))
-
+    (if (and (fx>= seg 0) (fx< seg (length segs))) (%seg-len (list-ref segs seg)) 0)))
 (def (lazy-model-slot-mmap-offset ctx (layer : :fixnum) (expert : :fixnum))
   (lazy-model-slot-segment-offset ctx layer expert 0))
 
@@ -522,14 +525,18 @@
           (lambda ()
             (let* ((nl   (lazy-overclock-ctx-n-layers ctx))
                    (ne   (lazy-overclock-ctx-n-experts ctx))
+                   (tot  (fx* nl ne))
+                   (eb   (lazy-overclock-ctx-expert-bytes ctx))
                    (ents (lazy-overclock-ctx-entries ctx))
+                   (ev   (.@ bk slot-extents))
+                   (evl  (if (vector? ev) (vector-length ev) 0))
                    (sum  0))
               (let lp ((i 0 :- :fixnum))
-                (when (fx< i (fx* nl ne))
+                (when (fx< i tot)
                   (let ((st (lazy-unpack-state (u64vector-ref ents i))))
                     (when (or (fx= st 2) (fx= st 3))
-                      (let ((sb (.call bk .slab-bytes (fxquotient i ne) (fxmodulo i ne))))
-                        (set! sum (+ sum (if (> sb 0) sb (lazy-overclock-ctx-expert-bytes ctx)))))))
+                      (let ((sb (if (fx< i evl) (%segs-total-bytes (vector-ref ev i)) 0)))
+                        (set! sum (+ sum (if (> sb 0) sb eb))))))
                   (lp (fx+ i 1))))
               sum)))))))
 
@@ -561,15 +568,18 @@
                  (lazy-overclock-ctx-backing ctx))))
     (if (not bk)
       (values #f 0 0)
-      (let* ((ne   (lazy-overclock-ctx-n-experts ctx))
-             (idx  (fx+ (fx* layer ne) expert))
-             (hp   (vector-ref (lazy-overclock-ctx-hot-pool-slabs ctx) idx))
-             (buf  (if (u8vector? hp) (u8vector-copy hp) (.call bk .read-slab-u8 layer expert))))
-        (if (not (u8vector? buf))
+      (let ((nl (lazy-overclock-ctx-n-layers ctx))
+            (ne (lazy-overclock-ctx-n-experts ctx)))
+        (if (not (lazy-model-slot-bounds-valid? layer expert nl ne))
           (values #f 0 0)
-          (let* ((len (u8vector-length buf))
-                 (dg  (fnv64-u8vector-range buf 0 len)))
-            (values buf len dg)))))))
+          (let* ((idx  (fx+ (fx* layer ne) expert))
+                 (hp   (vector-ref (lazy-overclock-ctx-hot-pool-slabs ctx) idx))
+                 (buf  (if (u8vector? hp) (u8vector-copy hp) (.call bk .read-slab-u8 layer expert))))
+            (if (not (u8vector? buf))
+              (values #f 0 0)
+              (let* ((len (u8vector-length buf))
+                     (dg  (fnv64-u8vector-range buf 0 len)))
+                (values buf len dg)))))))))
 
 (def (%u8vec-equal? a b len)
   (let lp ((i 0 :- :fixnum))
@@ -584,7 +594,11 @@
   (let ((bk (and (lazy-overclock-ctx? ctx)
                  (not (lazy-overclock-closed? ctx))
                  (lazy-overclock-ctx-backing ctx))))
-    (if (or (not bk) (<= src-len 0) (> src-len (u8vector-length src-u8)))
+    (if (or (not bk) (<= src-len 0) (> src-len (u8vector-length src-u8))
+            (not (lazy-model-slot-bounds-valid?
+                   layer expert
+                   (lazy-overclock-ctx-n-layers ctx)
+                   (lazy-overclock-ctx-n-experts ctx))))
       0
       (let ((expect-len (.call bk .slab-bytes layer expert)))
         (if (or (<= expect-len 0) (not (= src-len expect-len)))
@@ -615,11 +629,9 @@
                               (let ((cp (make-u8vector src-len 0)))
                                 (subu8vector-move! src-u8 0 src-len cp 0)
                                 (vector-set! slabs idx cp)
-                                (lazy-overclock-ctx-hot-pool-slots-set! ctx
-                                  (fx+ (lazy-overclock-ctx-hot-pool-slots ctx) 1))
+                                (lazy-overclock-ctx-hot-pool-slots-set! ctx (fx+ (lazy-overclock-ctx-hot-pool-slots ctx) 1))
                                 (lazy-overclock-ctx-hot-pool-bytes-set! ctx (+ hpb eb))
-                                (lazy-overclock-ctx-hot-pool-promotions-set! ctx
-                                  (+ (lazy-overclock-ctx-hot-pool-promotions ctx) 1))
+                                (lazy-overclock-ctx-hot-pool-promotions-set! ctx (+ (lazy-overclock-ctx-hot-pool-promotions ctx) 1))
                                 2)
                               1))))) :fixnum)))))))))))
 
@@ -666,12 +678,9 @@
                         (lp (fx+ i 1))))
                     (when (fx>= vic 0)
                       (vector-set! slabs vic #f)
-                      (lazy-overclock-ctx-hot-pool-slots-set! ctx
-                        (fx- (lazy-overclock-ctx-hot-pool-slots ctx) 1))
-                      (lazy-overclock-ctx-hot-pool-bytes-set! ctx
-                        (max 0 (- (lazy-overclock-ctx-hot-pool-bytes ctx) eb)))
-                      (lazy-overclock-ctx-hot-pool-evictions-set! ctx
-                        (+ (lazy-overclock-ctx-hot-pool-evictions ctx) 1))
+                      (lazy-overclock-ctx-hot-pool-slots-set! ctx (fx- (lazy-overclock-ctx-hot-pool-slots ctx) 1))
+                      (lazy-overclock-ctx-hot-pool-bytes-set! ctx (max 0 (- (lazy-overclock-ctx-hot-pool-bytes ctx) eb)))
+                      (lazy-overclock-ctx-hot-pool-evictions-set! ctx (+ (lazy-overclock-ctx-hot-pool-evictions ctx) 1))
                       (set! acts (fx+ acts 1))
                       (evict-lp)))))
               ;; 2. Promote HOT_RESIDENT / PINNED slots up to `cap` in highest-hit / lowest-rank order
@@ -680,26 +689,20 @@
                   (let ((cand -1) (best-h -1) (best-r 256))
                     (let lp ((i 0 :- :fixnum))
                       (when (fx< i tot)
-                        (let ((st (lazy-unpack-state (u64vector-ref ents i))))
-                          (when (and (not (vector-ref slabs i))
-                                     (or (fx= st 2) (fx= st 3)))
-                            (let ((h (u64vector-ref hits i))
-                                  (r (lazy-unpack-c4-rank (u64vector-ref ents i))))
-                              (when (or (fx< cand 0)
-                                        (> h best-h)
-                                        (and (= h best-h) (fx< r best-r)))
+                        (let* ((w  (u64vector-ref ents i))
+                               (st (lazy-unpack-state w)))
+                          (when (and (not (vector-ref slabs i)) (or (fx= st 2) (fx= st 3)))
+                            (let ((h (u64vector-ref hits i)) (r (lazy-unpack-c4-rank w)))
+                              (when (or (fx< cand 0) (> h best-h) (and (= h best-h) (fx< r best-r)))
                                 (set! cand i) (set! best-h h) (set! best-r r)))))
                         (lp (fx+ i 1))))
                     (when (fx>= cand 0)
                       (let ((buf (.call bk .read-slab-u8 (fxquotient cand ne) (fxmodulo cand ne))))
                         (when (u8vector? buf)
                           (vector-set! slabs cand buf)
-                          (lazy-overclock-ctx-hot-pool-slots-set! ctx
-                            (fx+ (lazy-overclock-ctx-hot-pool-slots ctx) 1))
-                          (lazy-overclock-ctx-hot-pool-bytes-set! ctx
-                            (+ (lazy-overclock-ctx-hot-pool-bytes ctx) eb))
-                          (lazy-overclock-ctx-hot-pool-promotions-set! ctx
-                            (+ (lazy-overclock-ctx-hot-pool-promotions ctx) 1))
+                          (lazy-overclock-ctx-hot-pool-slots-set! ctx (fx+ (lazy-overclock-ctx-hot-pool-slots ctx) 1))
+                          (lazy-overclock-ctx-hot-pool-bytes-set! ctx (+ (lazy-overclock-ctx-hot-pool-bytes ctx) eb))
+                          (lazy-overclock-ctx-hot-pool-promotions-set! ctx (+ (lazy-overclock-ctx-hot-pool-promotions ctx) 1))
                           (set! acts (fx+ acts 1))
                           (prom-lp)))))))
               acts)))) :fixnum))))
@@ -710,9 +713,10 @@
       #t
       (let* ((nl    (lazy-overclock-ctx-n-layers ctx))
              (ne    (lazy-overclock-ctx-n-experts ctx))
+             (tot   (fx* nl ne))
              (slabs (lazy-overclock-ctx-hot-pool-slabs ctx)))
         (if (let lp ((i 0 :- :fixnum))
-              (if (fx>= i (fx* nl ne))
+              (if (fx>= i tot)
                 #t
                 (let ((hp (vector-ref slabs i)))
                   (if (not (u8vector? hp))
@@ -785,3 +789,10 @@
           (llp (fx+ l 1))))
       (lazy-model-record-routed-experts! ctx (reverse coords) (if (string? backend-name) backend-name ""))))
   (void))
+
+(def (lazy-model-extents-sealed?) => :boolean
+  (if (and (object? LazyModelBacking.)
+           (object? GgufExtentBacking.)
+           (lazy-model-slot-bounds-valid? 0 0 1 1)
+           (lazy-model-floor-budget-valid? 4096 4096 8192))
+    #t #f))

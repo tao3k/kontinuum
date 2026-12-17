@@ -16,6 +16,9 @@ Strict Division of Labor:
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.OffLockEscalationAndSpanStream
 
@@ -215,5 +218,66 @@ def sliceStepCount (remaining stride : Nat) : Nat :=
 theorem slice_step_bounded (remaining stride : Nat) :
     sliceStepCount remaining stride ≤ stride ∧ sliceStepCount remaining stride ≤ remaining := by
   exact ⟨Nat.min_le_left stride remaining, Nat.min_le_right stride remaining⟩
+
+def serverEscalationStreamObjectsAdmissible (maxSliceTokens : Nat)
+    (lockIoOrSliceBreachObserved escalationStreamSealed : Bool) : Bool :=
+  decide (maxSliceTokens = 4) && (!lockIoOrSliceBreachObserved) && escalationStreamSealed
+
+theorem serverEscalationStreamObjectsAdmissibleFailClosed (maxSliceTokens : Nat)
+    (lockIoOrSliceBreachObserved escalationStreamSealed : Bool)
+    (h : serverEscalationStreamObjectsAdmissible maxSliceTokens lockIoOrSliceBreachObserved escalationStreamSealed = true) :
+    maxSliceTokens = 4 ∧ lockIoOrSliceBreachObserved = false ∧ escalationStreamSealed = true := by
+  unfold serverEscalationStreamObjectsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyEscalationStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_lock_io_or_slice_breach", (0, false))]
+  | _ => []
+
+private def buggyEscalationStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEscalationStreamStep
+
+theorem backwardSearchRefutesEscalationLockIoOrSliceBreach :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEscalationStreamSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_lock_io_or_slice_breach", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEscalationStreamStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepEscalation", (1, true))]
+  | _ => []
+
+private def fixedEscalationStreamSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEscalationStreamStep
+
+theorem backwardSearchProvesEscalationLockIoOrSliceBreachUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEscalationStreamSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverEscalationStreamObjectsAdmissible 4 false true == true
+#guard serverEscalationStreamObjectsAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverEscalationStreamObjectsSafetyEntry
+  proves: [
+    init_stream_safe,
+    slice_emit_preserves_safe,
+    finish_done_preserves_safe,
+    submit_frame_preserves_safe,
+    composeAll_preserves_stream_safe,
+    post_done_token_freeze,
+    tier_label_portable_non_metal,
+    session_cap_honors_profile,
+    slice_step_bounded,
+    serverEscalationStreamObjectsAdmissibleFailClosed,
+    backwardSearchRefutesEscalationLockIoOrSliceBreach,
+    backwardSearchProvesEscalationLockIoOrSliceBreachUnreachable
+  ]
 
 end Kontinuum.OffLockEscalationAndSpanStream

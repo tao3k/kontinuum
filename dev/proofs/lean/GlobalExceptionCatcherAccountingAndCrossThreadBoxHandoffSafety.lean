@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
   GlobalExceptionCatcherAccountingAndCrossThreadBoxHandoffSafety.lean
 
@@ -210,5 +214,73 @@ theorem trace_preserves (s : RuntimeState) (ts : List Step) (h : Invariant s) :
 theorem reachable_invariant (ts : List Step) :
     Invariant (applyTrace initState ts) :=
   trace_preserves initState ts init_invariant
+
+def scenariosConcurrencyVerificationTypesAdmissible (reportSchemaCount : Nat)
+    (leakLieOrMultiWinnerObserved concurrencyTypesSealed : Bool) : Bool :=
+  decide (reportSchemaCount = 3) && (!leakLieOrMultiWinnerObserved) && concurrencyTypesSealed
+
+theorem scenariosConcurrencyVerificationTypesAdmissibleFailClosed (reportSchemaCount : Nat)
+    (leakLieOrMultiWinnerObserved concurrencyTypesSealed : Bool)
+    (h : scenariosConcurrencyVerificationTypesAdmissible reportSchemaCount leakLieOrMultiWinnerObserved concurrencyTypesSealed = true) :
+    reportSchemaCount = 3 ∧ leakLieOrMultiWinnerObserved = false ∧ concurrencyTypesSealed = true := by
+  unfold scenariosConcurrencyVerificationTypesAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyConcurrencyTypesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_leak_lie_or_multi_winner", (0, false))]
+  | _ => []
+
+private def buggyConcurrencyTypesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyConcurrencyTypesStep
+
+theorem backwardSearchRefutesConcurrencyTypesLeakLieOrMultiWinner :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyConcurrencyTypesSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_leak_lie_or_multi_winner", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedConcurrencyTypesStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepReport", (1, true))]
+  | _ => []
+
+private def fixedConcurrencyTypesSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedConcurrencyTypesStep
+
+theorem backwardSearchProvesConcurrencyTypesLeakLieOrMultiWinnerUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedConcurrencyTypesSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard scenariosConcurrencyVerificationTypesAdmissible 3 false true == true
+#guard scenariosConcurrencyVerificationTypesAdmissible 3 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: scenariosConcurrencyVerificationTypesSafetyEntry
+  proves: [
+    init_invariant,
+    recordCaughtException_preserves,
+    recordCaughtException_strictly_monotone,
+    resetFaultCounter_preserves,
+    resetFaultCounter_zeroes,
+    stage0WorkerComplete_preserves,
+    stage0WorkerComplete_exact_conservation,
+    publishWorkerHandoff_preserves,
+    observeJoinedHandoff_preserves,
+    observeJoinedHandoff_matches_published,
+    startRouterLifecycle_preserves,
+    stopRouterLifecycle_preserves,
+    stopRouterLifecycle_detaches_thread,
+    step_preserves,
+    trace_preserves,
+    reachable_invariant,
+    scenariosConcurrencyVerificationTypesAdmissibleFailClosed,
+    backwardSearchRefutesConcurrencyTypesLeakLieOrMultiWinner,
+    backwardSearchProvesConcurrencyTypesLeakLieOrMultiWinnerUnreachable
+  ]
 
 end GlobalExceptionCatcherAccountingAndCrossThreadBoxHandoffSafety

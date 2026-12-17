@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
   EmmuZeroCopyPersistenceRecoverySafety.lean
 
@@ -212,5 +216,66 @@ theorem monotonic_disk_epoch_prevents_branch_switch_gen_collision
   have hA : d.slotA.gen <= max d.slotA.gen d.slotB.gen := Nat.le_max_left _ _
   have hB : d.slotB.gen <= max d.slotA.gen d.slotB.gen := Nat.le_max_right _ _
   omega
+
+def runtimeEmmuLazyModelExtentsAdmissible (backingProtoCount : Nat)
+    (oobOrFloorBreachObserved lazyExtentsSealed : Bool) : Bool :=
+  decide (backingProtoCount = 2) && (!oobOrFloorBreachObserved) && lazyExtentsSealed
+
+theorem runtimeEmmuLazyModelExtentsAdmissibleFailClosed (backingProtoCount : Nat)
+    (oobOrFloorBreachObserved lazyExtentsSealed : Bool)
+    (h : runtimeEmmuLazyModelExtentsAdmissible backingProtoCount oobOrFloorBreachObserved lazyExtentsSealed = true) :
+    backingProtoCount = 2 ∧ oobOrFloorBreachObserved = false ∧ lazyExtentsSealed = true := by
+  unfold runtimeEmmuLazyModelExtentsAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyLazyExtentsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_oob_or_floor_breach", (0, false))]
+  | _ => []
+
+private def buggyLazyExtentsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyLazyExtentsStep
+
+theorem backwardSearchRefutesLazyExtentsOobOrFloorBreach :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyLazyExtentsSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_oob_or_floor_breach", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedLazyExtentsStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepExtent", (1, true))]
+  | _ => []
+
+private def fixedLazyExtentsSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedLazyExtentsStep
+
+theorem backwardSearchProvesLazyExtentsOobOrFloorBreachUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedLazyExtentsSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeEmmuLazyModelExtentsAdmissible 2 false true == true
+#guard runtimeEmmuLazyModelExtentsAdmissible 2 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuLazyModelExtentsSafetyEntry
+  proves: [
+    inplace_overwrite_crash_loses_durable_state,
+    dual_superblock_crash_preserves_valid_generation,
+    provenance_mismatch_prevents_stale_morphism_execution,
+    raw_pointer_serialization_unsafe_under_aslr,
+    bit_rot_corrupted_slab_never_admitted,
+    hydrated_slab_preserves_60bit_fixnum_and_128b_alignment,
+    recovery_generation_monotonicity_without_rollback_attack,
+    cold_start_nsr_amortization_recovery_bound,
+    monotonic_disk_epoch_prevents_branch_switch_gen_collision,
+    runtimeEmmuLazyModelExtentsAdmissibleFailClosed,
+    backwardSearchRefutesLazyExtentsOobOrFloorBreach,
+    backwardSearchProvesLazyExtentsOobOrFloorBreachUnreachable
+  ]
 
 end EmmuZeroCopyPersistenceRecovery

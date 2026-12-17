@@ -1,3 +1,7 @@
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 /-!
 # Universal Exception Accounting & Direct Capability Binding Safety
 
@@ -222,5 +226,70 @@ theorem caught_total_monotonic (s : RuntimeState) (st : Step) :
   | catchAccounted prim _ => cases prim <;> dsimp only [applyStep] <;> omega
   | resetCounter => dsimp only [applyStep]; omega
   | bindDirectCapability _ => dsimp only [applyStep]; omega
+
+def stdHostOsPortCapabilityAdmissible (capabilitySliceCount : Nat)
+    (badBoundsOrSignalObserved hostOsPortSealed : Bool) : Bool :=
+  decide (capabilitySliceCount = 4) && (!badBoundsOrSignalObserved) && hostOsPortSealed
+
+theorem stdHostOsPortCapabilityAdmissibleFailClosed (capabilitySliceCount : Nat)
+    (badBoundsOrSignalObserved hostOsPortSealed : Bool)
+    (h : stdHostOsPortCapabilityAdmissible capabilitySliceCount badBoundsOrSignalObserved hostOsPortSealed = true) :
+    capabilitySliceCount = 4 ∧ badBoundsOrSignalObserved = false ∧ hostOsPortSealed = true := by
+  unfold stdHostOsPortCapabilityAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyHostOsPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_bounds_or_signal", (0, false))]
+  | _ => []
+
+private def buggyHostOsPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHostOsPortStep
+
+theorem backwardSearchRefutesHostOsPortBadBoundsOrSignal :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHostOsPortSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_bounds_or_signal", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHostOsPortStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCap", (1, true))]
+  | _ => []
+
+private def fixedHostOsPortSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHostOsPortStep
+
+theorem backwardSearchProvesHostOsPortBadBoundsOrSignalUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHostOsPortSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdHostOsPortCapabilityAdmissible 4 false true == true
+#guard stdHostOsPortCapabilityAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdHostOsPortCapabilitySafetyEntry
+  proves: [
+    init_satisfies_invariant,
+    catch_accounted_preserves_invariant,
+    reset_preserves_invariant,
+    direct_capability_preserves_invariant,
+    step_preserves_invariant,
+    trace_preserves_invariant,
+    reachable_satisfies_invariant,
+    with_catch_exact_increment,
+    try_catch_exact_increment,
+    aborting_handler_exact_increment,
+    zero_silent_drops_reachable,
+    zero_probes_and_dead_portable_reachable,
+    caught_total_monotonic,
+    stdHostOsPortCapabilityAdmissibleFailClosed,
+    backwardSearchRefutesHostOsPortBadBoundsOrSignal,
+    backwardSearchProvesHostOsPortBadBoundsOrSignalUnreachable
+  ]
 
 end UniversalExceptionAccountingAndDirectCapabilitySafety

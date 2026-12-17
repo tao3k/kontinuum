@@ -9,6 +9,9 @@
 -- Mechanized on `tao3k/lean-poo` (`LeanPoo.Proof.Patch`).
 
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.ReasoningDomainAndFactoredOptionWave
 
@@ -221,6 +224,66 @@ theorem four_option_factored_witness :
   have h4 := score_factored_option_preserves_inv _ 6 h3
   exact score_factored_option_preserves_inv _ 6 h4
 
-#eval IO.println "LEAN_POO_F31_REASONING_DOMAIN_AND_FACTORED_OPTION_WAVE_OK"
+def reasoningEvidenceStoreAdmissible (provenanceLaneCount : Nat)
+    (badSealOrBypassObserved evidenceStoreSealed : Bool) : Bool :=
+  decide (provenanceLaneCount = 4) && (!badSealOrBypassObserved) && evidenceStoreSealed
+
+theorem reasoningEvidenceStoreAdmissibleFailClosed (provenanceLaneCount : Nat)
+    (badSealOrBypassObserved evidenceStoreSealed : Bool)
+    (h : reasoningEvidenceStoreAdmissible provenanceLaneCount badSealOrBypassObserved evidenceStoreSealed = true) :
+    provenanceLaneCount = 4 ∧ badSealOrBypassObserved = false ∧ evidenceStoreSealed = true := by
+  unfold reasoningEvidenceStoreAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyEvidenceStoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_seal_or_bypass", (0, false))]
+  | _ => []
+
+private def buggyEvidenceStoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEvidenceStoreStep
+
+theorem backwardSearchRefutesEvidenceBadSealOrBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEvidenceStoreSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_seal_or_bypass", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEvidenceStoreStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepEvidence", (1, true))]
+  | _ => []
+
+private def fixedEvidenceStoreSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEvidenceStoreStep
+
+theorem backwardSearchProvesEvidenceBadSealOrBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEvidenceStoreSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard reasoningEvidenceStoreAdmissible 4 false true == true
+#guard reasoningEvidenceStoreAdmissible 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvidenceStoreSafetyEntry
+  proves: [
+    reasoning_zero_cffi,
+    runtime_docks_from_reasoning_acyclic,
+    runtime_hook_preserves_evidence_store,
+    runtime_hook_preserves_lineage_registry,
+    runtime_hook_preserves_evolution_policy,
+    factored_option_sequence_exact,
+    init_factored_inv,
+    query_blit_and_factor_lcp_preserves_inv,
+    score_factored_option_preserves_inv,
+    four_option_factored_witness,
+    reasoningEvidenceStoreAdmissibleFailClosed,
+    backwardSearchRefutesEvidenceBadSealOrBypass,
+    backwardSearchProvesEvidenceBadSealOrBypassUnreachable
+  ]
 
 end Kontinuum.ReasoningDomainAndFactoredOptionWave

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evidence-store-safety",
+  "description": "Adversarial attack trace attempting invalid evidence seal or forged bypass.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "provenanceLaneCount": 4,
+        "badSealOrBypassObserved": false,
+        "evidenceStoreSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_seal_or_bypass",
+      "state": {
+        "provenanceLaneCount": 4,
+        "badSealOrBypassObserved": true,
+        "evidenceStoreSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
