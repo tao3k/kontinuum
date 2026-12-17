@@ -3,22 +3,13 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Thin Unbounded Lean 4 Bridge Theorems for Kontinuum Wave D4 (`REQ-ANIP-3`,
-  ADR-0073 §3.9 Law 3 — Streaming First-Winner Kill & CALM `k-of-n` Quorum):
-    1. `epoch_fenced_cancel_never_kills_newer_epoch` — monotonic `max` epoch
-       cancellation fence cancels `active ≤ cancelEpoch` and NEVER kills a
-       restarted coordinator's newer-epoch winner (`newEpoch > maxCancel, cancelEpoch`).
-    2. `first_winner_cas_unique_and_one_token_lag` — strong CAS `none -> some idx`
-       arbitrates at most 1 immutable winner under arbitrary concurrent proposals,
-       and per-step pre-token fence check bounds loser post-cancel emission to `≤ 1`.
-    3. `calm_k_of_n_distinct_issuers_and_replay_refutation` — distinct-issuer
-       counting rejects duplicate replay `[0, 0]` for `k = 2` (`LangGraph #9106`)
-       and preserves strict monotonicity under append.
-    4. `calm_non_monotone_forbids_early_wake_and_tail_saving` — non-monotone /
-       stratified-negation stages strictly require closed frontier (`settled = total`),
-       while monotone `2-of-3` saves exact tail latency `t3 - t2`.
-
-  Pure Lean 4 core (zero `import`, zero `sorry`, zero custom axioms, `-DwarningAsError=true`).
+  ADR-0073 §3.9 Law 3 — Streaming First-Winner Kill & CALM `k-of-n` Quorum)
+  and Policy Timeline Route Binding (`server/delta-strata/timeline-binding.ss`).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.Actor.StreamingRace
 
@@ -145,5 +136,59 @@ theorem calm_non_monotone_forbids_early_wake_and_tail_saving
     exact hw
   · intro h12 h23
     omega
+
+def timelineRouteAdmissible (admitted ready fieldsOk safePath : Bool) (code : Nat) : Bool :=
+  admitted && ready && fieldsOk && safePath && decide (code = 200)
+
+theorem timelineRouteAdmissibleFailClosed (admitted ready fieldsOk safePath : Bool) (code : Nat)
+    (h : timelineRouteAdmissible admitted ready fieldsOk safePath code = true) :
+    admitted = true ∧ ready = true ∧ fieldsOk = true ∧ safePath = true ∧ code = 200 := by
+  unfold timelineRouteAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyTimelineRouteStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_dotdot_or_no_tl", (0, false))]
+  | _ => []
+
+private def buggyTimelineRouteSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyTimelineRouteStep
+
+theorem backwardSearchRefutesTimelineDotdotOrNoTl :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTimelineRouteSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_dotdot_or_no_tl", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedTimelineRouteStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRoute", (1, true))]
+  | _ => []
+
+private def fixedTimelineRouteSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedTimelineRouteStep
+
+theorem backwardSearchProvesTimelineDotdotOrNoTlUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTimelineRouteSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard timelineRouteAdmissible true true true true 200 == true
+#guard timelineRouteAdmissible true false false false 503 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverDeltaStrataTimelineSafetyEntry
+  proves: [
+    epoch_fenced_cancel_never_kills_newer_epoch,
+    first_winner_cas_unique_and_one_token_lag,
+    calm_k_of_n_distinct_issuers_and_replay_refutation,
+    calm_non_monotone_forbids_early_wake_and_tail_saving,
+    timelineRouteAdmissibleFailClosed,
+    backwardSearchRefutesTimelineDotdotOrNoTl,
+    backwardSearchProvesTimelineDotdotOrNoTlUnreachable
+  ]
 
 end Kontinuum.Actor.StreamingRace

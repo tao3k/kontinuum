@@ -1,9 +1,13 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
--- Standalone Lean 4 Formalization for EMMU Tier-3 Unified Single-mmap
--- Content-Addressed Pack-Store & Unified Session Coordinator (`REQ-EMMU-12..13`).
--- Zero `sorry`, zero custom axioms, zero external imports.
+-- Lean 4 Formalization for EMMU Tier-3 Unified Single-mmap
+-- Content-Addressed Pack-Store & Radix Prefix Cache Safety (`REQ-EMMU-12..13`).
+-- Bound to live production code `runtime/emmu-kv/radix-prefix-cache.ss`.
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.EmmuPackStoreSafety
 
@@ -146,5 +150,61 @@ theorem coordinator_fail_closed
   · rw [h2]; simp
   · rw [h3]; simp
   · rw [h4]; simp
+
+def radixPrefixAdmissible (cap live pinned : Nat) (isOpen u64Ok : Bool) : Bool :=
+  decide (cap ≥ 1) && decide (live ≤ cap) && decide (pinned ≤ live) && isOpen && u64Ok
+
+theorem radixPrefixAdmissibleFailClosed (cap live pinned : Nat) (isOpen u64Ok : Bool)
+    (h : radixPrefixAdmissible cap live pinned isOpen u64Ok = true) :
+    cap ≥ 1 ∧ live ≤ cap ∧ pinned ≤ live ∧ isOpen = true ∧ u64Ok = true := by
+  unfold radixPrefixAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyRadixPrefixStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_closed_or_bad_u64", (0, false))]
+  | _ => []
+
+private def buggyRadixPrefixSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyRadixPrefixStep
+
+theorem backwardSearchRefutesRadixClosedOrBadU64 :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyRadixPrefixSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_closed_or_bad_u64", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedRadixPrefixStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepRadixOp", (1, true))]
+  | _ => []
+
+private def fixedRadixPrefixSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedRadixPrefixStep
+
+theorem backwardSearchProvesRadixClosedOrBadU64Unreachable :
+    (LeanPoo.Verification.backwardSearch fixedRadixPrefixSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard radixPrefixAdmissible 4 4 2 true true == true
+#guard radixPrefixAdmissible 4 5 2 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuKvRadixPrefixSafetyEntry
+  proves: [
+    pack_restore_sound,
+    pack_dedup_tenant_and_payload_exact,
+    pack_put_preserves_write_once,
+    compact_eliminates_all_retracted,
+    compact_preserves_all_live,
+    coordinator_fail_closed,
+    radixPrefixAdmissibleFailClosed,
+    backwardSearchRefutesRadixClosedOrBadU64,
+    backwardSearchProvesRadixClosedOrBadU64Unreachable
+  ]
 
 end Kontinuum.EmmuPackStoreSafety

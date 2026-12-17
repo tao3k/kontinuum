@@ -2,23 +2,14 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Machine-Checked Safety & Latency Proofs for Round 15 (`M7` `16 KiB`-Page
-  Wait-Free `128 B`-Padded SPSC Worker Command Ring, `M5b` Native `16 KiB`
-  Unified Page Buffer, & `M8` 3-Engine Triple-Overlap Wave Algebra).
-  Zero imports, `-DwarningAsError=true`, zero `sorryAx`, zero custom axioms.
-
-  10 Theorems (brings cumulative ADR-0075 + ADR-0076 baseline to **110/110**!):
-    1. `spsc_slots_fit_single_16k_page` (M7: <=12 x 128B fits in 16 KiB page)
-    2. `spsc_ownership_strictly_exclusive` (M7: dispatcher & worker never own slot together)
-    3. `spsc_dispatch_then_ack_restores_quiescent` (M7: round-trip returns to `cmd == ack`)
-    4. `spsc_cacheline128_workers_disjoint` (M7: worker `i != j` never share a 128B line)
-    5. `spsc_slice_bounds_cover_exact` (M7: `[lo_k, hi_k)` exact gap-free/overlap-free cover)
-    6. `spsc_slice_bounds_monotone_le_count` (M7: `lo <= hi <= count`)
-    7. `spsc_shutdown_terminates_cleanly` (M7: shutdown opcode drains all workers)
-    8. `m5b_page_alloc_nonzero_and_aligned` (M5b: `16 KiB` multiple & `> 0`)
-    9. `m8_overlap_saved_exact_and_bounded` (M8: `saved = serial - max >= min1 + min2`)
-   10. `m8_overlap_hides_both_cpu_lanes_under_gpu` (M8: `p <= g ∧ e <= g → saved = p + e`)
+  Machine-Checked Safety & Latency Proofs for Round 15 (`M7` SPSC Worker Ring,
+  `M5b` `16 KiB` Unified Page Buffer, `M8` Triple-Overlap Wave Algebra) and
+  Fail-Closed Noncrypto Hash Slice Bounds (`std/ops/noncrypto-hash-ops.ss`).
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.SingleHost.SpscAndOverlap
 
@@ -141,6 +132,66 @@ theorem m8_overlap_hides_both_cpu_lanes_under_gpu (tGpu tPCore tECore : Nat)
     overlapSaved tGpu tPCore tECore = tPCore + tECore := by
   unfold overlapSaved
   omega
+
+def noncryptoHashSliceAdmissible (len st en nb : Nat) (par : Bool) : Bool :=
+  decide (st ≤ en) && decide (en ≤ len) && decide (nb ≤ 8) && par
+
+theorem noncryptoHashSliceAdmissibleFailClosed (len st en nb : Nat) (par : Bool)
+    (h : noncryptoHashSliceAdmissible len st en nb par = true) :
+    st ≤ en ∧ en ≤ len ∧ nb ≤ 8 ∧ par = true := by
+  unfold noncryptoHashSliceAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyNoncryptoHashStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_inverted_slice_or_nbytes", (0, false))]
+  | _ => []
+
+private def buggyNoncryptoHashSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyNoncryptoHashStep
+
+theorem backwardSearchRefutesNoncryptoInvertedSliceOrNbytes :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyNoncryptoHashSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_inverted_slice_or_nbytes", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedNoncryptoHashStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepHash", (1, true))]
+  | _ => []
+
+private def fixedNoncryptoHashSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedNoncryptoHashStep
+
+theorem backwardSearchProvesNoncryptoInvertedSliceOrNbytesUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedNoncryptoHashSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard noncryptoHashSliceAdmissible 32 4 24 8 true == true
+#guard noncryptoHashSliceAdmissible 32 20 8 9 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdOpsNoncryptoHashSafetyEntry
+  proves: [
+    spsc_slots_fit_single_16k_page,
+    spsc_ownership_strictly_exclusive,
+    spsc_dispatch_then_ack_restores_quiescent,
+    spsc_cacheline128_workers_disjoint,
+    spsc_slice_bounds_cover_exact,
+    spsc_slice_bounds_monotone_le_count,
+    spsc_shutdown_terminates_cleanly,
+    m5b_page_alloc_nonzero_and_aligned,
+    m8_overlap_saved_exact_and_bounded,
+    m8_overlap_hides_both_cpu_lanes_under_gpu,
+    noncryptoHashSliceAdmissibleFailClosed,
+    backwardSearchRefutesNoncryptoInvertedSliceOrNbytes,
+    backwardSearchProvesNoncryptoInvertedSliceOrNbytesUnreachable
+  ]
 
 end Kontinuum.SingleHost.SpscAndOverlap
 

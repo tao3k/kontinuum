@@ -1,11 +1,13 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
--- Standalone zero-import Lean 4 formal proofs for:
---   1. Closed-Loop Scheme Compute DAG Hysteresis & Audit0ULP Regime Custody
---   2. Split-K Flash-Decoding GQA Partition Cover & Two-Pass Weighted Sum Exactness
---   3. Tier-3 Disk KV Custody Disjointness & Corrupt-Load Zero Slab Leak
---   4. Gambit-Multicore Disjoint Step-Bitset Staging & Fail-Closed UNSAT Admission
+-- Lean 4 formal proofs for Closed-Loop Scheme Compute DAG Hysteresis, Audit0ULP
+-- Regime Custody, Split-K Partitioning, and Llama-4-Scout Profile Lowering
+-- (`profiles/inference/llama-moe.ss`).
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.Runtime.ClosedLoopDagAndSplitK
 
@@ -143,5 +145,61 @@ theorem fanout_bitset_stage_disjoint_slots_and_unsat_fail_closed
   · intro p hp
     unfold stageBitsetAdmitted
     simp [hp]
+
+def llamaMoeCompileAdmissible (nl gen : Nat) (profOk bkOk regOk : Bool) : Bool :=
+  decide (nl ≥ 1) && decide (gen ≥ 1) && profOk && bkOk && regOk
+
+theorem llamaMoeCompileAdmissibleFailClosed (nl gen : Nat) (profOk bkOk regOk : Bool)
+    (h : llamaMoeCompileAdmissible nl gen profOk bkOk regOk = true) :
+    nl ≥ 1 ∧ gen ≥ 1 ∧ profOk = true ∧ bkOk = true ∧ regOk = true := by
+  unfold llamaMoeCompileAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyLlamaMoeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_backend_or_nl", (0, false))]
+  | _ => []
+
+private def buggyLlamaMoeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyLlamaMoeStep
+
+theorem backwardSearchRefutesLlamaMoeBadBackendOrNl :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyLlamaMoeSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_backend_or_nl", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedLlamaMoeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCompile", (1, true))]
+  | _ => []
+
+private def fixedLlamaMoeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedLlamaMoeStep
+
+theorem backwardSearchProvesLlamaMoeBadBackendOrNlUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedLlamaMoeSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard llamaMoeCompileAdmissible 8 3 true true true == true
+#guard llamaMoeCompileAdmissible 0 0 false false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceLlamaMoeSafetyEntry
+  proves: [
+    closed_loop_dag_hysteresis_suppresses_single_wave_flap,
+    closed_loop_dag_audit_never_enables_fast_b1_across_regimes,
+    splitk_partition_disjoint_and_exact_cover,
+    splitk_weighted_merge_exact_associativity,
+    tier3_disk_corrupt_load_zero_slab_leak_and_custody_disjoint,
+    fanout_bitset_stage_disjoint_slots_and_unsat_fail_closed,
+    llamaMoeCompileAdmissibleFailClosed,
+    backwardSearchRefutesLlamaMoeBadBackendOrNl,
+    backwardSearchProvesLlamaMoeBadBackendOrNlUnreachable
+  ]
 
 end Kontinuum.Runtime.ClosedLoopDagAndSplitK

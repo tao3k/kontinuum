@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "capacity": 4,
+        "liveEntries": 1,
+        "pinnedEntries": 0,
+        "cacheOpen": true,
+        "u64Valid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_closed_or_bad_u64",
+      "state": {
+        "capacity": 4,
+        "liveEntries": 5,
+        "pinnedEntries": 2,
+        "cacheOpen": false,
+        "u64Valid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -23,6 +23,7 @@
         fnv64-mix-u64
         fnv64-mix-le-bytes
         fnv64-mix-int-le
+        fnv64-slice-range-valid?
         fnv64-u8vector-range
         fnv64-u8vector
         fnv64-u32vector
@@ -90,11 +91,9 @@
 (def +fnv64-prime-lo+    435)        ;; #x1B3; prime = 2^40 + 435
 (def +fnv64-low24-mask+  #xFFFFFF)
 (def +fnv64-canon-nan+   #x7FC00000)
-;; 64-bit Gambit signed fixnums cover [-2^61, 2^61 - 1]; worst-case split-limb
-;; intermediates are tlo < 2^41 and thi < 2^42 (19+ bits of headroom).
-(def +fnv64-fixnum-fast?+
-  (and (fixnum? #xFFFFFFFF) (fixnum? #x3FFFFFFFFFF)))
 
+;; 64-bit Gambit signed fixnums cover [-2^60, 2^60 - 1]; worst-case split-limb
+;; intermediates are tlo < 2^41 and thi < 2^42 (18+ bits of headroom).
 (defrules %fnv64-limb-step ()
   ((_ hi lo byte (nh nl) body ...)
    (let* ((lx (fxxor lo byte))
@@ -106,11 +105,24 @@
                      +u32-mask+)))
      body ...)))
 
-;; Byte-by-byte Little-Endian FNV-1a 64-bit integer mix (`nbytes` bytes: 2, 4, or 8).
+;; Fail-closed slice bounds predicate: `0 <= start <= end <= len`.
+(def (fnv64-slice-range-valid? (start : :fixnum) (end : :fixnum) (len : :fixnum)) => :boolean
+  (if (and (fx>= start 0) (fx<= start end) (fx<= end len)) #t #f))
+
+;; Zero-bignum byte-by-byte Little-Endian FNV-1a 64-bit integer mix (`0 <= nbytes <= 8`).
 (def (fnv64-mix-le-bytes h (v : :integer) (nbytes : :fixnum)) => :integer
-  (let lp ((k 0) (cur (bitwise-and h +u64-mask+)) (x (bitwise-and v +u64-mask+)))
-    (if (fx>= k nbytes) cur
-      (lp (fx+ k 1) (fnv64-mix-u8 cur (bitwise-and x #xFF)) (arithmetic-shift x -8)))))
+  (when (or (fx< nbytes 0) (fx> nbytes 8))
+    (error "fnv64-mix-le-bytes: nbytes out of bounds [0, 8]" nbytes))
+  (let* ((s (bitwise-and h +u64-mask+))
+         (x0 (bitwise-and v +u64-mask+))
+         (hi0 (bitwise-and (arithmetic-shift s -32) +u32-mask+))
+         (lo0 (bitwise-and s +u32-mask+)))
+    (:- (let lp ((k 0) (hi hi0) (lo lo0) (x x0))
+          (if (fx>= k nbytes)
+            (bitwise-ior (arithmetic-shift hi 32) lo)
+            (%fnv64-limb-step hi lo (bitwise-and x #xFF) (nh nl)
+              (lp (fx+ k 1) nh nl (arithmetic-shift x -8)))))
+        :integer)))
 
 ;; Byte-by-byte 8-byte Little-Endian FNV-1a 64-bit integer mix.
 (def (fnv64-mix-int-le h (v : :integer)) => :integer
@@ -137,24 +149,18 @@
 (def (fnv64-u8vector-range (bv : :u8vector) (start : :fixnum) (end : :fixnum)
                            (seed +fnv64-offset+))
   (let ((n (u8vector-length bv)))
-    (when (or (fx< start 0) (fx> end n))
+    (when (not (fnv64-slice-range-valid? start end n))
       (error "fnv64-u8vector-range: range out of bounds" start end n))
     (let ((s (bitwise-and seed +u64-mask+)))
-      (cond
-       ((fx>= start end) s)
-       (+fnv64-fixnum-fast?+
+      (if (fx= start end)
+        s
         (let ((hi0 (bitwise-and (arithmetic-shift s -32) +u32-mask+))
               (lo0 (bitwise-and s +u32-mask+)))
           (let lp ((i start) (hi hi0) (lo lo0))
             (if (fx>= i end)
               (bitwise-ior (arithmetic-shift hi 32) lo)
               (%fnv64-limb-step hi lo (u8vector-ref bv i) (nh nl)
-                (lp (fx+ i 1) nh nl))))))
-       (else
-        (let lp ((i start) (h s))
-          (if (fx>= i end)
-            h
-            (lp (fx+ i 1) (fnv64-mix-u8 h (u8vector-ref bv i))))))))))
+                (lp (fx+ i 1) nh nl)))))))))
 
 (def (fnv64-u8vector (bv : :u8vector) (seed +fnv64-offset+))
   (fnv64-u8vector-range bv 0 (u8vector-length bv) seed))
@@ -170,9 +176,8 @@
 (def (fnv64-f32vector-seeded (v : :f32vector) (seed +fnv64-offset+))
   (let ((n (f32vector-length v))
         (s (bitwise-and seed +u64-mask+)))
-    (cond
-     ((fx= n 0) s)
-     (+fnv64-fixnum-fast?+
+    (if (fx= n 0)
+      s
       (let ((hi0 (bitwise-and (arithmetic-shift s -32) +u32-mask+))
             (lo0 (bitwise-and s +u32-mask+)))
         (let lp ((i 0) (hi hi0) (lo lo0))
@@ -184,20 +189,21 @@
                 (%fnv64-limb-step nh0 nl0 (fxand (fxarithmetic-shift-right w 8) #xFF) (nh1 nl1)
                   (%fnv64-limb-step nh1 nl1 (fxand (fxarithmetic-shift-right w 16) #xFF) (nh2 nl2)
                     (%fnv64-limb-step nh2 nl2 (fxand (fxarithmetic-shift-right w 24) #xFF) (nh3 nl3)
-                      (lp (fx+ i 1) nh3 nl3))))))))))
-     (else
-      (let lp ((i 0) (h (bitwise-and seed +u64-mask+)))
-        (if (fx>= i n) h
-          (let* ((x (f32vector-ref v i))
-                 (w (if (flnan? x) +fnv64-canon-nan+ (##flonum->ieee754-32 x))))
-            (lp (fx+ i 1) (fnv64-mix-le-bytes h w 4)))))))))
+                      (lp (fx+ i 1) nh3 nl3))))))))))))
 
+;; Zero-bignum 2x32-bit split-limb string mixer (bit-exact with `fnv64-mix-u8`).
 (def (fnv64-mix-string seed (s : :string))
-  (let ((n (string-length s)))
-    (let lp ((i 0) (h (bitwise-and seed +u64-mask+)))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1) (fnv64-mix-u8 h (char->integer (string-ref s i))))))))
+  (let ((n (string-length s))
+        (h0 (bitwise-and seed +u64-mask+)))
+    (if (fx= n 0)
+      h0
+      (let ((hi0 (bitwise-and (arithmetic-shift h0 -32) +u32-mask+))
+            (lo0 (bitwise-and h0 +u32-mask+)))
+        (let lp ((i 0) (hi hi0) (lo lo0))
+          (if (fx>= i n)
+            (bitwise-ior (arithmetic-shift hi 32) lo)
+            (%fnv64-limb-step hi lo (fxand (char->integer (string-ref s i)) #xFF) (nh nl)
+              (lp (fx+ i 1) nh nl))))))))
 
 (def (fnv64-string (s : :string) (seed +fnv64-offset+))
   (fnv64-mix-string seed s))
@@ -270,34 +276,38 @@
         (lp (fx+ i 1))))
     tbl))
 
-(def (crc32c-step-u8 c (b : :fixnum))
-  (bitwise-xor (u32vector-ref +crc32c-table+ (fxand (bitwise-xor c b) #xFF))
-               (arithmetic-shift c -8)))
+;; Unboxed fixnum Castagnoli CRC32C primitives (32-bit state fits in 64-bit fixnum).
+(def (crc32c-step-u8 (c : :fixnum) (b : :fixnum)) => :fixnum
+  (fxxor (u32vector-ref +crc32c-table+ (fxand (fxxor c b) #xFF))
+         (fxarithmetic-shift-right c 8)))
 
-(def (%crc32c-u32 c w)
-  (let* ((c (crc32c-step-u8 c (bitwise-and w #xFF)))
-         (c (crc32c-step-u8 c (bitwise-and (arithmetic-shift w -8) #xFF)))
-         (c (crc32c-step-u8 c (bitwise-and (arithmetic-shift w -16) #xFF))))
-    (crc32c-step-u8 c (bitwise-and (arithmetic-shift w -24) #xFF))))
+(def (%crc32c-u32 (c : :fixnum) (w : :fixnum)) => :fixnum
+  (let* ((c (crc32c-step-u8 c (fxand w #xFF)))
+         (c (crc32c-step-u8 c (fxand (fxarithmetic-shift-right w 8) #xFF)))
+         (c (crc32c-step-u8 c (fxand (fxarithmetic-shift-right w 16) #xFF))))
+    (crc32c-step-u8 c (fxand (fxarithmetic-shift-right w 24) #xFF))))
 
-(def (%crc32c-u64 c w)
-  (%crc32c-u32 (%crc32c-u32 c (bitwise-and w +u32-mask+))
-               (bitwise-and (arithmetic-shift w -32) +u32-mask+)))
+(def (%crc32c-u64 (c : :fixnum) w) => :fixnum
+  (let ((lo (:- (bitwise-and w +u32-mask+) :fixnum))
+        (hi (:- (bitwise-and (arithmetic-shift w -32) +u32-mask+) :fixnum)))
+    (%crc32c-u32 (%crc32c-u32 c lo) hi)))
 
-(def (%crc32c-slice8 c (src : :u8vector) (off : :fixnum))
-  (let lp ((k 0) (acc c))
-    (if (fx< k 8)
-      (lp (fx+ k 1) (crc32c-step-u8 acc (u8vector-ref src (fx+ off k))))
-      acc)))
+(def (%crc32c-slice8 (c : :fixnum) (src : :u8vector) (off : :fixnum)) => :fixnum
+  (fx+ 0
+    (let lp ((k 0) (acc c))
+      (if (fx< k 8)
+        (lp (fx+ k 1) (crc32c-step-u8 acc (u8vector-ref src (fx+ off k))))
+        acc))))
 
 (def (crc32c-subu8vector (buf : :u8vector) (start : :fixnum) (end : :fixnum)) => :fixnum
   (let ((n (u8vector-length buf)))
-    (when (or (fx< start 0) (fx> end n))
+    (when (not (fnv64-slice-range-valid? start end n))
       (error "crc32c-subu8vector: range out of bounds" start end n))
-    (let lp ((i start) (crc #xFFFFFFFF))
-      (if (fx>= i end)
-        (:- (bitwise-xor crc #xFFFFFFFF) :fixnum)
-        (lp (fx+ i 1) (crc32c-step-u8 crc (u8vector-ref buf i)))))))
+    (fx+ 0
+      (let lp ((i start) (crc #xFFFFFFFF))
+        (if (fx>= i end)
+          (fxxor crc #xFFFFFFFF)
+          (lp (fx+ i 1) (crc32c-step-u8 crc (u8vector-ref buf i))))))))
 
 (def (crc32c-u8vector (buf : :u8vector) (len : :fixnum := -1)) => :fixnum
   (let ((n (if (fx< len 0) (u8vector-length buf) (fxmin len (u8vector-length buf)))))

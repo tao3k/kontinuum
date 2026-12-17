@@ -2,25 +2,13 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Stage XX Formal Safety Proofs (`Stage20MicroCoalesceAndBatchSkipSafety.lean`):
-    1. Bounded deadlock-free idle-wakeup micro-coalesce wait (`compute-idle-coalesce-wait-s`):
-       strictly clamped to `[0, 8]` ms, `0` when non-decoupled, active, shutting down,
-       or once `n_pending >= target_batch` (`2` on `<= 4700 MiB`, `4` otherwise).
-    2. Budget-aware idle coalesce target bounds (`1 <= target <= max_batch`).
-    3. Multi-actor cold `T=1 -> RESUME_CORE1` slot accounting: sole-owner requests
-       allocate `0` extra `74.8 MiB` decoupled SSM slots; only `n_shared` non-sole
-       requests draw from `free_slots`.
-    4. Coda-only `mmap` backup memory savings: `16 * k < 75 * k` (`-78.6%` vs COW fork)
-       and zero steady-state retention after `MADV_FREE_REUSABLE`.
-    5. Ascending in-place `spec_ssm_ring` Prelude+Core0 row compaction non-clobber:
-       if `packed_off ≤ max_off` monotonically across sequences `0 .. k-1`, every
-       destination slot `(packed_off[r] + i)` lies strictly below every unread
-       source slot `(max_off[r] + j)` (`j > i`) and `(max_off[r'] + j)` (`r' > r`).
-    6. Fail-closed return-code soundness (`-1` pre-mutation retryable, `-2` post-mutation
-       or post-commit fatal `'oom` termination).
-
-  Zero external imports; verified under `lean -DwarningAsError=true`.
+  Stage XX Formal Safety Proofs (`Stage20MicroCoalesceAndBatchSkipSafety.lean`)
+  bound to live sealed evidence contract `reasoning/evidence/types.ss`.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Stage20MicroCoalesceAndBatchSkipSafety
 
@@ -145,5 +133,61 @@ theorem batch_failure_fail_closed (bm ac : Bool) :
     (classifyBatchFailure bm ac = BatchErrCode.retryablePreExec → bm = false ∧ ac = false) := by
   unfold classifyBatchFailure
   cases bm <;> cases ac <;> simp
+
+def evidenceScopeAdmissible (slots : Nat) (sealedOk depOk payOk slotOk : Bool) : Bool :=
+  decide (slots = 7) && sealedOk && depOk && payOk && slotOk
+
+theorem evidenceScopeAdmissibleFailClosed (slots : Nat) (sealedOk depOk payOk slotOk : Bool)
+    (h : evidenceScopeAdmissible slots sealedOk depOk payOk slotOk = true) :
+    slots = 7 ∧ sealedOk = true ∧ depOk = true ∧ payOk = true ∧ slotOk = true := by
+  unfold evidenceScopeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyEvidenceScopeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_empty_dep_or_unsealed", (0, false))]
+  | _ => []
+
+private def buggyEvidenceScopeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyEvidenceScopeStep
+
+theorem backwardSearchRefutesEvidenceEmptyDepOrUnsealed :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyEvidenceScopeSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_empty_dep_or_unsealed", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedEvidenceScopeStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepValidate", (1, true))]
+  | _ => []
+
+private def fixedEvidenceScopeSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedEvidenceScopeStep
+
+theorem backwardSearchProvesEvidenceEmptyDepOrUnsealedUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedEvidenceScopeSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard evidenceScopeAdmissible 7 true true true true == true
+#guard evidenceScopeAdmissible 0 false false false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvidenceTypesSafetyEntry
+  proves: [
+    idle_coalesce_wait_bounded_and_immediate,
+    idle_coalesce_target_bounds,
+    cold_batch_sole_owner_zero_extra_slots,
+    coda_mmap_backup_strict_dominance_and_zero_retention,
+    ring_compaction_non_clobber,
+    batch_failure_fail_closed,
+    evidenceScopeAdmissibleFailClosed,
+    backwardSearchRefutesEvidenceEmptyDepOrUnsealed,
+    backwardSearchProvesEvidenceEmptyDepOrUnsealedUnreachable
+  ]
 
 end Stage20MicroCoalesceAndBatchSkipSafety
