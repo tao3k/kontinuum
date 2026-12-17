@@ -37,6 +37,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-set-pos!)
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
+                 pre-wired-split-up-advise-expert!)
         "epistemic-emmu-kv-slab-codec.ss")
 
 (export
@@ -265,7 +267,17 @@
                     (vector-set! gb li (pre-wired-slab-layer-gu-base-off ly))
                     (vector-set! dp li (pre-wired-slab-layer-dn-path ly))
                     (vector-set! db li (pre-wired-slab-layer-dn-base-off ly))))
-                (let ((n (pre-wired-transient-prewarm-affinity! stg pool gp gb dp db aff)))
+                (let* ((sup (pre-wired-expert-slab-driver-split-up pdrv))
+                       (up-fn (and sup
+                                   (lambda (li eid)
+                                     (let ((ly (:- (vector-ref lays li) pre-wired-slab-layer)))
+                                       (when (pre-wired-slab-layer-split-gu? ly)
+                                         (pre-wired-split-up-advise-expert!
+                                           prog sup
+                                           (pre-wired-slab-layer-up-path ly)
+                                           (pre-wired-slab-layer-up-base-off ly)
+                                           li eid))))))
+                       (n (pre-wired-transient-prewarm-affinity! stg pool gp gb dp db aff up-fn)))
                   (when (fx> n 0)
                     (set! (hc-branch-kv-cache-affinity-prewarms c)
                       (fx+ (hc-branch-kv-cache-affinity-prewarms c) n)))))))))))

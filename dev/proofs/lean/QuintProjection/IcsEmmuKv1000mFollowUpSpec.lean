@@ -188,6 +188,12 @@ def positiveSpec : QntSpec :=
                     (v "zombieBranchErr").eq (.int 0),
                     (v "sbMtmpId").eq (v "liveMtmpId"),
                     (v "layerScanCap").le (v "actualLayerCap"),
+                    (v "pdrvCertRank").eq (v "callerCertRank"),
+                    (v "splitAdviseTensors").eq (.int 3),
+                    (v "cutSufficientNoiseErr").eq (.int 0),
+                    (v "certDesyncErr").eq (.int 0),
+                    (v "splitUpBlindErr").eq (.int 0),
+                    (v "traceScopeCollideErr").eq (.int 0),
                     (v "sbUafErr").eq (.int 0),
                     (v "layerCapOobErr").eq (.int 0) ]) ] } ],
       QntSpec.addInvariants
@@ -202,7 +208,9 @@ def positiveSpec : QntSpec :=
                 (v "localConeClosed").eq (.int 1),
                 ((v "liveBundles").add (v "freedBundles")).eq (v "allocBundles"),
                 (v "sbMtmpId").eq (v "liveMtmpId"),
-                (v "layerScanCap").le (v "actualLayerCap") ] },
+                (v "layerScanCap").le (v "actualLayerCap"),
+                (v "pdrvCertRank").eq (v "callerCertRank"),
+                (v "splitAdviseTensors").eq (.int 3) ] },
           { name := "zeroEmmuKv1000mFollowUpFaultsInv",
             expr := .conj
               [ (v "bosStripErr").eq (.int 0),
@@ -214,7 +222,11 @@ def positiveSpec : QntSpec :=
                 (v "kvOverflowErr").eq (.int 0),
                 (v "zombieBranchErr").eq (.int 0),
                 (v "sbUafErr").eq (.int 0),
-                (v "layerCapOobErr").eq (.int 0) ] } ],
+                (v "layerCapOobErr").eq (.int 0),
+                (v "cutSufficientNoiseErr").eq (.int 0),
+                (v "certDesyncErr").eq (.int 0),
+                (v "splitUpBlindErr").eq (.int 0),
+                (v "traceScopeCollideErr").eq (.int 0) ] } ],
       QntSpec.addActions
         [ { name := "frameQueryBosExact",
             guards := [],
@@ -263,7 +275,17 @@ def positiveSpec : QntSpec :=
             guards := [ (QntExpr.int 16).lt (v "actualLayerCap") ],
             updates :=
               [ ("actualLayerCap", (v "actualLayerCap").sub (.int 4)),
-                ("layerScanCap", (v "actualLayerCap").sub (.int 4)) ] } ],
+                ("layerScanCap", (v "actualLayerCap").sub (.int 4)) ] },
+          { name := "syncPdrvCertArgmax",
+            guards := [],
+            updates :=
+              [ ("callerCertRank", .int 1),
+                ("pdrvCertRank", .int 1) ] },
+          { name := "syncPdrvCertZeroUlp",
+            guards := [],
+            updates :=
+              [ ("callerCertRank", .int 2),
+                ("pdrvCertRank", .int 2) ] } ],
       QntSpec.addVars
         [ { name := "bosLen",            ty := .int, init := .int 0 },
           { name := "strippedLeading",   ty := .int, init := .int 0 },
@@ -285,6 +307,9 @@ def positiveSpec : QntSpec :=
           { name := "sbMtmpId",          ty := .int, init := .int 5 },
           { name := "actualLayerCap",    ty := .int, init := .int 56 },
           { name := "layerScanCap",      ty := .int, init := .int 56 },
+          { name := "callerCertRank",    ty := .int, init := .int 1 },
+          { name := "pdrvCertRank",      ty := .int, init := .int 1 },
+          { name := "splitAdviseTensors",ty := .int, init := .int 3 },
           { name := "bosStripErr",       ty := .int, init := .int 0 },
           { name := "unframedErr",       ty := .int, init := .int 0 },
           { name := "staleEpochErr",     ty := .int, init := .int 0 },
@@ -294,7 +319,11 @@ def positiveSpec : QntSpec :=
           { name := "kvOverflowErr",     ty := .int, init := .int 0 },
           { name := "zombieBranchErr",   ty := .int, init := .int 0 },
           { name := "sbUafErr",          ty := .int, init := .int 0 },
-          { name := "layerCapOobErr",    ty := .int, init := .int 0 } ] ]
+          { name := "layerCapOobErr",    ty := .int, init := .int 0 },
+          { name := "cutSufficientNoiseErr", ty := .int, init := .int 0 },
+          { name := "certDesyncErr",     ty := .int, init := .int 0 },
+          { name := "splitUpBlindErr",   ty := .int, init := .int 0 },
+          { name := "traceScopeCollideErr", ty := .int, init := .int 0 } ] ]
     (QntSpec.empty "ics_emmu_kv_1000m_followup_spec")
 
 /-! ## 3. 8 Oracle-Preserving Adversarial Delta Mutants (`RED-NEG-EF-1..8`) -/
@@ -347,6 +376,20 @@ def neg9StaleSbMtmpUafOverwrite : QntSpec :=
 def neg10UniformCapOobAfterShrink : QntSpec :=
   mkMutant "neg10_uniform_cap_oob_after_shrink" "attackUniformCapOob" "layerCapOobErr"
     [ ("actualLayerCap", .int 45), ("layerScanCap", .int 56) ]
+
+def neg11CutSufficientNoiseInject : QntSpec :=
+  mkMutant "neg11_cut_sufficient_noise_inject" "attackCutSufficientNoise" "cutSufficientNoiseErr"
+
+def neg12PdrvCertDesyncStuckExact : QntSpec :=
+  mkMutant "neg12_pdrv_cert_desync_stuck_exact" "attackCertDesync" "certDesyncErr"
+    [ ("callerCertRank", .int 1), ("pdrvCertRank", .int 2) ]
+
+def neg13SplitUpAdviseOmitted : QntSpec :=
+  mkMutant "neg13_split_up_advise_omitted" "attackSplitUpBlind" "splitUpBlindErr"
+    [ ("splitAdviseTensors", .int 2) ]
+
+def neg14LiveAppendTraceScopeCollision : QntSpec :=
+  mkMutant "neg14_live_append_trace_scope_collision" "attackTraceScopeCollide" "traceScopeCollideErr"
 
 private theorem mkMutant_preserves_oracle (modName actionName errVar : String)
     (extraUpdates : List (String × QntExpr)) :
@@ -409,6 +452,26 @@ theorem neg10_preserves_oracle :
     neg10UniformCapOobAfterShrink.invariants = positiveSpec.invariants :=
   mkMutant_preserves_oracle _ _ _ _
 
+theorem neg11_preserves_oracle :
+    neg11CutSufficientNoiseInject.vars = positiveSpec.vars ∧
+    neg11CutSufficientNoiseInject.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg12_preserves_oracle :
+    neg12PdrvCertDesyncStuckExact.vars = positiveSpec.vars ∧
+    neg12PdrvCertDesyncStuckExact.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg13_preserves_oracle :
+    neg13SplitUpAdviseOmitted.vars = positiveSpec.vars ∧
+    neg13SplitUpAdviseOmitted.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg14_preserves_oracle :
+    neg14LiveAppendTraceScopeCollision.vars = positiveSpec.vars ∧
+    neg14LiveAppendTraceScopeCollision.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/inference-context-system/ics_emmu_kv_1000m_followup_spec.qnt"
   header :=
@@ -429,7 +492,11 @@ def artifact : QntArtifact where
       neg7LiveAppendOverflowsKv,
       neg8ZombieBranchRetained,
       neg9StaleSbMtmpUafOverwrite,
-      neg10UniformCapOobAfterShrink ]
+      neg10UniformCapOobAfterShrink,
+      neg11CutSufficientNoiseInject,
+      neg12PdrvCertDesyncStuckExact,
+      neg13SplitUpAdviseOmitted,
+      neg14LiveAppendTraceScopeCollision ]
   deltaBase := some "ics_emmu_kv_1000m_followup_base"
 
 end Kontinuum.QuintProjection.IcsEmmuKv1000mFollowUp

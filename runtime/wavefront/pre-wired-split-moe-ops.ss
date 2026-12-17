@@ -33,6 +33,7 @@
   pre-wired-split-up-staging-close!
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
+  pre-wired-split-up-advise-expert!
   pre-wired-split-resolve-layer-psos
   pre-wired-split-build-4args
   pre-wired-split-pack-b1-dispatches!
@@ -161,6 +162,21 @@
           (when (not (fx= rc 0))
             (error "pre-wired-split-up-staging-stage-chunk!: up staging copy failed" e s rc))
           (lp (cdr xs) (fx+ s 1))))))
+  (void))
+
+;; Non-blocking `MADV_WILLNEED` for split `ffn_up_exps` expert slice (`EF-11`, `0 B` wired delta).
+(def (pre-wired-split-up-advise-expert!
+       prog stg-up (up-path : :string) (up-base-off : :integer) (li : :fixnum) (eid : :fixnum)) => :void
+  (when (and (pre-wired-split-up-staging? stg-up)
+             (not (pre-wired-split-up-staging-closed? stg-up))
+             (fx> (string-length up-path) 0)
+             (fx>= eid 0))
+    (let* ((uv  (pre-wired-split-up-staging-layer-up-strides stg-up))
+           (fus (if (and (fx>= li 0) (fx< li (vector-length uv)))
+                  (vector-ref uv li)
+                  (pre-wired-split-up-staging-up-stride stg-up))))
+      (when (> fus 0)
+        (gpu-prog-advise-file-range! prog up-path (+ up-base-off (* eid fus)) fus))))
   (void))
 
 (def (pre-wired-split-resolve-layer-psos prog (split-gu? : :boolean) (gu-type : :fixnum) (dn-type : :fixnum))

@@ -560,7 +560,8 @@
        (next-gu-path : :string)
        (next-gu-base : :integer)
        (next-dn-path : :string)
-       (next-dn-base : :integer)) => :fixnum
+       (next-dn-base : :integer)
+       (extra-advise-fn #f)) => :fixnum
   (let* ((prog (pre-wired-transient-staging-prog stg))
          (pk   (pre-wired-transient-staging-prefetch-k stg))
          (nli  (fx+ li 1))
@@ -585,6 +586,7 @@
                   (u8vector-set! seen idx 1))
                 (gpu-prog-advise-file-range! prog next-gu-path (+ next-gu-base (* e gs)) gs)
                 (gpu-prog-advise-file-range! prog next-dn-path (+ next-dn-base (* e ds)) ds)
+                (when extra-advise-fn (extra-advise-fn nli e))
                 (set! (pre-wired-transient-staging-madvise-prefetches stg)
                   (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
                 (lp (cdr xs) (fx+ issued 1))))))))))
@@ -616,7 +618,8 @@
        (pool : pre-wired-pool-state)
        (gu-paths : :vector) (gu-bases : :vector)
        (dn-paths : :vector) (dn-bases : :vector)
-       (affinity-vec : :vector)) => :fixnum
+       (affinity-vec : :vector)
+       (extra-advise-fn #f)) => :fixnum
   (let* ((prog (pre-wired-transient-staging-prog stg))
          (nl   (fxmin 4 (fxmin (pre-wired-transient-staging-n-layers stg) (vector-length affinity-vec))))
          (tot  0))
@@ -632,6 +635,7 @@
             (when (fx< (pre-wired-pool-lookup-slot pool li e) 0)
               (gpu-prog-advise-file-range! prog gp (+ gb (* e gs)) gs)
               (gpu-prog-advise-file-range! prog dp (+ db (* e ds)) ds)
+              (when extra-advise-fn (extra-advise-fn li e))
               (set! tot (fx+ tot 1))
               (set! (pre-wired-transient-staging-hc-affinity-advises stg)
                 (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))))

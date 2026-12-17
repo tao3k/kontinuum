@@ -15,14 +15,22 @@
 ;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO raw I/O, ZERO `eval`,
 ;;; ZERO hardcoded model/token constants.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .@)
         (only-in :std/string/misc string-join)
         :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/models/mtl-graph/dsl
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-set-certificate!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 coerce-information-certificate
+                 ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        "epistemic-session-warmup.ss"
         "epistemic-chat-ics-bridge.ss"
         "epistemic-chat-ics-emmu-kv-store.ss")
 
@@ -35,6 +43,10 @@
   epistemic-followup-sync-mounted-cut!
   epistemic-followup-encode-live-append-delta!
   epistemic-followup-augment-cross-cut-prompt
+  epistemic-followup-collect-cut-text
+  epistemic-followup-sync-pdrv-certificate!
+  epistemic-followup-post-turn-quiescent-promote!
+  epistemic-followup-trace-scope-digest
   epistemic-followup-record-turn!
   epistemic-followup-reset-live!
   epistemic-followup-advance-epoch-if-clean!
@@ -69,6 +81,9 @@
    (live-append-hits            : :fixnum)
    (ceiling-rollbacks           : :fixnum)
    (cross-cut-memory-injects    : :fixnum)
+   (cross-cut-memory-skips      : :fixnum)
+   (pdrv-cert-syncs             : :fixnum)
+   (quiescent-promotes          : :fixnum)
    (selective-branch-preserves  : :fixnum)
    (selective-branch-evictions  : :fixnum))
   transparent: #t
@@ -83,7 +98,7 @@
                  (ics-gpu-topology-swa-window (:- topo-opt ics-gpu-topology))
                  0)))
     (make-epistemic-followup-state
-      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0)))
+      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0 0 0 0)))
 
 (def (epistemic-followup-make-5axis-key
        (bkey : hc-branch-kv-key)
@@ -195,40 +210,181 @@
     s
     (string-append (substring s 0 (fxmax 0 (fx- max-c 3))) "...")))
 
-;; When switching Org/GQL causal cuts in `'live-append` mode, carry forward a compact,
-;; defeat-fenced episodic summary of the most recent `<= 2` non-retired Q&A turns
-;; budgeted so cross-cut prompts stay inside the `<= 64`-token 1-wave `FPV` envelope!
+(def (%ef-anaphoric-cue-set)
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (w) (hash-put! ht w #t))
+      '("previous" "earlier" "prior" "above" "before" "compare" "contrast"
+        "both" "recall" "remember" "mentioned" "discussed" "reconcile" "combine"))
+    ht))
+
+(def +ef-anaphoric-cues+ (%ef-anaphoric-cue-set))
+
+(def (%ef-stopword-set)
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (w) (hash-put! ht w #t))
+      '("about" "according" "after" "again" "answer" "based" "could" "count"
+        "describe" "document" "every" "explain" "fewer" "first" "limit"
+        "maximum" "measure" "minimum" "other" "please" "question" "restate"
+        "section" "should" "since" "state" "still" "their" "there" "these"
+        "thing" "think" "those" "through" "under" "using" "where" "which"
+        "while" "words" "would" "write"))
+    ht))
+
+(def +ef-stopwords+ (%ef-stopword-set))
+
+(def (%ef-extract-words (s : :string) (min-len : :fixnum)) => :list
+  (let ((n (string-length s)))
+    (let lp ((i 0) (st -1) (acc '()))
+      (if (fx>= i n)
+        (if (and (fx>= st 0) (fx>= (fx- n st) min-len))
+          (cons (string-downcase (substring s st n)) acc)
+          acc)
+        (let* ((ch  (string-ref s i))
+               (ok? (or (and (char>=? ch #\a) (char<=? ch #\z))
+                        (and (char>=? ch #\A) (char<=? ch #\Z))
+                        (and (char>=? ch #\0) (char<=? ch #\9)))))
+          (cond
+            ((and ok? (fx< st 0)) (lp (fx+ i 1) i acc))
+            ((and (not ok?) (fx>= st 0))
+             (lp (fx+ i 1) -1
+                 (if (fx>= (fx- i st) min-len)
+                   (cons (string-downcase (substring s st i)) acc)
+                   acc)))
+            (else (lp (fx+ i 1) st acc))))))))
+
+(def (%ef-word-set (s : :string) (min-len : :fixnum))
+  (let ((ht (make-hash-table)))
+    (for-each (lambda (w) (hash-put! ht w #t)) (%ef-extract-words s min-len))
+    ht))
+
+(def (epistemic-followup-collect-cut-text (cut-ids : :list) proj-ht raw-text-by-id) => :string
+  (string-join
+    (map (lambda (sid)
+           (or (and (hash-table? proj-ht) (hash-ref proj-ht sid #f))
+               (and (hash-table? raw-text-by-id) (hash-ref raw-text-by-id sid #f))
+               ""))
+         cut-ids)
+    "\n"))
+
+;; Cut-sufficient, defeat-fenced cross-cut episodic relevance gate (`EF-9`):
+;;   - Drops every episodic turn intersecting `retired-ids` FIRST (`0` defeat leakage).
+;;   - Skips injection (`0` noise tokens, `0` prefill bloat, exact Trace-JIT/memo reuse)
+;;     whenever the query has zero anaphoric cues AND zero salient words outside `mounted-cut-text`.
+;;   - Injects `<= 2` ultra-compact (`<= 48` chars) relevant turns ONLY when cross-turn
+;;     memory is actually referenced or bridges a novel entity absent from the mounted cut.
 (def (epistemic-followup-augment-cross-cut-prompt
        (fs : epistemic-followup-state)
        (prompt-text : :string)
-       (retired-ids : :list)) => :string
+       (retired-ids : :list)
+       mounted-cut-text: (mounted-cut-text #f)) => :string
   (let* ((eps (epistemic-followup-state-episodic-turns fs))
          (kept (let lp ((xs eps) (acc '()))
                  (if (null? xs)
-                   (let* ((rev (reverse acc))
-                          (n   (length rev)))
-                     (if (fx> n 2) (list-tail rev (fx- n 2)) rev))
+                   (reverse acc)
                    (let ((rec (:- (car xs) epistemic-followup-turn-record)))
                      (if (ef-branch-intersects-blast? (epistemic-followup-turn-record-cut-ids rec) retired-ids)
                        (lp (cdr xs) acc)
                        (lp (cdr xs) (cons rec acc))))))))
     (if (null? kept)
       prompt-text
-      (let* ((lines (map (lambda (r)
-                           (let ((rec (:- r epistemic-followup-turn-record)))
-                             (string-append
-                               "T" (number->string (epistemic-followup-turn-record-turn-idx rec))
-                               ": " (%truncate-str (epistemic-followup-turn-record-reply-text rec) 64))))
-                         kept))
-             (clean (%strip-wire-role prompt-text))
-             (body  (string-append
-                      "Prior: " (string-join lines " | ")
-                      "\n" clean)))
-        (set! (epistemic-followup-state-cross-cut-memory-injects fs)
-          (fx+ (epistemic-followup-state-cross-cut-memory-injects fs) 1))
-        (if (and (fx> (string-length prompt-text) 0) (char=? (string-ref prompt-text 0) #\x01))
-          (string-append "\x01;user\x02;" body)
-          body)))))
+      (let* ((clean   (%strip-wire-role prompt-text))
+             (q-words (%ef-extract-words clean 4))
+             (anaph?  (let lp ((ws q-words))
+                        (cond ((null? ws) #f)
+                              ((hash-key? +ef-anaphoric-cues+ (car ws)) #t)
+                              (else (lp (cdr ws))))))
+             (cut-ws  (if (and (string? mounted-cut-text) (fx> (string-length mounted-cut-text) 0))
+                        (%ef-word-set mounted-cut-text 5)
+                        #f))
+             (novel-q (let lp ((ws q-words) (acc '()))
+                        (if (null? ws)
+                          acc
+                          (let ((w (car ws)))
+                            (if (and (fx>= (string-length w) 5)
+                                     (not (hash-key? +ef-stopwords+ w))
+                                     (or (not cut-ws) (not (hash-key? cut-ws w))))
+                              (lp (cdr ws) (cons w acc))
+                              (lp (cdr ws) acc))))))
+             (scored  (map (lambda (rec)
+                             (let* ((r  (:- rec epistemic-followup-turn-record))
+                                    (ew (%ef-word-set
+                                          (string-append (epistemic-followup-turn-record-prompt-text r)
+                                                         " "
+                                                         (epistemic-followup-turn-record-reply-text r))
+                                          5))
+                                    (sc (let slp ((ws novel-q) (n 0))
+                                          (if (null? ws) n
+                                            (slp (cdr ws) (if (hash-key? ew (car ws)) (fx+ n 1) n))))))
+                               (cons sc r)))
+                           kept))
+             (best-ov (let lp ((xs scored) (m 0))
+                        (if (null? xs) m (lp (cdr xs) (fxmax m (:- (caar xs) :fixnum)))))))
+        (let-values (((mode n-inj) (ef-cross-cut-episodic-decision (length kept) anaph? best-ov 2)))
+          (if (or (eq? mode 'cut-sufficient-skip) (fx<= n-inj 0))
+            (begin
+              (set! (epistemic-followup-state-cross-cut-memory-skips fs)
+                (fx+ (epistemic-followup-state-cross-cut-memory-skips fs) 1))
+              prompt-text)
+            (let* ((chosen
+                     (if (eq? mode 'novel-overlap-inject)
+                       (let ((pos (let lp ((xs (reverse scored)) (acc '()))
+                                    (if (or (null? xs) (fx>= (length acc) n-inj))
+                                      (reverse acc)
+                                      (if (fx> (:- (caar xs) :fixnum) 0)
+                                        (lp (cdr xs) (cons (cdar xs) acc))
+                                        (lp (cdr xs) acc))))))
+                         (if (pair? pos) pos (let ((n (length kept))) (if (fx> n n-inj) (list-tail kept (fx- n n-inj)) kept))))
+                       (let ((n (length kept))) (if (fx> n n-inj) (list-tail kept (fx- n n-inj)) kept))))
+                   (lines (map (lambda (r)
+                                 (let ((rec (:- r epistemic-followup-turn-record)))
+                                   (string-append
+                                     "T" (number->string (epistemic-followup-turn-record-turn-idx rec))
+                                     ": " (%truncate-str (epistemic-followup-turn-record-reply-text rec) 48))))
+                               chosen))
+                   (body  (string-append
+                            "Prior: " (string-join lines " | ")
+                            "\n" clean)))
+              (set! (epistemic-followup-state-cross-cut-memory-injects fs)
+                (fx+ (epistemic-followup-state-cross-cut-memory-injects fs) 1))
+              (if (and (fx> (string-length prompt-text) 0) (char=? (string-ref prompt-text 0) #\x01))
+                (string-append "\x01;user\x02;" body)
+                body))))))))
+
+;; Synchronize `pre-wired-expert-slab-driver` with the caller's information certificate (`EF-10a`),
+;; activating `WEG-22` cache-residency-invariant pruning & `ND-8a/8b` tight-MoE compaction!
+(def (epistemic-followup-sync-pdrv-certificate! (fs : epistemic-followup-state) prog cert) => :fixnum
+  (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+    (if (not (pre-wired-expert-slab-driver? pdrv))
+      2
+      (let* ((c    (coerce-information-certificate cert))
+             (ck   (.@ c kind))
+             (crk  (cond ((eq? ck 'zero-ulp-exact) 2)
+                         ((eq? ck 'argmax-invariant) 1)
+                         (else 0)))
+             (trk  (ef-pdrv-cert-sync-target-rank #t crk #t))
+             (tcer (cond ((fx>= trk 2) ZeroUlpExactCert.)
+                         ((fx= trk 1)  ArgmaxInvariantCert.)
+                         (else         BoundedKlCert.))))
+        (pre-wired-expert-slab-driver-set-certificate! pdrv tcer)
+        (set! (epistemic-followup-state-pdrv-cert-syncs fs)
+          (fx+ (epistemic-followup-state-pdrv-cert-syncs fs) 1))
+        trk))))
+
+;; Quiescent turn-boundary Tier-1 Hot-Core promotion (`EF-10b` / `WEG-25`, `0` mid-turn stalls!).
+(def (epistemic-followup-post-turn-quiescent-promote!
+       (fs : epistemic-followup-state) prog (max-per-layer : :fixnum := 4)) => :fixnum
+  (let ((n (epistemic-session-quiescent-promote-turn-end!
+             prog (fxmin 4 (fxmax 1 max-per-layer)))))
+    (when (fx> n 0)
+      (set! (epistemic-followup-state-quiescent-promotes fs)
+        (fx+ (epistemic-followup-state-quiescent-promotes fs) n)))
+    n))
+
+;; Depth-isolated `Trace-JIT` scope digest (`EF-12`).
+(def (epistemic-followup-trace-scope-digest
+       (cut-digest : :integer) (active-cut-len : :fixnum)
+       (base-pos : :fixnum) (live-append? : :boolean)) => :integer
+  (ef-trace-scope-digest cut-digest active-cut-len base-pos live-append?))
 
 (def (epistemic-followup-record-turn!
        (fs : epistemic-followup-state)
@@ -383,6 +539,9 @@
       (live-append-hits           . ,s.live-append-hits)
       (ceiling-rollbacks          . ,s.ceiling-rollbacks)
       (cross-cut-memory-injects   . ,s.cross-cut-memory-injects)
+      (cross-cut-memory-skips     . ,s.cross-cut-memory-skips)
+      (pdrv-cert-syncs            . ,s.pdrv-cert-syncs)
+      (quiescent-promotes         . ,s.quiescent-promotes)
       (selective-branch-preserves . ,s.selective-branch-preserves)
       (selective-branch-evictions . ,s.selective-branch-evictions))))
 
@@ -394,6 +553,10 @@
   build-v2p-map:               epistemic-followup-build-v2p-map
   encode-live-append-delta!:   epistemic-followup-encode-live-append-delta!
   augment-cross-cut-prompt:    epistemic-followup-augment-cross-cut-prompt
+  collect-cut-text:            epistemic-followup-collect-cut-text
+  sync-pdrv-certificate!:      epistemic-followup-sync-pdrv-certificate!
+  post-turn-quiescent-promote!: epistemic-followup-post-turn-quiescent-promote!
+  trace-scope-digest:          epistemic-followup-trace-scope-digest
   record-turn!:                epistemic-followup-record-turn!
   reset-live!:                 epistemic-followup-reset-live!
   compute-dred-blast:          epistemic-followup-compute-dred-blast

@@ -323,7 +323,7 @@
 
 (def (%seed-all-drafters-before-wave!
        (memo : fp-session-memo) (drv : epistemic-chat-driver)
-       (corpus-epoch : :fixnum) (cut-digest : :integer) (ten-id : :integer) (cut-tokens : :list)
+       (corpus-epoch : :fixnum) (cut-digest : :integer) (trace-scope-digest : :integer) (ten-id : :integer) (cut-tokens : :list)
        (q-toks : :list) (prompt-text : :string)
        (tenant : :t) (cplan : epistemic-causal-cut-plan)
        (proj-ht : :t) (raw-text-by-id : :t)
@@ -369,7 +369,7 @@
     (let ((tjb (epistemic-wave-session-trace-jit-opt ws)))
       (when (trace-jit-wave-bridge? tjb)
         (trace-jit-bridge-set-context-scope!
-          (:- tjb trace-jit-wave-bridge) corpus-epoch cut-digest
+          (:- tjb trace-jit-wave-bridge) corpus-epoch trace-scope-digest
           (epistemic-fnv1a-64-normalized prompt-text)))))
   (void))
 
@@ -399,7 +399,8 @@
        th-pr
        th-del
        super32-bank-opt
-       (enable-thinking? : :boolean := #f))
+       (enable-thinking? : :boolean := #f)
+       (trace-scope-digest-opt #f))
   (let* ((sess     (epistemic-chat-driver-sess drv))
          (prog     (model-session-graph sess))
          (jdrv     (epistemic-chat-driver-jdrv drv))
@@ -438,7 +439,8 @@
                      clean-q (map (lambda (c) (nd-grounded-clause-val-phrase (:- c nd-grounded-clause))) ranked)))
          (novel?   (nd6-cold-fpv-prompt-novelty-admissible? (length ranked) emb-cnt)))
     (%seed-all-drafters-before-wave!
-      memo drv corpus-epoch cut-digest ten-id cut-tokens q-toks prompt-text
+      memo drv corpus-epoch cut-digest (if (integer? trace-scope-digest-opt) trace-scope-digest-opt cut-digest)
+      ten-id cut-tokens q-toks prompt-text
       tenant cplan proj-ht raw-text-by-id th-pr th-del same-cut? all-cl)
     ;; 1. Peek warm scoped Trace-JIT trajectory; else synthesize `ND-1a/1b` Cold-FPV plan!
     (let* ((max-d    (fxmin max-tokens (fxmax 0 (fx- +fp-max-fused-nodes+ q-len))))

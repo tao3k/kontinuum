@@ -26,6 +26,9 @@ module ics_emmu_kv_1000m_followup_base {
   var sbMtmpId: int
   var actualLayerCap: int
   var layerScanCap: int
+  var callerCertRank: int
+  var pdrvCertRank: int
+  var splitAdviseTensors: int
   var bosStripErr: int
   var unframedErr: int
   var staleEpochErr: int
@@ -36,6 +39,10 @@ module ics_emmu_kv_1000m_followup_base {
   var zombieBranchErr: int
   var sbUafErr: int
   var layerCapOobErr: int
+  var cutSufficientNoiseErr: int
+  var certDesyncErr: int
+  var splitUpBlindErr: int
+  var traceScopeCollideErr: int
 
   action init = all {
     bosLen' = 0,
@@ -58,6 +65,9 @@ module ics_emmu_kv_1000m_followup_base {
     sbMtmpId' = 5,
     actualLayerCap' = 56,
     layerScanCap' = 56,
+    callerCertRank' = 1,
+    pdrvCertRank' = 1,
+    splitAdviseTensors' = 3,
     bosStripErr' = 0,
     unframedErr' = 0,
     staleEpochErr' = 0,
@@ -68,6 +78,10 @@ module ics_emmu_kv_1000m_followup_base {
     zombieBranchErr' = 0,
     sbUafErr' = 0,
     layerCapOobErr' = 0,
+    cutSufficientNoiseErr' = 0,
+    certDesyncErr' = 0,
+    splitUpBlindErr' = 0,
+    traceScopeCollideErr' = 0,
   }
 
   action frameQueryBosExact: bool = all {
@@ -76,8 +90,9 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch, liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks,
     cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles, liveBundles' = liveBundles,
     freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action mount1000mCausalCut: bool = all {
@@ -91,8 +106,9 @@ module ics_emmu_kv_1000m_followup_base {
     followUpTurn' = 1,
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, activeTenantTag' = activeTenantTag, liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks,
     maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, freedBundles' = freedBundles, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr,
-    unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr,
+    sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action liveAppendFollowUp: bool = all {
@@ -102,8 +118,9 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action ceilingRollbackToCut: bool = all {
@@ -112,8 +129,9 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action monotoneCommitPreserveCache: bool = all {
@@ -121,8 +139,9 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr,
-    unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr,
+    sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action selectiveDredEvictOne: bool = all {
@@ -135,8 +154,10 @@ module ics_emmu_kv_1000m_followup_base {
     followUpTurn' = 0,
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, virtualCorpusToks' = virtualCorpusToks,
     cutLen' = cutLen, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
-    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr,
-    virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr,
+    unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
+    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr,
+    traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action growMoeTmpAndReKeySbCache: bool = all {
@@ -145,8 +166,9 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
     allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action rebalanceShrinkLayerCap: bool = all {
@@ -156,8 +178,31 @@ module ics_emmu_kv_1000m_followup_base {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
     allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
+  }
+
+  action syncPdrvCertArgmax: bool = all {
+    callerCertRank' = 1,
+    pdrvCertRank' = 1,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
+  }
+
+  action syncPdrvCertZeroUlp: bool = all {
+    callerCertRank' = 2,
+    pdrvCertRank' = 2,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action baseStep = any {
@@ -169,6 +214,8 @@ module ics_emmu_kv_1000m_followup_base {
     selectiveDredEvictOne,
     growMoeTmpAndReKeySbCache,
     rebalanceShrinkLayerCap,
+    syncPdrvCertArgmax,
+    syncPdrvCertZeroUlp,
   }
 
   val emmuKv1000mFollowUpSafetyInv = and {
@@ -181,7 +228,9 @@ module ics_emmu_kv_1000m_followup_base {
     (localConeClosed == 1),
     ((liveBundles + freedBundles) == allocBundles),
     (sbMtmpId == liveMtmpId),
-    (layerScanCap <= actualLayerCap)
+    (layerScanCap <= actualLayerCap),
+    (pdrvCertRank == callerCertRank),
+    (splitAdviseTensors == 3)
   }
   val zeroEmmuKv1000mFollowUpFaultsInv = and {
     (bosStripErr == 0),
@@ -193,7 +242,11 @@ module ics_emmu_kv_1000m_followup_base {
     (kvOverflowErr == 0),
     (zombieBranchErr == 0),
     (sbUafErr == 0),
-    (layerCapOobErr == 0)
+    (layerCapOobErr == 0),
+    (cutSufficientNoiseErr == 0),
+    (certDesyncErr == 0),
+    (splitUpBlindErr == 0),
+    (traceScopeCollideErr == 0)
   }
 
   val invAll = all {
@@ -235,6 +288,12 @@ module ics_emmu_kv_1000m_followup_spec {
     (zombieBranchErr == 0),
     (sbMtmpId == liveMtmpId),
     (layerScanCap <= actualLayerCap),
+    (pdrvCertRank == callerCertRank),
+    (splitAdviseTensors == 3),
+    (cutSufficientNoiseErr == 0),
+    (certDesyncErr == 0),
+    (splitUpBlindErr == 0),
+    (traceScopeCollideErr == 0),
     (sbUafErr == 0),
     (layerCapOobErr == 0)
   })
@@ -250,8 +309,9 @@ module neg1_blind_cdr_strips_im_start {
     promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch, liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks,
     cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles, liveBundles' = liveBundles,
     freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
-    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr,
+    virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -269,8 +329,9 @@ module neg2_unframed_gemma4_prompt {
     bosLen' = bosLen, strippedLeading' = strippedLeading, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch, liveEpoch' = liveEpoch,
     virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -289,8 +350,9 @@ module neg3_stale_epoch_fast_hit {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, virtualCorpusToks' = virtualCorpusToks,
     cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles, liveBundles' = liveBundles,
     freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
-    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, crossTenantErr' = crossTenantErr,
+    virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -309,8 +371,9 @@ module neg4_cross_tenant_branch_leak {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedEpoch' = storedEpoch, liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks,
     cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles, liveBundles' = liveBundles,
     freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
-    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -328,8 +391,9 @@ module neg5_raw_1000m_virt_offset_overflow {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -347,8 +411,9 @@ module neg6_unclosed_local_dred_cone {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -366,8 +431,9 @@ module neg7_live_append_overflows_kv {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed, allocBundles' = allocBundles,
     liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr,
-    unclosedConeErr' = unclosedConeErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -385,8 +451,9 @@ module neg8_zombie_branch_retained {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
     allocBundles' = allocBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId, actualLayerCap' = actualLayerCap,
-    layerScanCap' = layerScanCap, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr,
-    unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr,
+    layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -405,8 +472,9 @@ module neg9_stale_sb_mtmp_uaf_overwrite {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
     allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, layerCapOobErr' = layerCapOobErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, layerCapOobErr' = layerCapOobErr,
+    cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
@@ -425,12 +493,92 @@ module neg10_uniform_cap_oob_after_shrink {
     bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
     liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
     allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
-    bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr,
-    kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
   }
 
   action step = any {
     baseStep,
     attackUniformCapOob,
+  }
+}
+
+module neg11_cut_sufficient_noise_inject {
+  import ics_emmu_kv_1000m_followup_base.*
+
+  action attackCutSufficientNoise: bool = all {
+    cutSufficientNoiseErr' = 1,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr,
+    unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
+    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackCutSufficientNoise,
+  }
+}
+
+module neg12_pdrv_cert_desync_stuck_exact {
+  import ics_emmu_kv_1000m_followup_base.*
+
+  action attackCertDesync: bool = all {
+    certDesyncErr' = 1,
+    callerCertRank' = 1,
+    pdrvCertRank' = 2,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr, unframedErr' = unframedErr, staleEpochErr' = staleEpochErr,
+    crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr,
+    layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, splitUpBlindErr' = splitUpBlindErr, traceScopeCollideErr' = traceScopeCollideErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackCertDesync,
+  }
+}
+
+module neg13_split_up_advise_omitted {
+  import ics_emmu_kv_1000m_followup_base.*
+
+  action attackSplitUpBlind: bool = all {
+    splitUpBlindErr' = 1,
+    splitAdviseTensors' = 2,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, bosStripErr' = bosStripErr, unframedErr' = unframedErr,
+    staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr, zombieBranchErr' = zombieBranchErr,
+    sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, traceScopeCollideErr' = traceScopeCollideErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackSplitUpBlind,
+  }
+}
+
+module neg14_live_append_trace_scope_collision {
+  import ics_emmu_kv_1000m_followup_base.*
+
+  action attackTraceScopeCollide: bool = all {
+    traceScopeCollideErr' = 1,
+    bosLen' = bosLen, strippedLeading' = strippedLeading, promptFramed' = promptFramed, storedTenantTag' = storedTenantTag, activeTenantTag' = activeTenantTag, storedEpoch' = storedEpoch,
+    liveEpoch' = liveEpoch, virtualCorpusToks' = virtualCorpusToks, cutLen' = cutLen, livePos' = livePos, maxPhysSeq' = maxPhysSeq, localConeClosed' = localConeClosed,
+    allocBundles' = allocBundles, liveBundles' = liveBundles, freedBundles' = freedBundles, followUpTurn' = followUpTurn, liveMtmpId' = liveMtmpId, sbMtmpId' = sbMtmpId,
+    actualLayerCap' = actualLayerCap, layerScanCap' = layerScanCap, callerCertRank' = callerCertRank, pdrvCertRank' = pdrvCertRank, splitAdviseTensors' = splitAdviseTensors, bosStripErr' = bosStripErr,
+    unframedErr' = unframedErr, staleEpochErr' = staleEpochErr, crossTenantErr' = crossTenantErr, virtOverflowErr' = virtOverflowErr, unclosedConeErr' = unclosedConeErr, kvOverflowErr' = kvOverflowErr,
+    zombieBranchErr' = zombieBranchErr, sbUafErr' = sbUafErr, layerCapOobErr' = layerCapOobErr, cutSufficientNoiseErr' = cutSufficientNoiseErr, certDesyncErr' = certDesyncErr, splitUpBlindErr' = splitUpBlindErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackTraceScopeCollide,
   }
 }

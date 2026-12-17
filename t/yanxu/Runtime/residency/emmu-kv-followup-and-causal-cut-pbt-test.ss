@@ -197,4 +197,52 @@
       ;; [RED-NEG-EF-10]: after entropy shrink 56 -> 45, scan bound is strictly <= 45
       (check (ef-effective-layer-scan-bound 56 45) => 45)
       (check (ef-effective-layer-scan-bound 37 49) => 37)
-      (check (ef-effective-layer-scan-bound 56 0) => 0))))
+      (check (ef-effective-layer-scan-bound 56 0) => 0))
+
+    (test-case "EF-9..12 & RED-NEG-EF-11..14: Cut-sufficient episodic gate, cert sync, 3-tensor split advise & trace-scope depth isolation"
+      ;; [RED-NEG-EF-11]: Cut-sufficient query injects 0 noise turns; anaphoric & novel-overlap inject <= 2!
+      (let-values (((m0 n0) (ef-cross-cut-episodic-decision 2 #f 0 2))
+                   ((m1 n1) (ef-cross-cut-episodic-decision 2 #t 0 2))
+                   ((m2 n2) (ef-cross-cut-episodic-decision 2 #f 1 2)))
+        (check m0 => 'cut-sufficient-skip) (check n0 => 0)
+        (check m1 => 'anaphoric-inject)    (check n1 => 2)
+        (check m2 => 'novel-overlap-inject)(check n2 => 2))
+      (let* ((fs (epistemic-followup-state-create #f))
+             (cut-txt "The split Gate+Up 4-slice Metal 3 kernel uses at most 11 buffer bindings."))
+        (epistemic-followup-record-turn! fs #f '("sec-entropy") "How does Kontinuum route experts?" "Unbiased entropy-weighted quota envelope." 1 120 '(1 2))
+        (epistemic-followup-record-turn! fs #f '("sec-old") "Legacy?" "Static round-robin." 1 160 '(1 3))
+        ;; Self-contained query on sec-split-moe -> ZERO noise injected!
+        (let* ((q-self "According to this document, what is the maximum buffer binding count?")
+               (res0   (epistemic-followup-augment-cross-cut-prompt fs q-self '("sec-old") mounted-cut-text: cut-txt)))
+          (check res0 => q-self)
+          (check (epistemic-followup-state-cross-cut-memory-skips fs) => 1)
+          (check (epistemic-followup-state-cross-cut-memory-injects fs) => 0))
+        ;; Anaphoric cross-cut query -> injects non-retired sec-entropy turn & drops retired sec-old!
+        (let* ((q-cmp "Compare our earlier answer with this split-MoE buffer limit.")
+               (res1  (epistemic-followup-augment-cross-cut-prompt fs q-cmp '("sec-old") mounted-cut-text: cut-txt)))
+          (check (and (string-contains res1 "Unbiased entropy-weighted") #t) => #t)
+          (check (not (string-contains res1 "Static round-robin")) => #t)
+          (check (epistemic-followup-state-cross-cut-memory-injects fs) => 1))
+        ;; Novel entity overlap outside mounted cut ("entropy" absent from cut-txt) -> injects!
+        (let* ((q-nov "Does the buffer limit interact with entropy quotas?")
+               (res2  (epistemic-followup-augment-cross-cut-prompt fs q-nov '("sec-old") mounted-cut-text: cut-txt)))
+          (check (and (string-contains res2 "Unbiased entropy-weighted") #t) => #t)))
+      ;; [RED-NEG-EF-12]: Pre-wired MoE cert sync honors Argmax(1)/BoundedKl(0)/ZeroUlp(2) & blocks unsafe promote
+      (check (ef-pdrv-cert-sync-target-rank #t 1 #t) => 1)
+      (check (ef-pdrv-cert-sync-target-rank #t 0 #t) => 0)
+      (check (ef-pdrv-cert-sync-target-rank #t 2 #t) => 2)
+      (check (ef-pdrv-cert-sync-target-rank #t 0 #f) => 1)
+      (check (ef-pdrv-cert-sync-target-rank #f 0 #t) => 2)
+      (check (ef-quiescent-promote-after-turn? #t #t 0 0 0 4) => #t)
+      (check (ef-quiescent-promote-after-turn? #t #t 0 1 0 4) => #f)
+      (check (ef-quiescent-promote-after-turn? #t #t 0 0 1 4) => #f)
+      (check (ef-quiescent-promote-after-turn? #t #t 1 0 0 4) => #f)
+      ;; [RED-NEG-EF-13]: Complete 3-tensor split-MoE advise count vs 2-tensor fused
+      (check (ef-split-advise-tensor-count #t 2 4) => 6)
+      (check (ef-split-advise-tensor-count #f 2 4) => 4)
+      (check (ef-split-advise-tensor-count #t 9 4) => 12)
+      ;; [RED-NEG-EF-14]: Depth-isolated Trace-JIT scope digest preserves cut-tip & separates live-append depths
+      (check (ef-trace-scope-digest 42 76 76 #f) => 42)
+      (check (ef-trace-scope-digest 42 76 76 #t) => 42)
+      (check (not (= (ef-trace-scope-digest 42 76 128 #t) 42)) => #t)
+      (check (not (= (ef-trace-scope-digest 42 76 128 #t) (ef-trace-scope-digest 42 76 192 #t))) => #t))))

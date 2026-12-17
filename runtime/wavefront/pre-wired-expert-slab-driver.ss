@@ -615,10 +615,12 @@
                                (%submit-layer-batch-two-tier!
                                  drv enc lay B ids ws tail-end pos0 (and last? lm?) akb)))))
                     (when (and next-lay (fx>= top1-0 0))
-                      (pre-wired-transient-advise-next-layer!
-                        stg pool li top1-0
-                        (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
-                        (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)))
+                      (let ((sp-nxt? (pre-wired-slab-layer-split-gu? next-lay)) (sup (pre-wired-expert-slab-driver-split-up drv)))
+                        (pre-wired-transient-advise-next-layer!
+                          stg pool li top1-0
+                          (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
+                          (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)
+                          (and sp-nxt? (lambda (nli e) (pre-wired-split-up-advise-expert! prog sup (pre-wired-slab-layer-up-path next-lay) (pre-wired-slab-layer-up-base-off next-lay) nli e))))))
                     (lp (fx+ idx 1) tk-C tk-B top1-0)))))))))
 
 ;; Finalize Two-Tier Belady Envelope & Single-CB Indirect MoE Driver.

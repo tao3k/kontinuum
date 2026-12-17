@@ -525,6 +525,7 @@
        raw-completion?: (raw-completion? : :boolean := #f)) => epistemic-causal-cut-query-report
   (using (ls csess :- epistemic-causal-cut-session)
     (let ((live-mode? (eq? follow-up-mode 'live-append)))
+      (epistemic-followup-sync-pdrv-certificate! ls.followup-state (model-session-graph (epistemic-chat-driver-sess ls.drv)) cert)
       (let-values (((cplan c4-ms hit? mnt-ms pf-base evals proj-ht)
                     (%resolve-and-mount-turn-cut!
                       csess raw-query prompt-text query-vt query-kt active-branch max-hops
@@ -552,19 +553,14 @@
               (when app?
                 (set! (epistemic-followup-state-live-append-hits fs) (fx+ (epistemic-followup-state-live-append-hits fs) 1)))
               (let* ((eff-pt (if (and live-mode? (not app?) (pair? (epistemic-followup-state-episodic-turns fs)))
-                               (epistemic-followup-augment-cross-cut-prompt
-                                 fs prompt-text (epistemic-causal-cut-plan-shadowed-ids cplan))
+                               (epistemic-followup-augment-cross-cut-prompt fs prompt-text (epistemic-causal-cut-plan-shadowed-ids cplan)
+                                 mounted-cut-text: (epistemic-followup-collect-cut-text ls.active-cut-ids proj-ht ls.raw-text-by-id))
                                prompt-text))
                      (base-p (if app? lpos ls.active-cut-len))
                      (base-t (if app? (epistemic-followup-state-live-dialogue-tokens fs) ls.active-cut-tokens))
-                     (q-raw  (if app? delta?
-                               (fp-session-memo-encode-query!
-                                 ls.fp-memo sess eff-pt ls.active-cut-len enable-thinking? ls.corpus-epoch
-                                 raw-completion?: raw-completion?)))
+                     (q-raw  (if app? delta? (fp-session-memo-encode-query! ls.fp-memo sess eff-pt ls.active-cut-len enable-thinking? ls.corpus-epoch raw-completion?: raw-completion?)))
                      (th-pr  (%probe-empty-thought-suffixes! csess))
-                     (th-del (if app? '()
-                               (fg-empty-thought-closure-delta
-                                 #t stale-in-cut enable-thinking? (car th-pr) (cdr th-pr) q-raw)))
+                     (th-del (if app? '() (fg-empty-thought-closure-delta #t stale-in-cut enable-thinking? (car th-pr) (cdr th-pr) q-raw)))
                      (q-toks (if (pair? th-del) (append q-raw th-del) q-raw))
                      (q-pf-n (fxmax 0 (fx- (length q-toks) 1))))
                 (when (pair? th-del)
@@ -576,12 +572,12 @@
                               (fp-execute-fused-query-verify-turn!
                                 ls.fp-memo drv ls.corpus-epoch ls.active-cut-digest base-t base-p q-toks eff-pt
                                 max-tokens cert tenant cplan proj-ht ls.raw-text-by-id th-pr th-del
-                                (%active-super32-bank drv) enable-thinking?)))
+                                (%active-super32-bank drv) enable-thinking?
+                                (epistemic-followup-trace-scope-digest ls.active-cut-digest ls.active-cut-len base-p app?))))
                   (epistemic-temporal-scope-commit-nodecode-turn! prog ls.graph-index cplan)
-                  (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
-                    (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|")))
-                  (when ls.active-branch-key-opt
-                    (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
+                  (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch) (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|")))
+                  (epistemic-followup-post-turn-quiescent-promote! fs prog 4)
+                  (when ls.active-branch-key-opt (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
                   (let* ((do-ev? (and evict-chatter? (not live-mode?)))
                          (arec   (and do-ev? (epistemic-admit-turn-output-verbatim rtxt known-digests-ht: ls.known-digests-ht)))
                          (ntoks  (length rids))

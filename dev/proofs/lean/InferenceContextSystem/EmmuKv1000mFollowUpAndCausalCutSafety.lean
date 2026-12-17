@@ -422,4 +422,169 @@ theorem red_neg_ef10_uniform_cap_oob_after_shrink :
     effectiveLayerScanBound 56 45 = 45 ∧ 45 < 56 ∧ ¬ (45 < effectiveLayerScanBound 56 45) := by
   decide
 
+/-! ## EF-9: Cut-Sufficient Cross-Cut Episodic Relevance Gate (`[RED-NEG-EF-11]`) -/
+
+inductive EpisodicInjectMode where
+  | cutSufficientSkip
+  | anaphoricInject
+  | novelOverlapInject
+  deriving DecidableEq, Repr
+
+/-- Pure deterministic cross-cut episodic relevance gate over already-defeat-fenced `keptCount` turns. -/
+def efCrossCutEpisodicDecision
+    (keptCount : Nat) (anaphoricCue : Bool) (novelOverlapCount maxInject : Nat) :
+    EpisodicInjectMode × Nat :=
+  let cap := min (min keptCount maxInject) 2
+  if cap = 0 then
+    (.cutSufficientSkip, 0)
+  else if anaphoricCue then
+    (.anaphoricInject, cap)
+  else if novelOverlapCount > 0 then
+    (.novelOverlapInject, cap)
+  else
+    (.cutSufficientSkip, 0)
+
+theorem ef9a_cut_sufficient_zero_noise
+    (keptCount maxInject : Nat) :
+    efCrossCutEpisodicDecision keptCount false 0 maxInject = (.cutSufficientSkip, 0) := by
+  unfold efCrossCutEpisodicDecision
+  by_cases h0 : min (min keptCount maxInject) 2 = 0 <;> simp [h0]
+
+theorem ef9b_episodic_inject_strictly_bounded
+    (keptCount : Nat) (anaphoricCue : Bool) (novelOverlapCount maxInject : Nat) :
+    let (_, n) := efCrossCutEpisodicDecision keptCount anaphoricCue novelOverlapCount maxInject
+    n ≤ keptCount ∧ n ≤ maxInject ∧ n ≤ 2 := by
+  unfold efCrossCutEpisodicDecision
+  dsimp only
+  by_cases h0 : min (min keptCount maxInject) 2 = 0
+  · simp only [h0, ↓reduceIte]; omega
+  · simp only [h0, ↓reduceIte]
+    cases anaphoricCue
+    · by_cases hnov : novelOverlapCount > 0
+      · simp only [Bool.false_eq_true, ↓reduceIte, hnov]; omega
+      · simp only [Bool.false_eq_true, ↓reduceIte, hnov]; omega
+    · simp only [↓reduceIte]; omega
+
+/-- `[RED-NEG-EF-11]`: A self-contained cross-cut query (`anaphoricCue = false, novelOverlap = 0`)
+    injects `0` episodic turns (`0` prefill bloat), whereas unconditional injection leaks `2` noise turns. -/
+theorem red_neg_ef11_unconditional_inject_bloats_cut_sufficient :
+    efCrossCutEpisodicDecision 2 false 0 2 = (.cutSufficientSkip, 0) ∧
+    efCrossCutEpisodicDecision 2 true 0 2 = (.anaphoricInject, 2) ∧
+    efCrossCutEpisodicDecision 2 false 1 2 = (.novelOverlapInject, 2) := by
+  decide
+
+/-! ## EF-10: Pre-Wired MoE Certificate Sync & Quiescent Turn-End Promotion (`[RED-NEG-EF-12]`) -/
+
+def efPdrvCertSyncTargetRank
+    (hasPdrv : Bool) (callerRank : Nat) (residencyInvariantPrune : Bool) : Nat :=
+  if !hasPdrv then
+    2
+  else if residencyInvariantPrune then
+    min callerRank 2
+  else
+    max 1 (min callerRank 2)
+
+def efQuiescentPromoteAfterTurn
+    (hasPdrv turnCompleted : Bool)
+    (activeTurns pressureLevel swapoutPs maxPerLayer : Nat) : Bool :=
+  hasPdrv &&
+  turnCompleted &&
+  decide (activeTurns = 0) &&
+  decide (pressureLevel = 0) &&
+  decide (swapoutPs = 0) &&
+  decide (maxPerLayer > 0) &&
+  decide (maxPerLayer ≤ 4)
+
+theorem ef10a_cert_sync_honors_caller_and_zero_ulp
+    (callerRank : Nat) (resInv : Bool) :
+    (callerRank ≥ 2 → efPdrvCertSyncTargetRank true callerRank resInv = 2) ∧
+    (resInv = true → callerRank ≤ 2 → efPdrvCertSyncTargetRank true callerRank resInv = callerRank) := by
+  constructor
+  · intro hge
+    unfold efPdrvCertSyncTargetRank
+    cases resInv <;> simp <;> omega
+  · intro hr hle
+    subst hr
+    unfold efPdrvCertSyncTargetRank
+    simp; omega
+
+theorem ef10b_quiescent_promote_requires_zero_pressure_and_swap
+    (hasPdrv turnCompleted : Bool)
+    (activeTurns pressureLevel swapoutPs maxPerLayer : Nat)
+    (h : efQuiescentPromoteAfterTurn hasPdrv turnCompleted activeTurns pressureLevel swapoutPs maxPerLayer = true) :
+    activeTurns = 0 ∧ pressureLevel = 0 ∧ swapoutPs = 0 ∧ maxPerLayer ≤ 4 := by
+  unfold efQuiescentPromoteAfterTurn at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨_, _⟩, ha⟩, hp⟩, hs⟩, _⟩, hm⟩
+  exact ⟨ha, hp, hs, hm⟩
+
+/-- `[RED-NEG-EF-12]`: `ArgmaxInvariant` (`callerRank = 1`) syncs to `1` (not stuck at `ZeroUlpExact = 2`),
+    and any non-zero OS pressure or swapout rate strictly blocks quiescent promotion. -/
+theorem red_neg_ef12_stale_zero_ulp_or_unsafe_promote_rejected :
+    efPdrvCertSyncTargetRank true 1 true = 1 ∧
+    efPdrvCertSyncTargetRank true 0 true = 0 ∧
+    efQuiescentPromoteAfterTurn true true 0 1 0 4 = false ∧
+    efQuiescentPromoteAfterTurn true true 0 0 1 4 = false := by
+  decide
+
+/-! ## EF-11: Complete 3-Tensor Split-MoE `L -> L+1` Co-Router `MADV_WILLNEED` (`[RED-NEG-EF-13]`) -/
+
+def efSplitAdviseTensorCount (isSplitGu : Bool) (expertsAdvised prefetchK : Nat) : Nat :=
+  min expertsAdvised prefetchK * (if isSplitGu then 3 else 2)
+
+theorem ef11a_split_advise_covers_all_three_tensors_and_bounded
+    (expertsAdvised prefetchK : Nat) (hle : expertsAdvised ≤ prefetchK) :
+    efSplitAdviseTensorCount true expertsAdvised prefetchK = 3 * expertsAdvised ∧
+    efSplitAdviseTensorCount true expertsAdvised prefetchK ≤ 3 * prefetchK := by
+  unfold efSplitAdviseTensorCount
+  have hm : min expertsAdvised prefetchK = expertsAdvised := Nat.min_eq_left hle
+  simp only [hm, ↓reduceIte]
+  omega
+
+/-- `[RED-NEG-EF-13]`: For `2` predicted split-MoE experts, all `6` tensors (`gate`, `up`, `down`)
+    must be advised, strictly exceeding the `4` tensors of fused `gate_up + down`. -/
+theorem red_neg_ef13_missing_up_tensor_leaves_blind_spot :
+    efSplitAdviseTensorCount true 2 4 = 6 ∧
+    efSplitAdviseTensorCount false 2 4 = 4 ∧
+    efSplitAdviseTensorCount true 2 4 > efSplitAdviseTensorCount false 2 4 := by
+  decide
+
+/-! ## EF-12: Depth-Isolated `Trace-JIT` Scope Digest for `live-append` (`[RED-NEG-EF-14]`) -/
+
+def efTraceScopeDigest (cutDigest activeCutLen basePos : Nat) (liveAppend : Bool) : Nat :=
+  if liveAppend && decide (basePos > activeCutLen) then
+    cutDigest ^^^ (basePos * 2654435761)
+  else
+    cutDigest
+
+theorem ef12a_cut_tip_preserves_exact_digest
+    (cutDigest activeCutLen basePos : Nat) (liveAppend : Bool)
+    (h : liveAppend = false ∨ basePos ≤ activeCutLen) :
+    efTraceScopeDigest cutDigest activeCutLen basePos liveAppend = cutDigest := by
+  unfold efTraceScopeDigest
+  rcases h with rfl | hle
+  · simp
+  · have hng : ¬ (basePos > activeCutLen) := by omega
+    simp [hng]
+
+theorem ef12b_live_append_depth_separates_from_cut_tip
+    (cutDigest activeCutLen basePos : Nat)
+    (hgt : basePos > activeCutLen) :
+    efTraceScopeDigest cutDigest activeCutLen basePos true ≠ cutDigest := by
+  unfold efTraceScopeDigest
+  simp only [Bool.true_and, decide_eq_true hgt, ↓reduceIte]
+  intro heq
+  have hnz : basePos * 2654435761 ≠ 0 := by omega
+  have hx : (cutDigest ^^^ (basePos * 2654435761)) ^^^ cutDigest = cutDigest ^^^ cutDigest :=
+    congrArg (fun z => z ^^^ cutDigest) heq
+  rw [Nat.xor_comm cutDigest _, Nat.xor_assoc, Nat.xor_self, Nat.xor_zero] at hx
+  exact hnz hx
+
+/-- `[RED-NEG-EF-14]`: A `live-append` follow-up at `basePos = 128 > activeCutLen = 76` produces a
+    distinct `Trace-JIT` scope digest from the cut tip (`basePos = 76`). -/
+theorem red_neg_ef14_live_append_depth_collision_prevented :
+    efTraceScopeDigest 42 76 76 false = 42 ∧
+    efTraceScopeDigest 42 76 128 true ≠ 42 := by
+  decide
+
 end Kontinuum.InferenceContextSystem.EmmuKv1000mFollowUp

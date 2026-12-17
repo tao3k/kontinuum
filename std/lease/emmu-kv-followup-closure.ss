@@ -29,6 +29,11 @@
   ef-branch-intersects-blast?
   ef-sb-cache-runtime-bufs-match?
   ef-effective-layer-scan-bound
+  ef-cross-cut-episodic-decision
+  ef-pdrv-cert-sync-target-rank
+  ef-quiescent-promote-after-turn?
+  ef-split-advise-tensor-count
+  ef-trace-scope-digest
   EmmuKv1000mFollowUpClosure.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -152,15 +157,84 @@
 (def (ef-effective-layer-scan-bound (requested-cap : :fixnum) (actual-layer-len : :fixnum)) => :fixnum
   (fxmax 0 (fxmin requested-cap actual-layer-len)))
 
+;; Cut-sufficient cross-cut episodic relevance gate (`EF-9a/9b`, `[RED-NEG-EF-11]`).
+;; Returns `(values mode inject-count)` where `mode` is `'cut-sufficient-skip`,
+;; `'anaphoric-inject`, or `'novel-overlap-inject`, and `0 <= inject-count <= min(kept, max, 2)`.
+(def (ef-cross-cut-episodic-decision
+       (kept-count : :fixnum)
+       (anaphoric-cue? : :boolean)
+       (novel-overlap-count : :fixnum)
+       (max-inject : :fixnum := 2))
+  (let ((cap (fxmax 0 (fxmin (fxmin kept-count max-inject) 2))))
+    (cond
+      ((fx<= cap 0) (values 'cut-sufficient-skip 0))
+      (anaphoric-cue? (values 'anaphoric-inject cap))
+      ((fx> novel-overlap-count 0) (values 'novel-overlap-inject cap))
+      (else (values 'cut-sufficient-skip 0)))))
+
+;; Pre-wired Sparse-MoE certificate sync target rank (`EF-10a`, `[RED-NEG-EF-12]`):
+;; Honors `caller-rank` (`0=BoundedKl`, `1=ArgmaxInvariant`, `2=ZeroUlpExact`) when
+;; `WEG-22` residency-invariant pruning is active, and fails closed to `>= 1` otherwise.
+(def (ef-pdrv-cert-sync-target-rank
+       (has-pdrv? : :boolean)
+       (caller-rank : :fixnum)
+       (residency-invariant-prune? : :boolean := #t)) => :fixnum
+  (let ((clamped (fxmax 0 (fxmin caller-rank 2))))
+    (cond
+      ((not has-pdrv?) 2)
+      (residency-invariant-prune? clamped)
+      (else (fxmax 1 clamped)))))
+
+;; Quiescent turn-boundary Hot-Core promotion admission (`EF-10b`, `[RED-NEG-EF-12]`).
+(def (ef-quiescent-promote-after-turn?
+       (has-pdrv? : :boolean)
+       (turn-completed? : :boolean)
+       (active-turns : :fixnum)
+       (pressure-level : :fixnum)
+       (swapout-ps : :fixnum)
+       (max-per-layer : :fixnum := 4)) => :boolean
+  (and has-pdrv?
+       turn-completed?
+       (fx= active-turns 0)
+       (fx= pressure-level 0)
+       (fx= swapout-ps 0)
+       (fx> max-per-layer 0)
+       (fx<= max-per-layer 4)))
+
+;; Complete 3-tensor Split-MoE `L -> L+1` co-router `MADV_WILLNEED` count (`EF-11a`, `[RED-NEG-EF-13]`).
+(def (ef-split-advise-tensor-count
+       (is-split-gu? : :boolean)
+       (experts-advised : :fixnum)
+       (prefetch-k : :fixnum)) => :fixnum
+  (fx* (fxmax 0 (fxmin experts-advised prefetch-k))
+       (if is-split-gu? 3 2)))
+
+;; Depth-isolated `Trace-JIT` scope digest for `live-append` follow-ups (`EF-12a/12b`, `[RED-NEG-EF-14]`).
+;; Preserves exact `cut-digest` at the cut tip (`not live-append?` or `base-pos <= active-cut-len`)
+;; and separates distinct live-append dialogue depths (`base-pos > active-cut-len`).
+(def (ef-trace-scope-digest
+       (cut-digest : :integer)
+       (active-cut-len : :fixnum)
+       (base-pos : :fixnum)
+       (live-append? : :boolean)) => :integer
+  (if (and live-append? (fx> base-pos active-cut-len))
+    (bitwise-xor cut-digest (* base-pos 2654435761))
+    cut-digest))
+
 (.def EmmuKv1000mFollowUpClosure.
-  feature-name:                'emmu-kv-1000m-followup-and-causal-cut-closure
-  implementation-name:         'bos-exact-framing-5axis-cut-v2p-bijection-live-append-gate
-  max-episodic-turns:          +ef-default-max-episodic-turns+
-  query-strip-bos-count:       ef-query-strip-bos-count
-  cut-cache-key-match?:        ef-cut-cache-key-match?
-  pack-virtual-cut-spans:      ef-pack-virtual-cut-spans
-  physical-spans-bounded?:     ef-physical-spans-bounded?
-  live-append-admissible?:     ef-live-append-admissible?
-  branch-intersects-blast?:    ef-branch-intersects-blast?
-  sb-cache-runtime-bufs-match?: ef-sb-cache-runtime-bufs-match?
-  effective-layer-scan-bound:  ef-effective-layer-scan-bound)
+  feature-name:                  'emmu-kv-1000m-followup-and-causal-cut-closure
+  implementation-name:           'bos-exact-framing-5axis-cut-v2p-bijection-live-append-gate
+  max-episodic-turns:            +ef-default-max-episodic-turns+
+  query-strip-bos-count:         ef-query-strip-bos-count
+  cut-cache-key-match?:          ef-cut-cache-key-match?
+  pack-virtual-cut-spans:        ef-pack-virtual-cut-spans
+  physical-spans-bounded?:       ef-physical-spans-bounded?
+  live-append-admissible?:       ef-live-append-admissible?
+  branch-intersects-blast?:      ef-branch-intersects-blast?
+  sb-cache-runtime-bufs-match?:  ef-sb-cache-runtime-bufs-match?
+  effective-layer-scan-bound:    ef-effective-layer-scan-bound
+  cross-cut-episodic-decision:   ef-cross-cut-episodic-decision
+  pdrv-cert-sync-target-rank:    ef-pdrv-cert-sync-target-rank
+  quiescent-promote-after-turn?: ef-quiescent-promote-after-turn?
+  split-advise-tensor-count:     ef-split-advise-tensor-count
+  trace-scope-digest:            ef-trace-scope-digest)
