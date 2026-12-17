@@ -133,6 +133,7 @@
     "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles.ss"
+    "kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles.ss"
     "kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects.ss"))
 

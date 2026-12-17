@@ -438,7 +438,11 @@
                        (dwaves  (s32vector-ref wtc-l e))
                        (hc-act  (cond
                                   ((not vic-sl) 'stage-transient-bypass)
-                                  (boost?
+                                  ((and boost?
+                                        (wave-gov-b1-promotion-admissible?
+                                          pf? batch (pre-wired-transient-staging-wave-promotes stg) dwaves
+                                          (:- (.@ WaveExecutionGovernorSpec. b1-max-promotes-per-wave) :fixnum)
+                                          (:- (.@ WaveExecutionGovernorSpec. b1-promote-min-dwaves) :fixnum)))
                                    (if (online-shift-promote-admissible?
                                          pf? vic bcap cap layer-prom 1
                                          (pre-wired-transient-staging-wave-promotes stg) max-wp
@@ -446,7 +450,8 @@
                                          (pre-wired-pool-slot-last-gpu-epoch vic-sl) comp
                                          (pre-wired-pool-slot-pinned-wave-epoch vic-sl) wave-ep)
                                      'promote-replace 'stage-transient-bypass))
-                                  ((and (wave-gov-b1-promotion-admissible?
+                                  ((and (not boost?)
+                                        (wave-gov-b1-promotion-admissible?
                                           pf? batch (pre-wired-transient-staging-wave-promotes stg) dwaves
                                           (:- (.@ WaveExecutionGovernorSpec. b1-max-promotes-per-wave) :fixnum)
                                           (:- (.@ WaveExecutionGovernorSpec. b1-promote-min-dwaves) :fixnum))

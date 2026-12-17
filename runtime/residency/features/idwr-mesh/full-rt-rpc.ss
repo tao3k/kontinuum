@@ -28,6 +28,8 @@
                  wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
                  WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 slab-pool-warm-stage-amx?)
         (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
                  chat-context-resolve-max-seq)
         (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
@@ -234,9 +236,10 @@
       (let* ((rt   (full-rt-worker-ctx-rt st))
              (prog (model-session-graph rt))
              (pp   (active-graph-pipeline-profile)))
-        (if (.@ strat use-scheme-amx?)
-          (.call pp .stage-all! prog #f (%prog-unique-weight-dtypes prog))
-          (.call pp .stage-libraries! prog))
+        (let ((prewired? (and (pre-wired-expert-slab-driver-for-prog prog) #t)))
+          (if (slab-pool-warm-stage-amx? (and (.@ strat use-scheme-amx?) #t) prewired?)
+            (.call pp .stage-all! prog #f (%prog-unique-weight-dtypes prog))
+            (.call pp .stage-libraries! prog)))
         (let* ((tenc (make-metal-tape-encoder prog))
                (c4   (create-c4-rewriter-stack))
                (avail (%live-avail-ram-mb))

@@ -381,7 +381,13 @@
              (temp     (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
-             (think?   (rc-opt-bool req "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
+             (think?   (let ((ctk (and (hash-table? req) (hash-get req "chat_template_kwargs"))))
+                         (cond
+                           ((and (hash-table? req) (hash-key? req "enable_thinking"))
+                            (rc-opt-bool req "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
+                           ((and (hash-table? ctk) (hash-key? ctk "enable_thinking"))
+                            (rc-opt-bool ctk "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
+                           (else (delimited-gateway-enable-thinking-default gw)))))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
          ((eq? temp 'invalid)

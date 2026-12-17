@@ -30,6 +30,8 @@
   Q4ZeroShiftLmHeadOp.
   Q4NarrowBnLinearOp.
   Q4NarrowBnGluOp.
+  Q4KHoistedLinearOp.
+  Q4KHoistedGluOp.
   Q4KHoistedMoeDownOp.
   NarrowF32GemvOp.
   +zero-shift-hoisted-ast-catalog+
@@ -607,6 +609,80 @@
                  ((set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
                         (* (call mg_act (ref sCg i) act_kind) (ref sCu i))))))))))))
 
+;; 2-superblock/warp (`16` lanes/SB, `uint4` header + `uint2` weights = 16 weights/lane)
+;; `Q4_K` `B=1` high-occupancy linear (`64t`, `NR=2` = `4` rows/TG) & fused single-X-load GLU!
+(.def (Q4KHoistedLinearOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'linear dtype-sym: 'q4_k qname: "q4_k" pso-prefix: "mg_qmm"
+  bm: 1 nr: 2 warps: 2 bn: 4 min-batch: 1 max-batch: 1 pso-name: "mg_qmm_zshift_q4_k_m1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d L 'mg_qmm_zshift_q4_k_m1
+        ((ro uchar W 0) (ro float X 1) (rw float Y 2)
+         (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))
+        (decl uint r0 (+ (* (gid-1d) (u 4)) (* sg (u 2))))
+        (if (>= r0 N) ((return)))
+        (decl uint nb (shr K (int 8)))
+        (decl ulong rb (* (call ulong nb) (ul 144)))
+        (decl uint sb0 (shr lane (int 4)))
+        (decl uint sub (bit-and lane (u 15)))
+        (decl uint pair (shr sub (int 2)))
+        (decl uint off (* (bit-and sub (u 3)) (u 8)))
+        (decl uint r1 (call min (+ r0 (u 1)) (- N (u 1))))
+        (decl (gptr-ro uchar) p0 (+ W (* (call ulong r0) rb)))
+        (decl (gptr-ro uchar) p1 (+ W (* (call ulong r1) rb)))
+        (decl float a0 (f 0.0)) (decl float a1 (f 0.0))
+        (for (decl uint b sb0) (< b nb) (+= b (u 2))
+          (decl (gptr-ro float) xb (+ (+ (+ X (* b (u 256))) (* pair (u 64))) off))
+          (decl float4 x0a (ld-ro float4 xb))       (decl float4 x0b (ld-ro float4 (+ xb (u 4))))
+          (decl float4 x1a (ld-ro float4 (+ xb (u 32)))) (decl float4 x1b (ld-ro float4 (+ xb (u 36))))
+          (decl float s0 ,(%sum4-pair 'x0a 'x0b))  (decl float s1 ,(%sum4-pair 'x1a 'x1b))
+          (decl ulong bo (* (call ulong b) (ul 144)))
+          (+= a0 (call mg_q4_k_sb2 (+ p0 bo) x0a x0b x1a x1b s0 s1 pair off))
+          (+= a1 (call mg_q4_k_sb2 (+ p1 bo) x0a x0b x1a x1b s0 s1 pair off)))
+        (decl float v0 (warp-sum a0)) (decl float v1 (warp-sum a1))
+        (if (== lane (u 0))
+          ((set! (ref Y r0) (?: add_y (+ (ref Y r0) v0) v0))
+           (if (< (+ r0 (u 1)) N) ((set! (ref Y (+ r0 (u 1))) (?: add_y (+ (ref Y (+ r0 (u 1))) v1) v1)))))))))
+
+(.def (Q4KHoistedGluOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'gated-linear-unit staged-weights: 2 dtype-sym: 'q4_k qname: "q4_k" pso-prefix: "mg_glu"
+  bm: 1 nr: 2 warps: 2 bn: 4 min-batch: 1 max-batch: 1 pso-name: "mg_glu_zshift_q4_k_m1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d L 'mg_glu_zshift_q4_k_m1
+        ((ro uchar Wg 0) (ro uchar Wu 1) (ro float X 2) (rw float Y 3)
+         (const uint N 4) (const uint K 5) (const uint B 6) (const uint act_kind 7))
+        (decl uint r0 (+ (* (gid-1d) (u 4)) (* sg (u 2))))
+        (if (>= r0 N) ((return)))
+        (decl uint nb (shr K (int 8)))
+        (decl ulong rb (* (call ulong nb) (ul 144)))
+        (decl uint sb0 (shr lane (int 4)))
+        (decl uint sub (bit-and lane (u 15)))
+        (decl uint pair (shr sub (int 2)))
+        (decl uint off (* (bit-and sub (u 3)) (u 8)))
+        (decl uint r1 (call min (+ r0 (u 1)) (- N (u 1))))
+        (decl (gptr-ro uchar) pg0 (+ Wg (* (call ulong r0) rb)))
+        (decl (gptr-ro uchar) pg1 (+ Wg (* (call ulong r1) rb)))
+        (decl (gptr-ro uchar) pu0 (+ Wu (* (call ulong r0) rb)))
+        (decl (gptr-ro uchar) pu1 (+ Wu (* (call ulong r1) rb)))
+        (decl float g0 (f 0.0)) (decl float g1 (f 0.0))
+        (decl float u0 (f 0.0)) (decl float u1 (f 0.0))
+        (for (decl uint b sb0) (< b nb) (+= b (u 2))
+          (decl (gptr-ro float) xb (+ (+ (+ X (* b (u 256))) (* pair (u 64))) off))
+          (decl float4 x0a (ld-ro float4 xb))       (decl float4 x0b (ld-ro float4 (+ xb (u 4))))
+          (decl float4 x1a (ld-ro float4 (+ xb (u 32)))) (decl float4 x1b (ld-ro float4 (+ xb (u 36))))
+          (decl float s0 ,(%sum4-pair 'x0a 'x0b))  (decl float s1 ,(%sum4-pair 'x1a 'x1b))
+          (decl ulong bo (* (call ulong b) (ul 144)))
+          (+= g0 (call mg_q4_k_sb2 (+ pg0 bo) x0a x0b x1a x1b s0 s1 pair off))
+          (+= g1 (call mg_q4_k_sb2 (+ pg1 bo) x0a x0b x1a x1b s0 s1 pair off))
+          (+= u0 (call mg_q4_k_sb2 (+ pu0 bo) x0a x0b x1a x1b s0 s1 pair off))
+          (+= u1 (call mg_q4_k_sb2 (+ pu1 bo) x0a x0b x1a x1b s0 s1 pair off)))
+        (decl float gv0 (warp-sum g0)) (decl float uv0 (warp-sum u0))
+        (decl float gv1 (warp-sum g1)) (decl float uv1 (warp-sum u1))
+        (if (== lane (u 0))
+          ((set! (ref Y r0) (* (call mg_act gv0 act_kind) uv0))
+           (if (< (+ r0 (u 1)) N) ((set! (ref Y (+ r0 (u 1))) (* (call mg_act gv1 act_kind) uv1)))))))))
+
 (.def (Q4KHoistedMoeDownOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'moe-down dtype-sym: 'q4_k qname: "q4_k" bm: 1 bn: 4 warps: 2
   pso-name: "mg_moe_dn_b1_q4_k"
@@ -712,6 +788,8 @@
       (.cc Q4ZeroShiftLmHeadOp. bm: 4 nr: 2 warps: 4 half-dot?: #t)
       (.cc Q4NarrowBnLinearOp.  bm: 16 bk: 64 warps: 8 accum-prec: 'fp32-zero-ulp min-batch: 9 max-batch: 16)
       (.cc Q4NarrowBnGluOp.     bm: 16 bk: 64 warps: 8 accum-prec: 'fp32-zero-ulp min-batch: 9 max-batch: 16)
+      Q4KHoistedLinearOp.
+      Q4KHoistedGluOp.
       Q4KHoistedMoeDownOp.
       NarrowF32GemvOp.)
     +cbn-verify-op-catalog+))

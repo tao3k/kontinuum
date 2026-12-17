@@ -25,6 +25,9 @@
         "graph-dispatch-encoder.ss"
         "geometric-wave-horizon.ss"
         "exact-lmhead-pruner.ss"
+        (only-in "pre-wired-expert-slab-driver.ss"
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-cert-kind)
         "moe-certified-sparse-driver.ss"
         (only-in "device-cps-annihilation-driver.ss"
                  +default-super32-cutoff-f32+
@@ -94,6 +97,13 @@
   (let lp ((i 0) (acc '()))
     (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref vec i) acc)))))
 
+(def (%prog-pruner-exact-only? prog) => :boolean
+  (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+    (not (and pdrv (eq? (pre-wired-expert-slab-driver-cert-kind pdrv) 'bounded-kl)))))
+(def (%prog-pruner-skip-exact? prog) => :boolean
+  (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+    (and pdrv (not (eq? (pre-wired-expert-slab-driver-cert-kind pdrv) 'bounded-kl)))))
+
 ;; Pure-Scheme single-token step (`temp = 0.0`: 0-ULP greedy via blind tape or
 ;; optional adaptive Pillar 1 `ExactBitplaneLmHeadPruner.`; `temp > 0.0`: exact
 ;; Gumbel-Max over logits read from UMA buffer).
@@ -109,6 +119,7 @@
            (st4  (or st4-opt (make-u32vector 4 0)))
            (t-fl (exact->inexact temp))
            (use-p? (and pruner (exact-lmhead-pruner-q6k? pruner) (fl<= t-fl 0.0)
+                        (not (%prog-pruner-skip-exact? prog))
                         (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                         (exact-lmhead-pruner-should-use? pruner)))
            (_s32 (when (super32-layer-bank? super32-bank)
@@ -117,7 +128,7 @@
            (rc0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
            (tkt  (cond
                    ((not (= rc0 0)) -1)
-                   (use-p? (exact-lmhead-pruner-submit-fused! pruner tenc 1 p0 0 0.0 0 #f 1.0))
+                   (use-p? (exact-lmhead-pruner-submit-fused! pruner tenc 1 p0 0 0.0 0 #f 1.0 (%prog-pruner-exact-only? prog)))
                    (else (graph-tape-submit-range! tenc 0 nops 1 p0 1 0))))
            (rc1  (if (>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
            (_brk (when (and use-p? (= rc1 0)) (exact-lmhead-pruner-record-outcome! pruner)))
@@ -600,18 +611,19 @@
                                  (super32-layer-bank-prepare-wave!
                                    (:- s32 super32-layer-bank) (fx+ bp 1) bn tenc: tenc)))
                              (let ((p (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
-                               (if (exact-pruner-wave-admissible?
-                                     (and p #t) (= lm 1) (= hi nops) bn
-                                     (>= (graph-tape-encoder-shortlist-buf-id tenc) 0))
-                                 (let ((t0 (if (< lo (- nops 1))
-                                             (graph-tape-submit-range! tenc lo (- nops 1) bn bp 0 akb)
-                                             -1)))
-                                   (atomic-box-set! prn-tkt0 t0)
-                                   (let ((raw (if (and (< lo (- nops 1)) (< t0 0))
-                                                -1
-                                                (exact-lmhead-pruner-submit! p bn 0.0 0))))
-                                     (atomic-box-set! prn-ran? #t)
-                                     (make-wave-ticket bid raw epoch)))
+                               (if (and (not (%prog-pruner-skip-exact? prog))
+                                        (exact-pruner-wave-admissible?
+                                          (and p #t) (= lm 1) (= hi nops) bn
+                                          (>= (graph-tape-encoder-shortlist-buf-id tenc) 0)))
+                                 (let ((ex? (%prog-pruner-exact-only? prog)))
+                                   (if (and (fx= lo 0) (fx= bn 1))
+                                     (let ((raw (exact-lmhead-pruner-submit-fused! p tenc 1 bp akb 0.0 0 #f 1.0 ex?)))
+                                       (atomic-box-set! prn-tkt0 -1) (atomic-box-set! prn-ran? #t)
+                                       (make-wave-ticket bid raw epoch))
+                                     (let* ((t0  (if (< lo (- nops 1)) (graph-tape-submit-range! tenc lo (- nops 1) bn bp 0 akb) -1))
+                                            (_   (atomic-box-set! prn-tkt0 t0))
+                                            (raw (if (and (< lo (- nops 1)) (< t0 0)) -1 (exact-lmhead-pruner-submit! p bn 0.0 0 #f 1.0 ex?))))
+                                       (atomic-box-set! prn-ran? #t) (make-wave-ticket bid raw epoch))))
                                  (let ((raw (graph-tape-submit-range! tenc lo hi bn bp lm akb)))
                                    (atomic-box-set! prn-tkt0 -1)
                                    (atomic-box-set! prn-ran? #f)
