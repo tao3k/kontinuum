@@ -35,7 +35,9 @@
   EpistemicSedimentPortCap.
   make-epistemic-sediment-port-capability
   epistemic-sediment-port-capability?
+  epistemic-sediment-port-admissible?
   register-epistemic-sediment-port-capability!
+  compare-and-register-epistemic-sediment-port!
   clear-epistemic-sediment-port-capability!
   active-epistemic-sediment-port-capability
   with-epistemic-sediment-port-capability
@@ -43,12 +45,25 @@
   RemoteEmmuKvSlabPortCap.
   make-remote-emmu-kv-slab-port-capability
   remote-emmu-kv-slab-port-capability?
+  remote-emmu-kv-slab-port-admissible?
   register-remote-emmu-kv-slab-port-capability!
+  compare-and-register-remote-emmu-kv-slab-port!
   clear-remote-emmu-kv-slab-port-capability!
   active-remote-emmu-kv-slab-port-capability
   with-remote-emmu-kv-slab-port-capability)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Unique private sentinel distinguishing "no dynamic override active" from an explicit
+;; `#f` scoped disable (fixes global-box leakage under `(with-* #f thunk)` and enables
+;; an O(1) zero-C4 `eq?` fast path in `active-*`).
+(def %no-port-override (list 'no-port-override))
+
+(def (%valid-port-id? id) => :boolean
+  (if (and (symbol? id)
+           (not (eq? id 'unregistered))
+           (fx> (string-length (symbol->string id)) 0))
+    #t #f))
 
 ;; ============================================================================
 ;; 1. Infinite-Horizon Semantic Sedimentation Port (`tao3k/mrr-data` Aligned)
@@ -78,7 +93,7 @@
         anti-ttl-infinite-horizon))))
 
 (def %sediment-port-box (make-atomic-box #f))
-(def %sediment-port-override (make-parameter #f))
+(def %sediment-port-override (make-parameter %no-port-override))
 
 (def (make-epistemic-sediment-port-capability
        (id : :symbol)
@@ -86,8 +101,8 @@
        restore-snapshot-fn
        query-graphar-src-fn
        read-defeat-closure-fn)
-  (unless (symbol? id)
-    (error "make-epistemic-sediment-port-capability: expected symbol id" id))
+  (unless (%valid-port-id? id)
+    (error "make-epistemic-sediment-port-capability: expected non-empty non-reserved symbol id" id))
   (unless (and (procedure? publish-snapshot-fn)
                (procedure? restore-snapshot-fn)
                (procedure? query-graphar-src-fn)
@@ -102,31 +117,51 @@
                        read-defeat-closure: read-defeat-closure-fn)
                    EpistemicSedimentPortCap.)))
     (.call cap .validate!)
-    cap))
+    (materialize-capability-slice! cap)))
 
 (def (epistemic-sediment-port-capability? x) => :boolean
   (if (capability-slice-instance? x EpistemicSedimentPortCap.) #t #f))
 
+(def (epistemic-sediment-port-admissible? cap (ctx 'register)) => :boolean
+  (if (and (epistemic-sediment-port-capability? cap)
+           (engine-contract-admissible? cap ctx))
+    #t #f))
+
 (def (register-epistemic-sediment-port-capability! cap)
-  (unless (and (epistemic-sediment-port-capability? cap)
-               (engine-contract-admissible? cap 'register))
+  (unless (epistemic-sediment-port-admissible? cap 'register)
     (error "register-epistemic-sediment-port-capability!: invalid EpistemicSedimentPortCap." cap))
+  (materialize-capability-slice! cap)
   (atomic-box-set! %sediment-port-box cap (memory-order release))
   cap)
+
+(def (compare-and-register-epistemic-sediment-port! expected-cap new-cap) => :boolean
+  (unless (or (not expected-cap) (epistemic-sediment-port-capability? expected-cap))
+    (error "compare-and-register-epistemic-sediment-port!: invalid expected-cap" expected-cap))
+  (unless (epistemic-sediment-port-admissible? new-cap 'register)
+    (error "compare-and-register-epistemic-sediment-port!: invalid new-cap" new-cap))
+  (materialize-capability-slice! new-cap)
+  (if (eq? (atomic-box-compare-and-swap!
+             %sediment-port-box expected-cap new-cap (memory-order acquire-release))
+           expected-cap)
+    #t #f))
 
 (def (clear-epistemic-sediment-port-capability!) => :void
   (atomic-box-set! %sediment-port-box #f (memory-order release))
   (void))
 
+;; Wait-free O(1) zero-C4 active port lookup (`with-*` validates overrides once on scope entry).
 (def (active-epistemic-sediment-port-capability)
   (let ((ov (%sediment-port-override)))
-    (if (epistemic-sediment-port-capability? ov)
-      ov
-      (atomic-box-ref %sediment-port-box (memory-order acquire)))))
+    (if (eq? ov %no-port-override)
+      (atomic-box-ref %sediment-port-box (memory-order acquire))
+      ov)))
 
 (def (with-epistemic-sediment-port-capability cap thunk)
-  (unless (or (not cap) (epistemic-sediment-port-capability? cap))
+  (unless (procedure? thunk)
+    (error "with-epistemic-sediment-port-capability: expected procedure thunk" thunk))
+  (unless (or (not cap) (epistemic-sediment-port-admissible? cap 'scoped-override))
     (error "with-epistemic-sediment-port-capability: invalid cap" cap))
+  (when cap (materialize-capability-slice! cap))
   (parameterize ((%sediment-port-override cap))
     (thunk)))
 
@@ -135,11 +170,11 @@
 ;; ============================================================================
 
 (define-type RemoteEmmuKvSlabPortContract
-  (.mix (Record port-id:    [Symbol]
-                put-slab!:  [ProcedureType]
-                get-slab:   [ProcedureType]
+  (.mix (Record port-id:     [Symbol]
+                put-slab!:   [ProcedureType]
+                get-slab:    [ProcedureType]
                 evict-slab!: [ProcedureType]
-                slab-stats: [ProcedureType])
+                slab-stats:  [ProcedureType])
         CapabilitySliceContract))
 
 (.def (RemoteEmmuKvSlabPortCap. self [CapabilitySliceBase.])
@@ -157,7 +192,7 @@
         kache-s3-compatible-content-protocol))))
 
 (def %remote-kv-port-box (make-atomic-box #f))
-(def %remote-kv-port-override (make-parameter #f))
+(def %remote-kv-port-override (make-parameter %no-port-override))
 
 (def (make-remote-emmu-kv-slab-port-capability
        (id : :symbol)
@@ -165,8 +200,8 @@
        get-slab-fn
        evict-slab-fn
        slab-stats-fn)
-  (unless (symbol? id)
-    (error "make-remote-emmu-kv-slab-port-capability: expected symbol id" id))
+  (unless (%valid-port-id? id)
+    (error "make-remote-emmu-kv-slab-port-capability: expected non-empty non-reserved symbol id" id))
   (unless (and (procedure? put-slab-fn)
                (procedure? get-slab-fn)
                (procedure? evict-slab-fn)
@@ -181,30 +216,56 @@
                        slab-stats:  slab-stats-fn)
                    RemoteEmmuKvSlabPortCap.)))
     (.call cap .validate!)
-    cap))
+    (materialize-capability-slice! cap)))
 
 (def (remote-emmu-kv-slab-port-capability? x) => :boolean
   (if (capability-slice-instance? x RemoteEmmuKvSlabPortCap.) #t #f))
 
+(def (remote-emmu-kv-slab-port-admissible? cap (ctx 'register)) => :boolean
+  (if (and (remote-emmu-kv-slab-port-capability? cap)
+           (engine-contract-admissible? cap ctx))
+    #t #f))
+
 (def (register-remote-emmu-kv-slab-port-capability! cap)
-  (unless (and (remote-emmu-kv-slab-port-capability? cap)
-               (engine-contract-admissible? cap 'register))
+  (unless (remote-emmu-kv-slab-port-admissible? cap 'register)
     (error "register-remote-emmu-kv-slab-port-capability!: invalid RemoteEmmuKvSlabPortCap." cap))
+  (materialize-capability-slice! cap)
   (atomic-box-set! %remote-kv-port-box cap (memory-order release))
   cap)
+
+(def (compare-and-register-remote-emmu-kv-slab-port! expected-cap new-cap) => :boolean
+  (unless (or (not expected-cap) (remote-emmu-kv-slab-port-capability? expected-cap))
+    (error "compare-and-register-remote-emmu-kv-slab-port!: invalid expected-cap" expected-cap))
+  (unless (remote-emmu-kv-slab-port-admissible? new-cap 'register)
+    (error "compare-and-register-remote-emmu-kv-slab-port!: invalid new-cap" new-cap))
+  (materialize-capability-slice! new-cap)
+  (if (eq? (atomic-box-compare-and-swap!
+             %remote-kv-port-box expected-cap new-cap (memory-order acquire-release))
+           expected-cap)
+    #t #f))
 
 (def (clear-remote-emmu-kv-slab-port-capability!) => :void
   (atomic-box-set! %remote-kv-port-box #f (memory-order release))
   (void))
 
+;; Wait-free O(1) zero-C4 active port lookup (`with-*` validates overrides once on scope entry).
 (def (active-remote-emmu-kv-slab-port-capability)
   (let ((ov (%remote-kv-port-override)))
-    (if (remote-emmu-kv-slab-port-capability? ov)
-      ov
-      (atomic-box-ref %remote-kv-port-box (memory-order acquire)))))
+    (if (eq? ov %no-port-override)
+      (atomic-box-ref %remote-kv-port-box (memory-order acquire))
+      ov)))
 
 (def (with-remote-emmu-kv-slab-port-capability cap thunk)
-  (unless (or (not cap) (remote-emmu-kv-slab-port-capability? cap))
+  (unless (procedure? thunk)
+    (error "with-remote-emmu-kv-slab-port-capability: expected procedure thunk" thunk))
+  (unless (or (not cap) (remote-emmu-kv-slab-port-admissible? cap 'scoped-override))
     (error "with-remote-emmu-kv-slab-port-capability: invalid cap" cap))
+  (when cap (materialize-capability-slice! cap))
   (parameterize ((%remote-kv-port-override cap))
     (thunk)))
+
+(for-each materialize-capability-slice!
+          (list EpistemicSedimentPortContract
+                EpistemicSedimentPortCap.
+                RemoteEmmuKvSlabPortContract
+                RemoteEmmuKvSlabPortCap.))

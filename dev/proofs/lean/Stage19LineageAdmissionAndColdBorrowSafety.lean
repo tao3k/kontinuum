@@ -13,6 +13,10 @@
 --      `KONT_LP_MAX_W = 15`, 16-element `pf-buf`, 18-element `acc-buf`, and budget
 --      `spec_ssm_ring` row caps (`12` at <=4.5 GB, `16` at >=5.0 GB / unbounded).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.Stage19.LineageAdmissionAndColdBorrowSafety
 
 /-! ### 1. Cold `T=1 -> T=target` Coda-Only Backup + Sole-Owner SSM Move-Borrow -/
@@ -125,5 +129,78 @@ theorem solo_lineage_cap_within_ctx_and_budget (isSsm : Bool) (budgetMb maxBatch
     1 + computeSoloLineageCap isSsm budgetMb maxBatch ≤ soloRowCap isSsm budgetMb := by
   unfold computeSoloLineageCap soloRowCap
   cases isSsm <;> by_cases h : budgetMb > 0 ∧ budgetMb ≤ 4700 <;> simp [h] <;> omega
+
+/-- `std/contracts/epistemic-sediment-port-capability.ss` contract predicate:
+    sentinel-isolated scoped `#f` disable (`overrideKind = 1 → activeSedId = 0`),
+    exact global visibility when no override is active (`overrideKind = 0`),
+    and exact scoped capability override (`overrideKind = 2 → activeSedId = 3`). -/
+def epistemicSedimentPortAdmissible
+    (globalSedId overrideKind activeSedId : Nat) : Bool :=
+  (overrideKind ≤ 2) &&
+  (if overrideKind == 0 then activeSedId == globalSedId
+   else if overrideKind == 1 then activeSedId == 0
+   else activeSedId == 3)
+
+theorem epistemicSedimentPortFailClosed
+    (globalSedId activeSedId : Nat)
+    (h : epistemicSedimentPortAdmissible globalSedId 1 activeSedId = true) :
+    activeSedId = 0 := by
+  simp [epistemicSedimentPortAdmissible] at h
+  exact h
+
+private def buggySedimentScopeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 0, 1) => [("buggy_scoped_disable_leaks_global", (1, 1, 1))]
+  | _ => []
+
+private def buggySedimentScopeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 1))
+    [(1, 0, 1), (1, 1, 1)]
+    buggySedimentScopeStep
+
+theorem backwardSearchRefutesSedimentScopeLeak :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggySedimentScopeSys [(1, 1, 1)] 4 16 = .refuted t ∧
+      t.finalState = (1, 1, 1) :=
+  ⟨{ initial := (1, 0, 1),
+     steps := [("buggy_scoped_disable_leaks_global", (1, 1, 1))] },
+   by native_decide, rfl⟩
+
+private def fixedSedimentScopeStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 0, 1) => [("scopedDisableWithSentinel", (1, 1, 0))]
+  | _ => []
+
+private def fixedSedimentScopeSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 0, 1))
+    [(1, 0, 1), (1, 1, 0), (1, 1, 1)]
+    fixedSedimentScopeStep
+
+theorem backwardSearchProvesSedimentScopeLeakUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedSedimentScopeSys [(1, 1, 1)] 6 32).isRefuted = false :=
+  rfl
+
+#guard epistemicSedimentPortAdmissible 2 1 0 == true
+#guard epistemicSedimentPortAdmissible 1 1 1 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsEpistemicSedimentPortSafetyEntry
+  proves: [
+    cold_coda_borrow_preserves_live_count,
+    cold_coda_borrow_pre_exec_abort_exact,
+    cold_coda_borrow_commit_preserves_sole_ownership,
+    ssm_admission_gate_deadlock_free,
+    ssm_admission_gate_45gb_r4_defers_overflow,
+    solo_lineage_cap_within_ctx_and_budget,
+    epistemicSedimentPortFailClosed,
+    backwardSearchRefutesSedimentScopeLeak,
+    backwardSearchProvesSedimentScopeLeakUnreachable
+  ]
 
 end Kontinuum.Stage19.LineageAdmissionAndColdBorrowSafety

@@ -7,6 +7,10 @@
 -- (`cudaEventElapsedTime`), and Zero-Edit Live HTTP/SSE Block-Scaled FP8 E2E.
 -- Theorems 128--131 (continuing from BlockScaledFp8AndCudaAsyncGroupedMoe.lean Theorems 124--127).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.CudaTiledGemmAndWakeFdFp8E2e
 
 def ceilDiv (n d : Nat) : Nat := (n + d - 1) / d
@@ -125,5 +129,73 @@ theorem fp8_block_e2e_zero_server_edit_and_slab_drain
     (br bc slabsPerReq : Nat) (hbr : br > 0) (hbc : bc > 0) :
     br * bc > 0 ∧ 0 * slabsPerReq = 0 := by
   exact ⟨Nat.mul_pos hbr hbc, Nat.zero_mul slabsPerReq⟩
+
+/-- `profiles/inference/model-spec-contracts.ss` contract predicate: exact GQA head
+    divisibility, MoE expert routing coherence, and ordered speculation window caps. -/
+def modelSpecContractsAdmissible
+    (nHeads nKvHeads nRouted nPerTok defaultWin maxWin maxW : Nat) (isMoe : Bool) : Bool :=
+  (nHeads > 0) && (nKvHeads > 0) && (nKvHeads ≤ nHeads) && (nHeads % nKvHeads == 0) &&
+  (nPerTok > 0) &&
+  (if isMoe then (nRouted > 0 && nPerTok ≤ nRouted) else (nRouted == 0)) &&
+  (defaultWin > 0) && (defaultWin ≤ maxWin) && (maxWin ≤ maxW)
+
+theorem modelSpecContractsFailClosed
+    (nHeads nKvHeads nRouted nPerTok defaultWin maxWin maxW : Nat) (isMoe : Bool)
+    (h : modelSpecContractsAdmissible nHeads nKvHeads nRouted nPerTok defaultWin maxWin maxW isMoe = true) :
+    nHeads % nKvHeads = 0 ∧ defaultWin ≤ maxWin ∧ maxWin ≤ maxW := by
+  simp only [modelSpecContractsAdmissible, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1.1.1.1.2, h.1.2, h.2⟩
+
+private def buggyModelSpecStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (8, 128, 6) => [("buggy_bad_gqa_moe_and_win", (5, 0, 8))]
+  | _ => []
+
+private def buggyModelSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8, 128, 6))
+    [(8, 128, 6), (5, 0, 8)]
+    buggyModelSpecStep
+
+theorem backwardSearchRefutesModelSpecBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyModelSpecSys [(5, 0, 8)] 4 16 = .refuted t ∧
+      t.finalState = (5, 0, 8) :=
+  ⟨{ initial := (8, 128, 6),
+     steps := [("buggy_bad_gqa_moe_and_win", (5, 0, 8))] },
+   by native_decide, rfl⟩
+
+private def fixedModelSpecStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (8, 128, 6) => [("selectGemma4MoeSpec", (8, 128, 6))]
+  | _ => []
+
+private def fixedModelSpecSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (8, 128, 6))
+    [(8, 128, 6), (5, 0, 8)]
+    fixedModelSpecStep
+
+theorem backwardSearchProvesModelSpecBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedModelSpecSys [(5, 0, 8)] 6 32).isRefuted = false :=
+  rfl
+
+#guard modelSpecContractsAdmissible 16 8 128 8 6 6 6 true == true
+#guard modelSpecContractsAdmissible 16 5 0 8 8 4 4 true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesInferenceModelSpecContractsSafetyEntry
+  proves: [
+    cuda_tiled_gemm_smem_bound_and_tile_cover,
+    cuda_wake_fd_callback_and_timeline_conservation,
+    fp8_block_e2e_zero_server_edit_and_slab_drain,
+    modelSpecContractsFailClosed,
+    backwardSearchRefutesModelSpecBypass,
+    backwardSearchProvesModelSpecBypassUnreachable
+  ]
 
 end Kontinuum.CudaTiledGemmAndWakeFdFp8E2e

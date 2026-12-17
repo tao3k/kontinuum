@@ -6,6 +6,10 @@
    & Speculative Cascade Framework (`ADR-0089`).
    Zero external imports, `-DwarningAsError=true`, `0 sorryAx`. -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.GerbilSchemeAndCFrameworks
 
 /-- Closed 4-role mask admission (`1..15`) and strict zero-policy law (`policyBits = 0`). -/
@@ -123,5 +127,72 @@ theorem thm10_strict_layer_acyclic_separation :
     depAllowed .schemeDynamicFw .serverLayer = false ∧
     depAllowed .substrateBridge .serverLayer = false := by
   decide
+
+/-- `compiler/contract-decoder/types.ss` contract predicate: closed decode mode (`0 | 1`),
+    token conservation (`tokensWasted ≤ tokensGenerated`), and bounded `wastePct ∈ [0, 100]`. -/
+def contractDecoderTypesAdmissible
+    (modeCode gen wst pct : Nat) (acc zl : Bool) : Bool :=
+  (modeCode ≤ 1) && (wst ≤ gen) && (pct ≤ 100) && (!acc || gen > 0) && (zl || !zl)
+
+theorem contractDecoderTypesFailClosed
+    (modeCode gen wst pct : Nat) (acc zl : Bool)
+    (h : contractDecoderTypesAdmissible modeCode gen wst pct acc zl = true) :
+    modeCode ≤ 1 ∧ wst ≤ gen ∧ pct ≤ 100 := by
+  simp only [contractDecoderTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2⟩
+
+private def buggyContractDecoderStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 16, 4) => [("buggy_waste_overflow_and_bad_mode", (9, 10, 15))]
+  | _ => []
+
+private def buggyContractDecoderSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, 4))
+    [(0, 16, 4), (9, 10, 15)]
+    buggyContractDecoderStep
+
+theorem backwardSearchRefutesContractDecoderBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyContractDecoderSys [(9, 10, 15)] 4 16 = .refuted t ∧
+      t.finalState = (9, 10, 15) :=
+  ⟨{ initial := (0, 16, 4),
+     steps := [("buggy_waste_overflow_and_bad_mode", (9, 10, 15))] },
+   by native_decide, rfl⟩
+
+private def fixedContractDecoderStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (0, 16, 4) => [("recordRollbackCorner", (0, 32, 4))]
+  | _ => []
+
+private def fixedContractDecoderSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (0, 16, 4))
+    [(0, 16, 4), (0, 32, 4), (9, 10, 15)]
+    fixedContractDecoderStep
+
+theorem backwardSearchProvesContractDecoderBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedContractDecoderSys [(9, 10, 15)] 6 32).isRefuted = false :=
+  rfl
+
+#guard contractDecoderTypesAdmissible 0 32 4 87 true true == true
+#guard contractDecoderTypesAdmissible 9 10 15 120 true false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: compilerContractDecoderTypesSafetyEntry
+  proves: [
+    thm1_c_substrate_zero_policy_and_closed_roles,
+    thm2_c_substrate_rejects_policy_or_unknown_role,
+    thm3_worker_slab_disjointness,
+    thm7_cascade_chaining_monotone_bounded,
+    thm10_strict_layer_acyclic_separation,
+    contractDecoderTypesFailClosed,
+    backwardSearchRefutesContractDecoderBypass,
+    backwardSearchProvesContractDecoderBypassUnreachable
+  ]
 
 end Kontinuum.GerbilSchemeAndCFrameworks

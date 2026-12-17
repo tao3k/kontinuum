@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-lang-types-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_lang_types_safety_spec.qnt",
+  "main": "kernel_tile_lang_types_safety_spec",
+  "sources": [
+    "kernel/tile-lang/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bi < 0 or bi > 5 or st != c + p or regs > 32 or w > 32) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "metal-flash-tile-regcap-corner",
+      "predicate": "backendIdx == 1 and rows == 8 and cols == 64 and pad == 8 and stride == 72 and warps == 8 and oAccRegs == 16 and staticSram == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-stride-drift-or-reg-spill",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "stride-drift-or-reg-spill",
+      "traceFile": "dev/proofs/attacks/kernel-tile-lang-types-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

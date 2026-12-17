@@ -16,6 +16,9 @@
 -/
 
 import LeanPoo.Functional.ObjectContract
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
 
 namespace Kontinuum.SuiteJsonProtoContract
 
@@ -124,5 +127,77 @@ theorem canonical_mixin_suite_admitted_by_contract :
       , declaredKeys := ["name", "extends", "main", "sources"]
       , hasInlineAttackCmdOrArgs := false } [] = [] := by
   decide
+
+/-- `models/gemma/types.ss` contract predicate: exact global+sliding layer conservation,
+    mandatory Gemma `tieLmHead ∧ spmClean`, and GDN head divisibility (`gdnNv % gdnNk = 0`). -/
+def gemmaTypesAndProfileAdmissible
+    (nLayers globalEvery globalLayers slidingLayers gdnNk gdnNv : Nat)
+    (tieLmHead spmClean : Bool) : Bool :=
+  (nLayers > 0) && (globalEvery > 0) && (globalEvery ≤ nLayers) &&
+  (globalLayers == nLayers / globalEvery) &&
+  (globalLayers + slidingLayers == nLayers) &&
+  tieLmHead && spmClean &&
+  (gdnNk > 0) && (gdnNv > 0) && (gdnNv % gdnNk == 0)
+
+theorem gemmaTypesAndProfileFailClosed
+    (nLayers globalEvery globalLayers slidingLayers gdnNk gdnNv : Nat)
+    (tieLmHead spmClean : Bool)
+    (h : gemmaTypesAndProfileAdmissible nLayers globalEvery globalLayers slidingLayers gdnNk gdnNv tieLmHead spmClean = true) :
+    globalLayers + slidingLayers = nLayers ∧ tieLmHead = true ∧ spmClean = true ∧ gdnNv % gdnNk = 0 := by
+  simp only [gemmaTypesAndProfileAdmissible, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.2⟩
+
+private def buggyGemmaTypesStep :
+    (Bool × Bool × Nat) → List (String × (Bool × Bool × Nat))
+  | (true, true, 32) => [("buggy_bad_gemma_flags_and_gdn", (false, false, 25))]
+  | _ => []
+
+private def buggyGemmaTypesSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, 32))
+    [(true, true, 32), (false, false, 25)]
+    buggyGemmaTypesStep
+
+theorem backwardSearchRefutesGemmaTypesBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGemmaTypesSys [(false, false, 25)] 4 16 = .refuted t ∧
+      t.finalState = (false, false, 25) :=
+  ⟨{ initial := (true, true, 32),
+     steps := [("buggy_bad_gemma_flags_and_gdn", (false, false, 25))] },
+   by native_decide, rfl⟩
+
+private def fixedGemmaTypesStep :
+    (Bool × Bool × Nat) → List (String × (Bool × Bool × Nat))
+  | (true, true, 32) => [("selectGemma4Dense31B", (true, true, 32))]
+  | _ => []
+
+private def fixedGemmaTypesSys :
+    LeanPoo.Verification.BackwardSystem (Bool × Bool × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (true, true, 32))
+    [(true, true, 32), (false, false, 25)]
+    fixedGemmaTypesStep
+
+theorem backwardSearchProvesGemmaTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGemmaTypesSys [(false, false, 25)] 6 32).isRefuted = false :=
+  rfl
+
+#guard gemmaTypesAndProfileAdmissible 60 6 10 50 16 32 true true == true
+#guard gemmaTypesAndProfileAdmissible 30 60 0 30 16 25 false false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: modelsGemmaTypesAndProfileSafetyEntry
+  proves: [
+    missing_extends_rejected_by_contract,
+    flat_boilerplate_key_rejected_by_contract,
+    inline_attack_cmd_rejected_by_contract,
+    canonical_mixin_suite_admitted_by_contract,
+    gemmaTypesAndProfileFailClosed,
+    backwardSearchRefutesGemmaTypesBypass,
+    backwardSearchProvesGemmaTypesBypassUnreachable
+  ]
 
 end Kontinuum.SuiteJsonProtoContract

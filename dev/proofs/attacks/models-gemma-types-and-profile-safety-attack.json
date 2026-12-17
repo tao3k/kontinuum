@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "profileIdx": 0,
+        "nLayers": 30,
+        "globalEvery": 6,
+        "globalLayers": 5,
+        "slidingLayers": 25,
+        "tieLmHead": true,
+        "spmClean": true,
+        "gdnNk": 16,
+        "gdnNv": 32,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_gemma_flags_and_gdn_indivisible",
+      "state": {
+        "profileIdx": 1,
+        "nLayers": 30,
+        "globalEvery": 60,
+        "globalLayers": 0,
+        "slidingLayers": 30,
+        "tieLmHead": false,
+        "spmClean": false,
+        "gdnNk": 16,
+        "gdnNv": 25,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

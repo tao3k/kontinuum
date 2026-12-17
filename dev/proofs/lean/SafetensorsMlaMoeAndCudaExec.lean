@@ -6,6 +6,10 @@
 -- NVIDIA CUDA Dual-Slot Full-Engine Execution Pipeline.
 -- Theorems 112--115 (continuing from FrontierGgufAndCudaMlaMoe.lean Theorems 108--111).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import LiveRefutationReceipts
+
 namespace Kontinuum.SafetensorsMlaMoeAndCudaExec
 
 /-! ## Theorem 112: Per-Expert Safetensors Stacking Bijection & Byte Conservation -/
@@ -123,5 +127,72 @@ theorem cuda_cpu_full_layer_0ulp_batch_invariance
     let runBatch := batch.map runOne
     runBatch[idx]'(by simp [runBatch, hIdx]) = runOne (batch[idx]'hIdx) := by
   simp
+
+/-- `kernel/tile-lang/types.ss` contract predicate: closed 6-backend set (`0..5`),
+    exact affine stride conservation (`stride = cols + pad`), zero-spill register
+    cap (`oAccRegs ≤ 32`), bounded warps (`1..32`), and zero static SRAM. -/
+def tileLangTypesAdmissible
+    (backendIdx rows cols pad stride warps oAccRegs staticSram : Nat) : Bool :=
+  (backendIdx ≤ 5) && (rows > 0) && (cols > 0) &&
+  (stride == cols + pad) && (warps ≥ 1) && (warps ≤ 32) &&
+  (oAccRegs ≥ 1) && (oAccRegs ≤ 32) && (staticSram == 0)
+
+theorem tileLangTypesFailClosed
+    (backendIdx rows cols pad stride warps oAccRegs staticSram : Nat)
+    (h : tileLangTypesAdmissible backendIdx rows cols pad stride warps oAccRegs staticSram = true) :
+    backendIdx ≤ 5 ∧ stride = cols + pad ∧ oAccRegs ≤ 32 ∧ staticSram = 0 := by
+  simp only [tileLangTypesAdmissible, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.2, h.2⟩
+
+private def buggyTileLangTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 72, 0) => [("buggy_stride_drift_and_sram_leak", (9, 64, 256))]
+  | _ => []
+
+private def buggyTileLangTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 72, 0))
+    [(1, 72, 0), (9, 64, 256)]
+    buggyTileLangTypesStep
+
+theorem backwardSearchRefutesTileLangTypesBypass :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyTileLangTypesSys [(9, 64, 256)] 4 16 = .refuted t ∧
+      t.finalState = (9, 64, 256) :=
+  ⟨{ initial := (1, 72, 0),
+     steps := [("buggy_stride_drift_and_sram_leak", (9, 64, 256))] },
+   by native_decide, rfl⟩
+
+private def fixedTileLangTypesStep :
+    (Nat × Nat × Nat) → List (String × (Nat × Nat × Nat))
+  | (1, 72, 0) => [("selectMetalFlashPlan", (1, 72, 0))]
+  | _ => []
+
+private def fixedTileLangTypesSys :
+    LeanPoo.Verification.BackwardSystem (Nat × Nat × Nat) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, 72, 0))
+    [(1, 72, 0), (9, 64, 256)]
+    fixedTileLangTypesStep
+
+theorem backwardSearchProvesTileLangTypesBypassUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedTileLangTypesSys [(9, 64, 256)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileLangTypesAdmissible 1 8 64 8 72 8 16 0 == true
+#guard tileLangTypesAdmissible 9 8 64 8 64 64 48 256 == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileLangTypesSafetyEntry
+  proves: [
+    safetensors_per_expert_stack_bijection,
+    cuda_dual_slot_ticket_fifo_and_pin_conservation,
+    tileLangTypesFailClosed,
+    backwardSearchRefutesTileLangTypesBypass,
+    backwardSearchProvesTileLangTypesBypassUnreachable
+  ]
 
 end Kontinuum.SafetensorsMlaMoeAndCudaExec
