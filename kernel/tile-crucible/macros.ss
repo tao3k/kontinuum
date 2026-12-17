@@ -27,9 +27,55 @@
 (export
   def-tile-crucible
   check-tile-crucible!
-  define-tile-crucible-test-suite)
+  define-tile-crucible-test-suite
+  tile-crucible-top-clause-known?
+  tile-crucible-subclause->slot
+  tile-crucible-section-subclause-count
+  tile-crucible-clause-spec-valid?
+  tile-crucible-macros-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (begin-syntax
+  ;; Compile-time O(1) eq? LUTs: (slot-keyword . bracket-list?)
+  (def (%make-subclause-lut entries)
+    (let ((t (make-hash-table-eq)))
+      (for-each (lambda (e) (hash-put! t (car e) (cdr e))) entries)
+      t))
+
+  (def %formal-subclause-lut
+    (%make-subclause-lut
+      `((units  . ,(cons #'formal-units: #t))
+        (policy . ,(cons #'formal-policy: #f))
+        (cas-l1 . ,(cons #'formal-l1-store: #f))
+        (cas-l2 . ,(cons #'formal-cas-dir: #f)))))
+
+  (def %axes-subclause-lut
+    (%make-subclause-lut
+      `((precision  . ,(cons #'precisions: #t))
+        (prologue   . ,(cons #'prologues: #t))
+        (quant      . ,(cons #'quants: #t))
+        (schedule   . ,(cons #'schedules: #t))
+        (epilogue   . ,(cons #'epilogues: #t))
+        (skeleton   . ,(cons #'skeletons: #t))
+        (transforms . ,(cons #'transforms: #f)))))
+
+  (def %workload-subclause-lut
+    (%make-subclause-lut
+      `((shapes        . ,(cons #'shapes: #f))
+        (batches       . ,(cons #'batches: #f))
+        (cache-regime  . ,(cons #'cache-regime: #f))
+        (measure-us-fn . ,(cons #'measure-us-fn: #f))
+        (calibration   . ,(cons #'calibration: #f)))))
+
+  (def %invariants-subclause-lut
+    (%make-subclause-lut
+      `((dps-canary-guard?       . ,(cons #'check-canary?: #f))
+        (five-backend-bijection? . ,(cons #'check-5-backends?: #f))
+        (fp64-batch-invariance?  . ,(cons #'check-oracle?: #f))
+        (cow-fusion-safe?        . ,(cons #'check-cow-guard?: #f))
+        (cas-l1                  . ,(cons #'invariant-l1-store: #f)))))
+
   (def (normalize-bracket-list-stx stx)
     (syntax-case stx (@list quote)
       ((@list x ...) #'(list x ...))
@@ -37,118 +83,36 @@
       ((x ...)       #'(list x ...))
       (expr          #'expr)))
 
-  (def (parse-formal-subclauses stx clauses)
-    (let lp ((rest clauses) (acc '()))
-      (if (null? rest)
-        (apply append (reverse acc))
-        (syntax-case (car rest) ()
-          ((head val-stx)
-           (identifier? #'head)
-           (case (syntax-e #'head)
-             ((units)
-              (with-syntax ((ul (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'formal-units: #'ul) acc))))
-             ((policy)
-              (lp (cdr rest) (cons (list #'formal-policy: #'val-stx) acc)))
-             ((cas-l1)
-              (lp (cdr rest) (cons (list #'formal-l1-store: #'val-stx) acc)))
-             ((cas-l2)
-              (lp (cdr rest) (cons (list #'formal-cas-dir: #'val-stx) acc)))
-             (else
-              (raise-syntax-error 'def-tile-crucible
-                                  "invalid formal-funflow subclause"
-                                  stx (car rest)))))
-          (_ (raise-syntax-error 'def-tile-crucible
-                                 "invalid formal-funflow subclause"
-                                 stx (car rest)))))))
-
-  (def (parse-axes-subclauses stx clauses)
-    (let lp ((rest clauses) (acc '()))
-      (if (null? rest)
-        (apply append (reverse acc))
-        (syntax-case (car rest) ()
-          ((head val-stx)
-           (identifier? #'head)
-           (case (syntax-e #'head)
-             ((precision)
-              (with-syntax ((pl (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'precisions: #'pl) acc))))
-             ((prologue)
-              (with-syntax ((prl (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'prologues: #'prl) acc))))
-             ((quant)
-              (with-syntax ((ql (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'quants: #'ql) acc))))
-             ((schedule)
-              (with-syntax ((scl (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'schedules: #'scl) acc))))
-             ((epilogue)
-              (with-syntax ((epl (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'epilogues: #'epl) acc))))
-             ((skeleton)
-              (with-syntax ((skl (normalize-bracket-list-stx #'val-stx)))
-                (lp (cdr rest) (cons (list #'skeletons: #'skl) acc))))
-             ((transforms)
-              (lp (cdr rest) (cons (list #'transforms: #'val-stx) acc)))
-             (else
-              (raise-syntax-error 'def-tile-crucible
-                                  "invalid axes subclause"
-                                  stx (car rest)))))
-          (_ (raise-syntax-error 'def-tile-crucible
-                                 "invalid axes subclause"
-                                 stx (car rest)))))))
-
-  (def (parse-workload-subclauses stx clauses)
-    (let lp ((rest clauses) (acc '()))
-      (if (null? rest)
-        (apply append (reverse acc))
-        (syntax-case (car rest) ()
-          ((head val-stx)
-           (identifier? #'head)
-           (case (syntax-e #'head)
-             ((shapes)
-              (lp (cdr rest) (cons (list #'shapes: #'val-stx) acc)))
-             ((batches)
-              (lp (cdr rest) (cons (list #'batches: #'val-stx) acc)))
-             ((cache-regime)
-              (lp (cdr rest) (cons (list #'cache-regime: #'val-stx) acc)))
-             ((measure-us-fn)
-              (lp (cdr rest) (cons (list #'measure-us-fn: #'val-stx) acc)))
-             ((calibration)
-              (lp (cdr rest) (cons (list #'calibration: #'val-stx) acc)))
-             (else
-              (raise-syntax-error 'def-tile-crucible
-                                  "invalid workload subclause"
-                                  stx (car rest)))))
-          (_ (raise-syntax-error 'def-tile-crucible
-                                 "invalid workload subclause"
-                                 stx (car rest)))))))
-
-  (def (parse-invariants-subclauses stx clauses)
-    (let lp ((rest clauses) (acc '()))
-      (if (null? rest)
-        (apply append (reverse acc))
-        (syntax-case (car rest) ()
-          ((head val-stx)
-           (identifier? #'head)
-           (case (syntax-e #'head)
-             ((dps-canary-guard?)
-              (lp (cdr rest) (cons (list #'check-canary?: #'val-stx) acc)))
-             ((five-backend-bijection?)
-              (lp (cdr rest) (cons (list #'check-5-backends?: #'val-stx) acc)))
-             ((fp64-batch-invariance?)
-              (lp (cdr rest) (cons (list #'check-oracle?: #'val-stx) acc)))
-             ((cow-fusion-safe?)
-              (lp (cdr rest) (cons (list #'check-cow-guard?: #'val-stx) acc)))
-             ((cas-l1)
-              (lp (cdr rest) (cons (list #'invariant-l1-store: #'val-stx) acc)))
-             (else
-              (raise-syntax-error 'def-tile-crucible
-                                  "invalid invariants subclause"
-                                  stx (car rest)))))
-          (_ (raise-syntax-error 'def-tile-crucible
-                                 "invalid invariants subclause"
-                                 stx (car rest)))))))
+  ;; Single-pass O(1)-LUT subclause parser with strict duplicate rejection and zero `apply append`.
+  (def (parse-subclauses-with-lut stx clauses lut section-label acc)
+    (let ((seen (make-hash-table-eq)))
+      (let lp ((rest clauses) (out acc))
+        (if (null? rest)
+          out
+          (syntax-case (car rest) ()
+            ((head val-stx)
+             (identifier? #'head)
+             (let* ((sym  (syntax-e #'head))
+                    (spec (hash-get lut sym)))
+               (cond
+                ((not spec)
+                 (raise-syntax-error 'def-tile-crucible
+                                     (string-append "invalid " section-label " subclause")
+                                     stx (car rest)))
+                ((hash-key? seen sym)
+                 (raise-syntax-error 'def-tile-crucible
+                                     (string-append "duplicate " section-label " subclause")
+                                     stx (car rest)))
+                (else
+                 (hash-put! seen sym #t)
+                 (let ((slot-stx (car spec))
+                       (val      (if (cdr spec)
+                                   (normalize-bracket-list-stx #'val-stx)
+                                   #'val-stx)))
+                   (lp (cdr rest) (cons val (cons slot-stx out))))))))
+            (_ (raise-syntax-error 'def-tile-crucible
+                                   (string-append "invalid " section-label " subclause")
+                                   stx (car rest))))))))
 
   (def (take-until-keyword rest)
     (let lp ((xs rest) (sub '()))
@@ -156,65 +120,194 @@
         (values (reverse sub) xs)
         (lp (cdr xs) (cons (car xs) sub)))))
 
+  (def (record-top-section! seen stx kw form)
+    (when (hash-key? seen kw)
+      (raise-syntax-error 'def-tile-crucible "duplicate top-level crucible section" stx form))
+    (hash-put! seen kw #t))
+
   (def (parse-crucible-clauses stx clauses)
-    (let lp ((rest clauses) (acc '()))
-      (if (null? rest)
-        (apply append (reverse acc))
-        (let ((hd (car rest)))
-          (if (stx-keyword? hd)
-            (let ((kw (syntax-e hd)))
-              (case kw
-                ((hardware:)
-                 (if (null? (cdr rest))
-                   (raise-syntax-error 'def-tile-crucible "missing hardware: expression" stx hd)
-                   (lp (cddr rest) (cons (list #'hardware: (cadr rest)) acc))))
-                ((json-specs:)
-                 (if (null? (cdr rest))
-                   (raise-syntax-error 'def-tile-crucible "missing json-specs: expression" stx hd)
-                   (lp (cddr rest) (cons (list #'json-specs: (cadr rest)) acc))))
-                ((formal-funflow:)
-                 (let-values (((subs tail) (take-until-keyword (cdr rest))))
-                   (lp tail (cons (parse-formal-subclauses stx subs) acc))))
-                ((axes:)
-                 (let-values (((subs tail) (take-until-keyword (cdr rest))))
-                   (lp tail (cons (parse-axes-subclauses stx subs) acc))))
-                ((workload:)
-                 (let-values (((subs tail) (take-until-keyword (cdr rest))))
-                   (lp tail (cons (parse-workload-subclauses stx subs) acc))))
-                ((invariants:)
-                 (let-values (((subs tail) (take-until-keyword (cdr rest))))
-                   (lp tail (cons (parse-invariants-subclauses stx subs) acc))))
-                (else
-                 (raise-syntax-error 'def-tile-crucible
-                                     "invalid top-level crucible keyword clause"
-                                     stx hd))))
-            (syntax-case hd ()
-              ((kw-head sub ...)
-               (stx-keyword? #'kw-head)
-               (case (syntax-e #'kw-head)
-                 ((hardware:)
-                  (lp (cdr rest) (cons (cons #'hardware: (syntax->list #'(sub ...))) acc)))
-                 ((json-specs:)
-                  (lp (cdr rest) (cons (cons #'json-specs: (syntax->list #'(sub ...))) acc)))
-                 ((formal-funflow:)
-                  (lp (cdr rest)
-                      (cons (parse-formal-subclauses stx (syntax->list #'(sub ...))) acc)))
-                 ((axes:)
-                  (lp (cdr rest)
-                      (cons (parse-axes-subclauses stx (syntax->list #'(sub ...))) acc)))
-                 ((workload:)
-                  (lp (cdr rest)
-                      (cons (parse-workload-subclauses stx (syntax->list #'(sub ...))) acc)))
-                 ((invariants:)
-                  (lp (cdr rest)
-                      (cons (parse-invariants-subclauses stx (syntax->list #'(sub ...))) acc)))
-                 (else
-                  (raise-syntax-error 'def-tile-crucible
-                                      "invalid top-level crucible clause"
-                                      stx hd))))
-              (_ (raise-syntax-error 'def-tile-crucible
-                                     "invalid top-level crucible clause"
-                                     stx hd)))))))))
+    (let ((seen-top (make-hash-table-eq)))
+      (let lp ((rest clauses) (acc '()))
+        (if (null? rest)
+          (reverse acc)
+          (let ((hd (car rest)))
+            (if (stx-keyword? hd)
+              (let ((kw (syntax-e hd)))
+                (record-top-section! seen-top stx kw hd)
+                (case kw
+                  ((hardware:)
+                   (if (null? (cdr rest))
+                     (raise-syntax-error 'def-tile-crucible "missing hardware: expression" stx hd)
+                     (lp (cddr rest) (cons (cadr rest) (cons #'hardware: acc)))))
+                  ((json-specs:)
+                   (if (null? (cdr rest))
+                     (raise-syntax-error 'def-tile-crucible "missing json-specs: expression" stx hd)
+                     (lp (cddr rest) (cons (cadr rest) (cons #'json-specs: acc)))))
+                  ((formal-funflow:)
+                   (let-values (((subs tail) (take-until-keyword (cdr rest))))
+                     (lp tail (parse-subclauses-with-lut stx subs %formal-subclause-lut "formal-funflow" acc))))
+                  ((axes:)
+                   (let-values (((subs tail) (take-until-keyword (cdr rest))))
+                     (lp tail (parse-subclauses-with-lut stx subs %axes-subclause-lut "axes" acc))))
+                  ((workload:)
+                   (let-values (((subs tail) (take-until-keyword (cdr rest))))
+                     (lp tail (parse-subclauses-with-lut stx subs %workload-subclause-lut "workload" acc))))
+                  ((invariants:)
+                   (let-values (((subs tail) (take-until-keyword (cdr rest))))
+                     (lp tail (parse-subclauses-with-lut stx subs %invariants-subclause-lut "invariants" acc))))
+                  (else
+                   (raise-syntax-error 'def-tile-crucible
+                                       "invalid top-level crucible keyword clause"
+                                       stx hd))))
+              (syntax-case hd ()
+                ((kw-head sub ...)
+                 (stx-keyword? #'kw-head)
+                 (let ((kw   (syntax-e #'kw-head))
+                       (subs (syntax->list #'(sub ...))))
+                   (record-top-section! seen-top stx kw hd)
+                   (case kw
+                     ((hardware:)
+                      (if (fx= (length subs) 1)
+                        (lp (cdr rest) (cons (car subs) (cons #'hardware: acc)))
+                        (raise-syntax-error 'def-tile-crucible "hardware: requires exactly one expression" stx hd)))
+                     ((json-specs:)
+                      (if (fx= (length subs) 1)
+                        (lp (cdr rest) (cons (car subs) (cons #'json-specs: acc)))
+                        (raise-syntax-error 'def-tile-crucible "json-specs: requires exactly one expression" stx hd)))
+                     ((formal-funflow:)
+                      (lp (cdr rest)
+                          (parse-subclauses-with-lut stx subs %formal-subclause-lut "formal-funflow" acc)))
+                     ((axes:)
+                      (lp (cdr rest)
+                          (parse-subclauses-with-lut stx subs %axes-subclause-lut "axes" acc)))
+                     ((workload:)
+                      (lp (cdr rest)
+                          (parse-subclauses-with-lut stx subs %workload-subclause-lut "workload" acc)))
+                     ((invariants:)
+                      (lp (cdr rest)
+                          (parse-subclauses-with-lut stx subs %invariants-subclause-lut "invariants" acc)))
+                     (else
+                      (raise-syntax-error 'def-tile-crucible
+                                          "invalid top-level crucible clause"
+                                          stx hd)))))
+                (_ (raise-syntax-error 'def-tile-crucible
+                                       "invalid top-level crucible clause"
+                                       stx hd))))))))))
+
+;; Runtime immutable O(1) grammar LUTs mirroring the compile-time macro grammar.
+(def (%build-eq-lut entries)
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (e) (hash-put! t (car e) (cdr e))) entries)
+    t))
+
+(def +tile-crucible-formal-slot-lut+
+  (%build-eq-lut '((units  . formal-units)
+                   (policy . formal-policy)
+                   (cas-l1 . formal-l1-store)
+                   (cas-l2 . formal-cas-dir))))
+
+(def +tile-crucible-axes-slot-lut+
+  (%build-eq-lut '((precision  . precisions)
+                   (prologue   . prologues)
+                   (quant      . quants)
+                   (schedule   . schedules)
+                   (epilogue   . epilogues)
+                   (skeleton   . skeletons)
+                   (transforms . transforms))))
+
+(def +tile-crucible-workload-slot-lut+
+  (%build-eq-lut '((shapes        . shapes)
+                   (batches       . batches)
+                   (cache-regime  . cache-regime)
+                   (measure-us-fn . measure-us-fn)
+                   (calibration   . calibration))))
+
+(def +tile-crucible-invariants-slot-lut+
+  (%build-eq-lut '((dps-canary-guard?       . check-canary?)
+                   (five-backend-bijection? . check-5-backends?)
+                   (fp64-batch-invariance?  . check-oracle?)
+                   (cow-fusion-safe?        . check-cow-guard?)
+                   (cas-l1                  . invariant-l1-store))))
+
+(def +tile-crucible-section-lut+
+  (%build-eq-lut
+    `((hardware       . scalar)
+      (json-specs     . scalar)
+      (formal-funflow . ,+tile-crucible-formal-slot-lut+)
+      (axes           . ,+tile-crucible-axes-slot-lut+)
+      (workload       . ,+tile-crucible-workload-slot-lut+)
+      (invariants     . ,+tile-crucible-invariants-slot-lut+))))
+
+(def (tile-crucible-top-clause-known? section) => :boolean
+  (and (symbol? section) (hash-key? +tile-crucible-section-lut+ section)))
+
+(def (tile-crucible-subclause->slot section subclause)
+  (let ((lut (and (symbol? section) (hash-get +tile-crucible-section-lut+ section))))
+    (and (hash-table? lut) (symbol? subclause) (hash-get lut subclause))))
+
+(def (tile-crucible-section-subclause-count section) => :fixnum
+  (let ((lut (and (symbol? section) (hash-get +tile-crucible-section-lut+ section))))
+    (if (hash-table? lut) (hash-length lut) 0)))
+
+(def (%subclause-list-valid? subs lut) => :boolean
+  (if (not (list? subs))
+    #f
+    (let ((seen (make-hash-table-eq)))
+      (if (let lp ((xs subs))
+            (if (null? xs)
+              #t
+              (let ((item (car xs)))
+                (if (and (pair? item)
+                         (pair? (cdr item))
+                         (null? (cddr item))
+                         (symbol? (car item))
+                         (hash-key? lut (car item))
+                         (not (hash-key? seen (car item))))
+                  (begin
+                    (hash-put! seen (car item) #t)
+                    (lp (cdr xs)))
+                  #f))))
+        #t
+        #f))))
+
+;; Fail-closed runtime validator for declarative crucible clause S-expressions:
+;; rejects non-list specs, unknown sections/subclauses, bad arity, and duplicates.
+(def (tile-crucible-clause-spec-valid? clauses) => :boolean
+  (if (not (and (pair? clauses) (list? clauses)))
+    #f
+    (let ((seen-top (make-hash-table-eq)))
+      (if (let lp ((xs clauses))
+            (if (null? xs)
+              #t
+              (let ((entry (car xs)))
+                (if (not (and (pair? entry) (symbol? (car entry))))
+                  #f
+                  (let* ((sec  (car entry))
+                         (body (cdr entry))
+                         (spec (hash-get +tile-crucible-section-lut+ sec)))
+                    (if (or (not spec) (hash-key? seen-top sec))
+                      #f
+                      (begin
+                        (hash-put! seen-top sec #t)
+                        (cond
+                         ((eq? spec 'scalar)
+                          (if (and (pair? body) (null? (cdr body)))
+                            (lp (cdr xs))
+                            #f))
+                         ((hash-table? spec)
+                          (if (%subclause-list-valid? body spec)
+                            (lp (cdr xs))
+                            #f))
+                         (else #f)))))))))
+        #t
+        #f))))
+
+(def (tile-crucible-macros-sealed?) => :boolean
+  (and (fx= (hash-length +tile-crucible-section-lut+) 6)
+       (fx= (hash-length +tile-crucible-formal-slot-lut+) 4)
+       (fx= (hash-length +tile-crucible-axes-slot-lut+) 7)
+       (fx= (hash-length +tile-crucible-workload-slot-lut+) 5)
+       (fx= (hash-length +tile-crucible-invariants-slot-lut+) 5)))
 
 (defsyntax (def-tile-crucible stx)
   (syntax-case stx (@list)

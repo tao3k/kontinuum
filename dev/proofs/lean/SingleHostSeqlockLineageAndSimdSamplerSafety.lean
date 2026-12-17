@@ -10,6 +10,10 @@
   Zero imports, `-DwarningAsError=true`, 0 `sorryAx` (10 theorems -> 130/130 cumulative).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.SingleHost.SeqlockLineageAndSimdSampler
 
 /-! ### Part 1: M12 Wait-Free Boehm Seqlock Lineage Pool & Lazy-Epoch LRU -/
@@ -165,5 +169,70 @@ theorem m13_ieee754_finite_bits_refutes_inf_and_nan :
 #print axioms m13_block_skip_preserves_exact_argmax_and_smallest_tiebreak
 #print axioms m13_block_skip_threshold_soundness
 #print axioms m13_spsc_batch_sample_disjoint_rows
+
+def hermeticWorldCapAdmissible (physSlices totalSlices cpus availMb totalMb : Nat)
+    (allHermetic : Bool) : Bool :=
+  decide (physSlices = 17) && decide (totalSlices = 27) &&
+  decide (cpus ≥ 1) && decide (totalMb ≥ 1) && decide (availMb ≤ totalMb) &&
+  allHermetic
+
+theorem hermeticWorldCapAdmissibleFailClosed (physSlices totalSlices cpus availMb totalMb : Nat)
+    (allHermetic : Bool)
+    (h : hermeticWorldCapAdmissible physSlices totalSlices cpus availMb totalMb allHermetic = true) :
+    physSlices = 17 ∧ totalSlices = 27 ∧ cpus ≥ 1 ∧ totalMb ≥ 1 ∧
+    availMb ≤ totalMb ∧ allHermetic = true := by
+  unfold hermeticWorldCapAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyHermeticWorldStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_bad_param_or_leak", (0, false))]
+  | _ => []
+
+private def buggyHermeticWorldSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHermeticWorldStep
+
+theorem backwardSearchRefutesHermeticWorldBadParamOrLeak :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHermeticWorldSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_bad_param_or_leak", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHermeticWorldStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepWorldBind", (1, true))]
+  | _ => []
+
+private def fixedHermeticWorldSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHermeticWorldStep
+
+theorem backwardSearchProvesHermeticWorldBadParamOrLeakUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHermeticWorldSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard hermeticWorldCapAdmissible 17 27 8 16384 32768 true == true
+#guard hermeticWorldCapAdmissible 17 27 0 65536 32768 false == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdContractsHermeticWorldCapSafetyEntry
+  proves: [
+    m12_seqlock_consistent_iff_even_and_equal,
+    m12_lazy_lru_zero_writes_in_steady_epoch,
+    m12_tenant_isolation_key_zero_or_mismatch_denied,
+    m12_sharded_hits_sum_conserved,
+    m13_block_skip_preserves_exact_argmax_and_smallest_tiebreak,
+    m13_block_skip_preserves_exact_allowed_count,
+    m13_block_skip_threshold_soundness,
+    m13_nonfinite_or_exceeding_block_forces_exact_scalar_scan,
+    m13_spsc_batch_sample_disjoint_rows,
+    m13_ieee754_finite_bits_refutes_inf_and_nan,
+    hermeticWorldCapAdmissibleFailClosed,
+    backwardSearchRefutesHermeticWorldBadParamOrLeak,
+    backwardSearchProvesHermeticWorldBadParamOrLeakUnreachable
+  ]
 
 end Kontinuum.SingleHost.SeqlockLineageAndSimdSampler

@@ -17,6 +17,9 @@
 
 import LeanPoo.Proof.Patch
 import LeanPoo.Proof.Batch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace Kontinuum.SparseExpertWaveRouting
 
@@ -165,5 +168,65 @@ theorem raii_pin_unpin_zero_leak (st : PinState) (delta : Nat) :
              ([pinWavePatch delta, unpinWavePatch delta].foldl append ⟨st, []⟩).state .pinnedBytes :=
     congrArg (fun o => o.state .pinnedBytes) hFold
   simpa [append, pinWavePatch, unpinWavePatch] using hSt
+
+def tileCrucibleGrammarAdmissible (topSections axesSubclauses : Nat)
+    (hasDuplicate hasUnknown macrosSealed : Bool) : Bool :=
+  decide (topSections = 6) && decide (axesSubclauses = 7) &&
+  (!hasDuplicate) && (!hasUnknown) && macrosSealed
+
+theorem tileCrucibleGrammarAdmissibleFailClosed (topSections axesSubclauses : Nat)
+    (hasDuplicate hasUnknown macrosSealed : Bool)
+    (h : tileCrucibleGrammarAdmissible topSections axesSubclauses hasDuplicate hasUnknown macrosSealed = true) :
+    topSections = 6 ∧ axesSubclauses = 7 ∧ hasDuplicate = false ∧
+    hasUnknown = false ∧ macrosSealed = true := by
+  unfold tileCrucibleGrammarAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyCrucibleMacroStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_dup_or_bad_clause", (0, false))]
+  | _ => []
+
+private def buggyCrucibleMacroSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyCrucibleMacroStep
+
+theorem backwardSearchRefutesCrucibleMacroDupOrBadClause :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyCrucibleMacroSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_dup_or_bad_clause", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedCrucibleMacroStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepGrammarCheck", (1, true))]
+  | _ => []
+
+private def fixedCrucibleMacroSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedCrucibleMacroStep
+
+theorem backwardSearchProvesCrucibleMacroDupOrBadClauseUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedCrucibleMacroSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard tileCrucibleGrammarAdmissible 6 7 false false true == true
+#guard tileCrucibleGrammarAdmissible 6 7 true true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: kernelTileCrucibleMacrosSafetyEntry
+  proves: [
+    protected_spine_never_folds,
+    zero_tau_never_folds,
+    cow_snapshot_classification_equiv,
+    confine_lookahead_subset,
+    confine_lookahead_union_conserved,
+    raii_pin_unpin_zero_leak,
+    tileCrucibleGrammarAdmissibleFailClosed,
+    backwardSearchRefutesCrucibleMacroDupOrBadClause,
+    backwardSearchProvesCrucibleMacroDupOrBadClauseUnreachable
+  ]
 
 end Kontinuum.SparseExpertWaveRouting

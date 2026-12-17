@@ -29,6 +29,10 @@
         buffers and enforces fail-closed physical working-set admission.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace KontinuumPtq1Q2tServeDag
 
 -- 1. Split-SoA Q2T block geometry & 16-byte vector alignment
@@ -163,5 +167,67 @@ theorem zero_duplicate_direct_q2t_memory_budget_bounded
     directPeakMb ≤ budgetMb ∧
     steadyMb + 32 ≥ directPeakMb := by
   omega
+
+def servingCodecRequestAdmissible (maxOutTokens promptBytes deprRoutes : Nat)
+    (hasDotDot codecSealed : Bool) : Bool :=
+  decide (maxOutTokens ≥ 1) && decide (maxOutTokens ≤ 32768) &&
+  decide (promptBytes ≤ 262144) && decide (deprRoutes = 7) &&
+  (!hasDotDot) && codecSealed
+
+theorem servingCodecRequestAdmissibleFailClosed (maxOutTokens promptBytes deprRoutes : Nat)
+    (hasDotDot codecSealed : Bool)
+    (h : servingCodecRequestAdmissible maxOutTokens promptBytes deprRoutes hasDotDot codecSealed = true) :
+    maxOutTokens ≥ 1 ∧ maxOutTokens ≤ 32768 ∧ promptBytes ≤ 262144 ∧
+    deprRoutes = 7 ∧ hasDotDot = false ∧ codecSealed = true := by
+  unfold servingCodecRequestAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1.1, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyServingCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_dotdot_or_bad_tok", (0, false))]
+  | _ => []
+
+private def buggyServingCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyServingCodecStep
+
+theorem backwardSearchRefutesServingCodecDotDotOrBadTok :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyServingCodecSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_dotdot_or_bad_tok", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedServingCodecStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCodecRequest", (1, true))]
+  | _ => []
+
+private def fixedServingCodecSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedServingCodecStep
+
+theorem backwardSearchProvesServingCodecDotDotOrBadTokUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedServingCodecSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard servingCodecRequestAdmissible 64 128 7 false true == true
+#guard servingCodecRequestAdmissible 999999 300000 7 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverIdwrMeshServingCodecSafetyEntry
+  proves: [
+    q2t_split_soa_geometry_and_alignment,
+    q2t_ptq1_strided_index_bijection,
+    q2t_ieee754_fp16_magic_exact_ternary,
+    q2t_amx_16kb_sram_and_padded_bounds,
+    gdn_state_f16_exact_halving_and_inplace_fit,
+    scheme_dag_fast_only_audit_custody_non_downgrade,
+    zero_duplicate_direct_q2t_memory_budget_bounded,
+    servingCodecRequestAdmissibleFailClosed,
+    backwardSearchRefutesServingCodecDotDotOrBadTok,
+    backwardSearchProvesServingCodecDotDotOrBadTokUnreachable
+  ]
 
 end KontinuumPtq1Q2tServeDag

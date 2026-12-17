@@ -52,7 +52,9 @@
 
 (export
   +physical-world-slice-names+
+  +physical-world-slice-count+
   +total-hermetic-world-slice-names+
+  +total-hermetic-world-slice-count+
   HermeticWorldContract
   HermeticWorldCap.
   make-hermetic-world
@@ -61,6 +63,9 @@
   hermetic-world-audit-active-slices
   hermetic-world-all-slices-hermetic?
   hermetic-world-snapshot
+  physical-world-slice-known?
+  total-hermetic-world-slice-known?
+  hermetic-world-capabilities-sealed?
   TotalHermeticWorldContract
   TotalHermeticWorldCap.
   make-total-hermetic-world
@@ -90,6 +95,32 @@
     host.ensemble
     host.thread
     host.endpoints-paths))
+
+(def +physical-world-slice-count+ (length +physical-world-slice-names+))
+
+(def +physical-world-slice-set+
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! t s #t)) +physical-world-slice-names+)
+    t))
+
+(def (physical-world-slice-known? sym) => :boolean
+  (and (symbol? sym) (hash-key? +physical-world-slice-set+ sym)))
+
+(def (%validate-world-params! who id start-s vpid vcwd vcpus vtot-mb vavail-mb)
+  (unless (and (symbol? id) (fx> (string-length (symbol->string id)) 0))
+    (error (string-append who ": non-empty symbol id required") id))
+  (unless (and (flonum? start-s) (flfinite? start-s) (fl>= start-s 0.0))
+    (error (string-append who ": finite non-negative start-clock-s required") start-s))
+  (unless (and (fixnum? vpid) (fx> vpid 0))
+    (error (string-append who ": positive fixnum pid required") vpid))
+  (unless (and (string? vcwd) (fx> (string-length vcwd) 0))
+    (error (string-append who ": non-empty string cwd required") vcwd))
+  (unless (and (fixnum? vcpus) (fx> vcpus 0))
+    (error (string-append who ": positive fixnum cpus required") vcpus))
+  (unless (and (fixnum? vtot-mb) (fx> vtot-mb 0))
+    (error (string-append who ": positive fixnum total-mb required") vtot-mb))
+  (unless (and (fixnum? vavail-mb) (fx>= vavail-mb 0) (fx<= vavail-mb vtot-mb))
+    (error (string-append who ": avail-mb must be within [0, total-mb]") vavail-mb)))
 
 (define-type HermeticWorldContract
   (.mix (Record blind-gpu:       [ProcedureType]
@@ -148,6 +179,7 @@
        total-mb:      (vtot-mb   : :fixnum := 32768)
        avail-mb:      (vavail-mb : :fixnum := 16384)
        entropy-seed:  (vseed     : :integer := #x517cc1b727220a95))
+  (%validate-world-params! "make-hermetic-world" id start-s vpid vcwd vcpus vtot-mb vavail-mb)
   (let ((c-gpu (or %gpu (make-hermetic-blind-gpu-device-capability)))
         (c-clk (or %clk (make-virtual-host-clock-capability start-s 0.0)))
         (c-sto (or %sto (make-hermetic-host-storage-capability vfs-alist cwd: vcwd)))
@@ -168,26 +200,28 @@
         (c-ens (or %ens (make-hermetic-host-ensemble-capability)))
         (c-thr (or %thr (make-hermetic-host-thread-capability 'hermetic-world-thread)))
         (c-ep  (or %ep  (make-hermetic-host-endpoints-and-paths-capability 'hermetic-world-endpoints-paths))))
-    (.mix (.o provider-id:     id
-              registered?:     #t
-              blind-gpu:       (lambda () c-gpu)
-              clock:           (lambda () c-clk)
-              storage:         (lambda () c-sto)
-              transport:       (lambda () c-trn)
-              env:             (lambda () c-env)
-              process:         (lambda () c-prc)
-              telemetry:       (lambda () c-tel)
-              signal:          (lambda () c-sig)
-              block-device:    (lambda () c-blk)
-              wake-pipe:       (lambda () c-wkp)
-              http-server:     (lambda () c-htp)
-              entropy:         (lambda () c-ent)
-              console:         (lambda () c-con)
-              crypto:          (lambda () c-cry)
-              ensemble:        (lambda () c-ens)
-              thread:          (lambda () c-thr)
-              endpoints-paths: (lambda () c-ep))
-          HermeticWorldCap.)))
+    (let ((w (.mix (.o provider-id:     id
+                       registered?:     #t
+                       blind-gpu:       (lambda () c-gpu)
+                       clock:           (lambda () c-clk)
+                       storage:         (lambda () c-sto)
+                       transport:       (lambda () c-trn)
+                       env:             (lambda () c-env)
+                       process:         (lambda () c-prc)
+                       telemetry:       (lambda () c-tel)
+                       signal:          (lambda () c-sig)
+                       block-device:    (lambda () c-blk)
+                       wake-pipe:       (lambda () c-wkp)
+                       http-server:     (lambda () c-htp)
+                       entropy:         (lambda () c-ent)
+                       console:         (lambda () c-con)
+                       crypto:          (lambda () c-cry)
+                       ensemble:        (lambda () c-ens)
+                       thread:          (lambda () c-thr)
+                       endpoints-paths: (lambda () c-ep))
+                   HermeticWorldCap.)))
+      (materialize-capability-slice! w)
+      w)))
 
 (def (hermetic-world? x) => :boolean
   (capability-slice-instance? x HermeticWorldCap.))
@@ -195,6 +229,10 @@
 ;; Atomically binds all 17 orthogonal physical-world capability slices in exact
 ;; LIFO `dynamic-wind` order and restores all 17 slices on return or exception.
 (def (with-hermetic-world world thunk)
+  (unless (hermetic-world? world)
+    (error "with-hermetic-world: expected HermeticWorldCap." world))
+  (unless (procedure? thunk)
+    (error "with-hermetic-world: expected procedure thunk" thunk))
   (with-blind-gpu-device-capability ((.@ world blind-gpu))
     (lambda ()
       (with-host-clock-capability ((.@ world clock))
@@ -242,7 +280,8 @@
        +physical-world-slice-names+))
 
 (def (hermetic-world-all-slices-hermetic? world) => :boolean
-  (and (eq? (active-capability-slice 'device.blind-gpu)  ((.@ world blind-gpu)))
+  (and (hermetic-world? world)
+       (eq? (active-capability-slice 'device.blind-gpu)  ((.@ world blind-gpu)))
        (eq? (active-capability-slice 'host.clock)        ((.@ world clock)))
        (eq? (active-capability-slice 'host.storage)      ((.@ world storage)))
        (eq? (active-capability-slice 'host.transport)    ((.@ world transport)))
@@ -261,6 +300,8 @@
        (eq? (active-capability-slice 'host.endpoints-paths) ((.@ world endpoints-paths)))))
 
 (def (hermetic-world-snapshot world) => :list
+  (unless (hermetic-world? world)
+    (error "hermetic-world-snapshot: expected HermeticWorldCap." world))
   (list (cons 'world-id          (.@ world provider-id))
         (cons 'all-physical-hermetic? (hermetic-world-all-slices-hermetic? world))
         (cons 'clock-now-s       (host-clock-now-s))
@@ -287,6 +328,16 @@
           +substrate-port-slice-names+
           '(substrate.host-os-probe-port
             substrate.isa-caps-port)))
+
+(def +total-hermetic-world-slice-count+ (length +total-hermetic-world-slice-names+))
+
+(def +total-hermetic-world-slice-set+
+  (let ((t (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! t s #t)) +total-hermetic-world-slice-names+)
+    t))
+
+(def (total-hermetic-world-slice-known? sym) => :boolean
+  (and (symbol? sym) (hash-key? +total-hermetic-world-slice-set+ sym)))
 
 (define-type TotalHermeticWorldContract
   (.mix (Record physical-world:  [ProcedureType]
@@ -319,6 +370,7 @@
        avail-mb:        (vavail-mb : :fixnum  := 16384)
        entropy-seed:    (vseed     : :integer := #x517cc1b727220a95)
        isa-mask:        (visa-mask : :fixnum  := #xFFFFFFFF))
+  (%validate-world-params! "make-total-hermetic-world" id start-s vpid vcwd vcpus vtot-mb vavail-mb)
   (let ((w-phys (or %phys (make-hermetic-world
                             'hermetic-world
                             start-clock-s: start-s
@@ -344,13 +396,15 @@
                            'hermetic-substrate-isa-caps-port
                            isa-mask:     visa-mask
                            pool-threads: vcpus))))
-    (.mix (.o provider-id:     id
-              registered?:     #t
-              physical-world:  (lambda () w-phys)
-              substrate-ports: (lambda () w-sub)
-              host-os-probe:   (lambda () w-prb)
-              isa-caps:        (lambda () w-isa))
-          TotalHermeticWorldCap.)))
+    (let ((tw (.mix (.o provider-id:     id
+                        registered?:     #t
+                        physical-world:  (lambda () w-phys)
+                        substrate-ports: (lambda () w-sub)
+                        host-os-probe:   (lambda () w-prb)
+                        isa-caps:        (lambda () w-isa))
+                    TotalHermeticWorldCap.)))
+      (materialize-capability-slice! tw)
+      tw)))
 
 (def (total-hermetic-world? x) => :boolean
   (capability-slice-instance? x TotalHermeticWorldCap.))
@@ -360,6 +414,8 @@
 (def (with-total-hermetic-world tw thunk)
   (unless (total-hermetic-world? tw)
     (error "with-total-hermetic-world: expected TotalHermeticWorldCap." tw))
+  (unless (procedure? thunk)
+    (error "with-total-hermetic-world: expected procedure thunk" thunk))
   (with-hermetic-world ((.@ tw physical-world))
     (lambda ()
       (with-hermetic-substrate-ports ((.@ tw substrate-ports))
@@ -381,12 +437,22 @@
        (eq? (active-capability-slice 'substrate.isa-caps-port)      ((.@ tw isa-caps)))))
 
 (def (total-hermetic-world-snapshot tw) => :list
+  (unless (total-hermetic-world? tw)
+    (error "total-hermetic-world-snapshot: expected TotalHermeticWorldCap." tw))
   (list (cons 'world-id          (.@ tw provider-id))
         (cons 'all-hermetic?     (total-hermetic-world-all-slices-hermetic? tw))
-        (cons 'slice-count       (length +total-hermetic-world-slice-names+))
+        (cons 'slice-count       +total-hermetic-world-slice-count+)
         (cons 'physical-snapshot (hermetic-world-snapshot ((.@ tw physical-world))))
         (cons 'host-ram-mb       (host-hw-ram-mb))
         (cons 'isa-pool-threads  (substrate-caps-pool-threads (active-substrate-caps)))
         (cons 'active-slices     (total-hermetic-world-audit-active-slices))))
 
 (for-each materialize-capability-slice! (list HermeticWorldCap. TotalHermeticWorldCap.))
+
+(def (hermetic-world-capabilities-sealed?) => :boolean
+  (and (fx= +physical-world-slice-count+ 17)
+       (fx= +total-hermetic-world-slice-count+ 27)
+       (fx= (hash-length +physical-world-slice-set+) 17)
+       (fx= (hash-length +total-hermetic-world-slice-set+) 27)
+       (eq? (.@ HermeticWorldCap. slice-name) 'world.hermetic)
+       (eq? (.@ TotalHermeticWorldCap. slice-name) 'world.total-hermetic)))

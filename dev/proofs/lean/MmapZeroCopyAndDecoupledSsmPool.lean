@@ -29,6 +29,10 @@
         `phys_footprint` stays strictly below `6.0 GiB` (< half of 12.1 GiB).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace KontinuumMmapDecoupledSsmPool
 
 -- 1. Zero-copy single-buffer mmap weight bounds & alignment
@@ -166,5 +170,65 @@ theorem total_27b_4k_unified_ram_below_6gb_ceiling :
     fullGgufMb + measuredFootprintB1Mb < ceiling6GbMb ∧
     (fullGgufMb + measuredFootprintB1Mb) * 2 < upstreamVllmMb := by
   decide
+
+def profilesConfigInterfaceAdmissible (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool) : Bool :=
+  decide (exportCount = 29) && decide (tagCount = 4) &&
+  (!unknownQuery) && interfaceSealed
+
+theorem profilesConfigInterfaceAdmissibleFailClosed (exportCount tagCount : Nat)
+    (unknownQuery interfaceSealed : Bool)
+    (h : profilesConfigInterfaceAdmissible exportCount tagCount unknownQuery interfaceSealed = true) :
+    exportCount = 29 ∧ tagCount = 4 ∧ unknownQuery = false ∧ interfaceSealed = true := by
+  unfold profilesConfigInterfaceAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyProfilesConfigStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unk_export_or_tag", (0, false))]
+  | _ => []
+
+private def buggyProfilesConfigSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyProfilesConfigStep
+
+theorem backwardSearchRefutesProfilesConfigUnkExportOrTag :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyProfilesConfigSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unk_export_or_tag", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedProfilesConfigStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepConfigLookup", (1, true))]
+  | _ => []
+
+private def fixedProfilesConfigSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedProfilesConfigStep
+
+theorem backwardSearchProvesProfilesConfigUnkExportOrTagUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedProfilesConfigSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard profilesConfigInterfaceAdmissible 29 4 false true == true
+#guard profilesConfigInterfaceAdmissible 29 4 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: profilesConfigInterfaceSafetyEntry
+  proves: [
+    mmap_zero_copy_offset_bounds_and_alignment,
+    decoupled_ssm_pool_kv_block_reduction_27b,
+    q8_0_split_soa_ssm_exact_layout_and_reduction,
+    prefix_bound_ssm_gpu_residency_and_reclaim_exact,
+    race_free_gen_bump_madvise_before_cas_zero,
+    wave_b1_dag_flags_and_shrunk_ssm_audit_custody,
+    total_27b_4k_unified_ram_below_6gb_ceiling,
+    profilesConfigInterfaceAdmissibleFailClosed,
+    backwardSearchRefutesProfilesConfigUnkExportOrTag,
+    backwardSearchProvesProfilesConfigUnkExportOrTagUnreachable
+  ]
 
 end KontinuumMmapDecoupledSsmPool

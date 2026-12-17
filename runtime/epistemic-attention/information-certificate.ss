@@ -23,7 +23,7 @@
 ;;;
 ;;; Strictly pure Gerbil-POO: ZERO C/FFI, ZERO raw mutexes, ZERO mutable globals.
 
-(import (only-in :clan/poo/object .def .o .@ .call .has? object?)
+(import (only-in :clan/poo/object .def .o .@ .call .has? object? force-object)
         (only-in :clan/poo/type Type. define-type)
         (only-in :tao3k/kontinuum/std/lease/holographic-residency-corouting
                  hr-res-mass-floor-q16))
@@ -39,6 +39,9 @@
   make-argmax-invariant-cert
   make-bounded-kl-cert
   coerce-information-certificate
+  cert-known-symbol?
+  cert-finite-positive?
+  cert-lattice-sealed?
   cert-ceil-log2
   cert-cumulative-exact-cutoff
   cert-effective-super32-cutoff
@@ -62,6 +65,19 @@
   cert-admit-lossy-blocklist?
   cert-admit-lossy-oopp-drop?)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (%fl-finite? (x : :flonum)) => :boolean
+  (and (flfinite? x) #t))
+
+(def (cert-finite-positive? x) => :boolean
+  (and (flonum? x) (flfinite? x) (fl> x 0.0)))
+
+(def (%clamp-finite (x : :flonum) (lo : :flonum) (hi : :flonum) (fallback : :flonum)) => :flonum
+  (if (flfinite? x)
+    (flmax lo (flmin hi x))
+    fallback))
+
 ;; Exact integer `ceil(log2(max(1, n)))` matching Lean 4 `ceilLog2`.
 (def (cert-ceil-log2 (n : :fixnum)) => :fixnum
   (if (fx<= n 1)
@@ -71,32 +87,46 @@
         bits
         (lp (fxarithmetic-shift-right v 1) (fx+ bits 1))))))
 
+;; Precomputed load-time immutable O(1) LUT for `26.0 + 0.694 * k` (`k in 0..31`).
+(def +cert-exact-cutoff-by-log2-vec+
+  (let ((v (make-vector 32 26.0)))
+    (let lp ((i 0))
+      (when (fx< i 32)
+        (vector-set! v i (fl+ 26.0 (fl* 0.694 (exact->inexact i))))
+        (lp (fx+ i 1))))
+    v))
+
 ;; Exact `0-ULP` cumulative annihilation cutoff in nats (`Theorem C-2`, `RFC-0005`
 ;; Gap 1A): base `22.0` (quarter-ULP + FP16 midpoint guard) + `4.0` value margin
 ;; + `0.694 * ceil_log2(seq-len)` outward-rounded block-mass shift.
 (def (cert-cumulative-exact-cutoff (seq-len : :fixnum)) => :flonum
-  (fl+ 26.0 (fl* 0.694 (exact->inexact (cert-ceil-log2 (fxmax 1 seq-len))))))
+  (let ((bits (cert-ceil-log2 (fxmax 1 seq-len))))
+    (if (fx< bits 32)
+      (:- (vector-ref +cert-exact-cutoff-by-log2-vec+ bits) :flonum)
+      (fl+ 26.0 (fl* 0.694 (exact->inexact bits))))))
 
-;; Pure IEEE-754 natural logarithm (`ln(x)` for `x > 0`, `< 1e-11` relative error)
+;; Pure IEEE-754 natural logarithm (`ln(x)` for finite `x > 0`, `< 1e-11` relative error)
 ;; using binary range reduction + atanh series so native `gxc -O` bundles never
-;; require an external `-lm` link step.
+;; require an external `-lm` link step. Fail-closed on non-positive or non-finite inputs.
 (def (%fl-ln (x : :flonum)) => :flonum
-  (let lp-hi ((v x) (e 0))
-    (if (fl>= v 2.0)
-      (lp-hi (fl* v 0.5) (fx+ e 1))
-      (let lp-lo ((v v) (e e))
-        (if (fl< v 1.0)
-          (lp-lo (fl* v 2.0) (fx- e 1))
-          (let* ((u  (fl/ (fl- v 1.0) (fl+ v 1.0)))
-                 (u2 (fl* u u))
-                 (s  (fl+ 1.0
-                          (fl* u2 (fl+ 0.3333333333333333
-                                       (fl* u2 (fl+ 0.2
-                                                    (fl* u2 (fl+ 0.14285714285714285
-                                                                 (fl* u2 (fl+ 0.1111111111111111
-                                                                              (fl* u2 0.09090909090909091))))))))))))
-            (fl+ (fl* (exact->inexact e) 0.6931471805599453)
-                 (fl* 2.0 (fl* u s)))))))))
+  (if (not (and (flfinite? x) (fl> x 0.0)))
+    0.0
+    (let lp-hi ((v x) (e 0))
+      (if (fl>= v 2.0)
+        (lp-hi (fl* v 0.5) (fx+ e 1))
+        (let lp-lo ((v v) (e e))
+          (if (fl< v 1.0)
+            (lp-lo (fl* v 2.0) (fx- e 1))
+            (let* ((u  (fl/ (fl- v 1.0) (fl+ v 1.0)))
+                   (u2 (fl* u u))
+                   (s  (fl+ 1.0
+                            (fl* u2 (fl+ 0.3333333333333333
+                                         (fl* u2 (fl+ 0.2
+                                                      (fl* u2 (fl+ 0.14285714285714285
+                                                                   (fl* u2 (fl+ 0.1111111111111111
+                                                                                (fl* u2 0.09090909090909091))))))))))))
+              (fl+ (fl* (exact->inexact e) 0.6931471805599453)
+                   (fl* 2.0 (fl* u s))))))))))
 
 ;; Dynamic directional extreme-value cutoff calibrated to `ln(1 / eps_mass)`
 ;; (ZERO `sqrt(D)` dimensionality blowup under `(K_mu, K_var)` directional
@@ -106,10 +136,11 @@
                            (eps-mass : :flonum)
                            (max-slack : :flonum)) => :flonum
   (let* ((exact-cut (cert-cumulative-exact-cutoff seq-len))
-         (safe-eps  (flmax 1.0e-12 (flmin 0.5 eps-mass)))
+         (safe-eps  (%clamp-finite eps-mass 1.0e-12 0.5 1.0e-12))
+         (safe-slk  (%clamp-finite max-slack 0.0 40.0 0.0))
          ;; Tail-mass threshold `ln(1 / safe-eps)` scaled smoothly by `eps-mass`
          (dyn-cut   (flmax 2.0 (%fl-ln (fl/ 1.0 safe-eps))))
-         (lo-floor  (flmax 2.0 (fl- exact-cut max-slack))))
+         (lo-floor  (flmax 2.0 (fl- exact-cut safe-slk))))
     (flmin exact-cut (flmax lo-floor dyn-cut))))
 
 (.def InformationCertificate.
@@ -196,30 +227,62 @@
 (def (make-argmax-invariant-cert eps-mass: (eps-val : :flonum := 5.0e-4)
                                  z-alpha: (z-val : :flonum := 3.5)
                                  max-slack-nats: (slack-val : :flonum := 32.0))
-  (.o (:: @ ArgmaxInvariantCert.)
-      eps-mass-bound: (flmax 1.0e-9 (flmin 0.25 eps-val))
-      z-alpha: (flmax 1.5 (flmin 12.0 z-val))
-      max-slack-nats: (flmax 0.0 (flmin 40.0 slack-val))))
+  (let ((obj (.o (:: @ ArgmaxInvariantCert.)
+                 eps-mass-bound: (%clamp-finite eps-val 1.0e-9 0.25 5.0e-4)
+                 z-alpha: (%clamp-finite z-val 1.5 12.0 3.5)
+                 max-slack-nats: (%clamp-finite slack-val 0.0 40.0 32.0))))
+    (force-object obj)
+    obj))
 
 (def (make-bounded-kl-cert delta: (delta-val : :flonum := 2.0e-2)
                            z-alpha: (z-val : :flonum := 2.5)
                            max-slack-nats: (slack-val : :flonum := 36.0))
-  (.o (:: @ BoundedKlCert.)
-      eps-mass-bound: (flmax 1.0e-6 (flmin 0.5 delta-val))
-      z-alpha: (flmax 1.0 (flmin 12.0 z-val))
-      max-slack-nats: (flmax 0.0 (flmin 40.0 slack-val))))
+  (let ((obj (.o (:: @ BoundedKlCert.)
+                 eps-mass-bound: (%clamp-finite delta-val 1.0e-6 0.5 2.0e-2)
+                 z-alpha: (%clamp-finite z-val 1.0 12.0 2.5)
+                 max-slack-nats: (%clamp-finite slack-val 0.0 40.0 36.0))))
+    (force-object obj)
+    obj))
 
-;; Coerce an `InformationCertificate.` or compatibility symbol at API boundaries.
-;; Unknown values fail closed to `ZeroUlpExactCert.`.
+;; Eagerly materialize all canonical certificate prototypes for multicore safety.
+(for-each force-object
+          (list InformationCertificate.
+                ZeroUlpExactCert.
+                ArgmaxInvariantCert.
+                BoundedKlCert.
+                CanonicalQuotientCert.
+                InformationCertificateType))
+
+;; Load-time immutable O(1) `eq?` symbol -> prototype LUT.
+(def +cert-symbol->object-lut+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'zero-ulp-exact           ZeroUlpExactCert.)
+    (hash-put! t 'argmax-invariant         ArgmaxInvariantCert.)
+    (hash-put! t 'bounded-kl               BoundedKlCert.)
+    (hash-put! t 'canonical-quotient       CanonicalQuotientCert.)
+    (hash-put! t 'star-causal-routed-top-m BoundedKlCert.)
+    t))
+
+(def (cert-known-symbol? sym) => :boolean
+  (and (symbol? sym) (hash-key? +cert-symbol->object-lut+ sym)))
+
+;; Coerce an `InformationCertificate.` or known symbol at API boundaries.
+;; Unknown values fail closed to `ZeroUlpExactCert.` in O(1) via immutable LUT.
 (def (coerce-information-certificate cert-or-sym)
   (cond
     ((information-certificate? cert-or-sym) cert-or-sym)
-    ((eq? cert-or-sym 'zero-ulp-exact) ZeroUlpExactCert.)
-    ((eq? cert-or-sym 'argmax-invariant) ArgmaxInvariantCert.)
-    ((eq? cert-or-sym 'bounded-kl) BoundedKlCert.)
-    ((eq? cert-or-sym 'canonical-quotient) CanonicalQuotientCert.)
-    ((eq? cert-or-sym 'star-causal-routed-top-m) BoundedKlCert.)
+    ((symbol? cert-or-sym)
+     (hash-ref +cert-symbol->object-lut+ cert-or-sym ZeroUlpExactCert.))
     (else ZeroUlpExactCert.)))
+
+(def (cert-lattice-sealed?) => :boolean
+  (and (information-certificate? ZeroUlpExactCert.)
+       (information-certificate? ArgmaxInvariantCert.)
+       (information-certificate? BoundedKlCert.)
+       (information-certificate? CanonicalQuotientCert.)
+       (fx= (hash-length +cert-symbol->object-lut+) 5)
+       (fx= (vector-length +cert-exact-cutoff-by-log2-vec+) 32)
+       (eq? (coerce-information-certificate 'unknown-cert) ZeroUlpExactCert.)))
 
 (def (cert-effective-super32-cutoff cert (seq-len : :fixnum)) => :flonum
   (let* ((c (coerce-information-certificate cert))
@@ -239,9 +302,11 @@
 ;; Theorem C-12 (`CertifiedContinuumSuper32Safety.lean`):
 ;; Per-block L2 Crest Factor local `z_eff = max(z_alpha, min(5.568, crest))`.
 ;; Catches isolated `sqrt(31) * sigma` single-token needles inside non-anchor blocks
-;; while preserving `z_alpha` on flat background blocks.
+;; while preserving `z_alpha` on flat background blocks. Non-finite inputs fail closed.
 (def (cert-crest-effective-z-alpha (z-alpha : :flonum) (blk-crest : :flonum)) => :flonum
-  (flmax z-alpha (flmin 5.568 (flmax 1.0 blk-crest))))
+  (let ((safe-z (if (flfinite? z-alpha) z-alpha 5.568))
+        (safe-c (if (flfinite? blk-crest) (flmin 5.568 (flmax 1.0 blk-crest)) 5.568)))
+    (flmax safe-z safe-c)))
 
 ;; Theorem C-13 (`CertifiedContinuumSuper32Safety.lean`):
 ;; Model-blind SWA-island Topology Union-Bound amplification divisor derived purely
@@ -261,7 +326,8 @@
     (let* ((swa-amp  (exact->inexact
                        (fxmax 1 (fxquotient (fx+ n-total-layers (fx- n-global-layers 1))
                                             n-global-layers))))
-           (dyn-raw  (fl* (flmax 0.0 attn-scale) (flsqrt (exact->inexact (fxmax 1 head-dim)))))
+           (safe-sc  (if (flfinite? attn-scale) (flmax 0.0 attn-scale) 0.0))
+           (dyn-raw  (fl* safe-sc (flsqrt (exact->inexact (fxmax 1 head-dim)))))
            (dyn-amp  (if (fl> dyn-raw 1.5) (flsqrt dyn-raw) 1.0)))
       (fl* swa-amp dyn-amp))))
 
@@ -322,9 +388,14 @@
          (fx= swa-window 0)
          (fx>= seq-len 1)
          (fx<= seq-len kv-cap)
+         (fx>= sink-blocks 0)
+         (fx>= local-blocks 0)
+         (fx> kv-bytes-per-block 0)
+         (fx>= env-bytes-per-block 0)
          (fx= env-epoch emuu-kv-write-epoch)
          (fx= env-compaction-epoch emuu-kv-compaction-epoch)
          (fx= indexed-n-kv seq-len)
+         (flfinite? applied-cutoff)
          (fl>= applied-cutoff (fl- min-cut 1.0e-5))
          (fx> n-blks (fx+ sink-blocks (fx+ local-blocks 2)))
          (fx< env-bytes-per-block kv-bytes-per-block))))
@@ -366,6 +437,10 @@
          (fx<= batch 16)
          (fx> pos0 0)
          (fx<= (fx+ pos0 batch) kv-cap)
+         (fx>= sink-blocks 0)
+         (fx>= local-blocks 0)
+         (fx> kv-bytes-per-block 0)
+         (fx>= env-bytes-per-block 0)
          env-ok?
          (fx> hist-blks (fx+ sink-blocks (fx+ local-blocks 2)))
          (fx< env-bytes-per-block kv-bytes-per-block))))
@@ -430,11 +505,20 @@
                          (fl< (cert-effective-super32-z-alpha c) 1.0e5)))
          (n-mid     (fx- hist-blks (fx+ sink-blks local-blks))))
     (and uses-env?
+         (fx> hist-blks 0)
+         (fx>= sink-blks 0)
+         (fx>= local-blks 0)
          (fx>= n-mid +cert-min-thermo-mid-blocks+)
          (fx> kv-bytes-per-block 0)
          (fx>= env-bytes-per-block 0)
          (<= (* 4 hist-blks env-bytes-per-block)
              (* n-mid kv-bytes-per-block)))))
+
+(def (%cert-alpha-from-eps (eps : :flonum)) => :flonum
+  (let* ((safe-eps (%clamp-finite eps 1.0e-6 0.5 1.0e-6))
+         (num      (%fl-ln (fl/ 1.0 (fl* 2.0 safe-eps))))
+         (den      13.122363377404328)) ;; -ln(2e-6)
+    (flmax 0.20 (flmin 0.95 (fl/ num den)))))
 
 ;; Law 7 × Law 8 Continuous `InformationCertificate.` -> MoE Co-Routing Projections
 ;; (`HolographicMoeCoRoutingSafety.lean` Theorem HM-1 &
@@ -450,10 +534,7 @@
          (eps (cert-effective-super32-eps-mass c)))
     (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
       1.0
-      (let* ((safe-eps (flmax 1.0e-6 (flmin 0.5 eps)))
-             (num      (%fl-ln (fl/ 1.0 (fl* 2.0 safe-eps))))
-             (den      13.122363377404328)) ;; -ln(2e-6)
-        (flmax 0.20 (flmin 0.95 (fl/ num den)))))))
+      (%cert-alpha-from-eps eps))))
 
 ;; Certificate-only Q16 retention factor passed directly to GPU `kont_holo_moe_coroute_b`
 ;; (`0` for `ZeroUlpExactCert.`; `[13107..62259]` for non-exact). Independent of batch `B`,
@@ -463,7 +544,7 @@
          (eps (cert-effective-super32-eps-mass c)))
     (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
       0
-      (fxmax 1 (fxmin 65536 (inexact->exact (flround (fl* (cert-moe-corouting-alpha c) 65536.0))))))))
+      (fxmax 1 (fxmin 65536 (inexact->exact (flround (fl* (%cert-alpha-from-eps eps) 65536.0))))))))
 
 ;; Continuous union expert budget covering all `spine-rows * K` spine experts plus
 ;; certificate-scaled off-spine union capacity. Returns `0` (uncapped) for `ZeroUlpExactCert.`.
@@ -489,7 +570,7 @@
          (eps (cert-effective-super32-eps-mass c)))
     (if (or (.@ c exact-zero-ulp?) (fl<= eps 0.0))
       65536
-      (let* ((alpha (cert-moe-corouting-alpha c))
+      (let* ((alpha (%cert-alpha-from-eps eps))
              (a-q16 (inexact->exact (flround (fl* alpha 65536.0))))
              (raw   (fx+ 22938 (fxquotient (fx* 41287 a-q16) 65536))))
         (fxmax 22938 (fxmin 64225 raw))))))

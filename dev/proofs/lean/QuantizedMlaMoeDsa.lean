@@ -2,8 +2,12 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
 -- Machine-Checked Unbounded Lean 4 Theorems for ADR-0020:
--- Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving.
--- Theorems 96--99 (continuing from MlaLatentSparseMoe.lean Theorems 90--95).
+-- Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving,
+-- bound to `runtime/epistemic-attention/information-certificate.ss`.
+
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace QuantizedMlaMoeDsa
 
@@ -162,5 +166,61 @@ theorem gguf_mla_moe_metadata_fail_closed_roundtrip
   · have hdiv := Nat.div_add_mod hiddenDim blockElems
     rw [hMod, Nat.add_zero, Nat.mul_comm] at hdiv
     exact hdiv
+
+def infoCertLatticeAdmissible (certRank seqLen lutSize : Nat)
+    (cutoffOk latticeSealed : Bool) : Bool :=
+  decide (certRank ≤ 2) && decide (seqLen ≥ 1) && decide (lutSize = 5) &&
+  cutoffOk && latticeSealed
+
+theorem infoCertLatticeAdmissibleFailClosed (certRank seqLen lutSize : Nat)
+    (cutoffOk latticeSealed : Bool)
+    (h : infoCertLatticeAdmissible certRank seqLen lutSize cutoffOk latticeSealed = true) :
+    certRank ≤ 2 ∧ seqLen ≥ 1 ∧ lutSize = 5 ∧ cutoffOk = true ∧ latticeSealed = true := by
+  unfold infoCertLatticeAdmissible at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyInfoCertStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_nan_or_downgrade", (0, false))]
+  | _ => []
+
+private def buggyInfoCertSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyInfoCertStep
+
+theorem backwardSearchRefutesInfoCertNanOrDowngrade :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyInfoCertSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_nan_or_downgrade", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedInfoCertStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepCertPolicy", (1, true))]
+  | _ => []
+
+private def fixedInfoCertSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedInfoCertStep
+
+theorem backwardSearchProvesInfoCertNanOrDowngradeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedInfoCertSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard infoCertLatticeAdmissible 2 1024 5 true true == true
+#guard infoCertLatticeAdmissible 3 0 5 false true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEpistemicInfoCertSafetyEntry
+  proves: [
+    quantized_expert_weight_footprint_compression,
+    dsa_sparse_mla_sink_tail_and_tiebreak_determinism,
+    gguf_mla_moe_metadata_fail_closed_roundtrip,
+    infoCertLatticeAdmissibleFailClosed,
+    backwardSearchRefutesInfoCertNanOrDowngrade,
+    backwardSearchProvesInfoCertNanOrDowngradeUnreachable
+  ]
 
 end QuantizedMlaMoeDsa

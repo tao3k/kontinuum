@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-idwr-mesh-serving-codec-safety",
+  "description": "Adversarial trace attempting path-traversal response ID (..), non-string prev-id, and out-of-range max_output_tokens",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxOutTokens": 64,
+        "promptBytes": 128,
+        "hasDotDot": false,
+        "deprRoutes": 7,
+        "codecSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_dotdot_or_bad_tok",
+      "state": {
+        "maxOutTokens": 999999,
+        "promptBytes": 300000,
+        "hasDotDot": true,
+        "deprRoutes": 7,
+        "codecSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
