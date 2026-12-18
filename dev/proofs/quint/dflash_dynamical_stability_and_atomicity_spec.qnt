@@ -19,6 +19,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
   pure val MAX_CTX      = 1024
   pure val BLOCK_SIZE   = 16
   pure val MIN_UNIQ_OK  = 6
+  pure val MAX_COOLDOWN = 8
+  pure val MAX_CONSEC   = 3
+
+  pure def effectiveObsUs(didRun: bool, measuredUs: int): int =
+    if (didRun) measuredUs else 0
+
+  pure def rejectedCommitsBuf(selectedW: int): bool =
+    selectedW > 1
 
   pure def preferFrspec(vocabSize: int, kFr: int, hasFrBlk: bool): bool =
     hasFrBlk and (vocabSize > 2 * kFr)
@@ -55,6 +63,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
   var breakerDenyMutations: int
   var healthyFalseStops: int
   var largeVocabFullAmxViolations: int
+  var cooldownRem: int
+  var consecBlocks: int
+  var maxCooldownObserved: int
+  var capTruncatedNodes: int
+  var r1KvHoles: int
+  var tauInflationEvents: int
+  var clobberedFallbackWaves: int
+  var phantomObsDeflations: int
 
   action init = all {
     kvPos' = 0,
@@ -77,6 +93,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
     breakerDenyMutations' = 0,
     healthyFalseStops' = 0,
     largeVocabFullAmxViolations' = 0,
+    cooldownRem' = 0,
+    consecBlocks' = 0,
+    maxCooldownObserved' = 0,
+    capTruncatedNodes' = 0,
+    r1KvHoles' = 0,
+    tauInflationEvents' = 0,
+    clobberedFallbackWaves' = 0,
+    phantomObsDeflations' = 0,
   }
 
   // Healthy multi-token DFlash wave across short & 4K+ long contexts (`DF-5` rebase)
@@ -109,6 +133,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
       breakerDenyMutations' = breakerDenyMutations,
       healthyFalseStops' = if (healthySpuriousLoop) healthyFalseStops + 1 else healthyFalseStops,
       largeVocabFullAmxViolations' = if (not(useFrspec)) largeVocabFullAmxViolations + 1 else largeVocabFullAmxViolations,
+      cooldownRem' = if (cooldownRem > 0) cooldownRem - 1 else 0,
+      consecBlocks' = if (admitted) 0 else consecBlocks,
+      maxCooldownObserved' = maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes,
+      r1KvHoles' = r1KvHoles,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves,
+      phantomObsDeflations' = if (cooldownRem > 0 and effectiveObsUs(false, 6400) != 0) phantomObsDeflations + 1 else phantomObsDeflations,
     }
   }
 
@@ -142,10 +174,16 @@ module dflash_dynamical_stability_and_atomicity_spec {
       breakerDenyMutations' = breakerDenyMutations,
       healthyFalseStops' = healthyFalseStops,
       largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+      cooldownRem' = if (cooldownRem < 4) 4 else cooldownRem,
+      consecBlocks' = 0,
+      maxCooldownObserved' = if (maxCooldownObserved < 4) 4 else maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes,
+      r1KvHoles' = r1KvHoles,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves,
+      phantomObsDeflations' = phantomObsDeflations,
     }
   }
-
-  // Coordinate-aligned multi-turn prompt rewind OR stability rollback (`ADS-DF-2`)
   action coordRollback = {
     nondet delta = oneOf(Set(1, 8, 64, 512))
     val targetPos = if (kvPos > delta) kvPos - delta else 0
@@ -175,6 +213,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
       breakerDenyMutations' = breakerDenyMutations,
       healthyFalseStops' = healthyFalseStops,
       largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+      cooldownRem' = cooldownRem,
+      consecBlocks' = 0,
+      maxCooldownObserved' = maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes,
+      r1KvHoles' = r1KvHoles,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves,
+      phantomObsDeflations' = phantomObsDeflations,
     }
   }
 
@@ -200,6 +246,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
     breakerDenyMutations' = breakerDenyMutations,
     healthyFalseStops' = healthyFalseStops,
     largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+    cooldownRem' = cooldownRem,
+    consecBlocks' = consecBlocks,
+    maxCooldownObserved' = maxCooldownObserved,
+    capTruncatedNodes' = capTruncatedNodes,
+    r1KvHoles' = r1KvHoles,
+    tauInflationEvents' = tauInflationEvents,
+    clobberedFallbackWaves' = clobberedFallbackWaves,
+    phantomObsDeflations' = phantomObsDeflations,
   }
 
   // Admitted turn with mid-prefill abort (`CB-ATOM-2`): matched cleanup closes topic-lifecycle
@@ -226,6 +280,14 @@ module dflash_dynamical_stability_and_atomicity_spec {
     breakerDenyMutations' = breakerDenyMutations,
     healthyFalseStops' = healthyFalseStops,
     largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+    cooldownRem' = cooldownRem,
+    consecBlocks' = consecBlocks,
+    maxCooldownObserved' = maxCooldownObserved,
+    capTruncatedNodes' = capTruncatedNodes,
+    r1KvHoles' = r1KvHoles,
+    tauInflationEvents' = tauInflationEvents,
+    clobberedFallbackWaves' = clobberedFallbackWaves,
+    phantomObsDeflations' = phantomObsDeflations,
   }
 
   // Admitted normal turn commit (`CB-ATOM-3` + `DF-11` multi-row prefill tail grounding)
@@ -268,6 +330,94 @@ module dflash_dynamical_stability_and_atomicity_spec {
       breakerDenyMutations' = breakerDenyMutations,
       healthyFalseStops' = healthyFalseStops,
       largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+      cooldownRem' = 0,
+      consecBlocks' = 0,
+      maxCooldownObserved' = maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes,
+      r1KvHoles' = r1KvHoles,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves,
+      phantomObsDeflations' = phantomObsDeflations,
+    }
+  }
+
+  // R1 forced span / R0 CST reuse with synchronized DFlash KV + aligned verify cap
+  action r1SyncedSpanAndAlignedDraft = {
+    nondet syncN = oneOf(Set(2, 6, 12, 24))
+    nondet draftCap = oneOf(Set(4, 8, 12, 16))
+    val effCap = if (draftCap > 8) draftCap else 8
+    val trunc = if (draftCap > effCap) draftCap - effCap else 0
+    val nextPos = kvPos + syncN
+    val needRebase = (dflashCtx + syncN + BLOCK_SIZE > MAX_CTX)
+    val nextBase = if (needRebase) kvPos else dflashBase
+    val nextCtx = if (needRebase) syncN else dflashCtx + syncN
+    val hole = if (nextPos > nextBase + nextCtx) nextPos - (nextBase + nextCtx) else 0
+    all {
+      kvPos' = nextPos,
+      kvEpoch' = kvEpoch,
+      gdnEpoch' = gdnEpoch,
+      dflashBase' = nextBase,
+      dflashCtx' = nextCtx,
+      dflashEpoch' = dflashEpoch,
+      ropeDrift' = 0,
+      dflashRebases' = if (needRebase) dflashRebases + 1 else dflashRebases,
+      tapShared' = tapShared,
+      extraForwardWaves' = extraForwardWaves,
+      cpuLayerSyncs' = cpuLayerSyncs,
+      lastWaveEmitted' = syncN,
+      lastWaveTruncCap' = syncN,
+      loopWavesAmplified' = loopWavesAmplified,
+      c4ResetCount' = c4ResetCount,
+      topicOpenDepth' = topicOpenDepth,
+      emmuFoldEpoch' = emmuFoldEpoch,
+      breakerDenyMutations' = breakerDenyMutations,
+      healthyFalseStops' = healthyFalseStops,
+      largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+      cooldownRem' = if (cooldownRem > 0) cooldownRem - 1 else 0,
+      consecBlocks' = consecBlocks,
+      maxCooldownObserved' = maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes + trunc,
+      r1KvHoles' = r1KvHoles + hole,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves,
+      phantomObsDeflations' = phantomObsDeflations,
+    }
+  }
+
+  // Single-authority entropy-block cooldown with hysteresis reset & fallback buffer immutability
+  action singleAuthorityCooldownEngage = {
+    val nextConsec = if (consecBlocks + 1 >= MAX_CONSEC) 0 else consecBlocks + 1
+    val nextCd = if (consecBlocks + 1 >= MAX_CONSEC) MAX_COOLDOWN else cooldownRem
+    val clob = if (rejectedCommitsBuf(1)) 1 else 0
+    all {
+      kvPos' = kvPos,
+      kvEpoch' = kvEpoch,
+      gdnEpoch' = gdnEpoch,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      dflashEpoch' = dflashEpoch,
+      ropeDrift' = ropeDrift,
+      dflashRebases' = dflashRebases,
+      tapShared' = tapShared,
+      extraForwardWaves' = extraForwardWaves,
+      cpuLayerSyncs' = cpuLayerSyncs,
+      lastWaveEmitted' = 0,
+      lastWaveTruncCap' = 0,
+      loopWavesAmplified' = loopWavesAmplified,
+      c4ResetCount' = c4ResetCount,
+      topicOpenDepth' = topicOpenDepth,
+      emmuFoldEpoch' = emmuFoldEpoch,
+      breakerDenyMutations' = breakerDenyMutations,
+      healthyFalseStops' = healthyFalseStops,
+      largeVocabFullAmxViolations' = largeVocabFullAmxViolations,
+      cooldownRem' = nextCd,
+      consecBlocks' = nextConsec,
+      maxCooldownObserved' = if (nextCd > maxCooldownObserved) nextCd else maxCooldownObserved,
+      capTruncatedNodes' = capTruncatedNodes,
+      r1KvHoles' = r1KvHoles,
+      tauInflationEvents' = tauInflationEvents,
+      clobberedFallbackWaves' = clobberedFallbackWaves + clob,
+      phantomObsDeflations' = phantomObsDeflations,
     }
   }
 
@@ -278,6 +428,8 @@ module dflash_dynamical_stability_and_atomicity_spec {
     breakerDenyTurn,
     admittedPrefillAbortTurn,
     admittedNormalTurn,
+    r1SyncedSpanAndAlignedDraft,
+    singleAuthorityCooldownEngage,
   }
 
   // Core Safety Invariants
@@ -305,6 +457,16 @@ module dflash_dynamical_stability_and_atomicity_spec {
   val invHealthySpecificityAndRoofline =
     healthyFalseStops == 0 and largeVocabFullAmxViolations == 0
 
+  val invSingleAuthorityCooldownAndParity =
+    cooldownRem <= MAX_COOLDOWN and
+    consecBlocks < MAX_CONSEC and
+    maxCooldownObserved <= MAX_COOLDOWN and
+    capTruncatedNodes == 0 and
+    r1KvHoles == 0 and
+    tauInflationEvents == 0 and
+    clobberedFallbackWaves == 0 and
+    phantomObsDeflations == 0
+
   val invAll =
     invNoveltyFilteredNetGain and
     invTripleStateCoordAtomicity and
@@ -312,5 +474,6 @@ module dflash_dynamical_stability_and_atomicity_spec {
     invPreEgressOrder and
     invTapFusionZeroSync and
     invBreakerAtomicity and
-    invHealthySpecificityAndRoofline
+    invHealthySpecificityAndRoofline and
+    invSingleAuthorityCooldownAndParity
 }

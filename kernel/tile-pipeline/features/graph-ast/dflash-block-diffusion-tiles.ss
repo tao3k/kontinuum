@@ -722,10 +722,10 @@
         (decl float v0 (neg (f 1e+30))) (decl uint i0 (u 0))
         (decl float v1 (neg (f 1e+30))) (decl uint i1 (u 0))
         (for (decl uint i tid) (< i K_fr) (+= i (u 256))
-          (decl float raw_v (ref logits (+ lbase (call ulong i))))
-          (decl float v (?: (> softcap (f 0.0))
-                            (* softcap (call tanh (call clamp (/ raw_v softcap) (neg (f 20.0)) (f 20.0))))
-                            raw_v))
+          ;; Strict monotonicity of `s * tanh(x / s)` (`s > 0`): find raw Top-2 first
+          ;; (saving 524K `tanh` ops/wave) and apply `softcap` ONCE to `wv` & ONCE in Pass 2
+          ;; so `m = sTopV[0] == max_i cv_i` (zero double-softcap `p0` collapse!).
+          (decl float v (ref logits (+ lbase (call ulong i))))
           (if (> v v0)
             ((set! v1 v0) (set! i1 i0) (set! v0 v) (set! i0 i))
             ((if (> v v1) ((set! v1 v) (set! i1 i))))))

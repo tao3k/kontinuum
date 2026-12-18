@@ -13,6 +13,9 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/kernel/tile-lang/objects TileLoweringBase.)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
+                 emit-dflash-block-diffusion-tiles-ast)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
                  DFlashDrafterPolicy.
                  dflash-net-gain-admissible?
@@ -26,7 +29,15 @@
                  dflash-tap-grid-rows
                  dflash-prefill-ground-plan
                  dflash-tap-sample-fresh?
+                 dflash-aligned-verify-cap
+                 dflash-single-authority-cooldown
+                 dflash-kv-hole-size
+                 dflash-effective-step-obs-ms
+                 dflash-cooldown-next-state
                  stability-loop-evidence-sound?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
+                 dflash-rejected-draft-commits-buffer?
+                 dflash-build-entropy-tree!)
         (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
                  detect-periodic-token-tail?)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
@@ -159,4 +170,67 @@
       (let-values (((nb nc rs gn rb?) (dflash-prefill-ground-plan 0 200 235 35 16 1024)))
         (check nb => 0) (check nc => 235) (check rs => 0) (check gn => 35) (check rb? => #f))
       (let-values (((nb nc rs gn rb?) (dflash-prefill-ground-plan 0 0 300 128 16 1024)))
-        (check nb => 172) (check nc => 128) (check rs => 0) (check gn => 128) (check rb? => #t)))))
+        (check nb => 172) (check nc => 128) (check rs => 0) (check gn => 128) (check rb? => #t)))
+
+    (test-case "Single-authority cooldown, draft-verify cap parity, and all-regime KV contiguity"
+      ;; Single-authority cooldown strictly caps stall waves <= 8 (refutes 104-wave dual cooldown)
+      (check (dflash-single-authority-cooldown 8 8) => 8)
+      (check (dflash-single-authority-cooldown 4 8) => 4)
+      (check (dflash-single-authority-cooldown 104 8) => 8)
+      ;; Draft-verify cap parity prevents silent 12 -> 8 tree truncation on MoE streak < 2
+      (check (dflash-aligned-verify-cap 8 12 16 64) => 12)
+      (check (dflash-aligned-verify-cap 8 12 16 10) => 10)
+      (check (dflash-aligned-verify-cap 8 12 8 64) => 8)
+      ;; All-regime KV contiguity detects R1 hole (12) and confirms zero hole after sync
+      (check (dflash-kv-hole-size 140 0 128) => 12)
+      (check (dflash-kv-hole-size 140 0 140) => 0)
+      (check (dflash-kv-hole-size 580 409 171) => 0))
+
+    (test-case "RED-NEG-DF-DOUBLE-SOFTCAP: mg_dflash_block_topk_entropy_b applies softcap strictly once per value (exactly 2 tanh nodes)"
+      (let* ((ast  (emit-dflash-block-diffusion-tiles-ast TileLoweringBase.))
+             (topk (find (lambda (f) (and (pair? f) (eq? (cadr f) 'mg_dflash_block_topk_entropy_b))) ast))
+             (cnt  (let lp ((x topk))
+                     (cond ((eq? x 'tanh) 1)
+                           ((pair? x) (+ (lp (car x)) (lp (cdr x))))
+                           (else 0)))))
+        (check (and topk #t) => #t)
+        (check cnt => 2)))
+
+    (test-case "Rejected-draft buffer immutability & cooldown zero-phantom-obs / hysteresis reset"
+      ;; RejectedDraftBufferImmutability: rejected DFlash proposal must NOT clobber fallback buffer
+      (check (dflash-rejected-draft-commits-buffer? 0) => #f)
+      (check (dflash-rejected-draft-commits-buffer? 1) => #f)
+      (check (dflash-rejected-draft-commits-buffer? 4) => #t)
+      (let* ((bd 8)
+             (htoks (make-u32vector (* bd 2) 999))
+             (hmeta (make-f32vector (* bd 4) 0.10))
+             (ot    (s32vector 42 701 702 703 0 0 0 0))
+             (op    (s32vector -1 0 1 2 -1 -1 -1 -1)))
+        (let-values (((vn br el)
+                      (dflash-build-entropy-tree!
+                        42 htoks hmeta bd ot op 8 6.4 24.4
+                        (lambda (_B) 2.5) #t #f 0.03 0.60)))
+          (check vn => 1)
+          (check br => 0)
+          ;; Original fallback suffix tree [42, 701, 702, 703] / [-1, 0, 1, 2] MUST remain bit-identical!
+          (check (s32vector-ref ot 0) => 42)
+          (check (s32vector-ref ot 1) => 701)
+          (check (s32vector-ref ot 2) => 702)
+          (check (s32vector-ref ot 3) => 703)
+          (check (s32vector-ref op 0) => -1)
+          (check (s32vector-ref op 1) => 0)
+          (check (s32vector-ref op 2) => 1)
+          (check (s32vector-ref op 3) => 2)))
+      ;; CooldownZeroPhantomObserverCost: skipped wave MUST report 0.0 ms, never stale last-draft-ms
+      (check (dflash-effective-step-obs-ms #f 6.4) => 0.0)
+      (check (dflash-effective-step-obs-ms #t 6.4) => 6.4)
+      (check (dflash-effective-step-obs-ms #t -1.0) => 0.0)
+      ;; Cooldown engagement resets consec-blocks to 0 so post-cooldown probing gets a clean 3-strike window
+      (let-values (((c1 cd1) (dflash-cooldown-next-state #t 0 3 8)))
+        (check c1 => 1) (check cd1 => 0))
+      (let-values (((c2 cd2) (dflash-cooldown-next-state #t 1 3 8)))
+        (check c2 => 2) (check cd2 => 0))
+      (let-values (((c3 cd3) (dflash-cooldown-next-state #t 2 3 8)))
+        (check c3 => 0) (check cd3 => 8))
+      (let-values (((c0 cd0) (dflash-cooldown-next-state #f 2 3 8)))
+        (check c0 => 0) (check cd0 => 0)))))

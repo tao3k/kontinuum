@@ -28,7 +28,9 @@
                  dflash-prefill-ground-plan
                  dflash-tap-grid-rows
                  dflash-tap-sample-fresh?
-                 dflash-frspec-q4gpu-pack-admissible?)
+                 dflash-frspec-q4gpu-pack-admissible?
+                 dflash-effective-step-obs-ms
+                 dflash-cooldown-next-state)
         "features/jacobi-lookahead/types.ss"
         "features/jacobi-lookahead/engine.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
@@ -101,7 +103,7 @@
    (host-toks : :u32vector) (host-meta : :f32vector) (host-probs : :f32vector)
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum)
-   (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (last-draft-ms : :flonum) (last-el : :flonum)
+   (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (last-draft-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
    (tap-write-epoch : :fixnum) (tap-sampled-epoch : :fixnum)
@@ -178,7 +180,7 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0.72 0.0 1.0 0 1 0 0
+                0 0 0 0 0 0 0 0.72 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 -1))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -341,7 +343,7 @@
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
                         (%dflash-run-block-diffusion! eng 0)
-                        (set! e.total-blocks 0) (set! e.last-draft-ms 0.0) #t))))))))))))
+                        (set! e.total-blocks 0) (set! e.last-draft-ms 0.0) (set! e.last-obs-ms 0.0) #t))))))))))))
 
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
 (def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
@@ -556,6 +558,8 @@
                   (when rebased?
                     (set! e.ctx-len 0) (set! e.base-pos nb)
                     (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
+                  (when (fx> ground-n 1)
+                    (set! e.consec-blocks 0) (set! e.cooldown-rem 0))
                   (if (dflash-engine-ground-context-rows! eng #f ground-n row-start) ground-n 0))))))))))
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.
@@ -563,6 +567,7 @@
   (using (e eng :- dflash-block-engine)
     (let* ((tp (fxmax 0 target-pos)) (tot (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
       (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
+      (set! e.consec-blocks 0)
       (when (fx> tot tp)
         (let ((drop (fx- tot tp)))
           (if (fx<= drop e.pending-stash) (set! e.pending-stash (fx- e.pending-stash drop))
@@ -717,31 +722,36 @@
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
-    (%dflash-flush-stash! e)
-    (s32vector-set! out-toks 0 anchor-tok) (s32vector-set! out-pars 0 -1)
-    (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.block-size) e.max-ctx))
+    ;; Zero-phantom-obs & buffer immutability: default `last-obs-ms` to `0.0` and
+    ;; never mutate `out-toks`/`out-pars` unless a positive-ROI tree (`vn > 1`) commits.
+    (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
+    (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx))
       (values 1 0 1.0)
       (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0))
         (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
-        (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
-          (if (fl< dt-ms 0.0) (values 1 0 1.0)
-            (let-values (((vn br el)
-                          (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
-                            (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (entropy-governor-tau-for-width e.governor B))
-                            allow-branch? force-unthrottled? 0.03 e.max-obs-frac)))
-              (set! e.last-el el)
-              (if (fx<= vn 1)
-                (begin
-                  (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
-                  (set! e.consec-blocks (fx+ e.consec-blocks 1))
-                  (when (fx>= e.consec-blocks 3) (set! e.cooldown-rem 8))
-                  (values 1 0 1.0))
-                (begin
-                  (set! e.consec-blocks 0)
-                  (set! e.last-prop-n vn)
-                  (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                  (set! e.total-tree-forks (fx+ e.total-tree-forks br))
-                  (values vn br el))))))))))
+        (begin
+          (%dflash-flush-stash! e)
+          (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
+            (if (fl< dt-ms 0.0) (values 1 0 1.0)
+              (begin
+                (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms))
+                (let-values (((vn br el)
+                              (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
+                                (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (entropy-governor-tau-for-width e.governor B))
+                                allow-branch? force-unthrottled? 0.03 e.max-obs-frac)))
+                  (set! e.last-el el)
+                  (if (fx<= vn 1)
+                    (let-values (((nc ncd) (dflash-cooldown-next-state #t e.consec-blocks 3 8)))
+                      (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
+                      (set! e.consec-blocks nc)
+                      (when (fx> ncd 0) (set! e.cooldown-rem (fxmax e.cooldown-rem ncd)))
+                      (values 1 0 1.0))
+                    (let-values (((nc _ncd) (dflash-cooldown-next-state #f e.consec-blocks 3 8)))
+                      (set! e.consec-blocks nc)
+                      (set! e.last-prop-n vn)
+                      (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
+                      (set! e.total-tree-forks (fx+ e.total-tree-forks br))
+                      (values vn br el))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum) (acc-nodes #f)) => :void
   (using (e eng :- dflash-block-engine)
@@ -768,7 +778,7 @@
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
     (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0))
+    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.last-obs-ms 0.0))
   (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)

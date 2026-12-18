@@ -46,6 +46,11 @@
   dflash-tap-grid-rows
   dflash-prefill-ground-plan
   dflash-tap-sample-fresh?
+  dflash-aligned-verify-cap
+  dflash-single-authority-cooldown
+  dflash-kv-hole-size
+  dflash-effective-step-obs-ms
+  dflash-cooldown-next-state
   stability-loop-evidence-sound?
   (struct-out dflash-checkpoint-config)
   dflash-read-sibling-config
@@ -207,6 +212,43 @@
 ;; prevents counterfeit `d_obs = 0` from reading an unchanged cached tap buffer.
 (def (dflash-tap-sample-fresh? (tap-write-epoch : :fixnum) (last-sampled-epoch : :fixnum)) => :boolean
   (fx> tap-write-epoch last-sampled-epoch))
+
+;; Pure Draft-Verify Cap Parity law (bound 1-to-1 with `alignedVerifyCap`):
+;; ensures `effCap >= draftLen` whenever `draftLen <= min(hwLim, room)` so DFlash trees
+;; drafted up to `dflash-verify-cap` (e.g. 12) are never silently truncated to 8.
+(def (dflash-aligned-verify-cap (wave-cap : :fixnum) (draft-len : :fixnum)
+                                (hw-lim : :fixnum) (room : :fixnum)) => :fixnum
+  (fxmin (fxmax 1 hw-lim) (fxmin (fxmax 1 room) (fxmax wave-cap draft-len))))
+
+;; Pure Single-Authority Cooldown law (bound 1-to-1 with `singleAuthorityCooldownWaves`):
+;; strictly bounds stall waves to `<= max-cd` (refuting 104-wave dual-cooldown amplification).
+(def (dflash-single-authority-cooldown (inner-cd : :fixnum) (max-cd : :fixnum)) => :fixnum
+  (fxmax 0 (fxmin inner-cd max-cd)))
+
+;; Pure All-Regime KV Contiguity metric (bound 1-to-1 with `dflashKvHole`):
+;; returns 0 iff `base-pos + ctx-len >= kv-pos` across R0/R1/B=1/Tree transitions.
+(def (dflash-kv-hole-size (kv-pos : :fixnum) (base-pos : :fixnum) (ctx-len : :fixnum)) => :fixnum
+  (fxmax 0 (fx- kv-pos (fx+ base-pos ctx-len))))
+
+;; Pure Cooldown Zero-Phantom-Observer-Cost law (bound 1-to-1 with `effectiveStepObsMs`):
+;; strictly returns `0.0` whenever GPU diffusion was skipped (e.g. cooldown), preventing
+;; stale `last-draft-ms` from deflating `t1-ms-ewma` and inflating `tau(B)` / `c_obs`.
+(def (dflash-effective-step-obs-ms (did-run? : :boolean) (measured-ms : :flonum)) => :flonum
+  (if did-run? (flmax 0.0 measured-ms) 0.0))
+
+;; Pure Bounded Cooldown & Hysteresis Reset law (bound 1-to-1 with `cooldownNextState`):
+;; resets `consec` to `0` once cooldown engages (`nc >= max-consec`) so post-cooldown
+;; probes receive a clean `max-consec` window instead of permanent 1-strike re-locking.
+(def (dflash-cooldown-next-state (blocked? : :boolean) (consec : :fixnum)
+                                 (max-consec : :fixnum) (cd-waves : :fixnum))
+  (if (not blocked?)
+    (values 0 0)
+    (let ((nc (fx+ (fxmax 0 consec) 1))
+          (mc (fxmax 1 max-consec))
+          (cw (fxmax 0 cd-waves)))
+      (if (fx>= nc mc)
+        (values 0 cw)
+        (values nc 0)))))
 
 ;; Pure `ADS-SPEC-1` specificity / non-interference guard (bound 1-to-1 with
 ;; `stabilityLoopEvidenceSound`): healthy non-periodic diverse token windows NEVER

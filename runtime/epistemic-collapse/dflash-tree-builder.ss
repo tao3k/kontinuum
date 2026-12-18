@@ -25,6 +25,7 @@
         "eagle-safetensors-loader.ss")
 
 (export
+  dflash-rejected-draft-commits-buffer?
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-build-synthetic-safetensors
@@ -66,9 +67,16 @@
               (lp (fx+ k 1) pi2 el2 k gain el2)
               (lp (fx+ k 1) pi2 el2 best-k best-g best-el))))))))
 
+;; Pure Rejected-Draft Buffer Immutability guard (bound 1-to-1 with `rejectedDraftCommitsBuffer`):
+;; caller `out-toks`/`out-pars` MUST NOT be mutated unless `selected-width > 1`.
+(def (dflash-rejected-draft-commits-buffer? (selected-width : :fixnum)) => :boolean
+  (fx> selected-width 1))
+
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)
 ;; from parallel diffusion Top-2 readback `host-toks[2*r + {0,1}]` and `host-meta[4*r + {0,1}]`.
+;; Preserves caller `out-toks`/`out-pars` bit-identically whenever the candidate tree is
+;; rejected (`best-k <= 1`), preventing fallback buffer clobber (`RejectedDraftBufferImmutability`).
 ;; Returns `(values v-n branch-count expected-el)`.
 (def (dflash-build-entropy-tree! (anchor-tok : :fixnum)
                                  (host-toks : :u32vector)
@@ -88,18 +96,20 @@
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
          (c-obs (fl/ (flmax 0.0 obs-ms) t1)))
-    (s32vector-set! out-toks 0 anchor-tok)
-    (s32vector-set! out-pars 0 -1)
     (if (or (fx<= lim 1) (fx<= bd 1)
             (and (not force-unthrottled?) (fl> c-obs max-obs-frac)))
       (values 1 0 1.0)
-      (let* ((ns       (fx- bd 1))
-             (pi-sp    (make-f64vector bd 1.0))
-             (sp-idx   (make-s32vector bd -1))
-             (sp-used  (make-u8vector bd 0))
-             (fk-used  (make-u8vector bd 0))
-             (node-el  (make-f64vector lim 1.0))
-             (node-br  (make-s32vector lim 0)))
+      (let* ((ns        (fx- bd 1))
+             (cand-toks (make-s32vector lim 0))
+             (cand-pars (make-s32vector lim -1))
+             (pi-sp     (make-f64vector bd 1.0))
+             (sp-idx    (make-s32vector bd -1))
+             (sp-used   (make-u8vector bd 0))
+             (fk-used   (make-u8vector bd 0))
+             (node-el   (make-f64vector lim 1.0))
+             (node-br   (make-s32vector lim 0)))
+        (s32vector-set! cand-toks 0 anchor-tok)
+        (s32vector-set! cand-pars 0 -1)
         (s32vector-set! sp-idx 0 0)
         (u8vector-set! sp-used 0 1)
         (do ((r 1 (fx+ r 1))) ((fx>= r bd))
@@ -135,16 +145,16 @@
                   ;; Dedup sibling `(best-par, best-tok)` defensively
                   (let ((dup? (let dlp ((i (fx+ best-par 1)))
                                 (cond ((fx>= i added) #f)
-                                      ((and (fx= (s32vector-ref out-pars i) best-par)
-                                            (fx= (s32vector-ref out-toks i) best-tok)) #t)
+                                      ((and (fx= (s32vector-ref cand-pars i) best-par)
+                                            (fx= (s32vector-ref cand-toks i) best-tok)) #t)
                                       (else (dlp (fx+ i 1)))))))
                     (if dup?
                       (if (fx= best-kind 1)
                         (u8vector-set! sp-used best-r 1)
                         (u8vector-set! fk-used best-r 1))
                       (begin
-                        (s32vector-set! out-toks added best-tok)
-                        (s32vector-set! out-pars added best-par)
+                        (s32vector-set! cand-toks added best-tok)
+                        (s32vector-set! cand-pars added best-par)
                         (if (fx= best-kind 1)
                           (begin
                             (u8vector-set! sp-used best-r 1)
@@ -157,28 +167,36 @@
                         (s32vector-set! node-br added br-acc)
                         (set! added (fx+ added 1))))
                     (build (fx+ step 1)))))))
-          (if force-unthrottled?
-            (values added (s32vector-ref node-br (fx- added 1))
-                    (f64vector-ref node-el (fx- added 1)))
-            ;; Select exact optimal tape-aligned tree width `k* in {4, 8, 12, 16}` (or `added`
-            ;; when `added < 4`) under Maxwell's Demon — avoids `O(B)` arbitrary-width tape misses
-            ;; and Coupon-Collector traps at `B in {5, 6, 7}` below Grouped-GEMM threshold!
-            (let lp ((ks (if (fx< added 4) (list added) '(4 8 12 16)))
-                     (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
-              (if (null? ks)
-                (values best-k best-br best-el)
-                (let ((k (:- (car ks) :fixnum)))
-                  (if (or (fx<= k 1) (fx> k added))
-                    (lp (cdr ks) best-k best-g best-el best-br)
-                    (let* ((el-k  (f64vector-ref node-el (fx- k 1)))
-                           (br-k  (s32vector-ref node-br (fx- k 1)))
-                           (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
-                           (gain  (fl/ el-k (fl+ tau-b c-obs))))
-                      ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
-                      ;; `E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (never double-penalizes positive-ROI drafts).
-                      (if (and (fl<= c-obs max-obs-frac) (fl> el-k 1.0) (fl> gain best-g))
-                        (lp (cdr ks) k gain el-k br-k)
-                        (lp (cdr ks) best-k best-g best-el best-br)))))))))))))
+          (let-values (((res-n res-br res-el)
+                        (if force-unthrottled?
+                          (values added (s32vector-ref node-br (fx- added 1))
+                                  (f64vector-ref node-el (fx- added 1)))
+                          ;; Select exact optimal tape-aligned tree width `k* in {4, 8, 12, 16}` (or `added`
+                          ;; when `added < 4`) under Maxwell's Demon — avoids `O(B)` arbitrary-width tape misses
+                          ;; and Coupon-Collector traps at `B in {5, 6, 7}` below Grouped-GEMM threshold!
+                          (let lp ((ks (if (fx< added 4) (list added) '(4 8 12 16)))
+                                   (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
+                            (if (null? ks)
+                              (values best-k best-br best-el)
+                              (let ((k (:- (car ks) :fixnum)))
+                                (if (or (fx<= k 1) (fx> k added))
+                                  (lp (cdr ks) best-k best-g best-el best-br)
+                                  (let* ((el-k  (f64vector-ref node-el (fx- k 1)))
+                                         (br-k  (s32vector-ref node-br (fx- k 1)))
+                                         (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
+                                         (gain  (fl/ el-k (fl+ tau-b c-obs))))
+                                    ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
+                                    ;; `E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (never double-penalizes positive-ROI drafts).
+                                    (if (and (fl<= c-obs max-obs-frac) (fl> el-k 1.0) (fl> gain best-g))
+                                      (lp (cdr ks) k gain el-k br-k)
+                                      (lp (cdr ks) best-k best-g best-el best-br))))))))))
+            ;; Atomic commit: only write `out-toks`/`out-pars` when `res-n > 1` so rejected
+            ;; proposals leave any winning fallback tree (`suffix`/`trace-jit`/`epistemic-ctx`) intact!
+            (when (dflash-rejected-draft-commits-buffer? res-n)
+              (do ((i 0 (fx+ i 1))) ((fx>= i res-n))
+                (s32vector-set! out-toks i (s32vector-ref cand-toks i))
+                (s32vector-set! out-pars i (s32vector-ref cand-pars i))))
+            (values res-n res-br res-el)))))))
 
 ;; Pure-Scheme synthetic `.safetensors` builder (`F16` weights) for zero-Python PBT & silicon harness.
 ;; Supports optional HuggingFace `model.` prefix and Qwen3/Qwen3.5 per-head `q_norm`/`k_norm` (`hd <= 256`).

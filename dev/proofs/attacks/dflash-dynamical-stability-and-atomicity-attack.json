@@ -153,6 +153,78 @@
       "expected_outcome": "tapGridRows = min(B, 128) and dflashPrefillGroundPlan grounds full prompt tail with newBase + newCtx = kvPos",
       "lean_theorem": "red_neg_df11_b_gt_16_grid_mismatch_and_1row_starvation_refuted",
       "quint_invariant": "invTripleStateCoordAtomicity"
+    },
+    {
+      "id": "RED-NEG-DF-COOLDOWN-104",
+      "law": "SingleAuthorityCooldown",
+      "title": "Dual independent cooldown counters in tree-grammar-driver (df-skip-rem=12) and dflash-block-drafter (cooldown-rem=8) interact multiplicatively into a 104-wave (52-wave on loop veto) speculation blackout",
+      "bad_state": { "outer_skip": 12, "inner_cooldown": 8, "effective_stall_waves": 104 },
+      "expected_outcome": "Single-authority cooldown owned exclusively by dflash-block-drafter strictly caps stall waves <= 8",
+      "lean_theorem": "red_neg_df_double_cooldown_104_starvation_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
+    },
+    {
+      "id": "RED-NEG-DF-CAP-TRUNC-12-8",
+      "law": "DraftVerifyCapParity",
+      "title": "DFlash drafts 12-node tree (dflash-verify-cap=12) while tree-grammar-driver passes MoE wave-cap=8 (streak<2), silently truncating 4 drafted nodes and poisoning entropy-governor tau(12)",
+      "bad_state": { "draft_len": 12, "verify_cap": 8, "truncated_nodes": 4 },
+      "expected_outcome": "alignedVerifyCap >= draftLen preserves all 12 nodes (truncated_nodes = 0) and unbiased governor width",
+      "lean_theorem": "red_neg_df_cap_truncation_12_to_8_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
+    },
+    {
+      "id": "RED-NEG-DF-TAU-INFLATION",
+      "law": "UnbiasedWaveLatencyAccounting",
+      "title": "Measuring target verification wall-clock AFTER dflash-engine-commit-wave! bills DFlash grounding latency into target tau(B), overestimating tau(B) and suppressing speculation",
+      "bad_state": { "target_verify_us": 27400, "dflash_ground_us": 2600, "post_commit_reported_us": 30000 },
+      "expected_outcome": "Pre-commit timing isolates pure target verification latency (27400 us) before DFlash commit",
+      "lean_theorem": "red_neg_df_tau_ground_inflation_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
+    },
+    {
+      "id": "RED-NEG-DF-R1-KV-HOLE",
+      "law": "AllRegimeKvContiguity",
+      "title": "Advancing target kvPos via R1 forced span, R1 fused tree, R0 CST reuse, or pb-session-flush! without syncing DFlash KV leaves permanent RoPE coordinate holes",
+      "bad_state": { "kv_pos": 140, "dflash_base": 0, "dflash_ctx": 128, "r1_kv_hole": 12 },
+      "expected_outcome": "All KV-advancing regimes sync DFlash KV so basePos + ctxLen == kvPos (hole = 0)",
+      "lean_theorem": "red_neg_df_r1_kv_hole_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
+    },
+    {
+      "id": "RED-NEG-BUILD-UNBUNDLED-DLOPEN",
+      "law": "NativeBundleBuildInvariant",
+      "title": "Explicit cas: #t in build.ss bypasses native std/make single-image libgerbil-bundle.o1, emitting 1200+ loose .o1 files that trigger macOS dyld4 O(N^2) load-lock stall (719400 pairwise checks, 5 min startup)",
+      "bad_state": { "loaded_o1_count": 1200, "pairwise_lock_ops": 719400 },
+      "expected_outcome": "Native std/make single-image bundle + delta caps package dlopen to <= 2 (<= 1 pairwise check)",
+      "lean_theorem": "native_bundle_o1_eliminates_quadratic_dyld4_cliff",
+      "quint_invariant": "invAll"
+    },
+    {
+      "id": "RED-NEG-DF-DOUBLE-SOFTCAP",
+      "law": "SingleSoftcapPartitionExactness",
+      "title": "Applying softcap twice in mg_dflash_block_topk_entropy_b (once in Pass 1 and again to sTopV[k]) shifts m = 20.3 below cv_max = 24.7, inflating Z by exp(4.4) ~= 81x and collapsing p0 from 0.88 to 0.0028 (100% DFlash entropy blocking)",
+      "bad_state": { "cv_max_milli": 24700, "double_softcap_m_milli": 20300, "shift_error_milli": 4400 },
+      "expected_outcome": "Raw argmax in Pass 1 + single softcap on wv and Pass 2 yields shift_error_milli = 0 and exact p0 = 1/Z",
+      "lean_theorem": "red_neg_df_double_softcap_partition_collapse_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-REJECTED-BUFFER-CLOBBER",
+      "law": "RejectedDraftBufferImmutability",
+      "title": "Mutating caller v-toks-buf/v-pars-buf in-place inside dflash-build-entropy-tree! before confirming best-k > 1 clobbers winning suffix/trace-jit/epistemic-ctx fallback trees on entropy-blocked waves (turning guaranteed 4/4 suffix hits into 1/4 misses)",
+      "bad_state": { "fallback_sig": 4040, "rejected_draft_sig": 9999, "selected_width": 1 },
+      "expected_outcome": "Scratch-buffer tree construction commits out-toks/out-pars strictly iff selected_width > 1, preserving fallback buffer bit-identically",
+      "lean_theorem": "red_neg_df_rejected_buffer_clobber_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
+    },
+    {
+      "id": "RED-NEG-DF-COOLDOWN-PHANTOM-OBS-DEFLATION",
+      "law": "CooldownZeroPhantomObserverCost",
+      "title": "Reporting stale last-draft-ms (6.4 ms) on skipped cooldown waves subtracts 6.4 ms from B=1 latency for 8 consecutive waves, deflating t1-ms-ewma by ~20% and inflating tau(B)/c_obs by +25%; unreset consec-blocks then re-locks 8-wave cooldown on every single subsequent miss",
+      "bad_state": { "wave_us": 25800, "stale_draft_us": 6400, "deflated_b1_us": 19400, "consec_after_engage": 3 },
+      "expected_outcome": "Cooldown skips report obs_ms = 0.0 (preserving observed B=1 = 25800 us) and cooldown engagement resets consec_blocks to 0",
+      "lean_theorem": "red_neg_df_cooldown_phantom_obs_deflation_refuted",
+      "quint_invariant": "invSingleAuthorityCooldownAndParity"
     }
   ]
 }
