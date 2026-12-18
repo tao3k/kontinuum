@@ -209,6 +209,13 @@
     (evolution
       +probationary-distiller)
     (epistemic-attention)
+    (dynamical-stability
+      +budget-envelope
+      +phase-governor
+      +speculative-loop-veto
+      +novelty-conservation
+      +scoped-endorser
+      +wavefront-bridge)
     (oopp-prefill)
     (residency
       +execution-residency

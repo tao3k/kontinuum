@@ -7,8 +7,21 @@
   emit-hc-ssm-gdn-ser-ast
 )
 
-(def (emit-hc-ssm-gdn-ser-ast)
-  '(
+(def (%gdn-ser-rho->log-decay-ceil (rho : :flonum)) => :flonum
+  (let ((r (flmax 1.0e-6 (flmin 0.999999 rho))))
+    (let red ((x r) (k 0))
+      (if (fl< x 0.5)
+        (red (fl* x 2.0) (fx+ k 1))
+        (let* ((u  (fl/ (fl- 1.0 x) (fl+ 1.0 x)))
+               (u2 (fl* u u)))
+          (let lp ((term u) (n 1) (acc 0.0))
+            (if (fx> n 31)
+              (flmin -1.0e-6 (fl- (fl* -2.0 acc) (fl* (exact->inexact k) 0.6931471805599453)))
+              (lp (fl* term u2) (fx+ n 2) (fl+ acc (fl/ term (exact->inexact n)))))))))))
+
+(def (emit-hc-ssm-gdn-ser-ast (gdn_rho_max 0.999999) (gdn_log_decay_floor -87.0))
+  (let ((gdn_log_decay_ceil (%gdn-ser-rho->log-decay-ceil gdn_rho_max)))
+  `(
     (kernel mg_gdn_recurrence_b (((device const float *) qkv_gate (buffer 0))
   ((device const float *) ba (buffer 1))
   ((device const float *) ssm_a (buffer 2))
@@ -56,7 +69,7 @@
                 (set! (ref k_sh j) (ref qb (+ (* (+ nk hk) (u 128)) j)))))
             (tg-barrier)
             (decl float beta (call mg_sig (ref bab hv)))
-            (decl float decay (call exp (* s_a (call mg_softplus (+ (ref bab (+ nv hv)) dtb)))))
+            (decl float decay (call exp (call clamp (* s_a (call mg_softplus (+ (ref bab (+ nv hv)) dtb))) (f ,gdn_log_decay_floor) (f ,gdn_log_decay_ceil))))
             (decl float pred_p (f 0.0))
             (pragma-unroll)
             (for (decl uint r (u 0)) (< r (u 32)) (++ r)
@@ -109,7 +122,7 @@
         (decl float z_j (ref qb (+ (* (+ (+ (* (u 2) nk) nv) hv) dk) j)))
         (tg-barrier)
         (decl float beta (call mg_sig (ref bab hv)))
-        (decl float decay (call exp (* s_a (call mg_softplus (+ (ref bab (+ nv hv)) dtb)))))
+        (decl float decay (call exp (call clamp (* s_a (call mg_softplus (+ (ref bab (+ nv hv)) dtb))) (f ,gdn_log_decay_floor) (f ,gdn_log_decay_ceil))))
         (decl float pred (f 0.0))
         (for (decl uint i (int 0)) (< i dk) (++ i)
           (decl float s (* (ref S (+ (* i dk) j)) decay))
@@ -130,5 +143,5 @@
         (decl float gg (?: (== gate_act (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
         (set! (ref y_out (+ (* (+ (* b nv) hv) dk) j)) (* (* (* yj inv) nw) gg))
         (tg-barrier))))
-)
+))
 
