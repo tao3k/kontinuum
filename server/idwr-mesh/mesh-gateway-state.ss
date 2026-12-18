@@ -54,6 +54,11 @@
         mesh-gateway-dynamic-config-gen
         mesh-gateway-dynamic-config-syncs
         mesh-gateway-sync-dynamic-config!
+        mesh-gateway-stability-bridge
+        mesh-gateway-stability-enabled?
+        mesh-gateway-stability-config-gen
+        mesh-gateway-attach-stability-bridge!
+        mesh-gateway-sync-stability-config!
         mesh-gateway-default-model-id
         mesh-gateway-find-model-spec
         mesh-gateway-phase
@@ -89,11 +94,25 @@
 (import (only-in :clan/poo/object .def .@)
         :std/sync/atomic
         :std/sync/completion
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?
-                 dynamic-config-active-gen)
+                 dynamic-config-domain-ids
+                 dynamic-config-active-gen
+                 dynamic-config-active-desc)
+        (only-in :tao3k/kontinuum/profiles/config/dynamical-stability
+                 dynamical-stability-desc?
+                 dynamical-stability-desc-enabled
+                 dynamical-stability-desc-auto-enable-abliterated)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-abliterated?)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+                 stability-wavefront-bridge?
+                 create-stability-wavefront-bridge
+                 stability-bridge-sync-config-desc!
+                 stability-bridge-stats)
         (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
@@ -149,6 +168,9 @@
    dynamic-config-ab
    dynamic-config-gen-af
    dynamic-config-syncs-af
+   stability-bridge-ab
+   stability-enabled-ab
+   stability-config-gen-af
    stats-snap-ab
    stats-publish-mtx
    drain-comp-ab)
@@ -184,6 +206,9 @@
       (make-atomic-box #f)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
+      (make-atomic-box #f)
+      (make-atomic-box #f)
+      (make-atomic-fxbox 0)
       (make-atomic-box snap)
       (make-completion-fifo-gate 'mesh-gateway-stats-publish)
       (make-atomic-box #f))))
@@ -205,32 +230,94 @@
 (def (mesh-gateway-dynamic-config-syncs ctrl)
   (atomic-fxbox-ref (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) (memory-order acquire)))
 
-;; Serialized monotonic generation check: refreshes active model catalog iff
-;; `models` domain gen strictly advanced, preventing concurrent stale-model overwrites.
-(def (mesh-gateway-sync-dynamic-config! ctrl (path-bindings '())) => :boolean
+(def (mesh-gateway-stability-bridge ctrl)
+  (atomic-box-ref (mesh-gateway-ctrl-stability-bridge-ab ctrl) (memory-order acquire)))
+
+(def (mesh-gateway-stability-enabled? ctrl) => :boolean
+  (and (atomic-box-ref (mesh-gateway-ctrl-stability-enabled-ab ctrl) (memory-order acquire))
+       (stability-wavefront-bridge? (mesh-gateway-stability-bridge ctrl))
+       #t))
+
+(def (mesh-gateway-stability-config-gen ctrl) => :fixnum
+  (atomic-fxbox-ref (mesh-gateway-ctrl-stability-config-gen-af ctrl) (memory-order acquire)))
+
+(def (mesh-gateway-attach-stability-bridge! ctrl br (enabled? #t)) => :boolean
+  (if (not (stability-wavefront-bridge? br))
+    #f
+    (begin
+      (atomic-box-set! (mesh-gateway-ctrl-stability-bridge-ab ctrl) br (memory-order release))
+      (atomic-box-set! (mesh-gateway-ctrl-stability-enabled-ab ctrl) (and enabled? #t) (memory-order release))
+      #t)))
+
+;; Sync opt-in `'dynamical-stability` domain from attached `dynamic-config-runtime` (`ADS-8`).
+(def (mesh-gateway-sync-stability-config! ctrl) => :boolean
   (let ((rt (mesh-gateway-dynamic-config ctrl)))
-    (if (not (dynamic-config-runtime? rt))
+    (if (or (not (dynamic-config-runtime? rt))
+            (not (memq 'dynamical-stability (dynamic-config-domain-ids rt))))
       #f
-      (let ((cur-gen (dynamic-config-active-gen rt 'models))
-            (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
+      (let ((cur-gen (dynamic-config-active-gen rt 'dynamical-stability))
+            (old-gen (mesh-gateway-stability-config-gen ctrl)))
         (if (fx<= cur-gen old-gen)
           #f
           (and (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
                  (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
-                        (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
-                        (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
+                        (cur-gen2 (if (and (dynamic-config-runtime? rt2)
+                                           (memq 'dynamical-stability (dynamic-config-domain-ids rt2)))
+                                    (dynamic-config-active-gen rt2 'dynamical-stability)
+                                    -1))
+                        (old-gen2 (mesh-gateway-stability-config-gen ctrl)))
                    (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
                      #f
-                     (let ((next-models (mesh-gateway-models-from-dynamic-config
-                                          rt2 path-bindings (mesh-gateway-active-models ctrl))))
-                       (if (pair? next-models)
-                         (begin
-                           (mesh-gateway-set-active-models! ctrl next-models)
-                           (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen2 (memory-order release))
-                           (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
-                           #t)
-                         #f)))))
+                     (let ((desc (dynamic-config-active-desc rt2 'dynamical-stability)))
+                       (when (dynamical-stability-desc? desc)
+                         (let* ((auto-ab? (and (dynamical-stability-desc-auto-enable-abliterated desc)
+                                               (let lp ((ms (mesh-gateway-active-models ctrl)))
+                                                 (and (pair? ms)
+                                                      (let* ((pid (mesh-gateway-model-spec-profile-id (car ms)))
+                                                             (prf (and (symbol? pid) (resolve-model-profile pid))))
+                                                        (or (model-profile-abliterated? prf)
+                                                            (lp (cdr ms))))))))
+                                (en? (or (dynamical-stability-desc-enabled desc) auto-ab?)))
+                           (if en?
+                             (let ((br (or (mesh-gateway-stability-bridge ctrl)
+                                           (create-stability-wavefront-bridge))))
+                               (when (stability-bridge-sync-config-desc! br desc)
+                                 (atomic-box-set! (mesh-gateway-ctrl-stability-bridge-ab ctrl) br (memory-order release))
+                                 (atomic-box-set! (mesh-gateway-ctrl-stability-enabled-ab ctrl) #t (memory-order release))))
+                             (atomic-box-set! (mesh-gateway-ctrl-stability-enabled-ab ctrl) #f (memory-order release)))))
+                       (atomic-fxbox-set! (mesh-gateway-ctrl-stability-config-gen-af ctrl) cur-gen2 (memory-order release))
+                       #t))))
                #t))))))
+
+;; Serialized monotonic generation check: refreshes active model catalog & opt-in
+;; `dynamical-stability` domain whenever their generations strictly advance.
+(def (mesh-gateway-sync-dynamic-config! ctrl (path-bindings '())) => :boolean
+  (let* ((stab-synced? (mesh-gateway-sync-stability-config! ctrl))
+         (rt (mesh-gateway-dynamic-config ctrl))
+         (models-synced?
+           (if (not (dynamic-config-runtime? rt))
+             #f
+             (let ((cur-gen (dynamic-config-active-gen rt 'models))
+                   (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
+               (if (fx<= cur-gen old-gen)
+                 #f
+                 (and (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
+                        (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
+                               (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
+                               (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
+                          (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
+                            #f
+                            (let ((next-models (mesh-gateway-models-from-dynamic-config
+                                                 rt2 path-bindings (mesh-gateway-active-models ctrl))))
+                              (if (pair? next-models)
+                                (begin
+                                  (mesh-gateway-set-active-models! ctrl next-models)
+                                  (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen2 (memory-order release))
+                                  (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
+                                  #t)
+                                #f)))))
+                      #t))))))
+    (or models-synced? stab-synced?)))
 
 (def (mesh-gateway-attach-dynamic-config! ctrl rt (path-bindings '())) => :boolean
   (if (not (dynamic-config-runtime? rt))
@@ -238,6 +325,7 @@
     (begin
       (atomic-box-set! (mesh-gateway-ctrl-dynamic-config-ab ctrl) rt (memory-order release))
       (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) -1 (memory-order release))
+      (atomic-fxbox-set! (mesh-gateway-ctrl-stability-config-gen-af ctrl) -1 (memory-order release))
       (mesh-gateway-sync-dynamic-config! ctrl path-bindings))))
 
 (def (mesh-gateway-default-model-id ctrl)
@@ -607,7 +695,27 @@
       (gpu-lock-faults          . ,(mesh-gateway-gpu-lock-faults ctrl))
       (sse-offlock-chunks       . ,(mesh-gateway-sse-offlock-chunks ctrl))
       (dynamic-config-gen       . ,(mesh-gateway-dynamic-config-gen ctrl))
-      (dynamic-config-syncs     . ,(mesh-gateway-dynamic-config-syncs ctrl)))))
+      (dynamic-config-syncs     . ,(mesh-gateway-dynamic-config-syncs ctrl))
+      (stability-enabled        . ,(mesh-gateway-stability-enabled? ctrl))
+      (stability-config-gen     . ,(mesh-gateway-stability-config-gen ctrl))
+      ,@(let ((br (mesh-gateway-stability-bridge ctrl)))
+          (if (stability-wavefront-bridge? br)
+            (let* ((st (stability-bridge-stats br))
+                   (g  (lambda (k d) (let ((p (assq k st))) (if p (cdr p) d)))))
+              `((stability-waves            . ,(g 'waves-observed 0))
+                (stability-rollbacks        . ,(g 'rollbacks-count 0))
+                (stability-span-masks       . ,(g 'span-masks-count 0))
+                (stability-vetoed-drafts    . ,(g 'vetoed-drafts-count 0))
+                (stability-config-rejects   . ,(g 'config-rejects-count 0))
+                (stability-committed-egress . ,(g 'committed-egress 0))
+                (stability-invariant-ok     . ,(g 'invariant-ok? #t))))
+            '((stability-waves            . 0)
+              (stability-rollbacks        . 0)
+              (stability-span-masks       . 0)
+              (stability-vetoed-drafts    . 0)
+              (stability-config-rejects   . 0)
+              (stability-committed-egress . 0)
+              (stability-invariant-ok     . #t)))))))
 
 ;; Fault-isolated reverse-order cleanup for partial initialization or teardown.
 ;; `cleanups` is a list of zero-arg thunks pushed in open order (LIFO unwind).

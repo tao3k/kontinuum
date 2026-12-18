@@ -399,7 +399,8 @@
       +host-simd-fabric
       +host-os-governor
       +epoch-burst
-      +gguf-tokenizer)
+      +gguf-tokenizer
+      +dynamical-stability)
     (actor-protocol)
     (delta-strata)
     (scheduler-plane

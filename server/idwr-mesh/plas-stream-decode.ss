@@ -49,6 +49,15 @@
         :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/types
+                 make-stability-step-evidence)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
+                 detect-periodic-token-tail?)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+                 stability-wavefront-bridge?
+                 stability-bridge-step-wave!
+                 stability-bridge-commit-partial-wave!
+                 stability-bridge-advance-egress!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file))
 
 ;; Strong-Typed `json-proto` Policy Contract for Live Evolution Agents.
@@ -371,7 +380,8 @@
 (def (plas-run-stream-decode! slot prompt
                               policy: (p-policy #f)
                               policy-override: (p-override #f)
-                              repo-root: (repo-root "."))
+                              repo-root: (repo-root ".")
+                              stability-bridge: (stab-br #f))
   (let* ((model-id   (.@ slot id))
          (base-pol   (or p-policy (stream-policy-for-model model-id)))
          (pol        (if p-override
@@ -544,6 +554,20 @@
                                     (rlp (fx+ k 1)))))))
                           (alp (fx+ a 1))))
                       ;; 3d. Emit real OpenAI-compatible SSE chunks for all committed block tokens!
+                      (when (stability-wavefront-bridge? stab-br)
+                        (let* ((a0-buf (make-s32vector H-blk 0))
+                               (_      (do ((k 0 (fx+ k 1))) ((fx>= k H-blk))
+                                         (s32vector-set! a0-buf k (u32vector-ref spec-toks (fx* (+ t0 k) batch-actors)))))
+                               (per?   (detect-periodic-token-tail? a0-buf H-blk 8 2))
+                               (ev     (make-stability-step-evidence
+                                         #f #f per? per? (not per?) (if per? 2 0) t0 #t)))
+                          (stability-bridge-step-wave!
+                            stab-br ev
+                            d-obs: (if per? 0 64)
+                            periodic-draft-span?: per?
+                            raw-draft-len: (fxmax 0 (fx- H-blk 1)))
+                          (when (fx> H-blk 1)
+                            (stability-bridge-commit-partial-wave! stab-br (fx- H-blk 1) (fx- H-blk 1)))))
                       (let klp ((k 0))
                         (when (fx< k H-blk)
                           (let alp ((a 0))
@@ -557,7 +581,9 @@
                                 (when (fx= a 0)
                                   (set! actor0-pieces (cons pc actor0-pieces))))
                               (alp (fx+ a 1))))
-                          (klp (fx+ k 1))))))
+                          (klp (fx+ k 1))))
+                      (when (stability-wavefront-bridge? stab-br)
+                        (stability-bridge-advance-egress! stab-br (+ t0 H-blk)))))
                   (blp (+ t0 H-blk)))))
             (let* ((spec-ms  (- (%now-ms) t0-spec))
                    ;; 4. Live SRFI-226 Adversarial Rollback Drill (proves `abort-to-control-prompt`

@@ -8,8 +8,6 @@
         (only-in "./types.ss" PhaseGovernorFeatureContract)
         (only-in "./objects.ss" EnablePhaseGovernor))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

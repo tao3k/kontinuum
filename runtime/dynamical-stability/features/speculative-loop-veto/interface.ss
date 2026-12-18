@@ -8,8 +8,6 @@
         (only-in "./types.ss" SpeculativeLoopVetoFeatureContract)
         (only-in "./objects.ss" EnableSpeculativeLoopVeto))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

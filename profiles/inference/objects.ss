@@ -36,6 +36,7 @@
         model-profile-checkpoint-relpath
         model-profile-decision-head-relpath
         model-profile-expert-residency-profile
+        model-profile-abliterated?
         ProfileBase.
         ModelProfile.
         HardwareProfile.
@@ -353,6 +354,11 @@
        (.has? prof expert-residency-profile)
        (let ((ep (.@ prof expert-residency-profile)))
          (and (object? ep) ep))))
+
+(def (model-profile-abliterated? prof) => :boolean
+  (and (object? prof)
+       (.has? prof abliterated)
+       (and (.@ prof abliterated) #t)))
 
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))

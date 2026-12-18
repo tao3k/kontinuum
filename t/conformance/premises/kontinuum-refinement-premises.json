@@ -707,6 +707,7 @@
         { "tag": "abliterated-regime", "pat": "classify-abliterated-step-regime" },
         { "tag": "poincare-telemetry", "pat": "poincare-step-telemetry" },
         { "tag": "two-zone-novelty", "pat": "two-zone-novelty" },
+        { "tag": "novelty-conservation", "pat": "novelty-conservation" },
         { "tag": "speculative-loop-veto", "pat": "speculative-loop-veto" }
       ]
     },
@@ -751,7 +752,10 @@
             "zero-std-abliterated-domain-leakage-abliterated-regime",
             "zero-std-abliterated-domain-leakage-poincare-telemetry",
             "zero-std-abliterated-domain-leakage-two-zone-novelty",
-            "zero-std-abliterated-domain-leakage-speculative-loop-veto"
+            "zero-std-abliterated-domain-leakage-novelty-conservation",
+            "zero-std-abliterated-domain-leakage-speculative-loop-veto",
+            "gdn-strict-upper-contraction-bound-radar",
+            "dynamical-stability-server-idwr-mesh-wiring"
           ],
           "guarantees": ["scheme-core-and-kernel-pure"]
         },
@@ -794,9 +798,9 @@
       ]
     },
     {
+      "extends": "blocking-premise-base",
       "name": "gdn-strict-upper-contraction-bound-radar",
       "domain": "scientific-code-engineering",
-      "tier": "advisory",
       "kind": "requireAllTokens",
       "scope": "acrossFiles",
       "roots": ["kernel/tile-pipeline/features/graph-ast"],
@@ -804,6 +808,27 @@
       "requiredTokens": [
         "gdn_rho_max",
         "gdn_log_decay_ceil"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "dynamical-stability-server-idwr-mesh-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "profiles/config",
+        "runtime/config",
+        "runtime/residency/features/idwr-mesh",
+        "server/idwr-mesh"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "DynamicalStabilityConfigDomain.",
+        "active-serve-dynamical-stability-enabled?",
+        "DynamicalStabilityFeature",
+        "mesh-gateway-apply-stability-and-stream!",
+        "stability-bridge-advance-egress!"
       ]
     }
   ]

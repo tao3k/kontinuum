@@ -8,8 +8,6 @@
         (only-in "./types.ss" NoveltyConservationFeatureContract)
         (only-in "./objects.ss" EnableNoveltyConservationFeature))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

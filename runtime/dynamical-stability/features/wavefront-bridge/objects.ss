@@ -27,6 +27,7 @@
   create-stability-wavefront-bridge
   stability-bridge-reset!
   stability-bridge-reload-budget!
+  stability-bridge-sync-config-desc!
   stability-bridge-advance-egress!
   stability-bridge-step-wave!
   stability-bridge-commit-partial-wave!
@@ -80,17 +81,24 @@
 (def (stability-bridge-reload-budget!
        (br : stability-wavefront-bridge)
        proposed-budget) => :boolean
-  (let-values (((next-b applied?) (apply-dynamic-stability-budget br.budget proposed-budget)))
-    (if applied?
-      (begin
-        (set! br.budget next-b)
-        (let ((win (dynamic-stability-budget-rolling-tail-window next-b)))
-          (when (not (fx= (centered-spectral-ring-capacity br.ring) win))
-            (set! br.ring (create-centered-spectral-ring win))))
-        #t)
-      (begin
-        (set! br.config-rejects-count (fx+ br.config-rejects-count 1))
-        #f))))
+  (let ((cand (config-desc->dynamic-stability-budget proposed-budget)))
+    (let-values (((next-b applied?) (apply-dynamic-stability-budget br.budget cand)))
+      (if applied?
+        (begin
+          (set! br.budget next-b)
+          (let ((win (dynamic-stability-budget-rolling-tail-window next-b)))
+            (when (not (fx= (centered-spectral-ring-capacity br.ring) win))
+              (set! br.ring (create-centered-spectral-ring win))))
+          #t)
+        (begin
+          (set! br.config-rejects-count (fx+ br.config-rejects-count 1))
+          #f)))))
+
+;; Sync a `Profiles.Config` `dynamical-stability-desc` (or prototype) into `br` fail-closed.
+(def (stability-bridge-sync-config-desc!
+       (br : stability-wavefront-bridge)
+       desc) => :boolean
+  (stability-bridge-reload-budget! br desc))
 
 (def (stability-bridge-advance-egress!
        (br : stability-wavefront-bridge)
@@ -198,9 +206,16 @@
   create:                create-stability-wavefront-bridge
   reset!:                stability-bridge-reset!
   reload-budget!:        stability-bridge-reload-budget!
+  sync-config-desc!:     stability-bridge-sync-config-desc!
   advance-egress!:       stability-bridge-advance-egress!
   step-wave!:            stability-bridge-step-wave!
   commit-partial-wave!:  stability-bridge-commit-partial-wave!
+  make-evidence:         make-stability-step-evidence
+  detect-periodic-tail?: detect-periodic-token-tail?
+  receipt-regime:        stability-wave-receipt-regime
+  receipt-t0:            stability-wave-receipt-rollback-t0
+  receipt-trailer:       stability-wave-receipt-closure-trailer
+  receipt-draft-len:     stability-wave-receipt-admitted-draft-len
   stats:                 stability-bridge-stats)
 
 (def WavefrontBridgeExports
@@ -211,11 +226,19 @@
       (create := create-stability-wavefront-bridge)
       (reset! := stability-bridge-reset!)
       (reload-budget! := stability-bridge-reload-budget!)
+      (sync-config-desc! := stability-bridge-sync-config-desc!)
       (advance-egress! := stability-bridge-advance-egress!)
       (step-wave! := stability-bridge-step-wave!)
       (commit-partial-wave! := stability-bridge-commit-partial-wave!)
+      (make-evidence := make-stability-step-evidence)
+      (detect-periodic-tail? := detect-periodic-token-tail?)
+      (receipt-regime := stability-wave-receipt-regime)
+      (receipt-t0 := stability-wave-receipt-rollback-t0)
+      (receipt-trailer := stability-wave-receipt-closure-trailer)
+      (receipt-draft-len := stability-wave-receipt-admitted-draft-len)
       (stats := stability-bridge-stats)))
 
 (def (EnableWavefrontBridge (inherited :~ object?))
   (.o (:: self inherited)
-      (wavefront-bridge := WavefrontBridgeExports)))
+      (wavefront-bridge := WavefrontBridgeExports)
+      (dynamical-stability := WavefrontBridgeExports)))

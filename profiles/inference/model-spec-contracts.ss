@@ -121,7 +121,10 @@
       (list 'hf-repo-id              ProtoString  "")
       (list 'checkpoint-dir          ProtoString  "")
       (list 'checkpoint-file         ProtoString  "")
-      (list 'dflash-dir              ProtoString  ""))))
+      (list 'dflash-dir              ProtoString  "")
+      ;; Declarative model-regime tag: `#t` on abliterated/uncensored checkpoints
+      ;; enables `Runtime.DynamicalStability` automatically under `auto-enable-abliterated: #t`.
+      (list 'abliterated             ProtoBool    #f))))
 
 (def SpecPolicyContract
   (ProtoRecord

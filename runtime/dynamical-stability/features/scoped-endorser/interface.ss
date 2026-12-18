@@ -8,8 +8,6 @@
         (only-in "./types.ss" ScopedEndorserFeatureContract)
         (only-in "./objects.ss" EnableScopedEndorser))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("types"
+        "dynamical-stability"
         "epistemic-annihilation"
         "grammar-catalog"
         "tile-catalog"

@@ -8,8 +8,6 @@
         (only-in "./types.ss" WavefrontBridgeFeatureContract)
         (only-in "./objects.ss" EnableWavefrontBridge))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

@@ -8,8 +8,6 @@
         (only-in "./types.ss" BudgetEnvelopeFeatureContract)
         (only-in "./objects.ss" EnableBudgetEnvelope))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export Feature)
 
 (.def Feature

@@ -18,12 +18,13 @@
         close-mesh-gateway!
         mesh-gateway-telemetry-alist
         mesh-gateway-select-slot
+        mesh-gateway-apply-stability-and-stream!
         mesh-gateway-execute-inference!
         mesh-gateway-exec-fault-count reset-mesh-gateway-exec-fault-count!)
 
 (import (only-in :clan/poo/object .o .@ .has?)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?)
@@ -51,6 +52,18 @@
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/types
+                 make-stability-step-evidence
+                 stability-wave-receipt-regime
+                 stability-wave-receipt-closure-trailer)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
+                 detect-periodic-token-tail?)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+                 stability-wavefront-bridge?
+                 stability-bridge-step-wave!
+                 stability-bridge-commit-partial-wave!
+                 stability-bridge-advance-egress!
+                 stability-bridge-stats)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         :std/sync/atomic
@@ -323,6 +336,74 @@
       (.@ gw gemma-slot))
      (else (.@ gw qwen-slot)))))
 
+;; Pre-SSE single-pass stability guard + off-lock SSE egress frontier commit (`ADS-2a/4a/5b/7a`).
+;; Zero overhead when `mesh-gateway-stability-enabled?` is `#f`.
+;; Returns `(values emitted-pieces stability-regime)` after advancing `committed-egress`
+;; strictly AFTER each `stream-cb` chunk flushes off-lock.
+(def (mesh-gateway-apply-stability-and-stream!
+       ctrl tok-ids-s32 pieces stream-cb
+       open-delim-stack: (open-delims '())
+       legal-close?:     (legal-close? #f)
+       eos-shortlisted?: (eos-shortlisted? #f)
+       info-exhausted?:  (info-exhausted? #f))
+  (let ((br (and (mesh-gateway-stability-enabled? ctrl)
+                 (mesh-gateway-stability-bridge ctrl))))
+    (if (not (stability-wavefront-bridge? br))
+      (begin
+        (when (and stream-cb (pair? pieces))
+          (let lp ((ps pieces) (k 0))
+            (when (pair? ps)
+              (stream-cb (car ps) k)
+              (lp (cdr ps) (fx+ k 1))))
+          (mesh-gateway-record-sse-offlock-chunks! ctrl (length pieces)))
+        (values pieces 'disabled))
+      (let* ((n-toks (if (s32vector? tok-ids-s32) (s32vector-length tok-ids-s32) 0))
+             (per?   (and (fx>= n-toks 2) (detect-periodic-token-tail? tok-ids-s32 n-toks 8 2)))
+             (st0    (stability-bridge-stats br))
+             (eg0    (let ((p (assq 'committed-egress st0))) (if p (cdr p) 0)))
+             (ev     (make-stability-step-evidence
+                       legal-close?
+                       eos-shortlisted?
+                       (or per? info-exhausted?)
+                       per?
+                       (not per?)
+                       (if per? 2 0)
+                       eg0
+                       #t))
+             (rcpt   (stability-bridge-step-wave!
+                       br ev
+                       d-obs: (if per? 0 64)
+                       open-delim-stack: open-delims
+                       periodic-draft-span?: per?
+                       raw-draft-len: (fxmax 0 (fx- n-toks 1))))
+             (reg    (stability-wave-receipt-regime rcpt))
+             (trl    (stability-wave-receipt-closure-trailer rcpt))
+             (kept   (if (and per? (pair? pieces) (fx> (length pieces) 1))
+                       (let ((half (fxmax 1 (quotient (length pieces) 2))))
+                         (let take-lp ((xs pieces) (k half) (acc '()))
+                           (if (or (fx<= k 0) (null? xs))
+                             (reverse acc)
+                             (take-lp (cdr xs) (fx- k 1) (cons (car xs) acc)))))
+                       pieces))
+             (final-pcs (if (and (string? trl) (fx> (string-length trl) 0))
+                          (append kept (list trl))
+                          kept))
+             (n-final   (length final-pcs))
+             (st1       (stability-bridge-stats br))
+             (cur1      (let ((p (assq 'cursor-pos st1))) (if p (cdr p) 0)))
+             (delta     (fx- (fx+ eg0 n-final) cur1)))
+        (when (fx> delta 0)
+          (stability-bridge-commit-partial-wave! br delta delta))
+        (when (and stream-cb (pair? final-pcs))
+          (let lp ((ps final-pcs) (k 0) (eg eg0))
+            (when (pair? ps)
+              (stream-cb (car ps) k)
+              (let ((next-eg (fx+ eg 1)))
+                (stability-bridge-advance-egress! br next-eg)
+                (lp (cdr ps) (fx+ k 1) next-eg))))
+          (mesh-gateway-record-sse-offlock-chunks! ctrl (length final-pcs)))
+        (values final-pcs reg)))))
+
 ;; Execute inference under native `:std/sync/mutex-guard` (`gpu-mutex`)
 ;; and stream decoded SSE pieces strictly AFTER releasing `gpu-mutex`.
 (def (mesh-gateway-execute-inference!
@@ -332,7 +413,7 @@
   (let ((ctrl (.@ gw ctrl)))
     (if (mesh-gateway-closed? ctrl)
       '((ok . #f) (status . 503) (error . "gateway_closed"))
-      (let-values (((res pieces)
+      (let-values (((res pieces emit-ids)
                     (mesh-gateway-with-gpu-lock gw
                       (lambda ()
                         (let* ((t0   (host-clock-now-s))
@@ -341,7 +422,7 @@
                                    (not (paged-multiturn-check-tenant!
                                           (.@ gw paged-bank) (.@ gw emmu-cache)
                                           session-id tenant-dom (.@ slot id))))
-                            (values '((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")) '())
+                            (values '((ok . #f) (status . 403) (error . "weaver_tenant_mismatch")) '() #f)
                             (let* ((wave   (.@ slot wave))
                                    (k-max  (.@ slot k-max))
                                    (H      (.@ slot hidden-dim))
@@ -384,7 +465,7 @@
                                   (when (= (%req-key pb-res 'status) 429)
                                     (let ((lc (.@ gw lifecycle)))
                                       (atomic-box-update! (.@ lc tenant-quota-rejects-box) (lambda (cur) (+ cur 1)))))
-                                  (values pb-res '()))
+                                  (values pb-res '() #f))
                                 (let* ((ec-res (if p-paged?
                                                  #f
                                                  (emmu-cache-publish-turn!
@@ -424,12 +505,14 @@
                                        (lm     (zerocopy-lm-head-neon-wave! (.@ slot embd-head) hfinal wave 16 8))
                                        (aids   (%req-key lm 'argmax-ids))
                                        (nemit  (min (max 1 max-tokens) 12))
+                                       (etids  (make-s32vector nemit 0))
                                        ;; Decode all pieces in memory; stream strictly outside gpu-mutex!
                                        (pcs    (let lp ((k 0) (acc '()))
                                                  (if (fx>= k nemit)
                                                    (reverse acc)
                                                    (let* ((pos (modulo (+ (- ntok 1) k) wave))
                                                           (tid (u32vector-ref aids pos))
+                                                          (_   (s32vector-set! etids k tid))
                                                           (raw (gguf-tok-decode-piece tok tid))
                                                           (pc  (if (fx> (string-length raw) 0) raw " ")))
                                                      (lp (fx+ k 1) (cons pc acc))))))
@@ -477,12 +560,7 @@
                                       (paged-recall . ,(if p-paged? (%req-key pb-res 'paged-recalled) 0))
                                       (paged-rsys   . ,(if p-paged? (%req-key pb-res 'paged-recall-syscalls) 0))
                                       (paged-ham    . ,(if p-paged? (%req-key pb-res 'paged-ghost-hamming) 0)))
-                                    pcs))))))))))
-        ;; Off-lock SSE chunk streaming: gpu-mutex is already released!
-        (when (and stream-cb (pair? pieces))
-          (let lp ((ps pieces) (k 0))
-            (when (pair? ps)
-              (stream-cb (car ps) k)
-              (lp (cdr ps) (fx+ k 1))))
-          (mesh-gateway-record-sse-offlock-chunks! ctrl (length pieces)))
+                                    pcs etids))))))))))
+        ;; Off-lock SSE chunk streaming with opt-in ADS-1..8 stability & egress frontier commit!
+        (mesh-gateway-apply-stability-and-stream! ctrl emit-ids pieces stream-cb)
         res))))

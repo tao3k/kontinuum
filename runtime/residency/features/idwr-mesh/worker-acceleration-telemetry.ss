@@ -82,7 +82,8 @@
                                        (emmu-opt #f)
                                        (yuanxu-features-opt #f)
                                        (wave-stats-opt #f)
-                                       (dflash-stats-opt #f))
+                                       (dflash-stats-opt #f)
+                                       (stab-stats-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -315,6 +316,17 @@
               ("entropy_blocked" (%alist-ref dflash-stats-opt 'entropy-blocked 0))
               ("last_draft_ms" (%round2 (%alist-ref dflash-stats-opt 'last-draft-ms 0.0)))
               ("last_el" (%round2 (%alist-ref dflash-stats-opt 'last-el 0.0))))))
+    (when (and (pair? stab-stats-opt) (pair? (car stab-stats-opt)))
+      (hash-put! root "dynamical_stability"
+        (hash ("policy_id"        (symbol->string (%alist-ref stab-stats-opt 'policy-id 'dynamical-stability-default)))
+              ("waves_observed"   (%alist-ref stab-stats-opt 'waves-observed 0))
+              ("rollbacks"        (%alist-ref stab-stats-opt 'rollbacks-count 0))
+              ("span_masks"       (%alist-ref stab-stats-opt 'span-masks-count 0))
+              ("vetoed_drafts"    (%alist-ref stab-stats-opt 'vetoed-drafts-count 0))
+              ("config_rejects"   (%alist-ref stab-stats-opt 'config-rejects-count 0))
+              ("committed_egress" (%alist-ref stab-stats-opt 'committed-egress 0))
+              ("stopped"          (and (%alist-ref stab-stats-opt 'stopped? #f) #t))
+              ("invariant_ok"     (and (%alist-ref stab-stats-opt 'invariant-ok? #t) #t)))))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

@@ -25,7 +25,9 @@
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/interface
                    (Feature ThinkOoppFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface
-                   (Feature JacobiLookaheadFeature)))
+                   (Feature JacobiLookaheadFeature))
+        (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface
+                   (Feature DynamicalStabilityFeature)))
 
 (export
   FullRtWorkerFeatures.
@@ -41,7 +43,8 @@
      (idwr-nodecode-collapse IdwrNodecodeCollapseFeature #t)
      (idwr-span-stream       IdwrSpanStreamFeature       #t)
      (think-oopp             ThinkOoppFeature            #t)
-     (jacobi-lookahead       JacobiLookaheadFeature      #t)))
+     (jacobi-lookahead       JacobiLookaheadFeature      #t)
+     (dynamical-stability    DynamicalStabilityFeature   #t)))
 
 (def (full-rt-enabled-features) => :list
   (feature-assembly-enabled-list FullRtWorkerFeatures.))

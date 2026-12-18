@@ -510,6 +510,7 @@
             (try
               (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0        (%now-us))
+                   (slot-pid  (list-ref (cdr entry) 0))
                    (gguf      (list-ref (cdr entry) 1))
                    (use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
                    (strat     (with-catch (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (resolve-decode-strategy "tree-spec"))
@@ -683,7 +684,7 @@
                                             (run-pass!
                                               (lambda (tok0 hist0 rem0 sd0 sfn)
                                                 (if greedy?
-                                                  (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)) rt c4 tg (full-rt-worker-ctx-emmu-org-gql st))
+                                                  (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)) rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid)
                                                   (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 emit-token! flush-wave! #f sfn)))
                                                     (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t)
                                                             (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t)
@@ -732,7 +733,7 @@
                                  (egov-opt (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
                                  (cb-opt (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8 (let-values (((adv tot cur res) (%feat idwr-span-stream wiring-stats st)) ((swp prs) (%live-swap-pressure)))
-                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog) (full-rt-wave-session-dflash-stats prog))))
+                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog) (full-rt-wave-session-dflash-stats prog) (full-rt-wave-session-stability-stats prog))))
                                  (meta-len (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+

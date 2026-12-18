@@ -14,6 +14,21 @@
 
 (import (only-in :clan/poo/object .def .o .@ object? force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        (only-in :tao3k/kontinuum/profiles/config/dynamical-stability
+                 dynamical-stability-desc?
+                 dynamical-stability-desc-policy-id
+                 dynamical-stability-desc-rho-min-q10
+                 dynamical-stability-desc-rho-max-q10
+                 dynamical-stability-desc-post-norm-eps-floor
+                 dynamical-stability-desc-max-gain-sq-cap
+                 dynamical-stability-desc-max-observer-pct
+                 dynamical-stability-desc-loop-ratio-pct
+                 dynamical-stability-desc-min-period-run
+                 dynamical-stability-desc-rolling-tail-window
+                 dynamical-stability-desc-max-escapes
+                 dynamical-stability-desc-max-loop-periods
+                 dynamical-stability-desc-max-total-steps
+                 dynamical-stability-desc-d-base-healthy-floor)
         :tao3k/kontinuum/runtime/dynamical-stability/types)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -25,6 +40,7 @@
   DynamicStabilityBudgetDefaultJson
   DynamicStabilityBudget.
   proto->dynamic-stability-budget
+  config-desc->dynamic-stability-budget
   admissible-dynamic-stability-budget?
   validate-dynamic-stability-budget!
   apply-dynamic-stability-budget
@@ -99,6 +115,30 @@
     (:- (.@ proto max-loop-periods) :fixnum)
     (:- (.@ proto max-total-steps) :fixnum)
     (:- (.@ proto d-base-healthy-floor) :fixnum)))
+
+;; Project a `Profiles.Config` `dynamical-stability-desc`, POO prototype, or existing
+;; `dynamic-stability-budget` into an unboxed `dynamic-stability-budget` (without crashing
+;; on malformed candidate structs so `apply-dynamic-stability-budget` can reject fail-closed).
+(def (config-desc->dynamic-stability-budget src)
+  (cond
+    ((dynamic-stability-budget? src) src)
+    ((dynamical-stability-desc? src)
+     (make-dynamic-stability-budget
+       (dynamical-stability-desc-policy-id src)
+       (dynamical-stability-desc-rho-min-q10 src)
+       (dynamical-stability-desc-rho-max-q10 src)
+       (dynamical-stability-desc-post-norm-eps-floor src)
+       (dynamical-stability-desc-max-gain-sq-cap src)
+       (dynamical-stability-desc-max-observer-pct src)
+       (dynamical-stability-desc-loop-ratio-pct src)
+       (dynamical-stability-desc-min-period-run src)
+       (dynamical-stability-desc-rolling-tail-window src)
+       (dynamical-stability-desc-max-escapes src)
+       (dynamical-stability-desc-max-loop-periods src)
+       (dynamical-stability-desc-max-total-steps src)
+       (dynamical-stability-desc-d-base-healthy-floor src)))
+    ((object? src) (proto->dynamic-stability-budget src))
+    (else #f)))
 
 ;; Fail-closed atomic config swap (`ADS-8`): preserves `current-budget` unchanged whenever
 ;; `proposed-budget` violates any safety inequality.

@@ -1,0 +1,17 @@
+{
+  "policy-id": "dynamical-stability-default",
+  "enabled": false,
+  "auto-enable-abliterated": true,
+  "rho-min-q10": 64,
+  "rho-max-q10": 992,
+  "post-norm-eps-floor": 1,
+  "max-gain-sq-cap": 64,
+  "max-observer-pct": 2,
+  "loop-ratio-pct": 45,
+  "min-period-run": 2,
+  "rolling-tail-window": 16,
+  "max-escapes": 3,
+  "max-loop-periods": 3,
+  "max-total-steps": 4096,
+  "d-base-healthy-floor": 32
+}

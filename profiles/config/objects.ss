@@ -23,6 +23,7 @@
                  model-profile-checkpoint-dir
                  model-profile-checkpoint-relpath)
         "types.ss"
+        "dynamical-stability.ss"
         "grammar-catalog.ss"
         "tile-catalog.ss"
         "epistemic-annihilation.ss")
@@ -69,6 +70,13 @@
   EpistemicAnnihilationProfile.
   validate-epistemic-annihilation-proto!
   EpistemicAnnihilationConfigDomain.
+  (struct-out dynamical-stability-desc)
+  DynamicalStabilityContract
+  dynamical-stability-proto->desc
+  DynamicalStabilityJson
+  DynamicalStabilityProfile.
+  validate-dynamical-stability-proto!
+  DynamicalStabilityConfigDomain.
   DefaultConfigInterface.
   certified-thinking-mode?
   certified-fact-projection-mode?
@@ -437,18 +445,21 @@
   grammars:              GrammarCatalogConfigDomain.
   tile-catalog:          TileCatalogConfigDomain.
   epistemic-annihilation: EpistemicAnnihilationConfigDomain.
+  dynamical-stability:   DynamicalStabilityConfigDomain.
   ;; Declarative domain-level migrations (renamed domain -> target domain):
   serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
   model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
   grammar-catalog:       (make-config-domain-alias 'grammars "Consolidated into canonical `grammars` domain")
   operator-catalog:      (make-config-domain-alias 'tile-catalog "Consolidated into canonical `tile-catalog` domain")
   annihilation-plane:    (make-config-domain-alias 'epistemic-annihilation "Consolidated into canonical `epistemic-annihilation` domain")
+  stability-governor:    (make-config-domain-alias 'dynamical-stability "Consolidated into canonical `dynamical-stability` domain")
   ;; Declarative retired domain tombstones:
   static-beam:           (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving)
   hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models)
   regex-dfa-grammar:     (make-config-domain-retired "Replaced by gerbil-parser `grammars` domain" 'grammars)
   static-tile-mount:     (make-config-domain-retired "Replaced by four-layer governed `tile-catalog` domain" 'tile-catalog)
-  naive-fixed-skip-plane: (make-config-domain-retired "Replaced by formally-guarded `epistemic-annihilation` domain" 'epistemic-annihilation))
+  naive-fixed-skip-plane: (make-config-domain-retired "Replaced by formally-guarded `epistemic-annihilation` domain" 'epistemic-annihilation)
+  static-dry-sampler:    (make-config-domain-retired "Replaced by phase-space `dynamical-stability` domain (ADS-1..9)" 'dynamical-stability))
 
 (def (config-interface-domain-ids (iface DefaultConfigInterface.))
   (.all-slots iface))
@@ -494,4 +505,6 @@
                 HeadroomConfigDomain.
                 ConcurrencyConfigDomain.
                 ModelCatalogConfigDomain.
+                DynamicalStabilityProfile.
+                DynamicalStabilityConfigDomain.
                 DefaultConfigInterface.))

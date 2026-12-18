@@ -38,7 +38,14 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
                  exact-lmhead-pruner-for-prog exact-lmhead-pruner-unregister-prog!)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
-                 c4-rewriter-stack? c4-rewriter-stack-super32-bank)
+                 c4-rewriter-stack? c4-rewriter-stack-super32-bank
+                 c4-rewriter-stack-active-logit-entropy-sensor)
+        (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
+                 logit-entropy-sensor? logit-entropy-sensor-stats)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-dynamical-stability-desc
+                 active-serve-dynamical-stability-enabled?
+                 active-serve-dynamical-stability-enabled-for-profile?)
         (only-in :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
                  super32-layer-bank super32-layer-bank?
                  super32-layer-bank-has-admissible-layer?
@@ -69,6 +76,7 @@
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats
   full-rt-wave-session-entropy-gov
+  full-rt-wave-session-stability-stats
   full-rt-wave-session-run-stream!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -76,14 +84,16 @@
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
 
-;; Per-`prog` persistent `EpistemicWaveSession` & `DFlashBlockDrafter.` caches (evicted on slot close).
+;; Per-`prog` persistent `EpistemicWaveSession`, `DFlashBlockDrafter.`, & opt-in `stability-wavefront-bridge` caches.
 (def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
 (def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-stability-bridge-cache+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (full-rt-wave-session-release! prog) => :void
   (when prog
     (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
     (concurrent-table-delete! +full-rt-dflash-cache+ prog)
+    (concurrent-table-delete! +full-rt-stability-bridge-cache+ prog)
     (exact-lmhead-pruner-unregister-prog! prog))
   (void))
 
@@ -169,6 +179,59 @@
   (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
     (and ws (epistemic-wave-session-entropy-gov ws))))
 
+(def (full-rt-wave-session-stability-stats prog)
+  (let ((br (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f))))
+    (and br ((.@ (.@ FullRtWorkerFeatures. dynamical-stability) stats) br))))
+
+;; Opt-in / profile-driven live stability bridge resolver:
+;; automatically activates for abliterated/uncensored `Profiles.Inference` models
+;; under Dynamic Config `auto-enable-abliterated: #t`, returning `#f` with zero
+;; allocation on standard models (or when disabled via Dynamic Config).
+(def (%full-rt-ensure-stability-bridge! prog stab-br-opt (profile-id-opt #f))
+  (cond
+    (stab-br-opt stab-br-opt)
+    ((active-serve-dynamical-stability-enabled-for-profile? profile-id-opt)
+     (let* ((ds   (.@ FullRtWorkerFeatures. dynamical-stability))
+            (hit  (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f)))
+            (br   (or hit ((.@ ds create))))
+            (desc (active-serve-dynamical-stability-desc)))
+       (when (and (not hit) prog)
+         (concurrent-table-set! +full-rt-stability-bridge-cache+ prog br))
+       (when desc
+         ((.@ ds sync-config-desc!) br desc))
+       ((.@ ds reset!) br 0)
+       br))
+    (else #f)))
+
+;; Single-pass entropy sensor read (`extraForwardWaves == 0`, `cpuLayerSyncs == 0`).
+(def (%full-rt-sensor-info-exhausted? c4-opt) => :boolean
+  (let ((sens (and (c4-rewriter-stack? c4-opt)
+                   (c4-rewriter-stack-active-logit-entropy-sensor c4-opt))))
+    (if (logit-entropy-sensor? sens)
+      (let* ((st (logit-entropy-sensor-stats sens))
+             (hp (and (list? st) (assq 'last-wave-spine-h st)))
+             (hv (and hp (cdr hp))))
+        (and (real? hv) (finite? hv) (fl< (exact->inexact hv) 0.05)))
+      #f)))
+
+;; Append `n-toks` from `acc` into fixed 64-slot rolling tail ring; return new filled len <= 64.
+(def (%rolling-tail-push! (tail : :s32vector) (tlen : :fixnum)
+                          (acc : :s32vector) (n-toks : :fixnum)) => :fixnum
+  (let ((cap (s32vector-length tail)))
+    (let lp ((i 0 :- :fixnum) (len tlen :- :fixnum))
+      (if (fx>= i n-toks)
+        len
+        (let ((tk (s32vector-ref acc i)))
+          (if (fx< len cap)
+            (begin
+              (s32vector-set! tail len tk)
+              (lp (fx+ i 1) (fx+ len 1)))
+            (begin
+              (do ((j 1 (fx+ j 1))) ((fx>= j cap))
+                (s32vector-set! tail (fx- j 1) (s32vector-ref tail j)))
+              (s32vector-set! tail (fx- cap 1) tk)
+              (lp (fx+ i 1) cap))))))))
+
 (def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt) => :void
   (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
     (when (epistemic-context-wave-bridge? ecb)
@@ -217,10 +280,16 @@
        (c4-opt #f)
        (tg-opt #f)
        (em-st-opt #f)
-       (dflash-path-opt #f))
+       (dflash-path-opt #f)
+       (stab-br-opt #f)
+       (profile-id-opt #f))
   (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
+         (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
+         (s-tail (and stab (make-s32vector 64 0)))
+         (s-tlen 0)
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
@@ -272,14 +341,50 @@
                        (next-da (fx+ d-acc spec-n)))
                   (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
                     (if (fx>= i n-acc)
-                      (begin
+                      (let ((stop-by-stability?
+                              (if (not stab)
+                                #f
+                                (begin
+                                  (set! s-tlen (%rolling-tail-push! s-tail s-tlen acc n-acc))
+                                  (let* ((per? ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 2))
+                                         (exh? (%full-rt-sensor-info-exhausted? c4-opt))
+                                         (ev   ((.@ ds make-evidence)
+                                                #f                       ;; legal-close?
+                                                #f                       ;; eos-hazard-active?
+                                                (or per? exh?)           ;; innovation-exhausted?
+                                                per?                     ;; centered-recurrence?
+                                                (not per?)               ;; ast-cursor-advanced?
+                                                (if per? 2 0)            ;; sustained-loop-periods
+                                                (fxmax 0 (fx- em n-acc)) ;; recurrence-origin
+                                                #t))                     ;; has-matching-gdn-snap?
+                                         (rcpt ((.@ ds step-wave!)
+                                                stab ev
+                                                d-obs: (if per? 0 64)
+                                                periodic-draft-span?: per?
+                                                raw-draft-len: spec-n))
+                                         (reg  ((.@ ds receipt-regime) rcpt)))
+                                    (when (fx> n-acc 1)
+                                      ((.@ ds commit-partial-wave!) stab (fx- n-acc 1) (fx- n-acc 1)))
+                                    (or (eq? reg 'clean-stop-graceful)
+                                        (eq? reg 'clean-stop-with-closure)))))))
                         (flush-wave!)
-                        (lp (s32vector-ref acc (fx- n-acc 1))
-                            em (fx+ waves 1) next-dp next-da))
+                        (when stab
+                          ((.@ ds advance-egress!) stab em))
+                        (if stop-by-stability?
+                          (begin
+                            (fls! ws)
+                            (when (trace-jit-wave-bridge? tjb-opt)
+                              (trace-jit-bridge-flush-tail! tjb-opt))
+                            (vector em (fx+ waves 1) next-dp next-da
+                                    (flmax 0.01 (fl- (%now-ms) t0))))
+                          (lp (s32vector-ref acc (fx- n-acc 1))
+                              em (fx+ waves 1) next-dp next-da)))
                       (let ((tk (s32vector-ref acc i)))
                         (if (memv tk eos-ids)
                           (begin
                             (flush-wave!)
+                            (when stab
+                              ((.@ ds advance-egress!) stab em))
                             (fls! ws)
                             (when (trace-jit-wave-bridge? tjb-opt)
                               (trace-jit-bridge-flush-tail! tjb-opt))
@@ -290,6 +395,8 @@
                             (if (or (broken-fn) (stop-check-fn))
                               (begin
                                 (flush-wave!)
+                                (when stab
+                                  ((.@ ds advance-egress!) stab (fx+ em 1)))
                                 (fls! ws)
                                 (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0))))

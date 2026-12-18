@@ -17,6 +17,9 @@
         (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/std/contracts/active-dynamic-config-capability
         :tao3k/kontinuum/profiles/config/objects
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-abliterated?)
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock HeadroomOverclockEngine.)
         "dynamic-config.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string)
@@ -40,6 +43,9 @@
   active-serve-grammars-desc
   active-serve-tile-catalog-desc
   active-serve-epistemic-annihilation-desc
+  active-serve-dynamical-stability-desc
+  active-serve-dynamical-stability-enabled?
+  active-serve-dynamical-stability-enabled-for-profile?
   active-serve-headroom-proto
   active-headroom-moe-burst-normal
   active-headroom-moe-burst-warn
@@ -84,6 +90,7 @@
 (def *active-grammars-snapshot-ab*               (make-atomic-box #f))
 (def *active-tile-catalog-snapshot-ab*           (make-atomic-box #f))
 (def *active-epistemic-annihilation-snapshot-ab* (make-atomic-box #f))
+(def *active-dynamical-stability-snapshot-ab*    (make-atomic-box #f))
 (def *active-headroom-snapshot-ab*               (make-atomic-box #f))
 (def *active-serve-preset-ab*          (make-atomic-box #f))
 (def *serve-config-ticks-af*          (make-atomic-fxbox 0))
@@ -147,6 +154,11 @@
                (bundle (make-serve-config-snapshot
                          rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
           (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'dynamical-stability dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'dynamical-stability))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-dynamical-stability-snapshot-ab* bundle (memory-order release))))
       (when (memq 'headroom dids)
         (let* ((snap   (dynamic-config-active-snapshot rt 'headroom))
                (bundle (make-serve-config-snapshot
@@ -159,6 +171,7 @@
       (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-tile-catalog-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-dynamical-stability-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-headroom-snapshot-ab* #f (memory-order release))
       #f)))
 
@@ -235,6 +248,12 @@
                          (eq? (serve-config-snapshot-rt snap) rt)
                          (fx= (dynamic-config-active-gen rt 'epistemic-annihilation)
                               (serve-config-snapshot-gen snap))))))
+        (and (memq 'dynamical-stability dids)
+             (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'dynamical-stability)
+                              (serve-config-snapshot-gen snap))))))
         (and (memq 'headroom dids)
              (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
                (not (and snap
@@ -308,6 +327,13 @@
                 (serve-config-snapshot-proto snap)
                 (serve-config-snapshot-desc snap))
         (values -1 #f #f))))
+   ((or (eq? domain-id 'dynamical-stability) (eq? domain-id 'stability-governor))
+    (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
    ((eq? domain-id 'headroom)
     (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
       (if snap
@@ -340,6 +366,9 @@
    ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
+   ((or (eq? domain-id 'dynamical-stability) (eq? domain-id 'stability-governor))
+    (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
    ((eq? domain-id 'headroom)
     (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
@@ -364,6 +393,9 @@
    ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
+   ((or (eq? domain-id 'dynamical-stability) (eq? domain-id 'stability-governor))
+    (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
    ((eq? domain-id 'headroom)
     (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
@@ -386,6 +418,39 @@
 (def (active-serve-epistemic-annihilation-desc)
   (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-dynamical-stability-desc)
+  (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-dynamical-stability-enabled?) => :boolean
+  (let ((d (active-serve-dynamical-stability-desc)))
+    (and (dynamical-stability-desc? d)
+         (dynamical-stability-desc-enabled d)
+         #t)))
+
+;; Profile-driven automatic activation (zero CLI flags):
+;;   - `#t` if Dynamic Config forces `enabled: #t` globally;
+;;   - `#t` if `auto-enable-abliterated` is `#t` (default) AND `profile-ref` resolves
+;;     to an abliterated/uncensored `ModelProfile.` (`abliterated: #t`);
+;;   - `#f` otherwise (strictly zero overhead on standard models or when disabled via Dynamic Config).
+(def (%resolve-profile-abliterated? profile-ref) => :boolean
+  (cond
+    ((object? profile-ref) (model-profile-abliterated? profile-ref))
+    ((symbol? profile-ref) (model-profile-abliterated? (resolve-model-profile profile-ref)))
+    ((and (string? profile-ref) (fx> (string-length profile-ref) 0))
+     (model-profile-abliterated? (resolve-model-profile (string->symbol profile-ref))))
+    (else #f)))
+
+(def (active-serve-dynamical-stability-enabled-for-profile? (profile-ref #f)) => :boolean
+  (let* ((d       (active-serve-dynamical-stability-desc))
+         (forced? (and (dynamical-stability-desc? d) (dynamical-stability-desc-enabled d)))
+         (auto?   (if (dynamical-stability-desc? d)
+                    (dynamical-stability-desc-auto-enable-abliterated d)
+                    #t)))
+    (if (or forced? (and auto? (%resolve-profile-abliterated? profile-ref)))
+      #t
+      #f)))
 
 (def (active-serve-headroom-proto)
   (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))

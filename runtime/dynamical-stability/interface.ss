@@ -20,8 +20,6 @@
         (rename-in "./features/scoped-endorser/interface.ss" (Feature ScopedEndorserFeature))
         (rename-in "./features/wavefront-bridge/interface.ss" (Feature WavefrontBridgeFeature)))
 
-(declare (block) (standard-bindings) (extended-bindings))
-
 (export DynamicalStability)
 
 (.def DynamicalStability

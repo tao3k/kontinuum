@@ -633,6 +633,14 @@ def _print_acceleration_summary(base_url: str) -> None:
         res_n = wire.get("resumes", 0)
         suffix = f" (res={res_n})" if res_n else ""
         parts.append(f"wiring={wire.get('advised_mb', 0)}/{wire.get('total_mb', 0)}MiB{suffix}")
+    ds = accel.get("dynamical_stability")
+    if isinstance(ds, dict):
+        parts.append(
+            f"stab=(w={ds.get('waves_observed', 0)}, eg={ds.get('committed_egress', 0)}, "
+            f"rb={ds.get('rollbacks', 0)}, sm={ds.get('span_masks', 0)}, "
+            f"vd={ds.get('vetoed_drafts', 0)}, stop={ds.get('stopped', False)}, "
+            f"inv={ds.get('invariant_ok', True)})"
+        )
     print(f"[accel] {' | '.join(parts)}")
 
 
