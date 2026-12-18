@@ -14,8 +14,13 @@
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-slot-owner-sync-keep?)
+        (only-in :tao3k/kontinuum/std/lease/online-expert-residency-convergence batched-layer-expert-key)
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-rebalance-single-cb-floor-cap)
+        (only-in "epistemic-collapse-moe-fastpath.ss"
+                 ect-moe-rebalance-single-cb-floor-cap
+                 ect-moe-reconcile-sync-bind-cap)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-slab-hot-reload.ss"
@@ -33,6 +38,8 @@
   temporal-scope-stage-unbind-slot!
   temporal-scope-stage-bind-slot!
   temporal-scope-prefill-advise-missing!
+  temporal-scope-sync-layer-owners!
+  temporal-scope-reconcile-bind-layer!
   temporal-scope-audit-layer-state
   temporal-scope-layer-strides-vec
   temporal-scope-layer-caps-vec
@@ -174,25 +181,98 @@
 
 (def (temporal-scope-prefill-advise-missing!
        (drv : pre-wired-expert-slab-driver) (n-layers : :fixnum)
-       (desired-per-layer : :vector)) => :void
-  (let ((pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
-        (prog (pre-wired-expert-slab-driver-prog drv))
-        (lays (pre-wired-expert-slab-driver-layers drv)))
-    (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
-      (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) l) :s32vector))
-             (lay (:- (vector-ref lays l) pre-wired-slab-layer))
-             (gp  (pre-wired-slab-layer-gu-path lay)) (gb (pre-wired-slab-layer-gu-base-off lay)) (gs (pre-wired-slab-layer-gu-stride lay))
-             (sp? (pre-wired-slab-layer-split-gu? lay)) (up (pre-wired-slab-layer-up-path lay)) (ub (pre-wired-slab-layer-up-base-off lay)) (us (pre-wired-slab-layer-up-stride lay))
-             (dp  (pre-wired-slab-layer-dn-path lay)) (db (pre-wired-slab-layer-dn-base-off lay)) (ds (pre-wired-slab-layer-dn-stride lay)))
-        (for-each
-          (lambda (dv)
-            (let ((eid (:- (vector-ref dv 0) :fixnum)))
-              (when (fx< (s32vector-ref e2s eid) 0)
-                (gpu-prog-advise-file-range! prog gp (nd11-slice-byte-off gb eid gs) gs)
-                (when sp? (gpu-prog-advise-file-range! prog up (nd11-slice-byte-off ub eid us) us))
-                (gpu-prog-advise-file-range! prog dp (nd11-slice-byte-off db eid ds) ds))))
-          (:- (vector-ref desired-per-layer l) :list)))))
+       (desired-per-layer : :vector)
+       (max-per-layer : :fixnum := 6)) => :void
+  (when (fx> max-per-layer 0)
+    (let ((pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+          (prog (pre-wired-expert-slab-driver-prog drv))
+          (lays (pre-wired-expert-slab-driver-layers drv)))
+      (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
+        (let* ((e2s (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) l) :s32vector))
+               (lay (:- (vector-ref lays l) pre-wired-slab-layer))
+               (gp  (pre-wired-slab-layer-gu-path lay)) (gb (pre-wired-slab-layer-gu-base-off lay)) (gs (pre-wired-slab-layer-gu-stride lay))
+               (sp? (pre-wired-slab-layer-split-gu? lay)) (up (pre-wired-slab-layer-up-path lay)) (ub (pre-wired-slab-layer-up-base-off lay)) (us (pre-wired-slab-layer-up-stride lay))
+               (dp  (pre-wired-slab-layer-dn-path lay)) (db (pre-wired-slab-layer-dn-base-off lay)) (ds (pre-wired-slab-layer-dn-stride lay)))
+          (let lp ((xs (:- (vector-ref desired-per-layer l) :list)) (k 0))
+            (when (and (pair? xs) (fx< k max-per-layer))
+              (let ((eid (:- (vector-ref (car xs) 0) :fixnum)))
+                (if (fx< (s32vector-ref e2s eid) 0)
+                  (begin
+                    (gpu-prog-advise-file-range! prog gp (nd11-slice-byte-off gb eid gs) gs)
+                    (when sp? (gpu-prog-advise-file-range! prog up (nd11-slice-byte-off ub eid us) us))
+                    (gpu-prog-advise-file-range! prog dp (nd11-slice-byte-off db eid ds) ds)
+                    (lp (cdr xs) (fx+ k 1)))
+                  (lp (cdr xs) k)))))))))
   (void))
+
+;; Single-authority O(cap) slot-owner sync (Lean 4 `DHT-8b`): clears stale dynamic-scope
+;; owners on Default-Core (`sl < dcap`) and empty slots (`eid < 0`) and rebuilds `oc-ht`
+;; so `ownership-drift == 0` holds across rebalances and upstream pre-mount unbinds.
+(def (temporal-scope-sync-layer-owners!
+       (slots : :vector) (ov : :vector) oc-ht
+       (dcap : :fixnum) (cap : :fixnum)) => :void
+  (hash-clear! oc-ht)
+  (do ((sl 0 (fx+ sl 1))) ((fx>= sl cap))
+    (let* ((eid (pre-wired-pool-slot-expert-id (:- (vector-ref slots sl) pre-wired-pool-slot)))
+           (ow  (vector-ref ov sl)))
+      (if (slab-slot-owner-sync-keep? (fx>= sl dcap) (fx>= eid 0) (string? ow))
+        (hash-put! oc-ht ow (fx+ (hash-ref oc-ht ow 0) 1))
+        (when ow (vector-set! ov sl #f)))))
+  (void))
+
+;; Bounded synchronous Tier-1 bind/swap pass for layer `l` (Lean 4 `DHT-7`):
+;; binds at most `sync-cap` non-resident desired experts synchronously while all
+;; excess desired experts rely on non-blocking 3-tensor `MADV_WILLNEED`.
+;; Returns `(values bind-plans unbind-sl ff-inc sw-inc pri-u-inc)`.
+(def (temporal-scope-reconcile-bind-layer!
+       (drv : pre-wired-expert-slab-driver)
+       (slot-owner-vec : :vector) (owned-cnt-vec : :vector)
+       (l : :fixnum) (slots : :vector) (e2s : :s32vector) (ov : :vector)
+       (des-ls : :list) des-ht retc-ht w-by-id
+       (dcap-l : :fixnum) (cap-l : :fixnum) (sync-cap : :fixnum)
+       slot-evict-ok? (init-unbind-sl : :list))
+  (let ((bind-plans '()) (unbind-sl init-unbind-sl)
+        (ff-inc 0) (sw-inc 0) (pri-u-inc 0) (sync-done 0))
+    (for-each
+      (lambda (dv)
+        (let* ((eid (:- (vector-ref dv 0) :fixnum)) (sid (:- (vector-ref dv 1) :string))
+               (wt  (:- (vector-ref dv 2) :fixnum)) (sc  (:- (vector-ref dv 3) :fixnum))
+               (cur (s32vector-ref e2s eid))
+               (ifq (fxmax 4 (fxmin 24 (fx+ 4 (fxquotient sc 4))))))
+          (cond
+            ((fx>= cur 0)
+             (when (fx>= cur dcap-l)
+               (temporal-scope-set-slot-owner-vecs! slot-owner-vec owned-cnt-vec l cur sid)))
+            ((fx< sync-done sync-cap)
+             (let ((fs (expert-find-free-t1-slot slots dcap-l cap-l '())))
+               (if (fx>= fs dcap-l)
+                 (when (temporal-scope-stage-bind-slot! drv slot-owner-vec owned-cnt-vec l fs eid ifq sid)
+                   (set! bind-plans (cons (cons eid fs) bind-plans))
+                   (set! ff-inc (fx+ ff-inc 1))
+                   (set! sync-done (fx+ sync-done 1)))
+                 (let ((vcands '()))
+                   (do ((sl dcap-l (fx+ sl 1))) ((fx>= sl cap-l))
+                     (let* ((psl (:- (vector-ref slots sl) pre-wired-pool-slot))
+                            (ve  (pre-wired-pool-slot-expert-id psl)))
+                       (when (fx>= ve 0)
+                         (let ((k (batched-layer-expert-key l ve)))
+                           (when (and (not (hash-ref des-ht ve #f)) (slot-evict-ok? sl psl l k dcap-l cap-l))
+                             (let* ((ow   (vector-ref ov sl))
+                                    (ow-w (if (string? ow) (hash-ref w-by-id ow 0) 0))
+                                    (tier (cond ((hash-ref retc-ht k #f) 0) ((string? ow) 1) (else 2))))
+                               (when (or (fx= tier 0) (not (string? ow)) (fx< ow-w wt))
+                                 (set! vcands (cons (vector sl tier ow-w (pre-wired-pool-slot-freq psl)
+                                                            (pre-wired-pool-slot-last-used-tick psl)) vcands)))))))))
+                   (when (pair? vcands)
+                     (let ((vs (:- (vector-ref (car (temporal-scope-sort-evict-cands vcands)) 0) :fixnum)))
+                       (when (temporal-scope-stage-unbind-slot! drv slot-owner-vec owned-cnt-vec l vs)
+                         (set! unbind-sl (cons vs unbind-sl)) (set! pri-u-inc (fx+ pri-u-inc 1))
+                         (when (temporal-scope-stage-bind-slot! drv slot-owner-vec owned-cnt-vec l vs eid ifq sid)
+                           (set! bind-plans (cons (cons eid vs) bind-plans))
+                           (set! sw-inc (fx+ sw-inc 1))
+                           (set! sync-done (fx+ sync-done 1)))))))))))))
+      des-ls)
+    (values bind-plans unbind-sl ff-inc sw-inc pri-u-inc)))
 
 ;; Returns `(values def-live tot-live bloat-inc drift-inc)`.
 (def (temporal-scope-audit-layer-state
@@ -523,8 +603,10 @@
 (def (temporal-scope-advise-scheduled-layer!
        prog (lay : pre-wired-slab-layer) (e2s : :s32vector)
        (sched-score-vecs : :list) (l : :fixnum) (E : :fixnum) (pmax : :fixnum)) => :fixnum
-  (let ((gs (pre-wired-slab-layer-gu-stride lay))
-        (ds (pre-wired-slab-layer-dn-stride lay))
+  (let ((gs  (pre-wired-slab-layer-gu-stride lay))
+        (ds  (pre-wired-slab-layer-dn-stride lay))
+        (sp? (pre-wired-slab-layer-split-gu? lay))
+        (us  (pre-wired-slab-layer-up-stride lay))
         (adv 0))
     (for-each
       (lambda (sv)
@@ -535,9 +617,12 @@
                 (when (fx< (s32vector-ref e2s eid) 0)
                   (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay)
                     (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs) gs)
+                  (when sp?
+                    (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-up-path lay)
+                      (nd11-slice-byte-off (pre-wired-slab-layer-up-base-off lay) eid us) us))
                   (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay)
                     (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds) ds)
-                  (set! adv (fx+ adv 2)))))
+                  (set! adv (fx+ adv (if sp? 3 2))))))
             top)))
       sched-score-vecs)
     adv))

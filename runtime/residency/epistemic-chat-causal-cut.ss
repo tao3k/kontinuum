@@ -19,6 +19,8 @@
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+                 ect-moe-lineage-mutate-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader expert-fnv64-string)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!
@@ -176,15 +178,17 @@
                           tenant (active-branch : :fixnum) (external-defeats : :list)
                           (demand-kind : :symbol) (stale-in-cut : :fixnum)
                           (query-vt : :fixnum := 10) (query-kt : :fixnum := 10)) => :void
-  (let ((prog (model-session-graph (epistemic-chat-driver-sess (epistemic-causal-cut-session-drv ls)))))
-    (epistemic-temporal-scope-dispatch-nodecode-turn!
-      prog (epistemic-causal-cut-session-graph-index ls) cplan (ics-tenant-scope-domain-id tenant)
-      query-vt query-kt active-branch (epistemic-causal-cut-session-corpus-epoch ls) external-defeats: external-defeats)
+  (let* ((prog (model-session-graph (epistemic-chat-driver-sess (epistemic-causal-cut-session-drv ls))))
+         (ts-rep (epistemic-temporal-scope-dispatch-nodecode-turn!
+                   prog (epistemic-causal-cut-session-graph-index ls) cplan (ics-tenant-scope-domain-id tenant)
+                   query-vt query-kt active-branch (epistemic-causal-cut-session-corpus-epoch ls) external-defeats: external-defeats)))
     (lineage-expert-reloader-begin-turn-trigger!
       prog (ics-tenant-scope-domain-id tenant) (epistemic-causal-cut-session-corpus-epoch ls)
       active-branch (epistemic-causal-cut-session-active-cut-digest ls)
       (epistemic-causal-cut-plan-focal-ids cplan) (epistemic-causal-cut-plan-precedence-list cplan)
-      (epistemic-causal-cut-plan-shadowed-ids cplan) external-defeats demand-kind stale-in-cut: stale-in-cut graph-index: (epistemic-causal-cut-session-graph-index ls)))
+      (epistemic-causal-cut-plan-shadowed-ids cplan) external-defeats demand-kind
+      stale-in-cut: stale-in-cut graph-index: (epistemic-causal-cut-session-graph-index ls)
+      observe-only?: (not (ect-moe-lineage-mutate-admissible? (and ts-rep #t)))))
   (void))
 
 (defstruct epistemic-causal-cut-query-report

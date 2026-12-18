@@ -76,7 +76,9 @@
       (list 'refine-cooldown-turns                  ProtoInteger 4)
       (list 'premount-reclaim-pressure-floor        ProtoInteger 4)
       (list 'inram-premount-headroom-floor-mib      ProtoInteger 2560)
-      (list 'inram-premount-slack-divisor           ProtoInteger 2))))
+      (list 'inram-premount-slack-divisor           ProtoInteger 2)
+      (list 'reconcile-sync-bind-max-per-layer      ProtoInteger 4)
+      (list 'over-ram-reconcile-sync-bind-max-per-layer ProtoInteger 2))))
 
 (def (validate-epistemic-collapse-think-oopp-spec! spec)
   (let ((bkl-min   (:- (.@ spec think-bkl-min-cap-pct) :fixnum))
@@ -119,7 +121,9 @@
         (rf-cd     (:- (.@ spec refine-cooldown-turns) :fixnum))
         (pr-flr    (:- (.@ spec premount-reclaim-pressure-floor) :fixnum))
         (ir-flr    (:- (.@ spec inram-premount-headroom-floor-mib) :fixnum))
-        (ir-div    (:- (.@ spec inram-premount-slack-divisor) :fixnum)))
+        (ir-div    (:- (.@ spec inram-premount-slack-divisor) :fixnum))
+        (rs-in     (:- (.@ spec reconcile-sync-bind-max-per-layer) :fixnum))
+        (rs-or     (:- (.@ spec over-ram-reconcile-sync-bind-max-per-layer) :fixnum)))
     (unless (and (fx>= bkl-min 25) (fx<= bkl-min ex-min) (fx<= ex-min 100)
                  (fx>= oopp-gqa 32) (fx<= oopp-gqa oopp-rec)
                  (fx>= th-flr 4) (fx<= th-flr th-max) (fx>= th-pg 1)
@@ -129,6 +133,7 @@
                  (fx>= pr-flr 1) (fx<= pr-flr 16)
                  (fx>= ir-flr 512) (fx<= ir-flr pm-flr)
                  (fx>= ir-div 1) (fx<= ir-div pm-div)
+                 (fx>= rs-or 1) (fx<= rs-or rs-in) (fx<= rs-in 32)
                  (slab-residency-fastpath-bounds-valid?
                    bkl-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
                    pm-flr pm-div pm-tcap pu-cap pu-live ft-cap fc-cap fp-flr

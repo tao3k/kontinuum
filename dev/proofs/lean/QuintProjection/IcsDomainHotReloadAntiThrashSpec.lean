@@ -33,11 +33,16 @@ structure DomainHotReloadState where
   pressureLevel          : Nat
   premountFilled         : Nat
   minLayerCap            : Nat
+  liveHotSlots           : Nat
+  syncBindsPerLayer      : Nat
   rebalanceThrashErr     : Nat
   refineThrashErr        : Nat
   missedDefeatReclaimErr : Nat
   pressureFillErr        : Nat
   singleCbFloorDropErr   : Nat
+  emptyHoleReclaimErr    : Nat
+  syncBindOverflowErr    : Nat
+  doubleReloaderDriftErr : Nat
 
 inductive DomainHotReloadEffect where
   | advanceTurnRebalance
@@ -45,15 +50,21 @@ inductive DomainHotReloadEffect where
   | domainSwitchAscentReclaim
   | premountUnderPressure
   | premountInramCalmFull
+  | boundedReconcileSingleAuth
 
 def dhtInv (s : DomainHotReloadState) : Prop :=
   s.minLayerCap ≥ 54 ∧
+  s.liveHotSlots ≥ 54 ∧
+  s.syncBindsPerLayer ≤ 4 ∧
   (s.pressureLevel > 0 → s.premountFilled = 0) ∧
   s.rebalanceThrashErr = 0 ∧
   s.refineThrashErr = 0 ∧
   s.missedDefeatReclaimErr = 0 ∧
   s.pressureFillErr = 0 ∧
-  s.singleCbFloorDropErr = 0
+  s.singleCbFloorDropErr = 0 ∧
+  s.emptyHoleReclaimErr = 0 ∧
+  s.syncBindOverflowErr = 0 ∧
+  s.doubleReloaderDriftErr = 0
 
 def dhtAuth (_s : DomainHotReloadState) : DomainHotReloadEffect → Prop
   | _ => True
@@ -67,7 +78,7 @@ def dhtTransition (s : DomainHotReloadState) :
       let ns := s.obsScopes + 1
       { s with turnSeq := s.turnSeq + 1, obsScopes := ns, lastRefinedScopes := ns, lastRefineTurn := s.turnSeq + 1 }
   | .domainSwitchAscentReclaim =>
-      { s with turnSeq := s.turnSeq + 1, activeCutDigest := s.activeCutDigest + 1 }
+      { s with turnSeq := s.turnSeq + 1, activeCutDigest := s.activeCutDigest + 1, liveHotSlots := Nat.max 54 s.liveHotSlots }
   | .premountUnderPressure =>
       { s with pressureLevel := 1, premountFilled := 0 }
   | .premountInramCalmFull =>
@@ -75,6 +86,8 @@ def dhtTransition (s : DomainHotReloadState) :
         { s with premountFilled := 56 }
       else
         { s with premountFilled := 0 }
+  | .boundedReconcileSingleAuth =>
+      { s with turnSeq := s.turnSeq + 1, syncBindsPerLayer := 4 }
 
 @[instance_reducible]
 def dhtProtocol : Protocol DomainHotReloadState DomainHotReloadEffect where
@@ -85,17 +98,18 @@ def dhtProtocol : Protocol DomainHotReloadState DomainHotReloadEffect where
     intro s e s' hInv _hAuth hStep
     subst hStep
     unfold dhtInv at hInv ⊢
-    rcases hInv with ⟨hCap, hPr, hE1, hE2, hE3, hE4, hE5⟩
+    rcases hInv with ⟨hCap, hLive, hSync, hPr, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
     cases e <;> simp only [dhtTransition]
-    · exact ⟨by omega, hPr, hE1, hE2, hE3, hE4, hE5⟩
-    · exact ⟨hCap, hPr, hE1, hE2, hE3, hE4, hE5⟩
-    · exact ⟨hCap, hPr, hE1, hE2, hE3, hE4, hE5⟩
-    · exact ⟨hCap, by intro _; trivial, hE1, hE2, hE3, hE4, hE5⟩
+    · exact ⟨by omega, hLive, hSync, hPr, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
+    · exact ⟨hCap, hLive, hSync, hPr, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
+    · exact ⟨hCap, Nat.le_max_left 54 s.liveHotSlots, hSync, hPr, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
+    · exact ⟨hCap, hLive, hSync, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
     · by_cases hC : s.pressureLevel = 0
       · simp only [decide_eq_true hC, ↓reduceIte]
-        exact ⟨hCap, by intro h; omega, hE1, hE2, hE3, hE4, hE5⟩
+        exact ⟨hCap, hLive, hSync, by intro h; omega, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨hCap, by intro _; trivial, hE1, hE2, hE3, hE4, hE5⟩
+        exact ⟨hCap, hLive, hSync, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
+    · exact ⟨hCap, hLive, by omega, hPr, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8⟩
 
 theorem dht_trace_soundness
     {s0 s1 : DomainHotReloadState} {tr : List DomainHotReloadEffect}
@@ -115,18 +129,28 @@ def positiveSpec : QntSpec :=
                 .call "discoverNewDomainScope" [],
                 .call "refineOnNewScope" [],
                 .call "premountInramCalmFull" [],
+                .call "boundedReconcileSingleAuth" [],
                 .call "premountUnderPressure" [],
                 .expect (.conj
                   [ (QntExpr.int 54).le (v "minLayerCap"),
+                    (QntExpr.int 54).le (v "liveHotSlots"),
+                    (v "syncBindsPerLayer").le (.int 4),
                     ((v "pressureLevel").eq (.int 0)).or ((v "premountFilled").eq (.int 0)),
                     (v "rebalanceThrashErr").eq (.int 0),
                     (v "refineThrashErr").eq (.int 0),
                     (v "missedDefeatReclaimErr").eq (.int 0),
                     (v "pressureFillErr").eq (.int 0),
-                    (v "singleCbFloorDropErr").eq (.int 0) ]) ] } ],
+                    (v "singleCbFloorDropErr").eq (.int 0),
+                    (v "emptyHoleReclaimErr").eq (.int 0),
+                    (v "syncBindOverflowErr").eq (.int 0),
+                    (v "doubleReloaderDriftErr").eq (.int 0) ]) ] } ],
       QntSpec.addInvariants
         [ { name := "invMinLayerCapSingleCb",
             expr := (QntExpr.int 54).le (v "minLayerCap") },
+          { name := "invLiveHotZeroHoleFloor",
+            expr := (QntExpr.int 54).le (v "liveHotSlots") },
+          { name := "invSyncBindPerLayerBounded",
+            expr := (v "syncBindsPerLayer").le (.int 4) },
           { name := "invZeroPressurePremount",
             expr := ((v "pressureLevel").eq (.int 0)).or ((v "premountFilled").eq (.int 0)) },
           { name := "invZeroRebalanceThrash",
@@ -138,7 +162,13 @@ def positiveSpec : QntSpec :=
           { name := "invZeroPressureFillErr",
             expr := (v "pressureFillErr").eq (.int 0) },
           { name := "invZeroSingleCbFloorDrop",
-            expr := (v "singleCbFloorDropErr").eq (.int 0) } ],
+            expr := (v "singleCbFloorDropErr").eq (.int 0) },
+          { name := "invZeroEmptyHoleReclaim",
+            expr := (v "emptyHoleReclaimErr").eq (.int 0) },
+          { name := "invZeroSyncBindOverflow",
+            expr := (v "syncBindOverflowErr").eq (.int 0) },
+          { name := "invZeroDoubleReloaderDrift",
+            expr := (v "doubleReloaderDriftErr").eq (.int 0) } ],
       QntSpec.addActions
         [ { name := "rebalanceWithCooldown",
             guards :=
@@ -164,6 +194,11 @@ def positiveSpec : QntSpec :=
           { name := "premountInramCalmFull",
             guards := [ (v "pressureLevel").eq (.int 0) ],
             updates := [ ("premountFilled", .int 56) ] },
+          { name := "boundedReconcileSingleAuth",
+            guards := [],
+            updates :=
+              [ ("turnSeq", (v "turnSeq").add (.int 1)),
+                ("syncBindsPerLayer", .int 4) ] },
           { name := "premountUnderPressure",
             guards := [],
             updates :=
@@ -180,14 +215,19 @@ def positiveSpec : QntSpec :=
           { name := "pressureLevel",          ty := .int, init := .int 0 },
           { name := "premountFilled",         ty := .int, init := .int 0 },
           { name := "minLayerCap",            ty := .int, init := .int 64 },
+          { name := "liveHotSlots",           ty := .int, init := .int 64 },
+          { name := "syncBindsPerLayer",      ty := .int, init := .int 0 },
           { name := "rebalanceThrashErr",     ty := .int, init := .int 0 },
           { name := "refineThrashErr",        ty := .int, init := .int 0 },
           { name := "missedDefeatReclaimErr", ty := .int, init := .int 0 },
           { name := "pressureFillErr",        ty := .int, init := .int 0 },
-          { name := "singleCbFloorDropErr",   ty := .int, init := .int 0 } ] ]
+          { name := "singleCbFloorDropErr",   ty := .int, init := .int 0 },
+          { name := "emptyHoleReclaimErr",    ty := .int, init := .int 0 },
+          { name := "syncBindOverflowErr",    ty := .int, init := .int 0 },
+          { name := "doubleReloaderDriftErr", ty := .int, init := .int 0 } ] ]
     (QntSpec.empty "ics_domain_hot_reload_anti_thrash_spec")
 
-/-! ## 3. 5 Oracle-Preserving Adversarial Delta Mutants (`RED-NEG-DHT-1..5`) -/
+/-! ## 3. 8 Oracle-Preserving Adversarial Delta Mutants (`RED-NEG-DHT-1..8`) -/
 
 private def mkMutant (modName actionName errVar : String)
     (extraUpdates : List (String × QntExpr) := []) : QntSpec :=
@@ -219,6 +259,17 @@ def neg5SingleCbFloorDrop : QntSpec :=
   mkMutant "neg5_single_cb_floor_drop" "attackShrinkBelowSingleCbFloor" "singleCbFloorDropErr"
     [ ("minLayerCap", .int 40) ]
 
+def neg6EmptyHoleReclaim : QntSpec :=
+  mkMutant "neg6_empty_hole_reclaim" "attackBlindReclaimDrainsLiveHot" "emptyHoleReclaimErr"
+    [ ("liveHotSlots", .int 40) ]
+
+def neg7SyncBindOverflow : QntSpec :=
+  mkMutant "neg7_sync_bind_overflow" "attackUnboundedReconcileSyncBinds" "syncBindOverflowErr"
+    [ ("syncBindsPerLayer", .int 24) ]
+
+def neg8DoubleReloaderDrift : QntSpec :=
+  mkMutant "neg8_double_reloader_drift" "attackDoubleReloaderOwnershipDrift" "doubleReloaderDriftErr" []
+
 theorem neg1_preserves_oracle :
     neg1RebalanceThrash.vars = positiveSpec.vars ∧
     neg1RebalanceThrash.invariants = positiveSpec.invariants :=
@@ -244,6 +295,21 @@ theorem neg5_preserves_oracle :
     neg5SingleCbFloorDrop.invariants = positiveSpec.invariants :=
   mkMutant_preserves_oracle _ _ _ _
 
+theorem neg6_preserves_oracle :
+    neg6EmptyHoleReclaim.vars = positiveSpec.vars ∧
+    neg6EmptyHoleReclaim.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg7_preserves_oracle :
+    neg7SyncBindOverflow.vars = positiveSpec.vars ∧
+    neg7SyncBindOverflow.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg8_preserves_oracle :
+    neg8DoubleReloaderDrift.vars = positiveSpec.vars ∧
+    neg8DoubleReloaderDrift.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/inference-context-system/ics_domain_hot_reload_anti_thrash_spec.qnt"
   header :=
@@ -259,7 +325,10 @@ def artifact : QntArtifact where
       neg2RefineThrash,
       neg3MissedDefeatReclaim,
       neg4PressurePremount,
-      neg5SingleCbFloorDrop ]
+      neg5SingleCbFloorDrop,
+      neg6EmptyHoleReclaim,
+      neg7SyncBindOverflow,
+      neg8DoubleReloaderDrift ]
   deltaBase := some "ics_domain_hot_reload_anti_thrash_base"
 
 end Kontinuum.QuintProjection.IcsDomainHotReloadAntiThrash

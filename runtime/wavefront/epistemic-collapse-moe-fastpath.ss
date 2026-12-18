@@ -53,6 +53,9 @@
   ect-moe-premount-ascent-reclaim-ok?
   ect-moe-inram-aware-premount-fill-cap
   ect-moe-rebalance-single-cb-floor-cap
+  ect-moe-demand-backed-premount-reclaim-cap
+  ect-moe-reconcile-sync-bind-cap
+  ect-moe-lineage-mutate-admissible?
   EpistemicCollapseMoeFastpath.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -430,6 +433,33 @@
       base-cap n-experts min-layer-cap
       (:- (.@ sp b1-single-cb-min-live-hot-pct) :fixnum))))
 
+;; 19. Demand-backed zero-hole pre-mount reclaim cap (Lean 4 `DHT-6`).
+(def (ect-moe-demand-backed-premount-reclaim-cap
+       (max-reclaim : :fixnum) (free-slots : :fixnum)
+       (incoming-need : :fixnum) (defeated-need : :fixnum)) => :fixnum
+  (slab-demand-backed-premount-reclaim-cap max-reclaim free-slots incoming-need defeated-need))
+
+;; 20. Bounded synchronous reconcile bind cap with `MADV_WILLNEED` spillover (Lean 4 `DHT-7`).
+(def (ect-moe-reconcile-sync-bind-cap
+       (desired-misses : :fixnum) (n-layers : :fixnum) (n-experts : :fixnum)
+       (slice-bytes : :integer) (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576)))
+         (over? (and (fx> tram 0)
+                     (>= (* tot-b 100)
+                         (* tram 1048576 (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))))
+    (slab-reconcile-sync-bind-cap
+      desired-misses
+      (:- (.@ sp reconcile-sync-bind-max-per-layer) :fixnum)
+      (:- (.@ sp over-ram-reconcile-sync-bind-max-per-layer) :fixnum)
+      over?)))
+
+;; 21. Single-authority exclusion of duplicate Tier-1 mutation (Lean 4 `DHT-8a`).
+(def (ect-moe-lineage-mutate-admissible? (temporal-reconciled-this-turn? : :boolean)) => :boolean
+  (slab-lineage-mutate-admissible? temporal-reconciled-this-turn?))
+
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath
   implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
@@ -451,4 +481,7 @@
   default-refine-ok?:          ect-moe-default-refine-ok?
   premount-ascent-reclaim-ok?: ect-moe-premount-ascent-reclaim-ok?
   inram-premount-fill-cap:     ect-moe-inram-aware-premount-fill-cap
-  rebalance-single-cb-floor:   ect-moe-rebalance-single-cb-floor-cap)
+  rebalance-single-cb-floor:   ect-moe-rebalance-single-cb-floor-cap
+  demand-backed-reclaim-cap:   ect-moe-demand-backed-premount-reclaim-cap
+  reconcile-sync-bind-cap:     ect-moe-reconcile-sync-bind-cap
+  lineage-mutate-ok?:          ect-moe-lineage-mutate-admissible?)

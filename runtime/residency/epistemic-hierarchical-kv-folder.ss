@@ -459,7 +459,7 @@
                                   ((fx= st0 +hf-stratum-full-l3+)
                                    (values (sf-full-unfold-mask fidx) 0 #f #f))
                                   ((fx= st0 +hf-stratum-query-l2+)
-                                   (sf-compute-unfold-mask fidx eff-blk-qterms force-all?: #f))
+                                   (sf-compute-unfold-mask fidx (if foc? qterms eff-blk-qterms) force-all?: #f))
                                   (else (values 0 0 #f #f)))))
                     (let* ((l2tx (cond
                                    ((fx= st0 +hf-stratum-full-l3+) raw)

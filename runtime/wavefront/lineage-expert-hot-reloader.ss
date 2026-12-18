@@ -544,7 +544,8 @@
        (demand-kind : :symbol := 'query-decode)
        stale-in-cut:   (stale-in-cut : :fixnum := 0)
        policy-overlay: (policy-overlay : :t := #f)
-       graph-index:    (graph-index : :t := #f))
+       graph-index:    (graph-index : :t := #f)
+       observe-only?:  (observe-only? : :boolean := #f))
   (let ((rel (and (current-nd10-lineage-hot-reload-enabled?)
                   (lineage-expert-reloader-for-prog prog))))
     (if (not (lineage-expert-reloader? rel))
@@ -588,6 +589,7 @@
              (when (not (fx= stale-in-cut 0))
                (set! r.trigger-skips-defeated (fx+ r.trigger-skips-defeated 1)))
              (values 0 0 0))
+            (observe-only? (values 0 0 0))
             ;; `ND-11d`: Same-cut non-expanding no-op hysteresis (`0` redundant swap churn!).
             ((and (not policy-overlay)
                   (nd11-same-cut-noop-skip?

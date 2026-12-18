@@ -28,7 +28,8 @@
         "device-program.ss"
         (only-in "epistemic-collapse-moe-fastpath.ss"
                  ect-moe-premount-target-fill-cap
-                 ect-moe-inram-aware-premount-fill-cap)
+                 ect-moe-inram-aware-premount-fill-cap
+                 ect-moe-demand-backed-premount-reclaim-cap)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "pre-wired-split-moe-ops.ss"
@@ -38,6 +39,7 @@
 
 (export
   topic-sediment-headroom-safe-fill-cap
+  topic-sediment-demand-backed-reclaim-cap
   topic-sediment-collect-defeated-footprints
   topic-sediment-record-cut-footprint!
   topic-sediment-extract-premount-candidates
@@ -238,6 +240,46 @@
           (if (fx> hit-layers 0)
             (values out (length chosen))
             (values #f 0)))))))
+
+;; Demand-backed zero-hole pre-mount reclaim cap (Lean 4 `DHT-6`):
+;; bounds per-layer ASCENT unbinds strictly by actual non-resident incoming demand
+;; minus available free dynamic slots (while never blocking explicit defeated footprints).
+(def (topic-sediment-demand-backed-reclaim-cap
+       (drv : pre-wired-expert-slab-driver)
+       (n-layers : :fixnum)
+       (max-rec : :fixnum)
+       (min-free : :fixnum)
+       cands-vec-opt
+       ret-vec-opt) => :fixnum
+  (if (or (fx<= max-rec 0) (fx<= n-layers 0))
+    0
+    (let* ((pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+           (e2sv (pre-wired-pool-state-e2s-vec pool))
+           (inc-need 0)
+           (def-need 0))
+      (do ((li 0 (fx+ li 1))) ((fx>= li n-layers))
+        (let ((e2s (:- (vector-ref e2sv li) :s32vector)))
+          (when (and (vector? cands-vec-opt) (fx< li (vector-length cands-vec-opt)))
+            (let ((cnt 0))
+              (for-each
+                (lambda (it)
+                  (let ((eid (if (pair? it) (:- (car it) :fixnum) (:- it :fixnum))))
+                    (when (and (fx>= eid 0) (fx< eid (s32vector-length e2s))
+                               (fx< (s32vector-ref e2s eid) 0))
+                      (set! cnt (fx+ cnt 1)))))
+                (:- (vector-ref cands-vec-opt li) :list))
+              (when (fx> cnt inc-need) (set! inc-need cnt))))
+          (when (and (vector? ret-vec-opt) (fx< li (vector-length ret-vec-opt)))
+            (let ((cnt 0))
+              (for-each
+                (lambda (it)
+                  (let ((eid (if (pair? it) (:- (car it) :fixnum) (:- it :fixnum))))
+                    (when (and (fx>= eid 0) (fx< eid (s32vector-length e2s))
+                               (fx>= (s32vector-ref e2s eid) 0))
+                      (set! cnt (fx+ cnt 1)))))
+                (:- (vector-ref ret-vec-opt li) :list))
+              (when (fx> cnt def-need) (set! def-need cnt))))))
+      (ect-moe-demand-backed-premount-reclaim-cap max-rec min-free inc-need def-need))))
 
 ;; Issue non-blocking 3-tensor (`gate + up + down`) `MADV_WILLNEED` advisory
 ;; for pre-mount candidate experts (`0` evictions, `0 B` extra wired RAM!).

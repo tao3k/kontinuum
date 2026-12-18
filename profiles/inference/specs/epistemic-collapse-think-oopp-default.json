@@ -42,5 +42,7 @@
   "refine-cooldown-turns": 4,
   "premount-reclaim-pressure-floor": 4,
   "inram-premount-headroom-floor-mib": 2560,
-  "inram-premount-slack-divisor": 2
+  "inram-premount-slack-divisor": 2,
+  "reconcile-sync-bind-max-per-layer": 4,
+  "over-ram-reconcile-sync-bind-max-per-layer": 2
 }

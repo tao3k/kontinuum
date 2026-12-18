@@ -249,8 +249,9 @@
                                     (if (fx>= li nl) mf (lp (fx+ li 1) (fxmin mf (fxmax 0 (fx- cap (s32vector-ref live-v li))))))))
                          (do-rec? (ect-moe-premount-ascent-reclaim-ok? prev-dg inc-dg stale-in-cut max-rec min-fr (pair? external-defeats) (pair? shadowed-ids)))
                          (ret-vec (and do-rec? (topic-sediment-collect-defeated-footprints r ten-h corpus-epoch active-branch shadowed-ids external-defeats max-rec)))
-                         (rec-n   (if do-rec?
-                                    (let-values (((rem def) (expert-unbind-all-layers-ascent! drv nl bcap fanc (lineage-expert-reloader-active-overlays r) ret-vec max-rec protect-eids-vec: cands)))
+                         (eff-rec (if do-rec? (topic-sediment-demand-backed-reclaim-cap drv nl max-rec min-fr cands ret-vec) 0))
+                         (rec-n   (if (fx> eff-rec 0)
+                                    (let-values (((rem def) (expert-unbind-all-layers-ascent! drv nl bcap fanc (lineage-expert-reloader-active-overlays r) ret-vec eff-rec protect-eids-vec: cands)))
                                       (set! (lineage-expert-reloader-ascent-arbiter-runs r) (fx+ (lineage-expert-reloader-ascent-arbiter-runs r) 1))
                                       (set! (lineage-expert-reloader-hot-reload-explicit-removes r) (fx+ (lineage-expert-reloader-hot-reload-explicit-removes r) rem))
                                       (set! (lineage-expert-reloader-hot-reload-deferred-inflight r) (fx+ (lineage-expert-reloader-hot-reload-deferred-inflight r) def))
@@ -258,9 +259,7 @@
                                     0)))
                     (if (or (not has-cands?) (fx<= max-fil 0))
                       (begin
-                        (when do-rec?
-                          (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
-                          (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n)))
+                        (when (fx> rec-n 0) (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1)) (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n)))
                         (values rec-n 0))
                       (let* ((l0-live (s32vector-ref live-v 0))
                              (adm?    (if use-sed?

@@ -309,7 +309,111 @@ theorem dht_rebalance_floor_preserves_single_cb
     · simp only [Nat.min_def, hM, ↓reduceIte]; exact hMax
   · omega
 
-/-! ## Adversarial Red-Team Negative Counterexamples (`RED-NEG-DHT-1..7`) -/
+/-! ## Law 6 (`DHT-6`): Demand-Backed Zero-Hole Pre-Mount Reclaim Cap -/
+
+def dhtDemandBackedPremountReclaimCap
+    (maxRec freeSlots incomingNeed defeatedNeed : Nat) : Nat :=
+  let deficit := incomingNeed - freeSlots
+  let rawNeed := Nat.max defeatedNeed deficit
+  Nat.min maxRec rawNeed
+
+theorem dht_demand_backed_reclaim_le_max_rec
+    (maxRec freeSlots incomingNeed defeatedNeed : Nat) :
+    dhtDemandBackedPremountReclaimCap maxRec freeSlots incomingNeed defeatedNeed ≤ maxRec := by
+  unfold dhtDemandBackedPremountReclaimCap
+  exact Nat.min_le_left _ _
+
+theorem dht_demand_backed_reclaim_zero_when_covered
+    (maxRec freeSlots incomingNeed : Nat)
+    (hCov : incomingNeed ≤ freeSlots) :
+    dhtDemandBackedPremountReclaimCap maxRec freeSlots incomingNeed 0 = 0 := by
+  unfold dhtDemandBackedPremountReclaimCap
+  have hSub : incomingNeed - freeSlots = 0 := Nat.sub_eq_zero_of_le hCov
+  simp [hSub]
+
+theorem dht_demand_backed_reclaim_preserves_live_floor
+    (maxRec freeSlots incomingNeed live r : Nat)
+    (hR : r ≤ dhtDemandBackedPremountReclaimCap maxRec freeSlots incomingNeed 0)
+    (hLive : r ≤ live) :
+    live - r + incomingNeed ≥ live := by
+  have hDef : dhtDemandBackedPremountReclaimCap maxRec freeSlots incomingNeed 0 ≤ incomingNeed - freeSlots := by
+    unfold dhtDemandBackedPremountReclaimCap
+    dsimp only
+    have hMax : Nat.max 0 (incomingNeed - freeSlots) = incomingNeed - freeSlots := Nat.zero_max _
+    rw [hMax]
+    exact Nat.min_le_right _ _
+  omega
+
+theorem dht_demand_backed_reclaim_never_blocks_defeats
+    (maxRec freeSlots incomingNeed defeatedNeed : Nat)
+    (hMax : maxRec > 0)
+    (hDef : defeatedNeed > 0) :
+    dhtDemandBackedPremountReclaimCap maxRec freeSlots incomingNeed defeatedNeed > 0 := by
+  unfold dhtDemandBackedPremountReclaimCap
+  dsimp only
+  have hM : Nat.max defeatedNeed (incomingNeed - freeSlots) ≥ defeatedNeed := Nat.le_max_left _ _
+  by_cases hC : maxRec ≤ Nat.max defeatedNeed (incomingNeed - freeSlots)
+  · simp only [Nat.min_def, hC, ↓reduceIte]; omega
+  · simp only [Nat.min_def, hC, ↓reduceIte]; omega
+
+/-! ## Law 7 (`DHT-7`): Bounded Synchronous Reconcile Bind Cap + `MADV_WILLNEED` Spillover -/
+
+def dhtReconcileSyncBindCap
+    (desiredMisses syncCapInRam syncCapOverRam : Nat) (overRam : Bool) : Nat :=
+  let cap := if overRam then syncCapOverRam else syncCapInRam
+  Nat.min desiredMisses cap
+
+theorem dht_reconcile_sync_bind_le_cap
+    (desiredMisses syncCapInRam syncCapOverRam : Nat) (overRam : Bool) :
+    dhtReconcileSyncBindCap desiredMisses syncCapInRam syncCapOverRam overRam ≤
+      (if overRam then syncCapOverRam else syncCapInRam) := by
+  unfold dhtReconcileSyncBindCap
+  exact Nat.min_le_right _ _
+
+theorem dht_reconcile_sync_bind_overram_monotone
+    (desiredMisses syncCapInRam syncCapOverRam : Nat)
+    (hOrd : syncCapOverRam ≤ syncCapInRam) :
+    dhtReconcileSyncBindCap desiredMisses syncCapInRam syncCapOverRam true ≤
+      dhtReconcileSyncBindCap desiredMisses syncCapInRam syncCapOverRam false := by
+  unfold dhtReconcileSyncBindCap
+  simp only [↓reduceIte, Bool.false_eq_true, Nat.min_def]
+  split <;> split <;> omega
+
+theorem dht_reconcile_sync_bind_spillover_exact_partition
+    (desiredMisses syncCapInRam syncCapOverRam : Nat) (overRam : Bool) :
+    let syncBinds := dhtReconcileSyncBindCap desiredMisses syncCapInRam syncCapOverRam overRam
+    syncBinds + (desiredMisses - syncBinds) = desiredMisses := by
+  dsimp only
+  have hLe : dhtReconcileSyncBindCap desiredMisses syncCapInRam syncCapOverRam overRam ≤ desiredMisses := by
+    unfold dhtReconcileSyncBindCap
+    exact Nat.min_le_left _ _
+  omega
+
+/-! ## Law 8 (`DHT-8`): Single-Authority Ownership Sync & Zero Double-Reloader Contention -/
+
+def dhtLineageMutateAdmissible (temporalReconciledThisTurn : Bool) : Bool :=
+  !temporalReconciledThisTurn
+
+def dhtSlotOwnerSyncClean (slotInDynamicZone slotOccupied hasOwner : Bool) : Bool :=
+  (slotInDynamicZone && slotOccupied) || !hasOwner
+
+def dhtSyncSlotOwner (slotInDynamicZone slotOccupied prevHasOwner : Bool) : Bool :=
+  slotInDynamicZone && slotOccupied && prevHasOwner
+
+theorem dht_single_authority_excludes_double_reloader :
+    dhtLineageMutateAdmissible true = false := by rfl
+
+theorem dht_sync_slot_owner_eliminates_drift
+    (inDyn occ prevOwner : Bool) :
+    dhtSlotOwnerSyncClean inDyn occ (dhtSyncSlotOwner inDyn occ prevOwner) = true := by
+  cases inDyn <;> cases occ <;> cases prevOwner <;> rfl
+
+theorem dht_sync_slot_owner_preserves_live_dynamic_owner
+    (prevOwner : Bool) :
+    dhtSyncSlotOwner true true prevOwner = prevOwner := by
+  cases prevOwner <;> rfl
+
+/-! ## Adversarial Red-Team Negative Counterexamples (`RED-NEG-DHT-1..11`) -/
 
 theorem red_neg_dht_1_consecutive_rebalance_thrash_blocked :
     dhtRebalanceCooldownAdmissible 2048 1024 512 3 2 4 1 = false := by decide
@@ -332,5 +436,24 @@ theorem red_neg_dht_6_pressure_premount_blocked :
 theorem red_neg_dht_7_gemma26b_inram_full_hydrate_vs_qwen35b_tight :
     dhtInRamAwarePremountFillCap defaultDhtConfig 8500 0 0 30 3774873 56 134217728 4 15000000000 32768 = 56 ∧
     dhtInRamAwarePremountFillCap defaultDhtConfig 8500 0 0 40 3774873 6 134217728 4 25000000000 32768 = 4 := by decide
+
+theorem red_neg_dht_8_empty_hole_reclaim_blocked :
+    dhtDemandBackedPremountReclaimCap 8 6 2 0 = 0 ∧
+    dhtDemandBackedPremountReclaimCap 8 0 0 0 = 0 ∧
+    dhtDemandBackedPremountReclaimCap 8 2 5 0 = 3 ∧
+    dhtDemandBackedPremountReclaimCap 8 6 0 4 = 4 := by decide
+
+theorem red_neg_dht_9_reconcile_sync_bind_bounded :
+    dhtReconcileSyncBindCap 24 4 2 false = 4 ∧
+    dhtReconcileSyncBindCap 24 4 2 true = 2 ∧
+    dhtReconcileSyncBindCap 1 4 2 true = 1 := by decide
+
+theorem red_neg_dht_10_double_reloader_blocked :
+    dhtLineageMutateAdmissible true = false ∧
+    dhtLineageMutateAdmissible false = true := by decide
+
+theorem red_neg_dht_11_external_unbind_and_default_promotion_zero_drift :
+    dhtSlotOwnerSyncClean true false (dhtSyncSlotOwner true false true) = true ∧
+    dhtSlotOwnerSyncClean false true (dhtSyncSlotOwner false true true) = true := by decide
 
 end Kontinuum.InferenceContextSystem.DomainHotReloadAntiThrashSafety

@@ -16,11 +16,16 @@ module ics_domain_hot_reload_anti_thrash_base {
   var pressureLevel: int
   var premountFilled: int
   var minLayerCap: int
+  var liveHotSlots: int
+  var syncBindsPerLayer: int
   var rebalanceThrashErr: int
   var refineThrashErr: int
   var missedDefeatReclaimErr: int
   var pressureFillErr: int
   var singleCbFloorDropErr: int
+  var emptyHoleReclaimErr: int
+  var syncBindOverflowErr: int
+  var doubleReloaderDriftErr: int
 
   action init = all {
     turnSeq' = 0,
@@ -33,11 +38,16 @@ module ics_domain_hot_reload_anti_thrash_base {
     pressureLevel' = 0,
     premountFilled' = 0,
     minLayerCap' = 64,
+    liveHotSlots' = 64,
+    syncBindsPerLayer' = 0,
     rebalanceThrashErr' = 0,
     refineThrashErr' = 0,
     missedDefeatReclaimErr' = 0,
     pressureFillErr' = 0,
     singleCbFloorDropErr' = 0,
+    emptyHoleReclaimErr' = 0,
+    syncBindOverflowErr' = 0,
+    doubleReloaderDriftErr' = 0,
   }
 
   action rebalanceWithCooldown: bool = all {
@@ -47,7 +57,8 @@ module ics_domain_hot_reload_anti_thrash_base {
     rebalanceCount' = (rebalanceCount + 1),
     minLayerCap' = 54,
     obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn, activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
-    rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr,
+    singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action discoverNewDomainScope: bool = all {
@@ -56,7 +67,8 @@ module ics_domain_hot_reload_anti_thrash_base {
     obsScopes' = (obsScopes + 1),
     activeCutDigest' = (activeCutDigest + 1),
     lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
-    minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
+    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action refineOnNewScope: bool = all {
@@ -65,23 +77,33 @@ module ics_domain_hot_reload_anti_thrash_base {
     lastRefinedScopes' = obsScopes,
     lastRefineTurn' = (turnSeq + 1),
     lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
-    minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
+    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action premountInramCalmFull: bool = all {
     (pressureLevel == 0),
     premountFilled' = 56,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
-    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr,
+    refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr,
+    doubleReloaderDriftErr' = doubleReloaderDriftErr,
+  }
+
+  action boundedReconcileSingleAuth: bool = all {
+    turnSeq' = (turnSeq + 1),
+    syncBindsPerLayer' = 4,
+    lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn, activeCutDigest' = activeCutDigest,
+    pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr,
+    missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action premountUnderPressure: bool = all {
     pressureLevel' = 1,
     premountFilled' = 0,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr,
-    singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr,
+    missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action baseStep = any {
@@ -89,25 +111,36 @@ module ics_domain_hot_reload_anti_thrash_base {
     discoverNewDomainScope,
     refineOnNewScope,
     premountInramCalmFull,
+    boundedReconcileSingleAuth,
     premountUnderPressure,
   }
 
   val invMinLayerCapSingleCb = (54 <= minLayerCap)
+  val invLiveHotZeroHoleFloor = (54 <= liveHotSlots)
+  val invSyncBindPerLayerBounded = (syncBindsPerLayer <= 4)
   val invZeroPressurePremount = ((pressureLevel == 0) or (premountFilled == 0))
   val invZeroRebalanceThrash = (rebalanceThrashErr == 0)
   val invZeroRefineThrash = (refineThrashErr == 0)
   val invZeroMissedDefeatReclaim = (missedDefeatReclaimErr == 0)
   val invZeroPressureFillErr = (pressureFillErr == 0)
   val invZeroSingleCbFloorDrop = (singleCbFloorDropErr == 0)
+  val invZeroEmptyHoleReclaim = (emptyHoleReclaimErr == 0)
+  val invZeroSyncBindOverflow = (syncBindOverflowErr == 0)
+  val invZeroDoubleReloaderDrift = (doubleReloaderDriftErr == 0)
 
   val invAll = all {
     invMinLayerCapSingleCb,
+    invLiveHotZeroHoleFloor,
+    invSyncBindPerLayerBounded,
     invZeroPressurePremount,
     invZeroRebalanceThrash,
     invZeroRefineThrash,
     invZeroMissedDefeatReclaim,
     invZeroPressureFillErr,
     invZeroSingleCbFloorDrop,
+    invZeroEmptyHoleReclaim,
+    invZeroSyncBindOverflow,
+    invZeroDoubleReloaderDrift,
   }
 }
 
@@ -123,15 +156,21 @@ module ics_domain_hot_reload_anti_thrash_spec {
       .then(discoverNewDomainScope)
       .then(refineOnNewScope)
       .then(premountInramCalmFull)
+      .then(boundedReconcileSingleAuth)
       .then(premountUnderPressure)
       .expect(and {
     (54 <= minLayerCap),
+    (54 <= liveHotSlots),
+    (syncBindsPerLayer <= 4),
     ((pressureLevel == 0) or (premountFilled == 0)),
     (rebalanceThrashErr == 0),
     (refineThrashErr == 0),
     (missedDefeatReclaimErr == 0),
     (pressureFillErr == 0),
-    (singleCbFloorDropErr == 0)
+    (singleCbFloorDropErr == 0),
+    (emptyHoleReclaimErr == 0),
+    (syncBindOverflowErr == 0),
+    (doubleReloaderDriftErr == 0)
   })
 }
 
@@ -141,8 +180,9 @@ module neg1_rebalance_thrash {
   action attackRebalanceWithoutCooldown: bool = all {
     rebalanceThrashErr' = 1,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
-    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer,
+    refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr,
+    doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action step = any {
@@ -157,8 +197,9 @@ module neg2_refine_thrash {
   action attackRefineSameScopeNoCooldown: bool = all {
     refineThrashErr' = 1,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
-    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer,
+    rebalanceThrashErr' = rebalanceThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr,
+    doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action step = any {
@@ -173,8 +214,9 @@ module neg3_missed_defeat_reclaim {
   action attackSkipAscentReclaimWhenFillZero: bool = all {
     missedDefeatReclaimErr' = 1,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr,
-    pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer,
+    rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr,
+    doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action step = any {
@@ -191,7 +233,8 @@ module neg4_pressure_premount {
     pressureLevel' = 1,
     premountFilled' = 16,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, minLayerCap' = minLayerCap, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, singleCbFloorDropErr' = singleCbFloorDropErr,
+    activeCutDigest' = activeCutDigest, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr,
+    missedDefeatReclaimErr' = missedDefeatReclaimErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action step = any {
@@ -207,12 +250,63 @@ module neg5_single_cb_floor_drop {
     singleCbFloorDropErr' = 1,
     minLayerCap' = 40,
     turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
-    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr,
-    pressureFillErr' = pressureFillErr,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr,
+    refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
   }
 
   action step = any {
     baseStep,
     attackShrinkBelowSingleCbFloor,
+  }
+}
+
+module neg6_empty_hole_reclaim {
+  import ics_domain_hot_reload_anti_thrash_base.*
+
+  action attackBlindReclaimDrainsLiveHot: bool = all {
+    emptyHoleReclaimErr' = 1,
+    liveHotSlots' = 40,
+    turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, syncBindsPerLayer' = syncBindsPerLayer, rebalanceThrashErr' = rebalanceThrashErr,
+    refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, syncBindOverflowErr' = syncBindOverflowErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackBlindReclaimDrainsLiveHot,
+  }
+}
+
+module neg7_sync_bind_overflow {
+  import ics_domain_hot_reload_anti_thrash_base.*
+
+  action attackUnboundedReconcileSyncBinds: bool = all {
+    syncBindOverflowErr' = 1,
+    syncBindsPerLayer' = 24,
+    turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, rebalanceThrashErr' = rebalanceThrashErr,
+    refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr, doubleReloaderDriftErr' = doubleReloaderDriftErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackUnboundedReconcileSyncBinds,
+  }
+}
+
+module neg8_double_reloader_drift {
+  import ics_domain_hot_reload_anti_thrash_base.*
+
+  action attackDoubleReloaderOwnershipDrift: bool = all {
+    doubleReloaderDriftErr' = 1,
+    turnSeq' = turnSeq, lastRebalanceTurn' = lastRebalanceTurn, rebalanceCount' = rebalanceCount, obsScopes' = obsScopes, lastRefinedScopes' = lastRefinedScopes, lastRefineTurn' = lastRefineTurn,
+    activeCutDigest' = activeCutDigest, pressureLevel' = pressureLevel, premountFilled' = premountFilled, minLayerCap' = minLayerCap, liveHotSlots' = liveHotSlots, syncBindsPerLayer' = syncBindsPerLayer,
+    rebalanceThrashErr' = rebalanceThrashErr, refineThrashErr' = refineThrashErr, missedDefeatReclaimErr' = missedDefeatReclaimErr, pressureFillErr' = pressureFillErr, singleCbFloorDropErr' = singleCbFloorDropErr, emptyHoleReclaimErr' = emptyHoleReclaimErr,
+    syncBindOverflowErr' = syncBindOverflowErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackDoubleReloaderOwnershipDrift,
   }
 }

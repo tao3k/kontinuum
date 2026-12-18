@@ -46,6 +46,10 @@
   slab-premount-ascent-reclaim-admissible?
   slab-inram-aware-premount-fill-cap
   slab-rebalance-single-cb-floor-cap
+  slab-demand-backed-premount-reclaim-cap
+  slab-reconcile-sync-bind-cap
+  slab-lineage-mutate-admissible?
+  slab-slot-owner-sync-keep?
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -467,6 +471,35 @@
       (fxmin base-cap (fxmax min-layer-cap req)))
     (fxmin base-cap min-layer-cap)))
 
+;; Demand-backed zero-hole pre-mount reclaim cap (Lean 4 `DHT-6`).
+(def (slab-demand-backed-premount-reclaim-cap
+       (max-reclaim : :fixnum)
+       (free-slots : :fixnum)
+       (incoming-need : :fixnum)
+       (defeated-need : :fixnum)) => :fixnum
+  (let* ((deficit (fxmax 0 (fx- incoming-need free-slots)))
+         (raw-need (fxmax (fxmax 0 defeated-need) deficit)))
+    (fxmax 0 (fxmin max-reclaim raw-need))))
+
+;; Bounded synchronous reconcile bind cap with `MADV_WILLNEED` spillover (Lean 4 `DHT-7`).
+(def (slab-reconcile-sync-bind-cap
+       (desired-misses : :fixnum)
+       (sync-cap-inram : :fixnum)
+       (sync-cap-overram : :fixnum)
+       (over-ram? : :boolean)) => :fixnum
+  (fxmax 0 (fxmin desired-misses (if over-ram? sync-cap-overram sync-cap-inram))))
+
+;; Single-authority exclusion of duplicate Tier-1 mutation (Lean 4 `DHT-8a`).
+(def (slab-lineage-mutate-admissible? (temporal-reconciled-this-turn? : :boolean)) => :boolean
+  (not temporal-reconciled-this-turn?))
+
+;; Single-authority dynamic-slot ownership sync predicate (Lean 4 `DHT-8b`).
+(def (slab-slot-owner-sync-keep?
+       (slot-in-dynamic-zone? : :boolean)
+       (slot-occupied? : :boolean)
+       (prev-has-owner? : :boolean)) => :boolean
+  (and slot-in-dynamic-zone? slot-occupied? prev-has-owner?))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -493,4 +526,8 @@
   default-refine-ok?:        slab-default-refine-admissible?
   premount-ascent-reclaim?:  slab-premount-ascent-reclaim-admissible?
   inram-premount-fill-cap:   slab-inram-aware-premount-fill-cap
-  rebalance-single-cb-floor: slab-rebalance-single-cb-floor-cap)
+  rebalance-single-cb-floor: slab-rebalance-single-cb-floor-cap
+  demand-backed-reclaim-cap: slab-demand-backed-premount-reclaim-cap
+  reconcile-sync-bind-cap:   slab-reconcile-sync-bind-cap
+  lineage-mutate-ok?:        slab-lineage-mutate-admissible?
+  slot-owner-sync-keep?:     slab-slot-owner-sync-keep?)
