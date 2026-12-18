@@ -244,16 +244,12 @@
                     stg pool li eids-list wave-ep #f batch: 1 is-prefill?: #f)))
       (%materialize-tier1-binds! drv lay bind-plans unbind-sl)
       (let ((stage-e2s (and (pair? trans-e)
-                            (let ((s (pre-wired-transient-stage-chunk!
-                                       stg (pre-wired-slab-layer-gu-base-off lay)
-                                       (pre-wired-slab-layer-dn-base-off lay)
-                                       trans-e (pre-wired-pool-state-completed-epoch pool)
-                                       layer-idx: li)))
-                              (when (pre-wired-slab-layer-split-gu? lay)
-                                (pre-wired-split-up-staging-stage-chunk!
-                                  stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
-                                  (pre-wired-slab-layer-up-base-off lay) li trans-e))
-                              s))))
+                            (pre-wired-split-stage-chunk-with-preadvise!
+                              stg (pre-wired-expert-slab-driver-split-up drv) (pre-wired-slab-layer-split-gu? lay)
+                              (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
+                              (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
+                              (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
+                              li trans-e (pre-wired-pool-state-completed-epoch pool)))))
         (let-values (((tail-u8 tail-nd _sr)
                       (graph-tape-compile-or-patch-range! enc (pre-wired-slab-layer-merge-lo lay) tail-end 1 pos0 lm? akb)))
           (let* ((sp?    (pre-wired-slab-layer-split-gu? lay))
@@ -383,16 +379,12 @@
               (set! (pre-wired-expert-slab-driver-micro-waves drv) (fx+ (pre-wired-expert-slab-driver-micro-waves drv) 1))
               (let* ((sp?       (pre-wired-slab-layer-split-gu? lay))
                      (stage-e2s (and (pair? tc)
-                                     (let ((s (pre-wired-transient-stage-chunk!
-                                                stg (pre-wired-slab-layer-gu-base-off lay)
-                                                (pre-wired-slab-layer-dn-base-off lay)
-                                                tc (pre-wired-pool-state-completed-epoch pool)
-                                                layer-idx: li)))
-                                       (when sp?
-                                         (pre-wired-split-up-staging-stage-chunk!
-                                           stg (:- (pre-wired-expert-slab-driver-split-up drv) pre-wired-split-up-staging)
-                                           (pre-wired-slab-layer-up-base-off lay) li tc))
-                                       s)))
+                                     (pre-wired-split-stage-chunk-with-preadvise!
+                                       stg (pre-wired-expert-slab-driver-split-up drv) sp?
+                                       (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay)
+                                       (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay)
+                                       (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay)
+                                       li tc (pre-wired-pool-state-completed-epoch pool))))
                      (groups (pre-wired-transient-chunk-by-n w-eids 8))
                      (ng     (length groups))
                      (ng4    (if sp? (%ceil-div (length w-eids) 4) 0)))

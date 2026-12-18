@@ -39,8 +39,8 @@
       (list 'think-exact-min-cap-pct       ProtoInteger 75)
       (list 'short-fpv-min-batch           ProtoInteger 2)
       (list 'short-fpv-max-batch           ProtoInteger 16)
-      (list 'short-fpv-min-cap-pct         ProtoInteger 75)
-      (list 'short-fpv-min-live-hot-pct    ProtoInteger 75)
+      (list 'short-fpv-min-cap-pct         ProtoInteger 60)
+      (list 'short-fpv-min-live-hot-pct    ProtoInteger 55)
       (list 'short-fpv-bkl-floor-q16       ProtoInteger 39322)
       (list 'query-oopp-min-gqa-tokens     ProtoInteger 64)
       (list 'query-oopp-min-rec-tokens     ProtoInteger 128)
@@ -66,7 +66,12 @@
       (list 'mode-b-widen-roi-tier2                 ProtoInteger 5)
       (list 'mode-b-max-span-layers                 ProtoInteger 10)
       (list 'over-ram-cold-evict-min-pct            ProtoInteger 55)
-      (list 'over-ram-mmap-reserve-mib              ProtoInteger 3584))))
+      (list 'over-ram-mmap-reserve-mib              ProtoInteger 3584)
+      (list 'premount-full-envelope-fill-cap        ProtoInteger 56)
+      (list 'sediment-persist-topk-per-layer        ProtoInteger 64)
+      (list 'over-ram-max-cap-pct                   ProtoInteger 25)
+      (list 'over-ram-premount-max-cap              ProtoInteger 6)
+      (list 'active-wave-free-fill-per-layer        ProtoInteger 4))))
 
 (def (validate-epistemic-collapse-think-oopp-spec! spec)
   (let ((bkl-min   (:- (.@ spec think-bkl-min-cap-pct) :fixnum))
@@ -99,18 +104,25 @@
         (mb-t2     (:- (.@ spec mode-b-widen-roi-tier2) :fixnum))
         (mb-max    (:- (.@ spec mode-b-max-span-layers) :fixnum))
         (or-evict  (:- (.@ spec over-ram-cold-evict-min-pct) :fixnum))
-        (or-res    (:- (.@ spec over-ram-mmap-reserve-mib) :fixnum)))
+        (or-res    (:- (.@ spec over-ram-mmap-reserve-mib) :fixnum))
+        (pm-full   (:- (.@ spec premount-full-envelope-fill-cap) :fixnum))
+        (sed-tk    (:- (.@ spec sediment-persist-topk-per-layer) :fixnum))
+        (or-cap    (:- (.@ spec over-ram-max-cap-pct) :fixnum))
+        (or-pm     (:- (.@ spec over-ram-premount-max-cap) :fixnum))
+        (aw-fill   (:- (.@ spec active-wave-free-fill-per-layer) :fixnum)))
     (unless (and (fx>= bkl-min 25) (fx<= bkl-min ex-min) (fx<= ex-min 100)
                  (fx>= oopp-gqa 32) (fx<= oopp-gqa oopp-rec)
                  (fx>= th-flr 4) (fx<= th-flr th-max) (fx>= th-pg 1)
+                 (fx>= aw-fill 1) (fx<= aw-fill 8)
                  (slab-residency-fastpath-bounds-valid?
                    bkl-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
                    pm-flr pm-div pm-tcap pu-cap pu-live ft-cap fc-cap fp-flr
-                   t1-pct lr-flr scb-live qf-max lm-res qf-flr mb-t1 mb-t2 mb-max or-evict or-res))
+                   t1-pct lr-flr scb-live qf-max lm-res qf-flr mb-t1 mb-t2 mb-max or-evict or-res
+                   pm-full sed-tk or-cap or-pm))
       (error "EpistemicCollapseThinkOoppContract violation"
              bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
              pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res
-             qf-flr mb-t1 mb-t2 mb-max or-evict or-res))
+             qf-flr mb-t1 mb-t2 mb-max or-evict or-res pm-full sed-tk or-cap or-pm))
     spec))
 
 (def EpistemicCollapseThinkOoppSpec.

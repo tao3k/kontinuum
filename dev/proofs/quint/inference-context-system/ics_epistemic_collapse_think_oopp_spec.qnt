@@ -30,6 +30,9 @@ module ics_epistemic_collapse_think_oopp_base {
   var modeBWinCooldownErr: int
   var overRamSwapLeakErr: int
   var modeAPrefixWasteErr: int
+  var occupiedBaseOverwriteErr: int
+  var overRamCapOversubErr: int
+  var preadviseOverflowErr: int
 
   action init = all {
     callerCertRank' = 1,
@@ -56,6 +59,9 @@ module ics_epistemic_collapse_think_oopp_base {
     modeBWinCooldownErr' = 0,
     overRamSwapLeakErr' = 0,
     modeAPrefixWasteErr' = 0,
+    occupiedBaseOverwriteErr' = 0,
+    overRamCapOversubErr' = 0,
+    preadviseOverflowErr' = 0,
   }
 
   action beginQueryPrefillOopp: bool = all {
@@ -68,7 +74,7 @@ module ics_epistemic_collapse_think_oopp_base {
     callerCertRank' = callerCertRank, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, capturingSlab' = capturingSlab,
     pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr,
     staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr,
-    overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action enterThinkStratified: bool = all {
@@ -82,6 +88,7 @@ module ics_epistemic_collapse_think_oopp_base {
     callerCertRank' = callerCertRank, closeDelimLen' = closeDelimLen, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
     lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action observeGroundedAndCollapseThink: bool = all {
@@ -96,7 +103,7 @@ module ics_epistemic_collapse_think_oopp_base {
     callerCertRank' = callerCertRank, closeDelimLen' = closeDelimLen, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel,
     premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr,
     swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr,
-    modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action runAnswerCollapseWave: bool = all {
@@ -107,7 +114,7 @@ module ics_epistemic_collapse_think_oopp_base {
     callerCertRank' = callerCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit,
     capturingSlab' = capturingSlab, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
     answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
-    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action premountUnderPressure: bool = all {
@@ -116,7 +123,8 @@ module ics_epistemic_collapse_think_oopp_base {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
     noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr,
-    coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr,
+    preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action baseStep = any {
@@ -146,7 +154,10 @@ module ics_epistemic_collapse_think_oopp_base {
     (coldModeBStormErr == 0),
     (modeBWinCooldownErr == 0),
     (overRamSwapLeakErr == 0),
-    (modeAPrefixWasteErr == 0)
+    (modeAPrefixWasteErr == 0),
+    (occupiedBaseOverwriteErr == 0),
+    (overRamCapOversubErr == 0),
+    (preadviseOverflowErr == 0)
   }
 
   val invAll = all {
@@ -185,7 +196,10 @@ module ics_epistemic_collapse_think_oopp_spec {
     (coldModeBStormErr == 0),
     (modeBWinCooldownErr == 0),
     (overRamSwapLeakErr == 0),
-    (modeAPrefixWasteErr == 0)
+    (modeAPrefixWasteErr == 0),
+    (occupiedBaseOverwriteErr == 0),
+    (overRamCapOversubErr == 0),
+    (preadviseOverflowErr == 0)
   })
 }
 
@@ -199,7 +213,7 @@ module neg1_strict_fpv_indirect_leak {
     inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive,
     capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
     answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
-    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -218,7 +232,7 @@ module neg2_slab_capture_oopp_corrupt {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, noDelimCloseErr' = noDelimCloseErr,
     answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
-    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -237,7 +251,7 @@ module neg3_no_delimiter_force_close {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive,
     capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
     answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
-    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -257,7 +271,7 @@ module neg4_answer_cert_fails_snapback {
     thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab,
     peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
     staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr,
-    overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -274,7 +288,8 @@ module neg5_stale_drafter_cut_change {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr,
-    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -293,7 +308,7 @@ module neg6_pressure_premount_oversub {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
     noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
-    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -310,7 +325,8 @@ module neg7_low_res_prefill_union_kv_corrupt {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -327,7 +343,8 @@ module neg8_low_res_top1_drop {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    lowResKvCorruptErr' = lowResKvCorruptErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -344,7 +361,8 @@ module neg9_cold_e2addr_mode_b_storm {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -361,7 +379,8 @@ module neg10_mode_b_win_forced_cooldown {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -378,7 +397,8 @@ module neg11_over_ram_page_cache_swap_leak {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, modeAPrefixWasteErr' = modeAPrefixWasteErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
@@ -395,11 +415,66 @@ module neg12_mode_a_miss_prefix_waste {
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
-    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
   }
 
   action step = any {
     baseStep,
     attackModeAPrefixWaste,
+  }
+}
+
+module neg13_occupied_base_slot_overwrite {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackOccupiedBaseOverwrite: bool = all {
+    occupiedBaseOverwriteErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    overRamCapOversubErr' = overRamCapOversubErr, preadviseOverflowErr' = preadviseOverflowErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackOccupiedBaseOverwrite,
+  }
+}
+
+module neg14_over_ram_cap_oversub {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackOverRamCapOversub: bool = all {
+    overRamCapOversubErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, preadviseOverflowErr' = preadviseOverflowErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackOverRamCapOversub,
+  }
+}
+
+module neg15_preadvise_overflow {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackPreadviseOverflow: bool = all {
+    preadviseOverflowErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr, modeBWinCooldownErr' = modeBWinCooldownErr, overRamSwapLeakErr' = overRamSwapLeakErr, modeAPrefixWasteErr' = modeAPrefixWasteErr,
+    occupiedBaseOverwriteErr' = occupiedBaseOverwriteErr, overRamCapOversubErr' = overRamCapOversubErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackPreadviseOverflow,
   }
 }

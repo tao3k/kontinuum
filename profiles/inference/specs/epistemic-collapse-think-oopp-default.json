@@ -5,8 +5,8 @@
   "think-exact-min-cap-pct": 75,
   "short-fpv-min-batch": 2,
   "short-fpv-max-batch": 16,
-  "short-fpv-min-cap-pct": 75,
-  "short-fpv-min-live-hot-pct": 75,
+  "short-fpv-min-cap-pct": 60,
+  "short-fpv-min-live-hot-pct": 55,
   "short-fpv-bkl-floor-q16": 39322,
   "query-oopp-min-gqa-tokens": 64,
   "query-oopp-min-rec-tokens": 128,
@@ -32,5 +32,10 @@
   "mode-b-widen-roi-tier2": 5,
   "mode-b-max-span-layers": 10,
   "over-ram-cold-evict-min-pct": 55,
-  "over-ram-mmap-reserve-mib": 3584
+  "over-ram-mmap-reserve-mib": 3584,
+  "premount-full-envelope-fill-cap": 56,
+  "sediment-persist-topk-per-layer": 64,
+  "over-ram-max-cap-pct": 25,
+  "over-ram-premount-max-cap": 6,
+  "active-wave-free-fill-per-layer": 4
 }

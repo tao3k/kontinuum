@@ -14,6 +14,7 @@
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
+        "epistemic-collapse-moe-fastpath.ss"
         "pre-wired-transient-staging.ss")
 
 (export
@@ -33,6 +34,7 @@
   pre-wired-split-up-staging-close!
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
+  pre-wired-split-stage-chunk-with-preadvise!
   pre-wired-split-up-advise-expert!
   pre-wired-split-resolve-layer-psos
   pre-wired-split-build-4args
@@ -179,6 +181,39 @@
       (when (> fus 0)
         (gpu-prog-advise-file-range! prog up-path (+ up-base-off (* eid fus)) fus))))
   (void))
+
+;; Batch-parallel 3-tensor `MADV_WILLNEED` pre-advise (`QD = 1 -> QD = 12..32` NVMe overlap)
+;; immediately before copying a multi-expert cold staging chunk into Tier-2 buffers.
+(def (pre-wired-split-stage-chunk-with-preadvise!
+       (stg : pre-wired-transient-staging)
+       sup-opt
+       (sp? : :boolean)
+       (gu-path : :string) (gu-base-off : :integer)
+       (up-path : :string) (up-base-off : :integer)
+       (dn-path : :string) (dn-base-off : :integer)
+       (li : :fixnum)
+       (chunk-eids : :list)
+       (completed-epoch : :fixnum)) => :s32vector
+  (let ((cnt (length chunk-eids))
+        (sc  (pre-wired-transient-staging-stage-cap stg)))
+    (when (ect-moe-stage-chunk-preadvise? cnt sc)
+      (let ((prog (pre-wired-transient-staging-prog stg))
+            (fgs  (pre-wired-transient-layer-gu-stride stg li))
+            (fds  (pre-wired-transient-layer-dn-stride stg li)))
+        (for-each
+          (lambda (e-raw)
+            (let ((e (:- e-raw :fixnum)))
+              (gpu-prog-advise-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
+              (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)
+              (when (and sp? (pre-wired-split-up-staging? sup-opt))
+                (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
+          chunk-eids)))
+    (let ((s (pre-wired-transient-stage-chunk!
+               stg gu-base-off dn-base-off chunk-eids completed-epoch layer-idx: li)))
+      (when (and sp? (pre-wired-split-up-staging? sup-opt))
+        (pre-wired-split-up-staging-stage-chunk!
+          stg (:- sup-opt pre-wired-split-up-staging) up-base-off li chunk-eids))
+      s)))
 
 (def (pre-wired-split-resolve-layer-psos prog (split-gu? : :boolean) (gu-type : :fixnum) (dn-type : :fixnum))
   (if (not split-gu?)

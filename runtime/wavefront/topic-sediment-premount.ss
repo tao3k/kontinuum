@@ -26,6 +26,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         "device-program.ss"
+        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-premount-target-fill-cap)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "pre-wired-split-moe-ops.ss"
@@ -59,14 +60,19 @@
              (trb  (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576))
              (tcap (:- (.@ sp premount-tight-max-cap) :fixnum))
              (lay0 (:- (vector-ref lays 0) pre-wired-slab-layer))
+             (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
+             (cap  (pre-wired-pool-state-cap-per-layer pool))
+             (ne   (pre-wired-pool-state-n-experts pool))
              (sb   (+ (pre-wired-slab-layer-gu-stride lay0)
                       (pre-wired-slab-layer-up-stride lay0)
                       (pre-wired-slab-layer-dn-stride lay0)))
+             (dkv-mib (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes drv) 1048575) 1048576) :fixnum))
+             (tgt-cap (ect-moe-premount-target-fill-cap default-cap cap nl ne sb dkv-mib))
              (tel  (host-os-detailed-memory-telemetry))
              (av   (host-memory-telemetry-effective-avail-mib tel))
              (prs  (host-memory-telemetry-kernel-pressure-level tel))
              (swp  (host-memory-telemetry-swapout-pages-per-s tel)))
-        (slab-headroom-safe-fill-cap av flr prs swp nl sb default-cap sdiv trb tcap)))))
+        (slab-headroom-safe-fill-cap av flr prs swp nl sb tgt-cap sdiv trb tcap)))))
 
 ;; Record a committed causal-cut turn's per-layer MoE expert footprint into
 ;; `entries-ht` keyed by `(ten-h, slot-id, corpus-epoch, plan-digest)`.

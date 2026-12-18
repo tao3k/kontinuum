@@ -43,6 +43,11 @@
   ect-moe-quiescent-free-fill-cap
   ect-moe-large-model-reserve-mib
   ect-moe-over-ram-cold-evict?
+  ect-moe-over-ram-cap-clamp
+  ect-moe-premount-target-fill-cap
+  ect-moe-sediment-persist-topk
+  ect-moe-stage-chunk-preadvise?
+  ect-moe-active-wave-free-fill-ok?
   EpistemicCollapseMoeFastpath.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -315,6 +320,50 @@
     (slab-over-ram-cold-evict-admissible?
       tot-b tram (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
+;; 9. Large/Over-RAM adaptive Tier-1 wired cap clamp (`15 GiB` untouched, `22..34 GiB` clamped cleanly).
+(def (ect-moe-over-ram-cap-clamp
+       (raw-cap : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
+       (n-layers : :fixnum) (slice-bytes : :integer)
+       (total-ram-mib : :fixnum) (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let ((sp    (current-epistemic-collapse-think-oopp-spec))
+        (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
+    (slab-over-ram-cap-clamp
+      raw-cap n-experts top-k tot-b total-ram-mib
+      (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum)
+      (:- (.@ sp over-ram-max-cap-pct) :fixnum))))
+
+;; 10. Full-envelope cross-session pre-mount target fill cap (in-RAM full hydrate vs large/over-RAM tight cap).
+(def (ect-moe-premount-target-fill-cap
+       (dyn-fill-cap : :fixnum) (cap : :fixnum)
+       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
+       (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
+    (slab-premount-target-fill-cap
+      dyn-fill-cap
+      (:- (.@ sp premount-full-envelope-fill-cap) :fixnum)
+      (:- (.@ sp over-ram-premount-max-cap) :fixnum)
+      cap tot-b tram
+      (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
+
+;; 11. Dynamic-Config sediment persistence top-K per layer for full warm restart hydration.
+(def (ect-moe-sediment-persist-topk) => :fixnum
+  (:- (.@ (current-epistemic-collapse-think-oopp-spec) sediment-persist-topk-per-layer) :fixnum))
+
+;; 12. Batch-parallel `MADV_WILLNEED` pre-advise admission for multi-expert cold staging chunks.
+(def (ect-moe-stage-chunk-preadvise? (chunk-count : :fixnum) (stage-cap : :fixnum)) => :boolean
+  (slab-stage-chunk-preadvise-admissible? chunk-count stage-cap))
+
+;; 13. Bounded active-wave free-slot fill across full budgeted Tier-1 `[0 .. cap - 1]`.
+(def (ect-moe-active-wave-free-fill-ok?
+       (is-prefill? : :boolean) (live-n : :fixnum) (cap : :fixnum) (wave-fills : :fixnum)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-active-wave-free-fill-admissible?
+      is-prefill? live-n cap wave-fills
+      (:- (.@ sp active-wave-free-fill-per-layer) :fixnum))))
+
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath
   implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
@@ -326,4 +375,9 @@
   mode-b-adaptive-span:        ect-moe-mode-b-adaptive-span
   quiescent-free-fill-cap:     ect-moe-quiescent-free-fill-cap
   large-model-reserve-mib:     ect-moe-large-model-reserve-mib
-  over-ram-cold-evict?:        ect-moe-over-ram-cold-evict?)
+  over-ram-cold-evict?:        ect-moe-over-ram-cold-evict?
+  over-ram-cap-clamp:          ect-moe-over-ram-cap-clamp
+  premount-target-fill-cap:    ect-moe-premount-target-fill-cap
+  sediment-persist-topk:       ect-moe-sediment-persist-topk
+  stage-chunk-preadvise?:      ect-moe-stage-chunk-preadvise?
+  active-wave-free-fill-ok?:   ect-moe-active-wave-free-fill-ok?)

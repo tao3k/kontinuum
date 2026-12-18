@@ -20,6 +20,7 @@
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         "device-program.ss"
+        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-sediment-persist-topk)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-overlay-loader.ss")
@@ -461,7 +462,8 @@
   (let ((ma   (nd13-sediment-config-max-age-turns cfg))
         (hl   (nd13-sediment-config-decay-half-life-turns cfg))
         (mds  (nd13-sediment-config-min-decayed-score cfg))
-        (mtk  (nd13-sediment-config-max-topk-per-layer cfg))
+        (mtk  (fxmax (nd13-sediment-config-max-topk-per-layer cfg)
+                     (ect-moe-sediment-persist-topk)))
         (ents '())
         (trns '())
         (rmeta #f))

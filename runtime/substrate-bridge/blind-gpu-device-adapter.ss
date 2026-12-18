@@ -7,7 +7,7 @@
 ;;;
 ;;; This is the ONLY production module outside `csrc/` permitted to import
 ;;; `:tao3k/kontinuum/csrc/ffi-gpu-device` (enforced mechanically by
-;;; `dev/check-actuator-boundary.ss` and `dev/check-engineering-checklist.py`,
+;;; `dev/check-actuator-boundary.ss` and `LeanPoo.Verification`,
 ;;; proven in `dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean`).
 ;;;
 ;;; Docks the 13 blind GPU hardware primitives onto Tier-1 POO CLOS-MOP

@@ -108,7 +108,7 @@
 ;; 2. GPU-Zero Sequential Fan-Out Worker & Single-CB Mount Executor (`CF-2a..2d`)
 ;; ============================================================================
 
-(def (%now-ms) => :flonum (* 1000.0 (host-clock-now-s)))
+(def (%now-ms) => :flonum (fl* 1000.0 (host-clock-now-s)))
 
 (def (%list->s32 (xs : :list)) => :s32vector
   (let* ((n (length xs)) (v (make-s32vector n 0)))

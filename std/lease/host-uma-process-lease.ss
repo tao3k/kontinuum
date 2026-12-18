@@ -424,7 +424,6 @@
                          (not (fx= pid self-pid))
                          (not (member pid known-pids))
                          (or (%str-has-ci? cmd "gxi") (%str-has-ci? cmd "kontinuum"))
-                         (not (%str-has-ci? cmd "check-engineering-checklist"))
                          (not (%str-has-ci? cmd "itf-conformance"))
                          (not (%str-has-ci? cmd "gxtest"))
                          (not (%str-has-ci? cmd "gxc"))

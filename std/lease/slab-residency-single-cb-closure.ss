@@ -36,6 +36,11 @@
   slab-large-model-mmap-reserve-mib
   slab-over-ram-mmap-reserve-mib
   slab-over-ram-cold-evict-admissible?
+  slab-empty-slot-reclaim-safe?
+  slab-over-ram-cap-clamp
+  slab-premount-target-fill-cap
+  slab-stage-chunk-preadvise-admissible?
+  slab-active-wave-free-fill-admissible?
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -67,7 +72,11 @@
        (widen-roi-t2 : :fixnum)
        (max-span-layers : :fixnum)
        (over-ram-evict-min-pct : :fixnum)
-       (over-ram-res-mib : :fixnum)) => :boolean
+       (over-ram-res-mib : :fixnum)
+       (premount-full-env-fill-cap : :fixnum)
+       (sediment-persist-topk : :fixnum)
+       (over-ram-max-cap-pct : :fixnum)
+       (over-ram-premount-max-cap : :fixnum)) => :boolean
   (and (fx>= fpv-min-batch 2) (fx<= fpv-min-batch fpv-max-batch) (fx<= fpv-max-batch 16)
        (fx>= fpv-min-cap-pct 20) (fx<= fpv-min-cap-pct 100)
        (fx>= fpv-min-live-hot-pct 20) (fx<= fpv-min-live-hot-pct 100)
@@ -90,7 +99,11 @@
        (fx>= widen-roi-t1 1) (fx<= widen-roi-t1 widen-roi-t2) (fx<= widen-roi-t2 8)
        (fx>= max-span-layers 3) (fx<= max-span-layers 15)
        (fx>= over-ram-evict-min-pct 50) (fx<= over-ram-evict-min-pct 150)
-       (fx>= over-ram-res-mib large-model-mmap-res-mib) (fx<= over-ram-res-mib 6144)))
+       (fx>= over-ram-res-mib large-model-mmap-res-mib) (fx<= over-ram-res-mib 6144)
+       (fx>= premount-full-env-fill-cap 12) (fx<= premount-full-env-fill-cap 96)
+       (fx>= sediment-persist-topk 16) (fx<= sediment-persist-topk 128)
+       (fx>= over-ram-max-cap-pct 15) (fx<= over-ram-max-cap-pct 50)
+       (fx>= over-ram-premount-max-cap 1) (fx<= over-ram-premount-max-cap 16)))
 
 ;; Pure parameterized UMA-headroom-aware dynamic Tier-1 fill cap per layer.
 (def (slab-headroom-safe-fill-cap
@@ -298,6 +311,69 @@
        (fx>= min-pct 50)
        (>= (* total-model-bytes 100) (* total-ram-mib 1048576 min-pct))))
 
+;; Empty Tier-1 slot reclamation safety: prefers empty dynamic slots `[bcap .. cap-1]`
+;; first, and reclaims `[0 .. bcap-1]` ONLY when strictly empty (`not slot-occupied?`)
+;; and no free dynamic slot remains (`not dyn-has-free?`).
+(def (slab-empty-slot-reclaim-safe?
+       (slot : :fixnum)
+       (bcap : :fixnum)
+       (cap : :fixnum)
+       (slot-occupied? : :boolean)
+       (dyn-has-free? : :boolean)) => :boolean
+  (and (not slot-occupied?)
+       (fx>= slot 0)
+       (fx< slot cap)
+       (or (fx>= slot bcap) (not dyn-has-free?))))
+
+;; Large/Over-RAM adaptive Tier-1 cap clamp preserving OS page cache when
+;; `total-model-bytes >= min-pct%` of RAM while leaving in-RAM models unchanged.
+(def (slab-over-ram-cap-clamp
+       (raw-cap : :fixnum)
+       (n-experts : :fixnum)
+       (top-k : :fixnum)
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (over-ram-min-pct : :fixnum)
+       (over-ram-max-cap-pct : :fixnum)) => :fixnum
+  (if (and (fx> total-ram-mib 0)
+           (fx> n-experts 0)
+           (>= (* total-model-bytes 100) (* total-ram-mib 1048576 over-ram-min-pct)))
+    (fxmin raw-cap (fxmax top-k (fxquotient (fx* n-experts over-ram-max-cap-pct) 100)))
+    raw-cap))
+
+;; Full-envelope cross-session pre-mount target fill cap (in-RAM full hydrate vs large/over-RAM tight cap).
+(def (slab-premount-target-fill-cap
+       (dyn-fill-cap : :fixnum)
+       (full-env-fill-cap : :fixnum)
+       (over-ram-premount-max : :fixnum)
+       (cap : :fixnum)
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (over-ram-min-pct : :fixnum)) => :fixnum
+  (if (and (fx> total-ram-mib 0)
+           (>= (* total-model-bytes 100) (* total-ram-mib 1048576 over-ram-min-pct)))
+    (fxmin cap (fxmin dyn-fill-cap over-ram-premount-max))
+    (fxmin cap (fxmax dyn-fill-cap full-env-fill-cap))))
+
+;; Batch-parallel `MADV_WILLNEED` pre-advise admission for multi-expert cold staging chunks.
+(def (slab-stage-chunk-preadvise-admissible?
+       (chunk-count : :fixnum)
+       (stage-cap : :fixnum)) => :boolean
+  (and (fx>= chunk-count 2) (fx<= chunk-count stage-cap)))
+
+;; Bounded active-wave free-slot fill across full budgeted Tier-1 `[0 .. cap - 1]`
+;; (`<= max-per-wave` binds/layer/wave, zero evictions, zero prefill starvation).
+(def (slab-active-wave-free-fill-admissible?
+       (is-prefill? : :boolean)
+       (live-n : :fixnum)
+       (cap : :fixnum)
+       (wave-fills : :fixnum)
+       (max-per-wave : :fixnum)) => :boolean
+  (and (not is-prefill?)
+       (fx< live-n cap)
+       (fx> max-per-wave 0)
+       (fx< wave-fills max-per-wave)))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -314,4 +390,9 @@
   mode-a-b1-resume?:         slab-mode-a-b1-checkpointed-resume-admissible?
   large-model-mmap-reserve:  slab-large-model-mmap-reserve-mib
   over-ram-mmap-reserve:     slab-over-ram-mmap-reserve-mib
-  over-ram-cold-evict?:      slab-over-ram-cold-evict-admissible?)
+  over-ram-cold-evict?:      slab-over-ram-cold-evict-admissible?
+  empty-slot-reclaim-safe?:  slab-empty-slot-reclaim-safe?
+  over-ram-cap-clamp:        slab-over-ram-cap-clamp
+  premount-target-fill-cap:  slab-premount-target-fill-cap
+  stage-chunk-preadvise?:    slab-stage-chunk-preadvise-admissible?
+  active-wave-free-fill?:    slab-active-wave-free-fill-admissible?)

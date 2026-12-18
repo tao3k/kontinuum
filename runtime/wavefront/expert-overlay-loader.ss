@@ -79,16 +79,27 @@
           (reverse acc)
           (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))))
 
+;; Prefer empty dynamic slots `[start .. cap - 1]` first; only when none remain,
+;; reclaim strictly unoccupied (`eid < 0`) Base-Core slots `[0 .. start - 1]` (`0` evictions!).
 (def (expert-find-free-t1-slot (slots : :vector) (start : :fixnum)
                                (cap : :fixnum) (reserved : :list)) => :fixnum
-  (let ((lim (fxmin cap (vector-length slots))))
-    (let lp ((s (fxmax 0 start)))
+  (let* ((lim (fxmin cap (vector-length slots)))
+         (st  (fxmax 0 (fxmin start lim))))
+    (let lp ((s st))
       (cond
-        ((fx>= s lim) -1)
-        ((and (not (memv s reserved))
-              (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0))
-         s)
-        (else (lp (fx+ s 1)))))))
+        ((fx< s lim)
+         (if (and (not (memv s reserved))
+                  (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0))
+           s
+           (lp (fx+ s 1))))
+        (else
+         (let lp0 ((s0 0))
+           (cond
+             ((fx>= s0 st) -1)
+             ((and (not (memv s0 reserved))
+                   (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s0) pre-wired-pool-slot)) 0))
+              s0)
+             (else (lp0 (fx+ s0 1))))))))))
 
 ;; Victim selector strictly protects immutable Base-Core floor slots `[0 .. floor-count - 1]`
 ;; AND prefers dynamic slots `[base-core-cap .. cap - 1]` over Base-Core slots!

@@ -56,6 +56,17 @@ structure EctPolicyConfig where
   modeBMaxSpanLayers     : Nat
   overRamColdEvictMinPct : Nat
   overRamMmapResMib      : Nat
+  premountFullEnvFillCap : Nat
+  sedimentPersistTopk    : Nat
+  overRamMaxCapPct       : Nat
+  overRamPremountMaxCap  : Nat
+
+/-- Contract bounds for multi-turn full-envelope sediment pre-mount & over-RAM cap clamps. -/
+def ectMultiTurnFastConfigValid (cfg : EctPolicyConfig) : Prop :=
+  12 ≤ cfg.premountFullEnvFillCap ∧ cfg.premountFullEnvFillCap ≤ 96 ∧
+  16 ≤ cfg.sedimentPersistTopk ∧ cfg.sedimentPersistTopk ≤ 128 ∧
+  15 ≤ cfg.overRamMaxCapPct ∧ cfg.overRamMaxCapPct ≤ 50 ∧
+  1 ≤ cfg.overRamPremountMaxCap ∧ cfg.overRamPremountMaxCap ≤ 16
 
 /-- Contract bounds for the extreme-speed Mode-B span, quiescent fill floor,
     and over-RAM zero-swapout cold eviction Dynamic Config fields. -/
@@ -94,7 +105,8 @@ def ectPolicyConfigValid (cfg : EctPolicyConfig) : Prop :=
   30 ≤ cfg.b1SingleCbMinLivePct ∧ cfg.b1SingleCbMinLivePct ≤ 100 ∧
   4 ≤ cfg.quiescentFreeFillMax ∧ cfg.quiescentFreeFillMax ≤ 64 ∧
   cfg.largeModelMmapResMib ≤ 4096 ∧
-  ectExtremeSpeedConfigValid cfg
+  ectExtremeSpeedConfigValid cfg ∧
+  ectMultiTurnFastConfigValid cfg
 
 /-- Pure parameterized phase-stratified certificate law:
     - `ZeroUlpExact` (`>= 2`) NEVER relaxes under any Dynamic Config.
@@ -312,6 +324,46 @@ def ectQuiescentFreeFillCap
     `missLayer` via `save-x[missLayer]` with zero prefix (`0 .. missLayer - 1`) re-execution. -/
 def ectModeAB1CheckpointedResumeAdmissible (batch missLayer nLayers : Nat) : Bool :=
   decide (batch = 1 ∧ missLayer < nLayers)
+
+/-- Empty Tier-1 slot reclamation safety: prefers empty dynamic slots `[bcap .. cap-1]`
+    first, and reclaims `[0 .. bcap-1]` ONLY when strictly unoccupied (`slotOccupied = false`)
+    and no free dynamic slot remains — ZERO occupied Base-Core slot is ever touched! -/
+def ectEmptySlotReclaimSafe
+    (slot bcap cap : Nat) (slotOccupied dynHasFree : Bool) : Bool :=
+  if slotOccupied || decide (slot ≥ cap) then false
+  else if decide (slot ≥ bcap) then true
+  else !dynHasFree
+
+/-- Large/Over-RAM adaptive Tier-1 cap clamp: when `totalModelBytes >= minPct%` of RAM,
+    clamps wired Tier-1 cap to `<= max(K, E * overRamMaxCapPct / 100)` to preserve OS
+    page cache, while leaving in-RAM models (`15 GiB < 55% * 32 GiB`) 100% untouched. -/
+def ectOverRamCapClamp
+    (cfg : EctPolicyConfig)
+    (rawCap E K totalModelBytes totalRamMib : Nat) : Nat :=
+  if totalRamMib > 0 && E > 0 &&
+     totalModelBytes * 100 ≥ totalRamMib * 1048576 * cfg.overRamColdEvictMinPct then
+    min rawCap (max K ((E * cfg.overRamMaxCapPct) / 100))
+  else
+    rawCap
+
+/-- Full-envelope cross-session pre-mount target fill cap: lifts in-RAM models up to
+    `min(cap, max(dynFillCap, premountFullEnvFillCap))` (still downstream-gated by
+    headroom/pressure/swap), while tightening large/over-RAM models to `<= overRamPremountMaxCap`. -/
+def ectPremountTargetFillCap
+    (cfg : EctPolicyConfig)
+    (dynFillCap cap totalModelBytes totalRamMib : Nat) : Nat :=
+  if totalRamMib > 0 &&
+     totalModelBytes * 100 ≥ totalRamMib * 1048576 * cfg.overRamColdEvictMinPct then
+    min cap (min dynFillCap cfg.overRamPremountMaxCap)
+  else
+    min cap (max dynFillCap cfg.premountFullEnvFillCap)
+
+/-- Batch-parallel `MADV_WILLNEED` pre-advise & bounded active-wave full-envelope fill. -/
+def ectStageChunkPreadviseAdmissible (chunkCount stageCap : Nat) : Bool :=
+  decide (2 ≤ chunkCount ∧ chunkCount ≤ stageCap)
+
+def ectActiveWaveFreeFillAdmissible (isPrefill : Bool) (liveN cap waveFills maxPerWave : Nat) : Bool :=
+  decide (isPrefill = false ∧ liveN < cap ∧ maxPerWave > 0 ∧ waveFills < maxPerWave)
 
 /-! ## Universal Safety Theorems (Over ALL Valid Dynamic Configs `cfg`) -/
 
@@ -566,6 +618,56 @@ theorem mode_a_b1_resume_rejects_batch_gt1_or_oob
   have hNot : ¬(batch = 1 ∧ missLayer < nLayers) := by omega
   simp [hNot]
 
+theorem empty_slot_reclaim_never_evicts_occupied_and_prefers_dynamic
+    (slot bcap cap : Nat) (dynHasFree : Bool) :
+    ectEmptySlotReclaimSafe slot bcap cap true dynHasFree = false ∧
+    (slot < bcap → ectEmptySlotReclaimSafe slot bcap cap false true = false) ∧
+    (slot ≥ cap → ectEmptySlotReclaimSafe slot bcap cap false dynHasFree = false) := by
+  unfold ectEmptySlotReclaimSafe
+  refine ⟨by simp, fun hLt => ?_, fun hGe => by simp [hGe]⟩
+  have hGe : ¬(slot ≥ bcap) := by omega
+  by_cases hC : slot ≥ cap <;> simp [hGe, hC]
+
+theorem over_ram_cap_clamp_in_ram_identity_and_over_ram_bounded
+    (cfg : EctPolicyConfig) (rawCap E K modelBytes ramMib : Nat) :
+    (modelBytes * 100 < ramMib * 1048576 * cfg.overRamColdEvictMinPct →
+      ectOverRamCapClamp cfg rawCap E K modelBytes ramMib = rawCap) ∧
+    ectOverRamCapClamp cfg rawCap E K modelBytes ramMib ≤ rawCap ∧
+    (ramMib > 0 → E > 0 → modelBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct →
+      ectOverRamCapClamp cfg rawCap E K modelBytes ramMib ≤
+        max K ((E * cfg.overRamMaxCapPct) / 100)) := by
+  unfold ectOverRamCapClamp
+  refine ⟨?_, ?_, ?_⟩
+  · intro hIn
+    have hF : ¬(modelBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct) := by omega
+    simp [hF]
+  · by_cases h : (ramMib > 0 ∧ E > 0) ∧ modelBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct
+    · simp [h]; omega
+    · simp [h]
+  · intro hR hE hOver
+    simp [hR, hE, hOver]; omega
+
+theorem premount_target_bounded_and_over_ram_capped
+    (cfg : EctPolicyConfig) (dynFillCap cap modelBytes ramMib : Nat) :
+    ectPremountTargetFillCap cfg dynFillCap cap modelBytes ramMib ≤ cap ∧
+    (ramMib > 0 → modelBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct →
+      ectPremountTargetFillCap cfg dynFillCap cap modelBytes ramMib ≤ cfg.overRamPremountMaxCap) := by
+  unfold ectPremountTargetFillCap
+  refine ⟨by by_cases h : ramMib > 0 ∧ modelBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct <;> simp [h] <;> omega,
+          fun hR hOver => by simp [hR, hOver]; omega⟩
+
+theorem stage_chunk_preadvise_and_active_fill_bounds
+    (chunkCount stageCap liveN cap waveFills maxPerWave : Nat) :
+    ((chunkCount < 2 ∨ chunkCount > stageCap) → ectStageChunkPreadviseAdmissible chunkCount stageCap = false) ∧
+    ((liveN ≥ cap ∨ waveFills ≥ maxPerWave) → ectActiveWaveFreeFillAdmissible false liveN cap waveFills maxPerWave = false) ∧
+    ectActiveWaveFreeFillAdmissible true liveN cap waveFills maxPerWave = false := by
+  unfold ectStageChunkPreadviseAdmissible ectActiveWaveFreeFillAdmissible
+  refine ⟨fun h => ?_, fun h => ?_, by simp⟩
+  · have hN : ¬(2 ≤ chunkCount ∧ chunkCount ≤ stageCap) := by omega
+    simp [hN]
+  · have hN : ¬(liveN < cap ∧ maxPerWave > 0 ∧ waveFills < maxPerWave) := by omega
+    simp [hN]
+
 /-! ## Constructive Adversarial Refutations (`RED-NEG-ECT-1..9`) -/
 
 def defaultEctConfig : EctPolicyConfig where
@@ -573,8 +675,8 @@ def defaultEctConfig : EctPolicyConfig where
   thinkExactMinCapPct      := 75
   shortFpvMinBatch         := 2
   shortFpvMaxBatch         := 16
-  shortFpvMinCapPct        := 75
-  shortFpvMinLiveHotPct    := 75
+  shortFpvMinCapPct        := 60
+  shortFpvMinLiveHotPct    := 55
   shortFpvBklFloorQ16      := 39322
   queryOoppMinGqaTokens    := 64
   queryOoppMinRecTokens    := 128
@@ -601,9 +703,13 @@ def defaultEctConfig : EctPolicyConfig where
   modeBMaxSpanLayers       := 10
   overRamColdEvictMinPct   := 55
   overRamMmapResMib        := 3584
+  premountFullEnvFillCap   := 56
+  sedimentPersistTopk      := 64
+  overRamMaxCapPct         := 25
+  overRamPremountMaxCap    := 6
 
 theorem defaultEctConfig_valid : ectPolicyConfigValid defaultEctConfig := by
-  simp [ectPolicyConfigValid, ectExtremeSpeedConfigValid, defaultEctConfig]
+  simp [ectPolicyConfigValid, ectExtremeSpeedConfigValid, ectMultiTurnFastConfigValid, defaultEctConfig]
 
 theorem red_neg_ect1_strict_fpv_and_cold_live_hot_rejected :
     ectShortFpvSingleCbAdmissible defaultEctConfig 8 4 1 52429 100 100 128 = false ∧
@@ -669,6 +775,24 @@ theorem red_neg_ect12_quiescent_fill_pressure_fail_closed_and_mode_a_resume :
     ectQuiescentFreeFillCap defaultEctConfig 2500 0 5 30 3145728 28 = 0 ∧
     ectModeAB1CheckpointedResumeAdmissible 1 14 30 = true ∧
     ectModeAB1CheckpointedResumeAdmissible 4 14 30 = false := by
+  decide
+
+theorem red_neg_ect13_empty_slot_reclaim_protects_base_and_fills_vacant :
+    ectEmptySlotReclaimSafe 5 24 81 true false = false ∧
+    ectEmptySlotReclaimSafe 5 24 81 false true = false ∧
+    ectEmptySlotReclaimSafe 5 24 81 false false = true := by
+  decide
+
+theorem red_neg_ect14_over_ram_cap_clamps_35b_and_preserves_26b :
+    ectOverRamCapClamp defaultEctConfig 107 256 8 (22 * 1073741824) 32768 = 64 ∧
+    ectOverRamCapClamp defaultEctConfig 84 128 8 (15 * 1073741824) 32768 = 84 := by
+  decide
+
+theorem red_neg_ect15_premount_target_and_chunk_preadvise :
+    ectPremountTargetFillCap defaultEctConfig 12 84 (15 * 1073741824) 32768 = 56 ∧
+    ectPremountTargetFillCap defaultEctConfig 12 64 (22 * 1073741824) 32768 = 6 ∧
+    ectStageChunkPreadviseAdmissible 1 32 = false ∧
+    ectStageChunkPreadviseAdmissible 8 32 = true := by
   decide
 
 end Kontinuum.InferenceContextSystem.EpistemicCollapseThinkOoppSafety

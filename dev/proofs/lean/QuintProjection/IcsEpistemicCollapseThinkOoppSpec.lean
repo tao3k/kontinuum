@@ -47,6 +47,9 @@ structure ThinkOoppCollapseState where
   modeBWinCooldownErr : Nat
   overRamSwapLeakErr : Nat
   modeAPrefixWasteErr : Nat
+  occupiedBaseOverwriteErr : Nat
+  overRamCapOversubErr : Nat
+  preadviseOverflowErr : Nat
 
 inductive ThinkOoppCollapseEffect where
   | beginQueryPrefillOopp
@@ -72,7 +75,10 @@ def thinkOoppInv (s : ThinkOoppCollapseState) : Prop :=
   s.coldModeBStormErr = 0 ∧
   s.modeBWinCooldownErr = 0 ∧
   s.overRamSwapLeakErr = 0 ∧
-  s.modeAPrefixWasteErr = 0
+  s.modeAPrefixWasteErr = 0 ∧
+  s.occupiedBaseOverwriteErr = 0 ∧
+  s.overRamCapOversubErr = 0 ∧
+  s.preadviseOverflowErr = 0
 
 def thinkOoppAuth (_s : ThinkOoppCollapseState) : ThinkOoppCollapseEffect → Prop
   | _ => True
@@ -139,35 +145,35 @@ def thinkOoppProtocol : Protocol ThinkOoppCollapseState ThinkOoppCollapseEffect 
     intro s e s' hInv _hAuth hStep
     subst hStep
     unfold thinkOoppInv at hInv ⊢
-    rcases hInv with ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+    rcases hInv with ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
     cases e <;> simp only [thinkOoppTransition]
     · by_cases hC : s.capturingSlab = 0 ∧ s.callerCertRank < 2
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro h; omega, by intro h; omega, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
     · by_cases hC : s.callerCertRank = 1
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; omega, by intro h; omega, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro h; omega, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
     · by_cases hC : s.inThinkPhase = 1 ∧ s.thinkClosed = 0 ∧ s.closeDelimLen > 0
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨hSlab, by intro h; exact h, by intro _; trivial, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
     · by_cases hC : s.inThinkPhase = 0
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
-    · refine ⟨hSlab, hZu, hAns, hTk, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12⟩
+        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
+    · refine ⟨hSlab, hZu, hAns, hTk, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9, hE10, hE11, hE12, hE13, hE14, hE15⟩
 
 theorem thinkOopp_trace_soundness
     {s0 s1 : ThinkOoppCollapseState} {tr : List ThinkOoppCollapseEffect}
@@ -205,7 +211,10 @@ def positiveSpec : QntSpec :=
                     (v "coldModeBStormErr").eq (.int 0),
                     (v "modeBWinCooldownErr").eq (.int 0),
                     (v "overRamSwapLeakErr").eq (.int 0),
-                    (v "modeAPrefixWasteErr").eq (.int 0) ]) ] } ],
+                    (v "modeAPrefixWasteErr").eq (.int 0),
+                    (v "occupiedBaseOverwriteErr").eq (.int 0),
+                    (v "overRamCapOversubErr").eq (.int 0),
+                    (v "preadviseOverflowErr").eq (.int 0) ]) ] } ],
       QntSpec.addInvariants
         [ { name := "thinkOoppCollapseSafeInv",
             expr := .conj
@@ -227,7 +236,10 @@ def positiveSpec : QntSpec :=
                 (v "coldModeBStormErr").eq (.int 0),
                 (v "modeBWinCooldownErr").eq (.int 0),
                 (v "overRamSwapLeakErr").eq (.int 0),
-                (v "modeAPrefixWasteErr").eq (.int 0) ] } ],
+                (v "modeAPrefixWasteErr").eq (.int 0),
+                (v "occupiedBaseOverwriteErr").eq (.int 0),
+                (v "overRamCapOversubErr").eq (.int 0),
+                (v "preadviseOverflowErr").eq (.int 0) ] } ],
       QntSpec.addActions
         [ { name := "beginQueryPrefillOopp",
             guards := [ (v "capturingSlab").eq (.int 0), (v "callerCertRank").lt (.int 2) ],
@@ -291,7 +303,10 @@ def positiveSpec : QntSpec :=
           { name := "coldModeBStormErr",  ty := .int, init := .int 0 },
           { name := "modeBWinCooldownErr", ty := .int, init := .int 0 },
           { name := "overRamSwapLeakErr", ty := .int, init := .int 0 },
-          { name := "modeAPrefixWasteErr", ty := .int, init := .int 0 } ] ]
+          { name := "modeAPrefixWasteErr", ty := .int, init := .int 0 },
+          { name := "occupiedBaseOverwriteErr", ty := .int, init := .int 0 },
+          { name := "overRamCapOversubErr", ty := .int, init := .int 0 },
+          { name := "preadviseOverflowErr", ty := .int, init := .int 0 } ] ]
     (QntSpec.empty "ics_epistemic_collapse_think_oopp_spec")
 
 /-! ## 3. 6 Oracle-Preserving Adversarial Delta Mutants (`RED-NEG-ECT-1..6`) -/
@@ -349,6 +364,15 @@ def neg11OverRamPageCacheSwapLeak : QntSpec :=
 
 def neg12ModeAMissPrefixWaste : QntSpec :=
   mkMutant "neg12_mode_a_miss_prefix_waste" "attackModeAPrefixWaste" "modeAPrefixWasteErr" []
+
+def neg13OccupiedBaseSlotOverwrite : QntSpec :=
+  mkMutant "neg13_occupied_base_slot_overwrite" "attackOccupiedBaseOverwrite" "occupiedBaseOverwriteErr" []
+
+def neg14OverRamCapOversub : QntSpec :=
+  mkMutant "neg14_over_ram_cap_oversub" "attackOverRamCapOversub" "overRamCapOversubErr" []
+
+def neg15PreadviseOverflow : QntSpec :=
+  mkMutant "neg15_preadvise_overflow" "attackPreadviseOverflow" "preadviseOverflowErr" []
 
 theorem neg1_preserves_oracle :
     neg1StrictFpvIndirectLeak.vars = positiveSpec.vars ∧
@@ -410,6 +434,21 @@ theorem neg12_preserves_oracle :
     neg12ModeAMissPrefixWaste.invariants = positiveSpec.invariants :=
   mkMutant_preserves_oracle _ _ _ _
 
+theorem neg13_preserves_oracle :
+    neg13OccupiedBaseSlotOverwrite.vars = positiveSpec.vars ∧
+    neg13OccupiedBaseSlotOverwrite.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg14_preserves_oracle :
+    neg14OverRamCapOversub.vars = positiveSpec.vars ∧
+    neg14OverRamCapOversub.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg15_preserves_oracle :
+    neg15PreadviseOverflow.vars = positiveSpec.vars ∧
+    neg15PreadviseOverflow.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/inference-context-system/ics_epistemic_collapse_think_oopp_spec.qnt"
   header :=
@@ -432,7 +471,10 @@ def artifact : QntArtifact where
       neg9ColdE2addrModeBStorm,
       neg10ModeBWinForcedCooldown,
       neg11OverRamPageCacheSwapLeak,
-      neg12ModeAMissPrefixWaste ]
+      neg12ModeAMissPrefixWaste,
+      neg13OccupiedBaseSlotOverwrite,
+      neg14OverRamCapOversub,
+      neg15PreadviseOverflow ]
   deltaBase := some "ics_epistemic_collapse_think_oopp_base"
 
 end Kontinuum.QuintProjection.IcsEpistemicCollapseThinkOopp

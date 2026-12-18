@@ -284,15 +284,12 @@
     (fx+ (pre-wired-transient-staging-aging-sweeps stg) 1))
   (void))
 
-;; Find an empty dynamic Tier-1 slot (`expert-id < 0`, `s >= start-s`) not in `reserved`, or `-1`.
+;; Prefer empty dynamic `[start-s .. cap-1]` first; fallback to strictly unoccupied `[0 .. start-s-1]`.
 (def (%find-free-slot (slots : :vector) (start-s : :fixnum) (cap : :fixnum) (reserved : :list)) => :fixnum
-  (let lp ((s (fxmax 0 (fxmin start-s cap))))
-    (cond
-      ((fx>= s cap) -1)
-      ((and (not (memv s reserved))
-            (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0))
-       s)
-      (else (lp (fx+ s 1))))))
+  (let ((st (fxmax 0 (fxmin start-s cap))))
+    (let lp ((s st))
+      (cond ((fx< s cap) (if (and (not (memv s reserved)) (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s) pre-wired-pool-slot)) 0)) s (lp (fx+ s 1))))
+            (else (let lp0 ((s0 0)) (cond ((fx>= s0 st) -1) ((and (not (memv s0 reserved)) (fx< (pre-wired-pool-slot-expert-id (:- (vector-ref slots s0) pre-wired-pool-slot)) 0)) s0) (else (lp0 (fx+ s0 1))))))))))
 
 ;; Plan a layer's active experts across Tier-1 Pinned Hot-Core & Tier-2 Shared Transient Staging (`BE-1b`):
 ;;   - Pass 1: Pin ALL Tier-1 hits (`O(1)` per expert), bump freq & `hot-hits`.
@@ -382,7 +379,7 @@
           (unbind-sl  '())
           (trans-e    '())
           (reserved   '())
-          (layer-prom 0)
+          (layer-prom 0) (layer-fills 0)
           (live-n     (s32vector-ref live-v li))
           (vfn        (pre-wired-transient-staging-scope-victim-eval-fn stg))
           (mfn        (pre-wired-transient-staging-scope-slot-mutated-fn stg)))
@@ -393,9 +390,10 @@
                           1))
                  (inc   (eg-wave-freq-increment pf? batch raw-c))
                  (gf    (fxmin +eg-slot-freq-cap+ (fx+ (s32vector-ref gfreq e) inc)))
-                 (free-s (if (live-active-wave-free-fill-admissible?
-                               pf? raw-c live-n cap
-                               (:- (.@ WaveExecutionGovernorSpec. prefill-probation-reserve-slots) :fixnum))
+                 (free-s (if (or (live-active-wave-free-fill-admissible?
+                                   pf? raw-c live-n cap
+                                   (:- (.@ WaveExecutionGovernorSpec. prefill-probation-reserve-slots) :fixnum))
+                                 (ect-moe-active-wave-free-fill-ok? pf? live-n cap layer-fills))
                            (%find-free-slot slots bcap cap reserved)
                            -1)))
             (s32vector-set! gfreq e gf)
@@ -415,7 +413,7 @@
                 (unless pf? (s32vector-set! dtv-l e 1))
                 (s32vector-set! e2s e free-s)
                 (s32vector-set! gfreq e 0)
-                (set! live-n (fx+ live-n 1))
+                (set! layer-fills (fx+ layer-fills 1)) (set! live-n (fx+ live-n 1))
                 (s32vector-set! live-v li live-n)
                 (s32vector-set! hcnts li live-n)
                 (set! (pre-wired-transient-staging-hot-core-fills stg)
@@ -756,10 +754,11 @@
                    (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= sbud b0)) 0
                      (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- sbud b0) 1048576) (* nl sbyte)))))
                        (if (< cl K) 0 (:- cl :fixnum))))))
-         (eff-c  (cond
+         (raw-c  (cond
                    ((fixnum? cap-ovr) (:- cap-ovr :fixnum))
                    ((fx> be-cap 0) be-cap)
                    (else (pre-wired-pool-adaptive-cap nl E K sbyte (fx+ dkvmib smib) (fxmax sbud um2a-fl)))))
+         (eff-c  (if (fixnum? cap-ovr) raw-c (ect-moe-over-ram-cap-clamp raw-c E K nl sbyte tram dkvmib)))
          (eff-b  (fxmax sbud (fxmax um2a-fl (belady-total-envelope-mib
                                               nl (if (fixnum? cap-ovr) eff-c (fxmin eff-c (fxmax K be-cap)))
                                               sbyte dkvmib smib)))))

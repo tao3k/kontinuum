@@ -15,6 +15,8 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
         :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+                 expert-find-free-t1-slot)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
                  expert-slab-b1-safe-floor-q16)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
@@ -36,7 +38,11 @@
         (check (.@ sp allow-think-bkl) => #t)
         (check (.@ sp think-bkl-min-cap-pct) => 40)
         (check (.@ sp think-exact-min-cap-pct) => 75)
-        (check (.@ sp short-fpv-min-live-hot-pct) => 75)
+        (check (.@ sp short-fpv-min-live-hot-pct) => 55)
+        (check (.@ sp premount-full-envelope-fill-cap) => 56)
+        (check (.@ sp sediment-persist-topk-per-layer) => 64)
+        (check (.@ sp over-ram-max-cap-pct) => 25)
+        (check (.@ sp over-ram-premount-max-cap) => 6)
         (check (.@ sp query-oopp-min-gqa-tokens) => 64)
         (check (.@ sp query-oopp-min-rec-tokens) => 128)
         (check (.@ sp premount-headroom-floor-mib) => 4096))
@@ -264,6 +270,34 @@
       (check (slab-mode-a-b1-checkpointed-resume-admissible? 4 14 30) => #f)
       (check (slab-over-ram-cold-evict-admissible? (* 14 1073741824) 32768 55) => #f)
       (check (slab-over-ram-cold-evict-admissible? (* 34 1073741824) 32768 55) => #t)
+      ;; 6. Empty Base-Core slot reclamation, over-RAM cap clamp, full premount target, & chunk pre-advise
+      (check (slab-empty-slot-reclaim-safe? 5 24 81 #t #f) => #f)
+      (check (slab-empty-slot-reclaim-safe? 5 24 81 #f #t) => #f)
+      (check (slab-empty-slot-reclaim-safe? 5 24 81 #f #f) => #t)
+      (let* ((pool (create-pre-wired-pool-state 1 32 4 slice-bytes: 1048576 dense-and-kv-mib: 64
+                     um2a-wired-budget-mib: 1024 cap-per-layer: 6 policy: PreWiredExpertSlabPoolPolicy.))
+             (slots (vector-ref (pre-wired-pool-state-layers-vec pool) 0)))
+        ;; Base-Core `[0..2]`: occupy slot 0, leave 1 & 2 empty; Dynamic `[3..5]`: occupy 3 & 4, leave 5 empty.
+        (set! (pre-wired-pool-slot-expert-id (vector-ref slots 0)) 10)
+        (set! (pre-wired-pool-slot-expert-id (vector-ref slots 3)) 13)
+        (set! (pre-wired-pool-slot-expert-id (vector-ref slots 4)) 14)
+        ;; Dynamic slot 5 is preferred before vacant Base-Core slot 1!
+        (check (expert-find-free-t1-slot slots 3 6 '()) => 5)
+        ;; Once dynamic `[3..5]` is full, vacant Base-Core slot 1 is reclaimed while occupied slot 0 stays untouched!
+        (set! (pre-wired-pool-slot-expert-id (vector-ref slots 5)) 15)
+        (check (expert-find-free-t1-slot slots 3 6 '()) => 1)
+        (check (pre-wired-pool-slot-expert-id (vector-ref slots 0)) => 10))
+      (check (ect-moe-over-ram-cap-clamp 107 256 8 40 2097152 32768 1500) => 64)
+      (check (ect-moe-over-ram-cap-clamp 84 128 8 30 3500000 32768 1800) => 84)
+      (check (slab-premount-target-fill-cap 12 56 6 84 (* 15 1073741824) 32768 55) => 56)
+      (check (slab-premount-target-fill-cap 12 56 6 64 (* 22 1073741824) 32768 55) => 6)
+      (check (ect-moe-stage-chunk-preadvise? 1 32) => #f)
+      (check (ect-moe-stage-chunk-preadvise? 8 32) => #t)
+      (check (ect-moe-stage-chunk-preadvise? 33 32) => #f)
+      (check (ect-moe-active-wave-free-fill-ok? #f 46 74 0) => #t)
+      (check (ect-moe-active-wave-free-fill-ok? #f 46 74 4) => #f)
+      (check (ect-moe-active-wave-free-fill-ok? #f 74 74 0) => #f)
+      (check (ect-moe-active-wave-free-fill-ok? #t 46 74 0) => #f)
       (with-epistemic-collapse-think-oopp-spec ExtremeSpeedMoeMixin.
         (lambda ()
           (let ((sp (current-epistemic-collapse-think-oopp-spec)))
