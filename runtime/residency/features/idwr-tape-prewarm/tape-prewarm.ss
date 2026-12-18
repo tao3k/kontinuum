@@ -44,9 +44,11 @@
                  certified-mimo-splitk-bundle-active-p-ex certified-mimo-splitk-bundle-active-p-ex-set!
                  certified-mimo-splitk-bundle-active-p-mid certified-mimo-splitk-bundle-active-p-mid-set!
                  certified-mimo-splitk-bundle-cls-p-ex certified-mimo-splitk-bundle-cls-p-mid
+                 certified-mimo-splitk-bundle-unified-cert-tape?-set!
                  certified-mimo-bundle-prepare-wave!)
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
+                 certified-super32-bank-splitk-bundle
                  certified-super32-bank-certificate certified-super32-bank-set-certificate!
                  certified-super32-layer-slot certified-super32-bank-sync-rw-tag!)
         (only-in :tao3k/kontinuum/runtime/wavefront/unified-wave-compiler
@@ -170,7 +172,7 @@
 ;; sizes batch scratch to 64 (never 512) and pre-compiles ONLY the exact B=1
 ;; per-layer sub-ranges actually dispatched (zero dead whole-program tapes,
 ;; zero unused monolithic MoE PSOs, zero GPU submits, zero KV mutation).
-(def (%prewarm-prewired-moe-tapes! prog (tenc : graph-tape-encoder) drv) => :fixnum
+(def (%prewarm-prewired-moe-tapes! prog (tenc : graph-tape-encoder) drv (cs32-opt #f)) => :fixnum
   (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
          (lays (pre-wired-expert-slab-driver-layers drv))
          (nl   (if (vector? lays) (vector-length lays) 0)))
@@ -183,6 +185,7 @@
              (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
              (need-mt (fx* pre-cap 8 mh 4))
              (lay0    (:- (vector-ref lays 0) pre-wired-slab-layer))
+             (cs32    (and (certified-super32-bank? cs32-opt) (:- cs32-opt certified-super32-bank)))
              (ncmp    0))
         (gpu-prog-ensure-batch-capacity! prog pre-cap)
         (when (fx> need-mt (gpu-program-moe-tmp-bytes prog))
@@ -195,35 +198,41 @@
             (lambda ()
               (for-each
                 (lambda (spec)
-                  (let ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec)))
-                    (set! (gpu-program-last-plan-linear? prog) lin?)
-                    (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-router-end lay0) bw 0 #f 0)
-                    (set! ncmp (fx+ ncmp 1))
-                    (do ((i 0 (fx+ i 1))) ((fx>= i nl))
-                      (let* ((lay  (:- (vector-ref lays i) pre-wired-slab-layer))
-                             (dlo  (pre-wired-slab-layer-dense-lo lay))
-                             (dhi  (pre-wired-slab-layer-dense-hi lay))
-                             (last? (and lm-last? (fx= (fx+ i 1) nl)))
-                             (tend (if (fx= (fx+ i 1) nl) nops (pre-wired-slab-layer-router-end (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer)))))
-                        (when (fx< dlo dhi)
-                          (graph-tape-compile-or-patch-range! tenc dlo dhi bw 0 #f 0)
-                          (set! ncmp (fx+ ncmp 1)))
-                        (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) tend bw 0 last? 0)
-                        (set! ncmp (fx+ ncmp 1))
-                        ;; Pre-compile Single-CB superblock body sub-ranges `[0..gu-op)` & `[merge-lo..next-gu-op)`
-                        ;; plus `op-end = nops - 1` (`lm = #f`) for fused `ExactBitplaneLmHeadPruner.` so Turn 1 has ~0 tape misses!
-                        (when (fx= bw 1)
-                          (when (fx= i 0)
-                            (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay) 1 0 #f 0)
-                            (set! ncmp (fx+ ncmp 1)))
-                          (if (fx< (fx+ i 1) nl)
-                            (let ((ngu (pre-wired-slab-layer-moe-gu-op (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer))))
-                              (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) ngu 1 0 #f 0)
-                              (set! ncmp (fx+ ncmp 1)))
-                            (when (fx> nops 1)
-                              (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
-                              (set! ncmp (fx+ ncmp 1)))))))))
-                '((1 #f #t) (1 #t #t) (16 #f #f) (32 #f #f) (64 #f #f))))
+                  (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))
+                         (body
+                           (lambda ()
+                             (set! (gpu-program-last-plan-linear? prog) lin?)
+                             (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-router-end lay0) bw 0 #f 0)
+                             (set! ncmp (fx+ ncmp 1))
+                             (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+                               (let* ((lay  (:- (vector-ref lays i) pre-wired-slab-layer))
+                                      (dlo  (pre-wired-slab-layer-dense-lo lay))
+                                      (dhi  (pre-wired-slab-layer-dense-hi lay))
+                                      (last? (and lm-last? (fx= (fx+ i 1) nl)))
+                                      (tend (if (fx= (fx+ i 1) nl) nops (pre-wired-slab-layer-router-end (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer)))))
+                                 (when (fx< dlo dhi)
+                                   (graph-tape-compile-or-patch-range! tenc dlo dhi bw 0 #f 0)
+                                   (set! ncmp (fx+ ncmp 1)))
+                                 (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) tend bw 0 last? 0)
+                                 (set! ncmp (fx+ ncmp 1))
+                                 ;; `SB-26`: Pre-compile Single-CB Indirect/Coalesced-Ind superblock body sub-ranges
+                                 ;; `[0..gu-op)` & `[merge-lo..next-gu-op)` across ALL decode verify widths `B in {1,4,8,12,16}`
+                                 ;; plus `op-end = nops - 1` (`lm = #f`) for `B=1` fused pruner!
+                                 (when lm-last?
+                                   (when (fx= i 0)
+                                     (graph-tape-compile-or-patch-range! tenc 0 (pre-wired-slab-layer-moe-gu-op lay) bw 0 #f 0)
+                                     (set! ncmp (fx+ ncmp 1)))
+                                   (if (fx< (fx+ i 1) nl)
+                                     (let ((ngu (pre-wired-slab-layer-moe-gu-op (:- (vector-ref lays (fx+ i 1)) pre-wired-slab-layer))))
+                                       (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) ngu bw 0 #f 0)
+                                       (set! ncmp (fx+ ncmp 1)))
+                                     (when (and (fx= bw 1) (fx> nops 1))
+                                       (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
+                                       (set! ncmp (fx+ ncmp 1))))))))))
+                    (if cs32
+                      (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw 0 body)
+                      (body))))
+                '((1 #f #t) (1 #t #t) (4 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (64 #f #f))))
             (lambda ()
               (set! (gpu-program-last-plan-linear? prog) old-lin))))
         ncmp))))
@@ -245,9 +254,18 @@
         (lambda ()
           (let* ((saved-hits   (:- (graph-tape-encoder-cache-hits tenc) :fixnum))
                  (saved-misses (:- (graph-tape-encoder-cache-misses tenc) :fixnum))
+                 (cs32-pre     (and (c4-rewriter-stack? c4-opt)
+                                    (c4-rewriter-stack-active-certified-super32 c4-opt)))
                  (pdrv         (pre-wired-expert-slab-driver-for-prog prog)))
+            ;; `SB-26`: Pre-arm `unified-cert-tape? = #t` before prewarm so first live cert morph
+            ;; NEVER triggers a Turn-1 global `graph-tape-invalidate-tapes!` wipe!
+            (when (certified-super32-bank? cs32-pre)
+              (let ((sb (certified-super32-bank-splitk-bundle (:- cs32-pre certified-super32-bank))))
+                (when (certified-mimo-splitk-bundle? sb)
+                  (set! (certified-mimo-splitk-bundle-unified-cert-tape?
+                          (:- sb certified-mimo-splitk-bundle)) #t))))
             (if (and pdrv (eq? (wave-gov-prewarm-mode #t) 'prewired-subranges))
-              (let ((ncmp (%prewarm-prewired-moe-tapes! prog tenc pdrv)))
+              (let ((ncmp (%prewarm-prewired-moe-tapes! prog tenc pdrv cs32-pre)))
                 (set! (graph-tape-encoder-cache-hits tenc) (if preserve-stats? saved-hits 0))
                 (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
                 ncmp)

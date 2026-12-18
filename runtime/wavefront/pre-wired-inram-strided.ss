@@ -518,7 +518,7 @@
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
                         (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-           (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16) (fx< fl-eff 52429)))
+           (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16) (fx< fl-eff 65536)))
            (min-gb (let ((mg (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
                      (if sp? (fxmin mg 4) mg))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))

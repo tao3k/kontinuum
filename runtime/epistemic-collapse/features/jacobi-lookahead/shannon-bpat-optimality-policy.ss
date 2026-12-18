@@ -43,6 +43,10 @@
   shannon-bpat-mimo-split-zero-wipe-safe?
   shannon-bpat-greedy-sensor-poll-rows
   shannon-bpat-greedy-closed-loop-cert-safe?
+  shannon-bpat-softcap-apply-safe?
+  shannon-bpat-dflash-cooldown-policy-safe?
+  shannon-bpat-prewarm-verify-closure-safe?
+  shannon-bpat-code-fence-cert-safe?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -182,14 +186,16 @@
        (fx>= grounded-rows (fxmin prompt-len max-tap-rows))))
 
 ;; Certificate-aware in-RAM strided Pareto dispatch (`SB-17`):
-;; returns `'fallback`, `'indirect-1cb`, `'coalesced-ind-1cb`, or `'grouped-gemm-1cb`.
+;; On fused-GU MoE (`not split-gu?`), `Coalesced-Ind` strictly Pareto-dominates
+;; 8x8 Grouped-GEMM for `B in 2..16` under `ArgmaxInvariant (52429)` & `BoundedKl (39322)`,
+;; while `ZeroUlpExact (65536)` `B >= 8` stays on `Grouped-GEMM` (147ms vs 177ms at B=16).
 (def (shannon-bpat-inram-cert-dispatch-mode
        (inram-ready? : :boolean) (split-gu? : :boolean) (coal-ready? : :boolean) (tmp-ok? : :boolean)
        (B : :fixnum) (min-gg-b : :fixnum) (res-floor-q16 : :fixnum)) => :symbol
   (cond
     ((not inram-ready?) 'fallback)
     ((fx= B 1) 'indirect-1cb)
-    ((and (not split-gu?) coal-ready? (fx>= B 2) (fx<= B 16) (fx< res-floor-q16 52429))
+    ((and (not split-gu?) coal-ready? (fx>= B 2) (fx<= B 16) (fx< res-floor-q16 65536))
      'coalesced-ind-1cb)
     (else
      (let ((eff-min (if split-gu? (fxmin min-gg-b 4) min-gg-b)))
@@ -240,6 +246,30 @@
   (and (fx>= n-acc 1) (fx<= n-acc batch-b)
        (fx= poll-rows n-acc)
        bridge-observed? tri-parity?))
+
+;; Single-softcap exact softmax normalization guard (`SB-24`).
+(def (shannon-bpat-softcap-apply-safe? (softcap-pos? : :boolean) (apply-count : :fixnum)) => :boolean
+  (or (not softcap-pos?) (fx= apply-count 1)))
+
+;; Single-owner bounded DFlash cooldown guard (`SB-25`, prevents 116-wave stacked deadlock).
+(def (shannon-bpat-dflash-cooldown-policy-safe?
+       (c-inner : :fixnum) (c-outer : :fixnum)
+       (streak-reset-on-sleep? : :boolean) (turn-reset? : :boolean)) => :boolean
+  (and (fx>= c-inner 0) (fx>= c-outer 0)
+       (or (fx= c-inner 0) (fx= c-outer 0))
+       (fx<= (fx+ c-inner c-outer) 12)
+       streak-reset-on-sleep? turn-reset?))
+
+;; Zero-wipe unified-cert prewarm & speculative verify width coverage guard (`SB-26`).
+(def (shannon-bpat-prewarm-verify-closure-safe?
+       (covers-verify-lm? : :boolean) (unified-cert-armed? : :boolean)
+       (tape-promo-wipes : :fixnum)) => :boolean
+  (and covers-verify-lm? unified-cert-armed? (fx= tape-promo-wipes 0)))
+
+;; Delayed-sensor code-fence exactness conservation guard (`SB-27`).
+(def (shannon-bpat-code-fence-cert-safe?
+       (in-code-fence? : :boolean) (sensor-lag : :fixnum) (active-rank : :fixnum)) => :boolean
+  (or (not in-code-fence?) (fx= sensor-lag 0) (fx>= active-rank 2)))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

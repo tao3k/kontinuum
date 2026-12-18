@@ -22,7 +22,7 @@ module shannon_bpat_live_pipeline_closure_spec {
                                 tmpOk: bool, B: int, minGgB: int, resFloorQ16: int): int =
     if (not(inramReady)) 0
     else if (B == 1) 1
-    else if (not(splitGu) and coalReady and B >= 2 and B <= 16 and resFloorQ16 < ARGMAX_FLOOR_Q16) 2
+    else if (not(splitGu) and coalReady and B >= 2 and B <= 16 and resFloorQ16 < EXACT_FLOOR_Q16) 2
     else {
       val effMinGg = if (splitGu and minGgB > 4) 4 else minGgB
       if (B >= effMinGg and tmpOk) 3 else 1

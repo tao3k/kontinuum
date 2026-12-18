@@ -31,6 +31,10 @@
                  shannon-bpat-mimo-split-zero-wipe-safe?
                  shannon-bpat-greedy-sensor-poll-rows
                  shannon-bpat-greedy-closed-loop-cert-safe?
+                 shannon-bpat-softcap-apply-safe?
+                 shannon-bpat-dflash-cooldown-policy-safe?
+                 shannon-bpat-prewarm-verify-closure-safe?
+                 shannon-bpat-code-fence-cert-safe?
                  shannon-bpat-achieves-gain?)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-cold-lookup-bytes
@@ -122,12 +126,13 @@
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #f 19 512 19) => #f))
 
     (test-case "SB-17..21: Cert-aware inram dispatch, C4 tap preservation, dyadic tap, lazy stash & bridge init"
-      ;; SB-17: BoundedKl/ArgmaxInvariant B=8..16 fused-GU -> coalesced-ind-1cb; ZeroUlpExact / prefill -> grouped-gemm-1cb
+      ;; SB-17: Fused-GU B=2..16 under BoundedKl/Argmax -> coalesced-ind-1cb; ZeroUlpExact/prefill/split-GU -> grouped-gemm-1cb
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 45875) => 'coalesced-ind-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 12 8 45875) => 'coalesced-ind-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 16 8 45875) => 'coalesced-ind-1cb)
-      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 52429) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 52429) => 'coalesced-ind-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 65536) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 16 8 65536) => 'grouped-gemm-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 32 8 45875) => 'grouped-gemm-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #t #f #t 4 8 45875) => 'grouped-gemm-1cb)
       (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 1 8 45875) => 'indirect-1cb)
@@ -157,4 +162,25 @@
       (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #t #t) => #t)
       (check (shannon-bpat-greedy-closed-loop-cert-safe? 8 3 8 #t #t) => #f)
       (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #f #t) => #f)
-      (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #t #f) => #f))))
+      (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #t #f) => #f))
+
+    (test-case "SB-24..27: Single softcap, single-owner DFlash cooldown, zero-wipe verify prewarm & code-fence margin cert"
+      ;; SB-24: Single softcap exact softmax norm (rejects double-softcap collapse)
+      (check (shannon-bpat-softcap-apply-safe? #t 1) => #t)
+      (check (shannon-bpat-softcap-apply-safe? #f 0) => #t)
+      (check (shannon-bpat-softcap-apply-safe? #t 2) => #f)
+      (check (shannon-bpat-softcap-apply-safe? #t 0) => #f)
+      ;; SB-25: Single-owner bounded outer DFlash cooldown (rejects inner=8 + outer=12 116-wave deadlock)
+      (check (shannon-bpat-dflash-cooldown-policy-safe? 0 12 #t #t) => #t)
+      (check (shannon-bpat-dflash-cooldown-policy-safe? 8 12 #t #t) => #f)
+      (check (shannon-bpat-dflash-cooldown-policy-safe? 0 12 #f #t) => #f)
+      ;; SB-26: Prewarm covers {1,4,8,12,16} lm=T & unified-cert-tape pre-armed (0 wipes)
+      (check (shannon-bpat-prewarm-verify-closure-safe? #t #t 0) => #t)
+      (check (shannon-bpat-prewarm-verify-closure-safe? #f #t 0) => #f)
+      (check (shannon-bpat-prewarm-verify-closure-safe? #t #f 1) => #f)
+      ;; SB-27: Delayed-sensor code-fence exactness conservation (strictly ZeroUlpExact = 2 inside code fence!)
+      (check (shannon-bpat-code-fence-cert-safe? #t 1 2) => #t)
+      (check (shannon-bpat-code-fence-cert-safe? #f 1 1) => #t)
+      (check (shannon-bpat-code-fence-cert-safe? #f 1 0) => #t)
+      (check (shannon-bpat-code-fence-cert-safe? #t 1 1) => #f)
+      (check (shannon-bpat-code-fence-cert-safe? #t 1 0) => #f))))

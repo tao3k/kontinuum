@@ -562,21 +562,22 @@ def inramStridedCertDispatchMode
     (B minGgB resFloorQ16 : Nat) : Nat :=
   if !inramReady then 0
   else if B = 1 then 1
-  else if !splitGu && coalReady && 2 ≤ B && B ≤ 16 && resFloorQ16 < 52429 then 2
+  else if !splitGu && coalReady && 2 ≤ B && B ≤ 16 && resFloorQ16 < 65536 then 2
   else
     let effMinGg := if splitGu then Nat.min minGgB 4 else minGgB
     if effMinGg ≤ B && tmpOk then 3 else 1
 
 theorem sb17_inram_strided_cert_dispatch_pareto_and_refutations :
-    -- Positive 1: Gemma4-26B BoundedKl (`resFloor=45875 < 52429`) at `B=8, 12, 16` -> `coalesced-ind-1cb` (2)
+    -- Positive 1: Gemma4-26B BoundedKl (45875) & ArgmaxInvariant (52429) at `B=8, 12, 16` -> `coalesced-ind-1cb` (2)
     inramStridedCertDispatchMode true false true true 8 8 45875 = 2 ∧
     inramStridedCertDispatchMode true false true true 12 8 45875 = 2 ∧
     inramStridedCertDispatchMode true false true true 16 8 45875 = 2 ∧
-    -- Refutation `[RED-NEG-SB17-B]`: `ArgmaxInvariant` (`52429`) & `ZeroUlpExact` (`65536`) at `B=8, 16` -> `grouped-gemm-1cb` (3)
-    inramStridedCertDispatchMode true false true true 8 8 52429 = 3 ∧
+    inramStridedCertDispatchMode true false true true 8 8 52429 = 2 ∧
+    inramStridedCertDispatchMode true false true true 12 8 52429 = 2 ∧
+    -- Refutation `[RED-NEG-SB17-B]`: `ZeroUlpExact` (`65536`) at `B=8, 16` MUST use `grouped-gemm-1cb` (3: 147ms vs 177ms!)
     inramStridedCertDispatchMode true false true true 8 8 65536 = 3 ∧
     inramStridedCertDispatchMode true false true true 16 8 65536 = 3 ∧
-    -- Refutation `[RED-NEG-SB17-C]`: `B=32` prefill even under `BoundedKl` -> `grouped-gemm-1cb` (3, `B*K > 128` safe!)
+    -- Refutation `[RED-NEG-SB17-C]`: `B=32` prefill (`B*K > 128`) MUST route to `grouped-gemm-1cb` (3)
     inramStridedCertDispatchMode true false true true 32 8 45875 = 3 ∧
     -- Split-GU (`Qwen4-35B`) at `B=4` -> `grouped-gemm-1cb` (3); `B=1` -> `indirect-1cb` (1)
     inramStridedCertDispatchMode true true false true 4 8 45875 = 3 ∧
@@ -713,6 +714,81 @@ theorem sb23_greedy_closed_loop_sensor_and_tri_parity :
     greedyClosedLoopCertSafe 3 3 8 false true = false ∧
     -- Counterexample `[RED-NEG-SB23-C]`: `think-oopp` mutating `pdrv` behind `cb`'s back breaks `triParity`: REJECTED
     greedyClosedLoopCertSafe 3 3 8 true false = false := by
+  decide
+
+/-- **SB-24 (Single-Softcap Exact Softmax Normalization in `mg_dflash_block_topk_entropy_b`)**:
+    When `softcap > 0`, `c * tanh(x / c)` is strictly contracting on `x > 0` (`sc(sc(x)) < sc(x)`).
+    Applying `softcap` once in the top-2 scan and a SECOND time when storing `sTopV[0]` yields
+    `m = sc(sc(rawMax)) < cvMax = sc(rawMax)`, making `cvMax - m > 0`, `Z = sum exp(cv - m) >> 1`,
+    and collapsing `p0 = 1/Z -> 0` (100% false `entropy_blocked` on Gemma-4!).
+    Single-application (`applyCount = 1`) preserves `m == cvMax`, `cvMax - m = 0`, `Z >= 1`, `p0 in (0, 1]`. -/
+def softcapApplySafe (softcapPos : Bool) (applyCount : Nat) : Bool :=
+  (!softcapPos) || (applyCount = 1)
+
+theorem sb24_single_softcap_exact_softmax_norm :
+    softcapApplySafe true 1 = true ∧
+    softcapApplySafe false 0 = true ∧
+    -- Counterexample `[RED-NEG-SB19]`: double-applying softcap (`applyCount = 2`) collapses `p0 = 1/Z`: REJECTED
+    softcapApplySafe true 2 = false ∧
+    softcapApplySafe true 0 = false := by
+  decide
+
+/-- **SB-25 (Single-Owner Bounded DFlash Cooldown — Zero Stacked-Cooldown Deadlock)**:
+    Stacking an outer skip cooldown (`cOuter = 12`) over an inner drafter cooldown (`cInner = 8`)
+    amplifies blind waves multiplicatively to `(cOuter + 1) * cInner + cOuter = 116` waves after 3 blocks.
+    Single-owner outer backoff (`cInner = 0`, `cOuter <= 6`, streak reset on sleep & turn start)
+    strictly bounds max blind waves to `cOuter <= 6`. -/
+def stackedCooldownBlindWaves (cOuter cInner : Nat) : Nat :=
+  (cOuter + 1) * cInner + cOuter
+
+def dflashCooldownPolicySafe (cInner cOuter : Nat) (streakResetOnSleep turnReset : Bool) : Bool :=
+  ((cInner = 0) || (cOuter = 0)) && (cInner + cOuter ≤ 12) && streakResetOnSleep && turnReset
+
+theorem sb25_single_owner_dflash_cooldown_and_refutation :
+    -- Stacked cooldown `(12, 8)` amplifies 3 blocks into 116 blind waves!
+    stackedCooldownBlindWaves 12 8 = 116 ∧
+    -- Positive: single-owner cooldown (`cInner = 8, cOuter = 0` or `cInner = 0, cOuter = 12`) bounds blind waves `<= 12`
+    stackedCooldownBlindWaves 0 8 = 8 ∧
+    stackedCooldownBlindWaves 12 0 = 12 ∧
+    dflashCooldownPolicySafe 8 0 true true = true ∧
+    dflashCooldownPolicySafe 0 12 true true = true ∧
+    -- Counterexample `[RED-NEG-SB20]`: stacked inner=8 + outer=12 OR missing streak/turn reset: REJECTED
+    dflashCooldownPolicySafe 8 12 true true = false ∧
+    dflashCooldownPolicySafe 8 0 false true = false := by
+  decide
+
+/-- **SB-26 (Zero-Wipe Unified-Cert Prewarm & Complete Speculative Verify Width Coverage)**:
+    Pre-arming `unifiedCertTape = true` before prewarm (`tapePromoWipes = 0`) and pre-compiling
+    all DFlash/Trace-JIT decode verify widths `{1, 4, 8, 12, 16}` (`lm = true`) eliminates Turn-1
+    global cache wipes and cold `31`-segment speculative verify tape misses. -/
+def prewarmVerifyClosureSafe (coversB1B4B8B12B16Lm unifiedCertArmed : Bool) (tapePromoWipes : Nat) : Bool :=
+  coversB1B4B8B12B16Lm && unifiedCertArmed && (tapePromoWipes = 0)
+
+theorem sb26_prewarm_verify_widths_and_zero_wipe :
+    prewarmVerifyClosureSafe true true 0 = true ∧
+    -- Counterexample `[RED-NEG-SB21]`: missing verify widths OR Turn-1 `tape-promos` wipe: REJECTED
+    prewarmVerifyClosureSafe false true 0 = false ∧
+    prewarmVerifyClosureSafe true false 1 = false := by
+  decide
+
+/-- **SB-27 (Delayed-Sensor Code-Fence Exactness Conservation)**:
+    Under a 1-wave delayed `LogitEntropySensor.` (`sensorLag >= 1`), wave `t`'s high margin
+    (`H=0, margin>=12`) on boilerplate syntax (e.g. docstring opener) does NOT bound wave `t+1`'s
+    margin on an open-ended boundary token (empirically falsified on Gemma-4: both `BoundedKl (0)`
+    and `ArgmaxInvariant (1)` flipped `Performs -> Finds` and broke cross-turn Trace-JIT reuse).
+    Therefore protected code fences MUST remain strictly at `ZeroUlpExact (2)` whenever `sensorLag >= 1`. -/
+def codeFenceCertSafe (inCodeFence : Bool) (sensorLag activeRank : Nat) : Bool :=
+  (!inCodeFence) || (sensorLag = 0) || (activeRank ≥ 2)
+
+theorem sb27_code_fence_delayed_sensor_exactness_conservation :
+    -- Positive: protected code fence under 1-wave sensor lag stays `ZeroUlpExact (2)`
+    codeFenceCertSafe true 1 2 = true ∧
+    -- Positive: outside code fence, `ArgmaxInvariant (1)` and `BoundedKl (0)` are admitted
+    codeFenceCertSafe false 1 1 = true ∧
+    codeFenceCertSafe false 1 0 = true ∧
+    -- Counterexamples `[RED-NEG-SB22]`: relaxing code fence to `Argmax (1)` or `BKL (0)` under 1-wave lag: REJECTED
+    codeFenceCertSafe true 1 1 = false ∧
+    codeFenceCertSafe true 1 0 = false := by
   decide
 
 end Kontinuum.ShannonEntropyBpat.DecodeOptimality

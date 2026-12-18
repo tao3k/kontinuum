@@ -190,6 +190,46 @@
       "violatedCondition": "Omitting closed-loop LogitEntropySensor -> EntropyCertificateBridge polling on greedy waves or mutating pdrv on </think> without syncing cb",
       "firstPrinciplesConsequence": "Breaks tri-accelerator parity and permanently traps calm answer prose at ArgmaxInvariant/ZeroUlpExact (82.9 ms B=8 instead of 58.7 ms)",
       "requiredInvariant": "Sync cb on </think> close and observe committed-span sensor readings after every greedy wave in EpistemicWaveSession"
+    },
+    {
+      "law": "SB-24",
+      "id": "RED-NEG-SB-19",
+      "quintMutant": "stepM19 (m19_doubleSoftcapCollapse)",
+      "name": "Double-Softcap Contraction in mg_dflash_block_topk_entropy_b Collapses Softmax p0 to Near Zero",
+      "observable": "not(softcapPos) OR softcapApplyCount == 1",
+      "violatedCondition": "Applying softcap once in the top-2 scan loop and a second time when writing sTopV[k], making m = softcap(softcap(rawMax)) < cvMax = softcap(rawMax)",
+      "firstPrinciplesConsequence": "Produces cvMax - m > 0, Z = sum exp(cv - m) >> 1, and p0 = 1/Z < 0.03, causing 100% false entropy_blocked and df_prop = 0 on softcapped models (Gemma-4)",
+      "requiredInvariant": "Apply softcap at most once per logit before storing sTopV[k] so m == cvMax identically and p0 = 1/Z in (0, 1]"
+    },
+    {
+      "law": "SB-25",
+      "id": "RED-NEG-SB-20",
+      "quintMutant": "stepM20 (m20_stackedCooldownDeadlock)",
+      "name": "Stacked Inner+Outer DFlash Cooldown Resonance Starves Speculative Drafting for 100+ Waves",
+      "observable": "dflashInnerCooldown == 0 AND dflashOuterCooldown <= 6 AND streakResetOnSleep AND turnCooldownReset",
+      "violatedCondition": "Arming inner dflash-block-drafter cooldown (8) underneath outer tree-grammar-driver skip cooldown (12) without resetting block streak on sleep or turn start",
+      "firstPrinciplesConsequence": "Each outer wakeup hits inner cooldown and immediately retriggers outer sleep, starving DFlash for (12+1)*8+12 = 116 blind waves",
+      "requiredInvariant": "Single-owner outer backoff (<= 6 waves) with streak reset on sleep and turn start; inner cooldown reserved strictly for stability loop vetoes"
+    },
+    {
+      "law": "SB-26",
+      "id": "RED-NEG-SB-21",
+      "quintMutant": "stepM21 (m21_prewarmVerifyGapOrWipe)",
+      "name": "Prewarm Missing Speculative Verify Widths or Turn-1 Unified-Cert Global Tape Wipe",
+      "observable": "prewarmVerifyCovered AND unifiedCertArmed AND tapePromoWipes == 0",
+      "violatedCondition": "Prewarming only B=1 lm=T and B=16/32/64 lm=F (omitting B=4/8/12/16 lm=T indirect+grouped subranges) or leaving unified-cert-tape?=#f until Turn 1 morph",
+      "firstPrinciplesConsequence": "Triggers +31..217 cold tape misses per turn and Turn-1 global tape cache invalidation on first certificate relaxation",
+      "requiredInvariant": "Pre-arm unified-cert-tape?=#t before prewarm and pre-compile all verify widths {1, 4, 8, 12, 16} (lm=T) with zero Turn-1 promo wipes"
+    },
+    {
+      "law": "SB-27",
+      "id": "RED-NEG-SB-22",
+      "quintMutant": "stepM22 (m22_unverifiedCodeFenceRelax)",
+      "name": "Delayed-Sensor Code-Fence Relaxation Flips Boundary Tokens and Breaks Cross-Turn Trace-JIT Parity",
+      "observable": "not(inCodeFence) OR codeFenceSpanRank >= 2",
+      "violatedCondition": "Relaxing protected code fences from ZeroUlpExact (2) to ArgmaxInvariant (1) or BoundedKl (0) based on wave t's delayed sensor reading",
+      "firstPrinciplesConsequence": "Wave t+1 boundary token after deterministic syntax (e.g. docstring opener) flips under expert pruning (Performs -> Finds), breaking cross-turn Trace-JIT prefix reuse (119 tok/s -> 62 tok/s)",
+      "requiredInvariant": "Keep protected code fences strictly at ZeroUlpExactCert (rank >= 2) under 1-wave delayed sensors"
     }
   ]
 }
