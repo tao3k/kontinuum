@@ -15,6 +15,7 @@
         "eagle-bottleneck-runtime"
         "eagle-safetensors-loader"
         "dflash-tree-builder"
+        "dflash-config-and-taps"
         "epistemic-trace-jit"
         "features/bitplane-fastweight/types"
         "features/epistemic-annihilation-plane/types"

@@ -30,6 +30,7 @@
   dflash-build-synthetic-safetensors
   dflash-alloc-u8!
   dflash-alloc-f32v!
+  dflash-pack-q4gpu-u8!
   dflash-upload-matrix!
   dflash-upload-concat!)
 
@@ -269,6 +270,12 @@
           (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
           (gpu-prog-release-tickets! prog))
         gbid))))
+
+(def (dflash-pack-q4gpu-u8! prog (buf : :u8vector) (rows : :fixnum) (cols : :fixnum)
+                            (pack? : :boolean) (p-pack : :fixnum) (raw-bid : :fixnum) (tape : :u8vector)) => :fixnum
+  (if (and pack? (fx>= raw-bid 0) (fx= (fxmodulo cols 64) 0))
+    (%dflash-pack-q4gpu-one! prog p-pack raw-bid buf rows cols tape)
+    (dflash-alloc-u8! prog buf)))
 
 (def (dflash-upload-matrix! prog u8 ent (pack? : :boolean) (p-pack : :fixnum) (raw-bid : :fixnum) (tape : :u8vector)) => :fixnum
   (using (e ent :- safetensors-tensor-entry)

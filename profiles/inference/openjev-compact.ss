@@ -91,7 +91,8 @@
       (list 'emmu-adaptive-custody?  ProtoBool    #t)
       (list 'checkpoint-dir          ProtoString  "openjev-4b")
       (list 'checkpoint-file         ProtoString  "backbone-mxfp4.gguf")
-      (list 'decision-head-file      ProtoString  "decision_head.safetensors"))))
+      (list 'decision-head-file      ProtoString  "decision_head.safetensors")
+      (list 'dflash-dir              ProtoString  ""))))
 
 ;; Unified POO deployment topology & calibration policy (default: single-host).
 ;; Note: `rpc-opcode` is absent from `decision-router-single-host.json` (no slot defined).

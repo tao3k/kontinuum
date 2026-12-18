@@ -22,7 +22,7 @@
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client remote-moe-full-warm!)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)

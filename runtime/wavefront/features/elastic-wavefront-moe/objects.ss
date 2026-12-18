@@ -8,7 +8,8 @@
         "./moe.ss"
         "./slab-convergence.ss"
         "./grouped-gemm-policy.ss"
-        "./fastpath-and-overram-policy.ss")
+        "./fastpath-and-overram-policy.ss"
+        "./inram-strided-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -26,7 +27,8 @@
       (contract-admitted? := idwr-elastic-wavefront-admitted?)
       (SlabConvergencePolicy. := SlabConvergencePolicy.)
       (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)
-      (WavefrontFastPathOverRamPolicy. := WavefrontFastPathOverRamPolicy.)))
+      (WavefrontFastPathOverRamPolicy. := WavefrontFastPathOverRamPolicy.)
+      (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

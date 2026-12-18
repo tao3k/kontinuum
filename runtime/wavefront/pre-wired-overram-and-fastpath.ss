@@ -31,12 +31,14 @@
         "expert-slab-split-ind.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-split-moe-ops.ss"
-        "pre-wired-grouped-gemm-dispatch.ss")
+        "pre-wired-grouped-gemm-dispatch.ss"
+        "pre-wired-inram-strided.ss")
 
 (export
   (struct-out pre-wired-fastpath-overram-ctx)
   pre-wired-finalize-fastpath-and-overram!
   pre-wired-overram-prefill-compact!
+  pre-wired-fastpath-overram-close!
   pre-wired-fastpath-overram-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -53,7 +55,8 @@
    (host-ram-mib         : :fixnum)
    (prefill-cold-cap     : :fixnum)
    (compact-waves        : :fixnum)
-   (compact-pruned-rows  : :fixnum))
+   (compact-pruned-rows  : :fixnum)
+   (inram-strided        : :t))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#pre-wired-fastpath-overram-ctx)
@@ -124,7 +127,9 @@
        prog store (stg : pre-wired-transient-staging) stg-up gg-ctx
        (nl : :fixnum) (E : :fixnum) (sbyte : :integer) (dkvmib : :fixnum)
        (lays : :vector)
-       (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure))
+       (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure)
+       (gu-p-fn #f) (gu-o-fn #f) (gu-s-fn #f)
+       (dn-p-fn #f) (dn-o-fn #f) (dn-s-fn #f))
   => pre-wired-fastpath-overram-ctx
   (let* ((pol     WavefrontFastPathOverRamPolicy.)
          (sp0?    (and (fx> nl 0) (split?-fn (vector-ref lays 0)) #t))
@@ -171,9 +176,14 @@
           (let ((ep (host-console-error-port)))
             (display "[fastpath-integrity] DEGRADED (non-strict): missing=" ep)
             (write miss ep) (newline ep) (force-output ep)))
-        (make-pre-wired-fastpath-overram-ctx
-          (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
-          over? fmib ram-mib pf-cap 0 0)))))
+        (let ((inram (and (not over?)
+                          (procedure? gu-p-fn) (procedure? dn-p-fn)
+                          (pre-wired-inram-strided-create!
+                            prog store stg gg-ctx nl E lays split?-fn
+                            gu-p-fn gu-o-fn gu-s-fn dn-p-fn dn-o-fn dn-s-fn))))
+          (make-pre-wired-fastpath-overram-ctx
+            (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
+            over? fmib ram-mib pf-cap 0 0 inram))))))
 
 ;; Over-RAM Hot-Core-Anchored Mass-Ranked Single-Micro-Wave (`nw = 1`) Prefill Compaction (`OR-2..OR-4`).
 ;; Strictly:
@@ -297,19 +307,28 @@
           (fx+ (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx) rp))
         (values zw cd rp re any-ren? cd)))))
 
+(def (pre-wired-fastpath-overram-close! ctx prog) => :void
+  (when (pre-wired-fastpath-overram-ctx? ctx)
+    (pre-wired-inram-strided-close!
+      (pre-wired-fastpath-overram-ctx-inram-strided (:- ctx pre-wired-fastpath-overram-ctx))
+      prog))
+  (void))
+
 (def (pre-wired-fastpath-overram-stats ctx) => :list
   (if (not (pre-wired-fastpath-overram-ctx? ctx))
     '()
     (let ((c (:- ctx pre-wired-fastpath-overram-ctx)))
-      `((fp-certified?       . ,(pre-wired-fastpath-overram-ctx-fp-certified? c))
-        (fp-verdict          . ,(pre-wired-fastpath-overram-ctx-fp-verdict c))
-        (fp-ind-ready?       . ,(pre-wired-fastpath-overram-ctx-ind-ready? c))
-        (fp-gg-ready?        . ,(pre-wired-fastpath-overram-ctx-grouped-gemm-ready? c))
-        (fp-gated-rec-ready? . ,(pre-wired-fastpath-overram-ctx-gated-rec-ready? c))
-        (fp-missing-psos     . ,(pre-wired-fastpath-overram-ctx-missing-psos c))
-        (over-ram?           . ,(pre-wired-fastpath-overram-ctx-over-ram? c))
-        (model-file-mib      . ,(pre-wired-fastpath-overram-ctx-model-file-mib c))
-        (host-ram-mib        . ,(pre-wired-fastpath-overram-ctx-host-ram-mib c))
-        (over-ram-cold-cap   . ,(pre-wired-fastpath-overram-ctx-prefill-cold-cap c))
-        (over-ram-pf-waves   . ,(pre-wired-fastpath-overram-ctx-compact-waves c))
-        (over-ram-pf-pruned  . ,(pre-wired-fastpath-overram-ctx-compact-pruned-rows c))))))
+      (append
+        `((fp-certified?       . ,(pre-wired-fastpath-overram-ctx-fp-certified? c))
+          (fp-verdict          . ,(pre-wired-fastpath-overram-ctx-fp-verdict c))
+          (fp-ind-ready?       . ,(pre-wired-fastpath-overram-ctx-ind-ready? c))
+          (fp-gg-ready?        . ,(pre-wired-fastpath-overram-ctx-grouped-gemm-ready? c))
+          (fp-gated-rec-ready? . ,(pre-wired-fastpath-overram-ctx-gated-rec-ready? c))
+          (fp-missing-psos     . ,(pre-wired-fastpath-overram-ctx-missing-psos c))
+          (over-ram?           . ,(pre-wired-fastpath-overram-ctx-over-ram? c))
+          (model-file-mib      . ,(pre-wired-fastpath-overram-ctx-model-file-mib c))
+          (host-ram-mib        . ,(pre-wired-fastpath-overram-ctx-host-ram-mib c))
+          (over-ram-cold-cap   . ,(pre-wired-fastpath-overram-ctx-prefill-cold-cap c))
+          (over-ram-pf-waves   . ,(pre-wired-fastpath-overram-ctx-compact-waves c))
+          (over-ram-pf-pruned  . ,(pre-wired-fastpath-overram-ctx-compact-pruned-rows c)))
+        (pre-wired-inram-strided-stats (pre-wired-fastpath-overram-ctx-inram-strided c))))))

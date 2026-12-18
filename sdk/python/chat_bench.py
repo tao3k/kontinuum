@@ -251,8 +251,9 @@ def _read_user_line(prompt: str) -> str:
         raise EOFError
     return line.rstrip("\r\n")
 
-from openai import OpenAI
-import httpx
+# Defer `openai` / `httpx` (~0.9s cold Python import) until after the local
+# server process is already spawning so startup overlaps 100% with server boot.
+OpenAI = Any  # type: ignore[assignment]
 
 try:
     from chat_bench_presets import (
@@ -1009,9 +1010,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> OpenAI:
+def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> Any:
+    from openai import OpenAI as _OpenAI
     # Both `kontinuum-serve` and `idwr-sse` run native RFC 9112 Keep-Alive + chunked SSE.
-    return OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
+    return _OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
 
 
 def run_chat_session(

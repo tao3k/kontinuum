@@ -19,7 +19,7 @@
                  host-os-port-processor-count host-process-command-line host-process-handle-status host-process-spawn)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability

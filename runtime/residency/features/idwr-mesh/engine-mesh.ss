@@ -23,6 +23,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call .has? force-object)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :tao3k/kontinuum/profiles/inference/openjev-compact
+        "epistemic-engine-base.ss"
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/inline-router
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!))
@@ -42,25 +43,7 @@
 (defrule (%slot-or obj key default)
   (if (.has? obj key) (.@ obj key) default))
 
-;; 1. Open-world base prototype for any engine participating in an EMMU Scope mesh.
-(.def (EpistemicEngine. self [])
-  engine-id: 'epistemic-engine
-  role:      'custom
-  profile:   #f
-  profile-meta:
-    (lambda ()
-      (let ((mp (.@ self profile)))
-        (if mp
-          `((engine-id    . ,(.@ self engine-id))
-            (role         . ,(.@ self role))
-            (profile-id   . ,(%slot-or mp profile-id 'unknown-profile))
-            (family       . ,(%slot-or mp family (%slot-or mp arch 'generic)))
-            (state-kind   . ,(%slot-or mp state-kind 'kv-paged))
-            (weight-dtype . ,(%slot-or mp weight-dtype 'mxfp4)))
-          `((engine-id    . ,(.@ self engine-id))
-            (role         . ,(.@ self role))
-            (profile-id   . symbolic-oracle))))))
-(force-object EpistemicEngine.)
+;; 1. `EpistemicEngine.` re-exported from lightweight leaf `epistemic-engine-base.ss`.
 
 ;; 2. Proposer Engine: any Inference ModelProfile plugs in via `profile:`.
 (.def (ModelProposerEngine. self [EpistemicEngine.])

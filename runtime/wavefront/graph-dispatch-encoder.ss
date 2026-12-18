@@ -21,6 +21,7 @@
         graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
+        graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
         graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
         graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
         graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!)
@@ -93,12 +94,7 @@
     eff))
 
 (def (graph-tape-cache-stats (enc : graph-tape-encoder))
-  (.o hits: (graph-tape-encoder-cache-hits enc) misses: (graph-tape-encoder-cache-misses enc)
-      policy-invalidations: (graph-tape-encoder-policy-invals enc) lib-invalidations: (graph-tape-encoder-lib-invals enc)
-      lib-rev: (object-state-revision (graph-tape-encoder-lib-state enc))
-      tape-rev: (object-state-revision (graph-tape-encoder-tape-state enc))
-      policy-rev: (object-revision (graph-tape-encoder-policy enc))
-      cached-tapes: (hash-length (graph-tape-encoder-tape-cache enc)) cached-psos: (hash-length (graph-tape-encoder-pso-cache enc))))
+  (.o hits: (graph-tape-encoder-cache-hits enc) misses: (graph-tape-encoder-cache-misses enc) policy-invalidations: (graph-tape-encoder-policy-invals enc) lib-invalidations: (graph-tape-encoder-lib-invals enc) lib-rev: (object-state-revision (graph-tape-encoder-lib-state enc)) tape-rev: (object-state-revision (graph-tape-encoder-tape-state enc)) policy-rev: (object-revision (graph-tape-encoder-policy enc)) cached-tapes: (hash-length (graph-tape-encoder-tape-cache enc)) cached-psos: (hash-length (graph-tape-encoder-pso-cache enc))))
 
 (def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum)) (set! (graph-tape-encoder-shortlist-buf-id enc) buf-id) (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short)))
 (def (graph-tape-clear-shortlist! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-shortlist-buf-id enc) -1) (set! (graph-tape-encoder-shortlist-len enc) 0))
@@ -110,14 +106,15 @@
 (def (graph-tape-set-range-submit-hook! (enc : graph-tape-encoder) fn) (concurrent-table-set! +graph-tape-range-hooks+ enc fn))
 (def (graph-tape-clear-range-submit-hook! (enc : graph-tape-encoder)) (concurrent-table-delete! +graph-tape-range-hooks+ enc))
 (def (graph-tape-has-range-submit-hook? (enc : graph-tape-encoder)) (if (concurrent-table-ref +graph-tape-range-hooks+ enc #f) #t #f))
+(def +graph-tape-oopp-moe-hooks+ (make-concurrent-table 16 eq? eq?-hash))
+(def (graph-tape-set-oopp-moe-hook! (enc : graph-tape-encoder) fn) (concurrent-table-set! +graph-tape-oopp-moe-hooks+ enc fn))
+(def (graph-tape-clear-oopp-moe-hook! (enc : graph-tape-encoder)) (concurrent-table-delete! +graph-tape-oopp-moe-hooks+ enc))
+(def (graph-tape-oopp-moe-hook (enc : graph-tape-encoder)) (concurrent-table-ref +graph-tape-oopp-moe-hooks+ enc #f))
 (def (graph-tape-set-pre-submit-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-pre-submit-hook enc) (cons tag fn)))
 (def (graph-tape-clear-pre-submit-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-pre-submit-hook enc) #f))
-(def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum))
-  (let ((psh (graph-tape-encoder-pre-submit-hook enc))) (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
-(def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
-  (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
-(def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder))
-  (when (fx>= (graph-tape-encoder-moe-rho-buf-id enc) 0) (set! (graph-tape-encoder-moe-rho-buf-id enc) -1) (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum)) (let ((psh (graph-tape-encoder-pre-submit-hook enc))) (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
+(def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum)) (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder)) (when (fx>= (graph-tape-encoder-moe-rho-buf-id enc) 0) (set! (graph-tape-encoder-moe-rho-buf-id enc) -1) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-set-moe-verify-count! (enc : graph-tape-encoder) (v-cnt : :fixnum) (drops-buf-id : :fixnum := -1))
   (set! (graph-tape-encoder-moe-verify-count enc) (fxmax 0 v-cnt)) (set! (graph-tape-encoder-moe-confine-buf-id enc) drops-buf-id))
 (def (graph-tape-clear-moe-verify-count! (enc : graph-tape-encoder))
@@ -666,6 +663,8 @@
     (%emit-tg! enc (%pso enc 1 "mg_rmsnorm_b") B 1 1 256 1 1
                `((0 ,(%h-scratch src-buf)) (1 ,(%h-weight (u32vector-ref op 9))) (2 ,(%h-scratch (u32vector-ref op 2))))
                `((3 ,(u32vector-ref op 25)) (4 ,(u32vector-ref op 33)) (5 ,(if (%has-w? (u32vector-ref op 9)) 1 0))))))
+(def (graph-tape-append-raw-tape! (enc : graph-tape-encoder) (src : :u8vector) (nd : :fixnum))
+  (when (fx> nd 0) (let* ((len (graph-tape-encoder-tape-len enc)) (need (fx+ len nd))) (when (fx> need (graph-tape-encoder-tape-cap enc)) (let* ((nc (let lp ((c (graph-tape-encoder-tape-cap enc))) (if (fx>= c need) c (lp (fx* c 2))))) (nu (make-u8vector (fx* nc +gpu-disp-bytes+) 0))) (subu8vector-move! (graph-tape-encoder-tape-u8 enc) 0 (fx* len +gpu-disp-bytes+) nu 0) (set! (graph-tape-encoder-tape-u8 enc) nu) (set! (graph-tape-encoder-tape-cap enc) nc))) (subu8vector-move! src 0 (fx* nd +gpu-disp-bytes+) (graph-tape-encoder-tape-u8 enc) (fx* len +gpu-disp-bytes+)) (set! (graph-tape-encoder-tape-len enc) need))))
 (def (graph-tape-submit-oopp-wave! (enc : graph-tape-encoder))
   ((graph-tape-encoder-submit-tape-fn enc) (graph-tape-encoder-tape-u8 enc) (graph-tape-encoder-tape-len enc) 0))
 

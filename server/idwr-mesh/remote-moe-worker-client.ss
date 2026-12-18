@@ -14,7 +14,7 @@
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)

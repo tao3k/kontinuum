@@ -22,7 +22,14 @@
 (import :std/sync/concurrent
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s)
+                 host-clock-now-s host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
+                 DFlashDrafterPolicy.)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+                 dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
+                 dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
+                 dflash-engine-install-tap-hook! dflash-engine-ground-context!
+                 dflash-engine-rollback-ctx! dflash-engine-stats)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-encode-text
                  model-session-mtp-draft-fn model-session-mtp-advance!)
@@ -49,15 +56,18 @@
                  trace-jit-bridge-flush-tail!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  epistemic-wave-session-epistemic-ctx-opt
-                 epistemic-wave-session-entropy-gov)
+                 epistemic-wave-session-entropy-gov
+                 pb-session-attach-dflash!)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
         "./full-rt-feature-assembly.ss")
 
 (export
   full-rt-wave-session-ensure!
+  full-rt-wave-session-ensure-dflash!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
+  full-rt-wave-session-dflash-stats
   full-rt-wave-session-entropy-gov
   full-rt-wave-session-run-stream!)
 
@@ -66,14 +76,46 @@
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
 
-;; Per-`prog` persistent `EpistemicWaveSession` cache (evicted cleanly on slot close).
+;; Per-`prog` persistent `EpistemicWaveSession` & `DFlashBlockDrafter.` caches (evicted on slot close).
 (def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (full-rt-wave-session-release! prog) => :void
   (when prog
     (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
+    (concurrent-table-delete! +full-rt-dflash-cache+ prog)
     (exact-lmhead-pruner-unregister-prog! prog))
   (void))
+
+;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
+(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt)
+  (let ((cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (cond
+      ((dflash-block-engine? cur) cur)
+      ((eq? cur 'unavailable) #f)
+      ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
+      (else
+       (let* ((pol  DFlashDrafterPolicy.)
+              (ws   (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
+              (egov (and ws (epistemic-wave-session-entropy-gov ws)))
+              (df   (dflash-engine-create prog
+                      governor: egov
+                      block-size: (:- (.@ pol default-block-size) :fixnum)
+                      max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
+                      max-frspec-k: (:- (.@ pol default-frspec-k) :fixnum))))
+         (if (and (dflash-block-engine? df) (dflash-engine-load-safetensors! df dflash-path-opt))
+           (begin
+             (when tenc (dflash-engine-install-tap-hook! df tenc))
+             (concurrent-table-set! +full-rt-dflash-cache+ prog df)
+             (when ws (pb-session-attach-dflash! ws df))
+             df)
+           (begin
+             (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
+             #f)))))))
+
+(def (full-rt-wave-session-dflash-stats prog)
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and (dflash-block-engine? df) (dflash-engine-stats df))))
 
 (def (%make-live-mtp-slot rt prog)
   (let ((draft-fn (and rt (model-session-mtp-draft-fn rt))))
@@ -113,6 +155,9 @@
                     jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
         (when (trace-jit-wave-bridge? tjb-opt)
           (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
+        (let ((df (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
+          (when (dflash-block-engine? df)
+            (pb-session-attach-dflash! ws df)))
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
 
@@ -171,8 +216,10 @@
        (rt-opt #f)
        (c4-opt #f)
        (tg-opt #f)
-       (em-st-opt #f))
+       (em-st-opt #f)
+       (dflash-path-opt #f))
   (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
@@ -186,6 +233,12 @@
     (beg! ws)
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt)
     (when (pair? hist-ids) (seed! ws hist-ids))
+    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (pb-session-attach-dflash! ws df)
+      (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
+      (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
+      (when (and (fx= (dflash-block-engine-ctx-len df) 0) (fx> (:- (gpu-prog-pos prog) :fixnum) 0))
+        (dflash-engine-ground-context! df 0)))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)

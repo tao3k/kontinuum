@@ -25,5 +25,6 @@
   "emmu-adaptive-custody?": true,
   "checkpoint-dir": "openjev-4b",
   "checkpoint-file": "backbone-mxfp4.gguf",
-  "decision-head-file": "decision_head.safetensors"
+  "decision-head-file": "decision_head.safetensors",
+  "dflash-dir": "dflash-qwen35-4b"
 }

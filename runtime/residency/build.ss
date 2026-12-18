@@ -354,6 +354,7 @@
         "features/memory-governor/admission-gate"
         "features/memory-governor/governor"
         "device-shadow-anchor-bridge"
+        "features/idwr-mesh/epistemic-engine-base"
         "features/idwr-mesh/engine-mesh"
         "features/idwr-mesh/sparse-pager"
         "subspace-head-bank-policy"

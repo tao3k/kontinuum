@@ -32,6 +32,7 @@
         resolve-model-profile/strict
         model-profile-checkpoint-dir
         model-profile-checkpoint-file
+        model-profile-dflash-dir
         model-profile-checkpoint-relpath
         model-profile-decision-head-relpath
         model-profile-expert-residency-profile
@@ -325,6 +326,12 @@
        (.has? prof checkpoint-file)
        (let ((f (.@ prof checkpoint-file)))
          (and (string? f) (fx> (string-length f) 0) f))))
+
+(def (model-profile-dflash-dir prof)
+  (and (object? prof)
+       (.has? prof dflash-dir)
+       (let ((d (.@ prof dflash-dir)))
+         (and (string? d) (fx> (string-length d) 0) d))))
 
 (def (model-profile-checkpoint-relpath prof)
   (let ((d (model-profile-checkpoint-dir prof))

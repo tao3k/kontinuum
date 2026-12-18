@@ -1,0 +1,13 @@
+{
+  "max-ram-mb-high-mem": 512,
+  "max-ram-mb-low-mem": 128,
+  "high-mem-host-ram-mib": 24576,
+  "default-block-size": 16,
+  "default-max-ctx": 1024,
+  "default-frspec-k": 16384,
+  "max-draft-layers": 12,
+  "max-tap-count": 12,
+  "layer-id-offset": 1,
+  "min-net-gain-bps": 10300,
+  "max-obs-frac-bps": 3500
+}

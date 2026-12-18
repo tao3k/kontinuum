@@ -16,7 +16,7 @@
 
 (import :std/sync/atomic (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/sparse-pager
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 

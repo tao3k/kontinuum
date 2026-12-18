@@ -43,7 +43,7 @@
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
-                 pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-pool
+                 pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-layers pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-expert-slab-driver-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
@@ -57,7 +57,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!
                  topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
-        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-expert-residency-profile)
+        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-expert-residency-profile model-profile-dflash-dir)
         (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy ExpertBaseCorePolicy.)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
@@ -316,6 +316,15 @@
                       (let* ((prog (model-session-graph rt))
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
+                          ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
+                           ;; AR-8: Dense models & In-RAM Zero-Copy Strided MoE hold 100% weights — zero warm-calibration churn.
+                           ;; Pre-load declarative DFlash drafter if profile specifies one and install tap hook before first turn.
+                           (let* ((mname (car (cdr entry)))
+                                  (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
+                                  (dfdir (and mprof (model-profile-dflash-dir mprof)))
+                                  (mroot (path-directory (path-strip-trailing-directory-separator (path-directory prefetch-gguf))))
+                                  (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
+                             (when dfp (full-rt-wave-session-ensure-dflash! prog (make-metal-tape-encoder prog) dfp))))
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))
@@ -522,6 +531,12 @@
                         ((fx= pf-rk 0) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre BoundedKlCert.))
                         ((fx= pf-rk 1) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ArgmaxInvariantCert.))
                         ((fx>= pf-rk 2) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ZeroUlpExactCert.))))
+                    (let* ((mname-p (car (cdr entry)))
+                           (mprof-p (and (string? mname-p) (resolve-model-profile (string->symbol mname-p))))
+                           (dfdir-p (and mprof-p (model-profile-dflash-dir mprof-p)))
+                           (mroot-p (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
+                           (dfp-p   (and dfdir-p (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir-p mroot-p)))))
+                      (when dfp-p (full-rt-wave-session-ensure-dflash! prog-pre (make-metal-tape-encoder prog-pre) dfp-p)))
                     (topic-lifecycle-begin-turn!
                       prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
                       tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))))
@@ -717,7 +732,7 @@
                                  (egov-opt (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
                                  (cb-opt (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8 (let-values (((adv tot cur res) (%feat idwr-span-stream wiring-stats st)) ((swp prs) (%live-swap-pressure)))
-                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog))))
+                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features) (full-rt-wave-session-stats prog) (full-rt-wave-session-dflash-stats prog))))
                                  (meta-len (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
@@ -728,7 +743,7 @@
                               (let-values (((swp prs) (%live-swap-pressure)))
                                 (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs)
                                 (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog)))
-                                  (when (and pdrv-q (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                  (when (and pdrv-q (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q)) (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                     (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4))))
                               (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                                 (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))

@@ -120,7 +120,8 @@
       ;; Declarative checkpoint metadata (resolved via ModelCatalog & dynamic config)
       (list 'hf-repo-id              ProtoString  "")
       (list 'checkpoint-dir          ProtoString  "")
-      (list 'checkpoint-file         ProtoString  ""))))
+      (list 'checkpoint-file         ProtoString  "")
+      (list 'dflash-dir              ProtoString  ""))))
 
 (def SpecPolicyContract
   (ProtoRecord

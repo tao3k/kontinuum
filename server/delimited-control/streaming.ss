@@ -18,7 +18,7 @@
         (only-in :clan/poo/object .def .cc .o .@ object? force-object)
         (only-in :clan/poo/type Record Exactly element?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
         :tao3k/kontinuum/server/delimited-control/control-plane

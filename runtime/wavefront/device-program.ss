@@ -133,7 +133,7 @@
 (def +batch-scratch-cap+      (* 512 1024))
 (def +emmu-kv-plan-bytes+     1120)
 (def +lean-moe-tmp-bytes+     (* 4 1024 1024))
-(def +max-moe-tmp-bytes+      (* 24 1024 1024))
+(def +max-moe-tmp-bytes+      (* 64 1024 1024))
 
 (def +default-prefill-chunk-cap+ 2048)
 

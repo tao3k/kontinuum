@@ -445,7 +445,8 @@
     (graph-tape-encode-oopp-op! enc 0 cb c0 #f #f)
     (cond
       ((and (or (eq? mode 'pyramid-moe) (eq? mode 'pyramid-gdn-attn))
-            (graph-tape-has-range-submit-hook? enc))
+            (graph-tape-has-range-submit-hook? enc)
+            (not (and (eq? mode 'pyramid-moe) (graph-tape-oopp-moe-hook enc))))
        ;; Per-layer ticket reaping on the serial Metal queue (`LCP-9` / `[RED-NEG-LCP-7]`):
        ;; `graph-tape-submit-range!` synchronously waits router `tk-A`, so `prev-tk` and
        ;; `tk-pre` are ALREADY completed (~1us reap, 0 GPU stall), keeping peak active
@@ -488,7 +489,7 @@
                      (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
                      (lp (+ l 1) cur-B tk-pre)))))))))
       ((eq? mode 'pyramid-moe)
-       (let ((cur-B cb))
+       (let ((cur-B cb) (omh (graph-tape-oopp-moe-hook enc)))
          (do ((l 0 (+ l 1))) ((= l nl))
            (let* ((ld    (vector-ref layers l))
                   (tgt-B (vector-ref lt-vec l))
@@ -516,11 +517,12 @@
                  (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
                                            `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8))
                                            `((3 ,H))))
-               (let ((r-imms (and (= op-i rop) (>= cur-B 33)
-                                  (list (if warm? zero-f tau-bits)
-                                        (if (= l 0) (f32->u32-bits 1.0) m-bits)
-                                        k-flr max-stk (if warm? 0 1)))))
-                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms)))))
+               (unless (and omh (omh enc l op-i cur-B))
+                 (let ((r-imms (and (= op-i rop) (>= cur-B 33)
+                                    (list (if warm? zero-f tau-bits)
+                                          (if (= l 0) (f32->u32-bits 1.0) m-bits)
+                                          k-flr max-stk (if warm? 0 1)))))
+                   (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms))))))
          (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-gdn-attn)
        ;; Full Pyramidal Compaction on Hybrid GDN + Attention:
@@ -635,7 +637,7 @@
       0
       (let* ((max-cb   (apply max chunks))
            (nops     (gpu-prog-op-count prog))
-           (hook?    (graph-tape-has-range-submit-hook? enc))
+           (hook?    (and (graph-tape-has-range-submit-hook? enc) (not (graph-tape-oopp-moe-hook enc))))
            (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
            (tail-len (%clamp-int 512 64 1024))
