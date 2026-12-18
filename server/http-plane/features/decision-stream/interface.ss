@@ -21,6 +21,9 @@
           kontinuum.layer.server
           kontinuum.feature.decision-stream
           kontinuum.cap.lockfree-sse-decoupling)
+  requires: '()
+  implied-modules: '()
+  refine: EnableDecisionStream
   contract: DecisionStreamFeatureContract
   exports: DecisionStreamExports
   refinement: EnableDecisionStream)

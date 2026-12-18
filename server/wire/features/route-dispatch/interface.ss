@@ -15,14 +15,9 @@
 (.def Feature
   identity: '(wire +route-dispatch)
   parent:   'wire
+  requires: '()
+  implied-modules: '()
+  refine:   EnableRouteDispatch
+  contract: RouteDispatchScopeType
   scope-contract: RouteDispatchScopeType
-  exports:
-  (.o dispatcher:                               UnifiedRouteDispatcher.
-      derive-unified-route-dispatcher:          derive-unified-route-dispatcher
-      create-unified-route-dispatcher:          create-unified-route-dispatcher
-      default-unified-route-dispatcher:         default-unified-route-dispatcher
-      register-unified-route-backend!:          register-unified-route-backend!
-      lookup-unified-route-backend:             lookup-unified-route-backend
-      unified-route-dispatcher-stats:           unified-route-dispatcher-stats
-      unified-validate-canonical-chat-ingress:  unified-validate-canonical-chat-ingress
-      unified-dispatch-canonical-chat!:         unified-dispatch-canonical-chat!))
+  exports:  RouteDispatchExports)

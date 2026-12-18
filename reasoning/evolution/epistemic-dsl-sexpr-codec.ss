@@ -12,8 +12,13 @@
 ;;;     `Theorems SE-5a..5b`, `[RED-NEG-SE-5]`).
 ;;;   - Lossless bijection between pure S-Expr `(proto-rule ...)` data and
 ;;;     `proto-causal-rule` + `(rule-authority, tenant-scope)`.
+;;; Synchronized with:
+;;;   - `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
+;;;   - `docs/30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org`
 
-(import (only-in :clan/poo/object .def)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :std/string/misc string-join string-trim)
@@ -26,9 +31,13 @@
   (struct-out dsl-calibration-receipt)
   SymbioticDslCalibrator.
   dsl-calibrate-raw-text   dsl-calibrate-raw-text$clos-generic
+  dsl-section-head-allowed?
+  dsl-calibration-receipt-valid?
   epistemic-dsl-scan-and-calibrate-sexpr
   epistemic-sexpr->proto-rule-spec
-  epistemic-proto-rule-spec->sexpr-string)
+  epistemic-proto-rule-spec->sexpr-string
+  EpistemicDslSexprCodecContract.
+  epistemic-dsl-sexpr-codec-sealed?)
 
 (def +DSL-MAX-UNIQUE-PAREN-REPAIR+ 4)
 (def +DSL-MAX-SEXPR-DEPTH+         16)
@@ -72,30 +81,77 @@
            i)
           (else (lp (fx+ i 1))))))))
 
-(def (%contains-forbidden-eval-syntax? (s : :string)) => :boolean
-  (or (and (%find-substring-ci s "#!" 0) #t)
-      (and (%find-substring-ci s "#." 0) #t)
-      (and (%find-substring-ci s "(eval" 0) #t)
-      (and (%find-substring-ci s "(system" 0) #t)
-      (and (%find-substring-ci s "(import" 0) #t)
-      (and (%find-substring-ci s "(load" 0) #t)))
+(def (%match-ci-at? (hay : :string) (idx : :fixnum) (n : :fixnum) (needle : :string)) => :boolean
+  (let ((m (string-length needle)))
+    (and (fx<= (fx+ idx m) n)
+         (let chk ((k 0))
+           (or (fx>= k m)
+               (and (char-ci=? (string-ref hay (fx+ idx k)) (string-ref needle k))
+                    (chk (fx+ k 1))))))))
 
-(def +ALLOWED-DSL-SECTION-HEADS+
-  '(proto-rule org-workflow id author authority tenant when then witness
-    match-proto not-exists min-rank guard emit name open closed
-    >= <= > < = != member?))
+;; Single-pass O(N) scan for forbidden eval / reader-eval / OS-exec syntax.
+(def (%contains-forbidden-eval-syntax? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i 0))
+      (if (fx>= i n)
+        #f
+        (let ((c (string-ref s i)))
+          (cond
+            ((char=? c #\#)
+             (if (and (fx< (fx+ i 1) n)
+                      (let ((nc (string-ref s (fx+ i 1))))
+                        (or (char=? nc #\!) (char=? nc #\.))))
+               #t
+               (lp (fx+ i 1))))
+            ((char=? c #\()
+             (if (or (%match-ci-at? s i n "(eval")
+                     (%match-ci-at? s i n "(system")
+                     (%match-ci-at? s i n "(import")
+                     (%match-ci-at? s i n "(load"))
+               #t
+               (lp (fx+ i 1))))
+            (else (lp (fx+ i 1)))))))))
+
+;; O(1) hash-eq LUT for strictly allowlisted declarative DSL section heads.
+(def +ALLOWED-DSL-SECTION-HEADS-LUT+
+  (hash-eq (proto-rule #t) (org-workflow #t) (id #t) (author #t) (authority #t)
+           (tenant #t) (when #t) (then #t) (witness #t) (match-proto #t)
+           (not-exists #t) (min-rank #t) (guard #t) (emit #t) (name #t)
+           (open #t) (closed #t) (>= #t) (<= #t) (> #t) (< #t) (= #t)
+           (!= #t) (member? #t)))
+
+(def (dsl-section-head-allowed? sym) => :boolean
+  (and (symbol? sym) (hash-key? +ALLOWED-DSL-SECTION-HEADS-LUT+ sym)))
 
 ;; Verify top-level declarative DSL structure (strictly allowlisted section heads,
 ;; ZERO arbitrary procedure-call forms inside `(proto-rule ...)` / `(org-workflow ...)`!).
 (def (%dsl-form-strictly-declarative? datum) => :boolean
   (and (pair? datum)
-       (and (memq (car datum) '(proto-rule org-workflow)) #t)
+       (or (eq? (car datum) 'proto-rule) (eq? (car datum) 'org-workflow))
        (let lp ((fields (cdr datum))) => :boolean
          (or (null? fields)
              (and (pair? (car fields))
                   (symbol? (caar fields))
-                  (and (memq (caar fields) +ALLOWED-DSL-SECTION-HEADS+) #t)
+                  (hash-key? +ALLOWED-DSL-SECTION-HEADS-LUT+ (caar fields))
                   (lp (cdr fields)))))))
+
+(def (dsl-calibration-receipt-valid? r) => :boolean
+  (if (not (dsl-calibration-receipt? r))
+    #f
+    (let ((adm (dsl-calibration-receipt-admitted? r))
+          (hk  (dsl-calibration-receipt-head-kind r))
+          (rep (dsl-calibration-receipt-repaired? r))
+          (add (dsl-calibration-receipt-added-parens r)))
+      (if adm
+        (and (or (eq? hk 'proto-rule) (eq? hk 'org-workflow))
+             (fx>= add 0)
+             (fx<= add +DSL-MAX-UNIQUE-PAREN-REPAIR+)
+             (eq? rep (fx> add 0))
+             (pair? (dsl-calibration-receipt-parsed-form r))
+             (fx> (string-length (dsl-calibration-receipt-canonical-text r)) 0))
+        (and (eq? hk 'rejected)
+             (not rep)
+             (fx= add 0))))))
 
 (def (%find-dsl-candidate-start (raw : :string))
   (let ((p1 (%find-substring-ci raw "(proto-rule" 0))
@@ -460,3 +516,23 @@
                                        hd.weight-delta hd.reason))
                            (list 'witness r.lyapunov-witness)))))
         (%sexpr-datum->string form)))))
+
+(.def (EpistemicDslSexprCodecContract. self)
+  contract-version:        'reasoning-evolution-epistemic-dsl-sexpr-codec-contract
+  zero-eval?:              #t
+  max-unique-paren-repair: +DSL-MAX-UNIQUE-PAREN-REPAIR+
+  max-sexpr-depth:         +DSL-MAX-SEXPR-DEPTH+
+  max-sexpr-tokens:        +DSL-MAX-SEXPR-TOKENS+
+  allowed-head-count:      24)
+
+(for-each force-object
+          (list SymbioticDslCalibrator.
+                EpistemicDslSexprCodecContract.))
+
+(def (epistemic-dsl-sexpr-codec-sealed?) => :boolean
+  (and (eq? (.@ EpistemicDslSexprCodecContract. contract-version)
+            'reasoning-evolution-epistemic-dsl-sexpr-codec-contract)
+       (eq? (.@ EpistemicDslSexprCodecContract. zero-eval?) #t)
+       (fx= (.@ EpistemicDslSexprCodecContract. max-unique-paren-repair) +DSL-MAX-UNIQUE-PAREN-REPAIR+)
+       (fx= (.@ EpistemicDslSexprCodecContract. allowed-head-count)
+            (hash-length +ALLOWED-DSL-SECTION-HEADS-LUT+))))

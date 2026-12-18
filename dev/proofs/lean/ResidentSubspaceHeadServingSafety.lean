@@ -9,6 +9,9 @@
 -- Zero external dependencies; verified under `lean -DwarningAsError=true`.
 -- Contains 30 public theorems and 0 private theorems.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumResidentSubspaceHeadBank
 
 def u32Max : Nat := 4294967295
@@ -338,5 +341,16 @@ theorem exact_route_rejects_suffix_smuggling (tLen aLen : Nat) (peq : Bool)
 theorem multiwave_amortization (waves : Nat) (hw : waves ≥ 2) :
     1 + (waves - 1) = waves ∧ 1 < waves := by
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeInferenceEngineStateIndexObjectsSafetyEntry
+  proves: [
+    lex_quoted_never_replaced,
+    http_target_rejects_traversal_and_ctrl,
+    exact_route_rejects_suffix_smuggling,
+    multiwave_amortization
+  ]
 
 end KontinuumResidentSubspaceHeadBank

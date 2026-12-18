@@ -8,11 +8,13 @@
 ;;; Pure `:clan/poo` prototype and lock-free COW index structure replacing the
 ;;; global `*engine-state-index-mu*` mutex on the hot `%try-eng-st` lookup path.
 
-(import (only-in :clan/poo/object .def .o))
+(import (only-in :clan/poo/object .def .o force-object)
+        (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
 
 (export
   EngineStateIndexBase.
   LockFreeEngineStateIndexPolicy.
+  EngineStateIndexFeatureContract
   (struct-out engine-state-index))
 
 (.def (EngineStateIndexBase. @ [])
@@ -23,6 +25,19 @@
 
 (.def (LockFreeEngineStateIndexPolicy. @ EngineStateIndexBase.)
   policy-id:           'lock-free-poo-first-engine-state-index)
+
+(def EngineStateIndexFeatureContract
+  (make-feature-scope-contract
+    'inference-engine/engine-state-index-feature
+    'engine-state-index
+    'engine-state-index
+    'poo-slot-fastpath-and-lockfree-cow-index
+    required-export-slot: 'policy))
+
+(for-each force-object
+          (list EngineStateIndexBase.
+                LockFreeEngineStateIndexPolicy.
+                EngineStateIndexFeatureContract))
 
 ;; Wait-free read / lock-free CAS write fallback index for non-POO handles.
 ;; Entries are stored as an immutable list of `(handle . state)` pairs inside

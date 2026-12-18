@@ -13,8 +13,14 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/resume`
 ;;;   - `POST /v1/emmu/sessions/durable-stream/rehydrate`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/telemetry`
+;;; Synchronized with:
+;;;   - `docs/40-49-specs/48.01-emmu-federation-and-distributed-protocols.org`
+;;;   - `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
 
-(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ force-object)
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
@@ -24,9 +30,25 @@
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-cache-subpath))
 
 (export dispatch-emmu-durable-checkpoint-route
+        dsc-route-admitted?
         reset-emmu-durable-checkpoint-serving!
         simulate-durable-checkpoint-restart!
-        current-emmu-durable-checkpoint-store)
+        current-emmu-durable-checkpoint-store
+        EmmuDurableCheckpointServingContract.
+        emmu-durable-checkpoint-serving-sealed?)
+
+;; Closed 4-route O(1) admission LUT: rejects unknown method/path BEFORE touching singleton store.
+(def +dsc-routes-lut+
+  (hash ("/v1/emmu/sessions/durable-stream/telemetry" "GET")
+        ("/v1/emmu/sessions/durable-stream/start"     "POST")
+        ("/v1/emmu/sessions/durable-stream/resume"    "POST")
+        ("/v1/emmu/sessions/durable-stream/rehydrate" "POST")))
+
+(def (dsc-route-admitted? method path) => :boolean
+  (if (and (string? method) (string? path))
+    (let ((want (hash-get +dsc-routes-lut+ path)))
+      (and (string? want) (string=? want method)))
+    #f))
 
 (def +dsc-default-store-dir+ (host-cache-subpath "emmu-durable-checkpoints"))
 
@@ -74,10 +96,13 @@
     (reset-emmu-durable-checkpoint-serving! store-dir: dir)
     drained))
 
+;; Zero-copy JSON response helper (all callers pass freshly constructed hash tables).
 (def (%dsc-json (ok? : :boolean) (code : :fixnum) ht)
-  (let ((cp (hash-copy ht)))
-    (hash-put! cp "ok" ok?)
-    (values code "application/json" (tl-to-json cp))))
+  (hash-put! ht "ok" ok?)
+  (values code "application/json" (tl-to-json ht)))
+
+(def (%dsc-parse-body body)
+  (and (string? body) (tl-parse-json body)))
 
 (def (%json-bool j k default)
   (if (hash-key? j k)
@@ -117,18 +142,18 @@
 (def (dispatch-emmu-durable-checkpoint-route
        method path body
        firewall-quarantined?-fn: (fw-fn #f))
-  (cond
-   ;; GET /v1/emmu/sessions/durable-stream/telemetry
-   ((and (equal? method "GET")
-         (string=? path "/v1/emmu/sessions/durable-stream/telemetry"))
-    (let* ((store (%ensure-dsc-store!))
-           (tel   (durable-checkpoint-store-telemetry store)))
-      (%dsc-json #t 200 (%dsc-tel->hash tel))))
+  (if (not (dsc-route-admitted? method path))
+    #f
+    (cond
+     ;; GET /v1/emmu/sessions/durable-stream/telemetry
+     ((string=? path "/v1/emmu/sessions/durable-stream/telemetry")
+      (let* ((store (%ensure-dsc-store!))
+             (tel   (durable-checkpoint-store-telemetry store)))
+        (%dsc-json #t 200 (%dsc-tel->hash tel))))
 
-   ;; POST /v1/emmu/sessions/durable-stream/start
-   ((and (equal? method "POST")
-         (string=? path "/v1/emmu/sessions/durable-stream/start"))
-    (let ((j (tl-parse-json body)))
+     ;; POST /v1/emmu/sessions/durable-stream/start
+     ((string=? path "/v1/emmu/sessions/durable-stream/start")
+      (let ((j (%dsc-parse-body body)))
       (if (not (hash-table? j))
         (%dsc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store   (%ensure-dsc-store!))
@@ -170,10 +195,9 @@
                   (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
                   (%dsc-json #f code (%err-alist->hash res)))))))))))
 
-   ;; POST /v1/emmu/sessions/durable-stream/resume
-   ((and (equal? method "POST")
-         (string=? path "/v1/emmu/sessions/durable-stream/resume"))
-    (let ((j (tl-parse-json body)))
+     ;; POST /v1/emmu/sessions/durable-stream/resume
+     ((string=? path "/v1/emmu/sessions/durable-stream/resume")
+      (let ((j (%dsc-parse-body body)))
       (if (not (hash-table? j))
         (%dsc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store   (%ensure-dsc-store!))
@@ -213,10 +237,9 @@
                   (values 200 "text/event-stream" (cdr (assq 'sse-body res)))
                   (%dsc-json #f code (%err-alist->hash res)))))))))))
 
-   ;; POST /v1/emmu/sessions/durable-stream/rehydrate
-   ((and (equal? method "POST")
-         (string=? path "/v1/emmu/sessions/durable-stream/rehydrate"))
-    (let ((j (tl-parse-json body)))
+     ;; POST /v1/emmu/sessions/durable-stream/rehydrate
+     ((string=? path "/v1/emmu/sessions/durable-stream/rehydrate")
+      (let ((j (%dsc-parse-body body)))
       (if (not (hash-table? j))
         (%dsc-json #f 400 (hash ("error" "invalid-json-body")))
         (let* ((store   (%ensure-dsc-store!))
@@ -250,4 +273,19 @@
                                ("rejected_count" (cdr (assq 'rejected-count summary)))
                                ("session_ids" (cdr (assq 'session-ids summary))))))))))))
 
-   (else #f)))
+     (else #f))))
+
+(.def (EmmuDurableCheckpointServingContract. self)
+  contract-version: 'server-http-plane-emmu-durable-checkpoint-serving-contract
+  route-count:      4
+  fail-closed-body?: #t
+  zero-hash-copy?:  #t)
+
+(force-object EmmuDurableCheckpointServingContract.)
+
+(def (emmu-durable-checkpoint-serving-sealed?) => :boolean
+  (and (eq? (.@ EmmuDurableCheckpointServingContract. contract-version)
+            'server-http-plane-emmu-durable-checkpoint-serving-contract)
+       (fx= (.@ EmmuDurableCheckpointServingContract. route-count) (hash-length +dsc-routes-lut+))
+       (eq? (.@ EmmuDurableCheckpointServingContract. fail-closed-body?) #t)
+       (eq? (.@ EmmuDurableCheckpointServingContract. zero-hash-copy?) #t)))

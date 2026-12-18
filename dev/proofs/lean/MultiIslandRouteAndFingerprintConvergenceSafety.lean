@@ -10,6 +10,9 @@
   dependencies, 30 public theorems, 0 private, 0 digits in theorem names).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.MultiIslandRouteConvergence
 
 def islandOneManifest : Nat := 7
@@ -263,5 +266,16 @@ theorem structural_zero_digit_hygiene_characterization
   unfold soleExeSlotCount serverHardLocCap sharedFloatBitCallers meshRequiredCliFlags at *
   refine ⟨h1, h2, h3, h4, h5, h7, h8, rfl, rfl, ?_⟩
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeConcurrencyTopicDirectoryObjectsSafetyEntry
+  proves: [
+    split_limb_tlo_bound_exact,
+    split_limb_thi_bound_exact,
+    split_limb_bounds_strictly_below_fixnum_ceil,
+    structural_zero_digit_hygiene_characterization
+  ]
 
 end Kontinuum.MultiIslandRouteConvergence

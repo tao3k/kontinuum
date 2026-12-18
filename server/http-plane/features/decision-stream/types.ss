@@ -112,7 +112,7 @@
     'decision-stream
     'decision-stream
     'decoupled-lockfree-decision-stream
-    required-export-slot: 'decision-stream))
+    required-export-slot: 'policy))
 
 (for-each force-object
           (list ModelArchitectureProfileBase.

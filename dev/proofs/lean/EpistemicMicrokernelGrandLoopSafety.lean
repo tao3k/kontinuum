@@ -7,6 +7,9 @@
 --
 -- Verified with `lean -DwarningAsError=true` (zero external imports, zero holes).
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EpistemicMicrokernelGrandLoop
 
 /-- Distinct integer IDs for the 11 SRFI-226 algebraic effects across
@@ -315,5 +318,16 @@ theorem roi_savings_monotone (c1 c2 k1 k2 s1 s2 j1 j2 : Nat)
     totalBytesSaved s1 j1 ≤ totalBytesSaved s2 j2 := by
   unfold totalTokensSaved totalBytesSaved
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuEpistemicArenaSafetyEntry
+  proves: [
+    late_worker_after_cancel_is_exact_noop,
+    ontime_worker_preserves_joint_wf,
+    wave_commit_preserves_joint_wf,
+    roi_savings_monotone
+  ]
 
 end Kontinuum.EpistemicMicrokernelGrandLoop

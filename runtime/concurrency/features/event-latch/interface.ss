@@ -5,9 +5,8 @@
 ;;; Yuanxu Feature declaration for `(concurrency +event-latch)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in :tao3k/kontinuum/std/ops/event-latch-ops
-                 EventLatchFeatureContract
-                 EnableEventLatch))
+        (only-in "./types.ss" EventLatchFeatureContract)
+        (only-in "./objects.ss" EnableEventLatch))
 
 (export Feature)
 

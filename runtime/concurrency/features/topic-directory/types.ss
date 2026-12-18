@@ -8,11 +8,13 @@
 ;;; Pure `:clan/poo` prototypes and lock-free CAS COW snapshot structures for
 ;;; partitioned topic routing & prefix/expert affinity directories (ZERO mutexes!).
 
-(import (only-in :clan/poo/object .def .o force-object))
+(import (only-in :clan/poo/object .def .o force-object)
+        (only-in :tao3k/kontinuum/std/contracts/types make-feature-scope-contract))
 
 (export
   TopicDirectoryPolicyBase.
-  LockFreeCowTopicDirectoryPolicy.)
+  LockFreeCowTopicDirectoryPolicy.
+  TopicDirectoryFeatureContract)
 
 (.def (TopicDirectoryPolicyBase. @ [])
   feature-name:        'topic-directory
@@ -23,5 +25,15 @@
 (.def (LockFreeCowTopicDirectoryPolicy. @ TopicDirectoryPolicyBase.)
   policy-id:           'lock-free-cow-topic-directory)
 
+(def TopicDirectoryFeatureContract
+  (make-feature-scope-contract
+    'concurrency/topic-directory-feature
+    'topic-directory
+    'topic-directory
+    'lockfree-cas-cow-topic-and-affinity-directory
+    required-export-slot: 'policy))
+
 (for-each force-object
-          (list TopicDirectoryPolicyBase. LockFreeCowTopicDirectoryPolicy.))
+          (list TopicDirectoryPolicyBase.
+                LockFreeCowTopicDirectoryPolicy.
+                TopicDirectoryFeatureContract))

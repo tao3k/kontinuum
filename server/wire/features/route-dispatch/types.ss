@@ -49,7 +49,7 @@
 
 (def RouteDispatchScopeType
   (make-feature-scope-contract
-    'http-plane/route-dispatch-feature
+    'wire/route-dispatch-feature
     'route-dispatch
     'route-dispatch
     'unified-canonical-http-serving-dispatch

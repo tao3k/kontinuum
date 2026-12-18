@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .mix .o force-object)
+        (only-in :clan/poo/object .def .mix .o force-object object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -62,7 +62,9 @@
   causal-operator-resolve-schema
   causal-operator-acquire-tenant-lineage
   CausalOperatorServingEngine.
-  derive-causal-operator-serving-engine)
+  derive-causal-operator-serving-engine
+  CausalOperatorExports
+  EnableCausalOperator)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -428,3 +430,24 @@
   (let ((inst (.mix overrides CausalOperatorServingEngine.)))
     (force-object inst)
     inst))
+
+(def CausalOperatorExports
+  (.o (feature := 'causal-operator)
+      (implementation := 'schema-keyed-tenant-isolated-causal-operator)
+      (engine := CausalOperatorServingEngine.)
+      (derive-causal-operator-serving-engine := derive-causal-operator-serving-engine)
+      (create-star-root-prefix-pool := create-star-root-prefix-pool)
+      (star-root-pool-begin-chat-locked! := star-root-pool-begin-chat-locked!)
+      (star-root-pool-release-all! := star-root-pool-release-all!)
+      (create-tenant-lineage-registry := create-tenant-lineage-registry)
+      (tenant-lineage-endorse-and-step! := tenant-lineage-endorse-and-step!)
+      (tenant-lineage-evict! := tenant-lineage-evict!)
+      (parse-domain-schema-json := parse-domain-schema-json)))
+
+(force-object CausalOperatorExports)
+
+(def (EnableCausalOperator (inherited :~ object?))
+  (let ((obj (.o (:: self inherited)
+                 (causal-operator := CausalOperatorExports))))
+    (force-object obj)
+    obj))

@@ -235,6 +235,12 @@
       "$variants": [
         { "tag": "delimited-control", "root": "server/delimited-control" }
       ]
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-poo-record-any-escape",
+      "domain": "poo-contract-safety",
+      "pattern": "[Any]"
     }
   ]
 }

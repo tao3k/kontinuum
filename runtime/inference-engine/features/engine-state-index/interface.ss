@@ -12,6 +12,7 @@
 (export Feature
         EngineStateIndexBase.
         LockFreeEngineStateIndexPolicy.
+        EngineStateIndexFeatureContract
         (struct-out engine-state-index)
         create-engine-state-index
         engine-state-index-register!
@@ -24,5 +25,9 @@
 (.def Feature
   identity: 'engine-state-index
   tags: '(kontinuum kontinuum.layer.runtime kontinuum.feature.engine-state-index)
+  requires: '()
+  implied-modules: '()
+  refine: EnableEngineStateIndex
+  contract: EngineStateIndexFeatureContract
   exports: EngineStateIndexExports
   enable: EnableEngineStateIndex)

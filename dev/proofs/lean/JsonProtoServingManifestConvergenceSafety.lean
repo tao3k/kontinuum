@@ -12,6 +12,9 @@
     - Strictly ZERO ASCII digits in every theorem name.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.JsonProtoServingManifest
 
 def tenantMin : Nat := 1
@@ -250,5 +253,16 @@ theorem hygieneGateRejectsAnyJsonDigit :
   intro d h
   have hne : d ≠ 0 := Nat.ne_of_gt h
   simp [hygieneOk, hne]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuDscServingSafetyEntry
+  proves: [
+    protoComposeAbsentInheritsParent,
+    protoComposePresentOverridesParent,
+    extensionGateFailClosedOnAnyViolation,
+    hygieneGateRejectsAnyJsonDigit
+  ]
 
 end Kontinuum.JsonProtoServingManifest

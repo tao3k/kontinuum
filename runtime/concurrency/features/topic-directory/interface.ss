@@ -12,6 +12,7 @@
 (export Feature
         TopicDirectoryPolicyBase.
         LockFreeCowTopicDirectoryPolicy.
+        TopicDirectoryFeatureContract
         cow-count-alist-inc
         cow-count-alist-dec
         cow-count-alist-remove
@@ -25,5 +26,9 @@
 (.def Feature
   identity: 'topic-directory
   tags: '(kontinuum kontinuum.layer.runtime kontinuum.feature.topic-directory)
+  requires: '()
+  implied-modules: '()
+  refine: EnableTopicDirectory
+  contract: TopicDirectoryFeatureContract
   exports: TopicDirectoryExports
   enable: EnableTopicDirectory)

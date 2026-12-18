@@ -20,7 +20,7 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops
-        (only-in :clan/poo/object .def .mix .o)
+        (only-in :clan/poo/object .def .mix .o force-object object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -44,7 +44,9 @@
   route-validate-ingress
   route-dispatch-backend!
   UnifiedRouteDispatcher.
-  derive-unified-route-dispatcher)
+  derive-unified-route-dispatcher
+  RouteDispatchExports
+  EnableRouteDispatch)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -232,5 +234,30 @@
     unified-memory-governor-admission-fence
     lockfree-atomic-cow-backend-registry))
 
+(force-object UnifiedRouteDispatcher.)
+
 (def (derive-unified-route-dispatcher overrides)
-  (.mix overrides UnifiedRouteDispatcher.))
+  (let ((inst (.mix overrides UnifiedRouteDispatcher.)))
+    (force-object inst)
+    inst))
+
+(def RouteDispatchExports
+  (.o (feature := 'route-dispatch)
+      (implementation := 'unified-canonical-http-serving-dispatch)
+      (dispatcher := UnifiedRouteDispatcher.)
+      (derive-unified-route-dispatcher := derive-unified-route-dispatcher)
+      (create-unified-route-dispatcher := create-unified-route-dispatcher)
+      (default-unified-route-dispatcher := default-unified-route-dispatcher)
+      (register-unified-route-backend! := register-unified-route-backend!)
+      (lookup-unified-route-backend := lookup-unified-route-backend)
+      (unified-route-dispatcher-stats := unified-route-dispatcher-stats)
+      (unified-validate-canonical-chat-ingress := unified-validate-canonical-chat-ingress)
+      (unified-dispatch-canonical-chat! := unified-dispatch-canonical-chat!)))
+
+(force-object RouteDispatchExports)
+
+(def (EnableRouteDispatch (inherited :~ object?))
+  (let ((obj (.o (:: self inherited)
+                 (route-dispatch := RouteDispatchExports))))
+    (force-object obj)
+    obj))

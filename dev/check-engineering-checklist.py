@@ -3059,12 +3059,117 @@ def main() -> int:
         f"ENTROPY_DECODE_LEGACY_SHACKLES={len(entropy_decode_legacy_shackles)} "
         f"OBSOLETE_SIDECAR_REFS={len(obsolete_sidecar_refs)}"
     )
+    # [12] Module Feature Scope / Core Classification & POO Contract Governance Hard Gates
+    feat_stray_ss_files = []
+    feat_missing_triad = []
+    feat_bad_interface_schema = []
+    feat_weak_types_contract = []
+    core_pkg_missing_triad = []
+    std_workload_namespace_violations = []
+    poo_record_any_violations = []
+    poo_unsealed_contract_violations = []
+
+    _LEGACY_SIBLING_FEAT_IFACE_ALLOWLIST = {
+        "runtime/epistemic-collapse/features/bitplane-fastweight/interface.ss",
+        "runtime/epistemic-collapse/features/epistemic-annihilation-plane/interface.ss",
+        "runtime/epistemic-collapse/features/mcone-hole-mop/interface.ss",
+        "runtime/epistemic-collapse/features/serving-regime-mop/interface.ss",
+        "runtime/epistemic-collapse/features/structural-cone-spec/interface.ss",
+        "runtime/residency/features/memory-floor-guard/interface.ss",
+        "runtime/residency/features/sparse-expert-residency/interface.ss",
+        "runtime/wavefront/features/device-slab/interface.ss",
+        "reasoning/temporal-causality/features/declarative-operator/interface.ss",
+    }
+    _LEGACY_CORE_TRIAD_ALLOWLIST = {
+        "compiler/abi",
+        "compiler/program-ir",
+        "models/mtl-graph",
+        "models/oracles",
+        "reasoning/decision-head",
+    }
+    _LEGACY_STD_WORKLOAD_ALLOWLIST = {
+        "std/algorithms/chat-context-prefill-policy.ss",
+        "std/algorithms/chat-ics-kv-memory-policy.ss",
+        "std/algorithms/chat-turn-lifecycle-policy.ss",
+    }
+    _rx_std_workload_name = re.compile(
+        r"(?:^|[-/])(chat|qwen|gemma|llama|deepseek|mistral|claude|gpt|openai|anthropic)(?:[-.]|$)"
+    )
+    _rx_poo_contract_def = re.compile(r"\(\.def\s+\(?\s*([A-Za-z0-9_-]*Contract\.)")
+
+    for _d in TOP_DIRS:
+        if not os.path.isdir(_d):
+            continue
+        for _pkg in sorted(os.listdir(_d)):
+            _pdir = os.path.join(_d, _pkg)
+            if not os.path.isdir(_pdir):
+                continue
+            _pkg_key = f"{_d}/{_pkg}"
+            _top_ss = [f for f in os.listdir(_pdir) if f.endswith(".ss") and f != "build.ss"]
+            _fdir = os.path.join(_pdir, "features")
+            if (_top_ss or os.path.isdir(_fdir)) and _pkg_key not in _LEGACY_CORE_TRIAD_ALLOWLIST:
+                _miss_core = [r for r in ("interface.ss", "types.ss", "objects.ss") if r not in _top_ss]
+                if _miss_core:
+                    core_pkg_missing_triad.append((_pkg_key, _miss_core))
+            if os.path.isdir(_fdir):
+                for _entry in sorted(os.listdir(_fdir)):
+                    _ep = os.path.join(_fdir, _entry)
+                    if os.path.isfile(_ep) and _entry.endswith(".ss"):
+                        feat_stray_ss_files.append(_ep)
+                    elif os.path.isdir(_ep):
+                        _fss = {f for f in os.listdir(_ep) if f.endswith(".ss")}
+                        _miss_t = [r for r in ("interface.ss", "types.ss", "objects.ss") if r not in _fss]
+                        if _miss_t:
+                            feat_missing_triad.append((_ep, _miss_t))
+                        _ip = os.path.join(_ep, "interface.ss")
+                        if os.path.isfile(_ip) and _ip not in _LEGACY_SIBLING_FEAT_IFACE_ALLOWLIST:
+                            _itxt = open(_ip, encoding="utf-8", errors="replace").read()
+                            _miss_slots = [
+                                k for k in ("(.def Feature", "requires:", "implied-modules:", "refine:", "contract:")
+                                if k not in _itxt
+                            ]
+                            if _miss_slots:
+                                feat_bad_interface_schema.append((_ip, _miss_slots))
+                        _tp = os.path.join(_ep, "types.ss")
+                        if os.path.isfile(_tp):
+                            _ttxt = open(_tp, encoding="utf-8", errors="replace").read()
+                            if not any(
+                                tok in _ttxt
+                                for tok in ("make-feature-scope-contract", "Record", "define-type", "(.def ", "FeatureContract", "ScopeType")
+                            ):
+                                feat_weak_types_contract.append(_tp)
+        for _root, _, _files in os.walk(_d):
+            for _f in sorted(_files):
+                if not _f.endswith(".ss") or _f == "build.ss":
+                    continue
+                _p = os.path.join(_root, _f)
+                if _d == "std" and _rx_std_workload_name.search(_f) and _p not in _LEGACY_STD_WORKLOAD_ALLOWLIST:
+                    std_workload_namespace_violations.append(_p)
+                _txt = open(_p, encoding="utf-8", errors="replace").read()
+                if "Record" in _txt or "Function." in _txt:
+                    for _ln, _line in enumerate(_txt.splitlines(), 1):
+                        if not _line.lstrip().startswith(";") and "[Any]" in _line:
+                            poo_record_any_violations.append((_p, _ln))
+                for _cm in _rx_poo_contract_def.finditer(_txt):
+                    if "force-object" not in _txt:
+                        poo_unsealed_contract_violations.append((_p, _cm.group(1)))
+
     print(
         f"[11] LEGACY_FRAMING={legacy_hits} SMP_NAMING={smp_hits} "
         f"MILESTONE_CODE={milestone_code_hits} MILESTONE_COMMENTS={milestone_comment_hits} "
         f"STALE_MUTEX_COMMENTS={stale_mutex_comment_hits} DIGIT_FILENAMES={len(digit_filenames)} "
         f"PROD_LIVE_NATIVE_FILENAMES={len(live_native_prod_filenames)} "
         f"PROD_REDUNDANT_LIVE_NATIVE_DEFS={len(redundant_live_native_defs)}"
+    )
+    print(
+        f"[12] FEATURE_STRAY_SS={len(feat_stray_ss_files)} "
+        f"FEATURE_MISSING_TRIAD={len(feat_missing_triad)} "
+        f"FEATURE_BAD_INTERFACE_SCHEMA={len(feat_bad_interface_schema)} "
+        f"FEATURE_WEAK_TYPES_CONTRACT={len(feat_weak_types_contract)} "
+        f"CORE_PKG_MISSING_TRIAD={len(core_pkg_missing_triad)} "
+        f"STD_WORKLOAD_NAMESPACE={len(std_workload_namespace_violations)} "
+        f"POO_RECORD_ANY={len(poo_record_any_violations)} "
+        f"POO_UNSEALED_CONTRACTS={len(poo_unsealed_contract_violations)}"
     )
 
     hard_failures = []
@@ -3518,6 +3623,22 @@ def main() -> int:
         hard_failures.append(
             f"HYGIENE={legacy_hits}/{smp_hits}/{milestone_code_hits}/{milestone_comment_hits}/{stale_mutex_comment_hits}/{len(digit_filenames)}"
         )
+    if feat_stray_ss_files:
+        hard_failures.append(f"FEATURE_STRAY_SS={feat_stray_ss_files[:10]}")
+    if feat_missing_triad:
+        hard_failures.append(f"FEATURE_MISSING_TRIAD={feat_missing_triad[:10]}")
+    if feat_bad_interface_schema:
+        hard_failures.append(f"FEATURE_BAD_INTERFACE_SCHEMA={feat_bad_interface_schema[:10]}")
+    if feat_weak_types_contract:
+        hard_failures.append(f"FEATURE_WEAK_TYPES_CONTRACT={feat_weak_types_contract[:10]}")
+    if core_pkg_missing_triad:
+        hard_failures.append(f"CORE_PKG_MISSING_TRIAD={core_pkg_missing_triad[:10]}")
+    if std_workload_namespace_violations:
+        hard_failures.append(f"STD_WORKLOAD_NAMESPACE={std_workload_namespace_violations[:10]}")
+    if poo_record_any_violations:
+        hard_failures.append(f"POO_RECORD_ANY={poo_record_any_violations[:10]}")
+    if poo_unsealed_contract_violations:
+        hard_failures.append(f"POO_UNSEALED_CONTRACTS={poo_unsealed_contract_violations[:10]}")
 
     if hard_failures:
         print("CHECKLIST_HARD_GATE=FAIL:", ", ".join(hard_failures))

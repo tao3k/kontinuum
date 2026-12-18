@@ -324,4 +324,5 @@
         SlotTraceResultType
         AlgorithmContract
         EngineProtocolContract
-        StillSlabSchemaContract))
+        StillSlabSchemaContract
+        StdContractsScopeType))

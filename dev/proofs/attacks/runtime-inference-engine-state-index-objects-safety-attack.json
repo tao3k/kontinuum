@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-inference-engine-state-index-objects-safety",
+  "description": "Adversarial attack claiming an unregistered handle returned stale state or acquired a global mutex.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "generation": 0,
+        "activeEntries": 0,
+        "staleLookupReturned": false,
+        "mutexUsed": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_stale_lookup_or_mutex_use",
+      "state": {
+        "generation": 1,
+        "activeEntries": 0,
+        "staleLookupReturned": true,
+        "mutexUsed": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

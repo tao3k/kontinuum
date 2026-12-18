@@ -12,6 +12,7 @@
 (export Feature
         EscalationStreamPolicyBase.
         UnifiedEscalationStreamPolicy.
+        EscalationStreamFeatureContract
         (struct-out lock-free-span-drain)
         resolve-decision-tier-label
         execute-off-lock-l2-escalation!
@@ -26,5 +27,9 @@
 (.def Feature
   identity: 'escalation-stream
   tags: '(kontinuum kontinuum.layer.server kontinuum.feature.escalation-stream)
+  requires: '()
+  implied-modules: '()
+  refine: EnableEscalationStream
+  contract: EscalationStreamFeatureContract
   exports: EscalationStreamExports
   enable: EnableEscalationStream)

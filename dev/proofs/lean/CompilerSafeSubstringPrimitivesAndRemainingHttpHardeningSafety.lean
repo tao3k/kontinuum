@@ -7,6 +7,9 @@
 -- and Pre-Admission Delimited-Control Strict JSON Hardening.
 -- All proofs are constructive and machine-checked with zero unchecked assumptions.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace CompilerSafeSubstringPrimitivesAndRemainingHttpHardeningSafety
 
 inductive ScanResult where
@@ -284,5 +287,16 @@ theorem delimited_control_smuggled_route_blocks_before_admission
   · simp [dispatchDelimitedControl, rcHttpLineMatch]
   · simp [dispatchDelimitedControl, rcHttpLineMatch]
   · simp [dispatchDelimitedControl, rcHttpLineMatch]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionEpistemicDslSexprCodecSafetyEntry
+  proves: [
+    strict_body_rejects_malformed_json,
+    strict_body_rejects_non_object_json,
+    delimited_control_malformed_body_blocks_before_admission,
+    delimited_control_smuggled_route_blocks_before_admission
+  ]
 
 end CompilerSafeSubstringPrimitivesAndRemainingHttpHardeningSafety

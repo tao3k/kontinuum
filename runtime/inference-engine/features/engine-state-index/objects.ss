@@ -10,9 +10,11 @@
 ;;;
 ;;; Matches `LockFreeEngineIndexAndTopicDirectorySafety.lean` (Theorem 5) and
 ;;; `lockfree_engine_index_and_topic_directory_spec.qnt` 1:1.
+;;; Synchronized with:
+;;;   - `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .o .slot? .ref object? force-object)
+        (only-in :clan/poo/object .def .@ .o .slot? .ref object? force-object)
         "types.ss")
 
 (export
@@ -22,7 +24,9 @@
   engine-state-index-lookup
   engine-state-index-stats
   EngineStateIndexExports
-  EnableEngineStateIndex)
+  EnableEngineStateIndex
+  EngineStateIndexContract.
+  engine-state-index-sealed?)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -35,13 +39,13 @@
     (make-atomic-fxbox 0)))
 
 (def (%alist-remove-eq xs key)
-  (let lp ((rest xs) (acc '()))
+  (let lp ((rest xs) (acc '()) (found? #f))
     (if (null? rest)
-      (reverse acc)
+      (if found? (reverse acc) xs)
       (let ((pr (car rest)))
         (if (eq? (car pr) key)
-          (lp (cdr rest) acc)
-          (lp (cdr rest) (cons pr acc)))))))
+          (lp (cdr rest) acc #t)
+          (lp (cdr rest) (cons pr acc) found?))))))
 
 ;; Lock-free CAS registration `handle -> state` (replaces any prior binding for `handle`).
 ;; Eagerly materializes POO objects before cross-thread publication so concurrent `.ref`
@@ -52,7 +56,8 @@
   (let ((eb (engine-state-index-entries-box idx)))
     (let lp ()
       (let* ((cur  (atomic-box-ref eb (memory-order acquire)))
-             (next (cons (cons handle state) (%alist-remove-eq cur handle))))
+             (base (if (assq handle cur) (%alist-remove-eq cur handle) cur))
+             (next (cons (cons handle state) base)))
         (if (eq? (atomic-box-compare-and-swap! eb cur next (memory-order acquire-release)) cur)
           (begin
             (atomic-fxbox-fetch-add! (engine-state-index-gen-box idx) 1 (memory-order release))
@@ -119,6 +124,26 @@
       (lookup := engine-state-index-lookup)
       (stats := engine-state-index-stats)))
 
+(force-object EngineStateIndexExports)
+
 (def (EnableEngineStateIndex (inherited :~ object?))
-  (.o (:: self inherited)
-      (engine-state-index := EngineStateIndexExports)))
+  (let ((obj (.o (:: self inherited)
+                 (engine-state-index := EngineStateIndexExports))))
+    (force-object obj)
+    obj))
+
+(.def (EngineStateIndexContract. self)
+  contract-version:   'runtime-inference-engine-state-index-contract
+  zero-mutex?:        #t
+  wait-free-lookup?:  #t
+  eager-poo-seal?:    #t)
+
+(force-object EngineStateIndexContract.)
+
+(def (engine-state-index-sealed?) => :boolean
+  (and (eq? (.@ EngineStateIndexContract. contract-version)
+            'runtime-inference-engine-state-index-contract)
+       (eq? (.@ EngineStateIndexContract. zero-mutex?) #t)
+       (eq? (.@ EngineStateIndexContract. wait-free-lookup?) #t)
+       (eq? (.@ EngineStateIndexContract. eager-poo-seal?) #t)
+       (object? EngineStateIndexExports)))
