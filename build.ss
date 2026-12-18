@@ -58,14 +58,32 @@
                        acc)))))))
     (append from-spec extras)))
 
+;; Keep local `gerbil build` / `gxpkg` (`compile --cas [--cas-dir DIR]`) on native
+;; `:std/make` (which already enables 4-tier CAS by default AND links the single
+;; `libgerbil-bundle.o1` / $O(K)$ `libgerbil-bundle-delta.o1` image with zero
+;; loose `.o1` shadowing) instead of routing into legacy unbundled compiler-graph.
+(def (%normalize-make-compile-args rest)
+  (if (or (not (pair? rest))
+          (not (equal? (car rest) "compile"))
+          (member "--remote-cas" rest)
+          (member "--push-cas" rest))
+    (values rest #f)
+    (let lp ((xs (cdr rest)) (acc '()) (cdir #f))
+      (cond
+       ((null? xs) (values (cons "compile" (reverse acc)) cdir))
+       ((equal? (car xs) "--cas") (lp (cdr xs) acc cdir))
+       ((and (equal? (car xs) "--cas-dir") (pair? (cdr xs)))
+        (lp (cddr xs) acc (cadr xs)))
+       (else (lp (cdr xs) (cons (car xs) acc) cdir))))))
+
 (def (main . args)
   (let* ((opt  (getopt-parse %cli args))
-         (rest (or (hash-get opt 'rest) '()))
+         (raw-rest (or (hash-get opt 'rest) '()))
          (srv? (or (hash-get opt 'server-libs) (hash-get opt 'server)))
          (mstr (hash-get opt 'mounts))
          (msym (and (string? mstr) (%parse-mounts mstr)))
-         (cmd  (and (pair? rest) (car rest)))
-         (skip? (or (equal? rest '("meta")) (equal? cmd "cas")))
+         (cmd  (and (pair? raw-rest) (car raw-rest)))
+         (skip? (or (equal? raw-rest '("meta")) (equal? cmd "cas")))
          (spec (cond
                 (skip? '("kontinuum-cas-meta"))
                 ((hash-get opt 'ffi) (ffi-sidecar-spec))
@@ -77,11 +95,14 @@
                      (attach-ffi-sidecar-flags sel (and (hash-get opt 'server) #t)))))
                 ((hash-get opt 'benchmarks) (attach-ffi-sidecar-flags (.call tao3k/kontinuum.init.exports .make-spec-for mounts: '(Benchmarks)) #f))
                 (else (attach-ffi-sidecar-flags (.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs Server Benchmarks YuanxuModules)) #f)))))
-    (when (and (or srv? (pair? msym)) (not skip?) (not (equal? rest '("spec"))))
-      (if (and (pair? rest) (not (member "--no-cas" rest)))
-        (set! spec ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" attach-json-proto-extra-inputs)) attach-json-proto-extra-inputs)) spec "."))
-        ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!)) invalidate-stale-json-protos!)) spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path))))))
-    (let ()
-      (defbuild-script spec libdir: (hash-get opt 'libdir) bindir: (hash-get opt 'bindir) max-heap-mb: 4096 cas: #t
-        optimize: #t parallelize: (not (pair? msym)))
-      (apply main rest))))
+    (let-values (((rest cas-dir) (%normalize-make-compile-args raw-rest)))
+      (when (and (or srv? (pair? msym)) (not skip?) (not (equal? rest '("spec"))))
+        (if (and (pair? rest) (not (member "--no-cas" rest)))
+          (set! spec ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" attach-json-proto-extra-inputs)) attach-json-proto-extra-inputs)) spec "."))
+          ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!)) invalidate-stale-json-protos!)) spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path))))))
+      (let ()
+        ;; Omit explicit `cas: #t` so `:std/build-script` runs native `:std/make`
+        ;; with 4-tier CAS ON by default + `libgerbil-bundle.o1`/`delta` linking.
+        (defbuild-script spec libdir: (hash-get opt 'libdir) bindir: (hash-get opt 'bindir)
+          cas-dir: cas-dir max-heap-mb: 4096 optimize: #t parallelize: (not (pair? msym)))
+        (apply main rest)))))

@@ -32,20 +32,23 @@
          (mods (list-sort string<? (map (lambda (f) (string-append "csrc/" (path-strip-extension f))) raw)))
          (mid  (filter (lambda (m) (not (member m '("csrc/ffi-syntax" "csrc/ffi")))) mods)))
     (append
-      '((gxc: "compiler/abi/c/tree")
-        (gxc: "compiler/abi/c/audit")
-        (gxc: "compiler/abi/c-ast")
-        (gxc: "compiler/abi/gvm-c-inline")
-        (gxc: "compiler/abi/spec-tables"))
+      (map (lambda (m) (%scheme-row m '()))
+           '("compiler/abi/c/tree"
+             "compiler/abi/c/audit"
+             "compiler/abi/c-ast"
+             "compiler/abi/gvm-c-inline"
+             "compiler/abi/spec-tables"))
       (map %ffi-row (append (if (member "csrc/ffi-syntax" mods) '("csrc/ffi-syntax") '())
                             mid
                             (if (member "csrc/ffi" mods) '("csrc/ffi") '()))))))
 
-(def %scheme-cc (string-append "-D___SINGLE_HOST_LIMIT=512" %darwin-cc))
+;; Match `%exe-cc-opts` (`-I<repo>/csrc/include -D___SINGLE_HOST_LIMIT=512 ...`) so
+;; native `:std/make` `resolve-exe-shared-stage` reuses `.bundle-obj/*.o` during
+;; `just build-serve` without recompiling pure Scheme modules. Omit redundant
+;; `-ld-options -Wl,-no_compact_unwind` on pure Scheme modules (`csrc/ffi*` already
+;; contributes `-Wl,-no_compact_unwind` once to `libgerbil-bundle.o1`).
 (def (%scheme-row m extra)
-  (if (fx> (string-length %darwin-ld) 0)
-    `(gxc: ,m "-cc-options" ,%scheme-cc "-ld-options" ,%darwin-ld ,@extra)
-    `(gxc: ,m "-cc-options" ,%scheme-cc ,@extra)))
+  `(gxc: ,m "-cc-options" ,(%cc) ,@extra))
 
 ;; Only `csrc/ffi*` sidecar entries get `-lkontinuum_substrate`; pure Scheme caps GCC single-host
 ;; blocks (`-D___SINGLE_HOST_LIMIT=512`) without C sidecar linkage; `exe:` passes through unchanged.
