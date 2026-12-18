@@ -13,17 +13,12 @@
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
 ;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
-(import :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/ops/completion-gate
-                 with-completion-fifo-gate)
-        (only-in :clan/poo/object .o .@ .call)
-        "full-rt-feature-assembly.ss"
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-                 active-graph-pipeline-profile)
+(import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate with-completion-fifo-gate)
+        (only-in :clan/poo/object .o .@ .call) "full-rt-feature-assembly.ss"
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-prefill-cert-rank wave-gov-decode-caller-floor-rank
-                 wave-gov-residency-invariant-collapse-cert-rank
+                 wave-gov-prefill-cert-rank wave-gov-decode-caller-floor-rank wave-gov-residency-invariant-collapse-cert-rank
                  wave-gov-warm-hotcore-calibration-admissible? wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy slab-pool-warm-stage-amx?)
@@ -35,8 +30,7 @@
                  current-enable-thinking? model-session-encode-text model-session-encode-chat-tokens
                  model-session-decode-tokens->string model-session-prefill-delta!)
         :tao3k/kontinuum/runtime/epistemic-collapse/types
-        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-max-seq gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves gpu-prog-run-step!)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -46,64 +40,46 @@
                  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-layers pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-expert-slab-driver-stats)
-        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
-                 ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
-                 StreamCertGovernancePolicy. resolve-stream-cert-governance
-                 stream-cert-governance-config-caller-floor-rank stream-cert-governance-config-span-guard-rank
-                 stream-cert-governance-config-protect-thinking? stream-cert-governance-config-protect-code-fence?
-                 make-initial-stream-span-tracker stream-span-tracker-advance stream-span-tracker-protected?)
+                 StreamCertGovernancePolicy. resolve-stream-cert-governance stream-cert-governance-config-caller-floor-rank
+                 stream-cert-governance-config-span-guard-rank stream-cert-governance-config-protect-thinking?
+                 stream-cert-governance-config-protect-code-fence? make-initial-stream-span-tracker stream-span-tracker-advance stream-span-tracker-protected?)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
-                 topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!
-                 topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
+                 topic-lifecycle-begin-turn! topic-lifecycle-commit-turn! topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
         (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-expert-residency-profile model-profile-dflash-dir)
         (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy ExpertBaseCorePolicy.)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
-                 c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
-                 rewriter-stack-upgrade-deferred-arena! c4-rewriter-stack-active-logit-entropy-sensor
-                 c4-rewriter-stack-active-certified-super32 c4-rewriter-stack-active-holographic-moe-corouter
-                 c4-rewriter-stack-q4gpu-arena c4-rewriter-stack-on-turn-reset!
+                 c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim! rewriter-stack-upgrade-deferred-arena!
+                 c4-rewriter-stack-active-logit-entropy-sensor c4-rewriter-stack-active-certified-super32
+                 c4-rewriter-stack-active-holographic-moe-corouter c4-rewriter-stack-q4gpu-arena c4-rewriter-stack-on-turn-reset!
                  c4-rewriter-stack-sync-hologram-after-prefill! c4-rewriter-stack-free-owned!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
-                 create-entropy-certificate-bridge entropy-certificate-bridge-reset!
-                 entropy-certificate-bridge-set-protected-span!)
+                 create-entropy-certificate-bridge entropy-certificate-bridge-reset! entropy-certificate-bridge-set-protected-span!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
-                 shannon-bpat-safe-collapse-width)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
-                 full-rt-worker-ctx
-                 full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
-                 full-rt-worker-ctx-active-slot full-rt-worker-ctx-active-slot-set!
-                 full-rt-worker-ctx-backend full-rt-worker-ctx-backend-set!
-                 full-rt-worker-ctx-mu
-                 full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
-                 full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set!
-                 full-rt-worker-ctx-c4-stack full-rt-worker-ctx-c4-stack-set!
-                 full-rt-worker-ctx-trace-jit
-                 full-rt-worker-ctx-actuator full-rt-worker-ctx-actuator-set!
+                 full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
+                 full-rt-worker-ctx-active-slot full-rt-worker-ctx-active-slot-set! full-rt-worker-ctx-backend full-rt-worker-ctx-backend-set!
+                 full-rt-worker-ctx-mu full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
+                 full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set! full-rt-worker-ctx-c4-stack full-rt-worker-ctx-c4-stack-set!
+                 full-rt-worker-ctx-trace-jit full-rt-worker-ctx-actuator full-rt-worker-ctx-actuator-set!
                  full-rt-worker-ctx-mimo-gdn-pool full-rt-worker-ctx-mimo-gdn-pool-set!
-                 full-rt-worker-ctx-spine-slab-ledger
-                 full-rt-worker-ctx-emmu-org-gql full-rt-worker-ctx-emmu-org-gql-set!)
-        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
-        :tao3k/kontinuum/runtime/epistemic-collapse/engine
+                 full-rt-worker-ctx-spine-slab-ledger full-rt-worker-ctx-emmu-org-gql full-rt-worker-ctx-emmu-org-gql-set!)
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
-        (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
-                 default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
-        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core
-        "full-rt-rpc-client.ss"
+        (only-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
+        :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core "full-rt-rpc-client.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry
-                 host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
+                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s host-storage-file-exists?
-                 host-storage-path-expand host-transport-open-tcp-client)
+                 host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
-                 host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
+        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
@@ -308,9 +284,16 @@
                                      (full-rt-worker-ctx-backend st))))
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
                 (residency-wave-guard-ensure-host-circuit-breaker!)
-                (let ((prewired? (and (pre-wired-expert-slab-driver-for-prog (model-session-graph (full-rt-worker-ctx-rt st))) #t)))
+                (let* ((rt0   (full-rt-worker-ctx-rt st)) (prog0 (model-session-graph rt0)) (pdrv0 (pre-wired-expert-slab-driver-for-prog prog0))
+                       (mname (car (cdr entry))) (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
+                       (dfdir (and mprof (model-profile-dflash-dir mprof)))
+                       (mroot (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
+                       (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
+                  ;; SB-18: Load & attach DFlash tap BEFORE backend C4/prewarm so prewarmed tapes stay 100% resident!
+                  (when (and dfp (or (not pdrv0) (pre-wired-expert-slab-driver-inram-strided? pdrv0)))
+                    (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0))
                   (%ensure-slot-backend-locked! st strat #f
-                    (and (not prewired?) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
+                    (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
                 (let-values (((swp prs) (%live-swap-pressure)))
                   (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs)
                   (unless was-warm? (set! prefetch-gguf gguf))
@@ -321,13 +304,7 @@
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
                            ;; AR-8 + SB-14: Prime GPU ResidencySet & 1-CB tapes once inside `warm`
-                           ;; so Turn 1 never pays cold 3.7-6.4s Metal page-in, and load DFlash here (never on live TTFT!).
-                           (let* ((mname (car (cdr entry)))
-                                  (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
-                                  (dfdir (and mprof (model-profile-dflash-dir mprof)))
-                                  (mroot (path-directory (path-strip-trailing-directory-separator (path-directory prefetch-gguf))))
-                                  (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
-                             (when dfp (full-rt-wave-session-ensure-dflash! prog (make-metal-tape-encoder prog) dfp rt)))
+                           ;; so Turn 1 never pays cold 3.7-6.4s Metal page-in.
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
                              (dynamic-wind void
                                (lambda ()
@@ -642,11 +619,11 @@
                              (span-pt? (and (stream-cert-governance-config-protect-thinking? gov-cfg) (not (%feat think-oopp allow-think-bkl?))))
                              (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
                              (span-tr-box (make-atomic-box (make-initial-stream-span-tracker (and think-val span-pt?))))
-                             (cb-box (make-atomic-box #f)) (tg-box (make-atomic-box #f))
+                             (cb-box (make-atomic-box #f)) (tg-box (make-atomic-box #f)) (ans-cert-box (make-atomic-box #f))
                              (emit-token!
                               (lambda (tok-id)
                                 (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
-                                (let ((tg-cur (atomic-box-ref tg-box))) (when tg-cur (%feat think-oopp observe-token! tg-cur tok-id)))
+                                (let ((tg-cur (atomic-box-ref tg-box))) (when (and tg-cur (%feat think-oopp observe-token! tg-cur tok-id)) (let ((cb-c (atomic-box-ref cb-box)) (ac (atomic-box-ref ans-cert-box))) (when (and cb-c ac) (entropy-certificate-bridge-reset! cb-c ac)))))
                                 (unless (atomic-box-ref broken?)
                                   (let ((plen (model-session-decode-token->utf8! rt tok-id #f out-u8)))
                                     (when (> plen 0)
@@ -701,17 +678,17 @@
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))
-                                            (_tg (atomic-box-set! tg-box tg))
+                                            (_tg (begin (atomic-box-set! tg-box tg) (atomic-box-set! ans-cert-box (rk->c ans-rk))))
                                             (tjb (%feat idwr-span-stream ensure-trace-jit-locked! st))
                                             (_tj (when eng (decode-engine-attach-trace-jit-bridge! eng tjb)))
                                             (_es (when (and eng (c4-rewriter-stack? c4)) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
-                                            (_cb (when cb (entropy-certificate-bridge-reset! cb) (atomic-box-set! cb-box cb) (when eng (decode-engine-attach-cert-bridge! eng cb))))
+                                            (_cb (when cb (entropy-certificate-bridge-reset! cb dec-fl) (atomic-box-set! cb-box cb) (when eng (decode-engine-attach-cert-bridge! eng cb))))
                                             (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st))) (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
                                             (eos-ids (model-session-eos-ids rt))
                                             (run-pass!
                                               (lambda (tok0 hist0 rem0 sd0 sfn)
                                                 (if greedy?
-                                                  (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)) rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid)
+                                                  (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)) rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid cb)
                                                   (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 emit-token! flush-wave! #f sfn)))
                                                     (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t)
                                                             (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t)

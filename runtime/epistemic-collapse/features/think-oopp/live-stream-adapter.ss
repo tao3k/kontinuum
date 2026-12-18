@@ -196,8 +196,10 @@
             (set! s.last-tok last-cl)
             (values last-cl clen)))))))
 
-;; Unconditional turn-exit cleanup: ALWAYS restores caller certificate rank.
+;; Turn-exit cleanup: restores caller certificate rank if exiting mid-thinking
+;; (`not s.closed?`), without clobbering `EntropyCertificateBridge.` after `</think>` (`SB-23`).
 (def (ect-stream-finalize! (g : ect-live-stream-guard)) => :void
   (using (s g :- ect-live-stream-guard)
-    (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?)))
+    (unless s.closed?
+      (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))))
   (void))

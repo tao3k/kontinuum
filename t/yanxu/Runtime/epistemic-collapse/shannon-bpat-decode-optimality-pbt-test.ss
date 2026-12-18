@@ -22,6 +22,15 @@
                  shannon-bpat-resident-breaker-avail
                  shannon-bpat-birth-swapout-rate
                  shannon-bpat-dflash-live-wiring-admissible?
+                 shannon-bpat-inram-cert-dispatch-mode
+                 shannon-bpat-c4-sync-tap-preserved?
+                 shannon-bpat-dflash-tap-dyadic-eligible?
+                 shannon-bpat-dflash-safe-prefill-rows
+                 shannon-bpat-dflash-lazy-stash-safe?
+                 shannon-bpat-live-bridge-init-rank
+                 shannon-bpat-mimo-split-zero-wipe-safe?
+                 shannon-bpat-greedy-sensor-poll-rows
+                 shannon-bpat-greedy-closed-loop-cert-safe?
                  shannon-bpat-achieves-gain?)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-cold-lookup-bytes
@@ -110,4 +119,42 @@
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #t 19 512 19) => #t)
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #f #t 19 512 19) => #f)
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #t 19 512 1) => #f)
-      (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #f 19 512 19) => #f))))
+      (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #f 19 512 19) => #f))
+
+    (test-case "SB-17..21: Cert-aware inram dispatch, C4 tap preservation, dyadic tap, lazy stash & bridge init"
+      ;; SB-17: BoundedKl/ArgmaxInvariant B=8..16 fused-GU -> coalesced-ind-1cb; ZeroUlpExact / prefill -> grouped-gemm-1cb
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 45875) => 'coalesced-ind-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 12 8 45875) => 'coalesced-ind-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 16 8 45875) => 'coalesced-ind-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 52429) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 8 8 65536) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 32 8 45875) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #t #f #t 4 8 45875) => 'grouped-gemm-1cb)
+      (check (shannon-bpat-inram-cert-dispatch-mode #t #f #t #t 1 8 45875) => 'indirect-1cb)
+      ;; SB-18: C4 sync preserves registered post-tap hook with zero double-invoke
+      (check (shannon-bpat-c4-sync-tap-preserved? #t #t #f) => #t)
+      (check (shannon-bpat-c4-sync-tap-preserved? #t #f #f) => #f)
+      (check (shannon-bpat-c4-sync-tap-preserved? #t #t #t) => #f)
+      ;; SB-19: Dyadic DFlash tap <= 448 & bounded last-chunk prefill grounding
+      (check (shannon-bpat-dflash-tap-dyadic-eligible? 53 448) => #t)
+      (check (shannon-bpat-dflash-tap-dyadic-eligible? 1024 448) => #f)
+      (check (shannon-bpat-dflash-safe-prefill-rows 3300 228 448 896) => 228)
+      ;; SB-20: Disjoint lazy B=1 stash FIFO conservation (`0 B` extra RAM)
+      (check (shannon-bpat-dflash-lazy-stash-safe? 23 12 35 448 448 64 512) => #t)
+      (check (shannon-bpat-dflash-lazy-stash-safe? 23 11 35 448 448 64 512) => #f)
+      (check (shannon-bpat-dflash-lazy-stash-safe? 23 1 24 512 448 64 512) => #f)
+      ;; SB-21: Live bridge init preserves think-oopp BoundedKl & snaps on protected span
+      (check (shannon-bpat-live-bridge-init-rank 0 2 #f) => 0)
+      (check (shannon-bpat-live-bridge-init-rank 1 2 #f) => 1)
+      (check (shannon-bpat-live-bridge-init-rank 0 2 #t) => 2)
+      ;; SB-22: Stack-depth-invariant composable subtag prevents +1,333/turn global tape wipes
+      (check (shannon-bpat-mimo-split-zero-wipe-safe? 0 #t #f) => #t)
+      (check (shannon-bpat-mimo-split-zero-wipe-safe? 1 #t #f) => #t)
+      (check (shannon-bpat-mimo-split-zero-wipe-safe? 1 #t #t) => #f)
+      (check (shannon-bpat-mimo-split-zero-wipe-safe? 1 #f #f) => #f)
+      ;; SB-23: Committed-span LogitEntropySensor polling & greedy closed-loop tri-parity
+      (check (shannon-bpat-greedy-sensor-poll-rows 3 8) => 3)
+      (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #t #t) => #t)
+      (check (shannon-bpat-greedy-closed-loop-cert-safe? 8 3 8 #t #t) => #f)
+      (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #f #t) => #f)
+      (check (shannon-bpat-greedy-closed-loop-cert-safe? 3 3 8 #t #f) => #f))))

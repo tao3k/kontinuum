@@ -313,6 +313,7 @@
               ("ctx_len" (%alist-ref dflash-stats-opt 'ctx-len 0))
               ("ctx_rebases" (%alist-ref dflash-stats-opt 'ctx-rebases 0))
               ("loop_vetoes" (%alist-ref dflash-stats-opt 'loop-vetoes 0))
+              ("pending_stash" (%alist-ref dflash-stats-opt 'pending-stash 0))
               ("total_blocks" (%alist-ref dflash-stats-opt 'total-blocks 0))
               ("total_proposed" (%alist-ref dflash-stats-opt 'total-proposed 0))
               ("entropy_blocked" (%alist-ref dflash-stats-opt 'entropy-blocked 0))

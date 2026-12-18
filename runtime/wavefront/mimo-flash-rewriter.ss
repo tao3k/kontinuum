@@ -250,7 +250,10 @@
         (unless (fx= want-p b.active-splits)
           (set! b.active-splits want-p)
           (when (graph-tape-encoder? tenc-opt)
-            (graph-tape-invalidate-tapes! (:- tenc-opt graph-tape-encoder))))
+            ;; SB-22: Stack-depth-invariant composable subtag update (ZERO global tape wipes,
+            ;; even when buried beneath `certified-super32-bank` on the live C4 stack!).
+            (graph-tape-set-rewriter-subtag!
+              (:- tenc-opt graph-tape-encoder) 'mimo-flash-splits want-p)))
         want-p))))
 
 ;; Install Single-CB composable MIMO Flash-Decoding op-rewriter on `tenc`.
@@ -271,6 +274,7 @@
           (when (and (not b.freed?) (not (gpu-program-oopp-compacted? b.prog))
                      (fx>= B 1) (fx<= B b.max-batch))
             (mimo-flash-bank-prepare-wave! bank B pos0 tenc: enc))))
+      (graph-tape-set-rewriter-subtag! tenc 'mimo-flash-splits b.active-splits)
       (graph-tape-set-op-rewriter!
         tenc
         (list 'mimo-flash-bank (vector-length b.layers) (and prev (car prev)))
@@ -339,6 +343,7 @@
     (if prev
       (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
       (graph-tape-clear-op-rewriter! tenc))
+    (graph-tape-clear-rewriter-subtag! tenc 'mimo-flash-splits)
     (graph-tape-invalidate-tapes! tenc))
   (void))
 

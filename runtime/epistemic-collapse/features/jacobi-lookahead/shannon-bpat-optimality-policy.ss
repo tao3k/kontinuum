@@ -34,6 +34,15 @@
   shannon-bpat-resident-breaker-avail
   shannon-bpat-birth-swapout-rate
   shannon-bpat-dflash-live-wiring-admissible?
+  shannon-bpat-inram-cert-dispatch-mode
+  shannon-bpat-c4-sync-tap-preserved?
+  shannon-bpat-dflash-tap-dyadic-eligible?
+  shannon-bpat-dflash-safe-prefill-rows
+  shannon-bpat-dflash-lazy-stash-safe?
+  shannon-bpat-live-bridge-init-rank
+  shannon-bpat-mimo-split-zero-wipe-safe?
+  shannon-bpat-greedy-sensor-poll-rows
+  shannon-bpat-greedy-closed-loop-cert-safe?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -171,6 +180,66 @@
   (and (or uses-full-vocab? has-ranked-shortlist?)
        has-synced-gov?
        (fx>= grounded-rows (fxmin prompt-len max-tap-rows))))
+
+;; Certificate-aware in-RAM strided Pareto dispatch (`SB-17`):
+;; returns `'fallback`, `'indirect-1cb`, `'coalesced-ind-1cb`, or `'grouped-gemm-1cb`.
+(def (shannon-bpat-inram-cert-dispatch-mode
+       (inram-ready? : :boolean) (split-gu? : :boolean) (coal-ready? : :boolean) (tmp-ok? : :boolean)
+       (B : :fixnum) (min-gg-b : :fixnum) (res-floor-q16 : :fixnum)) => :symbol
+  (cond
+    ((not inram-ready?) 'fallback)
+    ((fx= B 1) 'indirect-1cb)
+    ((and (not split-gu?) coal-ready? (fx>= B 2) (fx<= B 16) (fx< res-floor-q16 52429))
+     'coalesced-ind-1cb)
+    (else
+     (let ((eff-min (if split-gu? (fxmin min-gg-b 4) min-gg-b)))
+       (if (and (fx>= B eff-min) tmp-ok?) 'grouped-gemm-1cb 'indirect-1cb)))))
+
+;; C4 rewriter stack post-op tap preservation (`SB-18`).
+(def (shannon-bpat-c4-sync-tap-preserved?
+       (tap-registered? : :boolean) (tap-active-after? : :boolean) (double-invoked? : :boolean)) => :boolean
+  (and (or (not tap-registered?) tap-active-after?) (not double-invoked?)))
+
+;; Dyadic batch-patchable DFlash tap & bounded last-chunk prefill grounding (`SB-19`).
+(def (shannon-bpat-dflash-tap-dyadic-eligible? (B : :fixnum) (max-tap-rows : :fixnum)) => :boolean
+  (and (fx> B 0) (fx<= B max-tap-rows)))
+
+(def (shannon-bpat-dflash-safe-prefill-rows
+       (need-rows : :fixnum) (last-chunk-rows : :fixnum)
+       (max-tap-rows : :fixnum) (ctx-room : :fixnum)) => :fixnum
+  (fxmax 0 (fxmin need-rows (fxmin last-chunk-rows (fxmin max-tap-rows ctx-room)))))
+
+;; Coalesced lazy B=1 DFlash tap stashing FIFO & disjointness (`SB-20`).
+(def (shannon-bpat-dflash-lazy-stash-safe?
+       (ctx-len : :fixnum) (pending-stash : :fixnum) (target-pos : :fixnum)
+       (max-tap-rows : :fixnum) (stash-base : :fixnum) (stash-cap : :fixnum)
+       (tap-buf-rows : :fixnum)) => :boolean
+  (and (fx= (fx+ ctx-len pending-stash) target-pos)
+       (fx<= pending-stash stash-cap)
+       (fx<= max-tap-rows stash-base)
+       (fx<= (fx+ stash-base stash-cap) tap-buf-rows)))
+
+;; Live turn bridge initial certificate rank preserving think-oopp phase cert (`SB-21`).
+(def (shannon-bpat-live-bridge-init-rank
+       (dec-rk : :fixnum) (span-guard-rk : :fixnum) (in-protected-span? : :boolean)) => :fixnum
+  (if in-protected-span? (fxmax dec-rk span-guard-rk) dec-rk))
+
+;; Stack-depth-invariant zero-wipe composable subtag MimoFlash cache transition (`SB-22`).
+(def (shannon-bpat-mimo-split-zero-wipe-safe?
+       (stack-depth : :fixnum) (subtag-encodes-split? : :boolean) (global-wipe? : :boolean)) => :boolean
+  (and (fx>= stack-depth 0) subtag-encodes-split? (not global-wipe?)))
+
+;; Committed-span LogitEntropySensor polling & greedy closed-loop tri-parity guard (`SB-23`).
+(def (shannon-bpat-greedy-sensor-poll-rows
+       (n-acc : :fixnum) (batch-b : :fixnum)) => :fixnum
+  (fxmin (fxmax 1 n-acc) (fxmax 1 batch-b)))
+
+(def (shannon-bpat-greedy-closed-loop-cert-safe?
+       (poll-rows : :fixnum) (n-acc : :fixnum) (batch-b : :fixnum)
+       (bridge-observed? : :boolean) (tri-parity? : :boolean)) => :boolean
+  (and (fx>= n-acc 1) (fx<= n-acc batch-b)
+       (fx= poll-rows n-acc)
+       bridge-observed? tri-parity?))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

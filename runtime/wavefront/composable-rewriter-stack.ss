@@ -24,7 +24,7 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO raw mutex, ZERO new CLI flags or env vars.
 
-(import :std/sync/atomic (only-in :clan/poo/object .def .@)
+(import :std/sync/atomic :std/sync/concurrent (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
                  turn-allow-sync-arena-pack?)
@@ -65,6 +65,7 @@
   (struct-out c4-rewriter-stack)
   create-c4-rewriter-stack
   c4-rewriter-stack-sync!
+  c4-register-post-tap-hook!
   c4-rewriter-stack-set-superstage!
   c4-rewriter-stack-attach-superstage!
   c4-rewriter-stack-attach-live-four-dim!
@@ -98,6 +99,25 @@
 (def (composable-rewriter-stack-fault-count) => :fixnum (atomic-fxbox-ref *composable-rewriter-stack-fault-count* (memory-order acquire)))
 (def (reset-composable-rewriter-stack-fault-count!) => :void (atomic-fxbox-set! *composable-rewriter-stack-fault-count* 0 (memory-order release)) (void))
 (def (%composable-rewriter-stack-record-fault! _e) (atomic-fxbox-fetch-add! *composable-rewriter-stack-fault-count* 1 (memory-order relaxed)) (void))
+
+;; SB-18: Per-`tenc` auxiliary post-op tap registry (`dflash-mtap` / `dflash-taps`)
+;; preserved cleanly across every `c4-rewriter-stack-sync!` with zero double-invoke.
+(def +c4-post-tap-hooks+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (%c4-chain-post-tap-hook! (tenc : graph-tape-encoder) tag (leaf-fn : :procedure)) => :void
+  (let* ((prev (graph-tape-encoder-post-op-hook tenc))
+         (pfn  (and prev (cdr prev)))
+         (ptag (and prev (car prev))))
+    (graph-tape-set-post-op-hook! tenc (list 'c4-post-tap tag ptag)
+      (lambda (op-i op B emit-tg! mark-nd!)
+        (when pfn (pfn op-i op B emit-tg! mark-nd!))
+        (leaf-fn op-i op B emit-tg! mark-nd!))))
+  (void))
+
+(def (c4-register-post-tap-hook! (tenc : graph-tape-encoder) tag (leaf-fn : :procedure)) => :void
+  (concurrent-table-set! +c4-post-tap-hooks+ tenc (cons tag leaf-fn))
+  (%c4-chain-post-tap-hook! tenc tag leaf-fn)
+  (void))
 
 (defstruct c4-rewriter-stack
   (external-prev        ;; saved external `op-rewriter` `(tag . fn)` or `#f`
@@ -152,10 +172,13 @@
       ;; never been activated and still has zero active layers.
       (when (or any-active? st.installed?)
         ;; Capture any pre-existing external caller hooks on initial activation
+        ;; (excluding registered `c4-post-tap` hooks so SB-18 never double-invokes them).
         (when (and any-active? (not st.installed?))
           (set! st.external-prev (graph-tape-encoder-op-rewriter tenc))
           (set! st.external-pre-sub (graph-tape-encoder-pre-submit-hook tenc))
-          (set! st.external-post-op (graph-tape-encoder-post-op-hook tenc))
+          (let ((po (graph-tape-encoder-post-op-hook tenc)))
+            (set! st.external-post-op
+              (if (and (pair? po) (pair? (car po)) (eq? (caar po) 'c4-post-tap)) #f po)))
           (set! st.installed? #t))
         ;; Always reset all three planes to external baseline first, then layer bottom-up
         (%restore-raw-rewriter! tenc st.external-prev st.external-pre-sub st.external-post-op)
@@ -203,7 +226,10 @@
                 tenc (:- st.holographic-moe-cr holographic-moe-corouter)))
             (when (holographic-router-tap? st.holographic-tap)
               (holographic-router-tap-install!
-                tenc (:- st.holographic-tap holographic-router-tap))))))))
+                tenc (:- st.holographic-tap holographic-router-tap)))
+            (let ((pt (concurrent-table-ref +c4-post-tap-hooks+ tenc #f)))
+              (when (pair? pt)
+                (%c4-chain-post-tap-hook! tenc (car pt) (cdr pt)))))))))
   (void))
 
 (def (c4-rewriter-stack-set-superstage! (stack : c4-rewriter-stack)

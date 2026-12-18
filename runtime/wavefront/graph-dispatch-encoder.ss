@@ -18,7 +18,7 @@
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
         +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+ +gpu-op-meta-u32s+ DispatchPolicy. (struct-out graph-tape-encoder)
         new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency! graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
-        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
+        graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter! graph-tape-set-rewriter-subtag! graph-tape-clear-rewriter-subtag! graph-tape-rewriter-subtags
         graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook! graph-tape-set-pre-submit-hook! graph-tape-clear-pre-submit-hook! graph-tape-run-pre-submit!
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
@@ -110,6 +110,7 @@
 (def (graph-tape-set-oopp-moe-hook! (enc : graph-tape-encoder) fn) (concurrent-table-set! +graph-tape-oopp-moe-hooks+ enc fn))
 (def (graph-tape-clear-oopp-moe-hook! (enc : graph-tape-encoder)) (concurrent-table-delete! +graph-tape-oopp-moe-hooks+ enc))
 (def (graph-tape-oopp-moe-hook (enc : graph-tape-encoder)) (concurrent-table-ref +graph-tape-oopp-moe-hooks+ enc #f))
+(def +graph-tape-rewriter-subtags+ (make-concurrent-table 16 eq? eq?-hash)) (def (graph-tape-rewriter-subtags (enc : graph-tape-encoder)) (concurrent-table-ref +graph-tape-rewriter-subtags+ enc #f)) (def (graph-tape-set-rewriter-subtag! (enc : graph-tape-encoder) key val) (let* ((cur (concurrent-table-ref +graph-tape-rewriter-subtags+ enc '())) (nxt (let lp ((xs cur) (seen? #f) (acc '())) (if (null? xs) (reverse (if seen? acc (cons (cons key val) acc))) (if (eq? (caar xs) key) (lp (cdr xs) #t (cons (cons key val) acc)) (lp (cdr xs) seen? (cons (car xs) acc))))))) (concurrent-table-set! +graph-tape-rewriter-subtags+ enc nxt))) (def (graph-tape-clear-rewriter-subtag! (enc : graph-tape-encoder) key) (let* ((cur (concurrent-table-ref +graph-tape-rewriter-subtags+ enc #f)) (nxt (and (pair? cur) (let lp ((xs cur) (acc '())) (if (null? xs) (reverse acc) (lp (cdr xs) (if (eq? (caar xs) key) acc (cons (car xs) acc)))))))) (if (pair? nxt) (concurrent-table-set! +graph-tape-rewriter-subtags+ enc nxt) (concurrent-table-delete! +graph-tape-rewriter-subtags+ enc))))
 (def (graph-tape-set-pre-submit-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-pre-submit-hook enc) (cons tag fn)))
 (def (graph-tape-clear-pre-submit-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-pre-submit-hook enc) #f))
 (def (graph-tape-run-pre-submit! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lm? : :boolean) (akb : :fixnum)) (let ((psh (graph-tape-encoder-pre-submit-hook enc))) (when psh ((cdr psh) enc op-start op-end B pos0 run-lm? akb))))
@@ -688,7 +689,7 @@
             (save-rec? (%emit-snap-rec! enc #f))))
     (let ((rw-fn   (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (cdr rw))))
           (post-fn (let ((ph (graph-tape-encoder-post-op-hook enc))) (and ph (cdr ph))))
-          (emit-t  (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms)))
+          (emit-t  (lambda (pso gx gy gz bx by bz bufs imms . bp) (let ((base (%emit-tg! enc pso gx gy gz bx by bz bufs imms))) (when (pair? bp) (tape-patch-record-batch-ceil-div! col (fx+ base 8) (car bp) (cadr bp)) (tape-patch-record-batch-mul! col (fx+ base (caddr bp)) 1)) base)))
           (ndy!    (lambda () (tape-patch-collector-mark-non-dyadic! col))))
       (let lp ((i op-start))
         (when (fx< i op-end)
@@ -754,8 +755,8 @@
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
                          (if (and (fx> vc 0) (fx< vc B)) (cons vc (graph-tape-encoder-moe-confine-buf-id enc)) #f)))
-               (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)))
-                         (and (or rw ph) (cons (and rw (car rw)) (and ph (car ph))))))
+               (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)) (st (concurrent-table-ref +graph-tape-rewriter-subtags+ enc #f)))
+                         (and (or rw ph st) (if st (vector (and rw (car rw)) (and ph (car ph)) st) (cons (and rw (car rw)) (and ph (car ph)))))))
                (lm-tag (if run-lm? (fp-lmhead-row-offset B) 0))
                (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))
                (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro tokb mtmp gdn0 rh-b vc-tag rw-tag (prefill-audit-exact?) comp? lm-tag))

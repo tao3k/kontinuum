@@ -452,7 +452,7 @@
                            (tokb  (if (and (vector? rb) (fx> (vector-length rb) 0)) (vector-ref rb 0) -1))
                            (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
                            (key   (list s e blk-lo blk-hi blk-lm? akb fl-root-q16
-                                        (and rw (car rw)) (and ph (car ph))
+                                        (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                                         (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                                         tokb planb))
                            (ht    (expert-slab-split-ind-table-sb-cache tbl))

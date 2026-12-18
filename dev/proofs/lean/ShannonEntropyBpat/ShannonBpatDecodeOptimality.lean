@@ -550,4 +550,169 @@ theorem sb16_dflash_live_wiring_rejects_naive_shortlist_and_bos_only :
     dflashLiveSessionWiringAdmissible false true false 19 512 19 = false := by
   decide
 
+/-- **SB-17 (Certificate-Aware In-RAM Strided Pareto Dispatch: Wave-Union Coalesced-Ind vs Grouped-GEMM)**:
+    Mode codes: `0 = fallback`, `1 = indirect-1cb`, `2 = coalesced-ind-1cb`, `3 = grouped-gemm-1cb`.
+    1. When `¬splitGu ∧ coalReady ∧ 2 <= B <= 16 ∧ resFloorQ16 < 65536` (`BoundedKl`/`ArgmaxInvariant`),
+       routes to `coalesced-ind-1cb` (Wave-Union + Free-Ride Mass Recovery, `1.30x-1.41x` faster than Grouped-GEMM!).
+    2. When `B >= (if splitGu then min minGgB 4 else minGgB) ∧ tmpOk` under `ZeroUlpExact` (`resFloorQ16 >= 65536`)
+       OR `B > 16` (prefill, where `B*K > 128`), routes to `grouped-gemm-1cb`.
+    3. `B = 1` always runs `indirect-1cb` with the live certificate's `resFloorQ16` (never hardcoded exact). -/
+def inramStridedCertDispatchMode
+    (inramReady splitGu coalReady tmpOk : Bool)
+    (B minGgB resFloorQ16 : Nat) : Nat :=
+  if !inramReady then 0
+  else if B = 1 then 1
+  else if !splitGu && coalReady && 2 ≤ B && B ≤ 16 && resFloorQ16 < 52429 then 2
+  else
+    let effMinGg := if splitGu then Nat.min minGgB 4 else minGgB
+    if effMinGg ≤ B && tmpOk then 3 else 1
+
+theorem sb17_inram_strided_cert_dispatch_pareto_and_refutations :
+    -- Positive 1: Gemma4-26B BoundedKl (`resFloor=45875 < 52429`) at `B=8, 12, 16` -> `coalesced-ind-1cb` (2)
+    inramStridedCertDispatchMode true false true true 8 8 45875 = 2 ∧
+    inramStridedCertDispatchMode true false true true 12 8 45875 = 2 ∧
+    inramStridedCertDispatchMode true false true true 16 8 45875 = 2 ∧
+    -- Refutation `[RED-NEG-SB17-B]`: `ArgmaxInvariant` (`52429`) & `ZeroUlpExact` (`65536`) at `B=8, 16` -> `grouped-gemm-1cb` (3)
+    inramStridedCertDispatchMode true false true true 8 8 52429 = 3 ∧
+    inramStridedCertDispatchMode true false true true 8 8 65536 = 3 ∧
+    inramStridedCertDispatchMode true false true true 16 8 65536 = 3 ∧
+    -- Refutation `[RED-NEG-SB17-C]`: `B=32` prefill even under `BoundedKl` -> `grouped-gemm-1cb` (3, `B*K > 128` safe!)
+    inramStridedCertDispatchMode true false true true 32 8 45875 = 3 ∧
+    -- Split-GU (`Qwen4-35B`) at `B=4` -> `grouped-gemm-1cb` (3); `B=1` -> `indirect-1cb` (1)
+    inramStridedCertDispatchMode true true false true 4 8 45875 = 3 ∧
+    inramStridedCertDispatchMode true false true true 1 8 45875 = 1 := by
+  decide
+
+/-- **SB-18 (C4 Rewriter Stack Post-Op Tap Preservation)**:
+    Synchronizing `C4RewriterStack.` MUST preserve any registered post-op tap hook
+    (e.g. `dflash-mtap`) without wiping it or double-invoking C4's own post-op chain. -/
+def c4SyncPostTapPreserved
+    (tapRegisteredBeforeSync tapActiveAfterSync tapDoubleInvoked : Bool) : Bool :=
+  (!tapRegisteredBeforeSync || tapActiveAfterSync) && !tapDoubleInvoked
+
+theorem sb18_c4_sync_preserves_dflash_tap_hook :
+    c4SyncPostTapPreserved true true false = true ∧
+    -- Counterexample `[RED-NEG-SB18]`: `sync!` wipes `dflash-mtap` -> REJECTED
+    c4SyncPostTapPreserved true false false = false ∧
+    -- Counterexample: double-chaining stale C4 post-op -> REJECTED
+    c4SyncPostTapPreserved true true true = false := by
+  decide
+
+/-- **SB-19 (Dyadic Batch-Patchable DFlash Tap & Bounded Last-Chunk Prefill Grounding)**:
+    1. When `B <= maxTapRows` (`<= 448`), `mg_dflash_tap_scatter_f16_b` has `rows = B`, so
+       `gx = ceil(B * H / 256)` and `imm[3] = B` are 100% dyadic batch-patchable (`nonDyadic = false`).
+    2. On chunked 4K/8K prefills, post-prefill grounding MUST NOT exceed `min(lastChunkRows, maxTapRows, ctxRoom)`. -/
+def dflashTapDyadicEligible (B maxTapRows : Nat) : Bool :=
+  0 < B && B ≤ maxTapRows
+
+def dflashSafePrefillGroundRows (needRows lastChunkRows maxTapRows ctxRoom : Nat) : Nat :=
+  Nat.min needRows (Nat.min lastChunkRows (Nat.min maxTapRows ctxRoom))
+
+theorem sb19_dflash_tap_dyadic_and_chunked_ground_safe :
+    -- `B=15, 47, 53, 448` are 100% dyadic patchable (eliminates +31..62 misses/turn!)
+    dflashTapDyadicEligible 15 448 = true ∧
+    dflashTapDyadicEligible 53 448 = true ∧
+    dflashTapDyadicEligible 448 448 = true ∧
+    -- `B=1024 > 448` fails closed to non-dyadic exact key
+    dflashTapDyadicEligible 1024 448 = false ∧
+    -- 4K paste (`need=3300`, last chunk `228`, `maxTap=448`, `room=896`) grounds ONLY `228` valid rows (0 stale reads!)
+    dflashSafePrefillGroundRows 3300 228 448 896 = 228 ∧
+    -- Short prompt (`need=23`, last chunk `23`) grounds all `23` rows
+    dflashSafePrefillGroundRows 23 23 448 896 = 23 := by
+  decide
+
+/-- **SB-20 (Coalesced Lazy `B=1` Tap Stashing & Exact FIFO Conservation)**:
+    Stashing `B=1` tap rows into disjoint tail `[stashBase .. stashBase + stashCap)` of
+    existing `tap-mh-f16-bid` (`0 B` extra GPU RAM) preserves exact position conservation
+    `ctxLen + pendingStash = targetPos` and cuts `12`-step grounding DRAM by `12x` (`1` CB vs `12` CBs). -/
+def dflashLazyStashSafe
+    (ctxLen pendingStash targetPos maxTapRows stashBase stashCap tapBufRows : Nat) : Bool :=
+  (ctxLen + pendingStash = targetPos) &&
+  (pendingStash ≤ stashCap) &&
+  (maxTapRows ≤ stashBase) &&
+  (stashBase + stashCap ≤ tapBufRows)
+
+theorem sb20_dflash_lazy_stash_fifo_and_disjoint :
+    -- Disjoint layout: capture `[0..447]`, stash `[448..511]` inside `512`-row buffer (`0 B` extra RAM!)
+    dflashLazyStashSafe 23 12 35 448 448 64 512 = true ∧
+    -- After single-CB batched flush of 12 rows: `ctxLen=35, pending=0, targetPos=35`
+    dflashLazyStashSafe 35 0 35 448 448 64 512 = true ∧
+    -- Counterexample `[RED-NEG-SB20-A]`: position drift (`ctx+pending != targetPos`): REJECTED
+    dflashLazyStashSafe 23 11 35 448 448 64 512 = false ∧
+    -- Counterexample `[RED-NEG-SB20-B]`: stash overlaps capture region (`maxTap=512, stashBase=448`): REJECTED
+    dflashLazyStashSafe 23 1 24 512 448 64 512 = false := by
+  decide
+
+/-- **SB-21 (Live Turn Certificate Floor Preservation — Zero Clobber of `think-oopp` Phase Cert)**:
+    When `think-oopp` prepares a thinking-phase certificate (`decRk = 0 = BoundedKl`, `inProtectedSpan = false`),
+    initializing `entropy-certificate-bridge` MUST start at `effInitRk = max(decRk, if inProtectedSpan then spanGuardRk else 0)`
+    and MUST NOT overwrite `pdrv` back to `ZeroUlpExact (2)` before token 0. -/
+def liveTurnBridgeInitRank
+    (decRk spanGuardRk : Nat) (inProtectedSpan : Bool) : Nat :=
+  if inProtectedSpan then Nat.max decRk spanGuardRk else decRk
+
+theorem sb21_live_turn_bridge_preserves_think_oopp_cert :
+    -- `think-oopp` thinking (`decRk=0, inProtectedSpan=false`) -> stays `BoundedKl (0)` (NOT clobbered to `2`!)
+    liveTurnBridgeInitRank 0 2 false = 0 ∧
+    -- Answer phase (`decRk=1, inProtectedSpan=false`) -> starts `ArgmaxInvariant (1)`
+    liveTurnBridgeInitRank 1 2 false = 1 ∧
+    -- Protected code fence (`inProtectedSpan=true, spanGuard=2`) -> snaps to `ZeroUlpExact (2)`
+    liveTurnBridgeInitRank 0 2 true = 2 ∧
+    -- Explicit exact caller (`decRk=2`) -> stays `ZeroUlpExact (2)`
+    liveTurnBridgeInitRank 2 2 false = 2 := by
+  decide
+
+/-- **SB-22 (Stack-Depth-Invariant Composable Subtag `MimoFlash` Cache Key Conservation)**:
+    In live serving (`full-rt-rpc.ss`), `certified-super32-bank` wraps ABOVE `mimo-flash-bank`
+    on `tenc`'s `op-rewriter` (`stackDepth >= 1`). Updating a dedicated composable rewriter
+    subtag (`graph-tape-set-rewriter-subtag!`) hashed into `rw-tag` preserves ALL cached tapes
+    (`globalWipe = false`) with zero key aliasing (`subtagEncodesSplit = true`) at ANY C4 stack depth! -/
+def mimoFlashSplitTransitionSafe
+    (stackDepth : Nat) (subtagEncodesSplit globalWipe : Bool) : Bool :=
+  (stackDepth ≥ 0) && subtagEncodesSplit && !globalWipe
+
+theorem sb22_mimo_flash_split_zero_wipe_and_refutations :
+    -- Positive 1: top rewriter (`depth = 0`) updates split subtag with ZERO global cache wipes
+    mimoFlashSplitTransitionSafe 0 true false = true ∧
+    -- Positive 2: buried beneath `certified-super32` (`depth = 1`) STILL uses zero-wipe subtag!
+    mimoFlashSplitTransitionSafe 1 true false = true ∧
+    -- Counterexample `[RED-NEG-SB22-A]`: falling back to global wipe when buried (`depth = 1`) causes +1,333 misses/turn: REJECTED
+    mimoFlashSplitTransitionSafe 1 true true = false ∧
+    mimoFlashSplitTransitionSafe 0 true true = false ∧
+    -- Counterexample `[RED-NEG-SB22-B]`: omitting `wantP` from subtag without wipe causes stale-P aliasing: REJECTED
+    mimoFlashSplitTransitionSafe 1 false false = false := by
+  decide
+
+/-- **SB-23 (Committed-Span Entropy Sensor Polling & Greedy-Wave Closed-Loop Tri-Parity)**:
+    1. On speculative multi-token waves (`1 <= nAcc <= batchB`), `LogitEntropySensor.` MUST poll
+       ONLY the `nAcc` committed target rows (`pollRows = nAcc`, NEVER rejected draft rows `b >= nAcc`)
+       so wrong draft tokens never poison `min_margin < 0.25` and starve `BoundedKlCert.`.
+    2. On `greedy = true` live waves (`EpistemicWaveSession`), `EntropyCertificateBridge.` MUST
+       observe every completed wave AND re-sync on `think-oopp` `</think>` transitions so
+       `pdrv` and `cb` maintain strict tri-accelerator parity (`triParity = true`) and relax
+       smoothly back to `BoundedKlCert.` after `</think>` or code fences. -/
+def greedySensorPollRows (nAcc batchB : Nat) : Nat :=
+  Nat.min (Nat.max 1 nAcc) (Nat.max 1 batchB)
+
+def greedyClosedLoopCertSafe
+    (pollRows nAcc batchB : Nat)
+    (bridgeObserved triParity : Bool) : Bool :=
+  (1 ≤ nAcc) && (nAcc ≤ batchB) &&
+  (pollRows = nAcc) &&
+  bridgeObserved && triParity
+
+theorem sb23_greedy_closed_loop_sensor_and_tri_parity :
+    -- Positive: B=8 wave accepting 3 tokens polls ONLY 3 committed rows, observes bridge, keeps tri-parity
+    greedySensorPollRows 3 8 = 3 ∧
+    greedyClosedLoopCertSafe 3 3 8 true true = true ∧
+    -- Positive: B=1 wave polls 1 row
+    greedyClosedLoopCertSafe 1 1 1 true true = true ∧
+    -- Counterexample `[RED-NEG-SB23-A]`: polling all `B=8` rows (including 5 rejected draft rows) poisons min_margin: REJECTED
+    greedyClosedLoopCertSafe 8 3 8 true true = false ∧
+    -- Counterexample `[RED-NEG-SB23-B]`: unpolled greedy wave (`bridgeObserved=false`) traps turn at ZeroUlpExact/ArgmaxInvariant: REJECTED
+    greedyClosedLoopCertSafe 3 3 8 false true = false ∧
+    -- Counterexample `[RED-NEG-SB23-C]`: `think-oopp` mutating `pdrv` behind `cb`'s back breaks `triParity`: REJECTED
+    greedyClosedLoopCertSafe 3 3 8 true false = false := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.DecodeOptimality

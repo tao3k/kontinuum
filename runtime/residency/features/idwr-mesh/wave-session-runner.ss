@@ -30,7 +30,7 @@
                  current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
-                 dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
+                 dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
                  dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
@@ -54,7 +54,15 @@
                  c4-rewriter-stack? c4-rewriter-stack-super32-bank
                  c4-rewriter-stack-active-logit-entropy-sensor)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
-                 logit-entropy-sensor? logit-entropy-sensor-stats)
+                 logit-entropy-sensor? logit-entropy-sensor-stats logit-entropy-sensor-poll-wave!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+                 entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-governor-observe-silicon-entropy!)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+                 silicon-entropy-sanitize-mbits)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+                 shannon-bpat-greedy-sensor-poll-rows)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-dynamical-stability-desc
                  active-serve-dynamical-stability-enabled?
@@ -379,9 +387,14 @@
        (em-st-opt #f)
        (dflash-path-opt #f)
        (stab-br-opt #f)
-       (profile-id-opt #f))
+       (profile-id-opt #f)
+       (cb-opt #f))
   (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt))
+         (egov  (epistemic-wave-session-entropy-gov ws))
+         (sens  (and (c4-rewriter-stack? c4-opt)
+                     (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
+         (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
@@ -501,6 +514,19 @@
                       (if (fx>= i eff-n)
                         (begin
                           (flush-wave!)
+                          ;; SB-23: Closed-loop committed-span `LogitEntropySensor.` -> `EntropyCertificateBridge.`
+                          ;; polling AFTER `scan` updates `span-tr` (0-wave code-fence guard already armed!).
+                          ;; Polls strictly `eff-n <= n-acc` committed rows (never rejected/vetoed rows).
+                          (when (and (logit-entropy-sensor? sens) (or cb egov))
+                            (let-values (((fresh? _mx sh mm)
+                                          (logit-entropy-sensor-poll-wave!
+                                            sens (shannon-bpat-greedy-sensor-poll-rows eff-n n-acc))))
+                              (if fresh?
+                                (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
+                                      (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
+                                  (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                                  (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                                (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
                           (when stab
                             ((.@ ds advance-egress!) stab em))
                           (if stop-by-stability?

@@ -110,6 +110,86 @@
       "violatedCondition": "Silently degrading to multi-CB CPU-synchronized slow path on missing PSO or stale KMSL cache",
       "firstPrinciplesConsequence": "Silently collapses throughput by 5x-10x while passing unguarded tests",
       "requiredInvariant": "Fail-closed fast-path integrity contract (zero silent fallbacks)"
+    },
+    {
+      "law": "SB-17",
+      "id": "RED-NEG-SB-11",
+      "quintMutant": "stepM11 (m11_inramHardcodeExact)",
+      "name": "In-RAM Strided Hardcoded Exact Floor Forfeits 1.35x Wave-Union Free-Ride on B=8..16",
+      "observable": "inramStridedCertDispatchMode(true, false, true, true, B, 8, 45875) == 2",
+      "violatedCondition": "Routing B=8..16 fused-GU under BoundedKl/ArgmaxInvariant to hardcoded-exact Grouped-GEMM instead of Coalesced-Ind Wave-Union + Free-Ride",
+      "firstPrinciplesConsequence": "Pays 87.5/111.8/121.4 ms instead of 62.1/86.2/94.0 ms on real distinct-token verify waves",
+      "requiredInvariant": "Dispatch B in 2..16 fused-GU with resFloorQ16 < 65536 to coalesced-ind-1cb; retain grouped-gemm-1cb for ZeroUlpExact B>=8 and prefill B>=17"
+    },
+    {
+      "law": "SB-18",
+      "id": "RED-NEG-SB-12",
+      "quintMutant": "stepM12 (m12_c4SyncWipesDflashTap)",
+      "name": "C4 Rewriter Stack Sync Silently Wipes Post-Op DFlash Tap Hook",
+      "observable": "dflashTapRegistered -> dflashTapActive AND !dflashTapDoubleInvoked",
+      "violatedCondition": "Restoring stale external-post-op = #f during c4-rewriter-stack-sync! erases dflash-mtap after warm/turn-1",
+      "firstPrinciplesConsequence": "Zeroes DFlash target hidden taps for all subsequent turns, destroying open-ended draft acceptance",
+      "requiredInvariant": "Dedicated post-tap hook preservation across all C4RewriterStack syncs and warm ordering before prewarm-tapes!"
+    },
+    {
+      "law": "SB-19",
+      "id": "RED-NEG-SB-13",
+      "quintMutant": "stepM13 (m13_dflashTapNonDyadicThrash)",
+      "name": "Unconditional mark-nd! on DFlash Tap Causes +31..62 Tape Misses Per Turn",
+      "observable": "dflashTapNonDyadic == (batchB > 448) AND lastGroundRows <= min(lastChunkRows, 448)",
+      "violatedCondition": "Marking B <= 448 DFlash tap scatter as non-dyadic forces exact-B tape compilation on every new prompt length",
+      "firstPrinciplesConsequence": "Drops tape cache hit rate to 14-21% and wastes ~150 ms/turn recompiling 31 layer segments",
+      "requiredInvariant": "Dyadic batch-patch DFlash tap scatter for all B <= 448 and bound post-prefill grounding by lastChunkRows"
+    },
+    {
+      "law": "SB-20",
+      "id": "RED-NEG-SB-14",
+      "quintMutant": "stepM14 (m14_dflashStashPositionDrift)",
+      "name": "Per-Token Synchronous B=1 DFlash Grounding Stall or Unstashed Position Drift",
+      "observable": "ctxLen + pendingStash == targetPos AND pendingStash <= 64",
+      "violatedCondition": "Either running 39 MB fc+5xkv synchronously per B=1 token (2.7 ms/tok) OR skipping grounding without stashing",
+      "firstPrinciplesConsequence": "Adds 18-32 ms stall per 12 B=1 steps OR desynchronizes DFlash RoPE context positions",
+      "requiredInvariant": "Zero-extra-RAM async blit stash into tap-mh-f16-bid[448..511] flushed in 1 single CB (1.24 ms for 12 rows) before propose-tree!"
+    },
+    {
+      "law": "SB-21",
+      "id": "RED-NEG-SB-15",
+      "quintMutant": "stepM15 (m15_bridgeClobbersThinkCert)",
+      "name": "Entropy Certificate Bridge Reset Clobbers think-oopp BoundedKl Back to ZeroUlpExact",
+      "observable": "bridgeEffRk == (if inProtectedSpan then max(thinkDecRk, spanGuardRk) else thinkDecRk)",
+      "violatedCondition": "entropy-certificate-bridge-reset! unconditionally forces +cert-rank-zero-ulp+ before token 0 on greedy turns",
+      "firstPrinciplesConsequence": "Locks entire thinking & answer turn at ZeroUlpExact, negating think-oopp and Wave-Union Free-Ride",
+      "requiredInvariant": "Initialize bridge at effective floor rank honoring think-oopp phase cert while snapping to spanGuardRk on protected spans"
+    },
+    {
+      "law": "SB-22",
+      "id": "RED-NEG-SB-16",
+      "quintMutant": "stepM16 (m16_mimoSplitGlobalWipe)",
+      "name": "MimoFlash Split-K Ping-Pong Calls Global Tape Cache Wipe When Buried Under CertifiedSuper32",
+      "observable": "mimoTagEncodesSplit AND mimoGlobalWipeCount == 0 (for ALL C4 stack depths >= 0)",
+      "violatedCondition": "Checking only top-most op-rewriter tag or calling graph-tape-invalidate-tapes! when active-splits toggles between B=1 (P=2..4) and B=8..16 (P=1) beneath certified-super32-bank",
+      "firstPrinciplesConsequence": "Triggers +1,054..1,333 tape cache misses per turn (5.77% hit rate) and +5..7 ms/tok recompile overhead on multi-turn and 4K chats",
+      "requiredInvariant": "Encode active-splits via stack-depth-invariant composable rewriter subtag (graph-tape-set-rewriter-subtag!) with zero global tape wipes"
+    },
+    {
+      "law": "SB-23",
+      "id": "RED-NEG-SB-17",
+      "quintMutant": "stepM17 (m17_rejectedDraftMarginPoison)",
+      "name": "Polling Rejected Speculative Draft Rows Poisons LogitEntropySensor min_margin",
+      "observable": "sensorPollRows == lastCommittedRows AND lastCommittedRows <= batchB",
+      "violatedCondition": "Polling LogitEntropySensor over all batchB speculative rows instead of only the nAcc committed target rows",
+      "firstPrinciplesConsequence": "Discarded wrong draft rows report margin < 0.25, triggering false 0-wave snap-backs to ZeroUlpExactCert and starving BoundedKl Wave-Union Free-Ride",
+      "requiredInvariant": "Poll LogitEntropySensor strictly over nAcc committed rows (1 <= nAcc <= batchB)"
+    },
+    {
+      "law": "SB-23",
+      "id": "RED-NEG-SB-18",
+      "quintMutant": "stepM18 (m18_greedyUnpolledTriParityDrift)",
+      "name": "Unpolled Greedy Wave or Unsynced think-oopp Close Breaks Tri-Parity and Traps Answer Phase",
+      "observable": "greedyBridgeObserved AND triParityOk",
+      "violatedCondition": "Omitting closed-loop LogitEntropySensor -> EntropyCertificateBridge polling on greedy waves or mutating pdrv on </think> without syncing cb",
+      "firstPrinciplesConsequence": "Breaks tri-accelerator parity and permanently traps calm answer prose at ArgmaxInvariant/ZeroUlpExact (82.9 ms B=8 instead of 58.7 ms)",
+      "requiredInvariant": "Sync cb on </think> close and observe committed-span sensor readings after every greedy wave in EpistemicWaveSession"
     }
   ]
 }

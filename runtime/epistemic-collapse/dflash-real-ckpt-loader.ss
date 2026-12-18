@@ -30,6 +30,9 @@
   dflash-src-read-f32v
   dflash-src-upload-q4gpu!
   dflash-pack-any-lmhead-q4gpu!
+  dflash-stash-b1-tap-async!
+  dflash-sample-tap-hamming-64!
+  dflash-legacy-3tap-ground-slice!
   discover-target-layer-end-ops
   dflash-resolve-companion-path)
 
@@ -309,6 +312,84 @@
           (gpu-prog-release-tickets! prog))
         (gpu-prog-free-buf! prog tbid)
         fbid))))
+
+;; SB-20: Zero-extra-RAM async hardware blit stashing 1 `B=1` tap row (`M*H*2` B)
+;; from `tap_mh[0]` into disjoint tail `tap_mh[stash_base + slot]` (`~0.002 ms`, 0 wait!).
+(def (dflash-stash-b1-tap-async! prog (tap-bid : :fixnum) (MH : :fixnum)
+                                 (stash-base : :fixnum) (slot : :fixnum) (tape : :u8vector)) => :boolean
+  (let* ((row-bytes (fx* MH 2))
+         (dst-off   (fx* (fx+ stash-base slot) row-bytes))
+         (h-tap     (%h-dev tap-bid)))
+    (pack-gpu-dispatch-256b! tape 0 +dev-disp-blit-copy+ 0 row-bytes 0 0 0 0 0
+      (list (list 0 h-tap 0) (list 1 h-tap dst-off)) '())
+    (fx>= (gpu-prog-submit-tape! prog tape 1) 0)))
+
+;; Centered 64-dim residual phase-space recurrence Hamming distance observer (`ADS-DF-4b`).
+(def (dflash-sample-tap-hamming-64! prog (bid : :fixnum) (cur : :f32vector) (ema : :f32vector)
+                                    (prev : :u8vector) (init? : :boolean) (freeze-ema? : :boolean)) => :fixnum
+  (gpu-prog-read-f32! prog bid 0 cur 64)
+  (if (not init?)
+    (begin
+      (do ((i 0 (fx+ i 1))) ((fx>= i 64))
+        (let ((v (f32vector-ref cur i)))
+          (f32vector-set! ema i v)
+          (u8vector-set! prev i (if (fl>= v 0.0) 1 0))))
+      64)
+    (let ((dist 0))
+      (do ((i 0 (fx+ i 1))) ((fx>= i 64))
+        (let* ((v (f32vector-ref cur i)) (m (f32vector-ref ema i))
+               (sgn (if (fl>= (fl- v m) 0.0) 1 0)))
+          (unless (fx= sgn (u8vector-ref prev i)) (set! dist (fx+ dist 1)))
+          (u8vector-set! prev i sgn)
+          (unless freeze-ema? (f32vector-set! ema i (fl+ (fl* 0.875 m) (fl* 0.125 v))))))
+      dist)))
+
+;; Legacy 3-tap span grounding CB encoder (`g` rows starting at `row-start` into shared FP32 KV).
+(def (dflash-legacy-3tap-ground-slice!
+       prog (tape : :u8vector) (H : :fixnum) (fc-m : :fixnum) (n-kv : :fixnum) (hd : :fixnum)
+       (ctx-len : :fixnum) (max-ctx : :fixnum) (row-start : :fixnum) (g : :fixnum)
+       (eps : :flonum) (rope-theta : :flonum)
+       (p-ccat : :fixnum) (p-cat : :fixnum) (p-lin : :fixnum) (p-norm : :fixnum)
+       (p-qkn : :fixnum) (p-ckv : :fixnum)
+       (tlo : :fixnum) (tmid : :fixnum) (thi : :fixnum)
+       (c3h : :fixnum) (wfc : :fixnum) (ch : :fixnum) (wnh : :fixnum)
+       (wckv : :fixnum) (ckvt : :fixnum) (wnck : :fixnum) (ck : :fixnum) (cv : :fixnum)) => :boolean
+  (let ((kvdim (fx* n-kv hd)) (ci 0))
+    (when (fx= fc-m 3)
+      (if (and (fx>= p-ccat 0) (or (fx> g 1) (fx= row-start 0)))
+        (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-ccat g 1 1 256 1 1
+          `((0 ,(%h-dev tlo)) (1 ,(%h-dev tmid)) (2 ,(%h-dev thi)) (3 ,(%h-dev c3h)))
+          `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list row-start))) (6 ,(u32s->u8v-le (list g))) (7 ,(f32->u8v-le eps))))
+        (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-cat 1 1 1 256 1 1
+          `((0 ,(%h-dev tlo)) (1 ,(%h-dev tmid)) (2 ,(%h-dev thi)) (3 ,(%h-dev c3h)))
+          `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list row-start))) (6 ,(f32->u8v-le eps)))))
+      (set! ci (fx+ ci 1)))
+    (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-lin (%cdiv H 4) g 1 128 1 1
+      `((0 ,(%h-dev wfc)) (1 ,(%h-dev (if (fx= fc-m 3) c3h thi))) (2 ,(%h-dev ch)))
+      `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list (fx* fc-m H)))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le '(0)))))
+    (set! ci (fx+ ci 1))
+    (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-norm g 1 1 256 1 1
+      `((0 ,(%h-dev ch)) (1 ,(%h-dev ch)) (2 ,(%h-dev wnh)) (3 ,(%h-dev ch)))
+      `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list g))) (6 ,(f32->u8v-le eps)) (7 ,(u32s->u8v-le '(0)))))
+    (set! ci (fx+ ci 1))
+    (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-lin (%cdiv (fx* 2 kvdim) 4) g 1 128 1 1
+      `((0 ,(%h-dev wckv)) (1 ,(%h-dev ch)) (2 ,(%h-dev ckvt)))
+      `((3 ,(u32s->u8v-le (list (fx* 2 kvdim)))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le '(0)))))
+    (set! ci (fx+ ci 1))
+    (when (and (fx>= wnck 0) (fx>= p-qkn 0))
+      (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-qkn n-kv g 1 256 1 1
+        `((0 ,(%h-dev ckvt)) (1 ,(%h-dev wnck)))
+        `((2 ,(u32s->u8v-le (list n-kv))) (3 ,(u32s->u8v-le (list hd))) (4 ,(u32s->u8v-le (list (fx* 2 kvdim))))
+          (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list g))) (7 ,(f32->u8v-le eps))))
+      (set! ci (fx+ ci 1)))
+    (pack-gpu-dispatch-256b! tape ci +dev-disp-tg+ p-ckv n-kv g 1 256 1 1
+      `((0 ,(%h-dev ckvt)) (1 ,(%h-dev ck)) (2 ,(%h-dev cv)))
+      `((3 ,(u32s->u8v-le (list kvdim))) (4 ,(u32s->u8v-le (list hd))) (5 ,(u32s->u8v-le (list ctx-len)))
+        (6 ,(u32s->u8v-le (list g))) (7 ,(u32s->u8v-le (list max-ctx))) (8 ,(f32->u8v-le rope-theta))))
+    (set! ci (fx+ ci 1))
+    (let ((tk (gpu-prog-submit-tape! prog tape ci)))
+      (if (fx< tk 0) #f
+        (begin (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog) #t)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Model-Blind Target Layer-End Discovery (`0..L-1`) & Companion Auto-Discovery

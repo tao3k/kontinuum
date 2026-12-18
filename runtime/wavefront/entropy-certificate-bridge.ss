@@ -139,13 +139,16 @@
       residency-policy
       0 0 0 0 0 0 0 0 0)))
 
-(def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge)) => :void
+(def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge) (initial-cert #f)) => :void
   (using (b bridge :- entropy-certificate-bridge)
-    (entropy-cert-governor-reset! b.governor initial-cert: ZeroUlpExactCert.)
-    (set! b.gov-rank +cert-rank-zero-ulp+)
-    (set! b.eff-rank +cert-rank-zero-ulp+)
-    (set! b.calm-dwell 0)
-    (%apply-cert-in-place! b +cert-rank-zero-ulp+))
+    (let* ((ic   (if initial-cert (coerce-information-certificate initial-cert) ZeroUlpExactCert.))
+           (irk0 (if initial-cert (fxmax b.floor-rank (cert-strictness-rank ic)) +cert-rank-zero-ulp+))
+           (eff  (if (and initial-cert b.in-protected-span?) (fxmax irk0 b.span-guard-rank) irk0)))
+      (entropy-cert-governor-reset! b.governor initial-cert: (%rank->cert eff))
+      (set! b.gov-rank eff)
+      (set! b.eff-rank eff)
+      (set! b.calm-dwell 0)
+      (%apply-cert-in-place! b eff)))
   (void))
 
 ;; Update protected reasoning/code span state with immediate 0-wave
