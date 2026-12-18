@@ -19,7 +19,8 @@
 ;;;     `LM-Head` argmax; `temp > 0`: exact coupled Murmur3-32 Gumbel-Max A* sampling
 ;;;     with fail-closed overflow fallback when `surv_cnt > max_surv`).
 
-(import (only-in :clan/poo/object .def .@ .call)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .def .@ .call)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
@@ -39,6 +40,8 @@
   (struct-out exact-lmhead-pruner)
   ExactBitplaneLmHeadPruner.
   exact-lmhead-pruner-q6k?
+  exact-lmhead-pruner-for-prog
+  exact-lmhead-pruner-unregister-prog!
   exact-lmhead-pruner-create
   exact-lmhead-pruner-warmup-psos!
   exact-lmhead-pruner-should-use?
@@ -150,8 +153,19 @@
 ;; Strictly `Q6_K`-only (ADR-0246: 3-bit `Q4_0` Cauchy-Schwarz pruning empirically overflows 100%
 ;; on wide `Q4_0` vocabularies and is retired in favor of K-major `Q4_0_GPU` + `EAGLE-3 FR-Spec`).
 ;; Returns `#f` if the model's `LM-Head` is not `Q6_K`.
+(def +exact-lmhead-pruner-cache+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (exact-lmhead-pruner-for-prog prog)
+  (let ((hit (concurrent-table-ref +exact-lmhead-pruner-cache+ prog #f)))
+    (and (exact-lmhead-pruner? hit) hit)))
+
+(def (exact-lmhead-pruner-unregister-prog! prog) => :void
+  (concurrent-table-delete! +exact-lmhead-pruner-cache+ prog)
+  (void))
+
 (def (exact-lmhead-pruner-create prog (_q6k-only? #t))
-  (let-values (((idx dt-sym w0 h-in out-tok out-val V H softcap-u32)
+  (or (exact-lmhead-pruner-for-prog prog)
+      (let-values (((idx dt-sym w0 h-in out-tok out-val V H softcap-u32)
                 (call-with-values (lambda () (%find-supported-lmhead-op prog))
                   (lambda xs (if (= (length xs) 9)
                                (apply values xs)
@@ -197,13 +211,15 @@
                                `((4 ,V) (5 ,H)))
                   (let ((tk (gpu-prog-submit-tape! prog tape 1)))
                     (gpu-prog-wait-ticket! prog tk))
-                  (make-exact-lmhead-pruner
-                    prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
-                    b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
-                    b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
-                    seeds hot 0 tape (make-u8vector (* 64 +dev-disp-bytes+) 0)
-                    (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0)
-                    0 0 0)))))))
+                  (let ((prn (make-exact-lmhead-pruner
+                               prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
+                               b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
+                               b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
+                               seeds hot 0 tape (make-u8vector (* 64 +dev-disp-bytes+) 0)
+                               (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0)
+                               0 0 0)))
+                    (concurrent-table-set! +exact-lmhead-pruner-cache+ prog prn)
+                    prn))))))))
 
 ;; Pre-resolve all `Q6_K` pruner PSOs on CPU (ZERO GPU dispatch) so first live B=1
 ;; pruned step never stalls on shader pipeline compilation.

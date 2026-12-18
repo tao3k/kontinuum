@@ -14,7 +14,9 @@
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/interface
                    (Feature ThinkOoppFeature))
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc
-                 FullRtWorkerFeatures. make-full-rt-direct-host))
+                 FullRtWorkerFeatures. make-full-rt-direct-host)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
+                 worker-collect-acceleration-json worker-decode-acceleration-json))
 
 (export full-rt-yuanxu-feature-assembly-pbt-test)
 
@@ -79,4 +81,18 @@
           (obs! g2 50) (obs! g2 51) (obs! g2 52)
           (check (fc-rdy? g2) => #f)
           (obs! g2 53)
-          (check (fc-rdy? g2) => #t))))))
+          (check (fc-rdy? g2) => #t))))
+
+    (test-case "FA-4: jacobi-lookahead pb-begin-turn! export and worker telemetry yuanxu_features"
+      (let ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead)))
+        (check (procedure? (.@ jl pb-begin-turn!)) => #t)
+        (check (procedure? (.@ jl pb-step!)) => #t)
+        (check (procedure? (.@ jl create-epistemic-session)) => #t))
+      (let* ((u8 (worker-collect-acceleration-json #f #f #f 0 0 -1 0 #f 0 0 #f #f #f #f #f #f
+                   (feature-assembly-enabled-list FullRtWorkerFeatures.)))
+             (ht (worker-decode-acceleration-json u8)))
+        (check (hash-table? ht) => #t)
+        (check (equal? (hash-get ht "yuanxu_features")
+                       '("idwr-context-folding" "idwr-tape-prewarm" "idwr-natural-fork"
+                         "idwr-nodecode-collapse" "idwr-span-stream" "think-oopp" "jacobi-lookahead"))
+               => #t)))))

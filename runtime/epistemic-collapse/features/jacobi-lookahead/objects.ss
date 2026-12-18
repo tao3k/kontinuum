@@ -56,6 +56,7 @@
       (create-multibranch-pool := create-multi-branch-draft-pool)
       (build-multibranch-tree-v! := jacobi-build-multibranch-tree-v!)
       (create-epistemic-session := create-epistemic-wave-session)
+      (pb-begin-turn! := pb-session-begin-turn!)
       (pb-seed-tokens! := pb-session-seed-tokens!)
       (pb-attach-grammar! := pb-session-attach-grammar!)
       (pb-try-r0-cst-reuse! := pb-session-try-r0-cst-reuse!)

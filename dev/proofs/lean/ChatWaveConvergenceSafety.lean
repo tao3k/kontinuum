@@ -87,10 +87,10 @@ def gpuIndMoeAdmit
   if fl >= defaultZeroUlpFloorQ16 then
     actK > 0 && resK == actK
   else
-    let flAdmit := if fl >= defaultArgmaxFloorQ16 then fl else if isRoot then 32768 else fl / 2
+    let flAdmit := if fl >= defaultArgmaxFloorQ16 then fl else if fl >= 42598 then (if isRoot then 39322 else fl / 2) else if isRoot then 32768 else fl / 2
     let kAdmit := if fl >= defaultArgmaxFloorQ16 then kMin else if isRoot then (if kMin > 1 then kMin - 1 else 1) else 1
     let t1Ok := if isRoot then top1Res else true
-    let bklMass := fl < defaultArgmaxFloorQ16 && resK >= kMin && totW > 0 && resW * 65536 >= totW * fl
+    let bklMass := fl < 42598 && resK >= kMin && totW > 0 && resW * 65536 >= totW * fl
     bklMass || (t1Ok && resK >= kAdmit && resK > 0 && totW > 0 && resW * 65536 >= totW * flAdmit)
 
 /-- `LCC-3a`: Pure-GQA Anchor Split Elimination (`live-prefill-gqa-anchor-split-needed?`). -/
@@ -244,23 +244,37 @@ theorem lcc2_gpu_ind_argmax_requires_top1_and_floor
     top1Res = true ∧ resW * 65536 >= totW * fl := by
   unfold gpuIndMoeAdmit at hAdmit
   have hNotZ : ¬(fl >= defaultZeroUlpFloorQ16) := by omega
-  have hNotBkl : ¬(fl < defaultArgmaxFloorQ16) := by omega
+  have hNotBkl : ¬(fl < 42598) := by
+    unfold defaultArgmaxFloorQ16 at hLo
+    omega
   simp [hNotZ, hLo, hNotBkl] at hAdmit
   exact ⟨hAdmit.1.1.1.1, hAdmit.2⟩
 
-/-- `LCC-2e`: Harmonized GPU `mg_moe_gu_ind` under `BoundedKl` (`fl < 52429`) unconditionally
+/-- `LCC-2d2`: Root `B = 1` Top-1 protection (`42598 <= fl < 65536`, including `45430`)
+    strictly requires `top1Res = true` on root row `b = 0` (zero Top-1 drops in 1-CB!). -/
+theorem lcc2_gpu_ind_b1_requires_top1
+    (fl actK resK kMin resW totW : Nat) (top1Res : Bool)
+    (hLo : fl >= 42598) (hHi : fl < defaultZeroUlpFloorQ16)
+    (hAdmit : gpuIndMoeAdmit fl actK resK kMin resW totW true top1Res = true) :
+    top1Res = true := by
+  unfold gpuIndMoeAdmit at hAdmit
+  have hNotZ : ¬(fl >= defaultZeroUlpFloorQ16) := by omega
+  have hNotBkl : ¬(fl < 42598) := by omega
+  simp [hNotZ, hNotBkl] at hAdmit
+  exact hAdmit.1.1.1.1
+
+/-- `LCC-2e`: Harmonized GPU `mg_moe_gu_ind` under think/spec `BoundedKl` (`fl < 42598`) unconditionally
     admits resident-only execution whenever `resK >= kMin` and `resW * 65536 >= totW * fl`,
     eliminating false-positive superblock rollbacks even when `top1Res = false`. -/
 theorem lcc2_gpu_ind_bkl_resident_mass_eliminates_false_miss
     (fl actK resK kMin resW totW : Nat) (isRoot top1Res : Bool)
-    (hFl : fl < defaultArgmaxFloorQ16)
+    (hFl : fl < 42598)
     (hK : resK >= kMin)
     (hTot : totW > 0)
     (hMass : resW * 65536 >= totW * fl) :
     gpuIndMoeAdmit fl actK resK kMin resW totW isRoot top1Res = true := by
   unfold gpuIndMoeAdmit
   have hNotZ : ¬(fl >= defaultZeroUlpFloorQ16) := by
-    unfold defaultArgmaxFloorQ16 at hFl
     unfold defaultZeroUlpFloorQ16
     omega
   simp [hNotZ, hFl, hK, hTot, hMass]
@@ -380,6 +394,14 @@ theorem red_neg_lcc2_argmax_low_cap_single_cb_refuted :
 theorem red_neg_lcc2b_gpu_ind_bkl_vs_argmax_separation :
     gpuIndMoeAdmit 39322 8 4 3 65 100 true false = true ∧
     gpuIndMoeAdmit 52429 8 4 3 85 100 true false = false := by
+  native_decide
+
+/-- `[RED-NEG-LCC-2c]`: Root `B = 1` Top-1 protection (`fl >= 42598`, e.g. `45430`)
+    STRICTLY rejects Top-1 drops and sub-60% mass while admitting Top-1-resident `>= 60%` `1-CB`! -/
+theorem red_neg_lcc2c_gpu_ind_b1_top1_drop_refuted :
+    gpuIndMoeAdmit 45430 8 7 3 80 100 true false = false ∧
+    gpuIndMoeAdmit 45430 8 4 3 55 100 true true = false ∧
+    gpuIndMoeAdmit 45430 8 4 3 62 100 true true = true := by
   native_decide
 
 /-- `[RED-NEG-LCC-3]`: Cold-boot Turn 1 (`liveN=0, cap=64`) CANNOT compact bulk prefill to 6 cold experts

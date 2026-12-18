@@ -79,7 +79,8 @@
                                        (rl-opt #f)
                                        (tl-opt #f)
                                        (pdrv-opt #f)
-                                       (emmu-opt #f))
+                                       (emmu-opt #f)
+                                       (yuanxu-features-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -273,6 +274,10 @@
     (when tl-h   (hash-put! root "topic_lifecycle" tl-h))
     (when pw-h   (hash-put! root "prewired_moe" pw-h))
     (when em-h   (hash-put! root "emmu_org_gql" em-h))
+    (when (pair? yuanxu-features-opt)
+      (hash-put! root "yuanxu_features"
+        (map (lambda (s) (if (symbol? s) (symbol->string s) (if (string? s) s "")))
+             yuanxu-features-opt)))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

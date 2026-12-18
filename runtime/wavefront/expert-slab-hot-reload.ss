@@ -627,8 +627,8 @@
       (else
        (let* ((m        (vector-length lvec))
               (ends     (expert-slab-ind-table-layer-end-ops tbl))
-              (fl-root  (single-cb-row-floor-q16 B 0 fl-eff fl-eff))
-              (fl-spec  (single-cb-row-floor-q16 B 1 fl-eff fl-eff))
+              (fl-root  (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16))
+              (fl-spec  (single-cb-row-floor-q16 B 1 fl-eff res-floor-q16))
               (bx       (expert-slab-ind-table-b-x tbl))
               (savex    (expert-slab-ind-table-save-x-buf tbl))
               (xbytes   (fx* B (fx* (expert-slab-ind-table-H tbl) 4)))

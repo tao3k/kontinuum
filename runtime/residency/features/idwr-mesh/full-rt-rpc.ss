@@ -70,6 +70,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
+        "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx
                  full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -199,6 +200,7 @@
       (set! (full-rt-worker-ctx-mimo-gdn-pool st) #f)
       (set! (full-rt-worker-ctx-actuator st) #f)
       (when cur-rt
+        (full-rt-wave-session-release! (model-session-graph cur-rt))
         (%full-rt-rpc-step! "swap-session-close" (lambda () (model-session-close! cur-rt)))
         (set! (full-rt-worker-ctx-rt st) #f))
       (close-moe-fn)
@@ -633,38 +635,49 @@
                                                        (and pdrv-d #t) #t 0
                                                        (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
                                                               (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-                                            (ans-rk (if (and think-val (%feat think-oopp allow-think-bkl?)) (fxmax dec-rk0 1) dec-rk0))
+                                            (wide-uma? (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
+                                                         (or (not pdrv-d) (not (pre-wired-pool-state? pl))
+                                                             (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) 0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))))
+                                            (ans-rk (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma?) (fxmax dec-rk0 1) dec-rk0))
                                             (tg     (%feat think-oopp create-stream-guard prog think-val ans-rk
                                                       (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
                                                       (lambda (toks) (model-session-decode-tokens->string rt toks))))
                                             (dec-rk (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0))
                                             (dec-fl (rk->c dec-rk))
                                             (_sync  (when (and pdrv-d (not think-val)) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
-                                            (pdrv-cb (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
-                                                       (and pdrv-d (or (not (pre-wired-pool-state? pl)) (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) dec-rk0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum))) pdrv-d)))
+                                            (pdrv-cb (and pdrv-d (or wide-uma? (fx>= dec-rk0 1)) pdrv-d))
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))
                                             (_tg (atomic-box-set! tg-box tg))
-                                            (_tj (decode-engine-attach-trace-jit-bridge! eng (%feat idwr-span-stream ensure-trace-jit-locked! st)))
+                                            (tjb (%feat idwr-span-stream ensure-trace-jit-locked! st))
+                                            (_tj (decode-engine-attach-trace-jit-bridge! eng tjb))
                                             (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
                                             (_cb (when cb (entropy-certificate-bridge-reset! cb) (atomic-box-set! cb-box cb) (decode-engine-attach-cert-bridge! eng cb)))
-                                            (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st))) (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt)))))
+                                            (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st))) (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
+                                            (greedy? (fl<= temp 1e-4))
+                                            (eos-ids (model-session-eos-ids rt))
+                                            (run-pass!
+                                              (lambda (tok0 hist0 rem0 sd0 sfn)
+                                                (if greedy?
+                                                  (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)))
+                                                  (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 emit-token! flush-wave! #f sfn)))
+                                                    (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t)
+                                                            (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t)
+                                                            (decode-telemetry-elapsed-ms t)))))))
                                        (try
-                                         (let* ((tel (decode-engine-run! eng first-in-tok hist-ids max-toks temp seed emit-token! flush-wave! #f
-                                                                         (lambda () (or (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat think-oopp force-close-ready? tg)))))
-                                                (em0 (decode-telemetry-tokens-emitted tel)) (w0 (decode-telemetry-waves tel))
-                                                (dp0 (decode-telemetry-draft-proposed tel)) (da0 (decode-telemetry-draft-accepted tel)) (ms0 (decode-telemetry-elapsed-ms tel))
+                                         (let* ((v0  (run-pass! first-in-tok hist-ids max-toks seed
+                                                                (lambda () (or (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat think-oopp force-close-ready? tg)))))
+                                                (em0 (vector-ref v0 0)) (w0 (vector-ref v0 1)) (dp0 (vector-ref v0 2)) (da0 (vector-ref v0 3)) (ms0 (vector-ref v0 4))
                                                 (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (atomic-box-ref broken?)) (fx> (fx- max-toks em0) 2))
                                                         (let-values (((cl-tok cl-n) (%feat think-oopp force-close! tg tenc emit-token!)))
                                                           (flush-wave!)
                                                           (if (and (fx>= cl-tok 0) (fx> cl-n 0))
                                                             (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
-                                                                   (t2   (decode-engine-run! eng cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 temp (+ seed 1000) emit-token! flush-wave! #f
-                                                                                             (lambda () (%feat idwr-natural-fork trigger-b-ready? tb-st)))))
-                                                              (vector (fx+ em0 (fx+ cl-n (decode-telemetry-tokens-emitted t2))) (fx+ w0 (fx+ 1 (decode-telemetry-waves t2)))
-                                                                      (fx+ dp0 (decode-telemetry-draft-proposed t2)) (fx+ da0 (decode-telemetry-draft-accepted t2))
-                                                                      (fl+ ms0 (decode-telemetry-elapsed-ms t2))))
+                                                                   (v2   (run-pass! cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 (+ seed 1000)
+                                                                                    (lambda () (%feat idwr-natural-fork trigger-b-ready? tb-st)))))
+                                                              (vector (fx+ em0 (fx+ cl-n (vector-ref v2 0))) (fx+ w0 (fx+ 1 (vector-ref v2 1)))
+                                                                      (fx+ dp0 (vector-ref v2 2)) (fx+ da0 (vector-ref v2 3)) (fl+ ms0 (vector-ref v2 4))))
                                                             #f))
                                                         #f))
                                                 (em-f (if tel2 (vector-ref tel2 0) em0)) (w-f (if tel2 (vector-ref tel2 1) w0))
@@ -695,7 +708,7 @@
                                  (egov-opt (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
                                  (cb-opt (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
                                  (meta-u8 (let-values (((adv tot cur res) (%feat idwr-span-stream wiring-stats st)) ((swp prs) (%live-swap-pressure)))
-                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)))))
+                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)) (full-rt-enabled-features))))
                                  (meta-len (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
                               (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
@@ -726,7 +739,10 @@
 
 (def (full-rt-direct-host-close! host)
   (let ((st (.@ host full-rt-state)))
-    (when st (full-rt-worker-close! st)))
+    (when st
+      (let ((rt (full-rt-worker-ctx-rt st)))
+        (when rt (full-rt-wave-session-release! (model-session-graph rt))))
+      (full-rt-worker-close! st)))
   (atomic-box-set! (.@ host active-slot-box) 0))
 
 (def (full-rt-direct-dispatch-frame! host conn req op seq) => :boolean
