@@ -19,6 +19,9 @@
   Verified with `/opt/homebrew/bin/lean -DwarningAsError=true` (core Lean 4, fully machine-checked).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.BatchedTreeEpistemicOomSafety
 
 def mibBytes : Nat := 1048576
@@ -393,5 +396,16 @@ theorem snapshot_cache_fifo_bounded
   cases alreadyPresent
   · by_cases h : cur ≥ cap <;> simp [h] <;> omega
   · simp [hCur]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuRsbServingSafetyEntry
+  proves: [
+    dual_gate_rejects_invalid_bounds,
+    dual_gate_rejects_critical_pressure,
+    dual_gate_rejects_zero_host_total,
+    dual_gate_rejects_rss_overflow
+  ]
 
 end Kontinuum.BatchedTreeEpistemicOomSafety

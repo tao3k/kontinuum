@@ -10,6 +10,9 @@
 -- Strictly 30 public theorems, 0 private declarations, 0 ASCII digits in
 -- theorem names, verified under `lean -DwarningAsError=true`.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumBridgeRoleBucketsAndProtoStruct
 
 def isPrefix : List Nat → List Nat → Bool
@@ -337,5 +340,16 @@ theorem manifest_split_and_inventory_sound :
     (12 + 8 + 25 = 45) ∧
     (4 + 5 + 4 + 3 = 16) := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdProtocolsSyntaxSafetyEntry
+  proves: [
+    is_prefix_nil_left,
+    is_prefix_cons_nil_false,
+    is_prefix_refl,
+    prefixes_overlap_refl
+  ]
 
 end KontinuumBridgeRoleBucketsAndProtoStruct

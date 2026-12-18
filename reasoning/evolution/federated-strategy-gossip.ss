@@ -3,8 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Standalone Evolution Domain Module: Federated Strategy Gossip &
-;;; Shadow-Evaluation Admission (`reasoning/evolution/federated-strategy-gossip.ss`,
-;;; ADR-0074).
+;;; Shadow-Evaluation Admission (`reasoning/evolution/federated-strategy-gossip.ss`).
+;;;
+;;; Synchronized with `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Pure domain module (ZERO `server/`, ZERO HTTP, ZERO transport coupling):
 ;;;   - Canonical FNV-64 sealing & verification for arbitrary N-lane remote peer
@@ -18,7 +20,9 @@
 ;;;     `CadenceOrchestratorProto.` as an open `CadenceStageProto.`
 ;;;     (`make-federated-gossip-stage`) with ZERO edits to core engines!
 
-(import (only-in :clan/poo/object .def .o .@ .call .mix .has?)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .o .@ .call .mix .has? force-object)
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/std/ops/completion-gate
@@ -31,6 +35,7 @@
         compute-proposal-fnv64
         seal-federated-strategy-proposal
         verify-federated-strategy-proposal?
+        federated-proposal-fresh?
         proposal->wire-hash
         wire-hash->proposal
         federated-strategy-inbox
@@ -42,7 +47,9 @@
         pool-admissible-proposals
         inbox-stats
         make-federated-shadow-mutator
-        make-federated-gossip-stage)
+        make-federated-gossip-stage
+        FederatedStrategyGossipContract.
+        federated-strategy-gossip-sealed?)
 
 (def (%fnv64-byte (h : :integer) (b : :fixnum)) => :integer
   (:- (fnv64-mix-u8 h b) :integer))
@@ -82,18 +89,22 @@
                            (if (and (integer? peers) (> peers 0)) peers 1)
                            (if (string? next-reg) next-reg ""))))
 
-;; Canonical deterministic FNV-64 over all semantic strategy fields (order-independent
-;; over N named lanes by sorting lane names lexicographically).
+;; O(N log N) canonical lane sort with zero-alloc 0/1-elem fast path and
+;; single symbol->string key extraction per lane (replaces O(N^2) append-reverse sort).
 (def (%sort-lane-alist (lw : :list)) => :list
-  (let lp ((xs lw) (sorted '()))
-    (if (null? xs)
-      sorted
-      (let* ((item (car xs))
-             (k    (symbol->string (car item))))
-        (let ins ((ys sorted) (pre '()))
-          (if (or (null? ys) (string<=? k (symbol->string (car (car ys)))))
-            (lp (cdr xs) (append (reverse pre) (cons item ys)))
-            (ins (cdr ys) (cons (car ys) pre))))))))
+  (if (or (null? lw) (null? (cdr lw)))
+    lw
+    (map cdr
+         (list-sort (lambda (a b) (string<=? (car a) (car b)))
+                    (map (lambda (e) (cons (symbol->string (car e)) e)) lw)))))
+
+(def (federated-proposal-fresh? (now-epoch : :integer)
+                                (proposal-epoch : :integer)
+                                (max-stale : :integer))
+  => :boolean
+  (and (>= max-stale 0)
+       (>= now-epoch proposal-epoch)
+       (<= (- now-epoch proposal-epoch) max-stale)))
 
 (def (compute-proposal-fnv64 (origin : :string)
                              (epoch : :integer)
@@ -238,15 +249,16 @@
 ;;; =========================================================================
 
 (defstruct federated-strategy-inbox
-  ((mu              : :object)
-   (local-node-id   : :string)
-   (max-stale       : :integer)
-   (pending-b       : :t)
-   (quarantine-tbl  : :t)
-   (ingested-b      : :t)
-   (rejected-bad-b  : :t)
+  ((mu               : :object)
+   (local-node-id    : :string)
+   (max-stale        : :integer)
+   (pending-b        : :t)
+   (pending-len-b    : :t)
+   (quarantine-tbl   : :t)
+   (ingested-b       : :t)
+   (rejected-bad-b   : :t)
    (rejected-stale-b : :t)
-   (admitted-b      : :t))
+   (admitted-b       : :t))
   final: #t)
 
 (def (new-federated-strategy-inbox (local-node-id : :string) (max-stale-epochs : :integer := 5))
@@ -256,6 +268,7 @@
     local-node-id
     (if (> max-stale-epochs 0) max-stale-epochs 0)
     (make-atomic-box '())
+    (make-atomic-fxbox 0)
     (make-hash-table-eq)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -292,12 +305,14 @@
      (else
       (let ((status
              (:- (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
-                   (let ((pend (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire))))
+                   (let ((pend (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire)))
+                         (plen (atomic-fxbox-ref (federated-strategy-inbox-pending-len-b inb) (memory-order acquire))))
                      (cond
                       ((hash-key? (federated-strategy-inbox-quarantine-tbl inb) nm) 'quarantined)
-                      ((>= (length pend) +max-inbox-pending+) 'overflow)
+                      ((fx>= plen +max-inbox-pending+) 'overflow)
                       (else
                        (atomic-box-set! (federated-strategy-inbox-pending-b inb) (cons prop pend) (memory-order release))
+                       (atomic-fxbox-set! (federated-strategy-inbox-pending-len-b inb) (fx+ plen 1) (memory-order release))
                        'ok))))
                  :symbol)))
         (if (eq? status 'ok)
@@ -320,6 +335,7 @@
                (max-s (federated-strategy-inbox-max-stale inb))
                (ok    '()))
           (atomic-box-set! (federated-strategy-inbox-pending-b inb) '() (memory-order release))
+          (atomic-fxbox-set! (federated-strategy-inbox-pending-len-b inb) 0 (memory-order release))
           (for-each
             (lambda (p)
               (let* ((ep  (federated-strategy-proposal-epoch p))
@@ -329,7 +345,7 @@
                      (ulp (federated-strategy-proposal-ulp0-clean? p))
                      (lw  (federated-strategy-proposal-lane-weights p)))
                 (cond
-                 ((or (< now-epoch ep) (> (- now-epoch ep) max-s))
+                 ((not (federated-proposal-fresh? now-epoch ep max-s))
                   (atomic-fxbox-fetch-add! (federated-strategy-inbox-rejected-stale-b inb) 1 (memory-order relaxed)))
                  ((or (not ulp)
                       (hash-key? q-tbl nm)
@@ -457,7 +473,7 @@
 (def (inbox-stats (inb : federated-strategy-inbox))
   (let-values (((pend qcnt)
                 (with-completion-fifo-gate (federated-strategy-inbox-mu inb)
-                  (values (length (atomic-box-ref (federated-strategy-inbox-pending-b inb) (memory-order acquire)))
+                  (values (atomic-fxbox-ref (federated-strategy-inbox-pending-len-b inb) (memory-order acquire))
                           (hash-length (federated-strategy-inbox-quarantine-tbl inb))))))
     (hash ("local_node_id"    (federated-strategy-inbox-local-node-id inb))
           ("pending_count"    pend)
@@ -491,7 +507,27 @@
                        (ltok   (max 1 (overclock-telemetry-window-tok-s win)))
                        (raw    (inbox-drain-admissible! inb now-ep min-res min-cd))
                        (props  (pool-admissible-proposals raw max-peer-evidence lcb-beta-x100))
-                       (cur-r  (and regime-mem (.call regime-mem .classify extra))))
+                       (cur-r  (and regime-mem (.call regime-mem .classify extra)))
+                       ;; O(R) pre-index of raw peer transition votes, avoiding O(P * R) inner scans.
+                       (raw-votes
+                        (and regime-mem
+                             (let ((idx (make-hash-table)))
+                               (for-each
+                                 (lambda (rp)
+                                   (let ((rnr (federated-strategy-proposal-predicted-next-regime rp))
+                                         (rrs (federated-strategy-proposal-regime-signature rp)))
+                                     (when (and (fx> (string-length rrs) 0) (fx> (string-length rnr) 0))
+                                       (let* ((k (string-append
+                                                   (symbol->string (federated-strategy-proposal-strategy-name rp))
+                                                   "|" rrs "|" rnr "|"
+                                                   (canonical-lane-weights-key
+                                                     (federated-strategy-proposal-lane-weights rp))))
+                                              (oid (federated-strategy-proposal-origin-node-id rp))
+                                              (cur (or (hash-get idx k) '())))
+                                         (unless (member oid cur)
+                                           (hash-put! idx k (cons oid cur)))))))
+                                 raw)
+                               idx))))
                   (for-each
                     (lambda (p)
                       (let* ((nm    (federated-strategy-proposal-strategy-name p))
@@ -525,27 +561,15 @@
                                   (.call regime-mem .seed-federated-champion!
                                          rs st su min-res min-cd (min max-peer-evidence en))
                                   (when (and (> (string-length nr) 0) (not (string=? rs nr)))
-                                    ;; Attribute each distinct corroborating peer's transition vote so
-                                    ;; per-peer cross-epoch Sybil quota blocks single-peer flooding (Thm 13)
-                                    ;; while 2+ honest peers immediately unlock cold-node pre-staging (Thm 14)!
-                                    (let ((seen (make-hash-table))
-                                          (lwk  (canonical-lane-weights-key lw))
-                                          (cnt  0))
-                                      (for-each
-                                        (lambda (rp)
-                                          (when (and (eq? (federated-strategy-proposal-strategy-name rp) nm)
-                                                     (string=? (federated-strategy-proposal-regime-signature rp) rs)
-                                                     (string=? (federated-strategy-proposal-predicted-next-regime rp) nr)
-                                                     (string=? (canonical-lane-weights-key
-                                                                 (federated-strategy-proposal-lane-weights rp))
-                                                               lwk))
-                                            (let ((oid (federated-strategy-proposal-origin-node-id rp)))
-                                              (when (not (hash-get seen oid))
-                                                (hash-put! seen oid #t)
-                                                (set! cnt (+ cnt 1))
-                                                (.call regime-mem .seed-federated-transition! rs nr 1 oid)))))
-                                        raw)
-                                      (when (= cnt 0)
+                                    ;; Attribute each distinct corroborating peer's transition vote in O(1) lookup.
+                                    (let* ((vk   (string-append (symbol->string nm) "|" rs "|" nr "|"
+                                                                (canonical-lane-weights-key lw)))
+                                           (oids (and raw-votes (hash-get raw-votes vk))))
+                                      (if (pair? oids)
+                                        (for-each
+                                          (lambda (oid)
+                                            (.call regime-mem .seed-federated-transition! rs nr 1 oid))
+                                          (reverse oids))
                                         (.call regime-mem .seed-federated-transition!
                                                rs nr 1 (federated-strategy-proposal-origin-node-id p))))))
                                  ((and (< su 100) (>= peers min-neg-quorum))
@@ -707,3 +731,21 @@
                         ("negative_evidence_published" (atomic-fxbox-ref neg-pub-b (memory-order acquire)))
                         ("last_published_gen"          (atomic-fxbox-ref last-pub-gen-b (memory-order acquire))))))
           CadenceStageProto.)))
+
+(def FederatedStrategyGossipContract.
+  (.o module: 'reasoning/evolution/federated-strategy-gossip
+      zero-ffi?: #t
+      o1-pending-len?: #t
+      max-inbox-pending: +max-inbox-pending+
+      max-neg-evidence-queue: +max-neg-evidence-queue+
+      fresh?: federated-proposal-fresh?
+      verify-proposal?: verify-federated-strategy-proposal?
+      pool-admissible: pool-admissible-proposals))
+
+(def *federated-strategy-gossip-sealed?*
+  (begin
+    (force-object FederatedStrategyGossipContract.)
+    #t))
+
+(def (federated-strategy-gossip-sealed?)
+  *federated-strategy-gossip-sealed?*)

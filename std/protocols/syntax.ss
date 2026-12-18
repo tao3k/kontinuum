@@ -3,27 +3,40 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; High-Level Hygienic Gerbil Macros for `Std.Protocols`
-;;; (`std/protocols/syntax.ss`, ADR-0202 Wave-15).
+;;; (`std/protocols/syntax.ss`).
+;;;
+;;; Synchronized with `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
+;;; and `docs/20-29-contributing/22.01-poo-composite-operators-and-strata.org`.
 ;;;
 ;;; Strictly structural syntax sugar that CANNOT be expressed via keyword-slot
-;;; inheritance (`docs/architecture/poo-mop-coding-style.org §2.3`):
+;;; inheritance:
 ;;;   1. `defprotocol-snapshot`: Emits a Plane-3 `defstruct ... final: #t`,
 ;;;      a `:std/encoding/json` `{:json ...}` `defmethod` backed by `:std/list/walist`
 ;;;      (zero hand-written JSON strings!), and a fail-closed `make-<name>/checked`
 ;;;      constructor in one concise declarative form.
 ;;;   2. `defpipeline-chain`: Compiles a sequence of epistemic stages into a
 ;;;      zero-closure short-circuiting unboxed evaluation chain.
+;;;   3. `defmethod/tracked`: CLOS `.defmethod` + lock-free atomic epoch bump.
 ;;;
 ;;; Strictly ZERO C/FFI imports.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/list/walist
+        (only-in :clan/poo/object .o force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defmethod)
         "types.ss")
 
 (export defprotocol-snapshot
         defpipeline-chain
-        defmethod/tracked)
+        defmethod/tracked
+        protocol-pipeline-short-circuit
+        protocol-pipeline-reject
+        protocol-pipeline-result-tag
+        protocol-snapshot-json-key-valid?
+        StdProtocolsSyntaxContract.
+        protocol-syntax-sealed?)
 
 (begin-syntax
   (def (%stx-id ctx . parts)
@@ -55,6 +68,25 @@
            (f-names (map (lambda (fs) (car (syntax->list fs))) f-list))
            (j-keys  (map (lambda (fs) (cadr (syntax->list fs))) f-list))
            (preds   (map (lambda (fs) (caddr (syntax->list fs))) f-list))
+           (_check-nonempty
+            (when (null? f-list)
+              (raise-syntax-error 'defprotocol-snapshot "snapshot requires at least one field" stx name-stx)))
+           (_check-unique
+            (let ((seen (make-hash-table-eq)))
+              (for-each
+                (lambda (fn)
+                  (let ((sym (syntax->datum fn)))
+                    (when (hash-key? seen sym)
+                      (raise-syntax-error 'defprotocol-snapshot "duplicate snapshot field" stx fn))
+                    (hash-put! seen sym #t)))
+                f-names)))
+           (_check-jkeys
+            (for-each
+              (lambda (jk)
+                (let ((d (syntax->datum jk)))
+                  (unless (or (eq? d #f) (and (string? d) (fx> (string-length d) 0)))
+                    (raise-syntax-error 'defprotocol-snapshot "json key must be #f or non-empty string" stx jk))))
+              j-keys))
            (ctor    (%stx-id name-stx "make-" name-stx))
            (chk     (%stx-id name-stx "make-" name-stx "/checked"))
            (accs    (map (lambda (fn) (%stx-id name-stx name-stx "-" fn)) f-names))
@@ -116,13 +148,12 @@
      (with-syntax ((fn-name #'fn-name)
                    (ctx-var #'ctx-var)
                    (expanded
-                    (let expand-stages ((c #'ctx-var) (rest (syntax->list #'(stage0 stage ...))))
+                    (let expand-stages ((rest (syntax->list #'(stage0 stage ...))))
                       (if (null? rest)
-                        c
-                        (with-syntax ((c c)
-                                      (cur (car rest))
-                                      (body (expand-stages #'ctx-var (cdr rest))))
-                          #'(let ((res (let ((ctx-var c)) cur)))
+                        #'ctx-var
+                        (with-syntax ((cur (car rest))
+                                      (body (expand-stages (cdr rest))))
+                          #'(let ((res cur))
                               (cond
                                 ((and (pair? res) (eq? (car res) 'short-circuit))
                                  (cdr res))
@@ -152,3 +183,38 @@
          (lambda ()
            (.defmethod (gf-name arg ...) body ...)
            (clos-bump-epoch! 'gf-name))))))
+
+(def (protocol-pipeline-short-circuit val)
+  (cons 'short-circuit val))
+
+(def (protocol-pipeline-reject reason)
+  (if (or (symbol? reason) (and (string? reason) (fx> (string-length reason) 0)))
+    (cons 'reject reason)
+    (cons 'reject 'invalid-reject-reason)))
+
+(def (protocol-pipeline-result-tag res)
+  (cond
+   ((and (pair? res) (eq? (car res) 'short-circuit)) 'short-circuit)
+   ((and (pair? res) (eq? (car res) 'reject))        'reject)
+   (else 'continue)))
+
+(def (protocol-snapshot-json-key-valid? k)
+  (or (eq? k #f) (and (string? k) (fx> (string-length k) 0))))
+
+(def StdProtocolsSyntaxContract.
+  (.o module: 'std/protocols/syntax
+      zero-ffi?: #t
+      zero-closure-pipeline?: #t
+      fail-closed-snapshot-validation?: #t
+      short-circuit-ctor: protocol-pipeline-short-circuit
+      reject-ctor: protocol-pipeline-reject
+      result-tag: protocol-pipeline-result-tag
+      json-key-valid?: protocol-snapshot-json-key-valid?))
+
+(def *protocol-syntax-sealed?*
+  (begin
+    (force-object StdProtocolsSyntaxContract.)
+    #t))
+
+(def (protocol-syntax-sealed?)
+  *protocol-syntax-sealed?*)

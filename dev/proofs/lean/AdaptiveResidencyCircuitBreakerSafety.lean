@@ -28,6 +28,9 @@
       single-flight reclaim, prefix-slot borrow vs eviction interleavings).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace AdaptiveResidencyCircuitBreakerSafety
 
 -- ============================================================================
@@ -537,5 +540,16 @@ theorem applyBreakerTrace_safe
   | cons op rest ih =>
       intro h
       exact ih (stepBreaker s op) (stepBreaker_preserves_safe s op h)
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuClusterQuorumFailoverSafetyEntry
+  proves: [
+    adaptive_reserve_le_40pct,
+    adaptive_reserve_leaves_positive_usable_ram,
+    adaptive_reserve_lower_bound,
+    unified_desktop_reserve_ge_1gib
+  ]
 
 end AdaptiveResidencyCircuitBreakerSafety

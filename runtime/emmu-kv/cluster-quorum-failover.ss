@@ -2,16 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-2 Pure Gerbil-Scheme Runtime Feature for ADR-0143 (purified in ADR-0153):
+;;; Plane-2 Pure Gerbil-Scheme Runtime Feature (`Runtime.emmu +cluster-quorum-failover`):
 ;;;   EMMU Distributed json-proto Cluster Quorum Lease Arbitration,
-;;;   Per-Node Circuit Breaker & Idempotent Two-Phase Handoff Orchestration
-;;;   (`Runtime.emmu +cluster-quorum-failover`).
+;;;   Per-Node Circuit Breaker & Idempotent Two-Phase Handoff Orchestration.
+;;;
+;;; Synchronized with `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Strictly 100% Pure Gerbil-Scheme (ZERO `csrc/ffi-*` imports, ZERO C files,
 ;;; ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256),
 ;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-Multicore.
 
-(import :std/sync/atomic
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .o force-object)
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  +fnv32-offset+ +fnv32-prime+ hex-encode str-ct-equal?)
@@ -72,17 +77,36 @@
   cluster-quorum-telemetry
   cluster-quorum-evaluate-lease-pure
   cluster-quorum-step-circuit-pure
-  cluster-quorum-step-tx-phase-pure)
+  cluster-quorum-step-tx-phase-pure
+  cluster-quorum-tx-action-known?
+  ClusterQuorumFailoverContract.
+  cluster-quorum-failover-sealed?)
 
 (def +cqf-caps-all+ 31)
 (def +cqf-max-cluster-nodes+ 64)
 (def +cqf-u32-max+ 4294967295)
 (def +cqf-tx-domain+
   (u8vector-append (string->utf8 "kontinuum.emmu.cqf.tx.seal.v1") (u8vector 0)))
+(def +cqf-tx-domain-len+ (u8vector-length +cqf-tx-domain+))
+(def +cqf-tx-frame-len+ (fx+ +cqf-tx-domain-len+ 60))
 
-(def (%cqf-put-be32! buf off v) (u8-put-u32-be! buf off v))
-(def (%cqf-put-be64! buf off v) (u8-put-u64-be! buf off v))
-(def (%cqf-ct-hex64=? a b)      (str-ct-equal? a b 64))
+;; O(1) immutable eq? LUTs replacing legacy C-enum integer shims and linear memq scans.
+(def +cqf-cb-state-lut+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'closed #t) (hash-put! t 'open #t) (hash-put! t 'half-open #t) t))
+(def +cqf-cb-event-lut+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'success #t) (hash-put! t 'failure #t) (hash-put! t 'probe-tick #t) t))
+(def +cqf-tx-phase-lut+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'idle #t) (hash-put! t 'prepared #t)
+    (hash-put! t 'committed #t) (hash-put! t 'aborted #t) t))
+(def +cqf-tx-action-code-lut+
+  (let ((t (make-hash-table-eq)))
+    (hash-put! t 'prepare 1) (hash-put! t 'commit 2) (hash-put! t 'abort 3) t))
+
+(def (cluster-quorum-tx-action-known? action)
+  (and (symbol? action) (hash-key? +cqf-tx-action-code-lut+ action)))
 
 (def (cluster-quorum-failover-caps)
   +cqf-caps-all+)
@@ -110,8 +134,8 @@
 (def (cluster-quorum-step-circuit-pure
        cur-state failures ft opened-at cd now-ms probe-inflight? event)
   (cond
-   ((or (not (memq cur-state '(closed open half-open)))
-        (not (memq event '(success failure probe-tick)))
+   ((or (not (hash-key? +cqf-cb-state-lut+ cur-state))
+        (not (hash-key? +cqf-cb-event-lut+ event))
         (<= ft 0) (<= cd 0))
     (values #f 400 cur-state 'invalid-arg failures probe-inflight?))
    ((eq? cur-state 'closed)
@@ -148,8 +172,8 @@
     (cond
      ((<= td 0)
       (values #f 403 cur-phase #f 'tenant-zero))
-     ((or (not (memq cur-phase '(idle prepared committed aborted)))
-          (not (memq action '(prepare commit abort)))
+     ((or (not (hash-key? +cqf-tx-phase-lut+ cur-phase))
+          (not (hash-key? +cqf-tx-action-code-lut+ action))
           (and (= req-hi 0) (= req-lo 0)))
       (values #f 400 cur-phase #f 'invalid-arg))
      ((not seal-ok?)
@@ -186,88 +210,22 @@
 (def (cluster-quorum-hash-id s)
   (let* ((str (if (string? s) s (if (symbol? s) (symbol->string s) "")))
          (len (string-length str)))
-    (if (= len 0)
+    (if (fx= len 0)
       0
       (let loop ((i 0) (h +fnv32-offset+))
-        (if (>= i len)
+        (if (fx>= i len)
           (let ((masked (bitwise-and h #x1fffffffffffff)))
             (if (= masked 0) 1 masked))
           (let* ((b (char->integer (string-ref str i)))
                  (x (bitwise-xor h b))
                  (m (bitwise-and (* x +fnv32-prime+) #xffffffffffffff)))
-            (loop (+ i 1) m)))))))
+            (loop (fx+ i 1) m)))))))
 
 (def (cluster-quorum-now-ms)
   (inexact->exact (floor (* (host-clock-now-s) 1000.0))))
 
-(def (%lease-status->sym code)
-  (case code
-    ((1) 'granted)
-    ((2) 'fenced)
-    ((3) 'no-quorum)
-    ((4) 'forbidden)
-    (else 'invalid)))
-
-(def (%cb-state->int sym)
-  (case sym
-    ((closed) 0)
-    ((open) 1)
-    ((half-open) 2)
-    (else 99)))
-
-(def (%int->cb-state code)
-  (case code
-    ((0) 'closed)
-    ((1) 'open)
-    ((2) 'half-open)
-    (else 'open)))
-
-(def (%cb-event->int sym)
-  (case sym
-    ((success) 0)
-    ((failure) 1)
-    ((probe-tick) 2)
-    (else 99)))
-
-(def (%tx-phase->int sym)
-  (case sym
-    ((idle) 0)
-    ((prepared) 1)
-    ((committed) 2)
-    ((aborted) 3)
-    (else 99)))
-
-(def (%int->tx-phase code)
-  (case code
-    ((0) 'idle)
-    ((1) 'prepared)
-    ((2) 'committed)
-    ((3) 'aborted)
-    (else 'aborted)))
-
 (def (%tx-action->int sym)
-  (case sym
-    ((prepare) 1)
-    ((commit) 2)
-    ((abort) 3)
-    (else 99)))
-
-(def (%reason-code->sym code)
-  (case code
-    ((0) 'ok)
-    ((1) 'tenant-zero)
-    ((2) 'invalid-arg)
-    ((3) 'quorum-lost)
-    ((4) 'term-stale)
-    ((5) 'split-brain-conflict)
-    ((6) 'circuit-open)
-    ((7) 'half-open-busy)
-    ((8) 'invalid-tx-transition)
-    ((9) 'digest-conflict)
-    ((10) 'terminal-aborted)
-    ((11) 'seal-mismatch)
-    ((12) 'lease-expired)
-    (else 'invalid-arg)))
+  (or (and (symbol? sym) (hash-get +cqf-tx-action-code-lut+ sym)) 99))
 
 (defstruct QuorumLeaseRecord
   (session-id
@@ -391,14 +349,19 @@
          (td (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0))
          (vg (if (and (integer? votes-granted) (>= votes-granted 0)) votes-granted 0))
          (cv (if (and (integer? conflicting-votes) (>= conflicting-votes 0)) conflicting-votes 0))
-         (cht (if conflicting-higher-term? 1 0))
          (pterm (if (and (integer? proposed-term) (>= proposed-term 0)) proposed-term 0))
          (cand-hash (cluster-quorum-hash-id candidate-node-id)))
     (%with-cqf-lock
       coord
       (lambda ()
-        (if (cluster-quorum-closed? coord)
-          (values #f 503 'fenced 'coordinator-closed #f 0)
+        (cond
+         ((cluster-quorum-closed? coord)
+          (values #f 503 'fenced 'coordinator-closed #f 0))
+         ((not (and (string? session-id) (fx> (string-length session-id) 0)))
+          (set! (ClusterQuorumFailoverCoordinator-leases-rejected coord)
+            (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
+          (values #f 400 'invalid 'invalid-arg #f 0))
+         (else
           (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-leases coord) session-id))
                  (cur-term (if existing (QuorumLeaseRecord-quorum-term existing) 0)))
             ;; Strict cross-tenant lease isolation — a different tenant
@@ -428,7 +391,7 @@
                       (+ (ClusterQuorumFailoverCoordinator-leases-rejected coord) 1))
                     (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
                                        (string-append "cqf-lease-rejected:" (symbol->string reason)))
-                    (values #f http-status lease-status reason existing quorum-needed)))))))))))
+                    (values #f http-status lease-status reason existing quorum-needed))))))))))))
 
 (def (cluster-quorum-active-lease coord session-id)
   (%with-cqf-lock
@@ -503,17 +466,20 @@
     (%with-cqf-lock
       coord
       (lambda ()
-        (let ((cb (hash-get (ClusterQuorumFailoverCoordinator-circuits coord) peer-id)))
-          (if (not cb)
-            #t
-            (let ((st (PeerCircuitBreaker-state cb)))
-              (cond
-                ((eq? st 'closed) #t)
-                ((eq? st 'half-open) (not (PeerCircuitBreaker-probe-inflight? cb)))
-                (else
-                 (>= (- ts (PeerCircuitBreaker-opened-at-ms cb))
-                     (PeerCircuitBreaker-cooldown-ms cb)))))))))))
+        (if (cluster-quorum-closed? coord)
+          #f
+          (let ((cb (hash-get (ClusterQuorumFailoverCoordinator-circuits coord) peer-id)))
+            (if (not cb)
+              #t
+              (let ((st (PeerCircuitBreaker-state cb)))
+                (cond
+                  ((eq? st 'closed) #t)
+                  ((eq? st 'half-open) (not (PeerCircuitBreaker-probe-inflight? cb)))
+                  (else
+                   (>= (- ts (PeerCircuitBreaker-opened-at-ms cb))
+                       (PeerCircuitBreaker-cooldown-ms cb))))))))))))
 
+;; Single-buffer SHA-256 domain-framed seal (zero extra u8vector-append allocation).
 (def (cluster-quorum-compute-tx-seal
        tenant-domain
        session-id
@@ -523,16 +489,18 @@
        digest-hi
        digest-lo
        action)
-  (let ((payload (make-u8vector 60 0)))
-    (%cqf-put-be64! payload 0  (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0))
-    (%cqf-put-be64! payload 8  (cluster-quorum-hash-id session-id))
-    (%cqf-put-be64! payload 16 (cluster-quorum-hash-id source-node-id))
-    (%cqf-put-be64! payload 24 (cluster-quorum-hash-id target-node-id))
-    (%cqf-put-be64! payload 32 (if (and (integer? quorum-term) (>= quorum-term 0)) quorum-term 0))
-    (%cqf-put-be64! payload 40 (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0))
-    (%cqf-put-be64! payload 48 (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0))
-    (%cqf-put-be32! payload 56 (%tx-action->int action))
-    (hex-encode (host-crypto-sha256 (u8vector-append +cqf-tx-domain+ payload)))))
+  (let ((frame (make-u8vector +cqf-tx-frame-len+ 0))
+        (base  +cqf-tx-domain-len+))
+    (subu8vector-move! +cqf-tx-domain+ 0 base frame 0)
+    (u8-put-u64-be! frame base          (if (and (integer? tenant-domain) (>= tenant-domain 0)) tenant-domain 0))
+    (u8-put-u64-be! frame (fx+ base 8)  (cluster-quorum-hash-id session-id))
+    (u8-put-u64-be! frame (fx+ base 16) (cluster-quorum-hash-id source-node-id))
+    (u8-put-u64-be! frame (fx+ base 24) (cluster-quorum-hash-id target-node-id))
+    (u8-put-u64-be! frame (fx+ base 32) (if (and (integer? quorum-term) (>= quorum-term 0)) quorum-term 0))
+    (u8-put-u64-be! frame (fx+ base 40) (if (and (integer? digest-hi) (>= digest-hi 0)) digest-hi 0))
+    (u8-put-u64-be! frame (fx+ base 48) (if (and (integer? digest-lo) (>= digest-lo 0)) digest-lo 0))
+    (u8-put-u32-be! frame (fx+ base 56) (%tx-action->int action))
+    (hex-encode (host-crypto-sha256 frame))))
 
 (def (cluster-quorum-verify-tx-seal
        tenant-domain
@@ -545,12 +513,13 @@
        action
        candidate-hex)
   (and (string? candidate-hex)
-       (= (string-length candidate-hex) 64)
-       (%cqf-ct-hex64=?
+       (fx= (string-length candidate-hex) 64)
+       (str-ct-equal?
          (cluster-quorum-compute-tx-seal
            tenant-domain session-id source-node-id target-node-id
            quorum-term digest-hi digest-lo action)
-         candidate-hex)))
+         candidate-hex
+         64)))
 
 (def (cluster-quorum-step-tx!
        coord
@@ -576,8 +545,15 @@
     (%with-cqf-lock
       coord
       (lambda ()
-        (if (cluster-quorum-closed? coord)
-          (values #f 503 'aborted #f 'coordinator-closed #f)
+        (cond
+         ((cluster-quorum-closed? coord)
+          (values #f 503 'aborted #f 'coordinator-closed #f))
+         ((or (not (and (string? tx-id) (fx> (string-length tx-id) 0)))
+              (not (and (string? session-id) (fx> (string-length session-id) 0))))
+          (set! (ClusterQuorumFailoverCoordinator-tx-rejections coord)
+            (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
+          (values #f 400 'idle #f 'invalid-arg #f))
+         (else
           (let* ((existing (hash-get (ClusterQuorumFailoverCoordinator-txs coord) tx-id))
                  (cur-phase (if existing (HandoffTxRecord-phase existing) 'idle))
                  (identity-ok?
@@ -636,7 +612,7 @@
                         (+ (ClusterQuorumFailoverCoordinator-tx-rejections coord) 1))
                       (%audit-cqf-event! audit-ctrl 'quota-reject td http-status
                                          (string-append "cqf-tx-rejected:" (symbol->string reason)))
-                      (values #f http-status cur-phase #f reason existing))))))))))))
+                      (values #f http-status cur-phase #f reason existing)))))))))))))
 
 (def (cluster-quorum-tx-record coord tx-id)
   (%with-cqf-lock
@@ -663,3 +639,23 @@
         (tx-aborts . ,(ClusterQuorumFailoverCoordinator-tx-aborts coord))
         (tx-idempotent-replays . ,(ClusterQuorumFailoverCoordinator-tx-idempotent-replays coord))
         (tx-rejections . ,(ClusterQuorumFailoverCoordinator-tx-rejections coord))))))
+
+(def ClusterQuorumFailoverContract.
+  (.o module: 'runtime/emmu-kv/cluster-quorum-failover
+      zero-ffi?: #t
+      single-frame-seal?: #t
+      quiescent-close-fence?: #t
+      max-cluster-nodes: +cqf-max-cluster-nodes+
+      caps: +cqf-caps-all+
+      evaluate-lease: cluster-quorum-evaluate-lease-pure
+      step-circuit: cluster-quorum-step-circuit-pure
+      step-tx-phase: cluster-quorum-step-tx-phase-pure
+      tx-action-known?: cluster-quorum-tx-action-known?))
+
+(def *cluster-quorum-failover-sealed?*
+  (begin
+    (force-object ClusterQuorumFailoverContract.)
+    #t))
+
+(def (cluster-quorum-failover-sealed?)
+  *cluster-quorum-failover-sealed?*)

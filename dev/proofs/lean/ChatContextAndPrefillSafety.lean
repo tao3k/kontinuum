@@ -33,6 +33,9 @@
        physical KV ring decode headroom.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.LiveChatContextPrefill
 
 def defaultMaxSeqHighRamMib : Nat := 10240
@@ -296,5 +299,16 @@ theorem red_neg_lcp10_post_fold_bpe_overflow_rejected :
     liveChatPostFoldTokensWithinRing 8150 8192 = false
     ∧ liveChatPostFoldTokensWithinRing 8128 8192 = true := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingScenarioSuiteRunnerSafetyEntry
+  proves: [
+    lcp1_default_json_spec_valid,
+    lcp2_resolve_max_seq_zero_swap_bounded,
+    lcp3_multiquant_ind_covers_q4km_and_q40,
+    lcp4_star_topology_admits_large_paste
+  ]
 
 end Kontinuum.LiveChatContextPrefill

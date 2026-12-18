@@ -2,9 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 Modular Live IoC Serving Adapter for ADR-0118:
+;;; Plane-3 Modular Live IoC Serving Adapter:
 ;;;   Pressure-Resumable Resident Dual-Substrate Silicon Bank
 ;;;   (`server/http-plane/emmu-resumable-silicon-serving.ss`).
+;;;
+;;; Synchronized with `docs/40-49-specs/46.01-single-host-silicon-overlap-and-vsync-serving.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Exposes 4 composable IoC routes (routed via `emmu-unified-serving-plane.ss`
 ;;; and Island-2 of `server/delta-strata/microkernel-serving.ss`):
@@ -13,7 +16,10 @@
 ;;;   - `POST /v1/emmu/sessions/silicon-bank/reap`
 ;;;   - `GET  /v1/emmu/sessions/silicon-bank/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .o force-object)
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/wire/route-contract
@@ -23,7 +29,25 @@
 (export dispatch-emmu-resumable-silicon-route
         reset-emmu-resumable-silicon-serving!
         current-emmu-resumable-silicon-bank
-        current-emmu-resumable-wave-registry)
+        current-emmu-resumable-wave-registry
+        rsb-route-admitted?
+        EmmuResumableSiliconServingContract.
+        emmu-resumable-silicon-serving-sealed?)
+
+;; O(1) immutable closed route-method table: unmatched requests exit before touching singleton state.
+(def +rsb-routes-lut+
+  (let ((t (make-hash-table)))
+    (hash-put! t "/v1/emmu/sessions/silicon-bank/telemetry" "GET")
+    (hash-put! t "/v1/emmu/sessions/silicon-bank/reap"      "POST")
+    (hash-put! t "/v1/emmu/sessions/resumable-wave"         "POST")
+    (hash-put! t "/v1/emmu/sessions/resumable-wave/resume"  "POST")
+    t))
+
+(def (rsb-route-admitted? method path)
+  (and (string? method)
+       (string? path)
+       (let ((want (hash-get +rsb-routes-lut+ path)))
+         (and want (string=? method want)))))
 
 (def *rsb-serving-cell* (create-serving-singleton-cell 'rsb-serving-state 0))
 
@@ -76,10 +100,10 @@
                         (dual-silicon-bank-drain! old-bank)))))
     (void)))
 
+;; Zero-copy JSON envelope helper: callers pass freshly allocated response hashes.
 (def (%rsb-json (ok? : :boolean) (code : :fixnum) ht)
-  (let ((cp (hash-copy ht)))
-    (hash-put! cp "ok" ok?)
-    (values code "application/json" (tl-to-json cp))))
+  (hash-put! ht "ok" ok?)
+  (values code "application/json" (tl-to-json ht)))
 
 (def (%rsb-bank-tel->hash tel)
   (hash ("max_slots" (cdr (assq 'max-slots tel)))
@@ -112,30 +136,32 @@
                                             firewall-quarantined?-fn: (fw-q-fn #f)
                                             bank: (opt-bank #f)
                                             registry: (opt-reg #f))
-  (let* ((st (%ensure-serving-state!))
-         (bk (or opt-bank (car st)))
-         (reg (or opt-reg (cdr st))))
-    (cond
-     ;; GET /v1/emmu/sessions/silicon-bank/telemetry
-     ((and (equal? method "GET")
-           (string=? path "/v1/emmu/sessions/silicon-bank/telemetry"))
-      (let* ((btel (dual-silicon-bank-telemetry bk))
-             (rtel (resumable-wave-registry-telemetry reg))
-             (probe (plan-wave-lifecycle 1 idle-slots: (cdr (assq 'idle-slots btel)))))
-        (%rsb-json #t 200
-          (hash ("hardware_rsb_caps" (resumable-silicon-bank-caps))
-                ("live_avail_mib" (cdr (assq 'live-avail-mib probe)))
-                ("live_pressure_level" (cdr (assq 'live-pressure-level probe)))
-                ("live_probe_ok" (cdr (assq 'live-probe-ok? probe)))
-                ("bank" (%rsb-bank-tel->hash btel))
-                ("registry" (%rsb-reg-tel->hash rtel))))))
+  (if (not (rsb-route-admitted? method path))
+    #f
+    (let* ((st (if (and opt-bank opt-reg) #f (%ensure-serving-state!)))
+           (bk (or opt-bank (car st)))
+           (reg (or opt-reg (cdr st))))
+      (cond
+       ;; GET /v1/emmu/sessions/silicon-bank/telemetry
+       ((string=? path "/v1/emmu/sessions/silicon-bank/telemetry")
+        (let* ((btel (dual-silicon-bank-telemetry bk))
+               (rtel (resumable-wave-registry-telemetry reg))
+               (probe (plan-wave-lifecycle 1 idle-slots: (cdr (assq 'idle-slots btel)))))
+          (%rsb-json #t 200
+            (hash ("hardware_rsb_caps" (resumable-silicon-bank-caps))
+                  ("live_avail_mib" (cdr (assq 'live-avail-mib probe)))
+                  ("live_pressure_level" (cdr (assq 'live-pressure-level probe)))
+                  ("live_probe_ok" (cdr (assq 'live-probe-ok? probe)))
+                  ("bank" (%rsb-bank-tel->hash btel))
+                  ("registry" (%rsb-reg-tel->hash rtel))))))
 
-     ;; POST /v1/emmu/sessions/silicon-bank/reap
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/silicon-bank/reap"))
-      (let ((j (if (= (string-length body) 0) (hash) (tl-parse-json body))))
-        (if (not (hash-table? j))
-            (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
+       ;; POST /v1/emmu/sessions/silicon-bank/reap
+       ((string=? path "/v1/emmu/sessions/silicon-bank/reap")
+        (let ((j (cond ((not (string? body)) #f)
+                       ((fx= (string-length body) 0) (hash))
+                       (else (tl-parse-json body)))))
+          (if (not (hash-table? j))
+              (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
             (let* ((ov-uma?  (if (hash-get j "override_uma") #t #f))
                    (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
                    (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
@@ -166,9 +192,8 @@
                             ("registry" (%rsb-reg-tel->hash (resumable-wave-registry-telemetry reg)))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/resumable-wave"))
-      (let ((j (tl-parse-json body)))
+     ((string=? path "/v1/emmu/sessions/resumable-wave")
+      (let ((j (and (string? body) (tl-parse-json body))))
         (if (not (hash-table? j))
             (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
             (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+)))
@@ -298,9 +323,8 @@
                                     (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave/resume
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/resumable-wave/resume"))
-      (let ((j (tl-parse-json body)))
+     ((string=? path "/v1/emmu/sessions/resumable-wave/resume")
+      (let ((j (and (string? body) (tl-parse-json body))))
         (if (not (hash-table? j))
             (%rsb-json #f 400 (hash ("error" "invalid-json-body")))
             (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+))
@@ -308,7 +332,7 @@
               (cond
                ((or (eq? tenant 'invalid) (not (rsb-valid-tenant-domain? tenant)))
                 (%rsb-json #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
-               ((not (and (string? cid) (> (string-length cid) 0)))
+               ((not (and (string? cid) (fx> (string-length cid) 0)))
                 (%rsb-json #f 400 (hash ("error" "missing-checkpoint-id"))))
                (else
                 (let* ((fw-q? (or (and (procedure? fw-q-fn) (fw-q-fn tenant))
@@ -316,9 +340,10 @@
                        (ov-uma?  (if (hash-get j "override_uma") #t #f))
                        (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
                        (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
-                       (now-ms   (rc-opt-exact-int j "now_ms"
+                       (raw-now  (rc-opt-exact-int j "now_ms" #f 0 +rc-max-ts-ms+))
+                       (now-ms   (if (eq? raw-now #f)
                                    (inexact->exact (floor (* (host-clock-now-s) 1000.0)))
-                                   0 +rc-max-ts-ms+)))
+                                   raw-now)))
                   (if (rc-any-invalid? (list ov-avail ov-press now-ms))
                       (%rsb-json #f 400 (hash ("error" "invalid-resume-parameter")))
                       (let* ((btel (dual-silicon-bank-telemetry bk))
@@ -404,4 +429,21 @@
                                                  ("evicted_idle_slots" ev-now)
                                                  ("bank" (%rsb-bank-tel->hash (dual-silicon-bank-telemetry bk)))))))
                                      (lambda () (dual-silicon-bank-release! bk lease-or-err)))))))))))))))))
-     (else #f))))
+     (else #f)))))
+
+(def EmmuResumableSiliconServingContract.
+  (.o module: 'server/http-plane/emmu-resumable-silicon-serving
+      zero-ffi?: #t
+      zero-singleton-touch-on-miss?: #t
+      zero-copy-json-envelope?: #t
+      route-count: 4
+      route-admitted?: rsb-route-admitted?
+      dispatch: dispatch-emmu-resumable-silicon-route))
+
+(def *emmu-resumable-silicon-serving-sealed?*
+  (begin
+    (force-object EmmuResumableSiliconServingContract.)
+    #t))
+
+(def (emmu-resumable-silicon-serving-sealed?)
+  *emmu-resumable-silicon-serving-sealed?*)

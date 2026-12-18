@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-scenario-suite-runner-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_scenario_suite_runner_safety_spec.qnt",
+  "main": "std_testing_scenario_suite_runner_safety_spec",
+  "sources": [
+    "std/testing/scenario-suite-runner.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "methods-2-assertions-and-parse-corner",
+      "predicate": "admittedMethods == 2 and evaluatedAssertions >= 2 and not(unadmittedMethodObserved) and not(portOobObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unadmitted-method-or-port-oob",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unadmitted-method-or-port-oob-admit",
+      "traceFile": "dev/proofs/attacks/std-testing-scenario-suite-runner-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

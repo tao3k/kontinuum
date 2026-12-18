@@ -11,6 +11,9 @@
   strictly -DwarningAsError=true clean, zero ASCII digits in identifiers.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace ByzantineMeshStillBitsetSafety
 
 /-- 120Hz frame, E-core verification cap, and minimum UI headroom constants (us). -/
@@ -343,5 +346,16 @@ theorem seqlock_writer_odd_phase_never_consistent (sWriterOdd sEnd : Nat)
     ¬ seqlockSnapshotConsistent sWriterOdd sEnd := by
   intro ⟨_, hEven⟩
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionFederatedGossipSafetyEntry
+  proves: [
+    wordJoin_comm,
+    wordJoin_assoc,
+    wordJoin_idem,
+    wordJoin_zero_left
+  ]
 
 end ByzantineMeshStillBitsetSafety

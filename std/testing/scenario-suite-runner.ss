@@ -3,22 +3,27 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Declarative Live-Server Testing Suite Runner & OpenAI HTTP/SSE Client
-;;; (`std/testing/scenario-suite-runner.ss`, Ceiling XXXVI).
+;;; (`std/testing/scenario-suite-runner.ss`).
+;;;
+;;; Synchronized with `docs/20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org`
+;;; and `docs/40-49-specs/44.01-dynamic-config-poo-profiles-and-boot-plan.org`.
 ;;;
 ;;; Communicates declaratively via native Scheme `.ss` & `.json` fixture schemas
-;;; with an ALREADY-RUNNING OpenAI-compatible server strictly over the sealed
+;;; with an ALREADY-RUNNING OpenAI-wire server strictly over the sealed
 ;;; 5-route boundary (`/health`, `/v1/models`, `/metrics`,
 ;;; `/v1/chat/completions`, `/v1/completions`) with ZERO server restarts.
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO Python,
 ;;; native `:std/format` (`%a`/`%w`) rendering.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/sync/atomic :std/encoding/json
         :std/format
         :std/string/misc
         :std/test
         :std/test/base
-        (only-in :clan/poo/object .mix .o)
+        (only-in :clan/poo/object .mix .o force-object)
         :tao3k/kontinuum/std/contracts/objects
         "scenario-suite-contract.ss"
         "scenario-suite-fixture.ss"
@@ -42,7 +47,23 @@
   scenario-suite-report->json-hash
   write-scenario-suite-report-json!
   run-scenario-fixture-suite-in-test-suite!
-  ScenarioTestingSuiteEngine. scenario-suite-runner-fault-count reset-scenario-suite-runner-fault-count!)
+  scenario-http-method-admitted?
+  scenario-parse-http-host-port
+  scenario-parse-http-status-line
+  scenario-evaluate-assertion-pure
+  ScenarioTestingSuiteEngine.
+  scenario-suite-runner-sealed?
+  scenario-suite-runner-fault-count
+  reset-scenario-suite-runner-fault-count!)
+
+(def +scenario-http-methods-lut+
+  (let ((t (make-hash-table)))
+    (hash-put! t "GET" #t)
+    (hash-put! t "POST" #t)
+    t))
+
+(def (scenario-http-method-admitted? method)
+  (and (string? method) (hash-key? +scenario-http-methods-lut+ method)))
 
 (def *scenario-suite-runner-fault-count* (make-atomic-fxbox 0))
 (def (scenario-suite-runner-fault-count) => :fixnum (atomic-fxbox-ref *scenario-suite-runner-fault-count* (memory-order acquire)))
@@ -100,17 +121,27 @@
 
 (def (%parse-http-host-port base-url)
   (let* ((clean (%strip-trailing-slash base-url))
+         (https? (string-prefix? "https://" clean))
          (after (cond
                   ((string-prefix? "http://" clean) (substring clean 7 (string-length clean)))
-                  ((string-prefix? "https://" clean) (substring clean 8 (string-length clean)))
+                  (https? (substring clean 8 (string-length clean)))
                   (else clean)))
          (slash (%str-index-char after #\/ 0))
          (hp    (if slash (substring after 0 slash) after))
-         (colon (%str-index-char hp #\: 0)))
+         (colon (%str-index-char hp #\: 0))
+         (def-port (if https? 443 80)))
     (if colon
-      (values (substring hp 0 colon)
-              (or (string->number (substring hp (fx+ colon 1) (string-length hp))) 80))
-      (values hp (if (string-prefix? "https://" clean) 443 80)))))
+      (let* ((raw-p (string->number (substring hp (fx+ colon 1) (string-length hp))))
+             (port  (if (and (exact-integer? raw-p) (fx> raw-p 0) (fx<= raw-p 65535))
+                      raw-p
+                      def-port)))
+        (values (substring hp 0 colon) port))
+      (values hp def-port))))
+
+(def (scenario-parse-http-host-port base-url)
+  (if (not (string? base-url))
+    (values "" 80)
+    (%parse-http-host-port base-url)))
 
 (def (%parse-http-status-line line)
   (if (not (string? line))
@@ -118,8 +149,12 @@
     (let* ((sp1 (%str-index-char line #\space 0))
            (sp2 (and sp1 (or (%str-index-char line #\space (fx+ sp1 1)) (string-length line)))))
       (if (and sp1 sp2 (fx> sp2 (fx+ sp1 1)))
-        (or (string->number (substring line (fx+ sp1 1) sp2)) 0)
+        (let ((n (string->number (substring line (fx+ sp1 1) sp2))))
+          (if (and (exact-integer? n) (fx>= n 100) (fx<= n 599)) n 0))
         0))))
+
+(def (scenario-parse-http-status-line line)
+  (%parse-http-status-line line))
 
 ;; -------------------------------------------------------------------------
 ;; 1. Live Server Target & Sealed 5-Route OpenAI HTTP/SSE Client (`REQ-DLTS-1`)
@@ -145,6 +180,8 @@
                              (route-path : :string)
                              (payload #f))
   (assert-admitted-scenario-route! route-path)
+  (unless (scenario-http-method-admitted? method)
+    (error "unsupported live-suite HTTP method" method))
   (let* ((url      (format "%a%a" (%strip-trailing-slash (scenario-server-target-base-url target)) route-path))
          (body-u8  (if payload (string->utf8 (json->string payload)) '#u8()))
          (auth-hdr (let ((k (scenario-server-target-api-key target)))
@@ -408,7 +445,7 @@
 (def (%evaluate-assertion (a : scenario-assertion-spec)
                           http-status resp-ht content
                           metrics-before metrics-after
-                          (target #f) (model "openjev-4b") (jcfg-opt #f))
+                          (target #f) (model "") (jcfg-opt #f))
   (let* ((kind (scenario-assertion-spec-kind a))
          (path (scenario-assertion-spec-path a))
          (exp  (scenario-assertion-spec-expected a))
@@ -484,6 +521,11 @@
          (make-scenario-assertion-result kind desc ok? 0 af (if ok? "ok" "unexpected weight reload"))))
       (else
        (make-scenario-assertion-result kind desc #f exp #f "unknown assertion kind")))))
+
+(def (scenario-evaluate-assertion-pure (a : scenario-assertion-spec)
+                                       http-status resp-ht content
+                                       metrics-before metrics-after)
+  (%evaluate-assertion a http-status resp-ht content metrics-before metrics-after #f "" #f))
 
 (def (%fetch-metrics-safe target)
   (with-catch
@@ -571,7 +613,9 @@
                (m-end    (%fetch-metrics-safe target))
                (wr-end   (or (%hpath m-end '("decision_head" "weight_reloads")) 0))
                (tot      (length reports))
-               (pass-n   (length (filter scenario-case-report-passed? reports)))
+               (pass-n   (let lp ((rs reports) (n 0))
+                           (if (null? rs) n
+                               (lp (cdr rs) (if (scenario-case-report-passed? (car rs)) (fx+ n 1) n)))))
                (fail-n   (fx- tot pass-n))
                (tot-ms   (- (%now-ms) t-suite0)))
           (make-scenario-suite-report
@@ -744,3 +788,11 @@
         run-live-suite!: run-scenario-fixture-suite!
         format-report: format-scenario-suite-report)
     AlgorithmEngineBase.))
+
+(def *scenario-suite-runner-sealed?*
+  (begin
+    (force-object ScenarioTestingSuiteEngine.)
+    #t))
+
+(def (scenario-suite-runner-sealed?)
+  *scenario-suite-runner-sealed?*)

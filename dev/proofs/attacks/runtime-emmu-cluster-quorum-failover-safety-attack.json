@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-cluster-quorum-failover-safety",
+  "description": "Adversarial attack claiming a split-brain lease was granted or a closed coordinator allowed peer traffic.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "quorumCaps": 31,
+        "maxNodes": 64,
+        "activeTerm": 0,
+        "txPhase": 0,
+        "splitBrainObserved": false,
+        "closedBypassObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_split_brain_or_closed_bypass",
+      "state": {
+        "quorumCaps": 31,
+        "maxNodes": 64,
+        "activeTerm": 1,
+        "txPhase": 2,
+        "splitBrainObserved": true,
+        "closedBypassObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

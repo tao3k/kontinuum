@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-federated-gossip-safety",
+  "description": "Adversarial attack claiming a tampered FNV-64 proposal or stale/future epoch bypassed the federated gossip inbox.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "inboxCap": 1024,
+        "admittedCount": 0,
+        "pooledPeers": 0,
+        "tamperAdmitObserved": false,
+        "staleAdmitObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_tamper_or_stale_admit",
+      "state": {
+        "inboxCap": 1024,
+        "admittedCount": 1,
+        "pooledPeers": 1,
+        "tamperAdmitObserved": true,
+        "staleAdmitObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
