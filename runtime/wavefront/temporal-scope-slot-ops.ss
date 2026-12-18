@@ -38,6 +38,10 @@
   temporal-scope-stage-unbind-slot!
   temporal-scope-stage-bind-slot!
   temporal-scope-prefill-advise-missing!
+  temporal-scope-advise-bound-layer!
+  temporal-scope-desc-equal?
+  temporal-scope-reconcile-key-hashes
+  temporal-scope-seed-footprint-layers!
   temporal-scope-sync-layer-owners!
   temporal-scope-reconcile-bind-layer!
   temporal-scope-audit-layer-state
@@ -203,6 +207,94 @@
                     (gpu-prog-advise-file-range! prog dp (nd11-slice-byte-off db eid ds) ds)
                     (lp (cdr xs) (fx+ k 1)))
                   (lp (cdr xs) k)))))))))
+  (void))
+
+;; Bind-matched 3-tensor `MADV_WILLNEED` for ONLY the exact `bind-plans` bound on
+;; layer `l`, capped by `adv-cap` (Lean 4 `DHT-9`: zero unbound or over-RAM sync I/O).
+(def (temporal-scope-advise-bound-layer!
+       prog (lay : pre-wired-slab-layer) (bind-plans : :list) (adv-cap : :fixnum)) => :fixnum
+  (if (or (fx<= adv-cap 0) (null? bind-plans))
+    0
+    (let ((gp  (pre-wired-slab-layer-gu-path lay)) (gb (pre-wired-slab-layer-gu-base-off lay)) (gs (pre-wired-slab-layer-gu-stride lay))
+          (sp? (pre-wired-slab-layer-split-gu? lay)) (up (pre-wired-slab-layer-up-path lay)) (ub (pre-wired-slab-layer-up-base-off lay)) (us (pre-wired-slab-layer-up-stride lay))
+          (dp  (pre-wired-slab-layer-dn-path lay)) (db (pre-wired-slab-layer-dn-base-off lay)) (ds (pre-wired-slab-layer-dn-stride lay)))
+      (let lp ((xs bind-plans) (k 0))
+        (if (or (null? xs) (fx>= k adv-cap))
+          k
+          (let ((eid (:- (caar xs) :fixnum)))
+            (gpu-prog-advise-file-range! prog gp (nd11-slice-byte-off gb eid gs) gs)
+            (when sp? (gpu-prog-advise-file-range! prog up (nd11-slice-byte-off ub eid us) us))
+            (gpu-prog-advise-file-range! prog dp (nd11-slice-byte-off db eid ds) ds)
+            (lp (cdr xs) (fx+ k 1))))))))
+
+;; Exact structural equality on `temporal-scope-descriptor` so no-op upserts
+;; never spuriously dirty the `DHT-10` reconcile fast-path.
+(def (temporal-scope-desc-equal?
+       (a : temporal-scope-descriptor) (b : temporal-scope-descriptor)) => :boolean
+  (using ((x a :- temporal-scope-descriptor) (y b :- temporal-scope-descriptor))
+    (and (string=? x.scope-id y.scope-id)
+         (eq? x.scope-kind y.scope-kind)
+         (= x.tenant-hash y.tenant-hash)
+         (fx= x.corpus-epoch y.corpus-epoch)
+         (fx= x.branch-id y.branch-id)
+         (fx= x.authority y.authority)
+         (fx= x.gql-hop y.gql-hop)
+         (fx= x.c4-rank y.c4-rank)
+         (fx= x.turn-age y.turn-age)
+         (fx= x.valid-start y.valid-start)
+         (fx= x.valid-end y.valid-end)
+         (eq? x.closed? y.closed?)
+         (eq? x.defeated? y.defeated?)
+         (eq? x.shadowed? y.shadowed?)
+         (fx= x.demand-slots y.demand-slots)
+         (equal? x.tags y.tags)
+         (equal? x.source-ids y.source-ids))))
+
+;; 2x31-bit deterministic key hash for `DHT-10` same-cut reconcile fast-path.
+(def (temporal-scope-reconcile-key-hashes
+       (req-tenant : :integer) (req-epoch : :fixnum) (req-branch : :fixnum)
+       (query-vt : :fixnum) (lead-vt : :fixnum)
+       (depends-on-edges : :list) (conflict-edges : :list))
+  (let* ((m   #x7fffffff)
+         (mix (lambda (h v) (bitwise-and (fx+ (fx* h 16777619) (bitwise-and v m)) m)))
+         (h1  (mix (mix (mix (mix (mix 216613626 (bitwise-and req-tenant m)) req-epoch) req-branch) query-vt) lead-vt))
+         (h2  (mix (mix (mix (mix 374761393 (bitwise-and (arithmetic-shift req-tenant -31) m)) query-vt) req-epoch) lead-vt)))
+    (for-each
+      (lambda (e)
+        (let ((eh (equal?-hash e)))
+          (set! h1 (mix h1 eh))
+          (set! h2 (mix h2 (fx+ eh 31)))))
+      depends-on-edges)
+    (for-each
+      (lambda (e)
+        (let ((eh (equal?-hash e)))
+          (set! h1 (mix h1 (fx+ eh 97)))
+          (set! h2 (mix h2 eh))))
+      conflict-edges)
+    (values h1 h2)))
+
+(def (temporal-scope-seed-footprint-layers!
+       (dst-v : :vector) (src-v : :vector)
+       (n-layers : :fixnum) (n-experts : :fixnum) (scale : :fixnum)) => :void
+  (let ((nl (fxmin n-layers (vector-length src-v))) (sc (fxmax 1 scale)))
+    (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+      (let ((dst (:- (vector-ref dst-v l) :s32vector))
+            (src (vector-ref src-v l)))
+        (cond
+          ((s32vector? src)
+           (let ((E (fxmin n-experts (s32vector-length (:- src :s32vector)))))
+             (do ((e 0 (fx+ e 1))) ((fx>= e E))
+               (let ((v (s32vector-ref (:- src :s32vector) e)))
+                 (when (fx> v 0)
+                   (s32vector-set! dst e (fxmin 1000000 (fx+ (s32vector-ref dst e) (fx* v sc)))))))))
+          ((list? src)
+           (for-each
+             (lambda (item)
+               (let* ((eid (if (pair? item) (:- (car item) :fixnum) (:- item :fixnum)))
+                      (wt  (if (pair? item) (fxmax 1 (:- (cdr item) :fixnum)) 8)))
+                 (when (and (fx>= eid 0) (fx< eid n-experts))
+                   (s32vector-set! dst eid (fxmin 1000000 (fx+ (s32vector-ref dst eid) (fx* wt sc)))))))
+             src))))))
   (void))
 
 ;; Single-authority O(cap) slot-owner sync (Lean 4 `DHT-8b`): clears stale dynamic-scope

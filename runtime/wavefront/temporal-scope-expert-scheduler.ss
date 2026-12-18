@@ -26,7 +26,11 @@
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-reconcile-sync-bind-cap)
+        (only-in "epistemic-collapse-moe-fastpath.ss"
+                 ect-moe-reconcile-sync-bind-cap
+                 ect-moe-reconcile-bind-matched-advise-cap
+                 ect-moe-scheduled-prewarm-advise-cap
+                 ect-moe-reconcile-fast-skip-ok?)
         "expert-trigger.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
@@ -143,8 +147,11 @@
    (total-reconcile-ms          : :flonum)
    (last-dusa-receipt           : :t)
    (last-report                 : :t)
-   (anti-thrash-v               : :s32vector)) ;; `#(last-reb-turn last-reb-samples last-ref-scopes last-ref-turn)`
+   (anti-thrash-v               : :s32vector)) ;; `#(rb-t rb-s rf-sc rf-t dirty pend klo khi unb)`
   transparent: #t)
+
+(def (%mark-dirty! (s : temporal-scope-scheduler)) => :void
+  (s32vector-set! (temporal-scope-scheduler-anti-thrash-v s) 4 1) (void))
 
 (def (%set-slot-owner! (s : temporal-scope-scheduler) (l : :fixnum) (sl : :fixnum) new-sid) => :void
   (temporal-scope-set-slot-owner-vecs!
@@ -233,7 +240,8 @@
                            (temporal-scope-make-layer-score-vecs nl E)
                            (temporal-scope-make-layer-score-vecs nl E)
                            (temporal-scope-make-layer-score-vecs nl E) (make-s32vector nl 0) budb 0 0
-                           0 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0.0 #f #f (make-s32vector 4 0))))
+                           0 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0.0 #f #f
+                           (let ((v (make-s32vector 9 0))) (s32vector-set! v 4 1) v))))
               (%install-single-authority-hooks! sch)
               (concurrent-table-set! +temporal-scope-schedulers-by-drv+ d sch)
               sch))))))
@@ -256,7 +264,7 @@
            (dcap (:- (layer-quota-policy-default-cap eff cap) :fixnum)))
       (set! s.policy eff)
       (when choice-engine (set! s.choice-engine (derive-temporal-scope-choice-engine choice-engine)))
-      (set! s.floor-count flr) (set! s.default-cap dcap)
+      (set! s.floor-count flr) (set! s.default-cap dcap) (%mark-dirty! s)
       (pre-wired-transient-set-base-core-cap! stg dcap) dcap)))
 
 (def (temporal-scope-mount-default! (sch : temporal-scope-scheduler)
@@ -274,7 +282,7 @@
       (set! s.floor-count flr) (set! s.default-cap dcap)
       (pre-wired-transient-set-base-core-cap! stg dcap)
       (let-values (((bound advs) (expert-bind-base-core-layers! s.drv dcap layer-eids-vec)))
-        (set! s.default-mounted? #t) (values dcap bound advs)))))
+        (set! s.default-mounted? #t) (%mark-dirty! s) (values dcap bound advs)))))
 
 (def (temporal-scope-upsert! (sch : temporal-scope-scheduler)
                              (desc : temporal-scope-descriptor)) => temporal-scope-entry
@@ -282,11 +290,13 @@
     (let* ((sid (temporal-scope-descriptor-scope-id desc))
            (cur (hash-ref s.scopes-ht sid #f)))
       (if (temporal-scope-entry? cur)
-        (let ((e (:- cur temporal-scope-entry))) (set! (temporal-scope-entry-descriptor e) desc) e)
+        (let ((e (:- cur temporal-scope-entry)))
+          (unless (temporal-scope-desc-equal? (temporal-scope-entry-descriptor e) desc)
+            (set! (temporal-scope-entry-descriptor e) desc) (%mark-dirty! s))
+          e)
         (let ((e (make-temporal-scope-entry
                    desc (temporal-scope-make-layer-score-vecs s.n-layers s.n-experts) 0 #f #f s.turn-seq)))
-          (hash-put! s.scopes-ht sid e)
-          e)))))
+          (hash-put! s.scopes-ht sid e) (%mark-dirty! s) e)))))
 
 (def (temporal-scope-seed-footprint! (sch : temporal-scope-scheduler)
                                      (scope-id : :string)
@@ -296,30 +306,12 @@
     (let ((ent (hash-ref s.scopes-ht scope-id #f)))
       (if (not (temporal-scope-entry? ent))
         #f
-        (let ((dst-v (temporal-scope-entry-layer-scores (:- ent temporal-scope-entry)))
-              (nl    (fxmin s.n-layers (vector-length layer-scores-or-lists)))
-              (sc    (fxmax 1 scale)))
-          (do ((l 0 (fx+ l 1))) ((fx>= l nl))
-            (let ((dst (:- (vector-ref dst-v l) :s32vector))
-                  (src (vector-ref layer-scores-or-lists l)))
-              (cond
-                ((s32vector? src)
-                 (let ((E (fxmin s.n-experts (s32vector-length (:- src :s32vector)))))
-                   (do ((e 0 (fx+ e 1))) ((fx>= e E))
-                     (let ((v (s32vector-ref (:- src :s32vector) e)))
-                       (when (fx> v 0)
-                         (s32vector-set! dst e (fxmin 1000000 (fx+ (s32vector-ref dst e) (fx* v sc)))))))))
-                ((list? src)
-                 (for-each
-                   (lambda (item)
-                     (let* ((eid (if (pair? item) (:- (car item) :fixnum) (:- item :fixnum)))
-                            (wt  (if (pair? item) (fxmax 1 (:- (cdr item) :fixnum)) 8)))
-                       (when (and (fx>= eid 0) (fx< eid s.n-experts))
-                         (s32vector-set! dst eid (fxmin 1000000 (fx+ (s32vector-ref dst eid) (fx* wt sc)))))))
-                   src)))))
-          (set! (temporal-scope-entry-turns-observed (:- ent temporal-scope-entry))
-            (fx+ (temporal-scope-entry-turns-observed (:- ent temporal-scope-entry)) 1))
-          #t)))))
+        (let ((e-rec (:- ent temporal-scope-entry)))
+          (temporal-scope-seed-footprint-layers!
+            (temporal-scope-entry-layer-scores e-rec) layer-scores-or-lists s.n-layers s.n-experts scale)
+          (set! (temporal-scope-entry-turns-observed e-rec)
+            (fx+ (temporal-scope-entry-turns-observed e-rec) 1))
+          (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-mark-defeated! (sch : temporal-scope-scheduler) (scope-id : :string)) => :boolean
   (using (s sch :- temporal-scope-scheduler)
@@ -328,7 +320,7 @@
            (let* ((e (:- ent temporal-scope-entry)) (d (temporal-scope-entry-descriptor e)))
              (set! (temporal-scope-entry-descriptor e)
                (temporal-scope-clone-desc-flags d (temporal-scope-descriptor-closed? d) #t (temporal-scope-descriptor-shadowed? d)))
-             #t)))))
+             (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-mark-closed! (sch : temporal-scope-scheduler) (scope-id : :string)) => :boolean
   (using (s sch :- temporal-scope-scheduler)
@@ -337,11 +329,11 @@
            (let* ((e (:- ent temporal-scope-entry)) (d (temporal-scope-entry-descriptor e)))
              (set! (temporal-scope-entry-descriptor e)
                (temporal-scope-clone-desc-flags d #t (temporal-scope-descriptor-defeated? d) (temporal-scope-descriptor-shadowed? d)))
-             #t)))))
+             (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-remove! (sch : temporal-scope-scheduler) (scope-id : :string)) => :void
   (using (s sch :- temporal-scope-scheduler)
-    (hash-remove! s.scopes-ht scope-id)
+    (hash-remove! s.scopes-ht scope-id) (%mark-dirty! s)
     (do ((l 0 (fx+ l 1))) ((fx>= l s.n-layers))
       (let* ((ov (:- (vector-ref s.slot-owner-vec l) :vector)) (cap (vector-length ov)))
         (do ((sl 0 (fx+ sl 1))) ((fx>= sl cap))
@@ -429,7 +421,7 @@
                 (set! (temporal-scope-entry-turns-observed e-rec) (fx+ (temporal-scope-entry-turns-observed e-rec) 1))
                 (set! (temporal-scope-entry-last-turn-seq e-rec) s.turn-seq)))))
         focal-scope-ids)
-      tot-delta)))
+      (when (fx> tot-delta 0) (%mark-dirty! s)) tot-delta)))
 
 (def (temporal-scope-rebalance-layer-caps! (sch : temporal-scope-scheduler)
                                            new-caps-opt: (new-caps-opt #f))
@@ -459,7 +451,7 @@
                             plan-c s.initial-budget-bytes new-dcap-vec: dcap-v)))
               (when ok?
                 (set! s.rebalance-count (fx+ s.rebalance-count 1))
-                (set! s.default-cap min-d)
+                (set! s.default-cap min-d) (%mark-dirty! s)
                 (pre-wired-transient-set-base-core-cap! stg min-d))
               (values ok? sh gr fr ad))))))))
 
@@ -481,7 +473,7 @@
                         s.policy scope-vecs s.layer-routing-hist-vec dcap-v s.n-layers s.n-experts))
              (prom    (temporal-scope-refine-default-scope-layers!
                         s.drv s.slot-owner-vec s.layer-owned-cnt-vec dcap-v targets)))
-        (when (fx> prom 0) (set! s.default-refine-count (fx+ s.default-refine-count 1)))
+        (when (fx> prom 0) (set! s.default-refine-count (fx+ s.default-refine-count 1)) (%mark-dirty! s))
         prom))))
 
 (def (temporal-scope-reconcile! (sch : temporal-scope-scheduler)
@@ -493,7 +485,19 @@
   => temporal-scope-reconcile-report
   (using (s sch :- temporal-scope-scheduler)
     (let* ((t0 (%now-ms)) (pol s.policy)
-           (pool (:- (pre-wired-expert-slab-driver-pool s.drv) pre-wired-pool-state))
+           (lead-vt (if (fixnum? prewarm-lead-vt) (:- prewarm-lead-vt :fixnum) (:- (.@ pol scheduled-prewarm-lead-vt) :fixnum)))
+           (atv s.anti-thrash-v)
+           (unb-now (pre-wired-expert-slab-driver-slice-unbinds s.drv)))
+      (let-values (((klo khi) (temporal-scope-reconcile-key-hashes req-tenant req-epoch req-branch query-vt lead-vt depends-on-edges conflict-edges)))
+        (if (and (temporal-scope-reconcile-report? s.last-report)
+                 (ect-moe-reconcile-fast-skip-ok?
+                   (and (fx= klo (s32vector-ref atv 6)) (fx= khi (s32vector-ref atv 7)))
+                   (or (not (fx= (s32vector-ref atv 4) 0)) (not (fx= unb-now (s32vector-ref atv 8))))
+                   (fx= (temporal-scope-reconcile-report-ownership-drift-violations s.last-report) 0)
+                   (fx= (temporal-scope-reconcile-report-bloat-violations s.last-report) 0)
+                   (s32vector-ref atv 5)))
+          (begin (set! s.turn-seq (fx+ s.turn-seq 1)) (set! s.reconcile-runs (fx+ s.reconcile-runs 1)) s.last-report)
+    (let* ((pool (:- (pre-wired-expert-slab-driver-pool s.drv) pre-wired-pool-state))
            (stg  (:- (pre-wired-expert-slab-driver-staging s.drv) pre-wired-transient-staging))
            (prog (pre-wired-expert-slab-driver-prog s.drv)) (lays (pre-wired-expert-slab-driver-layers s.drv))
            (cap  (pre-wired-pool-state-cap-per-layer pool)) (flr (fxmin cap s.floor-count))
@@ -503,7 +507,6 @@
                        (vector-set! dv l (:- (layer-quota-policy-default-cap pol (pre-wired-pool-layer-cap pool l)) :fixnum)))))
            (min-dc (let lp ((l 0) (m dcap)) (if (fx>= l s.n-layers) m (lp (fx+ l 1) (fxmin m (:- (vector-ref dcap-v l) :fixnum))))))
            (def-exp (let lp ((l 0) (a 0)) (if (fx>= l s.n-layers) a (lp (fx+ l 1) (fx+ a (:- (vector-ref dcap-v l) :fixnum))))))
-           (lead-vt (if (fixnum? prewarm-lead-vt) (:- prewarm-lead-vt :fixnum) (:- (.@ pol scheduled-prewarm-lead-vt) :fixnum)))
            (pmax (:- (.@ pol scheduled-prewarm-max-exps) :fixnum))
            (comp-ep (pre-wired-pool-state-completed-epoch pool))
            (next-wp (fx+ (pre-wired-expert-slab-driver-wave-epoch s.drv) 1))
@@ -637,7 +640,7 @@
                  (pin-ht  (make-hash-table-eq)) (act-ht  (make-hash-table-eq))
                  (sched-vecs (map temporal-scope-entry-layer-scores sched-ents))
                  (tot-ret-u 0) (tot-pri-u 0) (tot-ff 0) (tot-sw 0) (tot-adv 0)
-                 (tot-rehome 0) (tot-lazy-saved 0)
+                 (tot-rehome 0) (tot-lazy-saved 0) (tot-pending 0)
                  (bloat-v 0) (drift-v 0) (def-intact-tot 0) (max-live 0) (min-live 1000000))
             (when as-rep
               (for-each (lambda (k) (hash-put! safe-ht (:- k :fixnum) #t)) (causal-expert-trigger-report-safe-evict as-rep))
@@ -651,13 +654,7 @@
                      (fx< sl (fxmin flr dcap-l)) (and (hash-ref pin-ht k #f) #t) (and (hash-ref act-ht k #f) #t)
                      (pre-wired-pool-slot-last-gpu-epoch psl) comp-ep
                      (pre-wired-pool-slot-pinned-wave-epoch psl) next-wp)))
-            (let* ((lay0 (:- (vector-ref lays 0) pre-wired-slab-layer))
-                   (sb0  (+ (pre-wired-slab-layer-gu-stride lay0)
-                            (pre-wired-slab-layer-up-stride lay0)
-                            (pre-wired-slab-layer-dn-stride lay0)))
-                   (adv-cap (fx+ (ect-moe-reconcile-sync-bind-cap 64 s.n-layers s.n-experts sb0) 2)))
-              (temporal-scope-prefill-advise-missing! s.drv s.n-layers desired-per-layer adv-cap))
-            ;; 5. Per-layer Anti-Zombie/Re-Home -> Demand-Backed Lazy Trim -> Batched Bind!
+            ;; 5. Per-layer Anti-Zombie/Re-Home -> Demand-Backed Lazy Trim -> Batched Bind + Bind-Matched Advise (`DHT-9`)!
             (do ((l 0 (fx+ l 1))) ((fx>= l s.n-layers))
               (let* ((slots  (:- (vector-ref (pre-wired-pool-state-layers-vec pool) l) :vector))
                      (cap-l  (vector-length slots))
@@ -734,11 +731,16 @@
                                     dcap-l cap-l sync-cap slot-evict-ok? unbind-sl)))
                       (set! bind-plans bp2) (set! unbind-sl ub2)
                       (set! tot-ff (fx+ tot-ff ff-i)) (set! tot-sw (fx+ tot-sw sw-i))
-                      (set! tot-pri-u (fx+ tot-pri-u pu-i)))))
-                (when (or (pair? unbind-sl) (pair? bind-plans))
-                  (pre-wired-expert-slab-driver-materialize-tier1-binds! s.drv lay (reverse bind-plans) (reverse unbind-sl)))
-                (when (and (fx> pmax 0) (pair? sched-vecs))
-                  (set! tot-adv (fx+ tot-adv (temporal-scope-advise-scheduled-layer! prog lay e2s sched-vecs l s.n-experts pmax))))
+                      (set! tot-pri-u (fx+ tot-pri-u pu-i))
+                      (set! tot-pending (fx+ tot-pending (fxmax 0 (fx- miss-need (fx+ ff-i sw-i)))))
+                      (when (pair? bind-plans)
+                        (let ((ac (ect-moe-reconcile-bind-matched-advise-cap (length bind-plans) s.n-layers s.n-experts slice-b)))
+                          (when (fx> ac 0) (temporal-scope-advise-bound-layer! prog lay bind-plans ac))))
+                      (when (or (pair? unbind-sl) (pair? bind-plans))
+                        (pre-wired-expert-slab-driver-materialize-tier1-binds! s.drv lay (reverse bind-plans) (reverse unbind-sl)))
+                      (let ((eff-pmax (ect-moe-scheduled-prewarm-advise-cap pmax s.n-layers s.n-experts slice-b)))
+                        (when (and (fx> eff-pmax 0) (pair? sched-vecs))
+                          (set! tot-adv (fx+ tot-adv (temporal-scope-advise-scheduled-layer! prog lay e2s sched-vecs l s.n-experts eff-pmax))))))))
                 (let-values (((def-live tot-live b-inc d-inc)
                               (temporal-scope-audit-layer-state slots ov oc-ht dcap-l cap-l tot-ql)))
                   (%refresh-layer-victim-prios! s l slots dcap-l cap-l)
@@ -764,7 +766,10 @@
               (set! s.total-dusa-ms (fl+ s.total-dusa-ms dusa-ms))
               (set! s.total-ascent-ms (fl+ s.total-ascent-ms as-ms))
               (set! s.total-reconcile-ms (fl+ s.total-reconcile-ms rec-ms))
-              (set! s.last-report rep) rep)))))))
+              (s32vector-set! atv 4 0) (s32vector-set! atv 5 tot-pending)
+              (s32vector-set! atv 6 klo) (s32vector-set! atv 7 khi)
+              (s32vector-set! atv 8 (pre-wired-expert-slab-driver-slice-unbinds s.drv))
+              (set! s.last-report rep) rep))))))))))
 
 (def (temporal-scope-scheduler-stats (sch : temporal-scope-scheduler)) => :list
   (using (s sch :- temporal-scope-scheduler)

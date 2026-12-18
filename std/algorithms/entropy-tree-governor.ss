@@ -321,11 +321,11 @@
     (flmax 0.0 margin-eps)
     (%clamp-fl max-obs-f 0.01 0.50)
     1.0
-    (if has-moe? 20.0 16.7)
-    (if has-moe? 1.28 1.42)
-    (if has-moe? 1.95 2.00)
-    (if has-moe? 2.45 2.16)
-    (if has-moe? 3.60 3.29)
+    (if has-moe? 22.0 16.7)
+    (if has-moe? 1.25 1.42)
+    (if has-moe? 1.70 2.00)
+    (if has-moe? 2.05 2.16)
+    (if has-moe? 3.10 3.29)
     0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void

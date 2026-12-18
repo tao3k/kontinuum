@@ -25,6 +25,7 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
         "../../eagle-tree-draft-engine.ss"
@@ -600,7 +601,7 @@
                  (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
                  (turn-0? (fx= s.turn-tokens-emitted 0))
                  (hot?    (fx> s.accept-streak 0))
-                 (cold-cap (if has-m? 2 4)))
+                 (cold-cap (ect-moe-cold-probe-batch-cap has-m?)))
             (s32vector-set! s.v-toks-buf 0 cur-tok)
             (s32vector-set! s.v-pars-buf 0 -1)
             (let-values (((sx-n sx-br sx-ml)
@@ -761,20 +762,11 @@
       (total-tokens        . ,s.total-tokens)
       (tok-per-wave        . ,(fl/ (exact->inexact s.total-tokens)
                                    (exact->inexact (fxmax 1 s.total-waves))))
-      (r1-hard-waves       . ,s.r1-hard-waves)
-      (r1-forced-tokens    . ,s.r1-forced-tokens)
-      (r1-fused-waves      . ,s.r1-fused-waves)
-      (r1-fused-spec-bonus . ,s.r1-fused-spec-bonus)
-      (r1-closed-masked-steps . ,s.r1-closed-masked-steps)
-      (r0-cst-waves        . ,s.r0-cst-waves)
-      (r0-cst-tokens       . ,s.r0-cst-tokens)
-      (tree-branch-waves   . ,s.tree-branch-waves)
-      (tree-branch-wins    . ,s.tree-branch-wins)
-      (grammar-tree-nodes  . ,s.grammar-tree-nodes)
-      (trace-jit-waves     . ,s.trace-jit-waves)
-      (moe-sparse-b1-steps . ,s.moe-sparse-b1-steps)
-      (cegar-b1-steps      . ,s.cegar-b1-steps)
-      (g5-tail-flushes     . ,s.g5-tail-flushes)
+      (r1-hard-waves . ,s.r1-hard-waves) (r1-forced-tokens . ,s.r1-forced-tokens) (r1-fused-waves . ,s.r1-fused-waves)
+      (r1-fused-spec-bonus . ,s.r1-fused-spec-bonus) (r1-closed-masked-steps . ,s.r1-closed-masked-steps)
+      (r0-cst-waves . ,s.r0-cst-waves) (r0-cst-tokens . ,s.r0-cst-tokens) (tree-branch-waves . ,s.tree-branch-waves)
+      (tree-branch-wins . ,s.tree-branch-wins) (grammar-tree-nodes . ,s.grammar-tree-nodes) (trace-jit-waves . ,s.trace-jit-waves)
+      (moe-sparse-b1-steps . ,s.moe-sparse-b1-steps) (cegar-b1-steps . ,s.cegar-b1-steps) (g5-tail-flushes . ,s.g5-tail-flushes)
       (suffix              . ,(suffix-drafter-stats s.suffix-drv))
       (pool                . ,(mb-pool-stats s.mb-pool))
       (jacobi              . ,(jacobi-device-driver-stats s.jdrv))

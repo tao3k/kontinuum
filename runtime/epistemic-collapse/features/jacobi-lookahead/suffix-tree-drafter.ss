@@ -489,9 +489,15 @@
                    (cons-mc (car cons-mc-mp))
                    (cons-pos (if (fx>= (fx* 100 cons-mc) (fx* 75 tot-occ)) (cdr cons-mc-mp) -1))
                    (cons-hit? (and (fx= best-m 1) (fx>= cons-pos 0)))
+                   ;; Shannon Rare-Anchor Uniqueness Collapse: a token appearing EXACTLY ONCE
+                   ;; (`tot-occ == 1`) in a context of `>= 32` tokens carries maximum self-information
+                   ;; (`I(x) = log2(hlen) >= 5..13 bits`, never a stopword), collapsing conditional
+                   ;; entropy of its verbatim continuation (still guarded by entropy-governor!).
+                   (uniq-hit? (and allow-consensus-1? (fx= best-m 1) (fx= tot-occ 1)
+                                   (fx>= hlen 128) (fx> c-cnt 0)))
                    (strong-cons? (and (fx>= cons-pos 0) (fx>= tot-occ 4)
                                       (fx>= (fx* 100 cons-mc) (fx* 85 tot-occ)))))
-              (if (or (fx= c-cnt 0) (and (fx< best-m min-m) (not cons-hit?)))
+              (if (or (fx= c-cnt 0) (and (fx< best-m min-m) (not cons-hit?) (not uniq-hit?)))
                 (values cur-n 0 0)
                 (let* ((eff-lim  (cond
                                    ((or hot-streak? strong-cons? (fx>= best-m 3) (fx<= cold-cap 0))
@@ -563,7 +569,7 @@
                     (when (fx> n cur-n) (set! d.spine-hits (fx+ d.spine-hits 1)))
                     (when (fx> branches 0) (set! d.branch-forks (fx+ d.branch-forks branches)))
                     (when (fx> best-m d.max-match-len) (set! d.max-match-len best-m))
-                    (values n branches (if cons-hit? 2 best-m))))))))))))
+                    (values n branches (if (or cons-hit? uniq-hit?) 2 best-m))))))))))))
 
 (def (suffix-drafter-stats (drv : suffix-window-drafter)) => :list
   (using (d drv :- suffix-window-drafter)

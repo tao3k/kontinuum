@@ -402,7 +402,7 @@
                       (H    (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
                       (E    (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum))
                       (act  (:- (lay-act-fn lay) :fixnum))
-                      (kmin (bounded-kl-effective-k-min K fl-root-q16)))
+                      (kmin (ect-moe-shannon-k-min K fl-root-q16)))
                  (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%cdiv ff-e 4) K 1 32 1 1
                    (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
                          (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
@@ -525,9 +525,8 @@
                            1 cap E fl-eff (fx>= m 8) (expert-slab-split-ind-table-consec-clean t) 1 bkl-p ex-p))
                 (blk-sz  (if full? m (ect-moe-mode-b-adaptive-span cap E (expert-slab-split-ind-table-roi-score t) m)))
                 (raw-mm  (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
-                ;; With zero-prefix-re-exec post-`A_l` `save-res[miss-li]` direct resume,
-                ;; break-even is `2*k + 1 < m` (`k <= m/3` saves >= 33% of CBs vs exact tail dump!).
-                (max-mm  (fxmax raw-mm (fxquotient m 3)))
+                ;; Bound per-wave cold rollbacks via Dynamic Config (`DHT-15`).
+                (max-mm  (ect-moe-split-ind-max-layer-misses m raw-mm))
                 (tb      (current-fused-lmhead-tail-tape))
                 (tpair   (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
                 (blocks
@@ -602,6 +601,7 @@
                                   ((and (fx= m-hi op-end) (null? (cdr hs)))
                                    (hlp '() hits-n nm bailed?))
                                   ((fx>= nm max-mm)
+                                   (set! (expert-slab-split-ind-table-cooldown-left t) 3)
                                    (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
                                      (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
                                   ((and (fx< mk e) (fx< m-hi hi))

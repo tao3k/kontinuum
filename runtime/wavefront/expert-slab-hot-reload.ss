@@ -47,9 +47,8 @@
                  MoeHeadroomOverclockPolicy.
                  headroom-overclock-desc-hot-experts-mib
                  headroom-overclock-desc-lookahead-ring-mib)
-        "device-program.ss"
-        "unified-wave-compiler.ss"
-        "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss")
+        "device-program.ss" "unified-wave-compiler.ss"
+        "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-coalesced-ind.ss")
 
 (export
   current-single-cb-superblock-layers ExpertSlabHotReloadPolicy.
@@ -299,7 +298,7 @@
    (fast-1cb-hits : :fixnum) (fast-1cb-fallbacks : :fixnum)
    (superblock-hits : :fixnum) (superblock-misses : :fixnum)
    (consec-clean : :fixnum) (roi-score : :fixnum) (cooldown-left : :fixnum)
-   (last-miss-layer : :fixnum) (closed? : :boolean))
+   (last-miss-layer : :fixnum) (closed? : :boolean) (coal-st : :t))
   transparent: #t final: #t id: tao3k/kontinuum#expert-slab-ind-table)
 
 (def (%ind-ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
@@ -396,7 +395,7 @@
               nl E K cap H bx savex ends p-gu-v p-dn-v gbufs dbufs wbufs seids mflag
               (make-u32vector 1 0) (make-u32vector 1 0) (make-u32vector (fxmax 8 K) 0)
               (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 (make-hash-table) #f -1
-              0 0 0 0 0 8 0 -1 #f)))))))
+              0 0 0 0 (if (fx>= cap E) 2 0) 8 0 -1 #f (expert-slab-coal-ind-create! prog nl H lays lay-gu-type-fn lay-dn-type-fn))))))))
 
 (def (expert-slab-ind-preseed-pool! tbl (lays : :vector) (materialize-fn : :procedure)) => :void
   (when (and (expert-slab-ind-table? tbl) (not (expert-slab-ind-table-closed? tbl)))
@@ -464,7 +463,10 @@
          (dbufs (expert-slab-ind-table-e2addr-dn-bufs tbl)) (wbufs (expert-slab-ind-table-eff-w-bufs tbl))
          (ends  (expert-slab-ind-table-layer-end-ops tbl)) (h-mf (%ind-h-dev (expert-slab-ind-table-miss-flag-buf tbl)))
          (h-bx  (%ind-h-dev (expert-slab-ind-table-b-x tbl))) (h-sx (%ind-h-dev (expert-slab-ind-table-save-x-buf tbl)))
-         (xb    (fx* B (fx* (expert-slab-ind-table-H tbl) 4))) (psx? (fx<= B +single-cb-max-batch+))
+         (xb    (fx* B (fx* (expert-slab-ind-table-H tbl) 4))) (b1? (fx= B 1))
+         (coal  (expert-slab-ind-table-coal-st tbl)) (coal? (expert-slab-coal-ind-admissible? coal B (expert-slab-ind-table-H tbl) (expert-slab-ind-table-top-k tbl)))
+         (mnd   (if coal? 4 2))
+         (psx?  (and (fx<= B +single-cb-max-batch+) (fx< (expert-slab-ind-table-cap-per-layer tbl) (expert-slab-ind-table-n-experts tbl))))
          (segs  '()) (tot-nd (if save-x? 2 1)))
     (let lp ((k 0) (cur-op blk-lo))
       (if (fx>= k cnt)
@@ -477,12 +479,12 @@
             (let-values (((u1 n1 _s1) (graph-tape-compile-or-patch-range! enc cur-op eop B pos0 #f akb)))
               (let-values (((u2 n2 _s2) (graph-tape-compile-or-patch-range! enc eop gu-op B pos0 #f akb)))
                 (set! segs (cons (vector 'moe lay) (cons (vector 'seg u2 n2) (cons (vector 'svx li) (cons (vector 'seg u1 n1) segs)))))
-                (set! tot-nd (fx+ tot-nd (fx+ n1 (fx+ n2 3))))))
+                (set! tot-nd (fx+ tot-nd (fx+ n1 (fx+ n2 (fx+ mnd 1)))))))
             (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op gu-op B pos0 #f akb)))
               (set! segs (cons (vector 'moe lay) (cons (vector 'seg tu8 nd) segs)))
-              (set! tot-nd (fx+ tot-nd (fx+ nd 2)))))
+              (set! tot-nd (fx+ tot-nd (fx+ nd mnd)))))
           (lp (fx+ k 1) mlo))))
-    (let ((tape (%ind-ensure-tape! tbl (fx+ tot-nd 16))) (cur 0) (p0-acc '()) (p1-acc '()) (ok-tpl? psx?))
+    (let ((tape (%ind-ensure-tape! tbl (fx+ tot-nd 32))) (cur 0) (p0-acc '()) (p1-acc '()) (ok-tpl? (fx<= B 8)))
       (when save-x?
         (pack-gpu-dispatch-256b! tape 0 +dev-disp-blit-copy+ 0 xb 0 0 0 0 0
           (list (list 0 h-bx 0) (list 1 h-sx (if psx? (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xb) 0))) '())
@@ -510,22 +512,18 @@
             ((svx) (pack-gpu-dispatch-256b! tape cur +dev-disp-blit-copy+ 0 xb 0 0 0 0 0
                      (list (list 0 h-bx 0) (list 1 h-sx (fx* (vector-ref it 1) xb))) '())
                    (set! cur (fx+ cur 1)))
-            ((moe) (let* ((lay (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum))
-                          (H (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
-                          (E (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum))
-                          (act (:- (lay-act-fn lay) :fixnum)) (kmin (bounded-kl-effective-k-min K fl-root-q16)))
-                     (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ind-ceil-div ff-e 4) (fx* B K) 1 64 1 1
-                       (list (list 0 (%ind-h-dev (s32vector-ref gbufs li))) (list 1 (%ind-h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                             (list 2 (%ind-h-dev (:- (lay-b-w-fn lay) :fixnum))) (list 3 (%ind-h-dev (:- (lay-b-hm-fn lay) :fixnum)))
-                             (list 4 (%ind-h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 5 (%ind-h-dev (s32vector-ref wbufs li))) (list 6 h-mf))
-                       (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 fl-root-q16) (list 12 fl-spec-q16)
-                             (list 13 (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand act 255))))))
-                     (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ind-ceil-div H 4) B 1 256 1 1
-                       (list (list 0 (%ind-h-dev (s32vector-ref dbufs li))) (list 1 (%ind-h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                             (list 2 (%ind-h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%ind-h-dev (s32vector-ref wbufs li)))
-                             (list 4 (%ind-h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
-                       (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
-                     (set! cur (fx+ cur 2))))))
+            ((moe) (let* ((lay (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum)) (H (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
+                          (E (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)) (act (:- (lay-act-fn lay) :fixnum)) (kmin (ect-moe-shannon-k-min K fl-root-q16)))
+                     (if coal?
+                       (set! cur (expert-slab-coal-ind-pack-layer! (:- coal expert-slab-coal-ind-state) tape cur li B H ff-e E K act kmin fl-root-q16 fl-spec-q16 (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum) (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)))
+                       (begin
+                         (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ind-ceil-div ff-e 4) (fx* B K) 1 64 1 1
+                           (list (list 0 (%ind-h-dev (s32vector-ref gbufs li))) (list 1 (%ind-h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 2 (%ind-h-dev (:- (lay-b-w-fn lay) :fixnum))) (list 3 (%ind-h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 4 (%ind-h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 5 (%ind-h-dev (s32vector-ref wbufs li))) (list 6 h-mf))
+                           (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 fl-root-q16) (list 12 fl-spec-q16) (list 13 (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand act 255))))))
+                         (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ind-ceil-div H 4) B 1 256 1 1
+                           (list (list 0 (%ind-h-dev (s32vector-ref dbufs li))) (list 1 (%ind-h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 2 (%ind-h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%ind-h-dev (s32vector-ref wbufs li))) (list 4 (%ind-h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
+                           (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                         (set! cur (fx+ cur 2))))))))
         (reverse segs))
       (values tape cur (list->u32vector (reverse p0-acc)) (list->u32vector (reverse p1-acc)) ok-tpl?))))
 
@@ -544,7 +542,7 @@
   (let* ((mf-id  (expert-slab-ind-table-miss-flag-buf tbl))
          (ext-nd (if (pair? tail-tape-pair) (cdr tail-tape-pair) 0))
          (comp?  (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf))))
-         (use-c? (and (fx<= B +single-cb-max-batch+) (not comp?) (fx<= ext-nd 16)))
+         (use-c? (and (fx<= B 8) (not comp?) (fx<= ext-nd 32)))
          (rev    (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                       (object-state-revision (graph-tape-encoder-tape-state enc)))))
     (when (and use-c? (or (not (eq? enc (expert-slab-ind-table-sb-cache-enc tbl)))
@@ -580,11 +578,12 @@
                                         lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                                         lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn)))
                           (if ok-tpl?
-                            (let ((uA (make-u8vector (fx* (fx+ nA 16) +dev-disp-bytes+) 0)))
+                            (let ((uA (make-u8vector (fx* (fx+ nA 32) +dev-disp-bytes+) 0)))
                               (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
                               (hash-put! ht key (vector uA nA p0v p1v)) (values uA nA))
                             (values tA nA))))))))
       (when (fx> ext-nd 0)
+        (when (not use-c?) (set! tape (%ind-ensure-tape! tbl (fx+ base-nd ext-nd))))
         (subu8vector-move! (car tail-tape-pair) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* base-nd +dev-disp-bytes+)))
       (gpu-prog-write-u32! prog mf-id 0 (expert-slab-ind-table-zero-u32 tbl) 1)
       (let ((tk (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd) 0)))
@@ -618,13 +617,13 @@
          (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
          (ex-p  (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
     (cond
-      ((fx> cd 0)
-       (set! (expert-slab-ind-table-cooldown-left tbl) (fx- cd 1))
-       #f)
-      ((not (and (single-cb-batch-admissible?
-                   (expert-slab-ind-table-closed? tbl)
-                   (and (gpu-prog-has-recurrent? prog) #t)
-                   B cap E cd)
+      ((and (fx>= cap E) (fx>= B 17)
+            (expert-slab-prefill-amx-ind-try-submit!
+              (expert-slab-ind-table-coal-st tbl) (expert-slab-ind-table-e2addr-gu-bufs tbl) (expert-slab-ind-table-e2addr-dn-bufs tbl) prog enc lvec B op-start op-end pos0 lm? akb
+              lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
+       => (lambda (tk) tk))
+      ((fx> cd 0) (set! (expert-slab-ind-table-cooldown-left tbl) (fx- cd 1)) #f)
+      ((not (and (single-cb-batch-admissible? (expert-slab-ind-table-closed? tbl) (and (gpu-prog-has-recurrent? prog) #t) B cap E cd)
                  (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p)))
        #f)
       (else
@@ -638,13 +637,14 @@
               (split    (fxmin 4 (fx- m 1)))
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
-              (full?    (wavefront-mode-a-batch-admissible?
-                          #f B cap E fl-eff can-split?
-                          (expert-slab-ind-table-consec-clean tbl)
-                          (:- (.@ WavefrontGroupedGemmPolicy. mode-a-promote-consec-bkl) :fixnum)
-                          bkl-p ex-p
-                          (:- (.@ WavefrontGroupedGemmPolicy. mode-a-batched-max-b) :fixnum)))
-              (tb       (and (fx= B 1) (current-fused-lmhead-tail-tape)))
+              (full?    (or (fx>= cap E)
+                            (wavefront-mode-a-batch-admissible?
+                              #f B cap E fl-eff can-split?
+                              (expert-slab-ind-table-consec-clean tbl)
+                              (:- (.@ WavefrontGroupedGemmPolicy. mode-a-promote-consec-bkl) :fixnum)
+                              bkl-p ex-p
+                              (:- (.@ WavefrontGroupedGemmPolicy. mode-a-batched-max-b) :fixnum))))
+              (tb       (and (or (fx= B 1) (fx>= cap E)) (current-fused-lmhead-tail-tape)))
               (tpair    (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1)))))
          ;; Unified `B = 1..16` Checkpointed Mode-A (`full?`) + ROI-Adaptive Mode-B (`3 -> 6 -> 10`L).
          ;; Zero prefix re-execution on miss via per-layer `save-x[miss-li]` direct resume!
@@ -695,7 +695,7 @@
                       (s   (vector-ref h 0)) (e (vector-ref h 1))
                       (lo  (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4))
                       (mf  (expert-slab-ind-run-superblock!
-                             tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (fx> lo op-start)
+                             tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (and (fx< cap E) (fx> lo op-start))
                              lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                              lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn htpair)))
                  (let-values (((_nroi ncd restore-x?) (single-cb-mode-b-block-outcome mf (expert-slab-ind-table-roi-score tbl))))
@@ -769,6 +769,7 @@
           (when (fx>= (expert-slab-ind-table-save-x-buf t) 0)
             (gpu-prog-free-buf! prog (expert-slab-ind-table-save-x-buf t))
             (set! (expert-slab-ind-table-save-x-buf t) -1))
+          (expert-slab-coal-ind-close! (expert-slab-ind-table-coal-st t) prog)
           (when (fx>= (expert-slab-ind-table-miss-flag-buf t) 0)
             (gpu-prog-free-buf! prog (expert-slab-ind-table-miss-flag-buf t))
             (set! (expert-slab-ind-table-miss-flag-buf t) -1))))))

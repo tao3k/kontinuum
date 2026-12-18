@@ -408,7 +408,7 @@
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
              ;; Silicon ROI gate: 1-CB fused `ExactBitplaneLmHeadPruner.` strictly wins at
              ;; `B = 1` on `Q6_K` 262K vocab (`6/262K` survivors, `0-ULP`), while `Q4_0` full
-             ;; LM-head (`2.0 ms`) and `B >= 2` batched AMX LM-head already beat union pruning.
+             ;; LM-head (`2.0 ms`) and `B >= 2` batched AMX LM-head (`7.7 ms`) beat union pruning.
              (use-prn? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))))
         (gpu-prog-ensure-batch-capacity! prog tot)

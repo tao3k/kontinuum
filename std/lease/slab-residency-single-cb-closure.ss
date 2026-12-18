@@ -50,6 +50,15 @@
   slab-reconcile-sync-bind-cap
   slab-lineage-mutate-admissible?
   slab-slot-owner-sync-keep?
+  slab-reconcile-bind-matched-advise-cap
+  slab-scheduled-prewarm-advise-cap
+  slab-reconcile-fast-skip-admissible?
+  slab-shannon-bkl-k-min
+  slab-moe-cold-probe-batch-cap
+  slab-prefill-active-free-fill-admissible?
+  slab-prefill-handoff-free-fill-cap
+  slab-inram-shared-chunk-admissible?
+  slab-split-ind-max-misses
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -93,15 +102,15 @@
        (fx>= premount-floor-mib 1024)
        (fx>= premount-slack-div 2) (fx<= premount-slack-div 16)
        (fx>= premount-tight-max-cap 1)
-       (fx>= prefill-union-min-cap-pct 35) (fx<= prefill-union-min-cap-pct 100)
-       (fx>= prefill-union-min-live-pct 25) (fx<= prefill-union-min-live-pct prefill-union-min-cap-pct)
+       (fx>= prefill-union-min-cap-pct 25) (fx<= prefill-union-min-cap-pct 100)
+       (fx>= prefill-union-min-live-pct 20) (fx<= prefill-union-min-live-pct prefill-union-min-cap-pct)
        (fx>= fpv-tight-max-cap-pct 40) (fx<= fpv-tight-max-cap-pct 100)
        (fx>= fpv-cold-union-cap 4) (fx<= fpv-cold-union-cap 32)
        (fx>= fpv-prefix-floor-q16 39322) (fx<= fpv-prefix-floor-q16 65536)
        (fx>= b1-top1-protect-below-pct 40) (fx>= b1-top1-protect-below-pct bkl-min-cap-pct)
        (fx<= b1-top1-protect-below-pct 100)
        (fx>= b1-low-res-bkl-floor-q16 39322) (fx<= b1-low-res-bkl-floor-q16 52429)
-       (fx>= b1-single-cb-min-live-pct 30) (fx<= b1-single-cb-min-live-pct 100)
+       (fx>= b1-single-cb-min-live-pct 25) (fx<= b1-single-cb-min-live-pct 100)
        (fx>= quiescent-free-fill-max 4) (fx<= quiescent-free-fill-max 64)
        (fx>= large-model-mmap-res-mib 0) (fx<= large-model-mmap-res-mib 4096)
        (fx>= quiescent-floor-mib 1024) (fx<= quiescent-floor-mib premount-floor-mib)
@@ -500,6 +509,94 @@
        (prev-has-owner? : :boolean)) => :boolean
   (and slot-in-dynamic-zone? slot-occupied? prev-has-owner?))
 
+;; Bind-matched reconcile advise cap: never advise unbound experts or over-RAM
+;; cold slices when `over-ram-adv-cap = 0` (Lean 4 `DHT-9`).
+(def (slab-reconcile-bind-matched-advise-cap
+       (bound-count : :fixnum)
+       (over-ram? : :boolean)
+       (in-ram-adv-cap : :fixnum)
+       (over-ram-adv-cap : :fixnum)) => :fixnum
+  (fxmax 0 (fxmin (fxmax 0 bound-count)
+                  (fxmax 0 (if over-ram? over-ram-adv-cap in-ram-adv-cap)))))
+
+;; Scheduled-scope advisory prewarm cap bounded on over-RAM models (Lean 4 `DHT-9`).
+(def (slab-scheduled-prewarm-advise-cap
+       (requested-max : :fixnum)
+       (over-ram? : :boolean)
+       (over-ram-sched-cap : :fixnum)) => :fixnum
+  (let ((rm (fxmax 0 requested-max)))
+    (if over-ram? (fxmin rm (fxmax 0 over-ram-sched-cap)) rm)))
+
+;; Idempotent same-cut reconcile fast-path predicate (Lean 4 `DHT-10`).
+(def (slab-reconcile-fast-skip-admissible?
+       (same-key? : :boolean)
+       (scope-state-dirty? : :boolean)
+       (prev-zero-drift? : :boolean)
+       (prev-zero-bloat? : :boolean)
+       (prev-pending-binds : :fixnum)) => :boolean
+  (and same-key?
+       (not scope-state-dirty?)
+       prev-zero-drift?
+       prev-zero-bloat?
+       (fx= prev-pending-binds 0)))
+
+;; Shannon adaptive `K`-collapse minimum active experts under `BoundedKl` (Lean 4 `DHT-11`).
+(def (slab-shannon-bkl-k-min
+       (top-k : :fixnum)
+       (floor-q16 : :fixnum)
+       (bkl-k-min : :fixnum)) => :fixnum
+  (if (and (fx>= top-k 8) (fx< floor-q16 52429))
+    (fxmax 1 (fxmin top-k bkl-k-min))
+    (fxmax 1 (fxmin 4 (fxquotient top-k 2)))))
+
+;; MoE `B > 1` cold-probe batch cap bounded in `[2, 8]` (Lean 4 `DHT-12`).
+(def (slab-moe-cold-probe-batch-cap
+       (has-moe? : :boolean)
+       (cfg-cap : :fixnum)) => :fixnum
+  (if has-moe? (fxmax 2 (fxmin 8 cfg-cap)) 4))
+
+;; Full-envelope prefill/decode zero-eviction free-fill gate (Lean 4 `DHT-13a`).
+(def (slab-prefill-active-free-fill-admissible?
+       (is-prefill? : :boolean) (raw-hits : :fixnum)
+       (live-n : :fixnum) (cap : :fixnum)
+       (reserve-slots : :fixnum) (layer-fills : :fixnum) (max-fills-per-wave : :fixnum)) => :boolean
+  (if is-prefill?
+    (and (fx>= raw-hits 2)
+         (fx< (fx+ live-n (fxmax 0 reserve-slots)) cap)
+         (fx< layer-fills max-fills-per-wave))
+    (and (fx< live-n cap)
+         (fx< layer-fills max-fills-per-wave))))
+
+;; Full-envelope Prefill -> Decode handoff free-fill cap (Lean 4 `DHT-13b`/`DHT-15`).
+(def (slab-prefill-handoff-free-fill-cap
+       (live-n : :fixnum) (cap : :fixnum)
+       (reserve-slots : :fixnum) (max-per-layer : :fixnum)
+       (over-ram? : :boolean := #f) (over-ram-max-per-layer : :fixnum := 2)) => :fixnum
+  (let* ((eff-max (if over-ram?
+                    (fxmin (fxmax 0 over-ram-max-per-layer) (fxmax 0 max-per-layer))
+                    (fxmax 0 max-per-layer)))
+         (target  (fxmax 0 (fx- cap (fxmax 0 reserve-slots)))))
+    (if (fx< live-n target)
+      (fxmin eff-max (fx- target live-n))
+      0)))
+
+;; In-RAM shared non-dedicated mmap-chunk full-slab admission (Lean 4 `DHT-14`).
+(def (slab-inram-shared-chunk-admissible?
+       (total-bytes : :integer) (total-ram-mib : :fixnum)
+       (max-pct : :fixnum) (pressure-level : :fixnum) (swapout-pps : :fixnum)) => :boolean
+  (let ((eff-max (fxmin (fxmax 0 max-pct) 65)))
+    (and (fx> total-ram-mib 0)
+         (fx> eff-max 0)
+         (fx< pressure-level 2)
+         (fx= swapout-pps 0)
+         (<= (* total-bytes 100) (* total-ram-mib 1048576 eff-max)))))
+
+;; Split-Ind per-wave rollback cap bounded in `[1, 6]` (Lean 4 `DHT-15`).
+(def (slab-split-ind-max-misses
+       (m : :fixnum) (raw-mm : :fixnum) (cfg-cap : :fixnum)) => :fixnum
+  (let ((eff-cap (fxmax 1 (fxmin cfg-cap 6))))
+    (fxmin (fxmax 1 m) (fxmax 1 (fxmin raw-mm eff-cap)))))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -530,4 +627,13 @@
   demand-backed-reclaim-cap: slab-demand-backed-premount-reclaim-cap
   reconcile-sync-bind-cap:   slab-reconcile-sync-bind-cap
   lineage-mutate-ok?:        slab-lineage-mutate-admissible?
-  slot-owner-sync-keep?:     slab-slot-owner-sync-keep?)
+  slot-owner-sync-keep?:     slab-slot-owner-sync-keep?
+  bind-matched-advise-cap:   slab-reconcile-bind-matched-advise-cap
+  scheduled-advise-cap:      slab-scheduled-prewarm-advise-cap
+  reconcile-fast-skip-ok?:   slab-reconcile-fast-skip-admissible?
+  shannon-bkl-k-min:         slab-shannon-bkl-k-min
+  moe-cold-probe-batch-cap:  slab-moe-cold-probe-batch-cap
+  prefill-active-free-fill?: slab-prefill-active-free-fill-admissible?
+  prefill-handoff-fill-cap:  slab-prefill-handoff-free-fill-cap
+  inram-shared-chunk-ok?:    slab-inram-shared-chunk-admissible?
+  split-ind-max-misses:      slab-split-ind-max-misses)

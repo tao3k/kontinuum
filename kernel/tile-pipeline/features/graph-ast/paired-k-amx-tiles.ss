@@ -241,20 +241,26 @@
 ;; ---------------------------------------------------------------------------
 ;; 4. Kernel Family C: `256t` `BM=64, BK=64` Paired-Block MoE GU & DOWN
 ;; ---------------------------------------------------------------------------
-(def (%emit-moe-gu-pk qname split? L f16?)
-  (let* ((nm    (%sym "mg_moe_gu_pk_" (if f16? "f16_" "f32_") qname))
+(def (%emit-moe-gu-pk qname split? L f16? (ind? #f))
+  (let* ((nm    (%sym "mg_moe_gu_" (if ind? "ind_pk_" "pk_") (if f16? "f16_" "f32_") qname))
          (grid  (%pk-grid 32 2 f16?))
-         (bpb   (if (string=? qname "q4_0") 18 136))
+         (bpb   (cond ((string=? qname "q4_0") 18) ((string=? qname "q4_k") 144) (else 136)))
          (bsh   (if (string=? qname "q4_0") 5 8))
          (s-off (if split? 9 8))
          (args  (append
-                  (if split?
-                    (tile-args L
-                      ((ro uchar Wg_all 0) (ro uchar Wu_all 1) (ro float X 2) (ro MgMoeBuckets Bkt 3)
-                       (rw float moe_act 4) (const uint H 5) (const uint ff_e 6) (const uint K 7) (const uint act_kind 8)))
-                    (tile-args L
-                      ((ro uchar Wgu_all 0) (ro float X 1) (ro MgMoeBuckets Bkt 2) (rw float moe_act 3)
-                       (const uint H 4) (const uint ff_e 5) (const uint K 6) (const uint act_kind 7))))
+                  (cond
+                    (ind?
+                     (tile-args L
+                       ((ro ulong e2addr_gu 0) (ro float X 1) (ro MgMoeBuckets Bkt 2) (rw float moe_act 3)
+                        (const uint H 4) (const uint ff_e 5) (const uint K 6) (const uint act_kind 7))))
+                    (split?
+                     (tile-args L
+                       ((ro uchar Wg_all 0) (ro uchar Wu_all 1) (ro float X 2) (ro MgMoeBuckets Bkt 3)
+                        (rw float moe_act 4) (const uint H 5) (const uint ff_e 6) (const uint K 7) (const uint act_kind 8))))
+                    (else
+                     (tile-args L
+                       ((ro uchar Wgu_all 0) (ro float X 1) (ro MgMoeBuckets Bkt 2) (rw float moe_act 3)
+                        (const uint H 4) (const uint ff_e 5) (const uint K 6) (const uint act_kind 7)))))
                   (if f16?
                     (list (.call L .buf-arg (.call L .atomic-u32-ptr) 'moe_energy s-off)
                           (.call L .const-arg 'uint 'emit_energy (+ s-off 1)))
@@ -269,13 +275,18 @@
       (decl uint cnt   (call min (u 64) (- (ref (ptr-field Bkt exp_off) (+ u_idx (u 1))) s0)))
       (decl uint nk64  (shr H (u 6)))
       (decl ulong rb   (* (call ulong (shr H (int ,bsh))) (ul ,bpb)))
-      (if-compile split?
-        ((decl ulong eb (* (call ulong ff_e) rb))
-         (decl (gptr-ro uchar) Wg (+ Wg_all (* (call ulong e) eb)))
-         (decl (gptr-ro uchar) Wu (+ Wu_all (* (call ulong e) eb))))
-        ((decl ulong eb (* (call ulong (* (u 2) ff_e)) rb))
-         (decl (gptr-ro uchar) Wg (+ Wgu_all (* (call ulong e) eb)))
-         (decl (gptr-ro uchar) Wu (+ Wg (* (call ulong ff_e) rb)))))
+      (if-compile ind?
+        ((decl ulong addr (ref e2addr_gu e))
+         (if (== addr (ul 0)) ((return)))
+         (decl (gptr-ro uchar) Wg (cast (gptr-ro uchar) addr))
+         (decl (gptr-ro uchar) Wu (+ Wg (* (call ulong ff_e) rb))))
+        ((if-compile split?
+           ((decl ulong eb (* (call ulong ff_e) rb))
+            (decl (gptr-ro uchar) Wg (+ Wg_all (* (call ulong e) eb)))
+            (decl (gptr-ro uchar) Wu (+ Wu_all (* (call ulong e) eb))))
+           ((decl ulong eb (* (call ulong (* (u 2) ff_e)) rb))
+            (decl (gptr-ro uchar) Wg (+ Wgu_all (* (call ulong e) eb)))
+            (decl (gptr-ro uchar) Wu (+ Wg (* (call ulong ff_e) rb)))))))
       (local-array half sA  4096)
       (local-array half sBg 2048)
       (local-array half sBu 2048)
@@ -334,16 +345,19 @@
                  (splice (%emit-pk-act4-write L 'moe_act 'p 'ff_e #f 'sCg 'sCu))))
               (barrier)))))))))
 
-(def (%emit-moe-dn-pk qname L f16?)
-  (let* ((nm   (%sym "mg_moe_dn_pk_" (if f16? "f16_" "f32_") qname))
+(def (%emit-moe-dn-pk qname L f16? (ind? #f))
+  (let* ((nm   (%sym "mg_moe_dn_" (if ind? "ind_pk_" "pk_") (if f16? "f16_" "f32_") qname))
          (grid (%pk-grid 64 1 f16?))
-         (bpb  (if (string=? qname "q4_0") 18 144))
-         (bsh  (if (string=? qname "q4_0") 5 8))
+         (bpb  (cond ((string=? qname "q4_0") 18) ((string=? qname "q5_0") 22) ((string=? qname "q8_0") 34) (else 144)))
+         (bsh  (if (or (string=? qname "q4_0") (string=? qname "q5_0") (string=? qname "q8_0")) 5 8))
+         (half-out? (or f16? ind?))
          (args (append
-                 (list (.call L .buf-arg (.call L .gptr-ro 'uchar) 'Wd_all 0)
+                 (list (if ind?
+                         (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_dn 0)
+                         (.call L .buf-arg (.call L .gptr-ro 'uchar) 'Wd_all 0))
                        (.call L .buf-arg (.call L .gptr-ro 'float) 'moe_act 1)
                        (.call L .buf-arg (.call L .gptr-ro 'MgMoeBuckets) 'Bkt 2)
-                       (.call L .buf-arg (.call L .gptr-rw (if f16? 'half 'float)) 'mtmp 3)
+                       (.call L .buf-arg (.call L .gptr-rw (if half-out? 'half 'float)) 'mtmp 3)
                        (.call L .const-arg 'uint 'H 4)
                        (.call L .const-arg 'uint 'ff_e 5)
                        (.call L .const-arg 'uint 'K 6))
@@ -360,7 +374,11 @@
       (decl uint cnt   (call min (u 64) (- (ref (ptr-field Bkt exp_off) (+ u_idx (u 1))) s0)))
       (decl uint nk64  (shr ff_e (u 6)))
       (decl ulong rb   (* (call ulong (shr ff_e (int ,bsh))) (ul ,bpb)))
-      (decl (gptr-ro uchar) Wd (+ Wd_all (* (call ulong e) (* (call ulong H) rb))))
+      (if-compile ind?
+        ((decl ulong addr (ref e2addr_dn e))
+         (if (== addr (ul 0)) ((return)))
+         (decl (gptr-ro uchar) Wd (cast (gptr-ro uchar) addr)))
+        ((decl (gptr-ro uchar) Wd (+ Wd_all (* (call ulong e) (* (call ulong H) rb))))))
       (local-array half sA 4096)
       (local-array half sB 4096)
       (when-compile f16?
@@ -445,21 +463,28 @@
                    (decl uint p (+ (* (ref (ptr-field Bkt pair_tok) idx_s) K)
                                    (ref (ptr-field Bkt pair_slot) idx_s)))
                    (if (<= (+ nc (u 4)) H)
-                     ((set! (deref-cast (gptr-rw float4)
-                              (+ mtmp (+ (* (call ulong p) (call ulong H)) (call ulong nc))))
-                            (ld-local float4 (+ sC (+ (* r (u 64)) c)))))
+                     ((if-compile half-out?
+                        ((set! (deref-cast (gptr-rw half4)
+                                 (+ mtmp (+ (* (call ulong p) (call ulong H)) (call ulong nc))))
+                               (call half4 (ld-local float4 (+ sC (+ (* r (u 64)) c))))))
+                        ((set! (deref-cast (gptr-rw float4)
+                                 (+ mtmp (+ (* (call ulong p) (call ulong H)) (call ulong nc))))
+                               (ld-local float4 (+ sC (+ (* r (u 64)) c)))))))
                      ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
                         (if (< (+ nc j) H)
-                          ((set! (ref mtmp (+ (* (call ulong p) (call ulong H)) (call ulong (+ nc j))))
-                                 (ref sC (+ (+ (* r (u 64)) c) j)))))))))))
+                          ((if-compile half-out?
+                             ((set! (ref mtmp (+ (* (call ulong p) (call ulong H)) (call ulong (+ nc j))))
+                                    (call half (ref sC (+ (+ (* r (u 64)) c) j)))))
+                             ((set! (ref mtmp (+ (* (call ulong p) (call ulong H)) (call ulong (+ nc j))))
+                                    (ref sC (+ (+ (* r (u 64)) c) j)))))))))))))
               (barrier)))))))))
 
 (def (emit-paired-k-amx-tiles-ast (L MetalTileLowering.))
   (append
-    (map (lambda (q) (%emit-qmm-pk q L #t)) '("q4_0" "q8_0" "q4_k" "q5_k" "q6_k"))
-    (map (lambda (q) (%emit-qmm-pk q L #f)) '("q4_0" "q8_0" "q4_k" "q5_k" "q6_k"))
-    (map (lambda (q) (%emit-glu-pk q L #t)) '("q4_0" "q8_0"))
-    (map (lambda (q) (%emit-glu-pk q L #f)) '("q4_0" "q8_0"))
+    (map (lambda (q) (%emit-qmm-pk q L #t)) '("q4_0" "q5_0" "q8_0" "q4_k" "q5_k" "q6_k"))
+    (map (lambda (q) (%emit-qmm-pk q L #f)) '("q4_0" "q5_0" "q8_0" "q4_k" "q5_k" "q6_k"))
+    (map (lambda (q) (%emit-glu-pk q L #t)) '("q4_0" "q8_0" "q4_k"))
+    (map (lambda (q) (%emit-glu-pk q L #f)) '("q4_0" "q8_0" "q4_k"))
     (list (%emit-moe-gu-pk "q4_0"  #f L #t)
           (%emit-moe-gu-pk "iq4xs" #t L #t)
           (%emit-moe-gu-pk "q4_0"  #f L #f)
@@ -467,4 +492,9 @@
           (%emit-moe-dn-pk "q4_0"  L #t)
           (%emit-moe-dn-pk "q4_k"  L #t)
           (%emit-moe-dn-pk "q4_0"  L #f)
-          (%emit-moe-dn-pk "q4_k"  L #f))))
+          (%emit-moe-dn-pk "q4_k"  L #f)
+          ;; GPU-Only Indirect Paired-K FP32-Acc AMX MoE Prefill (`DHT-17`: 1-CB, zero CPU sync, 0-ULP acc!)
+          (%emit-moe-gu-pk "q4_k"  #f L #f #t)
+          (%emit-moe-dn-pk "q8_0"  L #f #t)
+          (%emit-moe-dn-pk "q5_0"  L #f #t)
+          (%emit-moe-dn-pk "q4_k"  L #f #t))))

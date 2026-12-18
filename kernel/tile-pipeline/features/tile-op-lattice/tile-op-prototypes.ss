@@ -484,9 +484,9 @@
                         (.cc NarrowVerify32Pad4Schedule. max-batch: 4096))))
     (append
       (%mix-verify-catalog LinearStoreEpilogue.
-        (list QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.) profs)
+        (list QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.) profs)
       (%mix-verify-catalog SwiGluEpilogue.
-        (list QuantQ4_0. QuantQ8_0.) profs)
+        (list QuantQ4_0. QuantQ8_0. QuantQ4_K.) profs)
       (%mix-verify-catalog WarpArgmaxEpilogue.
         (list QuantQ4_0. QuantQ6_K.) lm-profs))))
 
@@ -517,9 +517,9 @@
 (def +paired-k-mega-op-catalog+
   (append
     (%mix-mega-catalog LinearStoreEpilogue.
-      (list QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.))
+      (list QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.))
     (%mix-mega-catalog SwiGluEpilogue.
-      (list QuantQ4_0. QuantQ8_0.))
+      (list QuantQ4_0. QuantQ8_0. QuantQ4_K.))
     (%mix-moe-mega-catalog SwiGluEpilogue.      'moe-gate-up "mg_moe_gu_pk_" (list QuantQ4_0. QuantIQ4_XS.))
     (%mix-moe-mega-catalog LinearStoreEpilogue. 'moe-down    "mg_moe_dn_pk_" (list QuantQ4_0. QuantQ4_K.))))
 

@@ -380,8 +380,8 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,
     uint64_t max_buf = (uint64_t)[d->dev maxBufferLength];
     size_t ps = (size_t)sysconf(_SC_PAGESIZE);
     uint64_t pmask = ~(uint64_t)(ps - 1u);
-    uint64_t pref_cap = 256ULL * 1024ULL * 1024ULL;
-    uint64_t overlap = 64ULL * 1024ULL * 1024ULL;
+    uint64_t pref_cap = 2048ULL * 1024ULL * 1024ULL;
+    uint64_t overlap = 16ULL * 1024ULL * 1024ULL;
     uint64_t cap = (pref_cap < max_buf) ? pref_cap : (max_buf & pmask);
     if (overlap >= cap / 2ULL) overlap = (cap / 4ULL) & pmask;
     uint64_t step = (cap - overlap) & pmask;
@@ -393,8 +393,16 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,
     while (cur < mlen) {
         if (!dev_grow_chunks_locked(d, base_idx + nc + 1u)) {
             for (uint32_t k = 0u; k < nc; ++k) {
-                d->mmap_chunks[base_idx + k]  = nil;
-                d->chunk_states[base_idx + k] = KONT_SLOT_FREE;
+                uint32_t rci = base_idx + k;
+                if (d->weight_res_enabled && d->mmap_chunks[rci]) {
+                    uint32_t sh = rci & (KONT_RES_SHARDS - 1u);
+                    if (d->weight_res_sets[sh]) {
+                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[rci]];
+                        d->weight_res_dirty[sh] = 1;
+                    }
+                }
+                d->mmap_chunks[rci]  = nil;
+                d->chunk_states[rci] = KONT_SLOT_FREE;
             }
             return 0;
         }
@@ -408,8 +416,16 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,
                                                deallocator:nil];
         if (!b) {
             for (uint32_t k = 0u; k < nc; ++k) {
-                d->mmap_chunks[base_idx + k]  = nil;
-                d->chunk_states[base_idx + k] = KONT_SLOT_FREE;
+                uint32_t rci = base_idx + k;
+                if (d->weight_res_enabled && d->mmap_chunks[rci]) {
+                    uint32_t sh = rci & (KONT_RES_SHARDS - 1u);
+                    if (d->weight_res_sets[sh]) {
+                        [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] removeAllocation:d->mmap_chunks[rci]];
+                        d->weight_res_dirty[sh] = 1;
+                    }
+                }
+                d->mmap_chunks[rci]  = nil;
+                d->chunk_states[rci] = KONT_SLOT_FREE;
             }
             return 0;
         }
@@ -420,6 +436,13 @@ static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, uint32_t mmap_idx,
         d->chunk_states[ci]    = KONT_SLOT_LIVE;
         d->chunk_dedicated[ci] = 0u;
         d->chunk_mmaps[ci]     = mmap_idx;
+        if (d->weight_res_enabled) {
+            uint32_t sh = ci & (KONT_RES_SHARDS - 1u);
+            if (d->weight_res_sets[sh]) {
+                [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] addAllocation:b];
+                d->weight_res_dirty[sh] = 1;
+            }
+        }
         nc++;
         if (cur + clen >= mlen) break;
         cur += step;
@@ -1012,9 +1035,23 @@ int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                 return -1;
             }
             uint32_t ci = d->weights[wid].chunk;
-            if (ci >= d->n_chunks || !d->chunk_dedicated[ci]) {
+            if (ci >= d->n_chunks) {
                 pthread_rwlock_unlock(&d->lock);
                 return -2;
+            }
+            if (!d->chunk_dedicated[ci]) {
+                if (d->n_active_tickets > 0u) {
+                    d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
+                    d->weight_retire_epoch[wid] = d->submit_epoch;
+                } else {
+                    d->weight_states[wid]       = KONT_SLOT_FREE;
+                    d->weight_retire_epoch[wid] = 0ULL;
+                    d->weights[wid].chunk       = 0u;
+                    d->weights[wid].off         = 0ULL;
+                    d->weights[wid].n_bytes     = 0ULL;
+                }
+                pthread_rwlock_unlock(&d->lock);
+                return 0;
             }
             if (d->n_active_tickets > 0u) {
                 d->weight_states[wid]       = KONT_SLOT_QUARANTINED;
@@ -1606,7 +1643,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                 __unsafe_unretained id<MTLResource> batch[256];
                 NSUInteger nb_use = 0u;
                 for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
-                    if (d->chunk_states[ci] == KONT_SLOT_LIVE && d->chunk_dedicated[ci] && d->mmap_chunks[ci]) {
+                    if (d->chunk_states[ci] == KONT_SLOT_LIVE && d->mmap_chunks[ci]) {
                         batch[nb_use++] = d->mmap_chunks[ci];
                         if (nb_use == 256u) {
                             [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];

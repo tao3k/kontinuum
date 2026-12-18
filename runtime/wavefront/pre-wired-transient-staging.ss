@@ -390,9 +390,7 @@
                           1))
                  (inc   (eg-wave-freq-increment pf? batch raw-c))
                  (gf    (fxmin +eg-slot-freq-cap+ (fx+ (s32vector-ref gfreq e) inc)))
-                 (free-s (if (or (live-active-wave-free-fill-admissible?
-                                   pf? raw-c live-n cap
-                                   (:- (.@ WaveExecutionGovernorSpec. prefill-probation-reserve-slots) :fixnum))
+                 (free-s (if (or (ect-moe-prefill-active-free-fill-ok? pf? raw-c live-n cap layer-fills (pre-wired-transient-staging-evict-cold-mmap? stg))
                                  (ect-moe-active-wave-free-fill-ok? pf? live-n cap layer-fills))
                            (%find-free-slot slots bcap cap reserved)
                            -1)))
@@ -754,13 +752,15 @@
                    (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= sbud b0)) 0
                      (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- sbud b0) 1048576) (* nl sbyte)))))
                        (if (< cl K) 0 (:- cl :fixnum))))))
+         (irsc?  (and (not (fixnum? cap-ovr)) (ect-moe-inram-shared-chunk-ok? nl E sbyte (fx+ dkvmib smib) press swp)))
          (raw-c  (cond
                    ((fixnum? cap-ovr) (:- cap-ovr :fixnum))
+                   (irsc? E)
                    ((fx> be-cap 0) be-cap)
                    (else (pre-wired-pool-adaptive-cap nl E K sbyte (fx+ dkvmib smib) (fxmax sbud um2a-fl)))))
-         (eff-c  (if (fixnum? cap-ovr) raw-c (ect-moe-over-ram-cap-clamp raw-c E K nl sbyte tram dkvmib)))
+         (eff-c  (if (or (fixnum? cap-ovr) irsc?) raw-c (ect-moe-over-ram-cap-clamp raw-c E K nl sbyte tram dkvmib)))
          (eff-b  (fxmax sbud (fxmax um2a-fl (belady-total-envelope-mib
-                                              nl (if (fixnum? cap-ovr) eff-c (fxmin eff-c (fxmax K be-cap)))
+                                              nl (if (or (fixnum? cap-ovr) irsc?) eff-c (fxmin eff-c (fxmax K be-cap)))
                                               sbyte dkvmib smib)))))
     (values eff-c eff-b)))
 

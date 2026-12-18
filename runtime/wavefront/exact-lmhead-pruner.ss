@@ -388,7 +388,7 @@
     ;; indirect dispatch fuses body + pruner into 1 Metal command buffer; on fallback (`60-CB`),
     ;; enqueue the pruner CB immediately behind `tk0` on the serial queue and reap `tk0`.
     (if (graph-tape-has-range-submit-hook? tenc)
-      (if (fx= B 1)
+      (if (and (fx>= B 1) (fx<= B 16))
         (let* ((prn-nd   (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack exact-only?))
                (tail-box (vector (exact-lmhead-pruner-tape-u8 pruner) prn-nd #f))
                (tk0      (parameterize ((current-fused-lmhead-tail-tape tail-box))

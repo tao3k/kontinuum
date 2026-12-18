@@ -56,6 +56,15 @@
   ect-moe-demand-backed-premount-reclaim-cap
   ect-moe-reconcile-sync-bind-cap
   ect-moe-lineage-mutate-admissible?
+  ect-moe-reconcile-bind-matched-advise-cap
+  ect-moe-scheduled-prewarm-advise-cap
+  ect-moe-reconcile-fast-skip-ok?
+  ect-moe-shannon-k-min
+  ect-moe-cold-probe-batch-cap
+  ect-moe-prefill-active-free-fill-ok?
+  ect-moe-prefill-handoff-free-fill-cap
+  ect-moe-inram-shared-chunk-ok?
+  ect-moe-split-ind-max-layer-misses
   EpistemicCollapseMoeFastpath.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -77,7 +86,7 @@
                     (:- (.@ sp think-bkl-min-cap-pct) :fixnum)
                     (:- (.@ sp b1-low-res-bkl-floor-q16) :fixnum)
                     (:- (.@ sp b1-top1-protect-below-cap-pct) :fixnum))))
-      (let ((k-min (bounded-kl-effective-k-min K fl-eff)))
+      (let ((k-min (ect-moe-shannon-k-min K fl-eff)))
         (if (or (not top1-prot?) (fx>= fl-eff 65536))
           (live-b1-resident-first-prune eids wlst e2s-s32 fl-eff k-min)
           (let* ((e2s-len (s32vector-length e2s-s32))
@@ -152,7 +161,7 @@
          (e2s-len  (s32vector-length e2s))
          (cold-cap (slab-fpv-effective-cold-cap stage-cap ccfg))
          (fl-f     (fl/ (exact->inexact (fxmax 39322 (fxmin 65535 pf-fl))) 65536.0))
-         (k-min    (bounded-kl-effective-k-min K pf-fl))
+         (k-min    (ect-moe-shannon-k-min K pf-fl))
          (end-b    (fx- sp-row 1)) ;; protects `sp-row - 1` and `sp-row` at 100% exact!
          (admit    (make-u8vector E 0))
          (cmass    (make-f32vector E 0.0))
@@ -460,6 +469,100 @@
 (def (ect-moe-lineage-mutate-admissible? (temporal-reconciled-this-turn? : :boolean)) => :boolean
   (slab-lineage-mutate-admissible? temporal-reconciled-this-turn?))
 
+;; 22. Bind-matched reconcile advise cap: zero unbound or over-RAM sync `madvise` (Lean 4 `DHT-9`).
+(def (ect-moe-reconcile-bind-matched-advise-cap
+       (bound-count : :fixnum) (n-layers : :fixnum) (n-experts : :fixnum)
+       (slice-bytes : :integer) (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576)))
+         (over? (and (fx> tram 0)
+                     (>= (* tot-b 100)
+                         (* tram 1048576 (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))))
+    (slab-reconcile-bind-matched-advise-cap
+      bound-count over?
+      (:- (.@ sp reconcile-advise-max-per-layer) :fixnum)
+      (:- (.@ sp over-ram-reconcile-advise-max-per-layer) :fixnum))))
+
+;; 23. Scheduled-scope prewarm advise cap bounded on over-RAM models (Lean 4 `DHT-9`).
+(def (ect-moe-scheduled-prewarm-advise-cap
+       (requested-max : :fixnum) (n-layers : :fixnum) (n-experts : :fixnum)
+       (slice-bytes : :integer) (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576)))
+         (over? (and (fx> tram 0)
+                     (>= (* tot-b 100)
+                         (* tram 1048576 (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))))
+    (slab-scheduled-prewarm-advise-cap
+      requested-max over?
+      (:- (.@ sp over-ram-scheduled-advise-max-per-layer) :fixnum))))
+
+;; 24. Idempotent same-cut reconcile fast-path admission (Lean 4 `DHT-10`).
+(def (ect-moe-reconcile-fast-skip-ok?
+       (same-key? : :boolean) (scope-state-dirty? : :boolean)
+       (prev-zero-drift? : :boolean) (prev-zero-bloat? : :boolean)
+       (prev-pending-binds : :fixnum)) => :boolean
+  (slab-reconcile-fast-skip-admissible?
+    same-key? scope-state-dirty? prev-zero-drift? prev-zero-bloat? prev-pending-binds))
+
+;; 25. Shannon adaptive `K`-collapse minimum experts under `BoundedKl` (Lean 4 `DHT-11`).
+(def (ect-moe-shannon-k-min (top-k : :fixnum) (floor-q16 : :fixnum)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-shannon-bkl-k-min top-k floor-q16 (:- (.@ sp bkl-shannon-k-min) :fixnum))))
+
+;; 26. MoE `B > 1` cold-probe batch cap from Dynamic Config (Lean 4 `DHT-12`).
+(def (ect-moe-cold-probe-batch-cap (has-moe? : :boolean)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-moe-cold-probe-batch-cap has-moe? (:- (.@ sp moe-cold-probe-batch-cap) :fixnum))))
+
+;; 27. Full-envelope prefill/decode zero-eviction free-fill gate (Lean 4 `DHT-13a`/`DHT-15`).
+(def (ect-moe-prefill-active-free-fill-ok?
+       (is-prefill? : :boolean) (raw-hits : :fixnum)
+       (live-n : :fixnum) (cap : :fixnum) (layer-fills : :fixnum)
+       (over-ram? : :boolean := #f)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-prefill-active-free-fill-admissible?
+      is-prefill? raw-hits live-n cap
+      (:- (.@ sp prefill-handoff-reserve-slots) :fixnum)
+      layer-fills
+      (if is-prefill?
+        (if over-ram?
+          (:- (.@ sp over-ram-prefill-handoff-max-per-layer) :fixnum)
+          (:- (.@ sp prefill-active-free-fill-max-per-layer) :fixnum))
+        (:- (.@ sp active-wave-free-fill-per-layer) :fixnum)))))
+
+;; 28. Full-envelope Prefill -> Decode handoff free-fill cap (Lean 4 `DHT-13b`/`DHT-15`).
+(def (ect-moe-prefill-handoff-free-fill-cap
+       (live-n : :fixnum) (cap : :fixnum) (over-ram? : :boolean := #f)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-prefill-handoff-free-fill-cap
+      live-n cap
+      (:- (.@ sp prefill-handoff-reserve-slots) :fixnum)
+      (:- (.@ sp prefill-handoff-free-fill-max-per-layer) :fixnum)
+      over-ram?
+      (:- (.@ sp over-ram-prefill-handoff-max-per-layer) :fixnum))))
+
+;; 29. In-RAM shared non-dedicated mmap-chunk full-slab admission (Lean 4 `DHT-14`).
+(def (ect-moe-inram-shared-chunk-ok?
+       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
+       (dense-kv-mib : :fixnum := 0) (press-opt #f) (swp-opt #f)) => :boolean
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (press (if (fixnum? press-opt) (:- press-opt :fixnum) (host-memory-telemetry-kernel-pressure-level tel)))
+         (swp   (if (fixnum? swp-opt) (:- swp-opt :fixnum) (host-memory-telemetry-swapout-pages-per-s tel)))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
+    (slab-inram-shared-chunk-admissible?
+      tot-b tram (:- (.@ sp in-ram-shared-chunk-max-pct) :fixnum) press swp)))
+
+;; 30. Split-Ind per-wave rollback cap from Dynamic Config (Lean 4 `DHT-15`).
+(def (ect-moe-split-ind-max-layer-misses (m : :fixnum) (raw-mm : :fixnum)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-split-ind-max-misses m raw-mm (:- (.@ sp split-ind-max-layer-misses) :fixnum))))
+
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath
   implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
@@ -484,4 +587,13 @@
   rebalance-single-cb-floor:   ect-moe-rebalance-single-cb-floor-cap
   demand-backed-reclaim-cap:   ect-moe-demand-backed-premount-reclaim-cap
   reconcile-sync-bind-cap:     ect-moe-reconcile-sync-bind-cap
-  lineage-mutate-ok?:          ect-moe-lineage-mutate-admissible?)
+  lineage-mutate-ok?:          ect-moe-lineage-mutate-admissible?
+  bind-matched-advise-cap:     ect-moe-reconcile-bind-matched-advise-cap
+  scheduled-advise-cap:        ect-moe-scheduled-prewarm-advise-cap
+  reconcile-fast-skip-ok?:     ect-moe-reconcile-fast-skip-ok?
+  shannon-k-min:               ect-moe-shannon-k-min
+  cold-probe-batch-cap:        ect-moe-cold-probe-batch-cap
+  prefill-active-free-fill?:   ect-moe-prefill-active-free-fill-ok?
+  prefill-handoff-fill-cap:    ect-moe-prefill-handoff-free-fill-cap
+  inram-shared-chunk-ok?:      ect-moe-inram-shared-chunk-ok?
+  split-ind-max-layer-misses:  ect-moe-split-ind-max-layer-misses)

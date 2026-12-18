@@ -126,6 +126,7 @@
         "features/graph-ast/paired-k-verify-tiles"
         "features/graph-ast/per-expert-sliced-moe-tiles"
         "features/graph-ast/per-expert-sliced-moe-multiquant-tiles"
+        "features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-tiles"
         "features/graph-ast/per-expert-sliced-moe-split-grouped-tiles"
         "features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles"

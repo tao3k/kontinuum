@@ -1,0 +1,276 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/expert-slab-coalesced-ind
+;;;
+;;; GPU-Only Cross-Token Expert-Coalesced Indirect `B = 2..16` MoE Packager
+;;; for Single-CB Epistemic Collapse (`DHT-16`).
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO model hardcodes, ZERO raw mutexes.
+
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        "device-program.ss"
+        "graph-dispatch-encoder.ss")
+
+(export
+  (struct-out expert-slab-coal-ind-state)
+  expert-slab-coal-ind-create!
+  expert-slab-coal-ind-close!
+  expert-slab-coal-ind-admissible?
+  expert-slab-coal-ind-pack-layer!
+  expert-slab-prefill-amx-ind-try-submit!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
+(def (%ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
+  (if (or (fx<= a 0) (fx<= b 0)) 0 (fxquotient (fx+ a (fx- b 1)) b)))
+
+(defstruct expert-slab-coal-ind-state
+  ((n-layers : :fixnum)
+   (coal-meta-buf : :fixnum)
+   (bk-valid-buf : :fixnum)
+   (pso-coal : :fixnum)
+   (pso-gu-v : :s32vector)
+   (pso-dn-v : :s32vector)
+   (pso-redk : :fixnum)
+   (ym-tmp-buf : :fixnum)
+   (ym-tmp-bytes : :integer)
+   (pso-bkt : :fixnum)
+   (pso-redh : :fixnum)
+   (pso-pf-gu-v : :s32vector)
+   (pso-pf-dn-v : :s32vector)
+   (pf-amx-ready? : :boolean)
+   (pf-tape-u8 : :u8vector)
+   (pf-tape-cap : :fixnum)
+   (ready? : :boolean))
+  transparent: #t final: #t id: tao3k/kontinuum#expert-slab-coal-ind-state)
+
+(def (expert-slab-coal-ind-create! prog (nl : :fixnum) (H : :fixnum) (lays : :vector) gu-type-fn dn-type-fn)
+  (let* ((p-coal (gpu-prog-resolve-pso! prog 1 "mg_moe_ind_coalesce_b" -1 0 0 0 0))
+         (p-redk (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_f32" -1 0 0 0 0))
+         (p-bkt  (gpu-prog-resolve-pso! prog 1 "mg_moe_coalesce_buckets" -1 0 0 0 0))
+         (p-redh (gpu-prog-resolve-pso! prog 1 "mg_moe_down_reduce_h" -1 0 0 0 0))
+         (ym-nb  (* 128 H 4))
+         (gv     (make-s32vector nl -1))
+         (dv     (make-s32vector nl -1))
+         (pgv    (make-s32vector nl -1))
+         (pdv    (make-s32vector nl -1))
+         (ok?    (and (fx>= p-coal 0) (fx>= p-redk 0) (fx> H 0)))
+         (pf-ok? (and (fx>= p-bkt 0) (fx>= p-redh 0) (fx> H 0))))
+    (when (or ok? pf-ok?)
+      (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+        (let* ((ly (vector-ref lays l))
+               (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) -1))
+               (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) -1))
+               (gn (case gt ((12) "mg_moe_gu_ind_coal_q4_k") (else #f)))
+               (dn (case dt ((6) "mg_moe_down_ind_coal_q5_0") ((8) "mg_moe_down_ind_coal_q8_0") (else #f)))
+               (pg (if (and ok? gn) (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
+               (pd (if (and ok? dn) (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1))
+               (fgn (case gt ((12) "mg_moe_gu_ind_pk_f32_q4_k") (else #f)))
+               (fdn (case dt ((6) "mg_moe_dn_ind_pk_f32_q5_0") ((8) "mg_moe_dn_ind_pk_f32_q8_0") ((12) "mg_moe_dn_ind_pk_f32_q4_k") (else #f)))
+               (fpg (if (and pf-ok? fgn) (gpu-prog-resolve-pso! prog 1 fgn -1 0 0 0 0) -1))
+               (fpd (if (and pf-ok? fdn) (gpu-prog-resolve-pso! prog 1 fdn -1 0 0 0 0) -1)))
+          (if (and (fx>= pg 0) (fx>= pd 0))
+            (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd))
+            (set! ok? #f))
+          (if (and (fx>= fpg 0) (fx>= fpd 0))
+            (begin (s32vector-set! pgv l fpg) (s32vector-set! pdv l fpd))
+            (set! pf-ok? #f)))))
+    (if (not ok?)
+      #f
+      (let ((cm (gpu-prog-alloc-raw-buf! prog 8192 0))
+            (bv (gpu-prog-alloc-raw-buf! prog 512 0))
+            (ym (gpu-prog-alloc-raw-buf! prog ym-nb 0)))
+        (if (and (fx>= cm 0) (fx>= bv 0) (fx>= ym 0))
+          (make-expert-slab-coal-ind-state
+            nl cm bv p-coal gv dv p-redk ym ym-nb
+            p-bkt p-redh pgv pdv pf-ok? (make-u8vector (fx* 768 +dev-disp-bytes+) 0) 768 #t)
+          (begin
+            (when (fx>= cm 0) (gpu-prog-free-buf! prog cm))
+            (when (fx>= bv 0) (gpu-prog-free-buf! prog bv))
+            (when (fx>= ym 0) (gpu-prog-free-buf! prog ym))
+            #f))))))
+
+(def (expert-slab-coal-ind-close! st prog) => :void
+  (when (and (expert-slab-coal-ind-state? st) (expert-slab-coal-ind-state-ready? st))
+    (let ((s (:- st expert-slab-coal-ind-state)))
+      (set! (expert-slab-coal-ind-state-ready? s) #f)
+      (when prog
+        (when (fx>= (expert-slab-coal-ind-state-coal-meta-buf s) 0)
+          (gpu-prog-free-buf! prog (expert-slab-coal-ind-state-coal-meta-buf s))
+          (set! (expert-slab-coal-ind-state-coal-meta-buf s) -1))
+        (when (fx>= (expert-slab-coal-ind-state-bk-valid-buf s) 0)
+          (gpu-prog-free-buf! prog (expert-slab-coal-ind-state-bk-valid-buf s))
+          (set! (expert-slab-coal-ind-state-bk-valid-buf s) -1))
+        (when (fx>= (expert-slab-coal-ind-state-ym-tmp-buf s) 0)
+          (gpu-prog-free-buf! prog (expert-slab-coal-ind-state-ym-tmp-buf s))
+          (set! (expert-slab-coal-ind-state-ym-tmp-buf s) -1)))))
+  (void))
+
+(def (expert-slab-coal-ind-admissible? st (B : :fixnum) (H : :fixnum) (K : :fixnum)) => :boolean
+  (and (expert-slab-coal-ind-state? st)
+       (let ((s (:- st expert-slab-coal-ind-state)))
+         (and (expert-slab-coal-ind-state-ready? s)
+              (fx>= B 2)
+              (fx<= B 16)
+              (fx<= (fx* B K) 128)
+              (>= (expert-slab-coal-ind-state-ym-tmp-bytes s) (* B K H 4))))))
+
+;; Pack 4 dispatches (`coalesce` -> `INDIRECT gu_coal` -> `INDIRECT down_coal` -> `reduce_k`)
+;; into `tape` starting at `cur`, returning `cur + 4`.
+(def (expert-slab-coal-ind-pack-layer!
+       (s : expert-slab-coal-ind-state) (tape : :u8vector) (cur : :fixnum)
+       (li : :fixnum) (B : :fixnum) (H : :fixnum) (ff-e : :fixnum)
+       (E : :fixnum) (K : :fixnum) (act : :fixnum) (kmin : :fixnum)
+       (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum)
+       (gbuf : :fixnum) (dbuf : :fixnum) (wbuf : :fixnum) (h-mf : :fixnum)
+       (b-hm : :fixnum) (b-ids : :fixnum) (b-w : :fixnum)
+       (b-act : :fixnum) (b-ym : :fixnum)) => :fixnum
+  (let ((h-cm  (%h-dev (expert-slab-coal-ind-state-coal-meta-buf s)))
+        (h-bv  (%h-dev (expert-slab-coal-ind-state-bk-valid-buf s)))
+        (h-ymp (%h-dev (expert-slab-coal-ind-state-ym-tmp-buf s)))
+        (bkp   (fxior (fxarithmetic-shift-left B 8) (fxand K 255)))
+        (mpk   (fxior (fxarithmetic-shift-left li 16)
+                      (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand act 255)))))
+    ;; 1. Single-warp coalescer (`32` threads, `< 5 us`)
+    (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (expert-slab-coal-ind-state-pso-coal s) 1 1 1 32 1 1
+      (list (list 0 (%h-dev gbuf)) (list 1 (%h-dev b-ids)) (list 2 (%h-dev b-w))
+            (list 3 (%h-dev wbuf)) (list 4 h-bv) (list 5 h-cm) (list 6 h-mf))
+      (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 bkp)
+            (list 11 fl-root-q16) (list 12 fl-spec-q16) (list 13 mpk)))
+    ;; 2. Hardware Indirect 4-token weight-reuse Q4_K Gate+Up (`coal_meta + 16`)
+    (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+
+      (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li) 0 0 0 64 1 1
+      (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
+      (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
+      h-cm 16)
+    ;; 3. Hardware Indirect 4-token weight-reuse Q8_0 Down (`coal_meta + 32`)
+    (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+
+      (s32vector-ref (expert-slab-coal-ind-state-pso-dn-v s) li) 0 0 0 64 1 1
+      (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
+      (list (list 4 H) (list 5 ff-e))
+      h-cm 32)
+    ;; 4. Canonical 0-ULP ascending `k = 0..K-1` weighted reduction
+    (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-tg+
+      (expert-slab-coal-ind-state-pso-redk s) (%ceil-div H 256) B 1 256 1 1
+      (list (list 0 h-ymp) (list 1 (%h-dev wbuf)) (list 2 h-bv) (list 3 (%h-dev b-ym)))
+      (list (list 4 H) (list 5 K)))
+    (fx+ cur 4)))
+
+(def (%pf-ensure-tape! (s : expert-slab-coal-ind-state) (need : :fixnum)) => :u8vector
+  (if (fx<= need (expert-slab-coal-ind-state-pf-tape-cap s))
+    (expert-slab-coal-ind-state-pf-tape-u8 s)
+    (let* ((nc (let lp ((c (fxmax 768 (expert-slab-coal-ind-state-pf-tape-cap s))))
+                 (if (fx>= c need) c (lp (fx* c 2)))))
+           (nt (make-u8vector (fx* nc +dev-disp-bytes+) 0))
+           (old (expert-slab-coal-ind-state-pf-tape-u8 s)))
+      (subu8vector-move! old 0 (u8vector-length old) nt 0)
+      (set! (expert-slab-coal-ind-state-pf-tape-u8 s) nt)
+      (set! (expert-slab-coal-ind-state-pf-tape-cap s) nc)
+      nt)))
+
+;; GPU-Only 1-CB Indirect Apple AMX MoE Prefill (`DHT-17`):
+;; When `cap >= E` (all experts permanently bound in `e2addr_gu`/`e2addr_dn`) and
+;; `17 <= B <= 2048` (`B * K <= 16384`), executes ALL `m` layers in 1 single Metal
+;; Command Buffer with ZERO CPU<->GPU router syncs and full `64x64` AMX MoE!
+(def (expert-slab-prefill-amx-ind-try-submit!
+       st (gbufs : :s32vector) (dbufs : :s32vector) prog (enc : graph-tape-encoder)
+       (lvec : :vector) (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum)
+       (pos0 : :fixnum) (lm? : :boolean) (akb : :fixnum)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure))
+  (let ((comp? (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf)))))
+    (if (or comp? (not (expert-slab-coal-ind-state? st)))
+      #f
+      (let ((s (:- st expert-slab-coal-ind-state)))
+        (if (or (not (expert-slab-coal-ind-state-ready? s))
+                (not (expert-slab-coal-ind-state-pf-amx-ready? s))
+                (fx< B 17) (fx= (vector-length lvec) 0))
+          #f
+          (let* ((lay0 (vector-ref lvec 0))
+                 (H0   (:- (lay-H-fn lay0) :fixnum))
+                 (K0   (:- (lay-K-fn lay0) :fixnum))
+                 (bkt  (gpu-program-moe-buckets-buf prog))
+                 (pln  (gpu-program-plan-buf prog)))
+            (let ((need-mt (* B K0 H0 2)))
+              (if (or (fx> (fx* B K0) 16384) (fx< bkt 0) (fx< pln 0)
+                      (not (fx= (fxand H0 63) 0)))
+                #f
+                (begin
+                  (gpu-prog-ensure-moe-tmp-bytes! prog need-mt)
+                  (if (< (gpu-program-moe-tmp-bytes prog) need-mt)
+                    #f
+                    (let* ((mtmp (gpu-program-moe-tmp-buf prog))
+                       (h-bkt (%h-dev bkt))
+                       (h-pln (%h-dev pln))
+                       (h-mt  (%h-dev mtmp))
+                       (h-dum (%h-dev (expert-slab-coal-ind-state-coal-meta-buf s)))
+                       (p-bkt (expert-slab-coal-ind-state-pso-bkt s))
+                       (p-rdh (expert-slab-coal-ind-state-pso-redh s))
+                       (pgv   (expert-slab-coal-ind-state-pso-pf-gu-v s))
+                       (pdv   (expert-slab-coal-ind-state-pso-pf-dn-v s))
+                       (m     (vector-length lvec))
+                       (cur   1)
+                       (op-c  op-start)
+                       (eb-all-amx #x80000000))
+                  (pack-gpu-dispatch-256b! (%pf-ensure-tape! s 1) 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+                  (let lp ((idx 0))
+                    (if (fx>= idx m)
+                      (begin
+                        (when (fx< op-c op-end)
+                          (let-values (((tu tn _sr) (graph-tape-compile-or-patch-range! enc op-c op-end B pos0 lm? akb)))
+                            (when (fx> tn 0)
+                              (let ((tape (%pf-ensure-tape! s (fx+ cur tn))))
+                                (subu8vector-move! tu 0 (fx* tn +dev-disp-bytes+) tape (fx* cur +dev-disp-bytes+))
+                                (set! cur (fx+ cur tn))))))
+                        (gpu-prog-submit-tape! prog (expert-slab-coal-ind-state-pf-tape-u8 s) cur
+                          (if (and (fx= op-end (gpu-prog-op-count prog)) (gpu-program-wave-save-recur-in? prog)) 1 0)))
+                      (let* ((lay  (vector-ref lvec idx))
+                             (li   (:- (lay-idx-fn lay) :fixnum))
+                             (guop (:- (lay-gu-op-fn lay) :fixnum))
+                             (mlo  (:- (lay-merge-lo-fn lay) :fixnum))
+                             (H    (:- (lay-H-fn lay) :fixnum))
+                             (ffe  (:- (lay-ffe-fn lay) :fixnum))
+                             (E    (:- (lay-E-fn lay) :fixnum))
+                             (K    (:- (lay-K-fn lay) :fixnum))
+                             (act  (:- (lay-act-fn lay) :fixnum))
+                             (h-hm (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
+                             (h-id (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                             (h-tw (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
+                             (h-ma (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
+                             (h-ym (%h-dev (:- (lay-b-ym-fn lay) :fixnum)))
+                             (h-gb (%h-dev (s32vector-ref gbufs li)))
+                             (h-db (%h-dev (s32vector-ref dbufs li))))
+                        (when (fx< op-c guop)
+                          (let-values (((tu tn _sr) (graph-tape-compile-or-patch-range! enc op-c guop B pos0 #f akb)))
+                            (when (fx> tn 0)
+                              (let ((tape (%pf-ensure-tape! s (fx+ cur tn))))
+                                (subu8vector-move! tu 0 (fx* tn +dev-disp-bytes+) tape (fx* cur +dev-disp-bytes+))
+                                (set! cur (fx+ cur tn))))))
+                        (let ((tape (%pf-ensure-tape! s (fx+ cur 4))))
+                          ;; 1. GPU-only bucket sort (`all_amx = #x80000000`, `< 0.05 ms`, 0 CPU sync!)
+                          (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ p-bkt 1 1 1 32 1 1
+                            (list (list 0 h-id) (list 1 h-bkt) (list 7 h-tw) (list 9 h-pln))
+                            (list (list 2 B) (list 3 K) (list 4 E) (list 5 ffe) (list 6 H) (list 8 eb-all-amx)))
+                          ;; 2. Hardware Indirect Apple AMX 64x32 FP32-Acc Gate+Up (`bkt + 48`)
+                          (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+ (s32vector-ref pgv li) 0 0 0 256 1 1
+                            (list (list 0 h-gb) (list 1 h-hm) (list 2 h-bkt) (list 3 h-ma))
+                            (list (list 4 H) (list 5 ffe) (list 6 K) (list 7 act))
+                            h-bkt 48)
+                          ;; 3. Hardware Indirect Apple AMX 64x64 FP32-Acc Down -> half mtmp (`bkt + 36`)
+                          (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+ (s32vector-ref pdv li) 0 0 0 256 1 1
+                            (list (list 0 h-db) (list 1 h-ma) (list 2 h-bkt) (list 3 h-mt))
+                            (list (list 4 H) (list 5 ffe) (list 6 K))
+                            h-bkt 36)
+                          ;; 4. FP16->FP32 vectorized K-reduction (`mg_moe_down_reduce_h`)
+                          (pack-gpu-dispatch-256b! tape (fx+ cur 3) +dev-disp-threads+ p-rdh (%ceil-div H 4) B 1 256 1 1
+                            (list (list 0 h-mt) (list 1 h-tw) (list 2 h-ym))
+                            (list (list 3 H) (list 4 K) (list 5 B)))
+                          (set! cur (fx+ cur 4))
+                          (set! op-c mlo)
+                          (lp (fx+ idx 1)))))))))))))))))

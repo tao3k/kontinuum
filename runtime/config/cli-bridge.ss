@@ -408,7 +408,7 @@
   (let ((p (active-serve-headroom-proto)))
     (if (and (object? p) (.has? p think-min-bkl-residency-pct)) (.@ p think-min-bkl-residency-pct) fallback)))
 
-(def (active-headroom-bkl-single-cb-min-cap-pct (fallback 38))
+(def (active-headroom-bkl-single-cb-min-cap-pct (fallback 28))
   (let ((p (active-serve-headroom-proto)))
     (if (and (object? p) (.has? p bkl-single-cb-min-cap-pct)) (.@ p bkl-single-cb-min-cap-pct) fallback)))
 

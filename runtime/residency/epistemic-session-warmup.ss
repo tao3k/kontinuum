@@ -31,6 +31,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch
+                 pre-wired-expert-slab-driver-shared-chunk-mode?
                  pre-wired-expert-slab-driver-quiescent-promote!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
@@ -163,7 +164,8 @@
               (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
                 (when (pre-wired-pool-state? pool)
                   (pre-wired-pool-complete-epoch! pool (pre-wired-expert-slab-driver-wave-epoch pdrv))))
-              (lineage-expert-reloader-remove-overlay! prog 'gpu-residency-warmup max-removes-per-layer: 64))))))
+              (unless (pre-wired-expert-slab-driver-shared-chunk-mode? pdrv)
+                (lineage-expert-reloader-remove-overlay! prog 'gpu-residency-warmup max-removes-per-layer: 64)))))))
     cap))
 
 ;; Synchronize native GGUF MTP head (`blk.N.nextn`) prompt KV cache and

@@ -50,7 +50,7 @@
   ;; Quantizer mixins
   QuantizerBase.
   QuantFp16.
-  QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.
+  QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.
   +standard-quantizer-protos+
   resolve-quantizer-proto
   ;; Epilogue mixins & algebraic transform chain
@@ -151,6 +151,7 @@
 
 (.def (QuantFp16.   self [QuantizerBase.]) dtype-sym: 'fp16    qname: "fp16"    pk-supported?: #f)
 (.def (QuantQ4_0.   self [QuantizerBase.]) dtype-sym: 'q4_0    qname: "q4_0")
+(.def (QuantQ5_0.   self [QuantizerBase.]) dtype-sym: 'q5_0    qname: "q5_0")
 (.def (QuantQ8_0.   self [QuantizerBase.]) dtype-sym: 'q8_0    qname: "q8_0")
 (.def (QuantQ4_K.   self [QuantizerBase.]) dtype-sym: 'q4_k    qname: "q4_k")
 (.def (QuantQ5_K.   self [QuantizerBase.]) dtype-sym: 'q5_k    qname: "q5_k")
@@ -159,12 +160,13 @@
 (.def (QuantQ2Lm64. self [QuantizerBase.]) dtype-sym: 'q2_lm64 qname: "q2_lm64" pk-supported?: #f)
 
 (def +standard-quantizer-protos+
-  (list QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.))
+  (list QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.))
 
 (def (resolve-quantizer-proto (dt : :symbol))
   (case dt
     ((fp16)    QuantFp16.)
     ((q4_0)    QuantQ4_0.)
+    ((q5_0)    QuantQ5_0.)
     ((q8_0)    QuantQ8_0.)
     ((q4_k)    QuantQ4_K.)
     ((q5_k)    QuantQ5_K.)

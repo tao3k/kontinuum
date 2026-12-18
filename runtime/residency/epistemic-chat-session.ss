@@ -29,6 +29,7 @@
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        :tao3k/kontinuum/runtime/wavefront/expert-residency-handoff
         :tao3k/kontinuum/runtime/wavefront/gpu-weight-arena
         :tao3k/kontinuum/runtime/wavefront/persistent-megakernel-rewriter
         :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
