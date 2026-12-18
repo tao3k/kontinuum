@@ -72,7 +72,7 @@ module ics_tight_moe_zero_spill_and_title_cold_subslice_base {
   }
 
   action applyTightMoeTreeCap: bool = all {
-    activeTreeNodeCap' = 60,
+    activeTreeNodeCap' = 56,
     liveEpoch' = liveEpoch, stageCap' = stageCap, activeVerifyUnion' = activeVerifyUnion, coldSubsliceCap' = coldSubsliceCap, coldSubsliceCount' = coldSubsliceCount, zeroUlpBreachErr' = zeroUlpBreachErr,
     prefixMutatedErr' = prefixMutatedErr, verifyFloorBreachErr' = verifyFloorBreachErr, gdnCoalesceErr' = gdnCoalesceErr, seqOverflowErr' = seqOverflowErr, subsliceOverflowErr' = subsliceOverflowErr, eagerWarmup1WaveErr' = eagerWarmup1WaveErr,
     treeCapBreachErr' = treeCapBreachErr,

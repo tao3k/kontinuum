@@ -460,6 +460,212 @@
         "AR5_KmslDualStampAndFailClosedFastPathContract",
         "AR6_ThinBlindActuatorPureSchemeCore"
       ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-silent-catch-swallow-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "kernel/tile-pipeline",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "false", "pat": "with-catch (lambda (_) #f)" },
+        { "tag": "empty-list", "pat": "with-catch (lambda (_) '())" },
+        { "tag": "void", "pat": "with-catch (lambda (_) (void))" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-kernel-and-models-impurity-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "kernel/tile-pipeline",
+        "models"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "begin-ffi", "pat": "begin-ffi" },
+        { "tag": "c-lambda", "pat": "c-lambda" },
+        { "tag": "thread-sleep", "pat": "thread-sleep!" },
+        { "tag": "open-process", "pat": "(open-process" },
+        { "tag": "host-users-path", "pat": "/Users/" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "thin-blind-metal-actuator-hardening-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": ["csrc/backends/metal"],
+      "suffixes": [".m", ".h"],
+      "commentPrefixes": ["//", "/*", "*"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "std-mutex", "pat": "std::mutex" },
+        { "tag": "pthread-cond", "pat": "pthread_cond" },
+        { "tag": "dispatch-sync", "pat": "dispatch_sync" },
+        { "tag": "shell-popen", "pat": "popen(" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "ar7_universal_bandwidth_inversion",
+        "ar7_universal_kv_dominance_halves_throughput",
+        "ar7_dynamic_budget_strict_net_bpat_gain",
+        "ar8_single_authority_zero_stacking",
+        "ar9_prefill_achieves_full_matrix_tile",
+        "ar10_cache_total_dependency_closure",
+        "ar10_universal_four_plane_fail_closed",
+        "red_neg_ar15_partial_dependency_closure_rejected"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-quint-projection-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/QuintProjection"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "Kontinuum.QuintProjection.IcsRooflineAndEngineeringConstitution",
+        "rc_trace_soundness",
+        "neg1DraftBandwidthInversion",
+        "neg6PartialDependencyClosure",
+        "neg10StrictContractBypass",
+        "IcsRooflineAndEngineeringConstitution.artifact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar710-beyond-bandwidth-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "AR7a_UniversalDraftOverheadRatio",
+        "AR7b_UniversalKvToWeightRatio",
+        "AR8_UniversalControlPlaneAuthorityConservation",
+        "AR9_UniversalMatrixTileOccupancySaturation",
+        "AR10_UniversalCausalDependencyClosureAndFailClosed"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "rfc-0106-modular-index-integrity",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["docs/00-09-rfcs"],
+      "suffixes": [".org"],
+      "requiredTokens": [
+        "#+INCLUDE: \"01.06/01-core-algebra-and-requirements.org\"",
+        "#+INCLUDE: \"01.06/02-super32-corouting-and-org-hologram.org\"",
+        "#+INCLUDE: \"01.06/03-micro-graphar-and-scale-free-kv-laws.org\"",
+        "#+INCLUDE: \"01.06/04-expert-slab-residency-and-nodecode-convergence.org\"",
+        "#+INCLUDE: \"01.06/05-topic-sediment-hot-reload-and-roofline-constitution.org\""
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar1-10-roofline-assume-guarantee-closure",
+      "domain": "formal-evidence",
+      "kind": "assumeGuaranteeClosure",
+      "roots": [
+        "dev/proofs/lean/InferenceContextSystem",
+        "dev/proofs/lean/QuintProjection"
+      ],
+      "suffixes": [".lean"],
+      "nodes": [
+        {
+          "id": "thin-blind-metal-actuator-plane",
+          "rank": 0,
+          "assumes": [
+            "thin-blind-metal-actuator-forbid-pthread-mutex",
+            "thin-blind-metal-actuator-forbid-dusa-policy",
+            "thin-blind-metal-actuator-forbid-ascent-policy",
+            "thin-blind-metal-actuator-forbid-bit58-strided-ffi",
+            "thin-blind-metal-actuator-hardening-std-mutex",
+            "thin-blind-metal-actuator-hardening-dispatch-sync"
+          ],
+          "guarantees": ["actuator-thin-blind-pure"]
+        },
+        {
+          "id": "pure-scheme-core-and-kernel-plane",
+          "rank": 1,
+          "assumes": [
+            "actuator-thin-blind-pure",
+            "zero-core-scheme-heavy-ffi-begin-ffi",
+            "zero-core-scheme-heavy-ffi-c-lambda",
+            "zero-lower-tier-upward-import-runtime",
+            "zero-wavefront-blocking-hack-thread-sleep",
+            "zero-silent-catch-swallow-false",
+            "zero-kernel-and-models-impurity-begin-ffi"
+          ],
+          "guarantees": ["scheme-core-and-kernel-pure"]
+        },
+        {
+          "id": "formal-roofline-constitution-plane",
+          "rank": 2,
+          "assumes": [
+            "scheme-core-and-kernel-pure",
+            "ar16-roofline-constitution-lean-presence",
+            "ar16-roofline-constitution-sysml-presence",
+            "ar710-beyond-bandwidth-lean-presence",
+            "ar710-beyond-bandwidth-quint-projection-presence",
+            "ar710-beyond-bandwidth-sysml-presence",
+            "rfc-0106-modular-index-integrity"
+          ],
+          "guarantees": ["ar1-10-roofline-constitution-closed"]
+        }
+      ]
+    },
+    {
+      "name": "kmsl-generator-manifest-amx-gdn-coverage-radar",
+      "domain": "scientific-code-engineering",
+      "tier": "advisory",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["kernel/tile-pipeline/features/graph-ast"],
+      "suffixes": [".ss"],
+      "startMarker": "+msl-generator-rel-paths+",
+      "endMarker": ";;",
+      "requiredTokens": [
+        "compact-moe-amx-tiles.ss",
+        "compact-amx-tiles.ss",
+        "banked-gdn-mimo-tiles.ss",
+        "grouped-verify-attn-tiles.ss",
+        "coalesced-lmhead-mma-tiles.ss",
+        "graph-amx-algebra.ss"
+      ]
     }
   ]
 }

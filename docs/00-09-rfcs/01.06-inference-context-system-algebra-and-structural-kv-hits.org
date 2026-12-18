@@ -69,7 +69,7 @@ This RFC is modularized into five focused Org chapters under =docs/00-09-rfcs/01
 | Part 2 | =01.06.71--01.06.91= | [[file:01.06/02-super32-corouting-and-org-hologram.org][Law 7/8 Super32, Holographic Co-Routing & Org SSOT]] |
 | Part 3 | =01.06.92--01.06.110= | [[file:01.06/03-micro-graphar-and-scale-free-kv-laws.org][Micro-GraphAr & Scale-Free KV Constitutional Laws 14--30]] |
 | Part 4 | =01.06.111--01.06.131= | [[file:01.06/04-expert-slab-residency-and-nodecode-convergence.org][Expert-Slab Residency (Laws 31--35) & ND-1..ND-12]] |
-| Part 5 | =01.06.132--01.06.151= | [[file:01.06/05-topic-sediment-hot-reload-and-roofline-constitution.org][Topic Sediment, DHT-1..8 Hot-Reload & AR-1..6 Roofline Constitution]] |
+| Part 5 | =01.06.132--01.06.152= | [[file:01.06/05-topic-sediment-hot-reload-and-roofline-constitution.org][Topic Sediment, DHT-1..8 Hot-Reload & AR-1..10 Roofline Constitution]] |
 
 #+INCLUDE: "01.06/01-core-algebra-and-requirements.org" :lines "9-"
 #+INCLUDE: "01.06/02-super32-corouting-and-org-hologram.org" :lines "9-"

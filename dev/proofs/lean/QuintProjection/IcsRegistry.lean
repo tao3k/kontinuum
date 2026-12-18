@@ -76,6 +76,7 @@ import QuintProjection.IcsHierarchical1000mKvFoldingSpec
 import QuintProjection.IcsStratumPrefixGdnKeyframeSpec
 import QuintProjection.IcsEpistemicCollapseThinkOoppSpec
 import QuintProjection.IcsDomainHotReloadAntiThrashSpec
+import QuintProjection.IcsRooflineAndEngineeringConstitutionSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -396,6 +397,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_domain_hot_reload_anti_thrash_spec.qnt"
       "ics_domain_hot_reload_anti_thrash_spec"
-      (fun _ => IcsDomainHotReloadAntiThrash.artifact) ]
+      (fun _ => IcsDomainHotReloadAntiThrash.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_roofline_and_engineering_constitution_spec.qnt"
+      "ics_roofline_and_engineering_constitution_spec"
+      (fun _ => IcsRooflineAndEngineeringConstitution.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry
