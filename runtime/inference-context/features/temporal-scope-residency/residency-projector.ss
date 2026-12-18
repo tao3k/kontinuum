@@ -29,6 +29,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/runtime/wavefront/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+                 ect-moe-rebalance-cooldown-ok?
+                 ect-moe-default-refine-ok?)
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
         :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
@@ -335,26 +338,37 @@
                (req-ten (%tenant-hash-or-default (epistemic-mvcc-query-ctx-tenant ctx) 0))
                (qvt     (epistemic-mvcc-query-ctx-query-vt ctx)))
           (for-each (lambda (d) (temporal-scope-upsert! sched d)) descs)
-          ;; When refined to `EntropyWeightedResidencyProjector.`, perform quiesced
-          ;; shrink-before-grow entropy rebalancing & cross-scope default refinement first!
-          (when (.@ projector entropy-rebalance?)
-            (let* ((min-s (:- (.@ pol min-rebalance-samples) :fixnum))
-                   (rhv   (temporal-scope-scheduler-layer-routing-hist-vec sched))
-                   (tot-s (let lp ((e 0) (acc 0))
-                            (if (fx>= e (s32vector-length (:- (vector-ref rhv 0) :s32vector)))
-                              acc
-                              (lp (fx+ e 1) (fx+ acc (s32vector-ref (:- (vector-ref rhv 0) :s32vector) e)))))))
-              (when (fx>= tot-s min-s)
-                (temporal-scope-rebalance-layer-caps! sched))))
-          (when (.@ projector cross-scope-default?)
-            (let ((obs-scopes 0))
-              (hash-for-each
-                (lambda (_sid ent)
-                  (when (fx> (temporal-scope-entry-turns-observed (:- ent temporal-scope-entry)) 0)
-                    (set! obs-scopes (fx+ obs-scopes 1))))
-                (temporal-scope-scheduler-scopes-ht sched))
-              (when (fx>= obs-scopes (:- (.@ pol cross-scope-min-support) :fixnum))
-                (temporal-scope-refine-default-scope! sched))))
+          ;; When refined to `EntropyWeightedResidencyProjector.`, perform cooldown-gated
+          ;; shrink-before-grow entropy rebalancing & new-scope DefaultCore refinement (Lean 4 `DHT-1`/`DHT-2`)!
+          (let ((atv  (temporal-scope-scheduler-anti-thrash-v sched))
+                (tseq (temporal-scope-scheduler-turn-seq sched)))
+            (when (.@ projector entropy-rebalance?)
+              (let* ((min-s (:- (.@ pol min-rebalance-samples) :fixnum))
+                     (rhv   (temporal-scope-scheduler-layer-routing-hist-vec sched))
+                     (tot-s (let lp ((e 0) (acc 0))
+                              (if (fx>= e (s32vector-length (:- (vector-ref rhv 0) :s32vector)))
+                                acc
+                                (lp (fx+ e 1) (fx+ acc (s32vector-ref (:- (vector-ref rhv 0) :s32vector) e)))))))
+                (when (ect-moe-rebalance-cooldown-ok?
+                        tot-s (s32vector-ref atv 1) min-s tseq (s32vector-ref atv 0)
+                        (temporal-scope-scheduler-rebalance-count sched))
+                  (let-values (((ok? _sh _gr _fr _ad) (temporal-scope-rebalance-layer-caps! sched)))
+                    (when ok?
+                      (s32vector-set! atv 0 tseq)
+                      (s32vector-set! atv 1 tot-s))))))
+            (when (.@ projector cross-scope-default?)
+              (let ((obs-scopes 0))
+                (hash-for-each
+                  (lambda (_sid ent)
+                    (when (fx> (temporal-scope-entry-turns-observed (:- ent temporal-scope-entry)) 0)
+                      (set! obs-scopes (fx+ obs-scopes 1))))
+                  (temporal-scope-scheduler-scopes-ht sched))
+                (when (ect-moe-default-refine-ok?
+                        obs-scopes (s32vector-ref atv 2) (:- (.@ pol cross-scope-min-support) :fixnum)
+                        tseq (s32vector-ref atv 3))
+                  (temporal-scope-refine-default-scope! sched)
+                  (s32vector-set! atv 2 obs-scopes)
+                  (s32vector-set! atv 3 tseq)))))
           (temporal-scope-reconcile!
             sched req-ten corpus-epoch 0 qvt
             prewarm-lead-vt: prewarm-lead-vt

@@ -19,11 +19,14 @@
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/pre-mount-hydration-and-topic-lifecycle
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-empty-slot-reclaim-safe?)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         (only-in "expert-trigger.ss" run-causal-expert-analyzer run-causal-expert-analyzer-int)
         "device-program.ss"
         "pre-wired-transient-staging.ss"
+        "pre-wired-split-moe-ops.ss"
         "pre-wired-expert-slab-driver.ss")
 
 (export
@@ -467,14 +470,24 @@
               (let* ((eid (if (pair? item) (:- (car item) :fixnum) (:- item :fixnum)))
                      (sc  (if (pair? item) (fxmax 2 (fxmin 16 (:- (cdr item) :fixnum))) 6)))
                 (when (and (fx>= eid 0) (fx< eid n-experts) (fx< (s32vector-ref e2s eid) 0))
-                  (let ((fs (expert-find-free-t1-slot slots base-cap lcap res)))
-                    (when (fx>= fs 0)
+                  (let* ((fd  (expert-find-free-t1-slot slots base-cap lcap res))
+                         (fs  (if (fx>= fd 0) fd (expert-find-free-t1-slot slots 0 (fxmin base-cap lcap) res))))
+                    (when (and (fx>= fs 0)
+                               (slab-empty-slot-reclaim-safe?
+                                 fs base-cap lcap
+                                 (fx>= (pre-wired-pool-slot-expert-id (:- (vector-ref slots fs) pre-wired-pool-slot)) 0)
+                                 (fx>= fd 0)))
                       (let* ((sl (:- (vector-ref slots fs) pre-wired-pool-slot))
                              (tk (fx+ (pre-wired-pool-state-tick-counter pool) 1))
+                             (sup (pre-wired-expert-slab-driver-split-up drv))
                              (gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
                              (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
                         (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
                         (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
+                        (when (and sup (pre-wired-slab-layer-split-gu? lay))
+                          (pre-wired-split-up-advise-expert!
+                            prog sup (pre-wired-slab-layer-up-path lay)
+                            (pre-wired-slab-layer-up-base-off lay) li eid))
                         (set! (pre-wired-transient-staging-hc-affinity-advises stg)
                           (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))
                         (set! (pre-wired-pool-state-tick-counter pool) tk)

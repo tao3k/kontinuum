@@ -9,6 +9,13 @@
 test *args:
     @if [ "$#" -eq 0 ]; then {{ run_env }} gerbil test t/yanxu/...; else {{ run_env }} gerbil test "$@"; fi
 
+# Fast inner-loop targeted mount compile + `gerbil test` (skips unrelated mounts & server relink).
+[group('test')]
+[positional-arguments]
+dev-test mounts *args:
+    @just build-mounts "{{ mounts }}"
+    @{{ run_env }} gerbil test "$@"
+
 [group('test')]
 [positional-arguments]
 test-server-unit *args: build-serve-libs

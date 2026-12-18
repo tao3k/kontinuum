@@ -41,6 +41,11 @@
   slab-premount-target-fill-cap
   slab-stage-chunk-preadvise-admissible?
   slab-active-wave-free-fill-admissible?
+  slab-rebalance-cooldown-admissible?
+  slab-default-refine-admissible?
+  slab-premount-ascent-reclaim-admissible?
+  slab-inram-aware-premount-fill-cap
+  slab-rebalance-single-cb-floor-cap
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -374,6 +379,94 @@
        (fx> max-per-wave 0)
        (fx< wave-fills max-per-wave)))
 
+;; Entropy rebalance anti-thrash cooldown & sample-delta gate (Lean 4 `DHT-1`).
+(def (slab-rebalance-cooldown-admissible?
+       (tot-samples : :fixnum)
+       (last-rebalance-samples : :fixnum)
+       (min-samples : :fixnum)
+       (turn-seq : :fixnum)
+       (last-rebalance-turn : :fixnum)
+       (cooldown-turns : :fixnum)
+       (rebalance-count : :fixnum)) => :boolean
+  (and (fx> min-samples 0)
+       (fx>= tot-samples min-samples)
+       (or (fx= rebalance-count 0)
+           (and (fx>= turn-seq (fx+ last-rebalance-turn cooldown-turns))
+                (fx>= tot-samples (fx+ last-rebalance-samples min-samples))))))
+
+;; Cross-scope DefaultCore refine anti-thrash gate (Lean 4 `DHT-2`).
+(def (slab-default-refine-admissible?
+       (obs-scopes : :fixnum)
+       (last-refined-scopes : :fixnum)
+       (min-support : :fixnum)
+       (turn-seq : :fixnum)
+       (last-refine-turn : :fixnum)
+       (cooldown-turns : :fixnum)) => :boolean
+  (and (fx> min-support 0)
+       (fx>= obs-scopes min-support)
+       (or (fx> obs-scopes last-refined-scopes)
+           (and (fx> last-refine-turn 0)
+                (fx>= turn-seq (fx+ last-refine-turn cooldown-turns))))))
+
+;; Pre-mount `:gerbil-ascent` reclaim gate decoupled from fill headroom (Lean 4 `DHT-3`).
+(def (slab-premount-ascent-reclaim-admissible?
+       (prev-digest : :integer)
+       (inc-digest : :integer)
+       (stale-in-cut : :fixnum)
+       (max-reclaim : :fixnum)
+       (min-free-slots : :fixnum)
+       (pressure-floor : :fixnum)
+       (has-external-defeats? : :boolean)
+       (has-shadowed-defeats? : :boolean)) => :boolean
+  (and (not (= prev-digest 0))
+       (not (= inc-digest 0))
+       (not (= prev-digest inc-digest))
+       (fx= stale-in-cut 0)
+       (fx> max-reclaim 0)
+       (or has-external-defeats?
+           has-shadowed-defeats?
+           (fx< min-free-slots pressure-floor))))
+
+;; In-RAM vs over-RAM aware zero-swapout pre-mount fill cap (Lean 4 `DHT-4`).
+(def (slab-inram-aware-premount-fill-cap
+       (avail-mib : :fixnum)
+       (inram-floor-mib : :fixnum)
+       (overram-floor-mib : :fixnum)
+       (pressure-level : :fixnum)
+       (swapout-rate : :fixnum)
+       (n-layers : :fixnum)
+       (slice-bytes : :integer)
+       (target-cap : :fixnum)
+       (inram-slack-div : :fixnum)
+       (overram-slack-div : :fixnum)
+       (tight-round-bytes : :integer)
+       (tight-max-cap : :fixnum)
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (over-ram-min-pct : :fixnum)) => :fixnum
+  (cond
+    ((or (fx> pressure-level 0) (fx> swapout-rate 0) (fx<= total-ram-mib 0)) 0)
+    ((>= (* total-model-bytes 100) (* total-ram-mib 1048576 over-ram-min-pct))
+     (slab-headroom-safe-fill-cap
+       avail-mib overram-floor-mib pressure-level swapout-rate n-layers slice-bytes
+       target-cap overram-slack-div tight-round-bytes tight-max-cap))
+    (else
+     (slab-headroom-safe-fill-cap
+       avail-mib inram-floor-mib pressure-level swapout-rate n-layers slice-bytes
+       target-cap inram-slack-div tight-round-bytes target-cap))))
+
+;; Single-CB floor-preserving entropy rebalance lower bound (Lean 4 `DHT-5`).
+(def (slab-rebalance-single-cb-floor-cap
+       (base-cap : :fixnum)
+       (n-experts : :fixnum)
+       (min-layer-cap : :fixnum)
+       (single-cb-min-live-pct : :fixnum)) => :fixnum
+  (if (and (fx> n-experts 0)
+           (fx>= (fx* base-cap 100) (fx* n-experts single-cb-min-live-pct)))
+    (let ((req (fxquotient (fx+ (fx* n-experts single-cb-min-live-pct) 99) 100)))
+      (fxmin base-cap (fxmax min-layer-cap req)))
+    (fxmin base-cap min-layer-cap)))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -395,4 +488,9 @@
   over-ram-cap-clamp:        slab-over-ram-cap-clamp
   premount-target-fill-cap:  slab-premount-target-fill-cap
   stage-chunk-preadvise?:    slab-stage-chunk-preadvise-admissible?
-  active-wave-free-fill?:    slab-active-wave-free-fill-admissible?)
+  active-wave-free-fill?:    slab-active-wave-free-fill-admissible?
+  rebalance-cooldown-ok?:    slab-rebalance-cooldown-admissible?
+  default-refine-ok?:        slab-default-refine-admissible?
+  premount-ascent-reclaim?:  slab-premount-ascent-reclaim-admissible?
+  inram-premount-fill-cap:   slab-inram-aware-premount-fill-cap
+  rebalance-single-cb-floor: slab-rebalance-single-cb-floor-cap)

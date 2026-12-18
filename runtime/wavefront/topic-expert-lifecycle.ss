@@ -28,6 +28,7 @@
                  coerce-information-certificate cert-strictness-rank)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
+        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-premount-ascent-reclaim-ok?)
         "expert-overlay-loader.ss"
         "expert-residency-handoff.ss"
         "topic-sediment-store.ss"
@@ -127,28 +128,17 @@
 
 (def (topic-lifecycle-for-prog prog)
   (let ((rel (lineage-expert-reloader-for-prog prog)))
-    (if (not (lineage-expert-reloader? rel))
-      #f
-      (let* ((r   (:- rel lineage-expert-reloader))
-             (drv (lineage-expert-reloader-drv r))
+    (if (not (lineage-expert-reloader? rel)) #f
+      (let* ((r (:- rel lineage-expert-reloader)) (drv (lineage-expert-reloader-drv r))
              (cur (concurrent-table-ref +topic-lifecycle-by-drv+ drv #f)))
-        (if (topic-lifecycle-state? cur)
-          cur
-          (let* ((nl (lineage-expert-reloader-n-layers r))
-                 (ne (lineage-expert-reloader-n-experts r))
+        (if (topic-lifecycle-state? cur) cur
+          (let* ((nl (lineage-expert-reloader-n-layers r)) (ne (lineage-expert-reloader-n-experts r))
                  (st (make-topic-lifecycle-state
-                       r TopicLifecyclePolicy. TopicSedimentPolicy.
-                       0 0 0 0
-                       (make-hash-table) 0 0 1 0 '() 0 '() 0 0 1 #f
-                       0 0 0 0 0
-                       (make-hash-table)
-                       (%make-layer-vecs nl ne)
-                       (%make-layer-vecs nl ne)
-                       0
-                       0 (make-hash-table) 0 0 0 0 0 2 0
-                       (make-empty-topic-rectification-state))))
-            (concurrent-table-set! +topic-lifecycle-by-drv+ drv st)
-            st))))))
+                       r TopicLifecyclePolicy. TopicSedimentPolicy. 0 0 0 0
+                       (make-hash-table) 0 0 1 0 '() 0 '() 0 0 1 #f 0 0 0 0 0
+                       (make-hash-table) (%make-layer-vecs nl ne) (%make-layer-vecs nl ne) 0
+                       0 (make-hash-table) 0 0 0 0 0 2 0 (make-empty-topic-rectification-state))))
+            (concurrent-table-set! +topic-lifecycle-by-drv+ drv st) st))))))
 
 ;; ============================================================================
 ;; 1. Pre-Mount Zero-Eviction Cold Hydration & Departed-Cut Reclaim
@@ -241,36 +231,49 @@
                     (fx+ (lineage-expert-reloader-semantic-neighbor-hits r) 1)))
                 (set! ts.last-plan-digest inc-dg)
                 (let-values (((sed-cands sed-cnt)
-                              (if (and (null? strata) (fx> max-fil 0))
+                              (if (and (fx> max-fil 0)
+                                       (or (null? strata)
+                                           (and (not (= inc-dg 0))
+                                                (hash-key? ts.topic-entries (%topic-key ten-h 1 corpus-epoch inc-dg)))))
                                 (topic-sediment-extract-premount-candidates
                                   ts.topic-entries ts.rect-state ten-h 1 corpus-epoch inc-dg
                                   ts.turn-clock nl ne max-fil (nd13-resolve-sediment-config ts.sediment-policy))
                                 (values #f 0))))
-                  (if (or (and (null? strata) (not (vector? sed-cands))) (fx<= max-fil 0))
-                    (values 0 0)
-                    (let* ((cands   (if (pair? strata) (%aggregate-strata-candidates strata nl ne 1 max-fil) (:- sed-cands :vector)))
-                           (live-v  (pre-wired-transient-staging-layer-live-hot stg))
-                           (min-fr  (let lp ((li 0) (mf cap))
-                                      (if (fx>= li nl) mf (lp (fx+ li 1) (fxmin mf (fxmax 0 (fx- cap (s32vector-ref live-v li))))))))
-                           (rec-n   (if (and (pair? external-defeats) (not (= prev-dg 0)) (not (= prev-dg inc-dg)) (fx> max-rec 0) (fx< min-fr (fxmin 4 max-fil)))
-                                      (let-values (((rem def) (expert-unbind-all-layers-ascent! drv nl bcap fanc (lineage-expert-reloader-active-overlays r) #f max-rec protect-eids-vec: cands)))
-                                        (set! (lineage-expert-reloader-ascent-arbiter-runs r) (fx+ (lineage-expert-reloader-ascent-arbiter-runs r) 1))
-                                        (set! (lineage-expert-reloader-hot-reload-explicit-removes r) (fx+ (lineage-expert-reloader-hot-reload-explicit-removes r) rem))
-                                        (set! (lineage-expert-reloader-hot-reload-deferred-inflight r) (fx+ (lineage-expert-reloader-hot-reload-deferred-inflight r) def))
-                                        rem)
-                                      0))
-                           (l0-live (s32vector-ref live-v 0))
-                           (adm?    (if (pair? strata)
-                                      (nd12-pre-mount-hydrate-admissible? #t same? #t #t #t #f stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))
-                                      (hf-sediment-pre-mount-admissible? #t #t #t #t (fx> sed-cnt 0) stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))))
-                           (fill-n  (if adm? (expert-fill-free-dynamic-layers! drv nl ne bcap cands max-fil) 0)))
-                      (when (and (not (pair? strata)) (vector? sed-cands) (fx> sed-cnt 0) (fx= stale-in-cut 0))
-                        (topic-sediment-advise-premount-3tensor! drv nl ne (:- sed-cands :vector) (fxmax 2 max-fil)))
-                      (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
-                      (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n))
-                      (set! ts.pre-mount-free-fills (fx+ ts.pre-mount-free-fills fill-n))
-                      (set! (lineage-expert-reloader-hot-reload-free-fills r) (fx+ (lineage-expert-reloader-hot-reload-free-fills r) fill-n))
-                      (values rec-n fill-n))))))))))))
+                  (let* ((use-sed? (and (vector? sed-cands) (fx> sed-cnt 0)))
+                         (has-cands? (or use-sed? (pair? strata)))
+                         (cands   (cond (use-sed? (:- sed-cands :vector))
+                                        ((pair? strata) (%aggregate-strata-candidates strata nl ne 1 (fxmax 1 max-fil)))
+                                        (else #f)))
+                         (live-v  (pre-wired-transient-staging-layer-live-hot stg))
+                         (min-fr  (let lp ((li 0) (mf cap))
+                                    (if (fx>= li nl) mf (lp (fx+ li 1) (fxmin mf (fxmax 0 (fx- cap (s32vector-ref live-v li))))))))
+                         (do-rec? (ect-moe-premount-ascent-reclaim-ok? prev-dg inc-dg stale-in-cut max-rec min-fr (pair? external-defeats) (pair? shadowed-ids)))
+                         (ret-vec (and do-rec? (topic-sediment-collect-defeated-footprints r ten-h corpus-epoch active-branch shadowed-ids external-defeats max-rec)))
+                         (rec-n   (if do-rec?
+                                    (let-values (((rem def) (expert-unbind-all-layers-ascent! drv nl bcap fanc (lineage-expert-reloader-active-overlays r) ret-vec max-rec protect-eids-vec: cands)))
+                                      (set! (lineage-expert-reloader-ascent-arbiter-runs r) (fx+ (lineage-expert-reloader-ascent-arbiter-runs r) 1))
+                                      (set! (lineage-expert-reloader-hot-reload-explicit-removes r) (fx+ (lineage-expert-reloader-hot-reload-explicit-removes r) rem))
+                                      (set! (lineage-expert-reloader-hot-reload-deferred-inflight r) (fx+ (lineage-expert-reloader-hot-reload-deferred-inflight r) def))
+                                      rem)
+                                    0)))
+                    (if (or (not has-cands?) (fx<= max-fil 0))
+                      (begin
+                        (when do-rec?
+                          (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
+                          (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n)))
+                        (values rec-n 0))
+                      (let* ((l0-live (s32vector-ref live-v 0))
+                             (adm?    (if use-sed?
+                                        (hf-sediment-pre-mount-admissible? #t #t #t #t (fx> sed-cnt 0) stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))
+                                        (nd12-pre-mount-hydrate-admissible? #t same? #t #t #t #f stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))))
+                             (fill-n  (if adm? (expert-fill-free-dynamic-layers! drv nl ne bcap (:- cands :vector) max-fil) 0)))
+                        (when (and use-sed? (fx= stale-in-cut 0))
+                          (topic-sediment-advise-premount-3tensor! drv nl ne (:- sed-cands :vector) (fxmax 2 max-fil)))
+                        (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
+                        (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n))
+                        (set! ts.pre-mount-free-fills (fx+ ts.pre-mount-free-fills fill-n))
+                        (set! (lineage-expert-reloader-hot-reload-free-fills r) (fx+ (lineage-expert-reloader-hot-reload-free-fills r) fill-n))
+                        (values rec-n fill-n)))))))))))))
 
 ;; ============================================================================
 ;; 2. Free-Topic Live Chat Worker Automatic Expand & `:gerbil-ascent` Remove

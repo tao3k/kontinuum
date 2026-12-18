@@ -58,6 +58,12 @@ build-substrate *args: build-native-lib
 build *args: build-substrate
     @{{ run_env }} gerbil build "$@"
 
+# Incrementally build specific package mounts via top-level `build.ss --mounts` (e.g. `just build-mounts Std,Profiles,Runtime`).
+[group('build')]
+[positional-arguments]
+build-mounts mounts *args: build-substrate
+    @{{ run_env }} gerbil env gxi -:p1,max-heap=6G build.ss --mounts "{{ mounts }}" compile "$@"
+
 # Verify strictly portable POSIX C11 hardware/bounds headers (0 `.c` files in `csrc/`, CI gate).
 [group('build')]
 verify-portable-c11:

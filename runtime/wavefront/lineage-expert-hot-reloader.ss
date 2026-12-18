@@ -19,6 +19,7 @@
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         "device-program.ss"
         "pre-wired-transient-staging.ss"
+        "pre-wired-split-moe-ops.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-overlay-loader.ss")
 
@@ -729,16 +730,16 @@
                                                (set! r.hot-reload-deferred-inflight
                                                  (fx+ r.hot-reload-deferred-inflight 1))))))))
                                    (when (and (not reloaded?) (fx< li eff-ml) (fx< l-advs eff-mk) (fx< tot-advs max-tot-adv))
-                                     (let* ((gs     (pre-wired-slab-layer-gu-stride lay))
-                                            (ds     (pre-wired-slab-layer-dn-stride lay))
+                                     (let* ((gs (pre-wired-slab-layer-gu-stride lay)) (ds (pre-wired-slab-layer-dn-stride lay))
+                                            (sup (pre-wired-expert-slab-driver-split-up drv))
                                             (gu-off (nd11-slice-byte-off (pre-wired-slab-layer-gu-base-off lay) eid gs))
                                             (dn-off (nd11-slice-byte-off (pre-wired-slab-layer-dn-base-off lay) eid ds)))
                                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-gu-path lay) gu-off gs)
                                        (gpu-prog-advise-file-range! prog (pre-wired-slab-layer-dn-path lay) dn-off ds)
-                                       (set! l-advs (fx+ l-advs 1))
-                                       (set! tot-advs (fx+ tot-advs 1))
-                                       (set! (pre-wired-transient-staging-hc-affinity-advises stg)
-                                         (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))))))))
+                                       (when (and sup (pre-wired-slab-layer-split-gu? lay))
+                                         (pre-wired-split-up-advise-expert! prog sup (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay) li eid))
+                                       (set! l-advs (fx+ l-advs 1)) (set! tot-advs (fx+ tot-advs 1))
+                                       (set! (pre-wired-transient-staging-hc-affinity-advises stg) (fx+ (pre-wired-transient-staging-hc-affinity-advises stg) 1))))))))
                            cands))
                        (when (or (pair? bind-plans) (pair? unbind-sl))
                          (pre-wired-expert-slab-driver-materialize-tier1-binds!

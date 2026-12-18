@@ -26,15 +26,19 @@
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-premount-target-fill-cap)
+        (only-in "epistemic-collapse-moe-fastpath.ss"
+                 ect-moe-premount-target-fill-cap
+                 ect-moe-inram-aware-premount-fill-cap)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "pre-wired-split-moe-ops.ss"
         "expert-overlay-loader.ss"
-        "topic-sediment-store.ss")
+        "topic-sediment-store.ss"
+        "lineage-expert-hot-reloader.ss")
 
 (export
   topic-sediment-headroom-safe-fill-cap
+  topic-sediment-collect-defeated-footprints
   topic-sediment-record-cut-footprint!
   topic-sediment-extract-premount-candidates
   topic-sediment-advise-premount-3tensor!
@@ -43,7 +47,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;; Live UMA-headroom-safe pre-mount dynamic fill cap per layer locking `dSwapouts = 0`
-;; on tight 32 GiB UMA (e.g. 35B MoE across consecutive multi-process restarts).
+;; on tight 32 GiB UMA while unlocking full in-RAM budgeted Tier-1 hydration (Lean 4 `DHT-4`).
 (def (topic-sediment-headroom-safe-fill-cap
        (drv : pre-wired-expert-slab-driver)
        (default-cap : :fixnum)
@@ -52,14 +56,7 @@
          (nl   (vector-length lays)))
     (if (or (fx<= nl 0) (fx<= default-cap 0))
       0
-      (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
-             (flr  (if (fixnum? floor-mib-opt)
-                     (:- floor-mib-opt :fixnum)
-                     (:- (.@ sp premount-headroom-floor-mib) :fixnum)))
-             (sdiv (:- (.@ sp premount-slack-divisor) :fixnum))
-             (trb  (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576))
-             (tcap (:- (.@ sp premount-tight-max-cap) :fixnum))
-             (lay0 (:- (vector-ref lays 0) pre-wired-slab-layer))
+      (let* ((lay0 (:- (vector-ref lays 0) pre-wired-slab-layer))
              (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
              (cap  (pre-wired-pool-state-cap-per-layer pool))
              (ne   (pre-wired-pool-state-n-experts pool))
@@ -72,7 +69,49 @@
              (av   (host-memory-telemetry-effective-avail-mib tel))
              (prs  (host-memory-telemetry-kernel-pressure-level tel))
              (swp  (host-memory-telemetry-swapout-pages-per-s tel)))
-        (slab-headroom-safe-fill-cap av flr prs swp nl sb tgt-cap sdiv trb tcap)))))
+        (ect-moe-inram-aware-premount-fill-cap
+          av prs swp nl ne sb tgt-cap dkv-mib floor-mib-opt)))))
+
+;; Extract per-layer retracted expert candidates belonging to `shadowed-ids ∪ external-defeats`
+;; from `lineage-expert-reloader`'s footprint table so `:gerbil-ascent` receives real retracted facts!
+(def (topic-sediment-collect-defeated-footprints
+       (rel : lineage-expert-reloader)
+       (ten-h : :integer)
+       (corpus-epoch : :fixnum)
+       (active-branch : :fixnum)
+       (shadowed-ids : :list)
+       (external-defeats : :list)
+       (max-k : :fixnum))
+  (let ((ids (append shadowed-ids external-defeats)))
+    (if (or (null? ids) (fx<= max-k 0))
+      #f
+      (let* ((ht  (lineage-expert-reloader-footprint-ht rel))
+             (nl  (lineage-expert-reloader-n-layers rel))
+             (ne  (lineage-expert-reloader-n-experts rel))
+             (pre (string-append (number->string ten-h) ":" (number->string corpus-epoch) ":" (number->string active-branch) ":SEC:"))
+             (ents '()))
+        (for-each
+          (lambda (sid)
+            (when (string? sid)
+              (let ((e (hash-ref ht (string-append pre (:- sid :string)) #f)))
+                (when (lineage-footprint-entry? e)
+                  (set! ents (cons (:- e lineage-footprint-entry) ents))))))
+          ids)
+        (if (null? ents)
+          #f
+          (let ((out (make-vector nl '()))
+                (scv (make-s32vector ne 0)))
+            (do ((li 0 (fx+ li 1))) ((fx>= li nl) out)
+              (do ((ei 0 (fx+ ei 1))) ((fx>= ei ne)) (s32vector-set! scv ei 0))
+              (for-each
+                (lambda (e)
+                  (let ((lv (:- (vector-ref (lineage-footprint-entry-layer-scores e) li) :s32vector)))
+                    (do ((ei 0 (fx+ ei 1))) ((fx>= ei ne))
+                      (let ((raw (s32vector-ref lv ei)))
+                        (when (fx> raw 0)
+                          (s32vector-set! scv ei (fxmin 65535 (fx+ (s32vector-ref scv ei) raw))))))))
+                ents)
+              (vector-set! out li (expert-extract-top-candidates scv ne 1 max-k)))))))))
 
 ;; Record a committed causal-cut turn's per-layer MoE expert footprint into
 ;; `entries-ht` keyed by `(ten-h, slot-id, corpus-epoch, plan-digest)`.

@@ -141,7 +141,8 @@
    (total-ascent-ms             : :flonum)
    (total-reconcile-ms          : :flonum)
    (last-dusa-receipt           : :t)
-   (last-report                 : :t))
+   (last-report                 : :t)
+   (anti-thrash-v               : :s32vector)) ;; `#(last-reb-turn last-reb-samples last-ref-scopes last-ref-turn)`
   transparent: #t)
 
 (def (%set-slot-owner! (s : temporal-scope-scheduler) (l : :fixnum) (sl : :fixnum) new-sid) => :void
@@ -231,7 +232,7 @@
                            (temporal-scope-make-layer-score-vecs nl E)
                            (temporal-scope-make-layer-score-vecs nl E)
                            (temporal-scope-make-layer-score-vecs nl E) (make-s32vector nl 0) budb 0 0
-                           0 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0.0 #f #f)))
+                           0 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0.0 #f #f (make-s32vector 4 0))))
               (%install-single-authority-hooks! sch)
               (concurrent-table-set! +temporal-scope-schedulers-by-drv+ d sch)
               sch))))))

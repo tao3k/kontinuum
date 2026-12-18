@@ -75,6 +75,7 @@ import QuintProjection.IcsPersistentBranchKvPackstoreSpec
 import QuintProjection.IcsHierarchical1000mKvFoldingSpec
 import QuintProjection.IcsStratumPrefixGdnKeyframeSpec
 import QuintProjection.IcsEpistemicCollapseThinkOoppSpec
+import QuintProjection.IcsDomainHotReloadAntiThrashSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -391,6 +392,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_epistemic_collapse_think_oopp_spec.qnt"
       "ics_epistemic_collapse_think_oopp_spec"
-      (fun _ => IcsEpistemicCollapseThinkOopp.artifact) ]
+      (fun _ => IcsEpistemicCollapseThinkOopp.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_domain_hot_reload_anti_thrash_spec.qnt"
+      "ics_domain_hot_reload_anti_thrash_spec"
+      (fun _ => IcsDomainHotReloadAntiThrash.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

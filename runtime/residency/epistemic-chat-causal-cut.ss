@@ -19,8 +19,10 @@
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader expert-fnv64-string)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
-                 topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader! topic-lifecycle-record-cut-footprint!)
+                 topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!
+                 topic-lifecycle-record-cut-footprint! topic-lifecycle-rectify-defeated!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
@@ -606,6 +608,11 @@
                 (epistemic-followup-record-branch-invalidation! ls.followup-state ev pr))
               (epistemic-followup-advance-epoch-if-clean! ls.followup-state ls.active-cut-ids blast next-e)
               (when (pair? blast)
+                (let* ((dhs (map expert-fnv64-string blast))
+                       (all-dhs (if (= ls.active-cut-digest 0) dhs (cons ls.active-cut-digest dhs))))
+                  (topic-lifecycle-rectify-defeated!
+                    prog all-dhs tenant-domain: (ics-tenant-scope-domain-id tenant)
+                    slot-id: 1 corpus-epoch: ls.corpus-epoch))
                 (lineage-expert-reloader-flush-epoch! prog next-e)
                 (fp-session-memo-flush-epoch! ls.fp-memo next-e)
                 (set! ls.gdn-tip-clean? #f))

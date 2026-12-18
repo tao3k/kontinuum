@@ -48,6 +48,11 @@
   ect-moe-sediment-persist-topk
   ect-moe-stage-chunk-preadvise?
   ect-moe-active-wave-free-fill-ok?
+  ect-moe-rebalance-cooldown-ok?
+  ect-moe-default-refine-ok?
+  ect-moe-premount-ascent-reclaim-ok?
+  ect-moe-inram-aware-premount-fill-cap
+  ect-moe-rebalance-single-cb-floor-cap
   EpistemicCollapseMoeFastpath.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -364,6 +369,67 @@
       is-prefill? live-n cap wave-fills
       (:- (.@ sp active-wave-free-fill-per-layer) :fixnum))))
 
+;; 14. Entropy rebalance anti-thrash cooldown & sample-delta gate (Lean 4 `DHT-1`).
+(def (ect-moe-rebalance-cooldown-ok?
+       (tot-samples : :fixnum) (last-rebalance-samples : :fixnum) (min-samples : :fixnum)
+       (turn-seq : :fixnum) (last-rebalance-turn : :fixnum) (rebalance-count : :fixnum)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-rebalance-cooldown-admissible?
+      tot-samples last-rebalance-samples min-samples turn-seq last-rebalance-turn
+      (:- (.@ sp rebalance-cooldown-turns) :fixnum) rebalance-count)))
+
+;; 15. Cross-scope DefaultCore refine anti-thrash gate (Lean 4 `DHT-2`).
+(def (ect-moe-default-refine-ok?
+       (obs-scopes : :fixnum) (last-refined-scopes : :fixnum) (min-support : :fixnum)
+       (turn-seq : :fixnum) (last-refine-turn : :fixnum)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-default-refine-admissible?
+      obs-scopes last-refined-scopes min-support turn-seq last-refine-turn
+      (:- (.@ sp refine-cooldown-turns) :fixnum))))
+
+;; 16. Pre-mount `:gerbil-ascent` reclaim gate decoupled from fill headroom (Lean 4 `DHT-3`).
+(def (ect-moe-premount-ascent-reclaim-ok?
+       (prev-digest : :integer) (inc-digest : :integer) (stale-in-cut : :fixnum)
+       (max-reclaim : :fixnum) (min-free-slots : :fixnum)
+       (has-external-defeats? : :boolean) (has-shadowed-defeats? : :boolean)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-premount-ascent-reclaim-admissible?
+      prev-digest inc-digest stale-in-cut max-reclaim min-free-slots
+      (:- (.@ sp premount-reclaim-pressure-floor) :fixnum)
+      has-external-defeats? has-shadowed-defeats?)))
+
+;; 17. In-RAM vs over-RAM aware zero-swapout pre-mount fill cap (Lean 4 `DHT-4`).
+(def (ect-moe-inram-aware-premount-fill-cap
+       (avail-mib : :fixnum) (pressure-level : :fixnum) (swapout-rate : :fixnum)
+       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
+       (target-cap : :fixnum) (dense-kv-mib : :fixnum := 0) (floor-override-opt #f)) => :fixnum
+  (let* ((sp    (current-epistemic-collapse-think-oopp-spec))
+         (tel   (host-os-detailed-memory-telemetry))
+         (tram  (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576)))
+         (oflr  (if (fixnum? floor-override-opt)
+                  (:- floor-override-opt :fixnum)
+                  (:- (.@ sp premount-headroom-floor-mib) :fixnum)))
+         (iflr  (if (fixnum? floor-override-opt)
+                  (fxmin (:- floor-override-opt :fixnum) (:- (.@ sp inram-premount-headroom-floor-mib) :fixnum))
+                  (:- (.@ sp inram-premount-headroom-floor-mib) :fixnum))))
+    (slab-inram-aware-premount-fill-cap
+      avail-mib iflr oflr pressure-level swapout-rate n-layers slice-bytes target-cap
+      (:- (.@ sp inram-premount-slack-divisor) :fixnum)
+      (:- (.@ sp premount-slack-divisor) :fixnum)
+      (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576)
+      (:- (.@ sp premount-tight-max-cap) :fixnum)
+      tot-b tram
+      (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
+
+;; 18. Single-CB floor-preserving entropy rebalance lower bound (Lean 4 `DHT-5`).
+(def (ect-moe-rebalance-single-cb-floor-cap
+       (base-cap : :fixnum) (n-experts : :fixnum) (min-layer-cap : :fixnum)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (slab-rebalance-single-cb-floor-cap
+      base-cap n-experts min-layer-cap
+      (:- (.@ sp b1-single-cb-min-live-hot-pct) :fixnum))))
+
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath
   implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
@@ -380,4 +446,9 @@
   premount-target-fill-cap:    ect-moe-premount-target-fill-cap
   sediment-persist-topk:       ect-moe-sediment-persist-topk
   stage-chunk-preadvise?:      ect-moe-stage-chunk-preadvise?
-  active-wave-free-fill-ok?:   ect-moe-active-wave-free-fill-ok?)
+  active-wave-free-fill-ok?:   ect-moe-active-wave-free-fill-ok?
+  rebalance-cooldown-ok?:      ect-moe-rebalance-cooldown-ok?
+  default-refine-ok?:          ect-moe-default-refine-ok?
+  premount-ascent-reclaim-ok?: ect-moe-premount-ascent-reclaim-ok?
+  inram-premount-fill-cap:     ect-moe-inram-aware-premount-fill-cap
+  rebalance-single-cb-floor:   ect-moe-rebalance-single-cb-floor-cap)

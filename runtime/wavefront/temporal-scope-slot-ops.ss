@@ -9,11 +9,13 @@
 ;;;
 ;;; Pure Gerbil Scheme: ZERO C/FFI, ZERO raw I/O, ZERO raw mutexes, `GLOBAL_SCC = 0`.
 
-(import :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+(import (only-in :clan/poo/object .o .@ .mix)
+        :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
         "device-program.ss"
+        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-rebalance-single-cb-floor-cap)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-slab-hot-reload.ss"
@@ -253,10 +255,14 @@
              (wt (:- (layer-quota-policy-layer-weight policy hv cm) :fixnum)))
         (vector-set! ent-v l hq)
         (vector-set! wt-v l wt)))
-    (let ((nc (layer-quota-policy-allocate-caps
-                policy wt-v strides total-budget-bytes E tk)))
+    (let* ((base-cap (pre-wired-pool-state-cap-per-layer pool))
+           (raw-flr  (:- (.@ policy min-layer-cap) :fixnum))
+           (eff-flr  (ect-moe-rebalance-single-cb-floor-cap base-cap E raw-flr))
+           (eff-pol  (if (fx> eff-flr raw-flr) (.mix (.o (min-layer-cap := eff-flr)) policy) policy))
+           (nc       (layer-quota-policy-allocate-caps
+                       eff-pol wt-v strides total-budget-bytes E tk)))
       (values nc ent-v wt-v
-              (if (vector? nc) (:- (layer-quota-policy-wired-bytes policy nc strides) :integer) 0)
+              (if (vector? nc) (:- (layer-quota-policy-wired-bytes eff-pol nc strides) :integer) 0)
               total-budget-bytes))))
 
 ;; Quiesced Two-Phase Shrink-Before-Grow Online Pool Rebalance (Lean 4 `Theorem ELQ-3`):
