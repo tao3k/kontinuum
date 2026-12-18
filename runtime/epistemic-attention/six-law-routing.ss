@@ -20,7 +20,7 @@
 ;;; Strictly pure Gerbil-POO: ZERO C/FFI, ZERO raw mutexes, ZERO mutable globals.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type)
+        (only-in :clan/poo/type Type. Record Exactly Bool Symbol define-type element?)
         "./objects.ss"
         "./information-certificate.ss")
 
@@ -29,7 +29,9 @@
   +six-law-track-star-causal-routed-top-m+
   (struct-out six-law-attention-dispatch-plan)
   SixLawAttentionDispatchPlanType
+  SixLawRoutingContract
   SixLawAttentionPolicy.
+  six-law-routing-sealed?
   six-law-strict-track?
   six-law-head-role-split-allowed?
   six-law-strict-zero-ulp-flag?
@@ -37,6 +39,8 @@
   six-law-routed-blocklist-admit?
   six-law-layer-kv-bpat-bytes
   six-law-plan-attention-dispatch)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +six-law-track-flat-strict-zero-ulp+    'flat-strict-zero-ulp)
 (def +six-law-track-star-causal-routed-top-m+ 'star-causal-routed-top-m)
@@ -67,7 +71,7 @@
 
 (def (six-law-strict-track? cert-or-track) => :boolean
   (let ((c (coerce-information-certificate cert-or-track)))
-    (and (.@ c exact-zero-ulp?) #t)))
+    (if (.@ c exact-zero-ulp?) #t #f)))
 
 (def (six-law-head-role-split-allowed? cert-or-track) => :boolean
   (cert-admit-lossy-blocklist? cert-or-track))
@@ -75,13 +79,28 @@
 (def (six-law-strict-zero-ulp-flag? cert-or-track) => :boolean
   (six-law-strict-track? cert-or-track))
 
+;; Single-pass allocation-free bounds check and length counter; returns `-1` if invalid.
+(def (%kept-blocks-checked-len (n-blocks : :fixnum) kept-blocks) => :fixnum
+  (if (or (fx<= n-blocks 0) (not (list? kept-blocks)))
+    -1
+    (let lp ((xs kept-blocks) (cnt 0))
+      (cond
+        ((null? xs) cnt)
+        ((not (pair? xs)) -1)
+        ((let ((b (car xs)))
+           (and (fixnum? b) (fx>= b 0) (fx< b n-blocks) (fx< cnt n-blocks)))
+         (lp (cdr xs) (fx+ cnt 1)))
+        (else -1)))))
+
 (def (six-law-all-blocks-in-bounds? (n-blocks : :fixnum) (kept-blocks : :list)) => :boolean
-  (let lp ((xs kept-blocks))
-    (cond
-      ((null? xs) #t)
-      ((and (fixnum? (car xs)) (fx>= (car xs) 0) (fx< (car xs) n-blocks))
-       (lp (cdr xs)))
-      (else #f))))
+  (if (and (fx>= n-blocks 0)
+           (let lp ((xs kept-blocks))
+             (cond
+               ((null? xs) #t)
+               ((and (fixnum? (car xs)) (fx>= (car xs) 0) (fx< (car xs) n-blocks))
+                (lp (cdr xs)))
+               (else #f))))
+    #t #f))
 
 ;; Formal Theorem SL-6 & `[RED-NEG-SL-4..5]`:
 ;; Routed Super32 Metal 3 blocklist (`S_1`) admission predicate.
@@ -105,19 +124,20 @@
        (kept-blocks : :list)
        (kv-bytes-per-block : :fixnum)
        (observer-bytes : :fixnum)) => :boolean
-  (and (cert-admit-lossy-blocklist? routing-track)
-       (fx= swa-window 0)
-       (fx= batch 1)
-       (fx= is-tree 0)
-       (fx= emuu-kv-write-epoch route-epoch)
-       (fx= emuu-kv-compaction-epoch route-compaction-epoch)
-       (fx> n-blocks 0)
-       (pair? kept-blocks)
-       (let ((klen (length kept-blocks)))
-         (and (fx<= klen n-blocks)
-              (six-law-all-blocks-in-bounds? n-blocks kept-blocks)
-              (let ((saved (* (fx- n-blocks klen) (fxmax 0 kv-bytes-per-block))))
-                (< observer-bytes saved))))))
+  (if (and (cert-admit-lossy-blocklist? routing-track)
+           (fx= swa-window 0)
+           (fx= batch 1)
+           (fx= is-tree 0)
+           (fx= emuu-kv-write-epoch route-epoch)
+           (fx= emuu-kv-compaction-epoch route-compaction-epoch)
+           (fx> kv-bytes-per-block 0)
+           (fx>= observer-bytes 0)
+           (let ((klen (%kept-blocks-checked-len n-blocks kept-blocks)))
+             (and (fx> klen 0)
+                  (fx<= klen n-blocks)
+                  (let ((saved (* (fx- n-blocks klen) kv-bytes-per-block)))
+                    (< observer-bytes saved)))))
+    #t #f))
 
 (def (six-law-layer-kv-bpat-bytes
        (routed-admitted? : :boolean)
@@ -148,25 +168,32 @@
   .plan-dispatch:
     (lambda (track n-q n-kv swa-win batch is-tree kv-ep rt-ep kv-cep rt-cep
                    n-blocks kept-blocks kv-bpb obs-bytes)
-      (let* ((klen    (if (list? kept-blocks) (length kept-blocks) 0))
+      (let* ((chk-len (%kept-blocks-checked-len n-blocks kept-blocks))
+             (klen    (if (fx>= chk-len 0) chk-len 0))
              (full-b  (* (fxmax 0 n-blocks) (fxmax 0 kv-bpb)))
-             (saved-b (if (and (fx> n-blocks 0) (fx<= klen n-blocks))
-                        (* (fx- n-blocks klen) (fxmax 0 kv-bpb))
+             (saved-b (if (and (fx> chk-len 0) (fx<= chk-len n-blocks) (fx> kv-bpb 0))
+                        (* (fx- n-blocks chk-len) kv-bpb)
                         0))
              (strict? (six-law-strict-track? track))
-             (admit?  (and (not strict?)
-                           (six-law-routed-blocklist-admit?
-                             track swa-win batch is-tree kv-ep rt-ep kv-cep rt-cep
-                             n-blocks kept-blocks kv-bpb obs-bytes)))
+             (admit?  (if (and (not strict?)
+                               (cert-admit-lossy-blocklist? track)
+                               (fx= swa-win 0)
+                               (fx= batch 1)
+                               (fx= is-tree 0)
+                               (fx= kv-ep rt-ep)
+                               (fx= kv-cep rt-cep)
+                               (fx> kv-bpb 0)
+                               (fx>= obs-bytes 0)
+                               (fx> chk-len 0)
+                               (< obs-bytes saved-b))
+                        #t #f))
              (reason  (cond
                         (admit? 'routed-super32-admitted)
                         (strict? 'flat-strict-zero-ulp-locked)
                         ((not (fx= swa-win 0)) 'swa-layer-excluded)
                         ((or (not (fx= batch 1)) (not (fx= is-tree 0))) 'non-b1-or-tree-fallback)
                         ((or (not (fx= kv-ep rt-ep)) (not (fx= kv-cep rt-cep))) 'stale-route-epoch)
-                        ((or (fx<= n-blocks 0) (fx<= klen 0) (fx> klen n-blocks)
-                             (not (six-law-all-blocks-in-bounds? n-blocks kept-blocks)))
-                         'invalid-or-oob-blocklist)
+                        ((fx<= chk-len 0) 'invalid-or-oob-blocklist)
                         (else 'maxwell-observer-cost-exceeds-savings)))
              (eff-b   (six-law-layer-kv-bpat-bytes admit? n-blocks klen kv-bpb obs-bytes))
              (ratio   (if (fx> eff-b 0)
@@ -201,3 +228,28 @@
          routing-track n-q-heads n-kv-heads swa-window batch is-tree
          emuu-kv-write-epoch route-epoch emuu-kv-compaction-epoch route-compaction-epoch
          n-blocks kept-blocks kv-bytes-per-block observer-bytes))
+
+(def SixLawRoutingContract
+  (.cc (Record kind: [(Exactly 'six-law-thermodynamic-super32-attn)]
+               default-track: [(Exactly 'flat-strict-zero-ulp)]
+               scale-free-corpus?: [(Exactly #t)])
+       identity: 'runtime/epistemic-attention/six-law-routing-contract
+       sealed: #t))
+
+(.def SixLawRoutingContract.
+  kind: 'six-law-thermodynamic-super32-attn
+  default-track: 'flat-strict-zero-ulp
+  scale-free-corpus?: #t)
+
+(def *six-law-routing-sealed*
+  (begin
+    (force-object SixLawRoutingContract)
+    (force-object SixLawRoutingContract.)
+    (force-object SixLawAttentionPolicy.)
+    (if (and (object? SixLawAttentionPolicy.)
+             (object? SixLawRoutingContract.)
+             (element? SixLawRoutingContract SixLawRoutingContract.))
+      #t #f)))
+
+(def (six-law-routing-sealed?) => :boolean
+  *six-law-routing-sealed*)

@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu +silicon-bank-governor)` (`REQ-DELC-71`).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" SiliconBankGovernorFeatureContract)
-        (only-in "./objects.ss" EnableSiliconBankGovernor))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

@@ -241,6 +241,52 @@
       "name": "zero-prod-poo-record-any-escape",
       "domain": "poo-contract-safety",
       "pattern": "[Any]"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "feature-scope-forbid-private-objects-${self.tag}",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/${self.feat}/objects",
+      "$variants": [
+        { "tag": "http-decision-stream", "feat": "server/http-plane/features/decision-stream" },
+        { "tag": "http-causal-operator", "feat": "server/http-plane/features/causal-operator" },
+        { "tag": "http-escalation-stream", "feat": "server/http-plane/features/escalation-stream" },
+        { "tag": "wire-route-dispatch", "feat": "server/wire/features/route-dispatch" },
+        { "tag": "evo-event-wire-guard", "feat": "reasoning/evolution/features/event-driven-wire-guard" },
+        { "tag": "emmu-dram-residency", "feat": "runtime/emmu-kv/features/dram-residency" },
+        { "tag": "emmu-fabric-session", "feat": "runtime/emmu-kv/features/fabric-session" },
+        { "tag": "emmu-gguf-tensor-index", "feat": "runtime/emmu-kv/features/gguf-tensor-index" },
+        { "tag": "emmu-kv-planner", "feat": "runtime/emmu-kv/features/kv-planner" },
+        { "tag": "emmu-lockfree-arena-dir", "feat": "runtime/emmu-kv/features/lockfree-arena-directory" },
+        { "tag": "emmu-mesh-sync-governor", "feat": "runtime/emmu-kv/features/mesh-serving-sync-governor" },
+        { "tag": "emmu-silicon-bank-gov", "feat": "runtime/emmu-kv/features/silicon-bank-governor" },
+        { "tag": "emmu-strata-residency", "feat": "runtime/emmu-kv/features/strata-residency" },
+        { "tag": "engine-state-index", "feat": "runtime/inference-engine/features/engine-state-index" },
+        { "tag": "recurrent-tier-block-pool", "feat": "runtime/recurrent-state/features/tier-block-pool" }
+      ]
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "feature-scope-forbid-private-types-${self.tag}",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/${self.feat}/types",
+      "$variants": [
+        { "tag": "http-decision-stream", "feat": "server/http-plane/features/decision-stream" },
+        { "tag": "http-causal-operator", "feat": "server/http-plane/features/causal-operator" },
+        { "tag": "http-escalation-stream", "feat": "server/http-plane/features/escalation-stream" },
+        { "tag": "wire-route-dispatch", "feat": "server/wire/features/route-dispatch" },
+        { "tag": "evo-event-wire-guard", "feat": "reasoning/evolution/features/event-driven-wire-guard" },
+        { "tag": "emmu-dram-residency", "feat": "runtime/emmu-kv/features/dram-residency" },
+        { "tag": "emmu-fabric-session", "feat": "runtime/emmu-kv/features/fabric-session" },
+        { "tag": "emmu-gguf-tensor-index", "feat": "runtime/emmu-kv/features/gguf-tensor-index" },
+        { "tag": "emmu-kv-planner", "feat": "runtime/emmu-kv/features/kv-planner" },
+        { "tag": "emmu-lockfree-arena-dir", "feat": "runtime/emmu-kv/features/lockfree-arena-directory" },
+        { "tag": "emmu-mesh-sync-governor", "feat": "runtime/emmu-kv/features/mesh-serving-sync-governor" },
+        { "tag": "emmu-silicon-bank-gov", "feat": "runtime/emmu-kv/features/silicon-bank-governor" },
+        { "tag": "emmu-strata-residency", "feat": "runtime/emmu-kv/features/strata-residency" },
+        { "tag": "engine-state-index", "feat": "runtime/inference-engine/features/engine-state-index" },
+        { "tag": "recurrent-tier-block-pool", "feat": "runtime/recurrent-state/features/tier-block-pool" }
+      ]
     }
   ]
 }

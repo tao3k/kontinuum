@@ -20,6 +20,9 @@
        tightening on excess dirty rate, and calibrated dispatch dominance.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace EmmuGradedSparseServingSafety
 
 def clampNat (v lo hi : Nat) : Nat :=
@@ -202,5 +205,16 @@ theorem calibrated_dispatch_dominant_and_audit_inline
   by_cases hc : max emaGpu emaLmh + emaSpawn < emaGpu + emaLmh
   · simp [hc]; omega
   · simp [hc]; omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEpistemicAttentionSixLawRoutingSafetyEntry
+  proves: [
+    ema_update_bounded,
+    plan13_audit_total_closure,
+    graded_k_spine_and_audit_immune,
+    calibrated_dispatch_dominant_and_audit_inline
+  ]
 
 end EmmuGradedSparseServingSafety

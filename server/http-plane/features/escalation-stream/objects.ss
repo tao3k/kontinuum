@@ -19,8 +19,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .o .@ .slot? object? force-object)
-        :tao3k/kontinuum/server/http-plane/features/decision-stream/types
-        :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface Feature)
         "types.ss")
 
 (export

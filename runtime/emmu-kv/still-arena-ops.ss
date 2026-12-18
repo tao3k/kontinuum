@@ -31,7 +31,7 @@
         :tao3k/kontinuum/std/protocols/objects
         (only-in :tao3k/kontinuum/std/lease/shm-slab-engine
                  make-shm-mmap-ops)
-        :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/interface Feature)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-delete-file host-storage-file-exists?))
 
 (export +arena-max-bytes+

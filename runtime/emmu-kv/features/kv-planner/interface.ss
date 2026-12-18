@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu-kv +kv-planner)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EmmuKvPlannerFeatureContract)
-        (only-in "./objects.ss" EnableEmmuKvPlanner))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

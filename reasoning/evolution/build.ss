@@ -28,6 +28,7 @@
         "features/reasoning-sync-governor/types"
         "types"
         "features/event-driven-wire-guard/objects"
+        "features/event-driven-wire-guard/interface"
         "ensemble-wire"
         "disagg-cluster"
         "capacity-rebalance"
@@ -39,6 +40,5 @@
         "federation-meta-governance"
         "features/reasoning-sync-governor/objects"
         "objects"
-        "features/event-driven-wire-guard/interface"
         "features/reasoning-sync-governor/interface"
         "interface")))

@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/types
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/interface Feature)
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/parser
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         "types.ss"

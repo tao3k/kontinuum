@@ -72,7 +72,7 @@
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
         :tao3k/kontinuum/reasoning/evolution/disagg-cluster
-        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
+        (except-in :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/interface Feature)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
 ;; ============================================================================

@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu-kv +lockfree-arena-directory)` (`REQ-DELC-69`).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" LockFreeArenaDirectoryFeatureContract)
-        (only-in "./objects.ss" EnableLockFreeArenaDirectory))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Gerbil-Scheme Unified Mixed-Quant Transformer/MoE Layer Wave-Graph Compiler
-;;; (`runtime/framework/mixed-quant-layer-graph.ss`, ADR-0092).
+;;; (`runtime/wave-compiler/mixed-quant-layer-graph.ss`, ADR-0092).
 ;;;
 ;;; Layer Rank 2 (strictly above `substrate-bridge.ss` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
@@ -21,7 +21,10 @@
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
 (import
- :tao3k/kontinuum/std/ops/simd-kernels 
+        (only-in :clan/poo/object .def .cc force-object object?)
+        (only-in :clan/poo/type Record Exactly Bool Symbol element?)
+        (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
@@ -37,6 +40,7 @@
         q6k-gemm-plan-tile-rows
         q6k-gemm-plan-workers
         q6k-gemm-plan-has-residual?
+        mixed-quant-q6k-plan-admissible?
         compile-q6k-gemm-plan
         compile-q6k-gemm-plan/caps
         execute-q6k-gemm-plan-fanout!
@@ -52,7 +56,25 @@
         mixed-quant-ffn-block-plan-stage2
         mixed-quant-ffn-block-plan-total-saved-bytes
         compile-mixed-quant-ffn-block-plan
-        execute-mixed-quant-ffn-block-fanout!)
+        execute-mixed-quant-ffn-block-fanout!
+        MixedQuantLayerGraphContract
+        MixedQuantLayerGraphCoordinator.
+        mixed-quant-layer-graph-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (mixed-quant-q6k-plan-admissible?
+       (batch : :fixnum)
+       (rows : :fixnum)
+       (cols : :fixnum)
+       (tile-rows : :fixnum)
+       (workers : :fixnum)) => :boolean
+  (if (and (fixnum? batch) (fx> batch 0)
+           (fixnum? rows) (fx> rows 0)
+           (fixnum? cols) (fx> cols 0) (fx= (fxand cols 255) 0)
+           (fixnum? tile-rows) (fx>= tile-rows 8) (fx= (fxand tile-rows 7) 0)
+           (fixnum? workers) (fx>= workers 1))
+    #t #f))
 
 ;; ============================================================================
 ;; 1. Q6_K Super-Block GEMM & Fused Residual Add Wave Plan
@@ -88,7 +110,7 @@
                      (else      +i8mm-mode-scalar+)))
          (target-tiles (fxmax 1 (fx* hw-thr 4)))
          (raw-tile     (fxmax 8 (fxquotient (fx+ rows (fx- target-tiles 1)) target-tiles)))
-         (tile-rows    (fx* (fxquotient (fx+ raw-tile 7) 8) 8))
+         (tile-rows    (fxand (fx+ raw-tile 7) -8))
          (n-tiles      (fxquotient (fx+ rows (fx- tile-rows 1)) tile-rows))
          (workers      (if (fx> desired-workers 0)
                          (fxmin (fxmin (fxmax 1 desired-workers) n-tiles) hw-thr)
@@ -118,27 +140,32 @@
            (K       p.cols)
            (trows   p.tile-rows)
            (mode    (if (fx> override-mode 0) override-mode p.c-mode))
-           (workers p.workers)
-           ;; Reuse ADR-0090 Q8_0 contiguous prepacker (even_odd_for_q4 = 0)
-           (need-b  (:- (simd-q8-prepack-bytes B K) :fixnum))
-           (pre-u8  (make-u8vector need-b 0))
-           (pack-ok (simd-q8-prepack-acts! x-f32 B K 0 pre-u8)))
-      (unless (fx= pack-ok 1)
-        (error "execute-q6k-gemm-plan-fanout!: Q8_0 activation prepack failed" B K need-b))
-      (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
-        (dynamic-wave-execute-fanout!
-          n-tiles slab-pool
-          (lambda (_wid _slab tidx)
-            (let* ((rlo (fx* tidx trows))
-                   (rhi (fxmin M (fx+ rlo trows)))
-                   (ok  (simd-gemm-q6k-prepacked-range!
-                          pre-u8 B w-q6k-u8 M K rlo rhi mode
-                          (if has-res? res-f32 #f) out-f32)))
-              (unless (fx= ok 1)
-                (error "execute-q6k-gemm-plan-fanout!: C Q6_K microkernel rejected arguments"
-                       rlo rhi mode))))
-          workers 1)
-        n-tiles))))
+           (workers p.workers))
+      (unless (and (fx>= (f32vector-length x-f32) (fx* B K))
+                   (fx>= (f32vector-length out-f32) (fx* B M))
+                   (or (not has-res?) (fx>= (f32vector-length res-f32) (fx* B M))))
+        (error "execute-q6k-gemm-plan-fanout!: input/output/residual buffer length too small"
+               B M K (f32vector-length x-f32) (f32vector-length out-f32)))
+      ;; Reuse ADR-0090 Q8_0 contiguous prepacker (even_odd_for_q4 = 0)
+      (let* ((need-b  (:- (simd-q8-prepack-bytes B K) :fixnum))
+             (pre-u8  (make-u8vector need-b 0))
+             (pack-ok (simd-q8-prepack-acts! x-f32 B K 0 pre-u8)))
+        (unless (fx= pack-ok 1)
+          (error "execute-q6k-gemm-plan-fanout!: Q8_0 activation prepack failed" B K need-b))
+        (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
+          (dynamic-wave-execute-fanout!
+            n-tiles slab-pool
+            (lambda (_wid _slab tidx)
+              (let* ((rlo (fx* tidx trows))
+                     (rhi (fxmin M (fx+ rlo trows)))
+                     (ok  (simd-gemm-q6k-prepacked-range!
+                            pre-u8 B w-q6k-u8 M K rlo rhi mode
+                            (if has-res? res-f32 #f) out-f32)))
+                (unless (fx= ok 1)
+                  (error "execute-q6k-gemm-plan-fanout!: C Q6_K microkernel rejected arguments"
+                         rlo rhi mode))))
+            workers 1)
+          n-tiles)))))
 
 (def (execute-q6k-gemm-plan-fanout! (plan : q6k-gemm-plan)
                                  (x-f32 : :f32vector)
@@ -198,3 +225,34 @@
           (t2 (execute-q6k-gemm-plan-with-residual-fanout! p.stage2 mid-ffn-f32 w-down-q6k
                                                         residual-f32 out-f32 slab-pool override-mode)))
       (fx+ t1 t2))))
+
+;; ============================================================================
+;; 3. Sealed POO Governance Contract & Coordinator Prototype
+;; ============================================================================
+
+(def MixedQuantLayerGraphContract
+  (.cc (Record authority-module: [(Exactly 'runtime/wave-compiler/mixed-quant-layer-graph)]
+               q6k-superblock-align: [(Exactly 256)]
+               tile-row-align: [(Exactly 8)]
+               zero-ffi-direct?: [(Exactly #t)]
+               zero-ulp-plan-deterministic?: [(Exactly #t)])
+       identity: 'runtime/wave-compiler/mixed-quant-layer-graph-contract
+       sealed: #t))
+
+(.def MixedQuantLayerGraphCoordinator.
+  authority-module: 'runtime/wave-compiler/mixed-quant-layer-graph
+  q6k-superblock-align: 256
+  tile-row-align: 8
+  zero-ffi-direct?: #t
+  zero-ulp-plan-deterministic?: #t)
+
+(def *mixed-quant-layer-graph-sealed*
+  (begin
+    (force-object MixedQuantLayerGraphContract)
+    (force-object MixedQuantLayerGraphCoordinator.)
+    (if (and (object? MixedQuantLayerGraphCoordinator.)
+             (element? MixedQuantLayerGraphContract MixedQuantLayerGraphCoordinator.))
+      #t #f)))
+
+(def (mixed-quant-layer-graph-sealed?) => :boolean
+  *mixed-quant-layer-graph-sealed*)

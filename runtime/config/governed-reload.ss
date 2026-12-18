@@ -14,7 +14,8 @@
 ;;; Enforces strict `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, strict
 ;;; typed slots, and zero raw unguarded mutexes.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .cc force-object object?)
+        (only-in :clan/poo/type Record Exactly Bool Symbol element?)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         "./config-guard.ss"
@@ -22,7 +23,10 @@
         "./config-evolution.ss"
         "./cli-bridge.ss")
 
-(export ConfigGovernanceCoordinator.
+(export GovernedReloadCoordinatorContract
+        ConfigGovernanceCoordinator.
+        governed-reload-sealed?
+        config-governed-reload-admissible?
         config-coordinator-strict-cold-lock?
         config-coordinator-reload-json!
         config-coordinator-reload-scheme!
@@ -32,6 +36,27 @@
         config-coordinator-with-pinned
         config-coordinator-serve-snapshot
         config-coordinator-telemetry)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Fail-closed pure admissibility predicate for governed hot-reload & promotion.
+(def (config-governed-reload-admissible?
+       (regime-sym : :symbol)
+       (explicit-lock? : :boolean)
+       (base-gen : :fixnum)
+       (active-gen : :fixnum)
+       (weight-reloads : :fixnum)
+       (torn-reads : :fixnum)
+       (broken-activations : :fixnum)) => :boolean
+  (if (and (symbol? regime-sym)
+           (boolean? explicit-lock?)
+           (fixnum? base-gen) (fx>= base-gen 1)
+           (fixnum? active-gen) (fx>= active-gen base-gen)
+           (fixnum? weight-reloads) (fx= weight-reloads 0)
+           (fixnum? torn-reads) (fx= torn-reads 0)
+           (fixnum? broken-activations) (fx= broken-activations 0)
+           (config-regime-strict-cold-lock? regime-sym explicit-lock?))
+    #t #f))
 
 ;; Regime-governed strict cold-slot immutability predicate.
 (def (config-coordinator-strict-cold-lock? (regime-sym : :symbol)
@@ -122,28 +147,34 @@
                      (coord (prototype ConfigGovernanceCoordinator.))
                      ctx)
   (qualifier contract-and)
-  (let* ((rt-pair  (and (list? ctx) (assq 'runtime ctx)))
-         (dom-pair (and (list? ctx) (assq 'domain ctx)))
-         (rt       (and rt-pair (cdr rt-pair)))
-         (dom      (if dom-pair (cdr dom-pair) 'serving)))
-    (if (not rt)
-      #t
-      (and (dynamic-config-runtime? rt)
-           (dynamic-config-domain-active? rt dom)
-           (let ((tel (dynamic-config-telemetry rt dom)))
-             (and (list? tel)
-                  (let ((gen  (cdr (assq 'active-gen tel)))
-                        (hlen (cdr (assq 'history-len tel)))
-                        (pins (cdr (assq 'pinned-waves tel)))
-                        (wr   (cdr (assq 'weight-reloads tel)))
-                        (tr   (cdr (assq 'torn-reads tel)))
-                        (ba   (cdr (assq 'broken-activations tel))))
-                    (and (fx>= gen 1)
-                         (fx>= hlen 1)
-                         (fx>= pins 0)
-                         (fx= wr 0)
-                         (fx= tr 0)
-                         (fx= ba 0)))))))))
+  (if (not (list? ctx))
+    #f
+    (let* ((rt-pair  (assq 'runtime ctx))
+           (dom-pair (assq 'domain ctx))
+           (rt       (and (pair? rt-pair) (cdr rt-pair)))
+           (dom      (if (pair? dom-pair) (cdr dom-pair) 'serving)))
+      (if (not rt)
+        #t
+        (if (and (dynamic-config-runtime? rt)
+                 (symbol? dom)
+                 (dynamic-config-domain-active? rt dom)
+                 (let ((tel (dynamic-config-telemetry rt dom)))
+                   (and (list? tel)
+                        (let ((gen-p  (assq 'active-gen tel))
+                              (hlen-p (assq 'history-len tel))
+                              (pins-p (assq 'pinned-waves tel))
+                              (wr-p   (assq 'weight-reloads tel))
+                              (tr-p   (assq 'torn-reads tel))
+                              (ba-p   (assq 'broken-activations tel)))
+                          (and (pair? gen-p) (pair? hlen-p) (pair? pins-p)
+                               (pair? wr-p) (pair? tr-p) (pair? ba-p)
+                               (fx>= (cdr gen-p) 1)
+                               (fx>= (cdr hlen-p) 1)
+                               (fx>= (cdr pins-p) 0)
+                               (fx= (cdr wr-p) 0)
+                               (fx= (cdr tr-p) 0)
+                               (fx= (cdr ba-p) 0))))))
+          #t #f)))))
 
 (defmethod/tracked (engine-capabilities (coord (prototype ConfigGovernanceCoordinator.)))
   (qualifier policy-append)
@@ -177,3 +208,32 @@
         (cons 'non-resurrecting-rollback? #t)
         (cons 'single-atomic-serve-snapshot? #t)
         (cons 'path-confined-persistence? #t)))
+
+(def GovernedReloadCoordinatorContract
+  (.cc (Record feature-name: [(Exactly 'config-single-authority-governed-reload)]
+               implementation-name: [(Exactly 'config-native-sync-governed-reload)]
+               zero-ulp-exact?: [(Exactly #t)]
+               strict-cold-lock-enforced?: [(Exactly #t)]
+               single-atomic-snapshot?: [(Exactly #t)])
+       identity: 'runtime/config/governed-reload-contract
+       sealed: #t))
+
+(.def GovernedReloadContract.
+  feature-name: 'config-single-authority-governed-reload
+  implementation-name: 'config-native-sync-governed-reload
+  zero-ulp-exact?: #t
+  strict-cold-lock-enforced?: #t
+  single-atomic-snapshot?: #t)
+
+(def *governed-reload-sealed*
+  (begin
+    (force-object GovernedReloadCoordinatorContract)
+    (force-object GovernedReloadContract.)
+    (force-object ConfigGovernanceCoordinator.)
+    (if (and (object? ConfigGovernanceCoordinator.)
+             (object? GovernedReloadContract.)
+             (element? GovernedReloadCoordinatorContract GovernedReloadContract.))
+      #t #f)))
+
+(def (governed-reload-sealed?) => :boolean
+  *governed-reload-sealed*)

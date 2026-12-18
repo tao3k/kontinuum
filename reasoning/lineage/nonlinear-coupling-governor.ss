@@ -17,7 +17,7 @@
 ;;;         `Ψ = (K_max - |K_r|, hardness, |Core_r|)` for Moving-Target Physical Discovery.
 
 (import :std/format
-        (only-in :clan/poo/object .cc .def .mix .o .@)
+        (only-in :clan/poo/object .cc .def .mix .o .@ force-object object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
@@ -63,6 +63,7 @@
   ;; Sealed Zero-`Any` POO Contract
   NonlinearCouplingGovernorContract
   NonlinearCouplingGovernor.
+  nonlinear-coupling-governor-sealed?
   derive-nonlinear-coupling-governor)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -166,18 +167,17 @@
            (exc-rules '())
            (dem-eids '()))
       ;; 1. Identify all rehabilitated actions whose bans were bound to `premise-key`
-      (for-each
-        (lambda (kv)
-          (let ((act (car kv))
-                (bs  (cdr kv)))
-            (when (and (let has-dep? ((xs bs))
-                         (and (pair? xs)
-                              (or (eq? (axiom-conditioned-ban-premise-key (car xs)) premise-key)
-                                  (has-dep? (cdr xs)))))
-                       (not (axiom-store-action-banned? st act)))
-              (set! rehab (cons act rehab))
-              (set! s.rehab-count (fx+ s.rehab-count 1)))))
-        (hash->list s.bans))
+      ;;    (zero alist copy via direct `hash-for-each`)
+      (hash-for-each
+        (lambda (act bs)
+          (when (and (let has-dep? ((xs bs))
+                       (and (pair? xs)
+                            (or (eq? (axiom-conditioned-ban-premise-key (car xs)) premise-key)
+                                (has-dep? (cdr xs)))))
+                     (not (axiom-store-action-banned? st act)))
+            (set! rehab (cons act rehab))
+            (set! s.rehab-count (fx+ s.rehab-count 1))))
+        s.bans)
       ;; 2. Excise only dependent `Phase E` rules (`0-byte` GC)
       (when (proto-rule-registry? reg)
         (for-each
@@ -244,28 +244,30 @@
 (def (xor-synthesize-and-solve-group-probes (switch-names : :list)
                                             (cli-oracle : :procedure)
                                             (probe-cost : :real := 5.0))
-  (let* ((k (length switch-names))
-         (marg-voi (xor-evaluate-marginal-voi k probe-cost))
-         (deadlock? (<= marg-voi 0.0))
-         (all-masks (%all-nonempty-subsets k))
-         ;; Candidate hypotheses: `(mask . parity-bool)` (odd or even parity triggers crash)
-         (init-hyps (append (map (lambda (m) (cons m #t)) all-masks)
-                            (map (lambda (m) (cons m #f)) all-masks)))
-         (all-assigns (let ((lim (fxarithmetic-shift-left 1 k)))
-                        (let lp ((a 0) (acc '()))
-                          (if (fx>= a lim) (reverse acc) (lp (fx+ a 1) (cons a acc)))))))
-    (def (bits->alist bits)
-      (let lp ((i 0) (names switch-names) (acc '()))
-        (if (null? names)
-          (reverse acc)
-          (lp (fx+ i 1) (cdr names)
-              (cons (cons (car names) (not (fx= 0 (fxand bits (fxarithmetic-shift-left 1 i)))))
-                    acc)))))
-    (def (hyp-predicts h bits)
-      (eq? (%mask-parity (car h) bits) (cdr h)))
-    (def (pick-best-joint-probe hyps)
-      ;; Minimax information-gain probe: minimize `max(count_true, count_false)` across surviving hyps!
-      (let ((n (length hyps)))
+  (let ((k (length switch-names)))
+    (unless (and (fx>= k 1) (fx<= k 12))
+      (error "xor-synthesize-and-solve-group-probes: switch count out of bounded range [1, 12]" k))
+    (let* ((marg-voi (xor-evaluate-marginal-voi k probe-cost))
+           (deadlock? (<= marg-voi 0.0))
+           (all-masks (%all-nonempty-subsets k))
+           ;; Candidate hypotheses: `(mask . parity-bool)` (odd or even parity triggers crash)
+           (init-hyps (append (map (lambda (m) (cons m #t)) all-masks)
+                              (map (lambda (m) (cons m #f)) all-masks)))
+           (init-count (length init-hyps))
+           (all-assigns (let ((lim (fxarithmetic-shift-left 1 k)))
+                          (let lp ((a 0) (acc '()))
+                            (if (fx>= a lim) (reverse acc) (lp (fx+ a 1) (cons a acc)))))))
+      (def (bits->alist bits)
+        (let lp ((i 0) (names switch-names) (acc '()))
+          (if (null? names)
+            (reverse acc)
+            (lp (fx+ i 1) (cdr names)
+                (cons (cons (car names) (not (fx= 0 (fxand bits (fxarithmetic-shift-left 1 i)))))
+                      acc)))))
+      (def (hyp-predicts h bits)
+        (eq? (%mask-parity (car h) bits) (cdr h)))
+      (def (pick-best-joint-probe hyps n)
+        ;; Minimax information-gain probe: minimize `max(count_true, count_false)` across surviving hyps!
         (let lp ((as all-assigns) (best-a 0) (best-worst (fx+ n 1)))
           (if (null? as)
             best-a
@@ -277,26 +279,26 @@
                    (worst (fxmax t-cnt f-cnt)))
               (if (fx< worst best-worst)
                 (lp (cdr as) a worst)
-                (lp (cdr as) best-a best-worst)))))))
-    (let lp ((hyps init-hyps) (probes 0))
-      (if (or (fx<= (length hyps) 1) (fx>= probes (fx+ k 3)))
-        (let* ((winner (if (pair? hyps) (car hyps) (cons 0 #t)))
-               (w-mask (car winner))
-               (w-par  (cdr winner))
-               (mask-alist
-                (let mlp ((i 0) (names switch-names) (acc '()))
-                  (if (null? names)
-                    (reverse acc)
-                    (mlp (fx+ i 1) (cdr names)
-                         (cons (cons (car names) (not (fx= 0 (fxand w-mask (fxarithmetic-shift-left 1 i)))))
-                               acc))))))
-          (xor-group-probe-report
-            switch-names (length init-hyps) marg-voi deadlock?
-            probes (length hyps) mask-alist w-par))
-        (let* ((probe-bits (pick-best-joint-probe hyps))
-               (obs-crash? (cli-oracle (bits->alist probe-bits)))
-               (next-hyps (filter (lambda (h) (eq? (hyp-predicts h probe-bits) obs-crash?)) hyps)))
-          (lp next-hyps (fx+ probes 1)))))))
+                (lp (cdr as) best-a best-worst))))))
+      (let lp ((hyps init-hyps) (n-hyps init-count) (probes 0))
+        (if (or (fx<= n-hyps 1) (fx>= probes (fx+ k 3)))
+          (let* ((winner (if (pair? hyps) (car hyps) (cons 0 #t)))
+                 (w-mask (car winner))
+                 (w-par  (cdr winner))
+                 (mask-alist
+                  (let mlp ((i 0) (names switch-names) (acc '()))
+                    (if (null? names)
+                      (reverse acc)
+                      (mlp (fx+ i 1) (cdr names)
+                           (cons (cons (car names) (not (fx= 0 (fxand w-mask (fxarithmetic-shift-left 1 i)))))
+                                 acc))))))
+            (xor-group-probe-report
+              switch-names init-count marg-voi deadlock?
+              probes n-hyps mask-alist w-par))
+          (let* ((probe-bits (pick-best-joint-probe hyps n-hyps))
+                 (obs-crash? (cli-oracle (bits->alist probe-bits)))
+                 (next-hyps (filter (lambda (h) (eq? (hyp-predicts h probe-bits) obs-crash?)) hyps)))
+            (lp next-hyps (length next-hyps) (fx+ probes 1))))))))
 
 ;; ============================================================================
 ;; C7 (`REQ-NLCC-3`): Multi-Wave Transactional Bridge Envelope (Performance Canyon)
@@ -339,16 +341,20 @@
     (set! e.active-debt-tags remaining-debt-tags)
     (set! e.wave-history-us (append e.wave-history-us (list measured-us)))
     (let* ((has-debt? (pair? remaining-debt-tags))
-           (within-budget? (fx< wave-num e.max-waves))
+           (within-budget? (and (fx>= wave-num 0) (fx< wave-num e.max-waves)))
+           (valid-meas? (fx>= measured-us 0))
            (net-grad (fxquotient (fx* (fx- e.baseline-us measured-us) 10000) e.baseline-us)))
       (cond
+        ((not valid-meas?)
+         (set! e.status 'convicted-regression)
+         (bridge-wave-verdict 'convicted-regression wave-num measured-us #t #t net-grad remaining-debt-tags))
         ;; Canyon protection (`Lean 4 Thm 5`): active scaffolding debt within wave budget ->
         ;; SUSPEND `DELTA_WITNESS` conviction & BLOCK `Phase E` rule graduation!
         ((and has-debt? within-budget?)
          (set! e.status 'scaffolding-pending)
          (bridge-wave-verdict 'scaffolding-pending wave-num measured-us #f #f net-grad remaining-debt-tags))
         ;; Clean envelope closure (`Lean 4 Thm 6`): debt dismantled & faster than baseline -> breakthrough!
-        ((and (not has-debt?) (fx< measured-us e.baseline-us))
+        ((and (not has-debt?) (fx>= wave-num 0) (fx< measured-us e.baseline-us))
          (set! e.status 'committed-breakthrough)
          (bridge-wave-verdict 'committed-breakthrough wave-num measured-us #f #f net-grad '()))
         ;; Budget exhausted with lingering debt OR debt cleared without speedup -> convict regression!
@@ -420,12 +426,14 @@
                                        (us-per-1k : :fixnum)
                                        (turn-history : :list)  ;; alist `((turn-num . scheme-sym) ...)`
                                        (ref-turn : :fixnum))
-  (let* ((allow-fixed? (not (not (fx<= target-scale scale-limit))))
-         (budget-us (fxquotient (fx* target-scale us-per-1k) 1000))
+  (let* ((allow-fixed? (and (fx>= target-scale 0) (fx<= target-scale scale-limit)))
+         (budget-us (if (and (fx>= target-scale 0) (fx>= us-per-1k 0))
+                      (fxquotient (fx* target-scale us-per-1k) 1000)
+                      0))
          (ref-pair (assv ref-turn turn-history))
          (ref-sym (if ref-pair (cdr ref-pair) 'unresolved))
-         ;; Polarity check: when `target-scale > scale-limit`, `allow-fixed?` MUST be `#f`!
-         (pol-ok? (eq? allow-fixed? (fx<= target-scale scale-limit))))
+         ;; Polarity check: when `target-scale > scale-limit` or negative, `allow-fixed?` MUST be `#f`!
+         (pol-ok? (eq? allow-fixed? (and (fx>= target-scale 0) (fx<= target-scale scale-limit)))))
     (cross-turn-grounding-report
       allow-fixed? target-scale scale-limit budget-us ref-turn ref-sym pol-ok?)))
 
@@ -496,3 +504,16 @@
     (unless (element? NonlinearCouplingGovernorContract derived)
       (error "derive-nonlinear-coupling-governor: violates NonlinearCouplingGovernorContract" derived))
     derived))
+
+(def *nonlinear-coupling-governor-sealed*
+  (begin
+    (force-object EpistemicKnowledgeLyapunovPolicy.)
+    (force-object NonlinearCouplingGovernorContract)
+    (force-object NonlinearCouplingGovernor.)
+    (if (and (object? EpistemicKnowledgeLyapunovPolicy.)
+             (object? NonlinearCouplingGovernor.)
+             (element? NonlinearCouplingGovernorContract NonlinearCouplingGovernor.))
+      #t #f)))
+
+(def (nonlinear-coupling-governor-sealed?) => :boolean
+  *nonlinear-coupling-governor-sealed*)

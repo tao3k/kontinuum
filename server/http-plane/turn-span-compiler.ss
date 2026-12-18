@@ -14,8 +14,7 @@
         :std/interface
         :std/sync/atomic
         (only-in :clan/poo/object .def .@ force-object)
-        :tao3k/kontinuum/server/http-plane/features/escalation-stream/types
-        :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
+        (except-in :tao3k/kontinuum/server/http-plane/features/escalation-stream/interface Feature)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects

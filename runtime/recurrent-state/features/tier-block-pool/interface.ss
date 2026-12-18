@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(recurrent-state +tier-block-pool)` (`REQ-DELC-69`).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" TierBlockPoolFeatureContract)
-        (only-in "./objects.ss" EnableTierBlockPool))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

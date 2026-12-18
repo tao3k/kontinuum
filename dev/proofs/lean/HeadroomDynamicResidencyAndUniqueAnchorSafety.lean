@@ -22,6 +22,9 @@
     7. `30%` (`19661/65536`) Base-Core ratio preserving `>= 60%` dynamic Tier-1 chat slots.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.HeadroomDynamicResidency
 
 def headroomObligationGValid
@@ -181,5 +184,16 @@ theorem red_neg_hdrua_5_stopword_and_ambiguous_short_anchor_refuted :
 theorem red_neg_hdrua_6_prefill_48_cold_storm_refuted :
     prefillStep4ColdCap 48 6 = 12 ∧ prefillStep4ColdCap 48 6 < 48 := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningLineageNonlinearCouplingGovernorSafetyEntry
+  proves: [
+    headroom_obligation_g_default_valid,
+    dynamic_burst_fail_closed_under_pressure_or_swap,
+    unique_anchor_rejects_ambiguous_or_frequent,
+    red_neg_hdrua_6_prefill_48_cold_storm_refuted
+  ]
 
 end Kontinuum.HeadroomDynamicResidency

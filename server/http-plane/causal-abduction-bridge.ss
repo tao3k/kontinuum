@@ -29,8 +29,7 @@
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/server/wire/http-json
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/types
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
+        (except-in :tao3k/kontinuum/server/http-plane/features/causal-operator/interface Feature)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export

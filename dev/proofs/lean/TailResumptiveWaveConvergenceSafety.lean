@@ -13,6 +13,9 @@
   Pure core Lean 4 (zero external dependencies, zero incomplete proofs).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumTailResumptiveWaveConvergence
 
 inductive EffectTag where
@@ -298,5 +301,16 @@ theorem manifest_and_modularity_bounds (bankLoc : Nat)
   unfold totalManifestCount islandOneCount islandTwoCount islandThreeCount
     islandThreePostCount islandThreeGetCount bankCoreLocCeiling serverModuleLocCeiling at *
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeContinuationControlSyncGovernorSafetyEntry
+  proves: [
+    mount_cartridge_always_tail,
+    trap_suspend_never_tail,
+    opt_sync_zero_when_tail_direct,
+    scorer_budget_admit_enforces_tenant_and_cap
+  ]
 
 end KontinuumTailResumptiveWaveConvergence

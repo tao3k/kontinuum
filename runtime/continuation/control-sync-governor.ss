@@ -21,8 +21,8 @@
 (import :std/error
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .def .cc)
-        (only-in :clan/poo/type Record Bool Exactly String Symbol)
+        (only-in :clan/poo/object .def .cc force-object object?)
+        (only-in :clan/poo/type Record Bool Exactly String Symbol element?)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-size host-file-info-type host-storage-call-with-input-file host-storage-call-with-output-file host-storage-delete-file host-storage-file-exists? host-storage-file-info host-storage-rename-file)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid))
@@ -45,11 +45,15 @@
   cow-cache-max-cap
   cow-cache-get-or-insert!
   valid-exact-u32?
+  control-sync-cow-cache-admissible?
   read-bounded-regular-sexp
   write-atomic-sexp!
   ContinuationControlSyncContract
   ControlSyncGovernorCoordinator.
+  control-sync-governor-sealed?
   control-sync-governor-summary control-sync-governor-fault-count reset-control-sync-governor-fault-count!)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def *control-sync-governor-fault-count* (make-atomic-fxbox 0))
 (def (control-sync-governor-fault-count) => :fixnum (atomic-fxbox-ref *control-sync-governor-fault-count* (memory-order acquire)))
@@ -112,7 +116,8 @@
   (make-oracle-session-cache name (make-completion-fifo-gate (if (symbol? name) name 'fifo-gate)) (make-atomic-box #f) builder-fn))
 
 (def (oracle-cache-compiled? (cache : oracle-session-cache)) => :boolean
-  (and (atomic-box-ref (oracle-session-cache-prog-box cache) (memory-order acquire)) #t))
+  (if (atomic-box-ref (oracle-session-cache-prog-box cache) (memory-order acquire))
+    #t #f))
 
 (def (oracle-cache-get-program (cache : oracle-session-cache))
   (using (c cache :- oracle-session-cache)
@@ -163,8 +168,7 @@
   (cow-bounded-cache-max-cap cache))
 
 (def (%clone-hash-with-entry src key val)
-  (let ((dst (make-hash-table)))
-    (hash-for-each (lambda (k v) (hash-put! dst k v)) src)
+  (let ((dst (hash-copy src)))
     (hash-put! dst key val)
     dst))
 
@@ -218,6 +222,16 @@
   (if (and (integer? v) (exact? v) (>= v 0) (<= v +control-sync-max-u32+))
     #t #f))
 
+(def (control-sync-cow-cache-admissible?
+       (len : :fixnum)
+       (max-cap : :fixnum)
+       (epoch-prev : :fixnum)
+       (epoch-next : :fixnum)) => :boolean
+  (if (and (fixnum? len) (fixnum? max-cap) (fixnum? epoch-prev) (fixnum? epoch-next)
+           (fx>= max-cap 0) (fx>= len 0) (fx<= len max-cap)
+           (fx>= epoch-prev 0) (fx>= epoch-next epoch-prev))
+    #t #f))
+
 ;; Fail-closed regular-file S-expression loader:
 ;; - Uses `file-info path #f` (`lstat`, never follows symlinks)
 ;; - Requires file type `'regular`
@@ -237,6 +251,9 @@
 ;; Wait-free PID+atomic-seq temporary file writer with atomic rename and
 ;; unwind-safe temporary unlink on failure.
 (def (write-atomic-sexp! (path : :string) (tag : :string) seq-box form) => :void
+  (unless (and (string? path) (fx> (string-length path) 0)
+               (string? tag) (fx> (string-length tag) 0))
+    (error "write-atomic-sexp!: path and tag must be non-empty strings" path tag))
   (let* ((seq (atomic-fxbox-next-seq! seq-box))
          (tmp (string-append path "." tag "." (number->string (host-process-current-pid)) "."
                              (number->string seq) ".tmp"))
@@ -305,3 +322,14 @@
     (substrate . native-gerbil-actor-std-sync)
     (governed-planes . (continuation-plane epistemic-plane delimited-control scheduler-plane))
     (raw-mutex-count . 0)))
+
+(def *control-sync-governor-sealed*
+  (begin
+    (force-object ContinuationControlSyncContract)
+    (force-object ControlSyncGovernorCoordinator.)
+    (if (and (object? ControlSyncGovernorCoordinator.)
+             (element? ContinuationControlSyncContract ControlSyncGovernorCoordinator.))
+      #t #f)))
+
+(def (control-sync-governor-sealed?) => :boolean
+  *control-sync-governor-sealed*)

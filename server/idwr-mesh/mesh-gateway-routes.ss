@@ -40,8 +40,7 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol
-        :tao3k/kontinuum/server/wire/features/route-dispatch/types
-        :tao3k/kontinuum/server/wire/features/route-dispatch/objects
+        (except-in :tao3k/kontinuum/server/wire/features/route-dispatch/interface Feature)
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec

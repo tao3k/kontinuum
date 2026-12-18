@@ -14,6 +14,9 @@
   zero ASCII digits in theorem names; compiles cleanly under `lean -DwarningAsError=true`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumRouterSecurityAndFederatedSnapshotOverlays
 
 /-- Fail-closed admin bearer check mirroring `cluster-router-epp.ss` `%admin-authorized?`.
@@ -307,5 +310,16 @@ theorem bridge_partition_conserves_length_and_inventory {α : Type}
   | nil => simp
   | cons y ys ih =>
     cases hpy : p y <;> simp [hpy] <;> omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeConfigGovernedReloadSafetyEntry
+  proves: [
+    admin_absent_always_denied,
+    admin_mismatched_token_denied,
+    single_seg_rejects_embedded_slash,
+    router_three_hop_counts_exact
+  ]
 
 end KontinuumRouterSecurityAndFederatedSnapshotOverlays

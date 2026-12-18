@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu-kv +mesh-serving-sync-governor)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EmmuKvMeshServingSyncFeatureContract)
-        (only-in "./objects.ss" EnableEmmuKvMeshServingSync))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

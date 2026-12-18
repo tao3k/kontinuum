@@ -40,8 +40,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/types
-        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects
+        (except-in :tao3k/kontinuum/server/http-plane/features/causal-operator/interface Feature)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export

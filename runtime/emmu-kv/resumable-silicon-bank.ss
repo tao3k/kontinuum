@@ -12,7 +12,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
-        :tao3k/kontinuum/runtime/emmu-kv/features/silicon-bank-governor/objects
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/silicon-bank-governor/interface Feature)
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/std/ops/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels

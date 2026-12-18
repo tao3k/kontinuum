@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu-kv +dram-residency)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EmmuKvDramResidencyFeatureContract)
-        (only-in "./objects.ss" EnableEmmuKvDramResidency))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-serving-bridge/bridge
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/store
-        :tao3k/kontinuum/runtime/continuation/features/think-trap/types
+        (except-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface Feature)
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
                  default-think-trap-governor-iface)
         (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap

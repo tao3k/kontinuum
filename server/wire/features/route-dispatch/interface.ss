@@ -10,7 +10,9 @@
         "types.ss"
         "objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "types.ss")
+        (import: "objects.ss"))
 
 (.def Feature
   identity: '(wire +route-dispatch)

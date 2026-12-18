@@ -26,11 +26,11 @@
 (import (only-in :clan/poo/object .def .o .@ .call .+ .slot? object?)
         (only-in :clan/poo/type define-type Record Symbol Bool element?)
         :tao3k/kontinuum/runtime/emmu-kv/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/dram-residency/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/objects
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/kv-planner/interface Feature)
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/dram-residency/interface Feature)
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/interface Feature)
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/fabric-session/interface Feature)
+        (except-in :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface Feature)
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache

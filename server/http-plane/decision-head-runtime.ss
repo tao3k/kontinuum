@@ -17,7 +17,7 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
-        :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
+        (except-in :tao3k/kontinuum/server/http-plane/features/decision-stream/interface Feature)
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability

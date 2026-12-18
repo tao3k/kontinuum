@@ -34,6 +34,9 @@
       disjoint intervals `[lo(t), hi(t))` whose union is `[0, total_rows)`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.CpuSimdFrontierQuant
 
 /-- Extract 7-bit magnitude, 4-bit exponent, and 3-bit mantissa of an FP8 E4M3FN byte. -/
@@ -205,5 +208,16 @@ theorem quantized_parallel_partition_disjoint_complete
     change Nat.min (activeThreads * chunk) totalRows = totalRows
     exact Nat.min_eq_right hcover
   exact ⟨hchunk_pos, hchunk_dvd4, hlo0, hcontig, hhi_last⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeWaveCompilerMixedQuantLayerGraphSafetyEntry
+  proves: [
+    fp8_e4m3_in_register_bit_unpack_exact,
+    fp8_2d_block_tile_factoring_exact,
+    batch_4x4_tile_preserves_per_slot_reduction_order,
+    quantized_parallel_partition_disjoint_complete
+  ]
 
 end Kontinuum.CpuSimdFrontierQuant

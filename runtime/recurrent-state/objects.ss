@@ -8,7 +8,7 @@
 
 (import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox? atomic-fxbox-ref atomic-fxbox-compare-and-swap! memory-order)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
-        :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/objects
+        (except-in :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/interface Feature)
         :clan/poo/object
         (only-in :clan/poo/type Type. Record define-type String Bool List Or Exactly element? validate)
         (only-in :clan/poo/number Integer)

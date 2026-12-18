@@ -5,14 +5,12 @@
 ;;; Yuanxu Feature Interface for `(http-plane +decision-stream)` (`REQ-DELC-63`).
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" DecisionStreamFeatureContract)
-        (only-in "./objects.ss"
-                 DecisionStreamExports
-                 EnableDecisionStream))
+        "./types.ss"
+        "./objects.ss")
 
 (export Feature
-        DecisionStreamExports
-        EnableDecisionStream)
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   identity: 'decision-stream

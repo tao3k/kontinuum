@@ -5,10 +5,12 @@
 ;;; Yuanxu Feature declaration for `(emmu-kv +gguf-tensor-index)`.
 
 (import (only-in :clan/poo/object .def)
-        (only-in "./types.ss" EmmuKvGgufTensorIndexFeatureContract)
-        (only-in "./objects.ss" EnableEmmuKvGgufTensorIndex))
+        "./types.ss"
+        "./objects.ss")
 
-(export Feature)
+(export Feature
+        (import: "./types.ss")
+        (import: "./objects.ss"))
 
 (.def Feature
   requires: '()

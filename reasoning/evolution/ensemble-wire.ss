@@ -93,7 +93,7 @@
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
-        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects
+        (except-in :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/interface Feature)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-spawn/name))
 

@@ -43,7 +43,7 @@
                  exec-residency-current-engine-batch-admit?)
         (only-in :tao3k/kontinuum/std/lease/sparse-expert-residency
                  execute-sparse-expert-routed-waves!)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/interface
                  create-engine-state-index engine-state-index-register!
                  engine-state-index-unregister! engine-state-index-lookup)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
