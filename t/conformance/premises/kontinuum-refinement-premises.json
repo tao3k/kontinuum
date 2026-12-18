@@ -860,8 +860,49 @@
         "stability-loop-evidence-sound?",
         "dflash-engine-veto-periodic-loop!",
         "dflash-engine-sample-tap-hamming-dist!",
+        "dflash-aligned-verify-cap",
+        "dflash-single-authority-cooldown",
+        "dflash-kv-hole-size",
+        "dflash-effective-step-obs-ms",
+        "dflash-cooldown-next-state",
+        "dflash-rejected-draft-commits-buffer?",
+        "dflash-block-engine-last-obs-ms",
         "full-rt-wave-session-rollback-dflash!",
         "CB-ATOM-1"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "native-std-make-bundle-no-legacy-unbundled-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": [
+        "build.ss"
+      ],
+      "suffixes": [".ss"],
+      "commentPrefixes": [";"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "cas-true", "pat": "cas: #t" },
+        { "tag": "json-proto-source-import", "pat": "./profiles/inference/json-proto-codec.ss" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "native-std-make-bundle-and-csrc-cc-parity-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "build.ss",
+        "csrc/build.ss"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "%normalize-make-compile-args",
+        "%attach-json-proto-extra-inputs",
+        "%scheme-row",
+        "ffi-sidecar-spec"
       ]
     }
   ]

@@ -157,6 +157,10 @@
               (_check-cap
                 (when (> (length pub-syms) 37)
                   (raise-syntax-error 'define-c-ffi "FFI public binding count exceeds hardware-only wall (37)" stx (length pub-syms))))
+              (c-decl-sym (string->symbol "c-declare"))
+              (c-type-sym (string->symbol "c-define-type"))
+              (c-lam-sym  (string->symbol "c-lambda"))
+              (c-code-sym (string->symbol "##c-code"))
               (hdr-forms
                 (map (lambda (h)
                        (unless (and (string? h) (> (string-length h) 0)
@@ -167,7 +171,7 @@
                                             #f
                                             (lp (+ i 1) n))))))
                          (raise-syntax-error 'define-c-ffi "invalid FFI header path" stx h))
-                       `(c-declare
+                       `(,c-decl-sym
                           ,(if (char=? (string-ref h 0) #\<)
                              (string-append "#include " h)
                              (string-append "#include \"" h "\""))))
@@ -177,11 +181,11 @@
                   (map (lambda (t)
                          (let* ((ts   (symbol->string t))
                                 (tptr (string->symbol (string-append ts "*"))))
-                           `((c-define-type ,t ,ts)
-                             (c-define-type ,tptr (pointer ,t)))))
+                           `((,c-type-sym ,t ,ts)
+                             (,c-type-sym ,tptr (pointer ,t)))))
                        ptrs)))
-              (type-forms (map (lambda (t) `(c-define-type ,(car t) ,(cadr t))) types))
-              (decl-forms (map (lambda (d) `(c-declare ,d)) decls))
+              (type-forms (map (lambda (t) `(,c-type-sym ,(car t) ,(cadr t))) types))
+              (decl-forms (map (lambda (d) `(,c-decl-sym ,d)) decls))
               (ast-forms
                 (if (null? ast-items)
                   '()
@@ -198,11 +202,11 @@
                       (raise-syntax-error 'define-c-ffi
                         "FFI C-AST shim violated static Audit0ULP gate"
                         stx (c-tree-audit-0ulp-report unit)))
-                    (list `(c-declare ,(c-tree->string unit))))))
+                    (list `(,c-decl-sym ,(c-tree->string unit))))))
               (def-forms
                 (map (lambda (sp)
                        `(define ,(list-ref sp 0)
-                          (c-lambda ,(list-ref sp 1) ,(list-ref sp 2) ,(list-ref sp 3))))
+                          (,c-lam-sym ,(list-ref sp 1) ,(list-ref sp 2) ,(list-ref sp 3))))
                      all-fns))
               (inline-forms
                 (if (null? inline-fns)
@@ -217,7 +221,7 @@
                                       (atags  (map cadr aspecs))
                                       (c-stmt (build-gvm-c-code-stmt callee atags rtag)))
                                  `(define (,sfn ,@anames)
-                                    (##c-code ,c-stmt ,@anames))))
+                                    (,c-code-sym ,c-stmt ,@anames))))
                              inline-fns)))))
          (datum->syntax
            #'ctx

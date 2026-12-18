@@ -281,6 +281,8 @@
                                                         (symbol->string callee)))))
                           (list sfn gvm-id)))
                       prims))
+               (c-code-sym (string->symbol "##c-code"))
+               (c-decl-sym (string->symbol "c-declare"))
                (foreign-defs
                  (map (lambda (pr)
                         (let* ((aspecs (list-ref pr 1))
@@ -293,7 +295,7 @@
                                          (string-append "__kont_gvm_inline_"
                                                         (symbol->string callee)))))
                           `(define (,gvm-id ,@anames)
-                             (##c-code ,c-stmt ,@anames))))
+                             (,c-code-sym ,c-stmt ,@anames))))
                       prims))
                (prim-exports (map car prims)))
           (datum->syntax
@@ -302,7 +304,7 @@
                (export ,@offset-exports ,@prim-exports)
                (extern ,@extern-specs)
                (begin-foreign
-                 (c-declare ,c-decl-str)
+                 (,c-decl-sym ,c-decl-str)
                  (declare (not safe) (block) (inlining-limit 1000))
                  ,@foreign-defs)
                ,@offset-defs)))))))

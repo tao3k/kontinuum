@@ -4,6 +4,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import :std/cli/getopt
+        (only-in :std/io/file read-file-string)
         (only-in :std/string/misc string-split)
         (only-in :std/build-script defbuild-script)
         (only-in :clan/poo/object .call .get)
@@ -76,6 +77,79 @@
         (lp (cddr xs) acc (cadr xs)))
        (else (lp (cdr xs) (cons (car xs) acc) cdir))))))
 
+;; Self-contained `(json-proto ...)` extra-input scanner in `build.ss`:
+;; NEVER source-import `json-proto-codec` by relative file path into the build
+;; process (doing so caches ~70 `tao3k/kontinuum` source modules in Gerbil's
+;; expander and forces `:std/make` `prepare.ss` to mark all ~70 stale on every NO-OP).
+(def (%jp-entry-mod entry)
+  (cond ((string? entry) entry)
+        ((and (pair? entry) (memq (car entry) '(gxc gxc:))
+              (pair? (cdr entry)) (string? (cadr entry)))
+         (cadr entry))
+        (else #f)))
+
+(def (%scan-json-proto-paths expr sdir acc)
+  (if (not (pair? expr))
+    acc
+    (if (and (eq? (car expr) 'json-proto)
+             (pair? (cdr expr))
+             (pair? (cddr expr))
+             (string? (caddr expr)))
+      (let ((p (path-expand (caddr expr) sdir)))
+        (if (member p acc) acc (cons p acc)))
+      (%scan-json-proto-paths (cdr expr) sdir
+        (%scan-json-proto-paths (car expr) sdir acc)))))
+
+(def (%module-json-proto-files src)
+  (if (not (file-exists? src))
+    '()
+    (let ((txt (with-catch (lambda (_) "") (lambda () (read-file-string src)))))
+      (if (not (string-contains txt "json-proto"))
+        '()
+        (let ((sdir (path-directory src)))
+          (with-catch (lambda (_) '())
+            (lambda ()
+              (call-with-input-string txt
+                (lambda (p)
+                  (let lp ((acc '()))
+                    (let ((form (read p)))
+                      (if (eof-object? form)
+                        (reverse acc)
+                        (lp (%scan-json-proto-paths form sdir acc))))))))))))))
+
+(def (%attach-json-proto-extra-inputs spec srcdir)
+  (map
+    (lambda (entry)
+      (let ((m (%jp-entry-mod entry)))
+        (if (not m)
+          entry
+          (let ((jfs (%module-json-proto-files (path-expand (string-append m ".ss") srcdir))))
+            (if (null? jfs)
+              entry
+              (let* ((rest  (if (pair? entry) (cddr entry) '()))
+                     (plist (if (and (pair? rest) (pair? (car rest)) (keyword? (caar rest))) (car rest) '()))
+                     (opts  (if (pair? plist) (cdr rest) rest))
+                     (prev  (let ((p (memq extra-inputs: plist))) (if (and p (pair? (cdr p))) (cadr p) '())))
+                     (all   (append prev jfs)))
+                `(gxc: ,m (extra-inputs: ,all) ,@opts)))))))
+    spec))
+
+(def (%invalidate-stale-json-protos! spec srcdir libdir)
+  (for-each
+    (lambda (entry)
+      (let ((m (%jp-entry-mod entry)))
+        (when m
+          (let* ((src (path-expand (string-append m ".ss") srcdir))
+                 (ssi (path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir)))
+            (when (file-exists? ssi)
+              (let ((ssi-t (time->seconds (file-info-last-modification-time (file-info ssi)))))
+                (when (ormap (lambda (jf)
+                               (or (not (file-exists? jf))
+                                   (> (time->seconds (file-info-last-modification-time (file-info jf))) ssi-t)))
+                             (%module-json-proto-files src))
+                  (with-catch void (lambda () (delete-file ssi))))))))))
+    spec))
+
 (def (main . args)
   (let* ((opt  (getopt-parse %cli args))
          (raw-rest (or (hash-get opt 'rest) '()))
@@ -98,10 +172,10 @@
     (let-values (((rest cas-dir) (%normalize-make-compile-args raw-rest)))
       (when (and (or srv? (pair? msym)) (not skip?) (not (equal? rest '("spec"))))
         (if (and (pair? rest) (not (member "--no-cas" rest)))
-          (set! spec ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" attach-json-proto-extra-inputs)) attach-json-proto-extra-inputs)) spec "."))
-          ((eval '(begin (import (only-in "./profiles/inference/json-proto-codec.ss" invalidate-stale-json-protos!)) invalidate-stale-json-protos!)) spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path))))))
+          (set! spec (%attach-json-proto-extra-inputs spec "."))
+          (%invalidate-stale-json-protos! spec "." (or (hash-get opt 'libdir) (path-expand "lib" (gerbil-path))))))
       (let ()
-        ;; Omit explicit `cas: #t` so `:std/build-script` runs native `:std/make`
+        ;; Omit explicit compiler-graph CAS override so `:std/build-script` runs native `:std/make`
         ;; with 4-tier CAS ON by default + `libgerbil-bundle.o1`/`delta` linking.
         (defbuild-script spec libdir: (hash-get opt 'libdir) bindir: (hash-get opt 'bindir)
           cas-dir: cas-dir max-heap-mb: 4096 optimize: #t parallelize: (not (pair? msym)))
