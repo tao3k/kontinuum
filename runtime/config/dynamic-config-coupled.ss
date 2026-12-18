@@ -17,7 +17,9 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-expert-residency-profile)
         :tao3k/kontinuum/profiles/config/presets
         "dynamic-config-codec.ss"
         "dynamic-config-state.ss"
@@ -299,6 +301,52 @@
                                      ") exceeds tile-catalog.max-sram-ceiling-bytes (" (number->string tile-sram) ")")
                       "epistemic-annihilation formal safety invariants (0-ULP cutoff, idempotent KL, MIMO EOS freeze, or k-anon) violated"))
                   "Keep cps-sram-budget-bytes <= tile-catalog.max-sram-ceiling-bytes and preserve 0-ULP, idempotent quotient, and k-anonymity bounds.")
+                rows))))
+
+    ;; Obligation G: models x headroom residency & burst coherency (zero-gap MoE residency binding)
+    (when (and (object? m-proto) (object? h-proto))
+      (let* ((mb-n    (if (.slot? h-proto 'moe-burst-normal) (.@ h-proto moe-burst-normal) 16))
+             (mb-w    (if (.slot? h-proto 'moe-burst-warn) (.@ h-proto moe-burst-warn) 10))
+             (pf-cap  (if (.slot? h-proto 'prefill-cold-union-cap) (.@ h-proto prefill-cold-union-cap) 8))
+             (thk-pct (if (.slot? h-proto 'think-min-bkl-residency-pct) (.@ h-proto think-min-bkl-residency-pct) 26))
+             (scb-pct (if (.slot? h-proto 'bkl-single-cb-min-cap-pct) (.@ h-proto bkl-single-cb-min-cap-pct) 38))
+             (mtp-mib (if (.slot? h-proto 'mtp-min-avail-mib) (.@ h-proto mtp-min-avail-mib) 24576))
+             (mtp-cap (if (.slot? h-proto 'mtp-rollout-cap) (.@ h-proto mtp-rollout-cap) 3))
+             (ua-suf? (if (.slot? h-proto 'unique-anchor-suffix-enabled) (.@ h-proto unique-anchor-suffix-enabled) #t))
+             (moe-ok? (let lp ((xs profs))
+                        (cond
+                         ((null? xs) #t)
+                         ((and (object? (car xs)) (.has? (car xs) n-routed-experts)
+                               (let ((ne (.@ (car xs) n-routed-experts))) (and (fixnum? ne) (fx> ne 0))))
+                          (and (object? (model-profile-expert-residency-profile (car xs)))
+                               (lp (cdr xs))))
+                         (else (lp (cdr xs))))))
+             (ok?     (and moe-ok?
+                           (fixnum? mb-n) (fx>= mb-n 8) (fx<= mb-n 32)
+                           (fixnum? mb-w) (fx>= mb-w 4) (fx<= mb-w mb-n)
+                           (fixnum? pf-cap) (fx>= pf-cap 4) (fx<= pf-cap 32)
+                           (fixnum? thk-pct) (fx>= thk-pct 25) (fx<= thk-pct 75)
+                           (fixnum? scb-pct) (fx>= scb-pct 25) (fx<= scb-pct 75)
+                           (fixnum? mtp-mib) (fx>= mtp-mib 4096) (fx<= mtp-mib 24576)
+                           (fixnum? mtp-cap) (fx>= mtp-cap 1) (fx<= mtp-cap 8)
+                           (boolean? ua-suf?))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "headroom-serving-residency-coherency"
+                  ok?
+                  '("models.active-profile-ids"
+                    "headroom.moe-burst-normal"
+                    "headroom.moe-burst-warn"
+                    "headroom.think-min-bkl-residency-pct"
+                    "headroom.mtp-min-avail-mib")
+                  (if ok?
+                    (string-append "moe-burst=" (number->string mb-n) "/" (number->string mb-w)
+                                   ", prefill-cold-cap=" (number->string pf-cap)
+                                   ", think-bkl-min=" (number->string thk-pct) "%"
+                                   ", mtp-avail>=" (number->string mtp-mib) "MiB (cap="
+                                   (number->string mtp-cap) "), all sparse-MoE profiles bound")
+                    "headroom MoE burst/prefill/thinking/MTP envelope or sparse-MoE expert-residency-profile binding invalid")
+                  "Ensure every sparse-MoE ModelProfile binds expert-residency-profile and keep headroom burst/MTP/thinking thresholds within contract bounds.")
                 rows))))
 
     (let* ((ordered (reverse rows))

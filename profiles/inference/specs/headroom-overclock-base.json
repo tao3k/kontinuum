@@ -10,5 +10,13 @@
   "cow-prefix-pct": 18,
   "lookahead-ring-pct": 14,
   "cooldown-epochs": 4,
-  "rolling-cold-layers": 0
+  "rolling-cold-layers": 0,
+  "moe-burst-normal": 16,
+  "moe-burst-warn": 10,
+  "prefill-cold-union-cap": 8,
+  "think-min-bkl-residency-pct": 26,
+  "bkl-single-cb-min-cap-pct": 38,
+  "mtp-min-avail-mib": 24576,
+  "mtp-rollout-cap": 3,
+  "unique-anchor-suffix-enabled": true
 }

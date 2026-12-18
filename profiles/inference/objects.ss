@@ -34,6 +34,7 @@
         model-profile-checkpoint-file
         model-profile-checkpoint-relpath
         model-profile-decision-head-relpath
+        model-profile-expert-residency-profile
         ProfileBase.
         ModelProfile.
         HardwareProfile.
@@ -49,6 +50,7 @@
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
         Qwen4MoeOverclockPolicy.
+        Qwen4Moe35BExpertResidencyProfile.
         DeepSeekV3ModelProfile.
         DeepSeekV3Q4ModelProfile.
         DeepSeekV3Mxfp4ModelProfile.
@@ -66,6 +68,7 @@
         Gemma4SpecProfile.
         Gemma4MoeOverclockPolicy.
         Gemma4DenseOverclockPolicy.
+        Gemma4Moe26BExpertResidencyProfile.
         headroom-overclock-desc
         make-headroom-overclock-desc
         headroom-overclock-desc?
@@ -338,6 +341,12 @@
                   (and (string? v) (fx> (string-length v) 0) v)))))
     (and d h (string-append d "/" h))))
 
+(def (model-profile-expert-residency-profile prof)
+  (and (object? prof)
+       (.has? prof expert-residency-profile)
+       (let ((ep (.@ prof expert-residency-profile)))
+         (and (object? ep) ep))))
+
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))
         (cond
@@ -357,14 +366,14 @@
     (if hit
       (cdr hit)
       (case key
-        ((qwen4-moe)          Qwen4MoeModelProfile.)
+        ((qwen4-moe qwen4-35b-a3b)          Qwen4MoeModelProfile.)
         ((qwen4-moe-uncensored qwen4-35b-a3b-uncensored)
          Qwen4MoeUncensoredModelProfile.)
-        ((deepseek-v3)        DeepSeekV3ModelProfile.)
-        ((llama4-moe)         Llama4MoeModelProfile.)
-        ((gemma4 gemma4-moe)  Gemma4Moe26BModelProfile.)
-        ((gemma4-dense)       Gemma4Dense31BModelProfile.)
-        (else                 #f)))))
+        ((deepseek-v3)                      DeepSeekV3ModelProfile.)
+        ((llama4-moe)                       Llama4MoeModelProfile.)
+        ((gemma4 gemma4-moe gemma-4-26b-a4b) Gemma4Moe26BModelProfile.)
+        ((gemma4-dense gemma-4-31b)         Gemma4Dense31BModelProfile.)
+        (else                               #f)))))
 
 (def (resolve-model-profile/strict key)
   (unless (symbol? key)

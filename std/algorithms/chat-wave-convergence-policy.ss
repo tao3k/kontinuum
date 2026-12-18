@@ -252,15 +252,21 @@
                     (set! rk (fx+ rk 1))))))
             (if (and (fx>= rk km-eff) (fl>= rsum (fl* fl-f tot)))
               (u8vector-set! res-ok b 1)
-              (do ((k 0 (fx+ k 1))) ((fx>= k K))
-                (let ((e (u32vector-ref ids-u32 (fx+ base k)))
-                      (w (f32vector-ref ws-f32 (fx+ base k))))
-                  (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
-                             (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
-                             (fx= (u8vector-ref admit e) 0))
-                    (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w)))))))))
+              (let ((top1-e -1) (top1-w -1.0))
+                (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                  (let ((e (u32vector-ref ids-u32 (fx+ base k)))
+                        (w (f32vector-ref ws-f32 (fx+ base k))))
+                    (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                      (when (fl> w top1-w) (set! top1-w w) (set! top1-e e))
+                      (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                                 (fx= (u8vector-ref admit e) 0))
+                        (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w))))))
+                ;; Prioritize 0-resident bulk rows so their Top-1 expert wins cold-union admission.
+                (when (and (fx= rk 0) (fx>= top1-e 0) (fx= (u8vector-ref admit top1-e) 0))
+                  (f32vector-set! cmass top1-e (fl+ (f32vector-ref cmass top1-e) (fl* 3.0 top1-w)))))))))
       ;; 3. Greedily admit top `(cold-cap - sp-used)` highest-mass cold experts (`O(cold-cap * E)`).
-      (let ((rem-slots (fxmax 0 (fx- cold-cap sp-used))))
+      (let ((rem-slots (fxmax 0 (fx- cold-cap sp-used)))
+            (ad-cnt    sp-used))
         (do ((s 0 (fx+ s 1))) ((fx>= s rem-slots))
           (let ((best-e -1) (best-m 0.0))
             (do ((e 0 (fx+ e 1))) ((fx>= e E))
@@ -270,9 +276,10 @@
                     (set! best-m m)
                     (set! best-e e)))))
             (when (fx>= best-e 0)
-              (u8vector-set! admit best-e 1)))))
+              (u8vector-set! admit best-e 1)
+              (set! ad-cnt (fx+ ad-cnt 1)))))
       ;; 4. Compact each non-spine row: resident-only when `res-ok[b] == 1`, else
-      ;;    `Tier-1 resident U admitted-cold` (with Top-1 fail-safe and exact L1 renorm).
+      ;;    `Tier-1 resident U admitted-cold` (strictly `<= stage-cap` for `nw = 1`!).
       (let ((zw 0) (cd 0) (rp 0) (re 1) (ren? #f)
             (keep-e (make-s32vector K 0))
             (keep-w (make-f32vector K 0.0)))
@@ -298,8 +305,13 @@
                             (set! ksum (fl+ ksum w)))
                           (set! dn (fx+ dn 1)))))
                     (set! zw (fx+ zw 1)))))
-              ;; Fail-safe: if a bulk row had zero resident/admitted experts, retain its Top-1 expert.
-              (when (and (fx= kn 0) (fx>= top1-e 0))
+              ;; Fail-safe: admit Top-1 only while distinct cold experts stay `< min(stage-cap, max(12, 2*cold-cap))` (`nw = 1`, no 48-cold storm).
+              (when (and (fx= kn 0) (fx>= top1-e 0)
+                         (or (not (fx= (u8vector-ref admit top1-e) 0))
+                             (fx< ad-cnt (fxmin stage-cap (fxmax 12 (fx* 2 cold-cap))))))
+                (when (fx= (u8vector-ref admit top1-e) 0)
+                  (u8vector-set! admit top1-e 1)
+                  (set! ad-cnt (fx+ ad-cnt 1)))
                 (s32vector-set! keep-e 0 top1-e)
                 (f32vector-set! keep-w 0 top1-w)
                 (set! kn 1)
@@ -319,7 +331,7 @@
                       (begin
                         (u32vector-set! ids-u32 (fx+ base k) E)
                         (f32vector-set! ws-f32  (fx+ base k) 0.0)))))))))
-        (values zw cd rp re ren? cd)))))
+        (values zw cd rp re ren? cd))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 3b. LCC-3b: Tier-1 Resident-First `B = 1` BoundedKl Row Pruning

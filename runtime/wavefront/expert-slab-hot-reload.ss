@@ -41,7 +41,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
                  ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
-        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
@@ -616,7 +616,7 @@
          (cd  (expert-slab-ind-table-cooldown-left tbl))
          (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
          (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
-         (bkl-p (:- (.@ ChatWaveConvergenceSpec. bkl-single-cb-min-cap-pct) :fixnum))
+         (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
          (ex-p  (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
     (cond
       ((fx> cd 0)
@@ -742,7 +742,7 @@
                                 (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
                                   (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() nm))))
                                ((fx>= nm max-mm)
-                                (set! (expert-slab-ind-table-cooldown-left tbl) (fxmax 2 ncd))
+                                (set! (expert-slab-ind-table-cooldown-left tbl) (fxmax 4 ncd))
                                 (let ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0))))
                                   (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() nm))))
                                (else

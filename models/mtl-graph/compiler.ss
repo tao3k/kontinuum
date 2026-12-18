@@ -32,6 +32,8 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-headroom-mtp-min-avail-mib active-headroom-mtp-rollout-cap)
         :std/sync/atomic)
 
 (export
@@ -216,7 +218,8 @@
                 (let* ((base-p (atomic-box-ref base-pos-box))
                        (lslot  (atomic-box-ref last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
-                       (rcap   (*mtp-rollout-cap*))
+                       (rc0    (*mtp-rollout-cap*))
+                       (rcap   (if (fx> rc0 1) rc0 (active-headroom-mtp-rollout-cap)))
                        (dakb   (*mtp-draft-topk*))
                        (cap    (min max-n (min (max 1 rcap) room))))
                   (if (<= cap 0)
@@ -465,16 +468,24 @@
                     (list (mg-bind-w! g (t "ffn_gate_inp.weight")) +mg-none-w+ +mg-none-w+
                           (mg-bind-w! g (t "ffn_gate_inp_shexp.weight")))
                     (list H n-experts top-k 4) (list eps))
-          (mg-emit! g +mg-op-moe-gu+ (list b-x b-top-ids b-moe-act)
-                    (list (mg-bind-w! g (t "ffn_gate_exps.weight")) (mg-bind-w! g (t "ffn_up_exps.weight")))
-                    (list H moe-ffn top-k 1))
-          (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-y)
-                    (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
-          (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
-                    (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
-                    (list sh-ffn H 1))
-          (mg-emit! g +mg-op-shexp-down-add+ (list b-sh-act b-sh-gate b-y)
-                    (list (mg-bind-w! g (t "ffn_down_shexp.weight"))) (list H sh-ffn))
+          ;; When pre-wired hook is active, emit read-only `b-x -> b-sh-act` shared-expert
+          ;; gate+up BEFORE `moe-gu` to activate `d-lo .. d-hi` GPU overlap on every layer (0-ULP exact).
+          (let ((pw-ovl? (and (current-gpu-prog-bind-weight-hook) #t)))
+            (when pw-ovl?
+              (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
+                        (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
+                        (list sh-ffn H 1)))
+            (mg-emit! g +mg-op-moe-gu+ (list b-x b-top-ids b-moe-act)
+                      (list (mg-bind-w! g (t "ffn_gate_exps.weight")) (mg-bind-w! g (t "ffn_up_exps.weight")))
+                      (list H moe-ffn top-k 1))
+            (mg-emit! g +mg-op-moe-down-acc+ (list b-moe-act b-top-ids b-top-w b-y)
+                      (list (mg-bind-w! g (t "ffn_down_exps.weight"))) (list H moe-ffn top-k))
+            (unless pw-ovl?
+              (mg-emit! g +mg-op-glu-linear+ (list b-x b-sh-act)
+                        (list (mg-bind-w! g (t "ffn_gate_shexp.weight")) (mg-bind-w! g (t "ffn_up_shexp.weight")))
+                        (list sh-ffn H 1)))
+            (mg-emit! g +mg-op-shexp-down-add+ (list b-sh-act b-sh-gate b-y)
+                      (list (mg-bind-w! g (t "ffn_down_shexp.weight"))) (list H sh-ffn)))
           (mg-emit! g +mg-op-hc-post-inject+ (list b-h4 b-y b-hc-alpha) '() (list H ns))
           (lp (+ l 1)))))
 
@@ -484,13 +495,15 @@
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
     (let ((all-eos (cons eos-id (.@ proto eos-ids))))
       (when (and (> nextn 0)
-                 (let ((pw? (and (current-gpu-prog-bind-weight-hook) #t)))
+                 (let ((pw?     (and (current-gpu-prog-bind-weight-hook) #t))
+                       (min-mb  (active-headroom-mtp-min-avail-mib)))
                    (mtp-uma-compile-admissible?
                      pw?
                      (*mtp-force-compile-on-tight-uma*)
                      (if (and pw? (not (*mtp-force-compile-on-tight-uma*)))
                        (host-memory-telemetry-effective-avail-mib (host-os-detailed-memory-telemetry))
-                       +mtp-tight-uma-min-avail-mib+))))
+                       min-mb)
+                     min-mb)))
         (%compile-hc-mtp-graph! store g b-h4 n-layers max-seq-len
                                 H ns hc-lr n-q n-kv hd rot-dim rope-base eps
                                 n-experts top-k moe-ffn sh-ffn vocab-size all-eos))

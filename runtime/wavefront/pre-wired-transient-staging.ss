@@ -16,12 +16,10 @@
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure ect-short-fpv-single-cb-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
-                 live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
         "device-program.ss" "expert-slab-hot-reload.ss")
 
 (export
@@ -752,10 +750,13 @@
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
-         (be-cap (wave-gov-adaptive-envelope-cap
-                   nl E K sbyte dkvmib smib sbud press swp
-                   (:- (.@ WaveExecutionGovernorSpec. envelope-burst-normal) :fixnum)
-                   (:- (.@ WaveExecutionGovernorSpec. envelope-burst-warn) :fixnum)))
+         (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))
+                        (bw (fxmax 2 (fxmin bn (active-headroom-moe-burst-warn))))
+                        (bm (cond ((or (fx>= press 2) (fx> swp 0)) 1) ((fx= press 1) bw) (else bn)))
+                        (b0 (fx+ (fxmax 0 dkvmib) (fxmax 0 smib))))
+                   (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= sbud b0)) 0
+                     (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- sbud b0) 1048576) (* nl sbyte)))))
+                       (if (< cl K) 0 (:- cl :fixnum))))))
          (eff-c  (cond
                    ((fixnum? cap-ovr) (:- cap-ovr :fixnum))
                    ((fx> be-cap 0) be-cap)

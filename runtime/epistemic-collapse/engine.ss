@@ -20,10 +20,9 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
-        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-moe-spec-wave-admissible?)
-        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
-                 WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-moe-spec-wave-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-unique-anchor-suffix-enabled?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-graft-budget trace-jit-observe-admissible?
                  speculative-cold-suffix-min-n speculative-cold-suffix-wave-admissible?)
@@ -454,7 +453,7 @@
              (suf-cap (%effective-suffix-cap eng cap-gamma))
              (t1 (if (and (.@ strat enable-suffix?) (fx> suf-cap 0))
                    (let* ((buf (make-s32vector suf-cap 0))
-                          (n   (suffix-drafter-propose-into! sd suf-cap buf 0 eff-mn)))
+                          (n   (suffix-drafter-propose-into! sd suf-cap buf 0 eff-mn (active-headroom-unique-anchor-suffix-enabled?))))
                      (%s32-prefix->list buf n))
                    '())))
         (if (pair? t1)
@@ -626,7 +625,7 @@
                  (tree-cap  (if (and rec? (not lin-only?)) (min (+ 1 suf-cap) 8) (+ 1 suf-cap)))
                  (eff-br    (if lin-only? 1 (.@ strat tree-branch)))
                  (tree-n0   (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
-                              (suffix-drafter-propose-tree sd cur tree-cap eff-br toks-in pars-in eff-mn)
+                              (suffix-drafter-propose-tree sd cur tree-cap eff-br toks-in pars-in eff-mn (active-headroom-unique-anchor-suffix-enabled?))
                               1))
                  (sal-xs  (let ((hs (%decode-engine-hot-suffix eng)))
                             (if (and sal-en? (> cap-g 0) (pair? (hot-suffix-record-tokens hs)))
@@ -676,7 +675,8 @@
                    (obs-tau-m     (inexact->exact (round (* (entropy-governor-tau-for-width egov raw-B) 1000.0))))
                    (moe-roi-ok?   (wave-gov-moe-spec-wave-admissible?
                                     raw-B raw-dlen (decode-backend-has-moe? bk) (and (decode-backend-mtp-draft-fn bk) #t) used-tjit?
-                                    obs-tau-m (:- (.@ WaveExecutionGovernorSpec. moe-no-mtp-min-draft-len) :fixnum) (:- (.@ WaveExecutionGovernorSpec. moe-no-mtp-max-tau-milli) :fixnum)))
+                                    obs-tau-m (if (fx<= obs-tau-m 1600) 2 (:- (.@ WaveExecutionGovernorSpec. moe-no-mtp-min-draft-len) :fixnum))
+                                    (:- (.@ WaveExecutionGovernorSpec. moe-no-mtp-max-tau-milli) :fixnum)))
                    (cold-ok?      (and moe-roi-ok?
                                        (or (<= raw-B 1) (not used-suffix?)
                                            (and (entropy-governor-admit-cold-probe?

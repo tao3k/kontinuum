@@ -18,6 +18,8 @@
                  compile-weight-binding-table)
         (only-in :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
                  compile-plan-bytecode)
+        (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
+                 ExpertBaseCorePolicy.)
         "configs.ss"
         "headroom-overclock.ss"
         "model-spec-contracts.ss")
@@ -28,6 +30,7 @@
         Qwen4MoePtq1ModelProfile.
         Qwen4MoeSpecProfile.
         Qwen4MoeOverclockPolicy.
+        Qwen4Moe35BExpertResidencyProfile.
         +qwen4-moe-wbt-meta-flags+
         qwen4-moe-regime-valid?
         qwen4-moe-layer-kind-at
@@ -51,9 +54,21 @@
 (def QwenMoeSpecJson
   (json-proto SpecPolicyContract "./specs/qwen-moe-spec.json"))
 
+;; POO Base-Profile Expert Residency Contract for `Qwen4-35B-A3B` (256E Top-8):
+(.def (Qwen4Moe35BExpertResidencyProfile. self [ExpertBaseCorePolicy.])
+  profile-id:                    'qwen4-35b-a3b-expert-residency
+  base-core-ratio-q16:           19661
+  min-dynamic-slots:             16
+  base-floor-protect-count:      4
+  warm-calibration-tokens:       6
+  warm-replace-blind-wiring?:    #t
+  lazy-dynamic-expand?:          #t
+  lazy-auto-remove?:             #t)
+
 ;; Canonical Qwen/Qwen4-35B-A3B (`Q4_0`) POO ModelProfile:
 (.def (Qwen4MoeModelProfile. @ [QwenMoeBaseJson ModelProfile.])
-  weight-bindings: +hc-qsa-ple-weight-bindings+)
+  weight-bindings:          +hc-qsa-ple-weight-bindings+
+  expert-residency-profile: Qwen4Moe35BExpertResidencyProfile.)
 
 ;; Quantization & fine-tune variants via JSON POO prototype inheritance:
 (.def (Qwen4MoeUncensoredModelProfile. @ [QwenMoeUncensoredJson Qwen4MoeModelProfile.]))
@@ -151,7 +166,8 @@
                 Qwen4MoeMxfp4ModelProfile.
                 Qwen4MoePtq1ModelProfile.
                 Qwen4MoeSpecProfile.
-                Qwen4MoeOverclockPolicy.))
+                Qwen4MoeOverclockPolicy.
+                Qwen4Moe35BExpertResidencyProfile.))
 
 (for-each validate-qwen4-moe-profile!
           (list Qwen4MoeModelProfile.

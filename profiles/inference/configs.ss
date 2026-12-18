@@ -18,6 +18,8 @@
 (import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object? object<-alist force-object)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
+        (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
+                 ExpertBaseCorePolicy.)
         "runtime-core.ss"
         "kernel-profile.ss"
         "spec-profile.ss"
@@ -178,6 +180,7 @@
   tier3-cartridge-mode: 'kslab-only
   default-spec-window: 4
   default-prefill-chunk: 512
+  expert-residency-profile: ExpertBaseCorePolicy.
   .lower: (lambda ()
             (.call self .validate)
             (%lower-model-runtime-config self)))

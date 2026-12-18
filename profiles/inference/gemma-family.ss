@@ -139,7 +139,8 @@
   (json-proto SpecPolicyContract "./specs/gemma-family-spec.json"))
 
 ;; Google Gemma-4-26B-A4B (`Q4_0`): 30L Hybrid Sliding/Global GQA + 128E Top-8 MoE.
-(.def (Gemma4Moe26BModelProfile. @ [GemmaMoeBaseJson ModelProfile.]))
+(.def (Gemma4Moe26BModelProfile. @ [GemmaMoeBaseJson ModelProfile.])
+  expert-residency-profile: Gemma4Moe26BExpertResidencyProfile.)
 (.def (Gemma4Moe26BQ4kmModelProfile. @ [GemmaMoeQ4kmJson Gemma4Moe26BModelProfile.]))
 (.def (Gemma4Moe26BMxfp4ModelProfile. @ [GemmaMoeMxfpJson Gemma4Moe26BModelProfile.]))
 (.def (Gemma4Moe26BPtq1ModelProfile. @ [GemmaMoePtqJson Gemma4Moe26BModelProfile.]))
@@ -164,8 +165,8 @@
 ;; Tier-1 slots for ASCENT x ISO GQL x Lineage on-demand POO Expand & Remove.
 (.def (Gemma4Moe26BExpertResidencyProfile. self [ExpertBaseCorePolicy.])
   profile-id:                    'gemma4-26b-a4b-expert-residency
-  base-core-ratio-q16:           45875
-  min-dynamic-slots:             12
+  base-core-ratio-q16:           19661
+  min-dynamic-slots:             16
   base-floor-protect-count:      4
   warm-calibration-tokens:       6
   warm-replace-blind-wiring?:    #t

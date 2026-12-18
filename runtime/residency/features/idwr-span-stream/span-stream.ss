@@ -264,13 +264,14 @@
 ;; Returns `(values total-prompt-toks saved-toks)` or `(values -99 0)` on breaker denial.
 (def (full-rt-worker-begin-chat-lcp-locked! (w : full-rt-worker-ctx) (turns-str : :string))
   (full-rt-worker-drain-evict-locked! w)
-  (%frt-sync-breaker-hook-locked! w)
-  (let ((cb (residency-wave-guard-circuit-breaker)))
-    (when (and (residency-circuit-breaker? cb)
-               (let ((st (circuit-breaker-state (:- cb residency-breaker))))
-                 (or (breaker-open-should-refresh-host-telemetry? st)
-                     (not (eq? st 'closed)))))
-      (circuit-breaker-refresh-host-telemetry! (:- cb residency-breaker))))
+  (let ((had-cb? (residency-circuit-breaker? (residency-wave-guard-circuit-breaker))))
+    (%frt-sync-breaker-hook-locked! w)
+    (let ((cb (residency-wave-guard-circuit-breaker)))
+      (when (and had-cb?
+                 (residency-circuit-breaker? cb)
+                 (breaker-open-should-refresh-host-telemetry?
+                   (circuit-breaker-state (:- cb residency-breaker))))
+        (circuit-breaker-refresh-host-telemetry! (:- cb residency-breaker)))))
   (let ((budget (residency-wave-guard-snapshot-budget)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
       (values -99 0)

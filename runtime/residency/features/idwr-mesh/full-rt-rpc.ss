@@ -21,25 +21,16 @@
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-prefill-cert-rank
-                 wave-gov-decode-caller-floor-rank
+                 wave-gov-prefill-cert-rank wave-gov-decode-caller-floor-rank
                  wave-gov-residency-invariant-collapse-cert-rank
-                 wave-gov-warm-hotcore-calibration-admissible?
-                 wave-gov-quiescent-promote-admissible?)
-        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
-                 WaveExecutionGovernorSpec.)
-        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
-                 slab-pool-warm-stage-amx?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
-                 chat-context-resolve-max-seq)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
-                 ChatContextPrefillSpec.)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
-                 full-rt-compute-async-prefetch-budget-mb)
-        (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy
-                 turn-release-once-next)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-footprint-kb)
+                 wave-gov-warm-hotcore-calibration-admissible? wave-gov-quiescent-promote-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy slab-pool-warm-stage-amx?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy chat-context-resolve-max-seq)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill ChatContextPrefillSpec.)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy turn-release-once-next)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  current-enable-thinking?
@@ -68,8 +59,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-begin-turn! topic-lifecycle-commit-turn!
                  topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
-        (only-in :tao3k/kontinuum/profiles/inference/gemma-family
-                 Gemma4Moe26BExpertResidencyProfile.)
+        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-expert-residency-profile)
+        (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy ExpertBaseCorePolicy.)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-think-min-bkl-residency-pct)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
                  rewriter-stack-upgrade-deferred-arena!
@@ -324,7 +316,10 @@
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))
-                                  (cal-n (fxmax 4 (fxmin 16 (:- (.@ Gemma4Moe26BExpertResidencyProfile. warm-calibration-tokens) :fixnum))))
+                                  (mname (car (cdr entry)))
+                                  (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
+                                  (eprof (or (and mprof (model-profile-expert-residency-profile mprof)) ExpertBaseCorePolicy.))
+                                  (cal-n (fxmax 4 (fxmin 16 (:- (.@ eprof warm-calibration-tokens) :fixnum))))
                                   (sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory prefetch-gguf)))
                                   (top-p (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory prefetch-gguf))))
                              (when (wave-gov-warm-hotcore-calibration-admissible? #t (and was-warm? #t) act-n 0 prs ctoks)
@@ -333,7 +328,7 @@
                                  (pre-wired-expert-slab-driver-set-certificate!
                                    pdrv (cond ((fx>= cal-rk 2) ZeroUlpExactCert.) ((fx= cal-rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
                                (lineage-expert-reloader-warm-base-profile!
-                                 prog base-profile: Gemma4Moe26BExpertResidencyProfile. sediment-path: sed-p
+                                 prog base-profile: eprof sediment-path: sed-p
                                  calibrate-fn:
                                  (lambda ()
                                    (dynamic-wind void
@@ -361,6 +356,7 @@
                            (full-rt-worker-spawn-weight-wiring-locked!
                              st prefetch-gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                              %live-avail-ram-mb 8192 %live-swap-pressure)))))
+                    (residency-wave-guard-ensure-host-circuit-breaker!)
                     (let ((dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
                       (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss)) 0 64 conn)
                       (force-output conn))))))))))))
@@ -668,10 +664,15 @@
                                      (let* ((eng    (make-decode-engine strat bk))
                                             (pdrv-d (pre-wired-expert-slab-driver-for-prog prog))
                                             (rk->c  (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
-                                            (dec-rk (wave-gov-residency-invariant-collapse-cert-rank
-                                                      (and pdrv-d #t) #t 0
-                                                      (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
-                                                             (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                            (dec-rk0 (wave-gov-residency-invariant-collapse-cert-rank
+                                                       (and pdrv-d #t) #t 0
+                                                       (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
+                                                              (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                            (dec-rk  (let ((pl (and think-val pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
+                                                       (if (and (pre-wired-pool-state? pl)
+                                                                (fx< (fx* (pre-wired-pool-state-cap-per-layer pl) 100)
+                                                                     (fx* (pre-wired-pool-state-n-experts pl) (active-headroom-think-min-bkl-residency-pct))))
+                                                         (fxmax dec-rk0 1) dec-rk0)))
                                             (dec-fl (rk->c dec-rk))
                                             (_sync  (when pdrv-d (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
                                             (pdrv-cb (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
@@ -679,7 +680,7 @@
                                                             (or (not (pre-wired-pool-state? pl))
                                                                 (live-slab-bridge-coupling-admissible?
                                                                   (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl)
-                                                                  dec-rk (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
+                                                                  dec-rk0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
                                                             pdrv-d)))
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge

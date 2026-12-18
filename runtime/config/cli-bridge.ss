@@ -14,8 +14,10 @@
 
 (import :std/encoding/json
         :std/sync/atomic
+        (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/std/contracts/active-dynamic-config-capability
         :tao3k/kontinuum/profiles/config/objects
+        (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock HeadroomOverclockEngine.)
         "dynamic-config.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-read-file-string)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
@@ -38,6 +40,15 @@
   active-serve-grammars-desc
   active-serve-tile-catalog-desc
   active-serve-epistemic-annihilation-desc
+  active-serve-headroom-proto
+  active-headroom-moe-burst-normal
+  active-headroom-moe-burst-warn
+  active-headroom-prefill-cold-union-cap
+  active-headroom-think-min-bkl-residency-pct
+  active-headroom-bkl-single-cb-min-cap-pct
+  active-headroom-mtp-min-avail-mib
+  active-headroom-mtp-rollout-cap
+  active-headroom-unique-anchor-suffix-enabled?
   active-tile-catalog-platform-id
   active-tile-catalog-sram-ceiling-bytes
   active-tile-catalog-bundle-dir
@@ -73,6 +84,7 @@
 (def *active-grammars-snapshot-ab*               (make-atomic-box #f))
 (def *active-tile-catalog-snapshot-ab*           (make-atomic-box #f))
 (def *active-epistemic-annihilation-snapshot-ab* (make-atomic-box #f))
+(def *active-headroom-snapshot-ab*               (make-atomic-box #f))
 (def *active-serve-preset-ab*          (make-atomic-box #f))
 (def *serve-config-ticks-af*          (make-atomic-fxbox 0))
 (def *serve-config-stride-af*         (make-atomic-fxbox 64))
@@ -135,6 +147,11 @@
                (bundle (make-serve-config-snapshot
                          rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
           (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'headroom dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'headroom))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-headroom-snapshot-ab* bundle (memory-order release))))
       #t)
     (begin
       (atomic-box-set! *active-serving-snapshot-ab* #f (memory-order release))
@@ -142,6 +159,7 @@
       (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-tile-catalog-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-epistemic-annihilation-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-headroom-snapshot-ab* #f (memory-order release))
       #f)))
 
 (def (refresh-serve-dynamic-config-cache! (rt-override #f))
@@ -216,6 +234,12 @@
                (not (and snap
                          (eq? (serve-config-snapshot-rt snap) rt)
                          (fx= (dynamic-config-active-gen rt 'epistemic-annihilation)
+                              (serve-config-snapshot-gen snap))))))
+        (and (memq 'headroom dids)
+             (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
+               (not (and snap
+                         (eq? (serve-config-snapshot-rt snap) rt)
+                         (fx= (dynamic-config-active-gen rt 'headroom)
                               (serve-config-snapshot-gen snap)))))))))
 
 (def (poll-serve-dynamic-config!)
@@ -284,6 +308,13 @@
                 (serve-config-snapshot-proto snap)
                 (serve-config-snapshot-desc snap))
         (values -1 #f #f))))
+   ((eq? domain-id 'headroom)
+    (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
+      (if snap
+        (values (serve-config-snapshot-gen snap)
+                (serve-config-snapshot-proto snap)
+                (serve-config-snapshot-desc snap))
+        (values -1 #f #f))))
    (else
     (let ((rt (active-dynamic-config-handle)))
       (if rt
@@ -309,6 +340,9 @@
    ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
+   ((eq? domain-id 'headroom)
+    (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
    (else
     (let ((rt (active-dynamic-config-handle)))
       (and rt (dynamic-config-active-proto rt domain-id))))))
@@ -330,6 +364,9 @@
    ((or (eq? domain-id 'epistemic-annihilation) (eq? domain-id 'annihilation-plane))
     (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
+   ((eq? domain-id 'headroom)
+    (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
    (else
     (let ((rt (active-dynamic-config-handle)))
       (and rt (dynamic-config-active-desc rt domain-id))))))
@@ -349,6 +386,45 @@
 (def (active-serve-epistemic-annihilation-desc)
   (let ((snap (atomic-box-ref *active-epistemic-annihilation-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-headroom-proto)
+  (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))
+    (or (and snap (serve-config-snapshot-proto snap))
+        HeadroomOverclockEngine.)))
+
+(def (active-headroom-moe-burst-normal (fallback 16))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p moe-burst-normal)) (.@ p moe-burst-normal) fallback)))
+
+(def (active-headroom-moe-burst-warn (fallback 10))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p moe-burst-warn)) (.@ p moe-burst-warn) fallback)))
+
+(def (active-headroom-prefill-cold-union-cap (fallback 8))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p prefill-cold-union-cap)) (.@ p prefill-cold-union-cap) fallback)))
+
+(def (active-headroom-think-min-bkl-residency-pct (fallback 26))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p think-min-bkl-residency-pct)) (.@ p think-min-bkl-residency-pct) fallback)))
+
+(def (active-headroom-bkl-single-cb-min-cap-pct (fallback 38))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p bkl-single-cb-min-cap-pct)) (.@ p bkl-single-cb-min-cap-pct) fallback)))
+
+(def (active-headroom-mtp-min-avail-mib (fallback 24576))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p mtp-min-avail-mib)) (.@ p mtp-min-avail-mib) fallback)))
+
+(def (active-headroom-mtp-rollout-cap (fallback 3))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p mtp-rollout-cap)) (.@ p mtp-rollout-cap) fallback)))
+
+(def (active-headroom-unique-anchor-suffix-enabled? (fallback #t))
+  (let ((p (active-serve-headroom-proto)))
+    (if (and (object? p) (.has? p unique-anchor-suffix-enabled))
+      (and (.@ p unique-anchor-suffix-enabled) #t)
+      fallback)))
 
 (def (active-tile-catalog-platform-id (fallback 'macos-apple-pro))
   (let ((d (active-serve-tile-catalog-desc)))

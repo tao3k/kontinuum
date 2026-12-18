@@ -179,15 +179,58 @@
                         (lp (cdr hs) (fx+ cnt 1)))
                       (lp (cdr hs) cnt))))))))))))
 
+;; Shannon Zero-Entropy Unique-Anchor short match (`n = 3, 2`):
+;; Admits a short anchor ONLY when 1..2 occurrences exist in the prompt/history
+;; AND every occurrence shares the exact same next token (`H(next | anchor) == 0 bits`).
+(def (%collect-unique-short-hit-into! (sd : %suffix-drafter) (mn-hi : :fixnum))
+  (let ((len  (%suffix-drafter-len sd))
+        (vec  (%suffix-drafter-tokens sd))
+        (idx  (%suffix-drafter-index sd))
+        (hbuf (%suffix-drafter-hit-buf sd))
+        (lo   (fxmax 2 (%suffix-drafter-min-n sd))))
+    (let find-n ((n (fxmin 3 (fx- mn-hi 1))))
+      (if (or (fx< n lo) (fx< len n))
+        0
+        (let* ((tail-start (fx- len n))
+               (key        (%ngram-key vec tail-start n))
+               (hits       (hash-get idx key)))
+          (if (not hits)
+            (find-n (fx- n 1))
+            (let lp ((hs hits) (cnt 0) (first-h -1) (nxt-tok -1) (ok? #t))
+              (cond
+                ((or (not ok?) (fx> cnt 2))
+                 (find-n (fx- n 1)))
+                ((null? hs)
+                 (if (and (fx>= cnt 1) (fx<= cnt 2) (fx>= first-h 0))
+                   (begin
+                     (s32vector-set! hbuf 0 first-h)
+                     (set! (%suffix-drafter-last-match-n sd) n)
+                     1)
+                   (find-n (fx- n 1))))
+                (else
+                 (let ((h (car hs)))
+                   (if (and (fx< (fx+ h 1) len)
+                            (fx>= h (fx- n 1))
+                            (%ngram-matches? vec (fx- (fx+ h 1) n) tail-start n))
+                     (let ((nt (s32vector-ref vec (fx+ h 1))))
+                       (if (fx= cnt 0)
+                         (lp (cdr hs) 1 h nt #t)
+                         (lp (cdr hs) (fx+ cnt 1) first-h nxt-tok (fx= nt nxt-tok))))
+                     (lp (cdr hs) cnt first-h nxt-tok ok?))))))))))))
+
 ;; Zero-allocation linear longest-match-first proposal directly into `out-s32[out-off..]`.
 ;; Returns number of draft tokens written (`0 .. max-gamma`).
 (def (suffix-drafter-propose-into! (sd : %suffix-drafter) (max-gamma : :fixnum)
                                    (out-s32 : :s32vector) (out-off : :fixnum := 0)
-                                   (min-n-floor : :fixnum := 0))
+                                   (min-n-floor : :fixnum := 0)
+                                   (unique-short? : :boolean := #f))
   (let ((cap (fxmin max-gamma (fx- (s32vector-length out-s32) out-off))))
     (if (fx<= cap 0)
       0
-      (let ((nh (%collect-matching-hits-into! sd 1 min-n-floor)))
+      (let* ((nh0 (%collect-matching-hits-into! sd 1 min-n-floor))
+             (nh  (if (and (fx<= nh0 0) unique-short?)
+                    (%collect-unique-short-hit-into! sd (fxmax (%suffix-drafter-min-n sd) min-n-floor))
+                    nh0)))
         (if (fx<= nh 0)
           0
           (let* ((len (%suffix-drafter-len sd))
@@ -207,7 +250,8 @@
                                   (max-branches : :fixnum)
                                   toks-out
                                   pars-out
-                                  (min-n-floor : :fixnum := 0))
+                                  (min-n-floor : :fixnum := 0)
+                                  (unique-short? : :boolean := #f))
   (let ((cap (fxmin 64 (fxmax 1 max-nodes))))
     (s32vector-set! toks-out 0 cur-tok)
     (s32vector-set! pars-out 0 -1)
@@ -216,7 +260,10 @@
       (let* ((len  (%suffix-drafter-len sd))
              (vec  (%suffix-drafter-tokens sd))
              (hbuf (%suffix-drafter-hit-buf sd))
-             (cnt  (%collect-matching-hits-into! sd (fxmax 1 (fxmin 4 max-branches)) min-n-floor))
+             (cnt0 (%collect-matching-hits-into! sd (fxmax 1 (fxmin 4 max-branches)) min-n-floor))
+             (cnt  (if (and (fx<= cnt0 0) unique-short?)
+                     (%collect-unique-short-hit-into! sd (fxmax (%suffix-drafter-min-n sd) min-n-floor))
+                     cnt0))
              (n    1)
              (nh   (fxmax 1 cnt))
              (alt-depth (if (fx> nh 1) (fxmax 1 (fxmin 6 (fxquotient (fx- cap 1) (fx* 2 nh)))) 0))
