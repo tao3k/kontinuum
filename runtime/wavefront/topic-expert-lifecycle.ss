@@ -21,6 +21,8 @@
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
         (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-topic-shift-reclaim-admissible?)
+        (only-in :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
+                 hf-sediment-pre-mount-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.
                  coerce-information-certificate cert-strictness-rank)
@@ -29,6 +31,7 @@
         "expert-overlay-loader.ss"
         "expert-residency-handoff.ss"
         "topic-sediment-store.ss"
+        "topic-sediment-premount.ss"
         "lineage-expert-hot-reloader.ss")
 
 (export
@@ -41,6 +44,7 @@
   topic-lifecycle-commit-turn!
   topic-lifecycle-observe-scope-and-promote!
   topic-lifecycle-promote-from-reloader!
+  topic-lifecycle-record-cut-footprint!
   topic-lifecycle-prune-stale-entries!
   topic-lifecycle-hydrate-sediment!
   topic-lifecycle-save-sediment!
@@ -236,47 +240,37 @@
                   (set! (lineage-expert-reloader-semantic-neighbor-hits r)
                     (fx+ (lineage-expert-reloader-semantic-neighbor-hits r) 1)))
                 (set! ts.last-plan-digest inc-dg)
-                (if (or (null? strata) (fx<= max-fil 0))
-                  (values 0 0)
-                  (let* ((cands   (%aggregate-strata-candidates strata nl ne 1 max-fil))
-                         (live-v  (pre-wired-transient-staging-layer-live-hot stg))
-                         (min-fr  (let lp ((li 0) (mf cap))
-                                    (if (fx>= li nl) mf
-                                      (lp (fx+ li 1) (fxmin mf (fxmax 0 (fx- cap (s32vector-ref live-v li))))))))
-                         ;; Step A: Reclaim departed/defeated dynamic slots via `:gerbil-ascent` ONLY when
-                         ;; `external-defeats` is non-empty (defeated lineage purge), NEVER creating empty-slot
-                         ;; holes across healthy warm sibling cuts (which use 1-for-1 adaptive swaps).
-                         (rec-n   (if (and (pair? external-defeats)
-                                           (not (= prev-dg 0))
-                                           (not (= prev-dg inc-dg))
-                                           (fx> max-rec 0)
-                                           (fx< min-fr (fxmin 4 max-fil)))
-                                    (let-values (((rem def)
-                                                  (expert-unbind-all-layers-ascent!
-                                                    drv nl bcap fanc
-                                                    (lineage-expert-reloader-active-overlays r)
-                                                    #f max-rec protect-eids-vec: cands)))
-                                      (set! (lineage-expert-reloader-ascent-arbiter-runs r)
-                                        (fx+ (lineage-expert-reloader-ascent-arbiter-runs r) 1))
-                                      (set! (lineage-expert-reloader-hot-reload-explicit-removes r)
-                                        (fx+ (lineage-expert-reloader-hot-reload-explicit-removes r) rem))
-                                      (set! (lineage-expert-reloader-hot-reload-deferred-inflight r)
-                                        (fx+ (lineage-expert-reloader-hot-reload-deferred-inflight r) def))
-                                      rem)
-                                    0))
-                         ;; Step B: Zero-eviction free-fill + targeted `MADV_WILLNEED` BEFORE prefill Layer 0!
-                         (adm?    (nd12-pre-mount-hydrate-admissible?
-                                    #t same? #t #t #t #f stale-in-cut bcap cap
-                                    (s32vector-ref live-v 0) (fxmin 1 (fxmax 0 (fx- cap (s32vector-ref live-v 0))))))
-                         (fill-n  (if adm?
-                                    (expert-fill-free-dynamic-layers! drv nl ne bcap cands max-fil)
-                                    0)))
-                    (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
-                    (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n))
-                    (set! ts.pre-mount-free-fills (fx+ ts.pre-mount-free-fills fill-n))
-                    (set! (lineage-expert-reloader-hot-reload-free-fills r)
-                      (fx+ (lineage-expert-reloader-hot-reload-free-fills r) fill-n))
-                    (values rec-n fill-n)))))))))))
+                (let-values (((sed-cands sed-cnt)
+                              (if (and (null? strata) (fx> max-fil 0))
+                                (topic-sediment-extract-premount-candidates
+                                  ts.topic-entries ts.rect-state ten-h 1 corpus-epoch inc-dg
+                                  ts.turn-clock nl ne max-fil (nd13-resolve-sediment-config ts.sediment-policy))
+                                (values #f 0))))
+                  (if (or (and (null? strata) (not (vector? sed-cands))) (fx<= max-fil 0))
+                    (values 0 0)
+                    (let* ((cands   (if (pair? strata) (%aggregate-strata-candidates strata nl ne 1 max-fil) (:- sed-cands :vector)))
+                           (live-v  (pre-wired-transient-staging-layer-live-hot stg))
+                           (min-fr  (let lp ((li 0) (mf cap))
+                                      (if (fx>= li nl) mf (lp (fx+ li 1) (fxmin mf (fxmax 0 (fx- cap (s32vector-ref live-v li))))))))
+                           (rec-n   (if (and (pair? external-defeats) (not (= prev-dg 0)) (not (= prev-dg inc-dg)) (fx> max-rec 0) (fx< min-fr (fxmin 4 max-fil)))
+                                      (let-values (((rem def) (expert-unbind-all-layers-ascent! drv nl bcap fanc (lineage-expert-reloader-active-overlays r) #f max-rec protect-eids-vec: cands)))
+                                        (set! (lineage-expert-reloader-ascent-arbiter-runs r) (fx+ (lineage-expert-reloader-ascent-arbiter-runs r) 1))
+                                        (set! (lineage-expert-reloader-hot-reload-explicit-removes r) (fx+ (lineage-expert-reloader-hot-reload-explicit-removes r) rem))
+                                        (set! (lineage-expert-reloader-hot-reload-deferred-inflight r) (fx+ (lineage-expert-reloader-hot-reload-deferred-inflight r) def))
+                                        rem)
+                                      0))
+                           (l0-live (s32vector-ref live-v 0))
+                           (adm?    (if (pair? strata)
+                                      (nd12-pre-mount-hydrate-admissible? #t same? #t #t #t #f stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))
+                                      (hf-sediment-pre-mount-admissible? #t #t #t #t (fx> sed-cnt 0) stale-in-cut bcap cap l0-live (fxmin 1 (fxmax 0 (fx- cap l0-live))))))
+                           (fill-n  (if adm? (expert-fill-free-dynamic-layers! drv nl ne bcap cands max-fil) 0)))
+                      (when (and (not (pair? strata)) (vector? sed-cands) (fx> sed-cnt 0) (fx= stale-in-cut 0))
+                        (topic-sediment-advise-premount-3tensor! drv nl ne (:- sed-cands :vector) (fxmax 2 max-fil)))
+                      (set! ts.pre-mount-fires (fx+ ts.pre-mount-fires 1))
+                      (set! ts.pre-mount-reclaims (fx+ ts.pre-mount-reclaims rec-n))
+                      (set! ts.pre-mount-free-fills (fx+ ts.pre-mount-free-fills fill-n))
+                      (set! (lineage-expert-reloader-hot-reload-free-fills r) (fx+ (lineage-expert-reloader-hot-reload-free-fills r) fill-n))
+                      (values rec-n fill-n))))))))))))
 
 ;; ============================================================================
 ;; 2. Free-Topic Live Chat Worker Automatic Expand & `:gerbil-ascent` Remove
@@ -687,6 +681,7 @@
                 (set! ts.turn-clock nclk)
                 (set! ts.stale-evictions (fx+ ts.stale-evictions pr))
                 (set! ts.sediment-hydrates (fx+ ts.sediment-hydrates 1))
+                (set! ts.last-plan-digest 0)
                 (values #t h-e h-t)))))))))
 
 (def (topic-lifecycle-export-sediment-records prog model-digest: (model-digest : :integer := 0)) => :list
@@ -758,6 +753,18 @@
     (if (not (lineage-expert-reloader? rel)) 0
       (topic-lifecycle-observe-scope-and-promote!
         prog scope-key (lineage-expert-reloader-turn-accum-vec (:- rel lineage-expert-reloader))))))
+
+(def (topic-lifecycle-record-cut-footprint! prog (tenant-domain : :string) (corpus-epoch : :fixnum) (active-branch : :fixnum) (mount-order-ids : :list)) => :boolean
+  (let ((st (topic-lifecycle-for-prog prog)))
+    (if (not (topic-lifecycle-state? st)) #f
+      (using (ts st :- topic-lifecycle-state)
+        (let* ((r ts.rel) (dg (%plan-ids-digest corpus-epoch active-branch mount-order-ids)))
+          (set! ts.turn-clock (fx+ ts.turn-clock 1))
+          (topic-sediment-record-cut-footprint!
+            ts.topic-entries ts.rect-state (expert-fnv64-string tenant-domain) 1 corpus-epoch dg
+            ts.turn-clock (lineage-expert-reloader-turn-accum-vec r)
+            (lineage-expert-reloader-n-layers r) (lineage-expert-reloader-n-experts r)
+            (nd13-resolve-sediment-config ts.sediment-policy)))))))
 
 (def (topic-lifecycle-stats prog) => :list
   (let ((st (topic-lifecycle-for-prog prog)))

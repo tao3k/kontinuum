@@ -113,6 +113,7 @@
         "composable-rewriter-stack"
         "device-wave-actuator"
         "topic-sediment-store"
+        "topic-sediment-premount"
         "topic-expert-lifecycle"
         "temporal-scope-choice-engine"
         "temporal-scope-slot-ops"

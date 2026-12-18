@@ -413,6 +413,7 @@
         "epistemic-chat-uncompressed-kv-mcone"
         "holographic-branch-kv-packstore"
         "holographic-branch-kv-cache"
+        "epistemic-hierarchical-kv-folder"
         "holographic-fused-prefill-verify"
         "holographic-closed-set-nodecode"
         "epistemic-chat-causal-cut-followup"

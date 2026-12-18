@@ -39,6 +39,7 @@
         "entropy-weighted-layer-quota"
         "emmu-kv-followup-closure"
         "persistent-branch-kv-packstore-closure"
+        "hierarchical-emmu-kv-folding-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

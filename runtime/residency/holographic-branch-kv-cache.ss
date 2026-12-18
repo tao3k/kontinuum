@@ -20,6 +20,9 @@
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-branch-intersects-blast?)
+        (only-in :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
+                 +hf-cert-rank-zero-ulp+
+                 hf-cert-monotone-admissible?)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
                  folded-cut-prefix-entry
                  make-folded-cut-prefix-entry
@@ -31,7 +34,9 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
                  epistemic-fnv1a-64-normalized)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-                 ArgmaxInvariantCert.)
+                 ArgmaxInvariantCert.
+                 coerce-information-certificate
+                 cert-strictness-rank)
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-set-pos!)
@@ -97,7 +102,8 @@
   final: #t)
 
 (def (hc-branch-kv-make-key (sec-data : :list) (corpus-epoch : :fixnum) cert
-                            tenant-tag: (tenant-tag : :fixnum := 0))
+                            tenant-tag: (tenant-tag : :fixnum := 0)
+                            cert-rank-override: (cert-rank-override #f))
   (let* ((cut-key  (epistemic-fnv1a-64-normalized
                      (string-join
                        (map (lambda (sv)
@@ -115,7 +121,9 @@
                                                (number->string (:- (vector-ref sv 2) :integer) 16)))
                               sec-data)
                          "|"))))
-         (cert-dig (if (eq? cert ArgmaxInvariantCert.) 1 (bitwise-and (eq?-hash cert) #x3FFFFFFF))))
+         (cert-dig (if (fixnum? cert-rank-override)
+                     (:- cert-rank-override :fixnum)
+                     (cert-strictness-rank (coerce-information-certificate cert)))))
     (values cut-key (make-hc-branch-kv-key cut-key fold-dig corpus-epoch cert-dig))))
 
 (def (hc-branch-kv-entries->meta (entries : :list)) => :list
@@ -193,19 +201,51 @@
         (set! (hc-branch-kv-cache-freed-bundles c) (fx+ (hc-branch-kv-cache-freed-bundles c) 1)))))
   (void))
 
-;; Strict `HC-1a` epoch/fold-mask/cert-isolated lookup!
+;; Certificate-monotone helper: check exact key first, then stronger strictness
+;; ranks (`ZeroUlpExact (2) >= ArgmaxInvariant (1) >= BoundedKl (0)`), rejecting upgrades!
+(def (%lookup-monotone-entry (c : hc-branch-kv-cache) (req-key : hc-branch-kv-key) (live-epoch : :fixnum))
+  (let* ((req-rank (hc-branch-kv-key-cert-digest req-key))
+         (check-rank
+           (lambda (r)
+             (let* ((cand-k (if (= r req-rank)
+                              req-key
+                              (make-hc-branch-kv-key
+                                (hc-branch-kv-key-cut-digest req-key)
+                                (hc-branch-kv-key-fold-mask-digest req-key)
+                                (hc-branch-kv-key-corpus-epoch req-key)
+                                r)))
+                    (hit (hash-ref (hc-branch-kv-cache-entries-ht c) (hc-branch-kv-key->string cand-k) #f)))
+               (and (hc-cached-branch-entry? hit)
+                    (let* ((e  (:- hit hc-cached-branch-entry))
+                           (sk (hc-cached-branch-entry-key e)))
+                      (and (fx= (hc-branch-kv-key-corpus-epoch sk) live-epoch)
+                           (fx= (hc-branch-kv-key-corpus-epoch req-key) live-epoch)
+                           (= (hc-branch-kv-key-cut-digest sk) (hc-branch-kv-key-cut-digest req-key))
+                           (= (hc-branch-kv-key-fold-mask-digest sk) (hc-branch-kv-key-fold-mask-digest req-key))
+                           (fx> (hc-cached-branch-entry-tok-len e) 0)
+                           (fixnum? (hc-branch-kv-key-cert-digest sk))
+                           (fixnum? req-rank)
+                           (hf-cert-monotone-admissible?
+                             (:- (hc-branch-kv-key-cert-digest sk) :fixnum)
+                             (:- req-rank :fixnum))
+                           e)))))))
+    (or (check-rank req-rank)
+        (and (fixnum? req-rank)
+             (fx<= (:- req-rank :fixnum) +hf-cert-rank-zero-ulp+)
+             (let lp ((r +hf-cert-rank-zero-ulp+))
+               (cond
+                 ((fx< r (:- req-rank :fixnum)) #f)
+                 ((fx= r (:- req-rank :fixnum)) (lp (fx- r 1)))
+                 (else (or (check-rank r) (lp (fx- r 1))))))))))
+
+;; Strict `HC-1a` + `HF-3` certificate-monotone epoch/fold-mask-isolated lookup!
 (def (hc-branch-kv-cache-lookup
        (cache : hc-branch-kv-cache)
        (req-key : hc-branch-kv-key)
        (live-epoch : :fixnum))
   (using (c cache :- hc-branch-kv-cache)
-    (let* ((kstr (hc-branch-kv-key->string req-key))
-           (hit  (hash-ref c.entries-ht kstr #f)))
-      (if (and (hc-cached-branch-entry? hit)
-               (hc-branch-cache-lookup-admissible?
-                 (hc-cached-branch-entry-key (:- hit hc-cached-branch-entry))
-                 req-key live-epoch
-                 (hc-cached-branch-entry-tok-len (:- hit hc-cached-branch-entry))))
+    (let ((hit (%lookup-monotone-entry c req-key live-epoch)))
+      (if (hc-cached-branch-entry? hit)
         (let ((e (:- hit hc-cached-branch-entry)))
           (set! c.tick (fx+ c.tick 1))
           (set! (hc-cached-branch-entry-last-tick e) c.tick)
@@ -278,21 +318,38 @@
               (fx<= tok-len 0)
               (not (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
         #f
-        (let-values (((mode bnd-opt _tb)
-                      (hc-branch-packstore-hydrate-branch!
-                        (:- ps hc-branch-kv-packstore)
-                        prog topo req-key live-epoch domain-id tenant-tag
-                        cut-ids cut-tokens c.max-bytes c.max-branches)))
-          (cond
-            ((and (eq? mode 'dual-target-single-cb) (physical-emmu-kv-bundle? bnd-opt))
-             (%insert-existing-bundle! cache prog req-key (:- bnd-opt physical-emmu-kv-bundle)
-                                       tok-len cut-ids cut-tokens prefix-meta)
-             (gpu-prog-set-pos! prog tok-len)
-             #t)
-            ((eq? mode 'direct-live-zero-tier1)
-             (gpu-prog-set-pos! prog tok-len)
-             #t)
-            (else #f)))))))
+        (let* ((req-rank (hc-branch-kv-key-cert-digest req-key))
+               (try-one
+                 (lambda (cand-key)
+                   (let-values (((mode bnd-opt _tb)
+                                 (hc-branch-packstore-hydrate-branch!
+                                   (:- ps hc-branch-kv-packstore)
+                                   prog topo cand-key live-epoch domain-id tenant-tag
+                                   cut-ids cut-tokens c.max-bytes c.max-branches)))
+                     (cond
+                       ((and (eq? mode 'dual-target-single-cb) (physical-emmu-kv-bundle? bnd-opt))
+                        (%insert-existing-bundle! cache prog cand-key (:- bnd-opt physical-emmu-kv-bundle)
+                                                  tok-len cut-ids cut-tokens prefix-meta)
+                        (gpu-prog-set-pos! prog tok-len)
+                        #t)
+                       ((eq? mode 'direct-live-zero-tier1)
+                        (gpu-prog-set-pos! prog tok-len)
+                        #t)
+                       (else #f))))))
+          (or (try-one req-key)
+              (and (fixnum? req-rank)
+                   (fx< (:- req-rank :fixnum) +hf-cert-rank-zero-ulp+)
+                   (let lp ((r +hf-cert-rank-zero-ulp+))
+                     (cond
+                       ((fx<= r (:- req-rank :fixnum)) #f)
+                       ((hf-cert-monotone-admissible? r (:- req-rank :fixnum))
+                        (let ((ck (make-hc-branch-kv-key
+                                    (hc-branch-kv-key-cut-digest req-key)
+                                    (hc-branch-kv-key-fold-mask-digest req-key)
+                                    (hc-branch-kv-key-corpus-epoch req-key)
+                                    r)))
+                          (or (try-one ck) (lp (fx- r 1)))))
+                       (else (lp (fx- r 1))))))))))))
 
 ;; Capture & store the currently mounted GPU KV + GDN state for `req-key` under `HC-1a` UMA budget,
 ;; and write-through persist to Tier-2 `KONTSLB1`/`EMKV2` PackStore when attached (`PB-1..3`).
@@ -400,8 +457,7 @@
        (cache : hc-branch-kv-cache)
        (req-key : hc-branch-kv-key)
        prog) => :void
-  (let* ((kstr (hc-branch-kv-key->string req-key))
-         (hit  (hash-ref (hc-branch-kv-cache-entries-ht cache) kstr #f)))
+  (let ((hit (%lookup-monotone-entry cache req-key (hc-branch-kv-key-corpus-epoch req-key))))
     (when (hc-cached-branch-entry? hit)
       (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
         (when (pre-wired-expert-slab-driver? pdrv)

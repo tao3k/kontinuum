@@ -20,14 +20,15 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
-                 topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader!)
+                 topic-lifecycle-pre-mount-hydrate! topic-lifecycle-promote-from-reloader! topic-lifecycle-record-cut-footprint!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
-        "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss"
+        "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss" "epistemic-hierarchical-kv-folder.ss"
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure ef-cut-cache-key-match? ef-live-append-admissible?)
+        (only-in :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure +hf-cert-rank-zero-ulp+ hf-cut-key-monotone-match?)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-rewriter-stack-active-certified-super32)
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
@@ -299,44 +300,35 @@
        (preserve-live? : :boolean := #f))
   (using (ls csess :- epistemic-causal-cut-session)
     (let* ((mnt-ids  (epistemic-causal-cut-plan-mount-order-ids cplan))
-           (sh-ids   (epistemic-causal-cut-plan-shadowed-ids cplan))
-           (proj-ht  (make-hash-table))
-           ;; Law 35 (`SF-1a`/`SF-1b`): Lossless Org-Element sub-section folding + auto-unfold!
-           (sec-data
-             (map (lambda (sid)
-                    (let* ((slab (epistemic-demand-causal-node-slab! cplan sid))
-                           (raw  (if (and (pair? slab) (string? (cdr slab)))
-                                   (cdr slab)
-                                   (hash-ref ls.raw-text-by-id sid "")))
-                           (fidx (%ensure-section-fold-index! ls sid raw))
-                           (frec (sf-project-org-section-for-query
-                                   fidx raw-query (nd3-resolve-fold-prompt raw-query prompt-text) enable-folding?: enable-folding?))
-                           (ptxt (org-fold-projection-receipt-projected-text frec))
-                           (fmsk (org-fold-projection-receipt-unfold-mask frec))
-                           (dig  (epistemic-fnv1a-64-normalized ptxt))
-                           (sh?  (and (member sid sh-ids) #t)))
-                      (hash-put! proj-ht sid ptxt)
-                      (set! ls.folded-bytes-saved-tot
-                        (fx+ ls.folded-bytes-saved-tot
-                             (org-fold-projection-receipt-folded-bytes-saved frec)))
-                      (when (org-fold-projection-receipt-auto-unfold-triggered? frec)
-                        (set! ls.auto-unfold-triggers-tot (fx+ ls.auto-unfold-triggers-tot 1)))
-                      (vector sid fmsk dig #f sh? ptxt)))
-                  mnt-ids)))
+           (drv      ls.drv)
+           (sess     (epistemic-chat-driver-sess drv))
+           (prog     (model-session-graph sess))
+           (fs       ls.followup-state)
+           (swa-c    (epistemic-followup-state-swa-ceiling fs))
+           (p-ceil   (if (fx> swa-c 0) (fxmin (gpu-prog-max-seq prog) swa-c) (gpu-prog-max-seq prog)))
+           (max-cut  (fxmax 256 (fx- p-ceil +hf-default-cut-decode-reserve+))))
+      (let-values (((sec-data proj-ht saved-b auto-n _l1 _l2 _l3 _rawb)
+                    (hf-project-causal-cut-sections
+                      cplan ls.section-fold-index-ht ls.raw-text-by-id
+                      raw-query prompt-text enable-folding? max-cut)))
+        (set! ls.folded-bytes-saved-tot (fx+ ls.folded-bytes-saved-tot saved-b))
+        (set! ls.auto-unfold-triggers-tot (fx+ ls.auto-unfold-triggers-tot auto-n))
       (let-values (((cut-key bkey) (hc-branch-kv-make-key sec-data ls.corpus-epoch cert
-                                                          tenant-tag: (ics-tenant-domain-tag-u32 tenant))))
-      (let* ((drv      ls.drv)
-             (sess     (epistemic-chat-driver-sess drv))
-             (prog     (model-session-graph sess))
-             (pool     (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
+                                                          tenant-tag: (ics-tenant-domain-tag-u32 tenant)))
+                   ((_ck0 store-bkey) (hc-branch-kv-make-key sec-data ls.corpus-epoch cert
+                                                             tenant-tag: (ics-tenant-domain-tag-u32 tenant)
+                                                             cert-rank-override: +hf-cert-rank-zero-ulp+)))
+      (let* ((pool     (cross-turn-cartridge-manager-pool (epistemic-chat-driver-cartridge drv)))
              (topo     (:- (epistemic-chat-ics-emmu-kv-topology-opt ls.ekv) ics-gpu-topology))
              (has-gdn? (ics-gpu-topology-has-gdn-layers? topo))
              (bk       (%active-super32-bank drv))
-             (fs       ls.followup-state)
-             (ef-key   (epistemic-followup-make-5axis-key bkey tenant)))
-        (set! ls.active-branch-key-opt bkey)
-        (if (ef-cut-cache-key-match? (epistemic-followup-state-active-cut-key-opt fs) ef-key ls.corpus-epoch ls.active-cut-len)
+             (ef-key   (epistemic-followup-make-5axis-key bkey tenant))
+             (ef-store (epistemic-followup-make-5axis-key store-bkey tenant)))
+        (set! ls.active-branch-key-opt store-bkey)
+        (if (hf-cut-key-monotone-match? (epistemic-followup-state-active-cut-key-opt fs) ef-key ls.corpus-epoch ls.active-cut-len)
           (begin
+            (when (and bk (certified-super32-bank? bk) (fx> ls.active-cut-len 32))
+              (certified-super32-bank-set-certificate! (:- bk certified-super32-bank) cert))
             (unless (or (and preserve-live?
                              (fx> (epistemic-followup-state-live-dialogue-pos fs) ls.active-cut-len)
                              (fx= (:- (gpu-prog-pos prog) :fixnum) (epistemic-followup-state-live-dialogue-pos fs)))
@@ -349,7 +341,7 @@
                  (dom-id (ics-tenant-scope-domain-id tenant))
                  (ten-tg (ics-tenant-domain-tag-u32 tenant))
                  (finish-cached!
-                   (lambda (cids ctoks cpmeta clen)
+                   (lambda (cids ctoks cpmeta clen matched-bkey)
                      (let* ((tip-sl (if (and has-gdn? pool (fx> clen 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1))
                             (pents  (hc-branch-kv-meta->entries cpmeta tip-sl)))
                        (when (and bk (certified-super32-bank? bk) (fx> clen 32))
@@ -360,7 +352,7 @@
                        (set! ls.active-cut-tokens ctoks) (set! ls.active-cut-len clen)
                        (set! ls.mounted-prefix-entries pents) (set! ls.gdn-tip-slot-id tip-sl) (set! ls.gdn-tip-clean? #t)
                        (epistemic-followup-sync-mounted-cut!
-                         fs ef-key ls.graph-index
+                         fs (epistemic-followup-make-5axis-key matched-bkey tenant) ls.graph-index
                          (map (lambda (e) (cons (folded-cut-prefix-entry-section-id e) (folded-cut-prefix-entry-end-tok-pos e))) pents)
                          (gpu-prog-max-seq prog) clen ctoks)
                        (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total clen))
@@ -374,7 +366,8 @@
                        (hc-branch-kv-cache-mount! ls.branch-kv-cache prog topo (:- chit hc-cached-branch-entry))))
               (let ((ce (:- chit hc-cached-branch-entry)))
                 (finish-cached! (hc-cached-branch-entry-cut-ids ce) (hc-cached-branch-entry-cut-tokens ce)
-                                (hc-cached-branch-entry-prefix-meta ce) (hc-cached-branch-entry-tok-len ce)))
+                                (hc-cached-branch-entry-prefix-meta ce) (hc-cached-branch-entry-tok-len ce)
+                                (hc-cached-branch-entry-key ce)))
               (let ((has-ps? (and (hc-branch-kv-cache-packstore-opt ls.branch-kv-cache) #t)))
                 (let-values (((d-hit? d-toks d-pmeta d-len)
                               (if (not has-ps?)
@@ -394,7 +387,11 @@
                                       (values #t ftoks pmeta flen))
                                     (values #f '() '() 0))))))
                   (if d-hit?
-                    (finish-cached! mnt-ids d-toks d-pmeta d-len)
+                    (let ((t1h (hc-branch-kv-cache-lookup ls.branch-kv-cache bkey ls.corpus-epoch)))
+                      (finish-cached! mnt-ids d-toks d-pmeta d-len
+                                      (if (hc-cached-branch-entry? t1h)
+                                        (hc-cached-branch-entry-key (:- t1h hc-cached-branch-entry))
+                                        bkey)))
                     ;; Law 34 + Law 35 + `PB-4` Anchor-Fenced Recurrent Tail Coalesced LCP Mount!
                     (let* ((evals   (length sec-data))
                            (lcp     (sf-compute-lcp-len
@@ -440,18 +437,18 @@
                               (certified-super32-bank-set-certificate! (:- bk certified-super32-bank) cert)
                               (certified-super32-bank-sync-full! (:- bk certified-super32-bank) cur-pos))
                             (hc-branch-kv-cache-store!
-                              ls.branch-kv-cache prog topo bkey cur-pos mnt-ids toks-acc
+                              ls.branch-kv-cache prog topo store-bkey cur-pos mnt-ids toks-acc
                               (hc-branch-kv-entries->meta final-e)
                               domain-id: dom-id tenant-tag: ten-tg)
                             (set! ls.active-cut-digest cut-key) (set! ls.active-cut-ids mnt-ids)
                             (set! ls.active-cut-tokens toks-acc) (set! ls.active-cut-len cur-pos)
                             (set! ls.mounted-prefix-entries final-e) (set! ls.gdn-tip-slot-id tip-sl) (set! ls.gdn-tip-clean? #t)
                             (epistemic-followup-sync-mounted-cut!
-                              fs ef-key ls.graph-index
+                              fs ef-store ls.graph-index
                               (map (lambda (e) (cons (folded-cut-prefix-entry-section-id e) (folded-cut-prefix-entry-end-tok-pos e))) final-e)
                               (gpu-prog-max-seq prog) cur-pos toks-acc)
                             (set! ls.demand-eval-count (fx+ ls.demand-eval-count evals))
-                            (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht))))))))))))))))
+                            (values (fx> lcp 0) (flmax 0.0 (fl- (%now-ms) tm0)) pf-spent evals proj-ht)))))))))))))))))
 
 (def (%resolve-and-mount-turn-cut!
        (csess : epistemic-causal-cut-session) raw-query (prompt-text : :string)
@@ -567,7 +564,9 @@
                                 (%active-super32-bank drv) enable-thinking?
                                 (epistemic-followup-trace-scope-digest ls.active-cut-digest ls.active-cut-len base-p app?))))
                   (epistemic-temporal-scope-commit-nodecode-turn! prog ls.graph-index cplan)
-                  (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch) (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|")))
+                  (when (lineage-expert-reloader-commit-turn! prog #t ls.corpus-epoch)
+                    (topic-lifecycle-promote-from-reloader! prog (string-join (epistemic-causal-cut-plan-focal-ids cplan) "|"))
+                    (topic-lifecycle-record-cut-footprint! prog (ics-tenant-scope-domain-id tenant) ls.corpus-epoch active-branch (epistemic-causal-cut-plan-mount-order-ids cplan)))
                   (epistemic-followup-post-turn-quiescent-promote! fs prog 4)
                   (when ls.active-branch-key-opt (hc-branch-kv-cache-record-affinity! ls.branch-kv-cache ls.active-branch-key-opt prog))
                   (let* ((do-ev? (and evict-chatter? (not live-mode?)))
