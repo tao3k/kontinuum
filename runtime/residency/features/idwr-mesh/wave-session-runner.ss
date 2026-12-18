@@ -136,7 +136,7 @@
       ;; Seed ICS-folded / active multi-turn focal sections into grounded context drafter + pruner!
       (when (and rt-opt em-st-opt)
         (let ((ftexts ((.@ (.@ FullRtWorkerFeatures. idwr-context-folding) focal-texts) em-st-opt)))
-          (when (and (pair? ftexts) (pair? (cdr ftexts)))
+          (when (pair? ftexts)
             (let ((specs
                     (let lp ((xs ftexts) (k 0) (acc '()))
                       (if (or (null? xs) (fx>= k 6))

@@ -232,6 +232,7 @@
                            ("two_tier_single_mw" (%alist-ref st 'two-tier-single-mw 0))
                            ("two_tier_multi_mw" (%alist-ref st 'two-tier-multi-mw 0))
                            ("eg_grouped_waves" (%alist-ref st 'eg-grouped-waves 0))
+                           ("grouped_gemm_waves" (%alist-ref st 'grouped-gemm-waves 0))
                            ("hr_rows_pruned" (%alist-ref st 'hr-rows-pruned 0))
                            ("hr_rows_exact" (%alist-ref st 'hr-rows-exact 0))
                            ("hr_cold_dropped" (%alist-ref st 'hr-cold-dropped 0))

@@ -36,6 +36,8 @@
                  live-single-cb-b1-cert-admissible? live-single-cb-mode-a-cert-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  ics-bkl-mode-b-max-layer-misses)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/grouped-gemm-policy
+                 WavefrontGroupedGemmPolicy. wavefront-mode-a-batch-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
@@ -636,8 +638,12 @@
               (split    (fxmin 4 (fx- m 1)))
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
-              (full?    (live-single-cb-mode-a-cert-admissible?
-                          B cap E fl-eff can-split? (expert-slab-ind-table-consec-clean tbl) 1 bkl-p ex-p))
+              (full?    (wavefront-mode-a-batch-admissible?
+                          #f B cap E fl-eff can-split?
+                          (expert-slab-ind-table-consec-clean tbl)
+                          (:- (.@ WavefrontGroupedGemmPolicy. mode-a-promote-consec-bkl) :fixnum)
+                          bkl-p ex-p
+                          (:- (.@ WavefrontGroupedGemmPolicy. mode-a-batched-max-b) :fixnum)))
               (tb       (and (fx= B 1) (current-fused-lmhead-tail-tape)))
               (tpair    (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1)))))
          ;; Unified `B = 1..16` Checkpointed Mode-A (`full?`) + ROI-Adaptive Mode-B (`3 -> 6 -> 10`L).

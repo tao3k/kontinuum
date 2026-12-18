@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss"
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss"
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
 
 (export
@@ -81,7 +81,7 @@
    (hr-rows-exact : :fixnum) (hr-renorm-writes : :fixnum)
    (staging : :t) (split-up : :t)
    (be-prefill-pruned : :fixnum) (be-env-cap : :fixnum) (be-safe-budget-mib : :fixnum)
-   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum))
+   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t))
   transparent: #t)
 
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
@@ -90,7 +90,7 @@
     -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
-    #f #f 0 0 0 0 0))
+    #f #f 0 0 0 0 0 #f))
 
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
   (let* ((c  (coerce-information-certificate cert))
@@ -399,7 +399,14 @@
                                     enc (pre-wired-slab-layer-merge-lo lay) tail-end B pos0 lm? akb)
                                   (values #f 0 0))))
                     (let ((moe-nd
-                            (if sp?
+                            (or (and use-grp?
+                                     (pre-wired-grouped-gemm-pack-wave!
+                                       (pre-wired-expert-slab-driver-grouped-gemm drv) prog
+                                       (lambda (need) (%ensure-work-tape! drv need)) tail-nd
+                                       pool stg (pre-wired-expert-slab-driver-split-up drv) sp?
+                                       li B E K H ff-e act p-redk stage-e2s w-eids
+                                       (%h-dev (pre-wired-slab-layer-b-top-ids lay)) h-tw h-hm h-ma h-ym h-ymp h-bks wi last?))
+                                (if sp?
                               (if use-grp?
                                 (let-values (((mnd tot-t)
                                               (pre-wired-split-pack-grouped-dispatches!
@@ -481,7 +488,7 @@
                                           (list (list 8 h-ma) (list 9 h-tw) (list 10 h-ym) (list 11 h-bks boff)))
                                         (list (list 12 H) (list 13 ff-e) (list 14 K) (list 15 aflag)))
                                       (elp (cdr gs) (fx+ gi 1)))))
-                                mnd)))))
+                                mnd))))))
                       (let ((tape (pre-wired-expert-slab-driver-work-tape-u8 drv)))
                         (when (and last? (fx> tail-nd 0))
                           (subu8vector-move! tail-u8 0 (fx* tail-nd +dev-disp-bytes+)
@@ -729,6 +736,8 @@
               (if (pre-wired-slab-layer-split-gu? lay0)
                 (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
                 (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
+              (set! (pre-wired-expert-slab-driver-grouped-gemm drv)
+                (pre-wired-grouped-gemm-create! prog nl ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (graph-tape-set-policy! tenc (.+ (graph-tape-encoder-policy tenc) (.o tape-cache-max-entries: (wave-gov-tape-cache-target nl (:- (.@ WaveExecutionGovernorSpec. tape-cache-min-entries) :fixnum) (:- (.@ WaveExecutionGovernorSpec. tape-cache-entries-per-layer) :fixnum)))))
               (%ensure-bk-slot-buf! drv 4096)
               (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
@@ -752,6 +761,7 @@
       (when tenc (graph-tape-clear-range-submit-hook! tenc))
       (when prog
         (concurrent-table-delete! +pool-drivers-by-prog+ prog) (gpu-prog-release-tickets! prog)
+        (pre-wired-grouped-gemm-close! (pre-wired-expert-slab-driver-grouped-gemm drv) prog)
         (when (pre-wired-split-up-staging? (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-split-up-staging-close! (pre-wired-expert-slab-driver-split-up drv)))
         (when (pre-wired-transient-staging? stg) (pre-wired-transient-staging-close! (:- stg pre-wired-transient-staging)))
         (when (pre-wired-pool-state? pool) (pre-wired-pool-drain-all! (:- pool pre-wired-pool-state)))
@@ -771,7 +781,7 @@
     (let ((pool (pre-wired-expert-slab-driver-pool drv)) (stg (pre-wired-expert-slab-driver-staging drv)))
       (append
         (if (pre-wired-pool-state? pool) (pre-wired-pool-stats (:- pool pre-wired-pool-state)) '())
-        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv))
+        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-grouped-gemm-stats (pre-wired-expert-slab-driver-grouped-gemm drv))
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'stats #f))) (if hk (hk drv) '()))
         (list (cons 'backing-mode 'two-tier-belady-envelope)
               (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg) (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))

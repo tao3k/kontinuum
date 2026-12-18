@@ -5,7 +5,9 @@
 ;;; Yuanxu Feature refinement object for `(decode +elastic-wavefront-moe)`.
 
 (import (only-in :clan/poo/object .o object?)
-        "./moe.ss")
+        "./moe.ss"
+        "./slab-convergence.ss"
+        "./grouped-gemm-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -20,7 +22,9 @@
       (close-wavefront! := close-elastic-wavefront!)
       (run-wavefront! := run-elastic-wavefront!)
       (cosine-sim-milli := f32vector-cosine-sim-milli)
-      (contract-admitted? := idwr-elastic-wavefront-admitted?)))
+      (contract-admitted? := idwr-elastic-wavefront-admitted?)
+      (SlabConvergencePolicy. := SlabConvergencePolicy.)
+      (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

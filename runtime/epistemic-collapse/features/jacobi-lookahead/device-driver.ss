@@ -366,10 +366,10 @@
                            (and (fx= (s32vector-ref v-pars i) (fx- i 1))
                                 (lp (fx+ i 1))))))
            (hw-lim   (cond
-                       ;; `FP-1a`/`FP-1b`/`ND-1a`: 64-node fused linear (GDN+Attn) OR multi-branch tree (pure-Attn/MoE)!
-                       ((and (fx> forced-prefix-len 0) (not d.has-ple?) (or v-chain? (not d.has-rec?))) +emmu-kv-max-nodes+)
+                       ;; `FP-1a`/`FP-1b`/`ND-1a` & `GG-4b`: 64-node fused linear (GDN+PLE+Attn) OR multi-branch tree (pure-Attn/MoE)!
+                       ((and (fx> forced-prefix-len 0) (or v-chain? (and (not d.has-rec?) (not d.has-ple?)))) +emmu-kv-max-nodes+)
                        ((not d.has-rec?) 32)
-                       ((and v-chain? (not d.has-ple?)) 16)
+                       (v-chain? 16)
                        (else 8)))
            (hw-cap   (if (fx> max-cap-override 0)
                        (fxmax 1 (fxmin hw-lim max-cap-override))

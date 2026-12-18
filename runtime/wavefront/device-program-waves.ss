@@ -143,7 +143,13 @@
        (when ple
          (let* ((tbuf  (ple-host-state-target-buf-id ple))
                 (stride-f (quotient (vector-ref (gpu-program-buf-strides prog) tbuf) 4))
-                (out-f (ple-host-state-out-f32 ple))
+                (need-f (* n stride-f))
+                (out-f (let ((cur (ple-host-state-out-f32 ple)))
+                         (if (>= (f32vector-length cur) need-f)
+                           cur
+                           (let ((nv (make-f32vector need-f 0.0)))
+                             (set! (ple-host-state-out-f32 ple) nv)
+                             nv))))
                 (orig1 (ple-host-state-x-tm1 ple))
                 (orig2 (ple-host-state-x-tm2 ple)))
            (do ((b 0 (+ b 1))) ((= b n))

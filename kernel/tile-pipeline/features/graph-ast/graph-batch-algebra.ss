@@ -33,6 +33,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/banked-gdn-mimo-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ptq-tglut-tiles
@@ -75,6 +76,7 @@
           (emit-per-expert-sliced-moe-multiquant-tiles-ast)
           (emit-per-expert-sliced-moe-split-tiles-ast)
           (emit-per-expert-sliced-moe-split-grouped-tiles-ast)
+          (emit-per-expert-sliced-moe-grouped-gemm-tiles-ast)
           (emit-expert-grouped-moe-tiles-ast)
           (emit-banked-gdn-mimo-tiles-ast)
           (emit-ptq-tglut-tiles-ast)

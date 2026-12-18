@@ -27,6 +27,8 @@
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/grouped-gemm-policy
+                 WavefrontGroupedGemmPolicy. wavefront-ple-cold-fpv-admissible?)
         :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv
         :tao3k/kontinuum/std/lease/granular-list-fold-and-cold-subslice
         :tao3k/kontinuum/std/lease/tight-causality-cold-convergence
@@ -310,7 +312,7 @@
        (warm-hit? : :boolean) (ranked : :list) (embedded-val-cnt : :fixnum)
        (q-toks : :list) (last-tk : :fixnum) (eos-ids : :list) (max-tokens : :fixnum)
        force-lift?: (force-lift? : :boolean := #f)) => :void
-  (when (and (not warm-hit?) (pair? ranked) (or force-lift? (not enable-thinking?)) (not has-ple?))
+  (when (and (not warm-hit?) (pair? ranked) (or force-lift? (not enable-thinking?)))
     (let* ((c-strs   (nd-style-lifter-synthesize-candidates
                        lifter #f ranked +nd5-max-cold-seed-candidates+))
            (sub-strs (nd8-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
@@ -540,7 +542,7 @@
                              (s32vector-set! v-toks idx (u32vector-ref rv j))
                              (s32vector-set! v-pars idx (fx- idx 1)))))
                        (values (fx+ q-len warm-n) warm-n #f #f))
-                      ((and (fx>= q-len 2) (fx> max-d 0) (not enable-thinking?) (not has-ple?))
+                      ((and (fx>= q-len 2) (fx> max-d 0) (not enable-thinking?))
                        (let* ((pdrv    (pre-wired-expert-slab-driver-for-prog prog))
                               (env-cap (if (pre-wired-expert-slab-driver? pdrv)
                                          (pre-wired-expert-slab-driver-be-env-cap pdrv)
@@ -575,7 +577,7 @@
                                  (s32vector-set! v-pars i (fx- i 1))
                                  (qlp (cdr xs) (fx+ i 1))))
                              (values q-len 0 #f #f))
-                           (let* ((allow-tr? (not has-rec?))
+                           (let* ((allow-tr? (and (not has-rec?) (not has-ple?)))
                                   (eff-cap   (nd8-cold-fpv-effective-node-cap allow-tr? env-cap q-len))
                                   (tree-cap  (if allow-tr?
                                                (fxmax cbudget (fxmax 0 (fx- eff-cap q-len)))
@@ -602,9 +604,11 @@
                        (values q-len 0 #f #f)))))
         (let ((admit? (and (fx> max-tokens 0)
                            (fx> tot-b 0)
-                           (nd-cold-fpv-admissible?
+                           (wavefront-ple-cold-fpv-admissible?
                              active-cut-len q-len draft-n (gpu-prog-max-seq prog)
-                             is-tree? has-rec? has-ple?)
+                             is-tree? has-rec? has-ple?
+                             (and (.@ WavefrontGroupedGemmPolicy. ple-linear-cold-fpv-enabled) #t)
+                             (and (.@ WavefrontGroupedGemmPolicy. ple-tree-cold-fpv-forbidden) #t))
                            (nd-lmhead-tail-slice-valid? q-len draft-n q-pf-n (fx- tot-b q-pf-n)))))
           (if (not admit?)
             ;; Non-slab query prefill fallback (`q-len > 64`): admit pyramidal OOPP

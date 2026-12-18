@@ -600,8 +600,6 @@
                  (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
                  (turn-0? (fx= s.turn-tokens-emitted 0))
                  (hot?    (fx> s.accept-streak 0))
-                 ;; On MoE (`has-m?`), cold probes cap at `B=2` (`+4.5ms` vs `B=1`) to avoid
-                 ;; Coupon-Collector expert blowup; dense GDN uses `B=4` to grab 3-tok phrases in 1 wave.
                  (cold-cap (if has-m? 2 4)))
             (s32vector-set! s.v-toks-buf 0 cur-tok)
             (s32vector-set! s.v-pars-buf 0 -1)
@@ -665,6 +663,8 @@
                                  s.mb-pool s.prev2-tok s.prev1-tok cur-tok
                                  s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
                                  s.grammar-opt #f budget))
+                              ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
+                               (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0))
                               (else (values 1 0 0)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 ;; Check if we are in pure incompressible `B=1` prose.
