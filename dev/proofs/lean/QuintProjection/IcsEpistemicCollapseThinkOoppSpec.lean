@@ -41,6 +41,9 @@ structure ThinkOoppCollapseState where
   answerCertDriftErr : Nat
   staleDrafterErr    : Nat
   swapPressureFillErr : Nat
+  lowResKvCorruptErr : Nat
+  top1DropErr        : Nat
+  coldModeBStormErr  : Nat
 
 inductive ThinkOoppCollapseEffect where
   | beginQueryPrefillOopp
@@ -60,7 +63,10 @@ def thinkOoppInv (s : ThinkOoppCollapseState) : Prop :=
   s.noDelimCloseErr = 0 ∧
   s.answerCertDriftErr = 0 ∧
   s.staleDrafterErr = 0 ∧
-  s.swapPressureFillErr = 0
+  s.swapPressureFillErr = 0 ∧
+  s.lowResKvCorruptErr = 0 ∧
+  s.top1DropErr = 0 ∧
+  s.coldModeBStormErr = 0
 
 def thinkOoppAuth (_s : ThinkOoppCollapseState) : ThinkOoppCollapseEffect → Prop
   | _ => True
@@ -127,35 +133,35 @@ def thinkOoppProtocol : Protocol ThinkOoppCollapseState ThinkOoppCollapseEffect 
     intro s e s' hInv _hAuth hStep
     subst hStep
     unfold thinkOoppInv at hInv ⊢
-    rcases hInv with ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6⟩
+    rcases hInv with ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
     cases e <;> simp only [thinkOoppTransition]
     · by_cases hC : s.capturingSlab = 0 ∧ s.callerCertRank < 2
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro h; omega, by intro h; omega, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
     · by_cases hC : s.callerCertRank = 1
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; omega, by intro h; omega, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro h; omega, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
     · by_cases hC : s.inThinkPhase = 1 ∧ s.thinkClosed = 0 ∧ s.closeDelimLen > 0
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨hSlab, by intro h; exact h, by intro _; trivial, hTk, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6⟩
+        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
     · by_cases hC : s.inThinkPhase = 0
       · simp only [decide_eq_true hC, ↓reduceIte]
         refine ⟨by intro _; trivial, by intro h; exact h, by intro _; trivial, by omega, hPrs,
-                hE1, hE2, hE3, hE4, hE5, hE6⟩
+                hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
       · simp only [decide_eq_false hC, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6⟩
-    · refine ⟨hSlab, hZu, hAns, hTk, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6⟩
+        exact ⟨hSlab, hZu, hAns, hTk, hPrs, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
+    · refine ⟨hSlab, hZu, hAns, hTk, by intro _; trivial, hE1, hE2, hE3, hE4, hE5, hE6, hE7, hE8, hE9⟩
 
 theorem thinkOopp_trace_soundness
     {s0 s1 : ThinkOoppCollapseState} {tr : List ThinkOoppCollapseEffect}
@@ -187,7 +193,10 @@ def positiveSpec : QntSpec :=
                     (v "noDelimCloseErr").eq (.int 0),
                     (v "answerCertDriftErr").eq (.int 0),
                     (v "staleDrafterErr").eq (.int 0),
-                    (v "swapPressureFillErr").eq (.int 0) ]) ] } ],
+                    (v "swapPressureFillErr").eq (.int 0),
+                    (v "lowResKvCorruptErr").eq (.int 0),
+                    (v "top1DropErr").eq (.int 0),
+                    (v "coldModeBStormErr").eq (.int 0) ]) ] } ],
       QntSpec.addInvariants
         [ { name := "thinkOoppCollapseSafeInv",
             expr := .conj
@@ -203,7 +212,10 @@ def positiveSpec : QntSpec :=
                 (v "noDelimCloseErr").eq (.int 0),
                 (v "answerCertDriftErr").eq (.int 0),
                 (v "staleDrafterErr").eq (.int 0),
-                (v "swapPressureFillErr").eq (.int 0) ] } ],
+                (v "swapPressureFillErr").eq (.int 0),
+                (v "lowResKvCorruptErr").eq (.int 0),
+                (v "top1DropErr").eq (.int 0),
+                (v "coldModeBStormErr").eq (.int 0) ] } ],
       QntSpec.addActions
         [ { name := "beginQueryPrefillOopp",
             guards := [ (v "capturingSlab").eq (.int 0), (v "callerCertRank").lt (.int 2) ],
@@ -261,7 +273,10 @@ def positiveSpec : QntSpec :=
           { name := "noDelimCloseErr",    ty := .int, init := .int 0 },
           { name := "answerCertDriftErr", ty := .int, init := .int 0 },
           { name := "staleDrafterErr",    ty := .int, init := .int 0 },
-          { name := "swapPressureFillErr", ty := .int, init := .int 0 } ] ]
+          { name := "swapPressureFillErr", ty := .int, init := .int 0 },
+          { name := "lowResKvCorruptErr", ty := .int, init := .int 0 },
+          { name := "top1DropErr",        ty := .int, init := .int 0 },
+          { name := "coldModeBStormErr",  ty := .int, init := .int 0 } ] ]
     (QntSpec.empty "ics_epistemic_collapse_think_oopp_spec")
 
 /-! ## 3. 6 Oracle-Preserving Adversarial Delta Mutants (`RED-NEG-ECT-1..6`) -/
@@ -302,6 +317,15 @@ def neg6PressurePremountOversub : QntSpec :=
   mkMutant "neg6_pressure_premount_oversub" "attackPressurePremount" "swapPressureFillErr"
     [ ("pressureLevel", .int 1), ("premountFilled", .int 392) ]
 
+def neg7LowResPrefillUnionKvCorrupt : QntSpec :=
+  mkMutant "neg7_low_res_prefill_union_kv_corrupt" "attackLowResPrefillUnion" "lowResKvCorruptErr" []
+
+def neg8LowResTop1Drop : QntSpec :=
+  mkMutant "neg8_low_res_top1_drop" "attackLowResTop1Drop" "top1DropErr" []
+
+def neg9ColdE2addrModeBStorm : QntSpec :=
+  mkMutant "neg9_cold_e2addr_mode_b_storm" "attackColdModeBStorm" "coldModeBStormErr" []
+
 theorem neg1_preserves_oracle :
     neg1StrictFpvIndirectLeak.vars = positiveSpec.vars ∧
     neg1StrictFpvIndirectLeak.invariants = positiveSpec.invariants :=
@@ -332,6 +356,21 @@ theorem neg6_preserves_oracle :
     neg6PressurePremountOversub.invariants = positiveSpec.invariants :=
   mkMutant_preserves_oracle _ _ _ _
 
+theorem neg7_preserves_oracle :
+    neg7LowResPrefillUnionKvCorrupt.vars = positiveSpec.vars ∧
+    neg7LowResPrefillUnionKvCorrupt.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg8_preserves_oracle :
+    neg8LowResTop1Drop.vars = positiveSpec.vars ∧
+    neg8LowResTop1Drop.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
+theorem neg9_preserves_oracle :
+    neg9ColdE2addrModeBStorm.vars = positiveSpec.vars ∧
+    neg9ColdE2addrModeBStorm.invariants = positiveSpec.invariants :=
+  mkMutant_preserves_oracle _ _ _ _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/inference-context-system/ics_epistemic_collapse_think_oopp_spec.qnt"
   header :=
@@ -348,7 +387,10 @@ def artifact : QntArtifact where
       neg3NoDelimiterForceClose,
       neg4AnswerCertFailsSnapback,
       neg5StaleDrafterCutChange,
-      neg6PressurePremountOversub ]
+      neg6PressurePremountOversub,
+      neg7LowResPrefillUnionKvCorrupt,
+      neg8LowResTop1Drop,
+      neg9ColdE2addrModeBStorm ]
   deltaBase := some "ics_epistemic_collapse_think_oopp_base"
 
 end Kontinuum.QuintProjection.IcsEpistemicCollapseThinkOopp

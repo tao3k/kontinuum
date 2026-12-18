@@ -81,6 +81,7 @@
         "certified-mimo-splitk-plan"
         "certified-super32-driver"
         "exact-lmhead-pruner"
+        "epistemic-collapse-moe-fastpath"
         "expert-slab-hot-reload"
         "holographic-moe-corouter"
         "holographic-router-tap"

@@ -40,6 +40,16 @@ structure EctPolicyConfig where
   premountSlackDivisor   : Nat
   premountTightRoundBytes : Nat
   premountTightMaxCap    : Nat
+  prefillUnionMinCapPct  : Nat
+  prefillUnionMinLivePct : Nat
+  fpvTightMaxCapPct      : Nat
+  fpvColdUnionCap        : Nat
+  fpvPrefixFloorQ16      : Nat
+  b1Top1ProtectBelowPct  : Nat
+  b1LowResBklFloorQ16    : Nat
+  b1SingleCbMinLivePct   : Nat
+  quiescentFreeFillMax   : Nat
+  largeModelMmapResMib   : Nat
 
 /-- Contract validity bounds matching `ect-spec-bounds-valid?` in Tier-1 Std. -/
 def ectPolicyConfigValid (cfg : EctPolicyConfig) : Prop :=
@@ -55,7 +65,18 @@ def ectPolicyConfigValid (cfg : EctPolicyConfig) : Prop :=
   1 ≤ cfg.thinkMinPostGroundToks ∧
   1024 ≤ cfg.premountHeadroomFloorMib ∧
   2 ≤ cfg.premountSlackDivisor ∧ cfg.premountSlackDivisor ≤ 16 ∧
-  1 ≤ cfg.premountTightMaxCap
+  1 ≤ cfg.premountTightMaxCap ∧
+  35 ≤ cfg.prefillUnionMinCapPct ∧ cfg.prefillUnionMinCapPct ≤ 100 ∧
+  25 ≤ cfg.prefillUnionMinLivePct ∧ cfg.prefillUnionMinLivePct ≤ cfg.prefillUnionMinCapPct ∧
+  40 ≤ cfg.fpvTightMaxCapPct ∧ cfg.fpvTightMaxCapPct ≤ 100 ∧
+  4 ≤ cfg.fpvColdUnionCap ∧ cfg.fpvColdUnionCap ≤ 32 ∧
+  39322 ≤ cfg.fpvPrefixFloorQ16 ∧ cfg.fpvPrefixFloorQ16 ≤ 65536 ∧
+  40 ≤ cfg.b1Top1ProtectBelowPct ∧ cfg.thinkBklMinCapPct ≤ cfg.b1Top1ProtectBelowPct ∧
+  cfg.b1Top1ProtectBelowPct ≤ 100 ∧
+  39322 ≤ cfg.b1LowResBklFloorQ16 ∧ cfg.b1LowResBklFloorQ16 ≤ 52429 ∧
+  30 ≤ cfg.b1SingleCbMinLivePct ∧ cfg.b1SingleCbMinLivePct ≤ 100 ∧
+  4 ≤ cfg.quiescentFreeFillMax ∧ cfg.quiescentFreeFillMax ≤ 64 ∧
+  cfg.largeModelMmapResMib ≤ 4096
 
 /-- Pure parameterized phase-stratified certificate law:
     - `ZeroUlpExact` (`>= 2`) NEVER relaxes under any Dynamic Config.
@@ -151,6 +172,78 @@ def ectHeadroomSafePremountFillCap
                     else defaultCap
     min tightCap maxRounds
 
+/-- Residency-ratio gate preventing low-residency non-fused context-mount union
+    compaction from dropping dominant experts and corrupting KV states. -/
+def ectPrefillUnionCompactAdmissible
+    (cfg : EctPolicyConfig)
+    (isPrefill : Bool) (batch floorQ16 cap liveHot nExperts : Nat) : Bool :=
+  isPrefill &&
+  decide (batch ≥ 2 ∧ floorQ16 < 65536 ∧ nExperts > 0 ∧
+          cap * 100 ≥ nExperts * cfg.prefillUnionMinCapPct ∧
+          liveHot * 100 ≥ nExperts * cfg.prefillUnionMinLivePct)
+
+/-- Scale-invariant residency-ratio admission for Resident-Aware Top-1-Protected
+    FPV query-prefix compaction (`cap/E < fpvTightMaxCapPct%`, `alpha > 0`). -/
+def ectFpvTightCompactAdmissible
+    (cfg : EctPolicyConfig)
+    (fused : Bool) (alphaQ16 batch cap nExperts stageCap : Nat) : Bool :=
+  fused &&
+  decide (alphaQ16 > 0 ∧ batch ≥ 2 ∧ nExperts > 0 ∧ cap > 0 ∧ stageCap > 0 ∧
+          cap * 100 < nExperts * cfg.fpvTightMaxCapPct ∧ cfg.fpvColdUnionCap > 0)
+
+/-- Single-micro-wave (`nw = 1`) bounded cold expert budget for FPV compaction:
+    strictly `<= min(fpvColdUnionCap, max(1, stageCap / 2)) <= stageCap`. -/
+def ectFpvEffectiveColdCap (cfg : EctPolicyConfig) (stageCap : Nat) : Nat :=
+  if stageCap = 0 then 0 else min cfg.fpvColdUnionCap (max 1 (stageCap / 2))
+
+/-- Top-1-protected `B = 1` effective floor & Top-1 protection flag:
+    - `ZeroUlpExact` (`>= 2`): `(65536, true)`
+    - `Argmax` (`1`): `(max(52429, min(65536, rawFloor)), cap/E < b1Top1ProtectBelowPct%)`
+    - `BoundedKl` (`0`): below `thinkBklMinCapPct%` residency uses
+      `(b1LowResBklFloorQ16, true)` (Top-1 strictly invariant!), else `(39322, cap/E < b1Top1ProtectBelowPct%)`. -/
+def ectB1EffectiveFloorAndTop1
+    (cfg : EctPolicyConfig)
+    (certRank rawFloorQ16 cap nExperts : Nat) : Nat × Bool :=
+  let lowTop1 := decide (nExperts > 0 ∧ cap * 100 < nExperts * cfg.b1Top1ProtectBelowPct)
+  if certRank ≥ certRankZeroUlp then (65536, true)
+  else if certRank = certRankArgmax then
+    (max 52429 (min 65536 rawFloorQ16), lowTop1)
+  else if nExperts > 0 ∧ cap * 100 < nExperts * cfg.thinkBklMinCapPct then
+    (cfg.b1LowResBklFloorQ16, true)
+  else
+    (39322, lowTop1)
+
+/-- Live-populated `e2addr_gu` admission gate for `B = 1` Single-CB / Mode-B:
+    forbids Mode-B miss-storms when allocated `cap` is only partially populated. -/
+def ectB1SingleCbLiveHotAdmissible
+    (cfg : EctPolicyConfig)
+    (batch liveHot cap nExperts floorQ16 : Nat) : Bool :=
+  if batch ≠ 1 then true
+  else
+    let reqPct := if floorQ16 ≤ cfg.shortFpvBklFloorQ16 then cfg.b1SingleCbMinLivePct
+                  else cfg.thinkExactMinCapPct
+    decide (nExperts > 0 ∧ cap > 0 ∧ liveHot * 100 ≥ nExperts * reqPct)
+
+/-- Token-level Mode-B Net-Sync-Savings ROI update:
+    a token with `totalSyncs = sbHits + 2 * layerMisses + exactTailLayers < nLayers`
+    strictly saves GPU-CPU round trips and increments ROI (`cooldown = 0`). -/
+def ectModeBTokenRoiNext
+    (curRoi nLayers sbHits layerMisses exactTailLayers roiMax : Nat) : Nat × Nat :=
+  let totalSyncs := sbHits + 2 * layerMisses + exactTailLayers
+  if totalSyncs < nLayers then
+    (min roiMax (curRoi + 1), 0)
+  else
+    let nr := curRoi - 2
+    (nr, if nr = 0 then 4 else 0)
+
+/-- Large-GGUF (`totalModelBytes * 2 > totalRamBytes`) anti-swap mmap page-cache
+    headroom reserve preserving Law 29 `dSwapouts = 0` on 35B `Q4_0` models. -/
+def ectLargeModelMmapReserveMib
+    (cfg : EctPolicyConfig) (totalModelBytes totalRamMib : Nat) : Nat :=
+  if totalRamMib > 0 ∧ totalModelBytes * 2 > totalRamMib * 1048576 then
+    cfg.largeModelMmapResMib
+  else 0
+
 /-! ## Universal Safety Theorems (Over ALL Valid Dynamic Configs `cfg`) -/
 
 theorem zero_ulp_never_relaxes_in_think
@@ -194,7 +287,7 @@ theorem strict_fpv_rejected_for_all_valid_configs
     (B fpl runLm liveHot cap E : Nat) (hFpl : fpl > 0) :
     ectShortFpvSingleCbAdmissible cfg B fpl runLm 52429 liveHot cap E = false := by
   unfold ectShortFpvSingleCbAdmissible
-  rcases hVal with ⟨_, _, _, _, _, _, _, _, _, _, _, hBklLt, _, _, _, _, _, _, _, _, _⟩
+  have hBklLt : cfg.shortFpvBklFloorQ16 < 52429 := hVal.2.2.2.2.2.2.2.2.2.2.2.1
   have hF : ¬(fpl = 0 ∨ 52429 ≤ cfg.shortFpvBklFloorQ16) := by omega
   simp [hF]
 
@@ -252,7 +345,79 @@ theorem premount_fill_cap_bounded_by_slack_for_all_configs
       exact Nat.mul_div_le _ (nl * sb)
     exact Nat.le_trans hMul hDiv
 
-/-! ## Constructive Adversarial Refutations (`RED-NEG-ECT-1..6`) -/
+theorem prefill_union_low_residency_fail_closed
+    (cfg : EctPolicyConfig) (B floorQ cap liveHot E : Nat)
+    (hLow : cap * 100 < E * cfg.prefillUnionMinCapPct ∨
+            liveHot * 100 < E * cfg.prefillUnionMinLivePct) :
+    ectPrefillUnionCompactAdmissible cfg true B floorQ cap liveHot E = false := by
+  unfold ectPrefillUnionCompactAdmissible
+  have hNot : ¬(B ≥ 2 ∧ floorQ < 65536 ∧ E > 0 ∧
+                cap * 100 ≥ E * cfg.prefillUnionMinCapPct ∧
+                liveHot * 100 ≥ E * cfg.prefillUnionMinLivePct) := by
+    omega
+  simp [hNot]
+
+theorem fpv_cold_cap_fits_single_microwave
+    (cfg : EctPolicyConfig) (stageCap : Nat) :
+    ectFpvEffectiveColdCap cfg stageCap ≤ stageCap := by
+  unfold ectFpvEffectiveColdCap
+  by_cases h0 : stageCap = 0
+  · simp [h0]
+  · simp only [h0, ↓reduceIte]
+    have h1 : max 1 (stageCap / 2) ≤ stageCap := by omega
+    exact Nat.le_trans (Nat.min_le_right _ _) h1
+
+theorem fpv_tight_compact_zero_ulp_immutable
+    (cfg : EctPolicyConfig) (B cap E stageCap : Nat) :
+    ectFpvTightCompactAdmissible cfg true 0 B cap E stageCap = false := by
+  simp [ectFpvTightCompactAdmissible]
+
+theorem low_residency_b1_always_protects_top1
+    (cfg : EctPolicyConfig) (certRank rawFloor cap E : Nat)
+    (hE : E > 0) (hLow : cap * 100 < E * cfg.thinkBklMinCapPct)
+    (hVal : ectPolicyConfigValid cfg) :
+    (ectB1EffectiveFloorAndTop1 cfg certRank rawFloor cap E).2 = true := by
+  unfold ectB1EffectiveFloorAndTop1
+  have hLe : cfg.thinkBklMinCapPct ≤ cfg.b1Top1ProtectBelowPct :=
+    hVal.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have hMul : E * cfg.thinkBklMinCapPct ≤ E * cfg.b1Top1ProtectBelowPct :=
+    Nat.mul_le_mul_left E hLe
+  have hLowTop1 : cap * 100 < E * cfg.b1Top1ProtectBelowPct := Nat.lt_of_lt_of_le hLow hMul
+  by_cases hZ : certRank ≥ certRankZeroUlp
+  · simp [hZ]
+  · by_cases hA : certRank = certRankArgmax
+    · subst hA
+      simp [certRankZeroUlp, certRankArgmax, hE, hLowTop1]
+    · simp [hZ, hA, hE, hLow]
+
+theorem b1_single_cb_rejects_cold_e2addr
+    (cfg : EctPolicyConfig) (liveHot cap E floorQ : Nat)
+    (hFloor : floorQ ≤ cfg.shortFpvBklFloorQ16)
+    (hCold : liveHot * 100 < E * cfg.b1SingleCbMinLivePct) :
+    ectB1SingleCbLiveHotAdmissible cfg 1 liveHot cap E floorQ = false := by
+  unfold ectB1SingleCbLiveHotAdmissible
+  simp only [ne_eq, not_true_eq_false, ↓reduceIte, hFloor]
+  have hNot : ¬(E > 0 ∧ cap > 0 ∧ liveHot * 100 ≥ E * cfg.b1SingleCbMinLivePct) := by omega
+  simp [hNot]
+
+theorem mode_b_net_sync_win_never_cools_down
+    (curRoi nLayers sbHits layerMisses exactTail roiMax : Nat)
+    (hWin : sbHits + 2 * layerMisses + exactTail < nLayers) :
+    (ectModeBTokenRoiNext curRoi nLayers sbHits layerMisses exactTail roiMax).2 = 0 := by
+  unfold ectModeBTokenRoiNext
+  simp [hWin]
+
+theorem large_model_reserve_bounded
+    (cfg : EctPolicyConfig) (hVal : ectPolicyConfigValid cfg)
+    (modelBytes ramMib : Nat) :
+    ectLargeModelMmapReserveMib cfg modelBytes ramMib ≤ 4096 := by
+  unfold ectLargeModelMmapReserveMib
+  have hR : cfg.largeModelMmapResMib ≤ 4096 := hVal.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  by_cases h : ramMib > 0 ∧ modelBytes * 2 > ramMib * 1048576
+  · simp [h, hR]
+  · simp [h]
+
+/-! ## Constructive Adversarial Refutations (`RED-NEG-ECT-1..9`) -/
 
 def defaultEctConfig : EctPolicyConfig where
   thinkBklMinCapPct        := 40
@@ -271,6 +436,16 @@ def defaultEctConfig : EctPolicyConfig where
   premountSlackDivisor     := 4
   premountTightRoundBytes  := 134217728
   premountTightMaxCap      := 4
+  prefillUnionMinCapPct    := 40
+  prefillUnionMinLivePct   := 35
+  fpvTightMaxCapPct        := 75
+  fpvColdUnionCap          := 16
+  fpvPrefixFloorQ16        := 49152
+  b1Top1ProtectBelowPct    := 75
+  b1LowResBklFloorQ16      := 42598
+  b1SingleCbMinLivePct     := 42
+  quiescentFreeFillMax     := 16
+  largeModelMmapResMib     := 1536
 
 theorem defaultEctConfig_valid : ectPolicyConfigValid defaultEctConfig := by
   simp [ectPolicyConfigValid, defaultEctConfig]
@@ -306,6 +481,20 @@ theorem detail_overlay_never_drops_substantive_or_matched :
     ectDetailOverlaySuppressible 0 1 false = false ∧
     ectDetailOverlaySuppressible 0 0 true = false ∧
     ectDetailOverlaySuppressible 1 0 false = false := by
+  decide
+
+theorem red_neg_ect7_low_res_256e_prefill_union_rejected :
+    ectPrefillUnionCompactAdmissible defaultEctConfig true 373 39322 64 64 256 = false := by
+  decide
+
+theorem red_neg_ect8_cold_e2addr_mode_b_rejected :
+    ectB1SingleCbLiveHotAdmissible defaultEctConfig 1 36 64 128 39322 = false := by
+  decide
+
+theorem red_neg_ect9_256e_low_res_b1_protects_top1_and_fpv_tight_admits :
+    (ectB1EffectiveFloorAndTop1 defaultEctConfig certRankBoundedKl 39322 64 256) = (42598, true) ∧
+    ectFpvTightCompactAdmissible defaultEctConfig true 16076 29 64 128 40 = true ∧
+    ectFpvEffectiveColdCap defaultEctConfig 40 = 16 := by
   decide
 
 end Kontinuum.InferenceContextSystem.EpistemicCollapseThinkOoppSafety

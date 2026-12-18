@@ -23,6 +23,7 @@
   StrictExactThinkOoppMixin.
   AggressiveThinkCollapseMixin.
   ConservativeUmaPremountMixin.
+  ExtremeSpeedMoeMixin.
   validate-epistemic-collapse-think-oopp-spec!
   current-epistemic-collapse-think-oopp-spec
   with-epistemic-collapse-think-oopp-spec)
@@ -46,10 +47,20 @@
       (list 'think-min-floor-tokens        ProtoInteger 16)
       (list 'think-min-post-ground-tokens  ProtoInteger 6)
       (list 'think-max-budget-tokens       ProtoInteger 64)
-      (list 'premount-headroom-floor-mib   ProtoInteger 4096)
-      (list 'premount-slack-divisor        ProtoInteger 4)
-      (list 'premount-tight-round-mib      ProtoInteger 128)
-      (list 'premount-tight-max-cap        ProtoInteger 4))))
+      (list 'premount-headroom-floor-mib       ProtoInteger 4096)
+      (list 'premount-slack-divisor            ProtoInteger 4)
+      (list 'premount-tight-round-mib          ProtoInteger 128)
+      (list 'premount-tight-max-cap            ProtoInteger 4)
+      (list 'prefill-union-min-cap-pct         ProtoInteger 40)
+      (list 'prefill-union-min-live-pct        ProtoInteger 35)
+      (list 'fpv-tight-max-cap-pct             ProtoInteger 75)
+      (list 'fpv-cold-union-cap                ProtoInteger 16)
+      (list 'fpv-prefix-floor-q16              ProtoInteger 49152)
+      (list 'b1-top1-protect-below-cap-pct     ProtoInteger 75)
+      (list 'b1-low-res-bkl-floor-q16          ProtoInteger 42598)
+      (list 'b1-single-cb-min-live-hot-pct     ProtoInteger 42)
+      (list 'quiescent-free-fill-max-per-layer ProtoInteger 16)
+      (list 'large-model-mmap-reserve-mib      ProtoInteger 1536))))
 
 (def (validate-epistemic-collapse-think-oopp-spec! spec)
   (let ((bkl-min   (:- (.@ spec think-bkl-min-cap-pct) :fixnum))
@@ -66,13 +77,25 @@
         (th-max    (:- (.@ spec think-max-budget-tokens) :fixnum))
         (pm-flr    (:- (.@ spec premount-headroom-floor-mib) :fixnum))
         (pm-div    (:- (.@ spec premount-slack-divisor) :fixnum))
-        (pm-tcap   (:- (.@ spec premount-tight-max-cap) :fixnum)))
-    (unless (ect-spec-bounds-valid?
-              bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
-              oopp-gqa oopp-rec th-flr th-pg th-max pm-flr pm-div pm-tcap)
+        (pm-tcap   (:- (.@ spec premount-tight-max-cap) :fixnum))
+        (pu-cap    (:- (.@ spec prefill-union-min-cap-pct) :fixnum))
+        (pu-live   (:- (.@ spec prefill-union-min-live-pct) :fixnum))
+        (ft-cap    (:- (.@ spec fpv-tight-max-cap-pct) :fixnum))
+        (fc-cap    (:- (.@ spec fpv-cold-union-cap) :fixnum))
+        (fp-flr    (:- (.@ spec fpv-prefix-floor-q16) :fixnum))
+        (t1-pct    (:- (.@ spec b1-top1-protect-below-cap-pct) :fixnum))
+        (lr-flr    (:- (.@ spec b1-low-res-bkl-floor-q16) :fixnum))
+        (scb-live  (:- (.@ spec b1-single-cb-min-live-hot-pct) :fixnum))
+        (qf-max    (:- (.@ spec quiescent-free-fill-max-per-layer) :fixnum))
+        (lm-res    (:- (.@ spec large-model-mmap-reserve-mib) :fixnum)))
+    (unless (and (ect-spec-bounds-valid?
+                   bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
+                   oopp-gqa oopp-rec th-flr th-pg th-max pm-flr pm-div pm-tcap)
+                 (ect-moe-fastpath-spec-bounds-valid?
+                   bkl-min pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res))
       (error "EpistemicCollapseThinkOoppContract violation"
              bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
-             oopp-gqa oopp-rec th-flr th-pg th-max pm-flr pm-div pm-tcap))
+             pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res))
     spec))
 
 (def EpistemicCollapseThinkOoppSpec.
@@ -94,6 +117,12 @@
   premount-headroom-floor-mib: 6144
   premount-slack-divisor:      6
   premount-tight-max-cap:      2)
+
+(.def ExtremeSpeedMoeMixin.
+  fpv-cold-union-cap:                12
+  fpv-prefix-floor-q16:              45875
+  b1-single-cb-min-live-hot-pct:     40
+  quiescent-free-fill-max-per-layer: 48)
 
 (def current-epistemic-collapse-think-oopp-spec
   (make-parameter EpistemicCollapseThinkOoppSpec.))

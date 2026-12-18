@@ -24,6 +24,9 @@ module ics_epistemic_collapse_think_oopp_base {
   var answerCertDriftErr: int
   var staleDrafterErr: int
   var swapPressureFillErr: int
+  var lowResKvCorruptErr: int
+  var top1DropErr: int
+  var coldModeBStormErr: int
 
   action init = all {
     callerCertRank' = 1,
@@ -44,6 +47,9 @@ module ics_epistemic_collapse_think_oopp_base {
     answerCertDriftErr' = 0,
     staleDrafterErr' = 0,
     swapPressureFillErr' = 0,
+    lowResKvCorruptErr' = 0,
+    top1DropErr' = 0,
+    coldModeBStormErr' = 0,
   }
 
   action beginQueryPrefillOopp: bool = all {
@@ -55,7 +61,7 @@ module ics_epistemic_collapse_think_oopp_base {
     inThinkPhase' = 0,
     callerCertRank' = callerCertRank, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, capturingSlab' = capturingSlab,
     pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr,
-    staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action enterThinkStratified: bool = all {
@@ -68,6 +74,7 @@ module ics_epistemic_collapse_think_oopp_base {
     activeCertRank' = 0,
     callerCertRank' = callerCertRank, closeDelimLen' = closeDelimLen, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
     strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action observeGroundedAndCollapseThink: bool = all {
@@ -81,7 +88,7 @@ module ics_epistemic_collapse_think_oopp_base {
     activeCertRank' = callerCertRank,
     callerCertRank' = callerCertRank, closeDelimLen' = closeDelimLen, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel,
     premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr,
-    swapPressureFillErr' = swapPressureFillErr,
+    swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action runAnswerCollapseWave: bool = all {
@@ -91,7 +98,7 @@ module ics_epistemic_collapse_think_oopp_base {
     peakTickets' = 1,
     callerCertRank' = callerCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit,
     capturingSlab' = capturingSlab, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
-    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action premountUnderPressure: bool = all {
@@ -99,7 +106,8 @@ module ics_epistemic_collapse_think_oopp_base {
     premountFilled' = 0,
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
-    noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr,
+    coldModeBStormErr' = coldModeBStormErr,
   }
 
   action baseStep = any {
@@ -123,7 +131,10 @@ module ics_epistemic_collapse_think_oopp_base {
     (noDelimCloseErr == 0),
     (answerCertDriftErr == 0),
     (staleDrafterErr == 0),
-    (swapPressureFillErr == 0)
+    (swapPressureFillErr == 0),
+    (lowResKvCorruptErr == 0),
+    (top1DropErr == 0),
+    (coldModeBStormErr == 0)
   }
 
   val invAll = all {
@@ -156,7 +167,10 @@ module ics_epistemic_collapse_think_oopp_spec {
     (noDelimCloseErr == 0),
     (answerCertDriftErr == 0),
     (staleDrafterErr == 0),
-    (swapPressureFillErr == 0)
+    (swapPressureFillErr == 0),
+    (lowResKvCorruptErr == 0),
+    (top1DropErr == 0),
+    (coldModeBStormErr == 0)
   })
 }
 
@@ -169,7 +183,7 @@ module neg1_strict_fpv_indirect_leak {
     activeCertRank' = 0,
     inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive,
     capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
-    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
@@ -187,7 +201,7 @@ module neg2_slab_capture_oopp_corrupt {
     ooppActive' = 1,
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, noDelimCloseErr' = noDelimCloseErr,
-    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
@@ -205,7 +219,7 @@ module neg3_no_delimiter_force_close {
     thinkClosed' = 1,
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive,
     capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
-    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
@@ -224,7 +238,7 @@ module neg4_answer_cert_fails_snapback {
     activeCertRank' = 0,
     thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks, groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab,
     peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr,
-    staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
@@ -240,7 +254,8 @@ module neg5_stale_drafter_cut_change {
     staleDrafterErr' = 1,
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
-    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, swapPressureFillErr' = swapPressureFillErr,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, swapPressureFillErr' = swapPressureFillErr, lowResKvCorruptErr' = lowResKvCorruptErr,
+    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
@@ -258,11 +273,62 @@ module neg6_pressure_premount_oversub {
     premountFilled' = 392,
     callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
     groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr,
-    noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr,
+    noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
   }
 
   action step = any {
     baseStep,
     attackPressurePremount,
+  }
+}
+
+module neg7_low_res_prefill_union_kv_corrupt {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackLowResPrefillUnion: bool = all {
+    lowResKvCorruptErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    top1DropErr' = top1DropErr, coldModeBStormErr' = coldModeBStormErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackLowResPrefillUnion,
+  }
+}
+
+module neg8_low_res_top1_drop {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackLowResTop1Drop: bool = all {
+    top1DropErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, coldModeBStormErr' = coldModeBStormErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackLowResTop1Drop,
+  }
+}
+
+module neg9_cold_e2addr_mode_b_storm {
+  import ics_epistemic_collapse_think_oopp_base.*
+
+  action attackColdModeBStorm: bool = all {
+    coldModeBStormErr' = 1,
+    callerCertRank' = callerCertRank, activeCertRank' = activeCertRank, inThinkPhase' = inThinkPhase, thinkClosed' = thinkClosed, closeDelimLen' = closeDelimLen, thinkToks' = thinkToks,
+    groundedHit' = groundedHit, ooppActive' = ooppActive, capturingSlab' = capturingSlab, peakTickets' = peakTickets, pressureLevel' = pressureLevel, premountFilled' = premountFilled,
+    strictFpvLeakErr' = strictFpvLeakErr, slabOoppCorruptErr' = slabOoppCorruptErr, noDelimCloseErr' = noDelimCloseErr, answerCertDriftErr' = answerCertDriftErr, staleDrafterErr' = staleDrafterErr, swapPressureFillErr' = swapPressureFillErr,
+    lowResKvCorruptErr' = lowResKvCorruptErr, top1DropErr' = top1DropErr,
+  }
+
+  action step = any {
+    baseStep,
+    attackColdModeBStorm,
   }
 }

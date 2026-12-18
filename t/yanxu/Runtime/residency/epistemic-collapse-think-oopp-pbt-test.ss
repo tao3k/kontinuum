@@ -12,7 +12,9 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
                  expert-slab-b1-safe-floor-q16)
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
@@ -189,4 +191,70 @@
           (check (<= (* cap nl sb) (* (quotient (- 8192 flr) sdiv) 1048576)) => #t))
         ;; Pure Tier-1 algebra & controller POO prototypes expose SSOT methods
         (check ((.@ EpistemicCollapseThinkOoppAlgebra. phase-effective-cert-rank) 1 #t #t 64 128 40 75) => 0)
-        (check ((.@ EpistemicThinkCollapseController. extract-close-tokens) '(1 2) '(1 2 3)) => '(3))))))
+        (check ((.@ EpistemicThinkCollapseController. extract-close-tokens) '(1 2) '(1 2 3)) => '(3))))
+
+    (test-case "Top-1-protected B=1 pruning, low-residency KV sanctity, FPV compaction & Mode-B ROI"
+      ;; 1. Low-residency 256-expert context-mount union compaction MUST fail closed
+      (check (ect-moe-prefill-union-compact-ok? #t 373 39322 64 64 256) => #f)
+      ;; 50%-residency warm Gemma-4 (64/128, live=56) admits union compaction cleanly
+      (check (ect-moe-prefill-union-compact-ok? #t 373 39322 64 56 128) => #t)
+      ;; 2. Top-1-protected B=1 pruning NEVER drops cold Top-1 on 256-expert 25%-residency MoE
+      ;;    even when remaining resident experts sum to >= 65% of routing mass!
+      (let* ((e2s (make-s32vector 256 -1)))
+        (s32vector-set! e2s 10 0) (s32vector-set! e2s 11 1)
+        (s32vector-set! e2s 12 2) (s32vector-set! e2s 13 3)
+        (let-values (((ke kw _zw cd ren?)
+                      (ect-moe-b1-prune-row
+                        'bounded-kl 39322 64 256 8
+                        '(99 10 11 12 13 200 201 202)
+                        '(0.30 0.20 0.18 0.16 0.12 0.02 0.01 0.01)
+                        e2s)))
+          (check (and (memv 99 ke) #t) => #t)
+          (check (> cd 0) => #t)
+          (check ren? => #t)
+          ;; Exact L1 mass sum preserved (`1.00`)
+          (let ((s (apply + kw)))
+            (check (< (abs (- s 1.0)) 1e-5) => #t))))
+      ;; 3. Scale-invariant FPV query-prefix compaction admits 64/128 & 64/256, protects spine & Top-1
+      (check (ect-moe-fpv-compact-eligible? #t 16076 29 64 128 40 28) => #t)
+      (check (ect-moe-fpv-compact-eligible? #t 16076 29 64 256 48 28) => #t)
+      ;; ZeroUlpExact (`alpha = 0`) is strictly immutable
+      (check (ect-moe-fpv-compact-eligible? #t 0 29 64 128 40 28) => #f)
+      ;; Verify spine rows `sp-row - 1` and `sp-row` untouched + non-spine Top-1 preserved
+      (let* ((pool (create-pre-wired-pool-state 1 128 8 slice-bytes: 1048576 dense-and-kv-mib: 100
+                     um2a-wired-budget-mib: 4096 cap-per-layer: 64 policy: PreWiredExpertSlabPoolPolicy.))
+             (e2s  (vector-ref (pre-wired-pool-state-e2s-vec pool) 0))
+             (B 6) (K 4) (E 128)
+             (ids (make-u32vector (* B K) 0))
+             (ws  (make-f32vector (* B K) 0.0)))
+        (s32vector-set! e2s 1 0) (s32vector-set! e2s 2 1)
+        (do ((b 0 (+ b 1))) ((>= b B))
+          (let ((base (* b K)))
+            ;; Row b: cold Top-1 = 50+b (w=0.40), resident 1 (0.30), resident 2 (0.20), cold tail 90+b (0.10)
+            (u32vector-set! ids (+ base 0) (+ 50 b)) (f32vector-set! ws (+ base 0) 0.40)
+            (u32vector-set! ids (+ base 1) 1)        (f32vector-set! ws (+ base 1) 0.30)
+            (u32vector-set! ids (+ base 2) 2)        (f32vector-set! ws (+ base 2) 0.20)
+            (u32vector-set! ids (+ base 3) (+ 90 b)) (f32vector-set! ws (+ base 3) 0.10)))
+        (let-values (((_zw cd rp re ren? _pfp)
+                      (ect-moe-fpv-prefix-compact! pool 0 B K E ids ws 40 5)))
+          ;; Spine rows 4 & 5 remain 100% exact (`ids[4*4+3]=94`, `ids[5*4+3]=95`)
+          (check (u32vector-ref ids (+ (* 4 K) 3)) => 94)
+          (check (u32vector-ref ids (+ (* 5 K) 3)) => 95)
+          ;; Non-spine row 0 retains its cold Top-1 `50` and drops cold tail `90` (`cd > 0`, `ren? = #t`)
+          (check (u32vector-ref ids 0) => 50)
+          (check (> cd 0) => #t)
+          (check ren? => #t)))
+      ;; 4. Live-hot B=1 Mode-B gate & net-sync-savings ROI + Large-GGUF reserve + ExtremeSpeedMoeMixin
+      (check (ect-moe-b1-single-cb-live-hot-ok? 1 36 64 128 45430) => #f)
+      (check (ect-moe-b1-single-cb-live-hot-ok? 1 56 64 128 45430) => #t)
+      (let-values (((nr ncd) (ect-moe-mode-b-token-roi-step 4 30 6 4 0)))
+        (check nr => 5) (check ncd => 0))
+      (let-values (((nr ncd) (ect-moe-mode-b-token-roi-step 2 30 0 6 20)))
+        (check nr => 0) (check ncd => 4))
+      (check (> (ect-moe-large-model-reserve-mib 40 256 2097152 32768) 0) => #t)
+      (check (ect-moe-large-model-reserve-mib 30 128 1179648 32768) => 0)
+      (with-epistemic-collapse-think-oopp-spec ExtremeSpeedMoeMixin.
+        (lambda ()
+          (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+            (check (.@ sp fpv-cold-union-cap) => 12)
+            (check (.@ sp quiescent-free-fill-max-per-layer) => 48)))))))

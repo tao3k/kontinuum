@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
-        "device-program.ss" "expert-slab-hot-reload.ss")
+        "device-program.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-hot-reload.ss")
 
 (export
   (struct-out pre-wired-transient-staging)
@@ -748,7 +748,7 @@
                    tram eavail margin hcap um2a-fl press swp
                    (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
-                   (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum)
+                   (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) (ect-moe-large-model-reserve-mib nl E sbyte tram))
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
          (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))
                         (bw (fxmax 2 (fxmin bn (active-headroom-moe-burst-warn))))
@@ -792,7 +792,7 @@
 (def (pre-wired-transient-sync-ind-bind! (stg : pre-wired-transient-staging) prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (dwid : :fixnum)) => :void
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-bind! ind prog li slot eid gwid dwid))) (void))
 (def (pre-wired-transient-try-ind! (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
-  (let ((ind (pre-wired-transient-staging-ind-table stg))) (and (expert-slab-ind-table? ind) (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
+  (let ((ind (pre-wired-transient-staging-ind-table stg))) (and (expert-slab-ind-table? ind) (ect-moe-b1-single-cb-live-hot-ok? B (pre-wired-transient-layer-live-hot stg 0) (pre-wired-pool-state-cap-per-layer pool) (pre-wired-pool-state-n-experts pool) rfq) (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
 (def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest) (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))
 (def (pre-wired-transient-short-fpv-admissible? (stg : pre-wired-transient-staging) (pool : pre-wired-pool-state) (B : :fixnum) (fpl : :fixnum) (run-lmhead : :fixnum) (floor-q16 : :fixnum)) => :boolean
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))

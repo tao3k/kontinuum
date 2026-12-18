@@ -40,6 +40,7 @@
   "attention-kind": "hybrid-deltanet",
   "ffn-kind": "sparse-moe",
   "qsa-every": 4,
-  "checkpoint-dir": "Qwen4-35B-A3B",
-  "checkpoint-file": "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+  "hf-repo-id": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+  "checkpoint-dir": "Qwen4-35B-A3B-Uncensored-GGUF",
+  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf"
 }

@@ -16,5 +16,15 @@
   "premount-headroom-floor-mib": 4096,
   "premount-slack-divisor": 4,
   "premount-tight-round-mib": 128,
-  "premount-tight-max-cap": 4
+  "premount-tight-max-cap": 4,
+  "prefill-union-min-cap-pct": 40,
+  "prefill-union-min-live-pct": 35,
+  "fpv-tight-max-cap-pct": 75,
+  "fpv-cold-union-cap": 16,
+  "fpv-prefix-floor-q16": 49152,
+  "b1-top1-protect-below-cap-pct": 75,
+  "b1-low-res-bkl-floor-q16": 42598,
+  "b1-single-cb-min-live-hot-pct": 42,
+  "quiescent-free-fill-max-per-layer": 16,
+  "large-model-mmap-reserve-mib": 1536
 }

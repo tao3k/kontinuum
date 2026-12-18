@@ -17,14 +17,12 @@
         :tao3k/kontinuum/std/lease/belady-moe-envelope-residency :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe :tao3k/kontinuum/std/lease/hotcore-invariant-prefix-and-cold-fpv :tao3k/kontinuum/std/lease/tight-causality-cold-convergence :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice :tao3k/kontinuum/std/lease/single-authority-corouting-and-mcone-bulk-prefill
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-is-prefill-wave? wave-gov-tape-cache-target wave-gov-residency-invariant-row-prune)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-prefill-residency-union-compact! live-b1-resident-first-prune)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-prefill-residency-union-compact!)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
-        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-                 coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss"
-        (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode
-                 current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss"
+        (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
 
 (export
   gguf-header-requests-pre-wired-pool? (struct-out pre-wired-slab-layer) (struct-out pre-wired-expert-slab-driver)
@@ -327,24 +325,28 @@
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
-                  (if fused?
-                    (nd9-dispatch-tight-moe-batch-prune! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
-                      liveh cap sc fused? pf? sp-row (current-nd3-spine-mask) (graph-tape-encoder-moe-verify-count enc))
-                    (let* ((fl-eff (bounded-kl-b1-effective-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
-                           (k-min  (bounded-kl-effective-k-min K fl-eff)))
-                      (if (and (fx>= B 2) (fx< fl-eff 65536) (fx>= liveh (fxmin cap 24)) (or pf? (fx<= fl-eff 39322)))
-                        (live-prefill-residency-union-compact!
-                          B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
-                          sc (:- (.@ ChatWaveConvergenceSpec. prefill-cold-union-cap) :fixnum) fl-eff k-min (if pf? (fx- B 1) 0))
-                        (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f))
-                          (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
-                            (let* ((base (fx* b K))
-                                   (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
-                                   (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
-                              (let-values (((ke kw z1 c1 r1) (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min)))
-                                (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
-                                (when r1 (set! r0 #t)
-                                  (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '()))))))))))))))
+                  (cond
+                    ((ect-moe-fpv-compact-eligible? fused? (pre-wired-expert-slab-driver-cert-alpha-q16 drv) B cap E sc sp-row)
+                     (ect-moe-fpv-prefix-compact! pool li B K E ids-u32 ws-f32 sc sp-row))
+                    (fused?
+                     (nd9-dispatch-tight-moe-batch-prune! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
+                       liveh cap sc fused? pf? sp-row (current-nd3-spine-mask) (graph-tape-encoder-moe-verify-count enc)))
+                    (else
+                     (let* ((fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E))
+                            (k-min  (bounded-kl-effective-k-min K fl-eff)))
+                       (if (ect-moe-prefill-union-compact-ok? (or pf? (fx<= fl-eff 39322)) B fl-eff cap liveh E)
+                         (live-prefill-residency-union-compact!
+                           B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
+                           sc (:- (.@ ChatWaveConvergenceSpec. prefill-cold-union-cap) :fixnum) fl-eff k-min (if pf? (fx- B 1) 0))
+                         (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f))
+                           (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
+                             (let* ((base (fx* b K))
+                                    (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
+                                    (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
+                               (let-values (((ke kw z1 c1 r1) (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min)))
+                                 (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
+                                 (when r1 (set! r0 #t)
+                                   (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '())))))))))))))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
@@ -593,17 +595,15 @@
                                (set! (pre-wired-expert-slab-driver-wave-epoch drv) ep)
                                (when (and (fx> li 0) (fx>= prev-top1 0))
                                  (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top1 eids))
-                               (let* ((fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E)))
-                                 (let-values (((ke kw zw cd ren?)
-                                               (live-b1-resident-first-prune eids wlst (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) fl-eff (bounded-kl-effective-k-min K fl-eff))))
-                                   (%hr-record-stats! drv zw cd (if (fx> cd 0) 1 0) (if (fx> cd 0) 0 1))
-                                   (let* ((deg? (null? ke)) (fe (if deg? (list (car eids)) ke)) (fw (if deg? '(0.0) kw)) (fn (length fe)))
-                                     (when (or ren? deg?)
-                                       (let ((ov (pre-wired-expert-slab-driver-tmp-out-f32 drv)))
-                                         (let cp ((r fw) (k 0)) (when (pair? r) (f32vector-set! ov k (car r)) (cp (cdr r) (fx+ k 1))))
-                                         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ov fn)
-                                         (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv) (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
-                                     (%submit-layer-b1-two-tier! drv enc lay fe tail-end pos0 (and last? lm?) akb ep)))))
+                               (let-values (((ke kw zw cd ren?) (ect-moe-b1-prune-row (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E K eids wlst (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))))
+                                 (%hr-record-stats! drv zw cd (if (fx> cd 0) 1 0) (if (fx> cd 0) 0 1))
+                                 (let* ((deg? (null? ke)) (fe (if deg? (list (car eids)) ke)) (fw (if deg? '(0.0) kw)) (fn (length fe)))
+                                   (when (or ren? deg?)
+                                     (let ((ov (pre-wired-expert-slab-driver-tmp-out-f32 drv)))
+                                       (let cp ((r fw) (k 0)) (when (pair? r) (f32vector-set! ov k (car r)) (cp (cdr r) (fx+ k 1))))
+                                       (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ov fn)
+                                       (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv) (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
+                                   (%submit-layer-b1-two-tier! drv enc lay fe tail-end pos0 (and last? lm?) akb ep))))
                              (begin
                                (when (and (fx> li 0) (fx>= prev-top1 0))
                                  (let ((obs (let olp ((k 0) (a '()))
