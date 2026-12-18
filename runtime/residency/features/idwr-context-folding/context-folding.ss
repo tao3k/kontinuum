@@ -4,13 +4,15 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
 ;;;
-;;; Thin live-chat adapter wiring `Runtime.InferenceContext` (`OrgBabelGqlCompressor.`,
-;;; `ics-org-gql-store`, `ics-org-gql-dual-channel-jump!`, `org-contract-bridge`)
-;;; and `epistemic-chat-ics-emmu-kv` (`emmu-direct-arena`) directly into the
-;;; live IDWR chat worker (`full-rt-rpc.ss`), plus multi-turn thinking hygiene.
+;;; Live-chat adapter wiring `Runtime.InferenceContext` (`OrgBabelGqlCompressor.`,
+;;; `ics-org-gql-store`, `ics-org-gql-dual-channel-jump!`, `org-contract-bridge`),
+;;; `Runtime.EmmuKv` (`emmu-direct-arena`), `O(|qterms|)` inverted postings retrieval,
+;;; zero-invalidation append-only ICS delta mounting (`ICM-1/2`), bounded LRU
+;;; multi-branch conversation workspaces (`ICM-3`), and `EF-9` cut-sufficient
+;;; episodic reasoning memory association (`ICM-4`) into the live IDWR worker.
 ;;;
-;;; Zero duplicated Org parsers, zero duplicated GQL stores, zero duplicated
-;;; EMUU-KV arena code, zero C/FFI, zero top-level mutable globals.
+;;; Zero duplicated Org parsers, zero duplicated GQL stores, zero C/FFI,
+;;; zero top-level mutable globals.
 
 (import (only-in :std/list/list filter)
         (only-in :clan/poo/object .@ .o)
@@ -19,15 +21,18 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string c4-stable-sort)
         (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
-                 chat-context-idf-term-weight
                  chat-context-continue-encoded-cap
                  chat-context-post-fold-tokens-within-ring?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
-                 live-fold-reuse-cached-prefix?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+                 ics-delta-select-new-ids
+                 ics-delta-candidate-salient?
+                 ics-delta-preserve-turn0-mode)
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-pack-virtual-cut-spans ef-physical-spans-bounded?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
                  ChatContextPrefillSpec.)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-ics-kv-memory
+                 ChatIcsKvMemorySpec.)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  mg-parse-turns-wire)
         :tao3k/kontinuum/runtime/inference-context/ics-types
@@ -42,7 +47,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank? certified-super32-bank-set-org-anchors!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 str-find-sub))
+                 str-find-sub)
+        "ics-inverted-index.ss"
+        "ics-multiturn-memory.ss")
 
 (export
   (struct-out slot-emmu-org-gql-state)
@@ -55,23 +62,30 @@
   slot-emmu-org-gql-stats)
 
 (defstruct slot-emmu-org-gql-state
-  ((gql-store         : :t)       ;; `ics-org-gql-store` from `Runtime.InferenceContext`
-   (emmu-arena        : :t)       ;; `emmu-direct-arena` from `Runtime.EmmuKv`
-   (arena-cap         : :fixnum)
-   (next-slot         : :fixnum)
-   (emmu-slots        : :fixnum)
-   (published-digs    : :t)       ;; hash-table `digest -> node-id`
-   (archived-toks     : :fixnum)
-   (folded-turns      : :fixnum)
-   (folded-sections   : :fixnum)
-   (focal-mounted     : :fixnum)
-   (gql-writebacks    : :fixnum)
-   (thinking-rewinds  : :fixnum)
-   (last-ratio-pct    : :fixnum)
-   (last-focal-spans  : :list)
-   (last-budget       : :fixnum)
-   (v2p-spans         : :list)    ;; 1000M-scale virtual->physical `EMMU-KV` page table
-   (v2p-bounded?      : :boolean))
+  ((gql-store           : :t)       ;; active branch `ics-org-gql-store`
+   (emmu-arena          : :t)       ;; `emmu-direct-arena` from `Runtime.EmmuKv`
+   (arena-cap           : :fixnum)
+   (next-slot           : :fixnum)
+   (emmu-slots          : :fixnum)
+   (published-digs      : :t)       ;; active branch hash-table
+   (archived-toks       : :fixnum)
+   (folded-turns        : :fixnum)
+   (folded-sections     : :fixnum)
+   (focal-mounted       : :fixnum)
+   (gql-writebacks      : :fixnum)
+   (thinking-rewinds    : :fixnum)
+   (last-ratio-pct      : :fixnum)
+   (last-focal-spans    : :list)
+   (last-budget         : :fixnum)
+   (v2p-spans           : :list)    ;; 1000M-scale virtual->physical `EMMU-KV` page table
+   (v2p-bounded?        : :boolean)
+   (branch-pool         : ics-branch-pool)
+   (delta-exact-reuses  : :fixnum)
+   (delta-append-mounts : :fixnum)
+   (ceiling-compactions : :fixnum)
+   (episodic-injects    : :fixnum)
+   (episodic-skips      : :fixnum)
+   (inverted-queries    : :fixnum))
   final: #t)
 
 (def (%put-u64-le! (dst : :u8vector) (off : :fixnum) (val : :integer)) => :void
@@ -92,9 +106,6 @@
     (%put-u64-le! out 0 (c4-fnv1a-64-string (string-append "gh0|" dig)))
     (%put-u64-le! out 8 (c4-fnv1a-64-string (string-append "gh1|" dig)))
     out))
-
-(def (%est-toks (s : :string)) => :fixnum
-  (fxmax 1 (fxquotient (fx+ (u8vector-length (string->utf8 s)) 2) 3)))
 
 (def (%trim-leading-ws (s : :string)) => :string
   (let ((n (string-length s)))
@@ -121,26 +132,6 @@
                                  p2 (if (string? (cdr rc)) (:- (cdr rc) :string) "")))
                 turns))))
 
-(def (%ident-char? (c : :char)) => :boolean
-  (let ((b (char->integer c)))
-    (or (and (fx>= b 48) (fx<= b 57)) (and (fx>= b 65) (fx<= b 90))
-        (and (fx>= b 97) (fx<= b 122)) (fx= b 45) (fx= b 95) (fx>= b 128))))
-
-(def (%query-terms (text : :string)) => :list
-  (let ((n (string-length text)) (seen (make-hash-table)))
-    (let lp ((i 0) (acc '()) (cnt 0))
-      (cond
-        ((or (fx>= i n) (fx>= cnt 64)) acc)
-        ((not (%ident-char? (string-ref text i))) (lp (fx+ i 1) acc cnt))
-        (else
-         (let lp2 ((j (fx+ i 1)))
-           (if (and (fx< j n) (%ident-char? (string-ref text j)))
-             (lp2 (fx+ j 1))
-             (let ((tok (if (fx>= (fx- j i) 3) (string-downcase (substring text i j)) "")))
-               (if (and (fx>= (fx- j i) 3) (not (hash-get seen tok)))
-                 (begin (hash-put! seen tok #t) (lp j (cons tok acc) (fx+ cnt 1)))
-                 (lp j acc cnt))))))))))
-
 (def (%term-hit-score (qterms : :list) (text : :string)) => :fixnum
   (if (null? qterms)
     0
@@ -158,8 +149,7 @@
   (or (and (fx>= (string-length text) 2) (string=? (substring text 0 2) "* "))
       (let ((p (str-find-sub text "\n* "))) (and (fixnum? p) (fx>= p 0)))))
 
-;; Extract focused query substring from the trailing question line/window of a prompt
-;; (avoids poisoning query terms with leading boilerplate of a huge pasted document).
+;; Extract focused query substring from the trailing question line/window of a prompt.
 (def (%extract-query-focus (text : :string)) => :string
   (let* ((n    (string-length text))
          (wlen (:- (.@ ChatContextPrefillSpec. query-tail-window-chars) :fixnum))
@@ -167,7 +157,6 @@
          (tn   (string-length tail)))
     (if (fx<= n wlen)
       text
-      ;; Prefer the final non-empty paragraph/line when the user appended a question after a huge paste.
       (let find-end ((j (fx- tn 1)))
         (cond
           ((fx< j 0) tail)
@@ -182,10 +171,7 @@
                   (if (fx>= (string-length seg) 12) seg tail)))
                (else (find-nl (fx- i 1)))))))))))
 
-;; Direct `O(N)` star-topology section projection (`LCC-5`) for huge plain-text pastes:
-;; constructs `ics-org-element-section-spec` records + lightweight POO scanned stub in a
-;; single linear pass (bypassing redundant `org-scan-projection-document` re-parsing of
-;; synthetic headers!) while preserving 100% Stratum-0 root + Stratum-1 star topology.
+;; Direct `O(N)` star-topology section projection for huge plain-text pastes.
 (def (%plain-text->section-specs (turn-idx : :fixnum) (path : :string) (text : :string))
   (let* ((n        (string-length text))
          (chunk-sz (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum))
@@ -204,7 +190,7 @@
                (cid    (string-append "t" (number->string turn-idx) "-s" (number->string k)))
                (title  (string-append "Section " (number->string k)))
                (seg    (substring text pos end))
-               (blen   (u8vector-length (string->utf8 seg)))
+               (blen   (ics-utf8-byte-length seg))
                (bend   (fx+ boff blen))
                (rtxt   (string-append "* " title "\n" seg "\n"))
                (rdig   (number->string (c4-fnv1a-64-string rtxt)))
@@ -214,38 +200,7 @@
                          '() '() 'L3 #f boff bend cdig rdig rtxt)))
           (lp end bend (fx+ k 1) (cons spec acc)))))))
 
-;; Compute IDF-weighted relevance score for each Org section (`LCP-5` / `[RED-NEG-LCP-3]`):
-;; Ubiquitous boilerplate appearing in > `idf-boilerplate-max-df-pct`% of sections gets weight 0;
-;; rare/unique focal evidence (e.g. a vault key or identifier) gets maximum weight.
-(def (%idf-score-specs (specs : :list) (qterms : :list)) => :list
-  (let* ((n-sec   (length specs))
-         (max-dfp (:- (.@ ChatContextPrefillSpec. idf-boilerplate-max-df-pct) :fixnum))
-         (lowers  (map (lambda (s) (string-downcase (ics-org-element-section-spec-raw-text s))) specs))
-         (df-ht   (make-hash-table)))
-    (for-each
-      (lambda (term)
-        (let ((df (let lp ((xs lowers) (c 0))
-                    (if (null? xs) c
-                      (let ((p (str-find-sub (car xs) term)))
-                        (lp (cdr xs) (if (and (fixnum? p) (fx>= p 0)) (fx+ c 1) c)))))))
-          (hash-put! df-ht term (chat-context-idf-term-weight df n-sec (string-length term) max-dfp))))
-      qterms)
-    (let lp ((ss specs) (ls lowers) (acc '()))
-      (if (null? ss)
-        (reverse acc)
-        (let ((sc (let tlp ((ts qterms) (sum 0))
-                    (if (null? ts) sum
-                      (let* ((t (car ts)) (w (or (hash-get df-ht t) 0)))
-                        (if (fx<= w 0)
-                          (tlp (cdr ts) sum)
-                          (let ((p (str-find-sub (car ls) t)))
-                            (tlp (cdr ts) (if (and (fixnum? p) (fx>= p 0)) (fx+ sum w) sum)))))))))
-          (lp (cdr ss) (cdr ls)
-              (cons (cons (ics-org-element-section-spec-id (car ss)) sc) acc)))))))
-
-;; Coalesce contiguous runs of non-L3/L2 folded stubs (`LCP-10` / `[RED-NEG-LCP-8]`)
-;; so 10k-1M word pastes stay strictly `O(max-l3-seeds)` tokens instead of emitting
-;; `O(N)` repetitive L1 stub lines (~28 BPE tokens each).
+;; Coalesce contiguous runs of non-L3/L2 folded stubs so 10k-1000M pastes stay `O(max-l3-seeds)`.
 (def (%coalesce-projected-specs (pspecs : :list) (keep-ids : :list) (max-contig : :fixnum)) => :string
   (let ((keep-ht (make-hash-table))
         (cap     (fxmax 1 max-contig)))
@@ -273,89 +228,164 @@
               (lp (cdr xs) '() (cons (ics-org-element-section-spec-raw-text sp) (flush-run run-rev acc)))
               (lp (cdr xs) (cons sp run-rev) acc))))))))
 
-;; Compress an oversized Org or plain-text turn strictly via `Runtime.InferenceContext`
-;; (`org-scan-projection-document` -> `ics-extract-org-element-sections-from-scanned` -> `ics-compress-org-babel-gql`).
-;; Reuses cached `(scanned . specs)` in `cache-ht` across Turn 2..N so huge pasted turns
-;; are scanned once (`O(1)` re-folding on follow-ups!).
-(def (%compress-turn-via-ics (turn-idx : :fixnum) (body : :string) (qterms : :list) (cache-ht #f))
+;; Ensure `(scanned specs inv-idx)` is built once per oversized turn and cached in `ws.published-digs`.
+(def (%ensure-turn-ics-index! (ws : ics-branch-workspace) (turn-idx : :fixnum)
+                              (body : :string) (turn-dig : :string) (fthresh : :fixnum))
+  (let* ((path     (string-append "chat/turn-" (number->string turn-idx) ".org"))
+         (cache-ht (ics-branch-workspace-published-digs ws))
+         (ckey     (string-append "__org__|" (number->string turn-idx) "|" turn-dig))
+         (cached   (hash-ref cache-ht ckey #f)))
+    (if (vector? cached)
+      (values path ckey (vector-ref cached 0) (vector-ref cached 1) (vector-ref cached 2))
+      (let* ((scan-org (lambda (src)
+                         (let* ((sc (org-scan-projection-document src))
+                                (sp (ics-extract-org-element-sections-from-scanned sc path)))
+                           (values sc sp))))
+             (bad-org? (lambda (sp)
+                         (or (fx< (length sp) 3)
+                             (let lp ((xs sp))
+                               (and (pair? xs)
+                                    (or (fx> (ics-fast-est-toks (ics-org-element-section-spec-raw-text (car xs)))
+                                             (fx* fthresh 2))
+                                        (lp (cdr xs)))))))))
+        (let-values (((sc sp)
+                      (if (%has-org-headlines? body)
+                        (let-values (((sc0 sp0) (scan-org body)))
+                          (if (bad-org? sp0)
+                            (%plain-text->section-specs turn-idx path body)
+                            (values sc0 sp0)))
+                        (%plain-text->section-specs turn-idx path body))))
+          (let ((inv (ics-build-section-inverted-index sp)))
+            (when (fx< (hash-length cache-ht) 64)
+              (hash-put! cache-ht ckey (vector sc sp inv)))
+            (values path ckey sc sp inv)))))))
+
+;; Zero-invalidation ICS turn folding & append-only delta mounting (`ICM-1/2/5`):
+;;   - Returns `(values eff-body delta-str folded-cnt pct ancs mode)` where `mode` is
+;;     `'exact-prefix-reuse`, `'append-only-delta`, `'cold-fold`, `'compacted`, or `'raw`.
+(def (%fold-or-delta-turn-via-ics!
+       (st : slot-emmu-org-gql-state) (ws : ics-branch-workspace)
+       (turn-idx : :fixnum) (is-active-turn? : :boolean)
+       (body : :string) (turn-dig : :string) (qterms : :list) (qfocus : :string)
+       (other-turns-toks : :fixnum) (max-seq : :fixnum))
   (let* ((fthresh  (:- (.@ ChatContextPrefillSpec. oversized-turn-fold-threshold-toks) :fixnum))
          (max-s    (:- (.@ ChatContextPrefillSpec. max-l3-seed-sections) :fixnum))
          (max-stub (:- (.@ ChatContextPrefillSpec. max-contiguous-l1-stubs) :fixnum))
-         (path     (string-append "chat/turn-" (number->string turn-idx) ".org"))
-         (ckey     (and (hash-table? cache-ht)
-                        (string-append "__org__|" (number->string turn-idx) "|"
-                                       (number->string (c4-fnv1a-64-string body) 16))))
-         (cached   (and ckey (hash-get cache-ht ckey)))
-         (scan-org (lambda (src)
-                     (let* ((sc (org-scan-projection-document src))
-                            (sp (ics-extract-org-element-sections-from-scanned sc path)))
-                       (values sc sp))))
-         (bad-org? (lambda (sp)
-                     (or (fx< (length sp) 3)
-                         (let lp ((xs sp))
-                           (and (pair? xs)
-                                (or (fx> (%est-toks (ics-org-element-section-spec-raw-text (car xs)))
-                                         (fx* fthresh 2))
-                                    (lp (cdr xs)))))))))
-    (let-values (((scanned specs)
-                  (if (pair? cached)
-                    (values (car cached) (cdr cached))
-                    (let-values (((sc sp)
-                                  (if (%has-org-headlines? body)
-                                    (let-values (((sc0 sp0) (scan-org body)))
-                                      (if (bad-org? sp0)
-                                        (%plain-text->section-specs turn-idx path body)
-                                        (values sc0 sp0)))
-                                    (%plain-text->section-specs turn-idx path body))))
-                      (when (and ckey (fx< (hash-length cache-ht) 64))
-                        (hash-put! cache-ht ckey (cons sc sp)))
-                      (values sc sp)))))
+         (max-dfp  (:- (.@ ChatContextPrefillSpec. idf-boilerplate-max-df-pct) :fixnum))
+         (max-dsec (:- (.@ ChatIcsKvMemorySpec. max-delta-sections-per-turn) :fixnum))
+         (hroom    (:- (.@ ChatIcsKvMemorySpec. delta-ring-headroom-pct) :fixnum))
+         (cache-ht (ics-branch-workspace-published-digs ws)))
+    (let-values (((path ckey scanned specs inv)
+                  (%ensure-turn-ics-index! ws turn-idx body turn-dig fthresh)))
       (if (fx< (length specs) 3)
-        (values body 0 100 '())
-        (let* ((scored (c4-stable-sort (%idf-score-specs specs qterms)
-                                       (lambda (a b) (fx> (cdr a) (cdr b)))))
+        (values body "" 0 100 '() 'raw)
+        (let* ((_iq    (set! (slot-emmu-org-gql-state-inverted-queries st)
+                             (fx+ (slot-emmu-org-gql-state-inverted-queries st) 1)))
+               (scored (ics-inverted-index-score inv qterms max-dfp))
                (pos-s  (let lp ((xs scored) (k 0) (acc '()))
                          (if (or (null? xs) (fx>= k max-s))
                            (reverse acc)
-                           (if (fx> (cdar xs) 0)
-                             (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc))
-                             (lp (cdr xs) k acc)))))
-               ;; When no rare query hit exists (e.g. generic "summarize"), pick Stratum-0 + tail section.
-               (seeds  (if (pair? pos-s)
-                         pos-s
-                         (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
-               (fkey   (and ckey (string-append "__fold__|" ckey)))
-               (fprev  (and fkey (hash-get cache-ht fkey))))
-          (if (and (vector? fprev)
-                   (live-fold-reuse-cached-prefix? #t (vector-ref fprev 0) seeds))
-            (values (vector-ref fprev 1) (vector-ref fprev 2) (vector-ref fprev 3) (vector-ref fprev 4))
-            (let ((rcpt (ics-compress-org-babel-gql
-                          #f (list (cons path scanned)) specs
-                          gql-seed-ids: seeds
-                          gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
-                          gql-max-hops: 2)))
+                           (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc)))))
+               (fkey   (string-append "__fold__|" ckey))
+               (fprev  (hash-ref cache-ht fkey #f)))
+          (if (and (not is-active-turn?) (vector? fprev))
+            ;; Historical oversized turn already folded & cached in GPU KV!
+            ;; Decide between `'exact-prefix-reuse`, `'append-only-delta`, or `'atomic-reproject-compact`.
+            (let* ((base-txt  (:- (vector-ref fprev 1) :string))
+                   (base-fcnt (:- (vector-ref fprev 2) :fixnum))
+                   (base-pct  (:- (vector-ref fprev 3) :fixnum))
+                   (base-ancs (vector-ref fprev 4))
+                   (cum-ids   (let ((m (ics-branch-mounted-ids ws ckey)))
+                                (if (pair? m) m (vector-ref fprev 0))))
+                   (top-sc    (if (pair? scored) (:- (cdar scored) :fixnum) 0))
+                   (salient   (map car (filter (lambda (p) (ics-delta-candidate-salient? (:- (cdr p) :fixnum) top-sc)) scored)))
+                   (delta-ids (ics-delta-select-new-ids cum-ids salient max-dsec))
+                   (delta-str (ics-format-delta-sections inv delta-ids))
+                   (delta-tk  (if (fx> (string-length delta-str) 0) (ics-fast-est-toks delta-str) 0))
+                   (cur-toks  (fx+ other-turns-toks (ics-fast-est-toks base-txt)))
+                   (mode      (ics-delta-preserve-turn0-mode
+                                #t #f (length delta-ids) cur-toks delta-tk 128
+                                max-seq 0 max-dsec hroom)))
+              (cond
+                ((eq? mode 'exact-prefix-reuse)
+                 (set! (slot-emmu-org-gql-state-delta-exact-reuses st)
+                       (fx+ (slot-emmu-org-gql-state-delta-exact-reuses st) 1))
+                 (values base-txt "" base-fcnt base-pct base-ancs 'exact-prefix-reuse))
+                ((eq? mode 'append-only-delta)
+                 (ics-branch-mounted-add! ws ckey delta-ids)
+                 (set! (slot-emmu-org-gql-state-delta-append-mounts st)
+                       (fx+ (slot-emmu-org-gql-state-delta-append-mounts st) 1))
+                 (values base-txt delta-str base-fcnt base-pct base-ancs 'append-only-delta))
+                (else
+                 ;; Ring ceiling reached (`ICM-5`): atomic re-projection around active seeds.
+                 (let* ((seeds (if (pair? pos-s)
+                                 pos-s
+                                 (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
+                        (rcpt  (ics-compress-org-babel-gql
+                                 #f (list (cons path scanned)) specs
+                                 gql-seed-ids: seeds
+                                 gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
+                                 gql-max-hops: 2)))
+                   (if (not (ics-babel-gql-compression-receipt-admitted? rcpt))
+                     (values base-txt "" base-fcnt base-pct base-ancs 'exact-prefix-reuse)
+                     (let* ((pspecs  (ics-babel-gql-compression-receipt-projected-specs rcpt))
+                            (l3-ids  (ics-babel-gql-compression-receipt-l3-ids rcpt))
+                            (l2-ids  (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))
+                            (mounted (append l3-ids l2-ids))
+                            (folded  (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
+                                          (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
+                                          (length l2-ids)))
+                            (pct     (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
+                            (ancs    (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
+                            (joined  (%coalesce-projected-specs pspecs mounted max-stub)))
+                       (hash-put! cache-ht fkey (vector mounted joined folded pct ancs))
+                       (ics-branch-mounted-reset! ws ckey mounted)
+                       (ics-branch-journal-clear! ws)
+                       (set! (slot-emmu-org-gql-state-ceiling-compactions st)
+                             (fx+ (slot-emmu-org-gql-state-ceiling-compactions st) 1))
+                       (values joined "" folded pct ancs 'compacted)))))))
+            ;; Cold Turn 1 fold (or active oversized turn).
+            (let* ((seeds (if (pair? pos-s)
+                            pos-s
+                            (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
+                   (rcpt  (ics-compress-org-babel-gql
+                            #f (list (cons path scanned)) specs
+                            gql-seed-ids: seeds
+                            gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
+                            gql-max-hops: 2)))
               (if (not (ics-babel-gql-compression-receipt-admitted? rcpt))
-                (values body 0 100 '())
-                (let* ((pspecs   (ics-babel-gql-compression-receipt-projected-specs rcpt))
-                       (l3-ids   (ics-babel-gql-compression-receipt-l3-ids rcpt))
-                       (l2-ids   (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))
-                       (folded   (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
-                                      (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
-                                      (length l2-ids)))
-                       (pct      (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
-                       (ancs     (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
-                       (joined   (%coalesce-projected-specs pspecs (append l3-ids l2-ids) max-stub)))
-                  (when (and fkey (fx< (hash-length cache-ht) 64))
-                    (hash-put! cache-ht fkey (vector (append l3-ids l2-ids) joined folded pct ancs)))
-                  (values joined folded pct ancs))))))))))
+                (values body "" 0 100 '() 'raw)
+                (let* ((pspecs  (ics-babel-gql-compression-receipt-projected-specs rcpt))
+                       (l3-ids  (ics-babel-gql-compression-receipt-l3-ids rcpt))
+                       (l2-ids  (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))
+                       (mounted (append l3-ids l2-ids))
+                       (folded  (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
+                                     (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
+                                     (length l2-ids)))
+                       (pct     (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
+                       (ancs    (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
+                       (joined0 (%coalesce-projected-specs pspecs mounted max-stub))
+                       ;; Preserve trailing user question verbatim inside cached Turn-0 prefix
+                       ;; so Turn 2..N replays the exact Turn-1 token sequence (100% KV LCP!).
+                       (joined  (if (and is-active-turn? (fx> (string-length qfocus) 0)
+                                         (not (str-find-sub joined0 qfocus)))
+                                  (string-append joined0 "\n" qfocus)
+                                  joined0)))
+                  (when (fx< (hash-length cache-ht) 64)
+                    (hash-put! cache-ht fkey (vector mounted joined folded pct ancs)))
+                  (ics-branch-mounted-reset! ws ckey mounted)
+                  (values joined "" folded pct ancs 'cold-fold))))))))))
 
 (def (create-slot-emmu-org-gql-state (arena-cap : :fixnum := 256)) => slot-emmu-org-gql-state
-  (make-slot-emmu-org-gql-state
-    (create-ics-org-gql-store)
-    (emmu-arena-create-direct arena-cap)
-    arena-cap 0 0
-    (make-hash-table)
-    0 0 0 0 0 0 100 '() 0 '() #t))
+  (let* ((max-br (:- (.@ ChatIcsKvMemorySpec. max-branch-roots) :fixnum))
+         (pool   (ics-branch-pool-create max-br)))
+    (make-slot-emmu-org-gql-state
+      (create-ics-org-gql-store)
+      (emmu-arena-create-direct arena-cap)
+      arena-cap 0 0
+      (make-hash-table)
+      0 0 0 0 0 0 100 '() 0 '() #t
+      pool 0 0 0 0 0 0)))
 
 (def (slot-emmu-org-gql-close! st-opt) => :void
   (when (slot-emmu-org-gql-state? st-opt)
@@ -366,11 +396,10 @@
   (void))
 
 (def (%ingest-turn-into-ics! (st : slot-emmu-org-gql-state) (idx : :fixnum)
-                             (role : :string) (body : :string) (est : :fixnum)) => :string
-  (let* ((dig (number->string (c4-fnv1a-64-string (string-append role "|" body)) 16))
-         (key (string-append (number->string idx) "|" dig))
+                             (role : :string) (body : :string) (dig : :string) (est : :fixnum)) => :string
+  (let* ((key (string-append (number->string idx) "|" dig))
          (nid (string-append "turn-" (number->string idx)))
-         (hit (hash-get (slot-emmu-org-gql-state-published-digs st) key)))
+         (hit (hash-ref (slot-emmu-org-gql-state-published-digs st) key #f)))
     (if hit
       hit
       (let* ((store (slot-emmu-org-gql-state-gql-store st))
@@ -395,9 +424,7 @@
               (fx+ (slot-emmu-org-gql-state-archived-toks st) est))
         nid))))
 
-;; Hard post-fold BPE ring closure (`LCP-11b` / `[RED-NEG-LCP-10]`):
-;; guarantees emitted wire NEVER exceeds `continue-encoded-cap(max-seq)` even under
-;; adversarial 1:1 CJK/hex/punctuation BPE expansion.
+;; Hard post-fold BPE ring closure guaranteeing emitted wire stays inside `continue-encoded-cap(max-seq)`.
 (def (%shrink-turn-body (body : :string) (keep-chars : :fixnum) (qfocus : :string)) => :string
   (let ((n (string-length body)))
     (if (fx<= n keep-chars)
@@ -417,8 +444,7 @@
          (measure (lambda (w)
                     (if (procedure? encode-len-fn)
                       (:- (encode-len-fn w) :fixnum)
-                      (let ((raw-b (u8vector-length (string->utf8 w))))
-                        ;; Conservative upper bound when no tokenizer is supplied (~1.6 bytes/tok for CJK/hex)
+                      (let ((raw-b (ics-utf8-byte-length w)))
                         (fxmax 1 (fxquotient (fx+ raw-b 1) 2)))))))
     (let lp ((ts turns) (iter 0))
       (let* ((wire (slot-emmu-encode-turns-wire ts))
@@ -426,7 +452,6 @@
         (if (or (chat-context-post-fold-tokens-within-ring? tlen max-seq) (fx>= iter 16) (null? ts))
           wire
           (let* ((nt  (length ts))
-                 ;; Find longest non-system turn (or longest turn if all system)
                  (bi  (let f ((xs ts) (i 0) (best -1) (blen -1))
                         (if (null? xs)
                           (if (fx>= best 0) best 0)
@@ -438,7 +463,6 @@
                  (cur-b  (cdr (list-ref ts bi)))
                  (cur-ln (string-length cur-b)))
             (if (and (fx> nt 2) (fx> bi 0) (fx< bi (fx- nt 1)) (fx<= cur-ln 256))
-              ;; Drop oldest interior filler turn when all remaining bodies are already short
               (lp (let rm ((xs ts) (i 0) (acc '()))
                     (if (null? xs) (reverse acc)
                       (rm (cdr xs) (fx+ i 1) (if (fx= i 1) acc (cons (car xs) acc)))))
@@ -464,6 +488,9 @@
          (nt        (length raw-turns))
          (fpct      (:- (.@ ChatContextPrefillSpec. focal-budget-pct) :fixnum))
          (fthresh   (:- (.@ ChatContextPrefillSpec. oversized-turn-fold-threshold-toks) :fixnum))
+         (max-ep    (:- (.@ ChatIcsKvMemorySpec. max-episodic-turns) :fixnum))
+         (max-inj   (:- (.@ ChatIcsKvMemorySpec. max-episodic-inject) :fixnum))
+         (max-sumc  (:- (.@ ChatIcsKvMemorySpec. max-episodic-summary-chars) :fixnum))
          (budget    (fxmax 256 (fxquotient (fx* max-seq fpct) 100)))
          (rewinds   0)
          (clean-ts  (let lp ((xs raw-turns) (i 0) (acc '()))
@@ -479,32 +506,29 @@
     (set! (slot-emmu-org-gql-state-thinking-rewinds st)
           (fx+ (slot-emmu-org-gql-state-thinking-rewinds st) rewinds))
     (set! (slot-emmu-org-gql-state-last-budget st) budget)
-    ;; Reset per-conversation GQL graph whenever the conversation root (turn 0) changes.
-    (when (pair? clean-ts)
-      (let* ((rc0 (car clean-ts))
-             (d0  (number->string (c4-fnv1a-64-string (string-append (car rc0) "|" (cdr rc0))) 16))
-             (ht  (slot-emmu-org-gql-state-published-digs st))
-             (prv (hash-get ht "__turn0__")))
-        (when (and prv (not (string=? prv d0)))
-          (hash-clear! ht)
-          (set! (slot-emmu-org-gql-state-gql-store st) (create-ics-org-gql-store)))
-        (hash-put! ht "__turn0__" d0)))
-    (let* ((nids    (let lp ((xs clean-ts) (i 0) (acc '()))
-                      (if (null? xs) (reverse acc)
-                        (let* ((rc (car xs)) (est (%est-toks (cdr rc))))
-                          (lp (cdr xs) (fx+ i 1) (cons (%ingest-turn-into-ics! st i (car rc) (cdr rc) est) acc))))))
-           (ests    (map (lambda (rc) (%est-toks (cdr rc))) clean-ts))
+    ;; Compute single-pass `(dig, est)` per turn (0 multi-MB string->utf8 allocations).
+    (let* ((digs (map (lambda (rc) (number->string (c4-fnv1a-64-string (string-append (car rc) "|" (cdr rc))) 16)) clean-ts))
+           (ests (map (lambda (rc) (ics-fast-est-toks (cdr rc))) clean-ts))
+           (d0   (if (pair? digs) (car digs) "empty"))
+           (ws   (let-values (((w _hit?) (ics-branch-pool-select! (slot-emmu-org-gql-state-branch-pool st) d0 1 0)))
+                   (set! (slot-emmu-org-gql-state-gql-store st) (ics-branch-workspace-gql-store w))
+                   (set! (slot-emmu-org-gql-state-published-digs st) (ics-branch-workspace-published-digs w))
+                   w))
+           (nids (let lp ((xs clean-ts) (ds digs) (es ests) (i 0) (acc '()))
+                   (if (null? xs) (reverse acc)
+                     (let ((rc (car xs)))
+                       (lp (cdr xs) (cdr ds) (cdr es) (fx+ i 1)
+                           (cons (%ingest-turn-into-ics! st i (car rc) (cdr rc) (car ds) (car es)) acc))))))
            (est-tot (let lp ((xs ests) (s 0)) (if (null? xs) s (lp (cdr xs) (fx+ s (car xs))))))
            (clean-wire (if (fx> rewinds 0) (slot-emmu-encode-turns-wire clean-ts) turns-str))
            (big-doc? (let lp ((xs ests)) (and (pair? xs) (or (fx> (car xs) fthresh) (lp (cdr xs))))))
-           ;; Only measure full pre-fold BPE when est-tot <= budget and no oversized turn exists;
-           ;; avoids 15-30s redundant CPU BPE tokenization on 10k-100k word raw documents!
            (tot-est (if (and (procedure? encode-len-fn) (fx<= est-tot budget) (not big-doc?))
                       (fxmax est-tot (:- (encode-len-fn clean-wire) :fixnum))
                       est-tot))
            (last-q  (if (pair? clean-ts) (cdr (list-ref clean-ts (fx- nt 1))) ""))
            (qfocus  (%extract-query-focus last-q))
-           (qterms  (%query-terms qfocus)))
+           (qterms  (ics-extract-query-terms qfocus 64)))
+      (ics-branch-record-episodic-pairs! ws clean-ts nids nids max-ep max-sumc)
       (if (and (fx<= tot-est budget) (not big-doc?))
         (begin
           (set! (slot-emmu-org-gql-state-focal-mounted st) nt)
@@ -512,23 +536,49 @@
                 (let lp ((xs ests) (off 0) (acc '()))
                   (if (null? xs) (reverse acc) (lp (cdr xs) (fx+ off (car xs)) (cons (cons off (fx+ off (car xs))) acc)))))
           (values clean-wire 0 nt))
-        ;; Delegate oversized pasted turn folding to `OrgBabelGqlCompressor.` (`ics-compress-org-babel-gql`)
-        ;; and multi-turn focal selection to `ics-org-gql-dual-channel-jump!`.
         (let* ((eff-bodies (list->vector (map cdr clean-ts)))
-               (f-sec 0) (last-pct 100))
-          (do ((i 0 (fx+ i 1))) ((fx>= i nt))
-            (when (fx> (list-ref ests i) fthresh)
-              (let-values (((fb fcnt pct _ancs) (%compress-turn-via-ics i (vector-ref eff-bodies i) qterms (slot-emmu-org-gql-state-published-digs st))))
-                (when (fx> fcnt 0)
-                  ;; Keep user's trailing question verbatim if folded turn is the active query turn!
-                  (let ((out-b (if (and (fx= i (fx- nt 1)) (fx> (string-length qfocus) 0)
-                                        (not (str-find-sub fb qfocus)))
-                                 (string-append fb "\n" qfocus)
-                                 fb)))
-                    (vector-set! eff-bodies i out-b)
+               (f-sec 0) (last-pct 100) (compacted? #f) (new-deltas '()))
+          ;; 1. Deterministically replay any previously journaled append-only deltas on prior turns
+          ;;    so stateless OpenAI clients reproduce 100% byte-identical GPU KV prefixes (`ICM-1`).
+          (do ((i 0 (fx+ i 1))) ((fx>= i (fx- nt 1)))
+            (let ((jpfx (ics-branch-journal-lookup ws i (list-ref digs i))))
+              (when (and (string? jpfx) (fx> (string-length jpfx) 0))
+                (vector-set! eff-bodies i (string-append jpfx (vector-ref eff-bodies i))))))
+          ;; 2. Compute non-oversized turns' token budget once, then fold/delta oversized turns.
+          (let ((other-toks
+                  (let lp ((i 0) (s 0))
+                    (if (fx>= i nt) s
+                      (lp (fx+ i 1)
+                          (if (fx> (list-ref ests i) fthresh)
+                            s (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+              (when (fx> (list-ref ests i) fthresh)
+                (let-values (((fb dstr fcnt pct _ancs mode)
+                              (%fold-or-delta-turn-via-ics!
+                                st ws i (fx= i (fx- nt 1))
+                                (vector-ref eff-bodies i) (list-ref digs i)
+                                qterms qfocus other-toks max-seq)))
+                  (when (eq? mode 'compacted) (set! compacted? #t))
+                  (when (fx> (string-length dstr) 0)
+                    (set! new-deltas (cons dstr new-deltas)))
+                  (when (fx> fcnt 0)
+                    (vector-set! eff-bodies i fb)
                     (set! f-sec (fx+ f-sec fcnt))
                     (set! last-pct pct))))))
-          (let* ((eff-tot (let lp ((i 0) (s 0)) (if (fx>= i nt) s (lp (fx+ i 1) (fx+ s (%est-toks (vector-ref eff-bodies i)))))))
+          ;; 3. Attach newly woken ICS L3 focal delta(s) cleanly onto Turn `nt - 1` and journal them
+          ;;    (or replay exact journal if client retried the identical Turn `nt - 1`).
+          (when (fx> nt 1)
+            (let* ((li     (fx- nt 1))
+                   (ldig   (list-ref digs li))
+                   (jprev  (ics-branch-journal-lookup ws li ldig))
+                   (dcomb  (cond
+                             ((and (string? jprev) (fx> (string-length jprev) 0)) jprev)
+                             ((pair? new-deltas) (apply string-append (reverse new-deltas)))
+                             (else ""))))
+              (when (fx> (string-length dcomb) 0)
+                (vector-set! eff-bodies li (string-append dcomb (vector-ref eff-bodies li)))
+                (unless jprev (ics-branch-journal-record! ws li ldig dcomb)))))
+          (let* ((eff-tot (let lp ((i 0) (s 0)) (if (fx>= i nt) s (lp (fx+ i 1) (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))
                  (keep-v  (make-vector nt (fx<= eff-tot budget)))
                  (wb-cnt  0))
             (unless (fx<= eff-tot budget)
@@ -556,17 +606,39 @@
                 (do ((i 0 (fx+ i 1))) ((fx>= i nt))
                   (let* ((role (car (list-ref clean-ts i)))
                          (nid  (list-ref nids i))
-                         (tk   (%est-toks (vector-ref eff-bodies i))))
+                         (tk   (ics-fast-est-toks (vector-ref eff-bodies i))))
                     (when (or (string=? role "system") (fx>= i (fx- nt 2))
                               (and (member nid mounted) (fx<= (fx+ used tk) budget)))
                       (vector-set! keep-v i #t)
                       (set! used (fx+ used tk)))))))
+            ;; 4. `EF-9` Cut-Sufficient Episodic Reasoning Memory Association (`ICM-4`):
+            ;;    Zero prompt bloat when all prior turns remain live in GPU KV; injects `<= 2`
+            ;;    causally relevant prior conclusions ONLY when turns were evicted or compacted!
+            (let* ((evicted? (or compacted?
+                                 (let lp ((i 0))
+                                   (and (fx< i nt) (or (not (vector-ref keep-v i)) (lp (fx+ i 1)))))))
+                   (mounted-txt (if evicted?
+                                  (let lp ((i 0) (acc '()))
+                                    (if (fx>= i (fx- nt 1)) (apply string-append (reverse acc))
+                                      (lp (fx+ i 1) (if (vector-ref keep-v i) (cons (vector-ref eff-bodies i) acc) acc))))
+                                  "")))
+              (when (fx> nt 1)
+                (let-values (((aug n-inj _em)
+                              (ics-branch-maybe-inject-episodic
+                                ws (vector-ref eff-bodies (fx- nt 1)) evicted? '() mounted-txt max-inj)))
+                  (if (fx> n-inj 0)
+                    (begin
+                      (vector-set! eff-bodies (fx- nt 1) aug)
+                      (set! (slot-emmu-org-gql-state-episodic-injects st)
+                            (fx+ (slot-emmu-org-gql-state-episodic-injects st) n-inj)))
+                    (set! (slot-emmu-org-gql-state-episodic-skips st)
+                          (fx+ (slot-emmu-org-gql-state-episodic-skips st) 1))))))
             (let ((folded-n 0) (mounted-n 0) (out-turns '()) (spans '()) (off 0))
               (do ((i 0 (fx+ i 1))) ((fx>= i nt))
                 (if (vector-ref keep-v i)
                   (let* ((role (car (list-ref clean-ts i)))
                          (body (vector-ref eff-bodies i))
-                         (tk   (%est-toks body)))
+                         (tk   (ics-fast-est-toks body)))
                     (set! mounted-n (fx+ mounted-n 1))
                     (set! spans (cons (cons off (fx+ off tk)) spans))
                     (set! off (fx+ off tk))
@@ -586,7 +658,7 @@
                            (let ((vl (list-ref ests i)))
                              (if (vector-ref keep-v i)
                                (lp (fx+ i 1) (+ vcur vl)
-                                   (cons (vector (list-ref nids i) vcur vl (%est-toks (vector-ref eff-bodies i))) acc))
+                                   (cons (vector (list-ref nids i) vcur vl (ics-fast-est-toks (vector-ref eff-bodies i))) acc))
                                (lp (fx+ i 1) (+ vcur vl) acc)))))))
                 (let-values (((v2p _ptot) (ef-pack-virtual-cut-spans v-ents 0)))
                   (set! (slot-emmu-org-gql-state-v2p-spans st) v2p)
@@ -616,18 +688,28 @@
 (def (slot-emmu-org-gql-stats st-opt) => :list
   (if (not (slot-emmu-org-gql-state? st-opt))
     '()
-    (let ((gs (slot-emmu-org-gql-state-gql-store st-opt)))
-      `((gql-nodes        . ,(if (ics-org-gql-store? gs) (ics-org-gql-node-count gs) 0))
-        (gql-edges        . ,(if (ics-org-gql-store? gs) (ics-org-gql-edge-count gs) 0))
-        (durable-bytes    . ,(if (ics-org-gql-store? gs) (ics-org-gql-durable-bytes gs) 0))
-        (emmu-slots       . ,(slot-emmu-org-gql-state-emmu-slots st-opt))
-        (archived-toks    . ,(slot-emmu-org-gql-state-archived-toks st-opt))
-        (folded-turns     . ,(slot-emmu-org-gql-state-folded-turns st-opt))
-        (folded-sections  . ,(slot-emmu-org-gql-state-folded-sections st-opt))
-        (focal-mounted    . ,(slot-emmu-org-gql-state-focal-mounted st-opt))
-        (gql-writebacks   . ,(slot-emmu-org-gql-state-gql-writebacks st-opt))
-        (thinking-rewinds . ,(slot-emmu-org-gql-state-thinking-rewinds st-opt))
-        (comp-ratio-pct   . ,(slot-emmu-org-gql-state-last-ratio-pct st-opt))
-        (focal-budget     . ,(slot-emmu-org-gql-state-last-budget st-opt))
-        (v2p-span-count   . ,(length (slot-emmu-org-gql-state-v2p-spans st-opt)))
-        (v2p-bounded?     . ,(slot-emmu-org-gql-state-v2p-bounded? st-opt))))))
+    (let ((gs (slot-emmu-org-gql-state-gql-store st-opt))
+          (bp (slot-emmu-org-gql-state-branch-pool st-opt)))
+      `((gql-nodes           . ,(if (ics-org-gql-store? gs) (ics-org-gql-node-count gs) 0))
+        (gql-edges           . ,(if (ics-org-gql-store? gs) (ics-org-gql-edge-count gs) 0))
+        (durable-bytes       . ,(if (ics-org-gql-store? gs) (ics-org-gql-durable-bytes gs) 0))
+        (emmu-slots          . ,(slot-emmu-org-gql-state-emmu-slots st-opt))
+        (archived-toks       . ,(slot-emmu-org-gql-state-archived-toks st-opt))
+        (folded-turns        . ,(slot-emmu-org-gql-state-folded-turns st-opt))
+        (folded-sections     . ,(slot-emmu-org-gql-state-folded-sections st-opt))
+        (focal-mounted       . ,(slot-emmu-org-gql-state-focal-mounted st-opt))
+        (gql-writebacks      . ,(slot-emmu-org-gql-state-gql-writebacks st-opt))
+        (thinking-rewinds    . ,(slot-emmu-org-gql-state-thinking-rewinds st-opt))
+        (comp-ratio-pct      . ,(slot-emmu-org-gql-state-last-ratio-pct st-opt))
+        (focal-budget        . ,(slot-emmu-org-gql-state-last-budget st-opt))
+        (v2p-span-count      . ,(length (slot-emmu-org-gql-state-v2p-spans st-opt)))
+        (v2p-bounded?        . ,(slot-emmu-org-gql-state-v2p-bounded? st-opt))
+        (delta-exact-reuses  . ,(slot-emmu-org-gql-state-delta-exact-reuses st-opt))
+        (delta-append-mounts . ,(slot-emmu-org-gql-state-delta-append-mounts st-opt))
+        (ceiling-compactions . ,(slot-emmu-org-gql-state-ceiling-compactions st-opt))
+        (episodic-injects    . ,(slot-emmu-org-gql-state-episodic-injects st-opt))
+        (episodic-skips      . ,(slot-emmu-org-gql-state-episodic-skips st-opt))
+        (inverted-queries    . ,(slot-emmu-org-gql-state-inverted-queries st-opt))
+        (branch-cache-hits   . ,(ics-branch-pool-hits bp))
+        (branch-lru-evicts   . ,(ics-branch-pool-lru-evicts bp))
+        (branches-active     . ,(length (ics-branch-pool-branches bp)))))))

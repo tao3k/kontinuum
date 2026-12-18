@@ -40,6 +40,8 @@
                  wave-gov-trigger-b-probe-budget
                  wave-gov-trigger-b-load-heavy?
                  wave-gov-natural-fork-dispatch-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+                 ics-prompt-is-folded-archive?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
                  WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
@@ -408,11 +410,12 @@
   (let* ((u-txt  (slot-natural-fork-extract-user-prompt turns-str))
          (stoch? (fl> temp 1e-4))
          (b1?    (string=? strat-nm "b1-baseline"))
-         (adm0   (wave-gov-trigger-a-load-heavy?
-                   (natural-fork-turn-admissible?
-                     stoch? think? b1? (string-length u-txt) max-toks
-                     (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum))
-                   (natural-fork-prompt-might-enumerate? u-txt))))
+         (adm0   (and (not (ics-prompt-is-folded-archive? turns-str))
+                      (wave-gov-trigger-a-load-heavy?
+                        (natural-fork-turn-admissible?
+                          stoch? think? b1? (string-length u-txt) max-toks
+                          (:- (gpu-prog-pos prog) :fixnum) (:- (gpu-prog-max-seq prog) :fixnum))
+                        (natural-fork-prompt-might-enumerate? u-txt)))))
     (if (not (%natural-fork-envelope-ready? prog adm0))
       #f
       (with-catch

@@ -50,6 +50,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq
                  gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves gpu-prog-run-step!)
         (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
@@ -349,7 +350,12 @@
                                        (model-session-reset! rt)
                                        (set! (full-rt-worker-ctx-live-kv-rev st) '())
                                        (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
-                               (topic-lifecycle-hydrate-sediment! prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))))
+                               (topic-lifecycle-hydrate-sediment! prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
+                               (dynamic-wind void
+                                 (lambda ()
+                                   (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
+                                   (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
+                                 (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))
                           ((not (let ((c4 (full-rt-worker-ctx-c4-stack st)))
                                   (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                            (full-rt-worker-spawn-weight-wiring-locked!

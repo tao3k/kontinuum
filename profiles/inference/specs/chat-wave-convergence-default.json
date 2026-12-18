@@ -8,5 +8,5 @@
   "envelope-clean-share-pct": 76,
   "envelope-warn-share-pct": 60,
   "envelope-os-safety-floor-mib": 3072,
-  "breaker-headroom-mib": 1024
+  "breaker-headroom-mib": 1536
 }

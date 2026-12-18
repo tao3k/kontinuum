@@ -366,6 +366,8 @@
         "features/device-wave-drivers/mcone-wave-driver"
         "features/device-wave-drivers/stratum-actuator"
         "features/idwr-context-folding/types"
+        "features/idwr-context-folding/ics-inverted-index"
+        "features/idwr-context-folding/ics-multiturn-memory"
         "features/idwr-context-folding/context-folding"
         "features/idwr-context-folding/objects"
         "features/idwr-context-folding/interface"

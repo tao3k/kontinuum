@@ -38,6 +38,8 @@
                  single-cb-select-mode single-cb-mode-a-outcome single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
         (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
                  live-single-cb-b1-cert-admissible? live-single-cb-mode-a-cert-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+                 ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
@@ -681,7 +683,8 @@
            ;; Mode B (`B = 1` staged): cached checkpointed superblocks with per-layer `save-x[li]`.
            (let* ((sb-ovr (current-single-cb-superblock-layers))
                   (blk-sz (if (fixnum? sb-ovr) (fxmax 2 (:- sb-ovr :fixnum)) (wave-gov-single-cb-superblock-layers cap E)))
-                  (max-mm (wave-gov-single-cb-max-layer-misses m cap E))
+                  (max-mm (ics-bkl-mode-b-max-layer-misses
+                            m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
                   (halves
                     (let blp ((s 0) (lo op-start) (acc '()))
                       (if (fx>= s m)

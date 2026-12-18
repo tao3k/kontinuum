@@ -210,6 +210,7 @@
         "certificate-morph-and-swap-guard-policy"
         "expert-slab-single-cb-and-cold-boot-policy"
         "chat-wave-convergence-policy"
+        "chat-ics-kv-memory-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

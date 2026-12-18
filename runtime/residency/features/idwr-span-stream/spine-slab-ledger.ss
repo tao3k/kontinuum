@@ -32,6 +32,12 @@
                  spine-slab-mt-anchor-spill-admissible?
                  stratum-turn-boundaries-admissible?
                  stratum-turn-boundary-offset-valid?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+                 ics-kv-clean-spill-prefix-len
+                 ics-stratum-boundary-retokenize-needed?)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-ics-kv-memory
+                 ChatIcsKvMemorySpec.)
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  mg-parse-turns-wire
                  model-session-encode-chat-tokens)
@@ -44,6 +50,7 @@
                  ics-discover-gpu-topology
                  ics-gpu-topology-attn-layers
                  ics-gpu-topology-has-gdn-layers?
+                 ics-gpu-topology-swa-window
                  ics-gpu-attn-layer-info)
         (only-in "../../epistemic-emmu-kv-slab-codec.ss"
                  emkv-cpu-topology-spec-recur-sizes
@@ -71,8 +78,10 @@
   slot-spine-slab-ledger-stats)
 
 (def +spine-ledger-max-prefix-toks+      2048)
-(def +spine-slab-default-max-host-bytes+ 268435456) ;; 256 MiB bounded Host-RAM slab pool (`0 B` GPU)
-(def +spine-slab-max-single-bytes+       134217728) ;; 128 MiB single branch slab cap
+(def (%spine-slab-max-host-bytes) => :fixnum
+  (fx* (:- (.@ ChatIcsKvMemorySpec. max-slab-host-pool-mib) :fixnum) 1048576))
+(def (%spine-slab-max-single-bytes) => :fixnum
+  (fx* (:- (.@ ChatIcsKvMemorySpec. max-single-slab-mib) :fixnum) 1048576))
 (def +spine-slab-min-tokens+             96)
 (def +spine-slab-min-restore-tokens+     64)
 (def +spine-slab-min-divergence+         32)
@@ -131,7 +140,7 @@
 
 (def (create-slot-spine-slab-ledger
        (max-branches : :fixnum := 16)
-       (max-slab-host-bytes : :integer := +spine-slab-default-max-host-bytes+))
+       (max-slab-host-bytes : :integer := (%spine-slab-max-host-bytes)))
   => slot-spine-slab-ledger
   (make-slot-spine-slab-ledger
     (fxmax 1 max-branches) 0 '()
@@ -277,15 +286,18 @@
 ;; template offsets, strictly bounded by `max-anchors`).
 (def (%extract-stratum-turn-boundaries
        (lg : slot-spine-slab-ledger) rt-opt (turns-str : :string) (think? : :boolean)
-       (prompt-toks : :list) (total-toks : :fixnum) (max-anchors : :fixnum)) => :list
-  (if (or (not rt-opt) (not (string? turns-str)) (fx<= (string-length turns-str) 0) (null? prompt-toks))
+       (prompt-toks : :list) (saved-toks : :fixnum) (total-toks : :fixnum) (max-anchors : :fixnum)) => :list
+  (if (or (not rt-opt) (not (string? turns-str)) (fx<= (string-length turns-str) 0) (null? prompt-toks)
+          (fx> saved-toks 0))
     '()
     (with-catch
       (lambda (e) (%slab-record-fault! lg "stratum-boundaries" e) '())
       (lambda ()
-        (let* ((turns (mg-parse-turns-wire turns-str))
-               (nt    (if (list? turns) (length turns) 0)))
-          (if (not (stratum-turn-boundaries-admissible? nt total-toks max-anchors))
+        (let* ((turns    (mg-parse-turns-wire turns-str))
+               (nt       (if (list? turns) (length turns) 0))
+               (max-cold (:- (.@ ChatIcsKvMemorySpec. max-cold-anchor-turns) :fixnum)))
+          (if (or (not (ics-stratum-boundary-retokenize-needed? saved-toks nt max-cold))
+                  (not (stratum-turn-boundaries-admissible? nt total-toks max-anchors)))
             '()
             (let ((p1 (string (integer->char 1)))
                   (p2 (string (integer->char 2))))
@@ -320,7 +332,7 @@
       req-epoch: req-epoch live-epoch: live-epoch
       evict-pending?: evict-pending?)
     (let* ((turn-bnds (%extract-stratum-turn-boundaries
-                        ledger rt-opt turns-str think? prompt-toks total-toks max-anchors))
+                        ledger rt-opt turns-str think? prompt-toks saved-toks total-toks max-anchors))
            (all-extra (if (pair? turn-bnds) (append extra-boundaries turn-bnds) extra-boundaries)))
       (when (pair? turn-bnds)
         (atomic-fxbox-fetch-add! (slot-spine-slab-ledger-stratum-bnds-proj-b ledger)
@@ -450,7 +462,8 @@
        (req-slot : :fixnum) (live-slot : :fixnum) (epoch : :fixnum)
        (nominal? : :boolean) (live-ok? : :boolean) (evict-pending? : :boolean)
        (has-rec? : :boolean) (eph-tail : :fixnum)
-       (live-toks : :list) (live-kv-len : :fixnum) (live-lcp : :fixnum)) => :boolean
+       (live-toks : :list) (live-kv-len : :fixnum) (live-lcp : :fixnum)
+       clean-pf-len: (clean-pf-len : :fixnum := 0)) => :boolean
   (if (or (not (slot-spine-slab-ledger? ledger))
           (not prog)
           (not (fx> req-slot 0))
@@ -462,7 +475,17 @@
           (not (fx= (length live-toks) live-kv-len)))
     #f
     (using (lg ledger :- slot-spine-slab-ledger)
-      (let ((dup (%find-identical-slab lg.slabs req-slot epoch live-toks live-kv-len)))
+      (let* ((topo      (ics-discover-gpu-topology prog))
+             (swa-win   (ics-gpu-topology-swa-window topo))
+             (spill-len (if (fx> clean-pf-len 0)
+                          (ics-kv-clean-spill-prefix-len
+                            has-rec? live-kv-len clean-pf-len swa-win
+                            +spine-slab-min-tokens+ live-lcp +spine-slab-min-divergence+)
+                          live-kv-len))
+             (spill-toks (if (fx< spill-len live-kv-len)
+                           (%take-bounded live-toks spill-len)
+                           live-toks))
+             (dup (%find-identical-slab lg.slabs req-slot epoch spill-toks spill-len)))
         (if dup
           (begin
             (set! lg.seq (fx+ lg.seq 1))
@@ -471,12 +494,11 @@
           (with-catch
             (lambda (e) (%slab-record-fault! lg "spill" e) #f)
             (lambda ()
-              (let* ((comp? (and (gpu-prog-oopp-compacted? prog) #t))
-                     (topo  (ics-discover-gpu-topology prog)))
-                (if (not (ics-emmu-kv-checkpoint-admissible? topo live-kv-len))
+              (let ((comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                (if (not (ics-emmu-kv-checkpoint-admissible? topo spill-len))
                   #f
-                  (let ((est-b (ics-physical-emmu-kv-bundle-byte-size prog topo live-kv-len)))
-                    (let-values (((ng ns rec-b gbpt sbpt exact-b) (%topo-live-kv-summary prog topo live-kv-len)))
+                  (let ((est-b (ics-physical-emmu-kv-bundle-byte-size prog topo spill-len)))
+                    (let-values (((ng ns rec-b gbpt sbpt exact-b) (%topo-live-kv-summary prog topo spill-len)))
                       (if (not (spine-slab-topology-certify-zero-drift?
                                  exact-b est-b ng ns rec-b has-rec?))
                         (begin
@@ -484,8 +506,8 @@
                           #f)
                         (if (not (spine-slab-spill-admissible?
                                    nominal? live-ok? comp? evict-pending? has-rec? eph-tail
-                                   live-kv-len live-lcp est-b
-                                   +spine-slab-max-single-bytes+ lg.max-slab-host-bytes
+                                   spill-len live-lcp est-b
+                                   (%spine-slab-max-single-bytes) lg.max-slab-host-bytes
                                    +spine-slab-min-tokens+ +spine-slab-min-divergence+))
                           #f
                           (let ((bnd #f)
@@ -493,8 +515,8 @@
                             (dynamic-wind
                               void
                               (lambda ()
-                                (set! bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 live-kv-len))
-                                (set! raw (ics-encode-physical-emmu-kv-bundle prog topo bnd live-toks)))
+                                (set! bnd (ics-capture-physical-emmu-kv-bundle! prog topo 0 spill-len))
+                                (set! raw (ics-encode-physical-emmu-kv-bundle prog topo bnd spill-toks)))
                               (lambda ()
                                 (when bnd (ics-free-physical-emmu-kv-bundle! prog bnd))))
                             (let ((rlen (if (u8vector? raw) (u8vector-length raw) 0)))
@@ -512,8 +534,8 @@
                                       (set! lg.seq (fx+ lg.seq 1))
                                       (set! lg.slabs
                                             (cons (make-spine-slab-entry
-                                                    req-slot epoch live-toks live-kv-len
-                                                    (%topo-origin-rewindable? topo live-kv-len)
+                                                    req-slot epoch spill-toks spill-len
+                                                    (%topo-origin-rewindable? topo spill-len)
                                                     ng ns rec-b gbpt sbpt
                                                     raw rlen lg.seq)
                                                   lg.slabs))
@@ -522,9 +544,8 @@
                                       (atomic-fxbox-fetch-add! lg.slab-zero-drift-cert-b 1 (memory-order acquire-release))
                                       #t)))))))))))))))))))
 
-;; Law 26/27/28 (`SAC-28a`, `SAC-31`, `SAC-32`): Spill either live KV (non-recurrent or
-;; `eph-tail == 0`) OR recurrent pre-`<think>` `mt-anchor` (`has-recur? = #t, eph-tail > 0,
-;; best-live-reuse == 0`) into Host-RAM (`0 B` persistent GPU, Law 28 `0`-byte drift certified).
+;; Spill either live KV (or clean pre-thinking SWA boundary `ICM-3b`) OR recurrent `mt-anchor`
+;; into Host-RAM (`0 B` persistent GPU, 0-byte drift certified).
 (def (slot-spine-slab-ledger-maybe-spill-branch!
        ledger prog pool
        (req-slot : :fixnum) (live-slot : :fixnum) (epoch : :fixnum)
@@ -532,12 +553,13 @@
        (has-rec? : :boolean) (eph-tail : :fixnum)
        (live-toks : :list) (live-kv-len : :fixnum) (live-lcp : :fixnum)
        (mt-slot-id : :fixnum) (mt-slot-epoch : :fixnum) (mt-pf-toks : :list)
-       (pids : :list) (best-live-reuse : :fixnum)) => :boolean
+       (pids : :list) (best-live-reuse : :fixnum)
+       clean-pf-len: (clean-pf-len : :fixnum := 0)) => :boolean
   (if (or (not has-rec?) (fx= eph-tail 0))
     (slot-spine-slab-ledger-maybe-spill-live!
       ledger prog req-slot live-slot epoch
       nominal? live-ok? evict-pending? has-rec? eph-tail
-      live-toks live-kv-len live-lcp)
+      live-toks live-kv-len live-lcp clean-pf-len: clean-pf-len)
     (let ((mt-len (length mt-pf-toks)))
       (if (or (not (slot-spine-slab-ledger? ledger)) (not prog) (not pool)
               (not (fx> req-slot 0)) (not (fx= req-slot live-slot)) (fx< epoch 0)
@@ -566,7 +588,7 @@
                                nominal? live-ok? comp? evict-pending? has-rec? eph-tail
                                (fx>= mt-slot-id 0) best-live-reuse pfx-ok? kv-ok?
                                mt-len live-kv-len mt-lcp est-b
-                               +spine-slab-max-single-bytes+ lg.max-slab-host-bytes
+                               (%spine-slab-max-single-bytes) lg.max-slab-host-bytes
                                +spine-slab-min-tokens+ +spine-slab-min-divergence+))
                       #f
                       (let-values (((rc _rp _re _rt)

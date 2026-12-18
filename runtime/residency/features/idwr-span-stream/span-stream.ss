@@ -75,28 +75,14 @@
 
 (defstruct full-rt-worker-ctx
   (rt (active-slot : :fixnum) backend span-sup (mu : AtomicBox) (mu-owner : AtomicBox)
-   (live-kv-rev : :list) (live-kv-len : :fixnum)
+   (live-kv-rev : :list) (live-kv-len : :fixnum) (last-clean-pf-len : :fixnum)
    (prefix-slot-id : :fixnum) (prefix-slot-epoch : :fixnum) (prefix-pf-toks : :list)
    (mt-slot-id : :fixnum) (mt-slot-epoch : :fixnum) (mt-pf-toks : :list)
-   (eph-tail-nt       : :fixnum)
-   (eph-tail-th       : :fixnum)
-   (prefix-hits       : :fixnum)
-   (prefix-saved      : :fixnum)
-   (prefix-evictions  : :fixnum)
-   (prefix-evict-ack  : :fixnum)
-   prefix-evict-req-b
-   (evict-hook-id     : :symbol)
-   evict-cb-box
-   conv-coord
-   c4-stack
-   trace-jit
-   (trace-jit-slot    : :fixnum)
-   (trace-jit-vocab   : :fixnum)
-   wiring
-   actuator
-   mimo-gdn-pool
-   spine-slab-ledger
-   emmu-org-gql)
+   (eph-tail-nt : :fixnum) (eph-tail-th : :fixnum)
+   (prefix-hits : :fixnum) (prefix-saved : :fixnum) (prefix-evictions : :fixnum) (prefix-evict-ack : :fixnum)
+   prefix-evict-req-b (evict-hook-id : :symbol) evict-cb-box conv-coord c4-stack trace-jit
+   (trace-jit-slot : :fixnum) (trace-jit-vocab : :fixnum)
+   wiring actuator mimo-gdn-pool spine-slab-ledger emmu-org-gql)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -106,7 +92,7 @@
                                 (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
-      '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
+      '() 0 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
       (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16) (create-slot-emmu-org-gql-state))))
 
@@ -153,6 +139,7 @@
       (slot-spine-slab-ledger-clear! (full-rt-worker-ctx-spine-slab-ledger st))
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
+      (set! (full-rt-worker-ctx-last-clean-pf-len st) 0)
       (when (full-rt-worker-ctx-rt st)
         (%full-rt-span-cleanup-step! "session-reset" (lambda () (model-session-reset! (full-rt-worker-ctx-rt st))))))
     (when (and had? count-evict?)
@@ -245,6 +232,7 @@
         (full-rt-worker-release-prefix-locked! w #f)
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)
+        (set! w.last-clean-pf-len 0)
         (when w.span-sup
           (when (span-kernel-supervisor? w.span-sup)
             (%full-rt-span-cleanup-step! "stop-span-sup" (lambda () (stop-span-kernel-supervisor! w.span-sup))))
@@ -279,8 +267,9 @@
   (%frt-sync-breaker-hook-locked! w)
   (let ((cb (residency-wave-guard-circuit-breaker)))
     (when (and (residency-circuit-breaker? cb)
-               (breaker-open-should-refresh-host-telemetry?
-                 (circuit-breaker-state (:- cb residency-breaker))))
+               (let ((st (circuit-breaker-state (:- cb residency-breaker))))
+                 (or (breaker-open-should-refresh-host-telemetry? st)
+                     (not (eq? st 'closed)))))
       (circuit-breaker-refresh-host-telemetry! (:- cb residency-breaker))))
   (let ((budget (residency-wave-guard-snapshot-budget)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
@@ -361,7 +350,8 @@
                         (slot-spine-slab-ledger-maybe-spill-branch!
                           (full-rt-worker-ctx-spine-slab-ledger w) prog pool rl-slot rl-slot rl-ack
                           nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp
-                          (full-rt-worker-ctx-mt-slot-id w) (full-rt-worker-ctx-mt-slot-epoch w) (full-rt-worker-ctx-mt-pf-toks w) pids best-live)
+                          (full-rt-worker-ctx-mt-slot-id w) (full-rt-worker-ctx-mt-slot-epoch w) (full-rt-worker-ctx-mt-pf-toks w) pids best-live
+                          clean-pf-len: (full-rt-worker-ctx-last-clean-pf-len w))
                         (let ((slab-k (slot-spine-slab-ledger-try-restore-slab!
                                         (full-rt-worker-ctx-spine-slab-ledger w) prog rl-slot rl-ack rl-evp?
                                         pids n-pids best-live has-rec?)))
@@ -450,10 +440,12 @@
             (if (fx> olen 1)
               (begin
                 (set! (full-rt-worker-ctx-live-kv-rev w) (%frt-take-rev opids (fx- olen 1)))
-                (set! (full-rt-worker-ctx-live-kv-len w) (fx- olen 1)))
+                (set! (full-rt-worker-ctx-live-kv-len w) (fx- olen 1))
+                (set! (full-rt-worker-ctx-last-clean-pf-len w) (fxmax 0 (fx- olen (fxmax 1 eph-tail)))))
               (begin
                 (set! (full-rt-worker-ctx-live-kv-rev w) '())
-                (set! (full-rt-worker-ctx-live-kv-len w) 0)))
+                (set! (full-rt-worker-ctx-live-kv-len w) 0)
+                (set! (full-rt-worker-ctx-last-clean-pf-len w) 0)))
             (if (fx> sv 0)
               (begin
                 (set! (full-rt-worker-ctx-prefix-hits w) (fx+ (full-rt-worker-ctx-prefix-hits w) 1))

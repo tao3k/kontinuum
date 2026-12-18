@@ -1,0 +1,12 @@
+{
+  "policy-id": "chat-ics-kv-memory",
+  "max-delta-sections-per-turn": 2,
+  "max-branch-roots": 8,
+  "max-episodic-turns": 8,
+  "max-episodic-inject": 2,
+  "max-episodic-summary-chars": 96,
+  "max-cold-anchor-turns": 6,
+  "delta-ring-headroom-pct": 15,
+  "max-single-slab-mib": 384,
+  "max-slab-host-pool-mib": 768
+}

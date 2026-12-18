@@ -11,6 +11,7 @@
       '("json-proto-codec"
         "wave-execution-governor"
         "chat-wave-convergence"
+        "chat-ics-kv-memory"
         "chat-context-prefill"
         "concurrency-core"
         "headroom-overclock"
