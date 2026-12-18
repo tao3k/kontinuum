@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-capacity-rebalance-safety",
+  "description": "Adversarial attack claiming a revoked/cross-tenant stream or defederated sovereign spillover bypassed the Domain 10 capacity rebalance gate.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "frozenSlots": 10,
+        "admittedStreams": 0,
+        "blockedDrops": 0,
+        "tenantOrSovereignLeakObserved": false,
+        "policySealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cross_tenant_or_sovereign_spillover",
+      "state": {
+        "frozenSlots": 10,
+        "admittedStreams": 1,
+        "blockedDrops": 0,
+        "tenantOrSovereignLeakObserved": true,
+        "policySealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

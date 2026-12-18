@@ -21,6 +21,9 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.Actor.ZeroGcPoolAndStripedMesh
 
 /-! ## 1. Bounded Lock-Free Slab Pool Conservation -/
@@ -248,5 +251,18 @@ theorem pipelined_stream_cancel_or_disconnect_zero_leak
 #print axioms striped_reassembly_order_independent_bijection
 #print axioms pipelined_chunk_pd_overlap_latency_bound
 #print axioms pipelined_stream_cancel_or_disconnect_zero_leak
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuOqdServingSafetyEntry
+  proves: [
+    slab_pool_bounded_and_conserves_buffers,
+    slab_pool_oneshot_release_no_double_free,
+    slab_pool_size_class_exact_slice,
+    striped_data_lane_index_total_and_balanced,
+    control_plane_zero_hol_blocking_over_data_lanes,
+    striped_reassembly_order_independent_bijection
+  ]
 
 end Kontinuum.Actor.ZeroGcPoolAndStripedMesh

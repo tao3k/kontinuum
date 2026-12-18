@@ -2,9 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Domain Module: `Runtime.evolution` — Cross-SubCluster Dynamic
+;;; Top-Level Domain Module: `Reasoning.evolution` — Cross-SubCluster Dynamic
 ;;; Capacity Rebalancing & Multi-Tenant UCAN Quota Evolution
-;;; (`runtime/evolution/capacity-rebalance.ss`).
+;;; (`reasoning/evolution/capacity-rebalance.ss`).
+;;; Synchronized with:
+;;;   - `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;;   - `docs/50-59-decisions/58.01-distributed-federation-and-formal-verification-decisions.org`
 ;;;
 ;;; Architecture:
 ;;;   1. Domain 10 (`EvolvableCapacityRebalancePolicy.`):
@@ -31,9 +34,13 @@
 ;;;        rebalancing telemetry, commits the champion into `LineageRegistry`,
 ;;;        and propagates it over live mTLS `IHave -> IWant -> Delta`.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (export CapacityRebalancePolicySpec
         CapacityRebalancePolicy.
         EvolvableCapacityRebalancePolicy.
+        capacity-rebalance-sealed?
+        capacity-rebalance-policy-safe?
         TenantQuotaContract
         TenantAdmissionDecision
         CapacityRebalanceReport
@@ -60,7 +67,7 @@
         capacity-defederated-drops
         capacity-evolve-from-telemetry!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
@@ -79,30 +86,50 @@
 ;; 1. Helpers
 ;; ============================================================================
 
-(def (%list-has-str? xs target)
-  (let lp ((cur xs))
+(def (%list-has-str? xs target) => :boolean
+  (let lp ((cur xs)) => :boolean
     (cond
      ((null? cur) #f)
      ((equal? (car cur) target) #t)
      (else (lp (cdr cur))))))
 
+;; O(N+M) hash-set string union with zero-alloc 0/1-element fast path.
 (def (%union-strs a b)
-  (let lp ((xs b) (acc a))
-    (if (null? xs)
-      acc
-      (if (%list-has-str? acc (car xs))
-        (lp (cdr xs) acc)
-        (lp (cdr xs) (cons (car xs) acc))))))
+  (cond
+   ((null? b) a)
+   ((null? a) b)
+   ((null? (cdr b))
+    (let ((x (car b))) (if (%list-has-str? a x) a (cons x a))))
+   (else
+    (let ((seen (make-hash-table)))
+      (for-each (lambda (s) (hash-put! seen s #t)) a)
+      (let lp ((xs b) (acc a))
+        (if (null? xs)
+          acc
+          (let ((x (car xs)))
+            (if (hash-key? seen x)
+              (lp (cdr xs) acc)
+              (begin
+                (hash-put! seen x #t)
+                (lp (cdr xs) (cons x acc)))))))))))
 
-(def (%count-overlap req warm)
-  (let lp ((xs req) (n 0))
-    (if (null? xs)
-      n
-      (lp (cdr xs) (if (%list-has-str? warm (car xs)) (+ n 1) n)))))
+;; O(N+M) hash-set prefix overlap count with zero-alloc fast path.
+(def (%count-overlap req warm) => :fixnum
+  (cond
+   ((or (null? req) (null? warm)) 0)
+   ((null? (cdr warm))
+    (let ((w (car warm)))
+      (let lp ((xs req) (n 0)) => :fixnum
+        (if (null? xs) (fx+ n 0) (lp (cdr xs) (if (equal? (car xs) w) (fx+ n 1) n))))))
+   (else
+    (let ((wset (make-hash-table)))
+      (for-each (lambda (s) (hash-put! wset s #t)) warm)
+      (let lp ((xs req) (n 0)) => :fixnum
+        (if (null? xs) (fx+ n 0) (lp (cdr xs) (if (hash-key? wset (car xs)) (fx+ n 1) n))))))))
 
-(def (%util-pct load cap)
-  (let ((c (max 1 cap)))
-    (min 100 (quotient (* (max 0 load) 100) c))))
+(def (%util-pct (load : :fixnum) (cap : :fixnum)) => :fixnum
+  (let ((c (fxmax 1 cap)))
+    (fxmin 100 (fxquotient (fx* (fxmax 0 load) 100) c))))
 
 ;; ============================================================================
 ;; 2. Domain 10: `EvolvableCapacityRebalancePolicy.` (POO + `json-proto`)
@@ -169,6 +196,31 @@
         "require_parity_pct"
         "max_drift_ppm"
         "max_phys_mb")))
+
+;; Eagerly force Domain 10 prototypes for `p8` multicore safety.
+(force-object CapacityRebalancePolicy.)
+(force-object EvolvableCapacityRebalancePolicy.)
+
+(def (capacity-rebalance-policy-safe? pol) => :boolean
+  (and (eq? (.@ pol require_mtls_rebalance) #t)
+       (eq? (.@ pol require_slab_digest) #t)
+       (eq? (.@ pol require_ucan_tenant_quota) #t)
+       (eq? (.@ pol forbid_quarantined_rebalance) #t)
+       (eq? (.@ pol forbid_defederated_rebalance) #t)
+       (eq? (.@ pol forbid_cross_tenant_leak) #t)
+       (= (.@ pol max_rebalance_loss_slabs) 0)
+       (= (.@ pol require_parity_pct) 100)
+       (= (.@ pol max_drift_ppm) 0)
+       (<= (.@ pol max_phys_mb) 512)
+       (> (.@ pol rebalance_batch_limit) 0)
+       (>= (.@ pol tenant_burst_pct) 100)
+       (< (.@ pol cool_watermark_pct) (.@ pol hot_watermark_pct))))
+
+(def (capacity-rebalance-sealed?) => :boolean
+  (and (equal? (.@ EvolvableCapacityRebalancePolicy. evolvable_domain) "capacity-rebalance-policy")
+       (capacity-rebalance-policy-safe? CapacityRebalancePolicy.)
+       (capacity-rebalance-policy-safe? EvolvableCapacityRebalancePolicy.)
+       (fx= (length (.@ EvolvableCapacityRebalancePolicy. frozen_slots)) 10)))
 
 ;; ============================================================================
 ;; 3. Typed `json-proto` Contracts
@@ -362,19 +414,7 @@
 
 (def (%assert-sealed-capacity-policy! pol)
   (let ((vpol (validate CapacityRebalancePolicySpec pol)))
-    (unless (and (eq? (.@ vpol require_mtls_rebalance) #t)
-                 (eq? (.@ vpol require_slab_digest) #t)
-                 (eq? (.@ vpol require_ucan_tenant_quota) #t)
-                 (eq? (.@ vpol forbid_quarantined_rebalance) #t)
-                 (eq? (.@ vpol forbid_defederated_rebalance) #t)
-                 (eq? (.@ vpol forbid_cross_tenant_leak) #t)
-                 (= (.@ vpol max_rebalance_loss_slabs) 0)
-                 (= (.@ vpol require_parity_pct) 100)
-                 (= (.@ vpol max_drift_ppm) 0)
-                 (<= (.@ vpol max_phys_mb) 512)
-                 (> (.@ vpol rebalance_batch_limit) 0)
-                 (>= (.@ vpol tenant_burst_pct) 100)
-                 (< (.@ vpol cool_watermark_pct) (.@ vpol hot_watermark_pct)))
+    (unless (capacity-rebalance-policy-safe? vpol)
       (error "capacity-rebalance: sealed policy invariant violated" (.@ vpol policy_name)))
     vpol))
 
@@ -394,34 +434,21 @@
       0 0 0 0)))
 
 (def (capacity-coordinator-policy coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (%capacity-coordinator-rebalance-pol coord)))
-
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (%capacity-coordinator-rebalance-pol coord)))
 (def (capacity-coordinator-set-policy! coord pol)
   (let ((vpol (%assert-sealed-capacity-policy! pol)))
     (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-      (set! (%capacity-coordinator-rebalance-pol coord) vpol)
-      vpol)))
-
+      (set! (%capacity-coordinator-rebalance-pol coord) vpol) vpol)))
 (def (capacity-rebalance-reports coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (reverse (%capacity-coordinator-reports coord))))
-
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (reverse (%capacity-coordinator-reports coord))))
 (def (capacity-backpressure-drops coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (%capacity-coordinator-backpressure-drops coord)))
-
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (%capacity-coordinator-backpressure-drops coord)))
 (def (capacity-revoked-drops coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (%capacity-coordinator-revoked-drops coord)))
-
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (%capacity-coordinator-revoked-drops coord)))
 (def (capacity-cross-tenant-drops coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (%capacity-coordinator-cross-tenant-drops coord)))
-
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (%capacity-coordinator-cross-tenant-drops coord)))
 (def (capacity-defederated-drops coord)
-  (with-completion-fifo-gate (%capacity-coordinator-mtx coord)
-    (%capacity-coordinator-defederated-drops coord)))
+  (with-completion-fifo-gate (%capacity-coordinator-mtx coord) (%capacity-coordinator-defederated-drops coord)))
 
 ;; ============================================================================
 ;; 6. Multi-Tenant UCAN Quota Ledger & Fail-Closed SRFI-226 Admission Gate
@@ -430,8 +457,12 @@
 (def (capacity-register-tenant! coord tenant-id issuer-did subject-did subcluster-id
                                 max-active-streams max-slab-bytes
                                 priority-weight: (prio 100))
-  (when (or (not (string? tenant-id)) (= (string-length tenant-id) 0)
-            (< max-active-streams 0) (< max-slab-bytes 0))
+  (when (or (not (string? tenant-id)) (fx= (string-length tenant-id) 0)
+            (not (string? issuer-did)) (fx= (string-length issuer-did) 0)
+            (not (string? subject-did)) (fx= (string-length subject-did) 0)
+            (not (string? subcluster-id)) (fx= (string-length subcluster-id) 0)
+            (< max-active-streams 0) (< max-slab-bytes 0)
+            (<= prio 0))
     (error "capacity-rebalance: invalid tenant quota contract" tenant-id))
   (let ((tc (%make-tenant-contract tenant-id issuer-did subject-did subcluster-id
                                    max-active-streams max-slab-bytes prio 0 0 #f)))
@@ -631,6 +662,10 @@
 ;; 8. Live Hot-to-Cool Bit-31 Prefix-State Rebalancing (`capacity-rebalance-stream!`)
 ;; ============================================================================
 
+(def (%rebalance-reject reb-tag tid sid src-did src-util reason)
+  (abort-to-control-prompt reb-tag
+    (%make-rebalance-report #f tid sid src-did "" "" #f src-util 0 0 0 0 0 #t 0 reason)))
+
 (def (capacity-rebalance-stream! coord tenant-id stream-id source-did prefix-slabs
                                  delta-load: (dload 15))
   (let ((reb-tag   (make-prompt-token 'capacity-live-rebalance))
@@ -651,28 +686,20 @@
             (when (and tc (.@ tc revoked))
               (with-completion-fifo-gate mu
                 (set! (%capacity-coordinator-revoked-drops coord)
-                      (+ (%capacity-coordinator-revoked-drops coord) 1))))
-            (abort-to-control-prompt reb-tag
-              (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
-                                      0 0 0 0 0 0 #t 0 "tenant-revoked-or-unknown")))
+                      (fx+ (%capacity-coordinator-revoked-drops coord) 1))))
+            (%rebalance-reject reb-tag tenant-id stream-id source-did 0 "tenant-revoked-or-unknown"))
            ((and owner (not (string=? owner tenant-id)))
             (with-completion-fifo-gate mu
               (set! (%capacity-coordinator-cross-tenant-drops coord)
-                    (+ (%capacity-coordinator-cross-tenant-drops coord) 1)))
-            (abort-to-control-prompt reb-tag
-              (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
-                                      0 0 0 0 0 0 #t 0 "cross-tenant-rebalance-forbidden")))
+                    (fx+ (%capacity-coordinator-cross-tenant-drops coord) 1)))
+            (%rebalance-reject reb-tag tenant-id stream-id source-did 0 "cross-tenant-rebalance-forbidden"))
            ((not src-pl)
-            (abort-to-control-prompt reb-tag
-              (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
-                                      0 0 0 0 0 0 #t 0 "source-peer-unknown")))
+            (%rebalance-reject reb-tag tenant-id stream-id source-did 0 "source-peer-unknown"))
            (else
             (let ((src-util (%util-pct (%peer-load-load src-pl)
                                        (%peer-load-max-batch-cap src-pl))))
               (when (< src-util hot-w)
-                (abort-to-control-prompt reb-tag
-                  (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
-                                          src-util 0 0 0 0 0 #t 0 "source-below-hot-watermark")))
+                (%rebalance-reject reb-tag tenant-id stream-id source-did src-util "source-below-hot-watermark"))
               (let ((req-keys (map car prefix-slabs)))
                 (let-values (((dst-pl cross-br? sel-reason)
                               (capacity-select-rebalance-target coord source-did req-keys)))
@@ -680,10 +707,8 @@
                     (when (string=? sel-reason "defederated-sovereign-rebalance-blocked")
                       (with-completion-fifo-gate mu
                         (set! (%capacity-coordinator-defederated-drops coord)
-                              (+ (%capacity-coordinator-defederated-drops coord) 1))))
-                    (abort-to-control-prompt reb-tag
-                      (%make-rebalance-report #f tenant-id stream-id source-did "" "" #f
-                                              src-util 0 0 0 0 0 #t 0 sel-reason)))
+                              (fx+ (%capacity-coordinator-defederated-drops coord) 1))))
+                    (%rebalance-reject reb-tag tenant-id stream-id source-did src-util sel-reason))
                   (let* ((dst-did   (%peer-load-did dst-pl))
                          (dst-subc  (%peer-load-subcluster dst-pl))
                          (dst-util  (%util-pct (%peer-load-load dst-pl)

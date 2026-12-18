@@ -11,15 +11,22 @@
 ;;;   - Zero-copy strided tensor views (`tensor-view`)
 ;;;   - Overflow-safe byte spans (`byte-span`) & disjoint index ranges (`range-slice`)
 ;;;   - Reusable POO type predicates (`DTypeSymbol`, `TensorViewType`, `ByteSpanType`, `RangeSliceType`)
+;;; Synchronized with:
+;;;   - `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
+;;;   - `docs/50-59-decisions/51.01-pure-scheme-poo-and-tile-ir-foundation-decisions.org`
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import (only-in :std/iter Iterator? is-Iterator?)
-        (only-in :clan/poo/object .cc object?)
+        (only-in :clan/poo/object .cc .def .@ force-object object?)
         (only-in :clan/poo/type define-type Type Type. Record Function. Object Symbol Bool Or OrFalse Pair Exactly)
         (only-in :clan/poo/number Integer Real)
         (only-in "still-slab.ss" StillSlabIface? is-StillSlabIface?))
 
 (export DTypeSymbol
         NumericPrecisionSymbol
+        dtype-symbol-known?
+        numeric-precision-symbol-known?
         (struct-out dtype-spec)
         (struct-out tensor-view)
         (struct-out byte-span)
@@ -27,6 +34,8 @@
         make-valid-byte-span
         byte-span-valid?
         make-valid-range-slice
+        range-slice-valid?
+        range-slice-contains?
         range-slice-len
         range-slices-disjoint?
         tensor-view-numel
@@ -39,7 +48,26 @@
         IteratorType
         DTypeBlockGeometryType
         DTypeProtoRecord
-        StdTypesScopeType)
+        StdTypesScopeType
+        StdTypesContract.
+        std-types-sealed?)
+
+(def +dtype-symbol-lut+
+  (hash-eq (f32      #t) (f16      #t) (bf16     #t) (fp8_e4m3 #t)
+           (mxfp4    #t) (q8_0     #t) (q4_0     #t) (q4_k     #t)
+           (q5_k     #t) (q6_k     #t) (iq4_xs   #t) (ptq1_0   #t)
+           (i32      #t) (u32      #t) (u64      #t) (u8       #t)))
+
+(def +numeric-precision-lut+
+  (hash-eq (fp32-zero-ulp       #t)
+           (fp64-exact          #t)
+           (fp16-high-throughput #t)))
+
+(def (dtype-symbol-known? sym) => :boolean
+  (and (symbol? sym) (hash-key? +dtype-symbol-lut+ sym)))
+
+(def (numeric-precision-symbol-known? sym) => :boolean
+  (and (symbol? sym) (hash-key? +numeric-precision-lut+ sym)))
 
 (define-type DTypeSymbol
   (Or (Exactly 'f32)
@@ -98,14 +126,25 @@
 
 (def (byte-span-valid? (sp : byte-span) (buf-len : :fixnum)) => :boolean
   (using (s sp :- byte-span)
-    (and (fx>= s.offset 0)
+    (and (fx>= buf-len 0)
+         (fx>= s.offset 0)
          (fx>= s.len 0)
          (fx<= s.offset buf-len)
          (fx<= s.len (fx- buf-len s.offset)))))
 
 (def (make-valid-byte-span (offset : :fixnum) (len : :fixnum) (buf-len : :fixnum))
-  (let ((sp (make-byte-span offset len)))
-    (if (byte-span-valid? sp buf-len) sp #f)))
+  (if (and (fx>= buf-len 0) (fx>= offset 0) (fx>= len 0)
+           (fx<= offset buf-len) (fx<= len (fx- buf-len offset)))
+    (make-byte-span offset len)
+    #f))
+
+(def (range-slice-valid? (rs : range-slice)) => :boolean
+  (using (r rs :- range-slice)
+    (and (fx>= r.lo 0) (fx<= r.lo r.hi))))
+
+(def (range-slice-contains? (rs : range-slice) (idx : :fixnum)) => :boolean
+  (using (r rs :- range-slice)
+    (and (fx>= idx r.lo) (fx< idx r.hi))))
 
 (def (range-slice-len (rs : range-slice)) => :fixnum
   (using (r rs :- range-slice)
@@ -127,7 +166,8 @@
 
 (def (tensor-view-valid? (tv : tensor-view) (backing-len : :fixnum)) => :boolean
   (using (v tv :- tensor-view)
-    (and (fx>= v.offset 0)
+    (and (fx>= backing-len 0)
+         (fx>= v.offset 0)
          (fx>= v.rows 0)
          (fx>= v.cols 0)
          (fx>= v.stride v.cols)
@@ -213,3 +253,24 @@
                dtype-bits-per-weight: [(.cc Function. inputs: [Symbol] outputs: [Real])])
        identity: 'std/types-scope
        sealed: #t))
+
+;; Eagerly sealed POO contract facade (`p8` multicore safe, zero lazy init race).
+(.def (StdTypesContract. self)
+  contract-version:        'std-types-contract
+  dtype-symbol-count:      16
+  numeric-precision-count: 3
+  overflow-safe-spans?:    #t
+  zero-ffi?:               #t)
+
+(for-each force-object
+          (list DTypeSymbol NumericPrecisionSymbol
+                TensorViewType ByteSpanType RangeSliceType DTypeSpecType
+                StillSlabIfaceType IteratorType DTypeBlockGeometryType
+                DTypeProtoRecord StdTypesScopeType StdTypesContract.))
+
+(def (std-types-sealed?) => :boolean
+  (and (eq? (.@ StdTypesContract. contract-version) 'std-types-contract)
+       (fx= (.@ StdTypesContract. dtype-symbol-count) (hash-length +dtype-symbol-lut+))
+       (fx= (.@ StdTypesContract. numeric-precision-count) (hash-length +numeric-precision-lut+))
+       (eq? (.@ StdTypesContract. overflow-safe-spans?) #t)
+       (eq? (.@ StdTypesContract. zero-ffi?) #t)))

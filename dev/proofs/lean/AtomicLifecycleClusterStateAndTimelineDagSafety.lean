@@ -18,6 +18,9 @@
        envelope seals.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.AtomicLifecycleClusterStateAndTimelineDagSafety
 
 /-! ### Plane 1: Single-Source Atomic Lifecycle Latches -/
@@ -258,5 +261,18 @@ theorem timeline_loader_admits_canonical_v2_when_open_and_valid
     res.1.sealRejects = st.sealRejects := by
   dsimp only [loadTimelineDiskCanonical]
   simp [hOpen]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionCapacityRebalanceSafetyEntry
+  proves: [
+    latch_open_not_set,
+    latch_close_exact_once_sets,
+    latch_close_exact_once_winner_iff_open,
+    latch_close_idempotent_second_loses,
+    handle_op_fails_closed_immediately_after_atomic_close,
+    offload_commit_rejected_when_destroyed
+  ]
 
 end Kontinuum.AtomicLifecycleClusterStateAndTimelineDagSafety

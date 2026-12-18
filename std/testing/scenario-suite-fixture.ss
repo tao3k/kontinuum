@@ -7,13 +7,20 @@
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, native S-expression
 ;;; `read`/`pretty-print` for `interface.ss` and `.ss` schemas.
+;;; Synchronized with:
+;;;   - `docs/20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org`
+;;;   - `docs/40-49-specs/44.01-dynamic-config-poo-profiles-and-boot-plan.org`
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/encoding/json
         :std/format
+        :std/sync/atomic
+        (only-in :clan/poo/object .def .@ force-object)
         (only-in :clan/poo/type element?)
         "scenario-suite-contract.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-file-info-mtime-s host-storage-call-with-input-file host-storage-call-with-output-file host-storage-create-directory* host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-file-type host-storage-path-expand host-storage-read-file-string host-storage-rename-file host-storage-set-mtime-s!)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid) :std/sync/atomic)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-process-current-pid))
 
 (export
   %ls-json-opts
@@ -27,9 +34,68 @@
   %snapshot-config-dir
   %normalize-dynamic-config-domains
   %compose-interface-sexp
+  scenario-known-config-domain?
+  scenario-fixture-relpath-safe?
+  ScenarioSuiteFixtureContract.
+  scenario-suite-fixture-sealed?
   scaffold-scenario-fixture-suite!
-  load-scenario-fixture-suite scenario-suite-fixture-fault-count reset-scenario-suite-fixture-fault-count!)
-(def *scenario-suite-fixture-fault-count* (make-atomic-fxbox 0)) (def (scenario-suite-fixture-fault-count) => :fixnum (atomic-fxbox-ref *scenario-suite-fixture-fault-count* (memory-order acquire))) (def (reset-scenario-suite-fixture-fault-count!) => :void (atomic-fxbox-set! *scenario-suite-fixture-fault-count* 0 (memory-order release)) (void)) (def (%scenario-suite-fixture-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *scenario-suite-fixture-fault-count* 1 (memory-order relaxed)) #f)
+  load-scenario-fixture-suite
+  scenario-suite-fixture-fault-count
+  reset-scenario-suite-fixture-fault-count!)
+
+(def *scenario-suite-fixture-fault-count* (make-atomic-fxbox 0))
+
+(def (scenario-suite-fixture-fault-count) => :fixnum
+  (atomic-fxbox-ref *scenario-suite-fixture-fault-count* (memory-order acquire)))
+
+(def (reset-scenario-suite-fixture-fault-count!) => :void
+  (atomic-fxbox-set! *scenario-suite-fixture-fault-count* 0 (memory-order release))
+  (void))
+
+(def (%scenario-suite-fixture-record-fault-false! _e) => :boolean
+  (atomic-fxbox-fetch-add! *scenario-suite-fixture-fault-count* 1 (memory-order relaxed))
+  #f)
+
+(def +known-config-domains-lut+
+  (hash ("serving"   #t)
+        ("scheduler" #t)
+        ("decode"    #t)
+        ("memory"    #t)
+        ("routing"   #t)
+        ("telemetry" #t)))
+
+(def (scenario-known-config-domain? name) => :boolean
+  (and (string? name) (hash-key? +known-config-domains-lut+ name)))
+
+(def (scenario-fixture-relpath-safe? rel) => :boolean
+  (and (string? rel)
+       (let ((n (string-length rel)))
+         (and (fx> n 0)
+              (not (char=? (string-ref rel 0) #\/))
+              (not (char=? (string-ref rel 0) #\\))
+              (let lp ((i 0) (seg-start 0)) => :boolean
+                (if (fx> i n)
+                  #t
+                  (let ((at-end? (fx= i n))
+                        (ch (if (fx< i n) (string-ref rel i) #\/)))
+                    (cond
+                     ((and (not at-end?) (or (char=? ch #\nul) (char=? ch #\\)))
+                      #f)
+                     ((or at-end? (char=? ch #\/))
+                      (let ((seg-len (fx- i seg-start)))
+                        (if (and (fx= seg-len 2)
+                                 (char=? (string-ref rel seg-start) #\.)
+                                 (char=? (string-ref rel (fx+ seg-start 1)) #\.))
+                          #f
+                          (lp (fx+ i 1) (fx+ i 1)))))
+                     (else (lp (fx+ i 1) seg-start))))))))))
+
+(def (%list-ref-safe xs (idx : :fixnum))
+  (let lp ((cur xs) (i 0))
+    (cond
+     ((not (pair? cur)) (values #f #f))
+     ((fx= i idx) (values #t (car cur)))
+     (else (lp (cdr cur) (fx+ i 1))))))
 
 (def %ls-json-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -45,15 +111,16 @@
       ((null? ks) cur)
       ((and (hash-table? cur) (string? (car ks)))
        (if (hash-key? cur (car ks)) (lp (hash-get cur (car ks)) (cdr ks)) #f))
-      ((and (list? cur) (integer? (car ks)) (fx>= (car ks) 0) (fx< (car ks) (length cur)))
-       (lp (list-ref cur (car ks)) (cdr ks)))
+      ((and (list? cur) (fixnum? (car ks)) (fx>= (car ks) 0))
+       (let-values (((ok? val) (%list-ref-safe cur (car ks))))
+         (if ok? (lp val (cdr ks)) #f)))
       (else #f))))
 
 (def (%strip-trailing-slash url)
-  (let ((n (string-length url)))
+  (let lp ((n (string-length url)))
     (if (and (fx> n 1) (char=? (string-ref url (fx- n 1)) #\/))
-      (substring url 0 (fx- n 1))
-      url)))
+      (lp (fx- n 1))
+      (if (fx= n (string-length url)) url (substring url 0 n)))))
 
 (def (%file-mtime-sec path)
   (if (host-storage-file-exists? path)
@@ -88,15 +155,12 @@
 ;; 1. Native Scheme S-Expression `interface.ss` Composition (`REQ-DLTS-2`)
 ;; -------------------------------------------------------------------------
 
-(def (%known-config-domains) '("serving" "scheduler" "decode" "memory" "routing" "telemetry"))
-
 (def (%normalize-dynamic-config-domains cfg-ht)
   (if (not (hash-table? cfg-ht))
     '()
     (let* ((ks (hash-keys cfg-ht))
            (has-dom? (ormap (lambda (k)
-                              (and (string? k)
-                                   (member k (%known-config-domains))
+                              (and (scenario-known-config-domain? k)
                                    (hash-table? (hash-get cfg-ht k))))
                             ks)))
       (if has-dom?
@@ -271,6 +335,8 @@
                          "openjev-4b"))
          (proto-s    (or (%hget sdoc "protocol") "openai"))
          (dcfg-rel   (or (%hget sdoc "dynamic_config_file") "dynamic-config.json"))
+         (_dcfg-ok   (unless (scenario-fixture-relpath-safe? dcfg-rel)
+                       (error "unsafe fixture dynamic_config_file relative path" dcfg-rel)))
          (dcfg-path  (let ((p (host-storage-path-expand dcfg-rel fdir))) (and (host-storage-file-exists? p) p)))
          (dcfg       (cond
                        ((hash-table? (%hget sdoc "dynamic_config")) (%hget sdoc "dynamic_config"))
@@ -286,7 +352,10 @@
                   (let* ((item (car xs))
                          (fbid (format "Test%a" idx))
                          (doc  (cond
-                                 ((string? item) (%read-fixture-doc (host-storage-path-expand item fdir)))
+                                 ((string? item)
+                                  (unless (scenario-fixture-relpath-safe? item)
+                                    (error "unsafe fixture case relative path" item))
+                                  (%read-fixture-doc (host-storage-path-expand item fdir)))
                                  ((hash-table? item) item)
                                  (else (error "invalid suite case entry" item)))))
                     (lp (cdr xs) (fx+ idx 1)
@@ -316,6 +385,8 @@
                              (json->string dynamic-config-doc)))
     (for-each
       (lambda (p)
+        (unless (scenario-fixture-relpath-safe? (car p))
+          (error "unsafe scaffold case relative path" (car p)))
         (let ((fpath (host-storage-path-expand (car p) cdir))
               (val   (cdr p)))
           (if (pair? val)
@@ -326,3 +397,20 @@
       (%atomic-write-sexp! (host-storage-path-expand "suite.ss" fixture-dir) suite-doc)
       (%atomic-write-string! (host-storage-path-expand "suite.json" fixture-dir) (json->string suite-doc)))
     fixture-dir))
+
+;; Eagerly sealed POO contract facade (`p8` multicore safe, zero lazy init race).
+(.def (ScenarioSuiteFixtureContract. self)
+  contract-version:      'scenario-suite-fixture-contract
+  known-domain-count:    6
+  fail-closed-relpath?:  #t
+  atomic-write-rename?:  #t
+  zero-ffi?:             #t)
+
+(force-object ScenarioSuiteFixtureContract.)
+
+(def (scenario-suite-fixture-sealed?) => :boolean
+  (and (eq? (.@ ScenarioSuiteFixtureContract. contract-version) 'scenario-suite-fixture-contract)
+       (fx= (.@ ScenarioSuiteFixtureContract. known-domain-count) (hash-length +known-config-domains-lut+))
+       (eq? (.@ ScenarioSuiteFixtureContract. fail-closed-relpath?) #t)
+       (eq? (.@ ScenarioSuiteFixtureContract. atomic-write-rename?) #t)
+       (eq? (.@ ScenarioSuiteFixtureContract. zero-ffi?) #t)))

@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-attention-kernels-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_attention_kernels_safety_spec.qnt",
+  "main": "runtime_emmu_attention_kernels_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/emmu-attention-kernels.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "f16-lut-32-and-seqlock-corner",
+      "predicate": "f16LutLen == 32 and ffnSlots == 2 and seqlockEpoch >= 4 and (seqlockEpoch % 4) == 0 and not(anchorOffloadObserved) and not(domainLeakObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-anchor-offload-or-domain-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "anchor-offload-or-domain-leak",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-attention-kernels-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

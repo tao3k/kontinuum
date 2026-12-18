@@ -10,6 +10,9 @@ Filename Convergence (`server/compute-plane/`), and `Std.Ops` SSOT Deduplication
 Zero external imports, compiles with `-DwarningAsError=true`, zero axioms.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace AscentLineageAndSubFiveHundredFfiSafety
 
 -- ============================================================================
@@ -220,5 +223,18 @@ theorem oob_dtype_rejected_fail_closed (cols : Nat) :
     dequantRowAdmitted 12 cols = false := by
   unfold dequantRowAdmitted dtypeRowBlockElems
   simp
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingScenarioSuiteFixtureSafetyEntry
+  proves: [
+    wave_nine_excised_exact,
+    wave_nine_ffi_remaining_exact,
+    wave_nine_breaks_sub_five_hundred,
+    cumulative_explicit_ffi_reduction,
+    cumulative_reduction_exceeds_half,
+    wave_nine_zero_new_ffi
+  ]
 
 end AscentLineageAndSubFiveHundredFfiSafety

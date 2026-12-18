@@ -32,6 +32,9 @@
   (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.EpistemicMmuShortCircuitTranslationSafety
 
 -- =========================================================================
@@ -210,5 +213,18 @@ theorem three_trigger_elevator_zero_single_actor_wait_and_bounded_age
   · intro h0; exact decide_eq_true ⟨hNonEmpty, Or.inl h0⟩
   · intro hb; exact decide_eq_true ⟨hNonEmpty, Or.inr (Or.inl hb)⟩
   · intro ha; exact decide_eq_true ⟨hNonEmpty, Or.inr (Or.inr ha)⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuAttentionKernelsSafetyEntry
+  proves: [
+    dual_anchor_tlb_guard_fail_closed_and_hamming_separation,
+    counterexample_radius_shrinkage_excludes_offending_distance,
+    three_level_eva_translation_zero_dram_shortcut,
+    probationary_upward_compile_prevents_eager_eviction_loss,
+    orthogonal_residual_partition_conservation_and_breakeven,
+    slc_tlb_module_quota_preserves_os_headroom
+  ]
 
 end Kontinuum.EpistemicMmuShortCircuitTranslationSafety

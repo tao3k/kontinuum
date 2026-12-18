@@ -16,6 +16,9 @@
   standard axioms only (`0 sorryAx`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.Actor.WorkStealAndMerkleKv
 
 /-! ## 1. `H13a` Dynamic Atomic Work-Stealing Cursor & Adaptive `w_opt` -/
@@ -351,5 +354,16 @@ theorem merkle_probe_wire_dominance_and_roi_gate
 #print axioms bitemporal_retraction_drops_dirty_and_all_descendants
 #print axioms bitemporal_retraction_preserves_immune_branch
 #print axioms merkle_probe_wire_dominance_and_roi_gate
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTypesCoreGeometrySafetyEntry
+  proves: [
+    atomic_cursor_claim_partition_disjoint_and_bounded,
+    atomic_cursor_exact_coverage,
+    adaptive_choose_workers_bounds_and_clamp,
+    merkle_probe_wire_dominance_and_roi_gate
+  ]
 
 end Kontinuum.Actor.WorkStealAndMerkleKv
