@@ -746,7 +746,7 @@
                (trace-jit-slot-scope-valid? (full-rt-worker-ctx-trace-jit-slot st) slot
                                             (full-rt-worker-ctx-trace-jit-vocab st) voc))
         cur
-        (let ((br (create-trace-jit-wave-bridge prog-opt: (model-session-graph rt) promote-hits: 2)))
+        (let ((br (create-trace-jit-wave-bridge prog-opt: (model-session-graph rt) promote-hits: 1)))
           (trace-jit-bridge-set-eos-ids! br (model-session-eos-ids rt))
           (set! (full-rt-worker-ctx-trace-jit st) br)
           (set! (full-rt-worker-ctx-trace-jit-slot st) slot)

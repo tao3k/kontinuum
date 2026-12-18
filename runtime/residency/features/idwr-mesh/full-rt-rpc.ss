@@ -17,6 +17,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .call)
+        "full-rt-feature-assembly.ss"
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
                  active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
@@ -26,21 +27,16 @@
                  wave-gov-warm-hotcore-calibration-admissible? wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy slab-pool-warm-stage-amx?)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy chat-context-resolve-max-seq)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy ChatContextPrefillSpec.)
         (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy turn-release-once-next)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         :tao3k/kontinuum/models/mtl-graph/registry
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 current-enable-thinking?
-                 model-session-encode-text
-                 model-session-encode-chat-tokens
-                 model-session-prefill-delta!)
+                 current-enable-thinking? model-session-encode-text model-session-encode-chat-tokens
+                 model-session-decode-tokens->string model-session-prefill-delta!)
         :tao3k/kontinuum/runtime/epistemic-collapse/types
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-max-seq
-                 gpu-program-weight-dtypes gpu-program-n-weights)
+                 gpu-prog-pos gpu-prog-max-seq gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves gpu-prog-run-step!)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -48,9 +44,10 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-pool
+                 pre-wired-expert-slab-driver-layers pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-expert-slab-driver-stats)
-        (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
-                 lineage-expert-reloader-warm-base-profile!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-quiescent-free-fill-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  StreamCertGovernancePolicy. resolve-stream-cert-governance
                  stream-cert-governance-config-caller-floor-rank stream-cert-governance-config-span-guard-rank
@@ -61,13 +58,11 @@
                  topic-lifecycle-hydrate-sediment! topic-lifecycle-stats)
         (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-expert-residency-profile)
         (only-in :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy ExpertBaseCorePolicy.)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-think-min-bkl-residency-pct)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? create-c4-rewriter-stack c4-rewriter-stack-attach-live-four-dim!
-                 rewriter-stack-upgrade-deferred-arena!
-                 c4-rewriter-stack-active-logit-entropy-sensor c4-rewriter-stack-active-certified-super32
-                 c4-rewriter-stack-active-holographic-moe-corouter c4-rewriter-stack-q4gpu-arena
-                 c4-rewriter-stack-on-turn-reset!
+                 rewriter-stack-upgrade-deferred-arena! c4-rewriter-stack-active-logit-entropy-sensor
+                 c4-rewriter-stack-active-certified-super32 c4-rewriter-stack-active-holographic-moe-corouter
+                 c4-rewriter-stack-q4gpu-arena c4-rewriter-stack-on-turn-reset!
                  c4-rewriter-stack-sync-hologram-after-prefill! c4-rewriter-stack-free-owned!)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  create-entropy-certificate-bridge entropy-certificate-bridge-reset!
@@ -75,8 +70,20 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
-        "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "../idwr-nodecode-collapse/nodecode-collapse.ss"
-        "../idwr-context-folding/context-folding.ss"
+        (only-in "../idwr-span-stream/span-stream.ss"
+                 full-rt-worker-ctx
+                 full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
+                 full-rt-worker-ctx-active-slot full-rt-worker-ctx-active-slot-set!
+                 full-rt-worker-ctx-backend full-rt-worker-ctx-backend-set!
+                 full-rt-worker-ctx-mu
+                 full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
+                 full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set!
+                 full-rt-worker-ctx-c4-stack full-rt-worker-ctx-c4-stack-set!
+                 full-rt-worker-ctx-trace-jit
+                 full-rt-worker-ctx-actuator full-rt-worker-ctx-actuator-set!
+                 full-rt-worker-ctx-mimo-gdn-pool full-rt-worker-ctx-mimo-gdn-pool-set!
+                 full-rt-worker-ctx-spine-slab-ledger
+                 full-rt-worker-ctx-emmu-org-gql full-rt-worker-ctx-emmu-org-gql-set!)
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/epistemic-collapse/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
@@ -84,7 +91,6 @@
                  default-vsync-pre-wave-guard vsync-pre-wave-guard-bank)
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/core
         "full-rt-rpc-client.ss"
-        "../idwr-span-stream/span-stream.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-hw-available-ram-bytes host-os-detailed-memory-telemetry
                  host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
@@ -97,22 +103,23 @@
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
-  (import: "full-rt-rpc-client.ss")
-  full-rt-compute-async-prefetch-budget-mb
-  make-full-rt-worker-state
-  full-rt-worker-close!
-  full-rt-worker-active?
-  full-rt-worker-evict-prefix-cache!
-  full-rt-worker-prefix-stats
-  full-rt-worker-handle-prefill!
-  full-rt-worker-handle-step!
-  full-rt-worker-handle-stream!
-  full-rt-worker-handle-warm!
-  make-full-rt-direct-host
-  full-rt-direct-dispatch-frame!
-  full-rt-direct-host-close!
-  full-rt-rpc-io-fault-count
-  reset-full-rt-rpc-io-fault-count!)
+  (import: "full-rt-rpc-client.ss") FullRtWorkerFeatures. full-rt-compute-async-prefetch-budget-mb
+  make-full-rt-worker-state full-rt-worker-close! full-rt-worker-active?
+  full-rt-worker-evict-prefix-cache! full-rt-worker-prefix-stats
+  full-rt-worker-handle-prefill! full-rt-worker-handle-step!
+  full-rt-worker-handle-stream! full-rt-worker-handle-warm!
+  make-full-rt-direct-host full-rt-direct-dispatch-frame! full-rt-direct-host-close!
+  full-rt-rpc-io-fault-count reset-full-rt-rpc-io-fault-count!)
+
+(defrules %feat ()
+  ((_ feat-slot member-slot arg ...)
+   ((.@ (.@ FullRtWorkerFeatures. feat-slot) member-slot) arg ...)))
+
+(def make-full-rt-worker-state          (.@ (.@ FullRtWorkerFeatures. idwr-span-stream) make-worker-state))
+(def full-rt-worker-close!              (.@ (.@ FullRtWorkerFeatures. idwr-span-stream) worker-close!))
+(def full-rt-worker-active?             (.@ (.@ FullRtWorkerFeatures. idwr-span-stream) worker-active?))
+(def full-rt-worker-evict-prefix-cache! (.@ (.@ FullRtWorkerFeatures. idwr-span-stream) evict-prefix-cache!))
+(def full-rt-worker-prefix-stats        (.@ (.@ FullRtWorkerFeatures. idwr-span-stream) prefix-stats))
 
 (def (%put-u32! buf idx val)
   (u8-put-u32-le! buf (* idx 4) (inexact->exact (max 0 val))))
@@ -156,12 +163,7 @@
 (def (%live-swap-pressure)
   (let ((t (host-os-detailed-memory-telemetry)))
     (values (host-memory-telemetry-swap-used-mib t) (host-memory-telemetry-kernel-pressure-level t))))
-(def (%resolve-session-max-seq) => :fixnum
-  (chat-context-resolve-max-seq
-    (%live-avail-ram-mb)
-    (:- (.@ ChatContextPrefillSpec. max-seq-high-ram-mib) :fixnum)
-    (:- (.@ ChatContextPrefillSpec. max-seq-high-cap) :fixnum)
-    (:- (.@ ChatContextPrefillSpec. max-seq-low-cap) :fixnum)))
+(def (%resolve-session-max-seq) => :fixnum (:- (%feat idwr-context-folding resolve-max-seq (%live-avail-ram-mb)) :fixnum))
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns (make-atomic-fxbox 0))
 (def (full-rt-rpc-io-fault-count) => :fixnum (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
@@ -182,19 +184,18 @@
     ;; Strict single-active-big-model invariant (`active_big <= 1`):
     ;; drain background PTE wiring and free owned rewriter stack BEFORE closing previous runtime.
     (when (or (not cur-rt) (not (fx= cur-slot slot)))
-      (full-rt-worker-cancel-and-drain-prefetch-locked! st)
-      (full-rt-worker-release-prefix-locked! st #f)
-      (full-rt-worker-invalidate-trace-jit-locked! st)
-      (set! (full-rt-worker-ctx-live-kv-rev st) '())
-      (set! (full-rt-worker-ctx-live-kv-len st) 0)
-      (slot-emmu-org-gql-close! (full-rt-worker-ctx-emmu-org-gql st))
-      (set! (full-rt-worker-ctx-emmu-org-gql st) (create-slot-emmu-org-gql-state))
+      (%feat idwr-span-stream cancel-and-drain-prefetch-locked! st)
+      (%feat idwr-span-stream release-prefix-locked! st #f)
+      (%feat idwr-span-stream invalidate-trace-jit-locked! st)
+      (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)
+      (%feat idwr-context-folding close! (full-rt-worker-ctx-emmu-org-gql st))
+      (set! (full-rt-worker-ctx-emmu-org-gql st) (%feat idwr-context-folding create-state))
       (let ((cur-c4 (full-rt-worker-ctx-c4-stack st)))
         (when (c4-rewriter-stack? cur-c4)
           (let ((tenc (and cur-rt (make-metal-tape-encoder (model-session-graph cur-rt)))))
             (%full-rt-rpc-step! "swap-c4-free" (lambda () (c4-rewriter-stack-free-owned! cur-c4 tenc))))
           (set! (full-rt-worker-ctx-c4-stack st) #f)))
-      (slot-natural-fork-release-pool! (full-rt-worker-ctx-mimo-gdn-pool st))
+      (%feat idwr-natural-fork release-pool! (full-rt-worker-ctx-mimo-gdn-pool st))
       (set! (full-rt-worker-ctx-mimo-gdn-pool st) #f)
       (set! (full-rt-worker-ctx-actuator st) #f)
       (when cur-rt
@@ -246,10 +247,10 @@
                          c4 prog tenc avail 8192 allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)
                        (rewriter-stack-upgrade-deferred-arena!
                          c4 prog tenc 0 avail 8192 allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
-               (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
+               (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
-               (_prn (slot-natural-fork-enable-pruner-quiescent! act 0 avail 8192))
-               (_pw  (slot-prewarm-zero-recompile-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
+               (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail 8192))
+               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
                (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
                        (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
@@ -305,8 +306,7 @@
                   (%ensure-slot-backend-locked! st strat #f
                     (and (not prewired?) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
                 (let-values (((swp prs) (%live-swap-pressure)))
-                  (full-rt-worker-upgrade-arena-locked!
-                    st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs)
+                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs)
                   (unless was-warm? (set! prefetch-gguf gguf))
                   (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt)))
                     (when (string? prefetch-gguf)
@@ -333,29 +333,27 @@
                                  (lambda ()
                                    (dynamic-wind void
                                      (lambda ()
-                                       (let* ((toks (model-session-encode-text
-                                                      rt "The system status summary is nominal and ready. Telemetry voltage and latency metrics remain within operating bounds."))
+                                       (let* ((toks (model-session-encode-text rt "The system status summary is nominal and ready. Telemetry voltage and latency metrics remain within operating bounds."))
                                               (n (fxmin cal-n (length toks))))
                                          (when (fx> n 0)
                                            (let ((sv (make-s32vector n 0)))
                                              (let lp ((xs toks) (i 0))
                                                (when (and (pair? xs) (fx< i n)) (s32vector-set! sv i (:- (car xs) :fixnum)) (lp (cdr xs) (fx+ i 1))))
                                              (model-session-prefill-delta! rt sv n)))))
-                                     (lambda ()
-                                       (model-session-reset! rt)
-                                       (set! (full-rt-worker-ctx-live-kv-rev st) '())
-                                       (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
+                                     (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
                                (topic-lifecycle-hydrate-sediment! prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
-                               (dynamic-wind void
-                                 (lambda ()
-                                   (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
-                                   (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
-                                 (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))
-                          ((not (let ((c4 (full-rt-worker-ctx-c4-stack st)))
-                                  (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                           (full-rt-worker-spawn-weight-wiring-locked!
-                             st prefetch-gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
-                             %live-avail-ram-mb 8192 %live-swap-pressure)))))
+                               (let* ((lays (pre-wired-expert-slab-driver-layers pdrv))
+                                      (nl   (if (vector? lays) (vector-length lays) 0))
+                                      (sb   (if (fx> nl 0) (let ((l0 (vector-ref lays 0))) (+ (pre-wired-slab-layer-gu-stride l0) (pre-wired-slab-layer-up-stride l0) (pre-wired-slab-layer-dn-stride l0))) 0))
+                                      (qcap (if (and (fx> nl 0) (> sb 0)) (ect-moe-quiescent-free-fill-cap 28 nl sb) 0)))
+                                 (when (and (fx> qcap 0) (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                   (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap)))
+                               (unless (host-storage-file-exists? sed-p)
+                                 (dynamic-wind void
+                                   (lambda () (model-session-prefill-delta! rt '#s32(1 2 3 4) 4) (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
+                                   (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
+                          ((not (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
+                           (%feat idwr-span-stream spawn-weight-wiring-locked! st prefetch-gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))
                     (residency-wave-guard-ensure-host-circuit-breaker!)
                     (let ((dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
                       (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss)) 0 64 conn)
@@ -385,7 +383,7 @@
                    (gguf (list-ref (cdr entry) 1)))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               (%ensure-slot-backend-locked! st (resolve-decode-strategy "tree-spec") #f)
-              (let-values (((ntoks _saved) (full-rt-worker-begin-chat-lcp-locked! st turns-str)))
+              (let-values (((ntoks _saved) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))
                 (let* ((rt  (full-rt-worker-ctx-rt st))
                        (vs  (model-session-vocab-size rt))
                        (dt  (max 1 (- (%now-us) t0)))
@@ -412,7 +410,7 @@
         (force-output conn))))
     (lambda ()
       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-        (full-rt-worker-drain-evict-locked! st)
+        (%feat idwr-span-stream drain-evict-locked! st)
         (let ((rt (full-rt-worker-ctx-rt st)))
           (if (or (not rt) (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
             (begin
@@ -518,21 +516,19 @@
                       prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
                       tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))))
               (let* ((rt-pre0 (full-rt-worker-ctx-rt st))
-                     (em-st   (or (full-rt-worker-ctx-emmu-org-gql st)
-                                  (let ((ns (create-slot-emmu-org-gql-state)))
-                                    (set! (full-rt-worker-ctx-emmu-org-gql st) ns) ns)))
+                     (em-st   (or (full-rt-worker-ctx-emmu-org-gql st) (let ((ns (%feat idwr-context-folding create-state))) (set! (full-rt-worker-ctx-emmu-org-gql st) ns) ns)))
                      (mseq0   (if rt-pre0 (:- (gpu-prog-max-seq (model-session-graph rt-pre0)) :fixnum) 8192))
                      (elen-fn (and rt-pre0 (lambda (w) (length (model-session-encode-chat-tokens rt-pre0 w think-val))))))
-                (let-values (((eff-turns _f-cnt _m-cnt) (slot-emmu-org-gql-prepare-turns! em-st turns-str mseq0 elen-fn)))
+                (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                   (set! turns-str eff-turns)))
-              (let-values (((ntoks saved-toks) (parameterize ((current-enable-thinking? think-val)) (full-rt-worker-begin-chat-lcp-locked! st turns-str))))
+              (let-values (((ntoks saved-toks) (parameterize ((current-enable-thinking? think-val)) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str))))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
                        (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st)))
                                (when (and (> ntoks 0) (c4-rewriter-stack? c4-p))
                                  (c4-rewriter-stack-sync-hologram-after-prefill! c4-p (make-metal-tape-encoder prog))
-                                 (full-rt-worker-sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val)
-                                 (slot-emmu-org-gql-sync-anchors! (full-rt-worker-ctx-emmu-org-gql st) c4-p ntoks))))
+                                 (%feat idwr-span-stream sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val)
+                                 (%feat idwr-context-folding sync-anchors! (full-rt-worker-ctx-emmu-org-gql st) c4-p ntoks))))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
                        (rss0 (quotient (host-os-port-footprint-kb) 1024)))
@@ -586,17 +582,18 @@
                                         (subu8vector-move! hdr 0 64 wave-buf wo)
                                         (when (> len 0) (subu8vector-move! buf off (+ off len) wave-buf (+ wo 64)))
                                         (atomic-box-set! wave-pos (+ wo need))))))))
-                             (emit-text-str! (lambda (txt) (slot-natural-fork-emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
+                             (emit-text-str! (lambda (txt) (%feat idwr-natural-fork emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
                              (nf-box (make-atomic-box #f))
-                             (tb-st  (slot-natural-fork-make-trigger-b-state prog turns-str max-toks temp think-val strat-nm))
+                             (tb-st  (%feat idwr-natural-fork make-trigger-b-state prog turns-str max-toks temp think-val strat-nm))
                              (gov-cfg (resolve-stream-cert-governance StreamCertGovernancePolicy.))
-                             (span-pt? (stream-cert-governance-config-protect-thinking? gov-cfg))
+                             (span-pt? (and (stream-cert-governance-config-protect-thinking? gov-cfg) (not (%feat think-oopp allow-think-bkl?))))
                              (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
                              (span-tr-box (make-atomic-box (make-initial-stream-span-tracker (and think-val span-pt?))))
-                             (cb-box (make-atomic-box #f))
+                             (cb-box (make-atomic-box #f)) (tg-box (make-atomic-box #f))
                              (emit-token!
                               (lambda (tok-id)
                                 (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
+                                (let ((tg-cur (atomic-box-ref tg-box))) (when tg-cur (%feat think-oopp observe-token! tg-cur tok-id)))
                                 (unless (atomic-box-ref broken?)
                                   (let ((plen (model-session-decode-token->utf8! rt tok-id #f out-u8)))
                                     (when (> plen 0)
@@ -604,63 +601,31 @@
                                              (nxt-tr (stream-span-tracker-advance (atomic-box-ref span-tr-box) piece))
                                              (cb-cur (atomic-box-ref cb-box)))
                                         (atomic-box-set! span-tr-box nxt-tr)
-                                        (when cb-cur
-                                          (entropy-certificate-bridge-set-protected-span!
-                                            cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
-                                        (slot-natural-fork-observe-b1-token! tb-st tok-id piece)))
+                                        (when cb-cur (entropy-certificate-bridge-set-protected-span! cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
+                                        (%feat idwr-natural-fork observe-b1-token! tb-st tok-id piece)))
                                     (append-frame! tok-id out-u8 0 plen)))))
                              (use-pb? (or (string=? strat-nm "epistemic") (string=? strat-nm "forced-first")))
-                             (use-ecc? (slot-collapse-strategy? strat-nm))
+                             (use-ecc? (%feat idwr-nodecode-collapse strategy? strat-nm))
                              (tel-summary
                               (cond
-                                (use-ecc?
-                                 (slot-collapse-run-stream!
-                                   rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
+                                (use-ecc? (%feat idwr-nodecode-collapse run-stream! rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
                                 (use-span?
-                                 (let-values (((tsum sp-brk?)
-                                               (full-rt-worker-run-span-first-stream!
-                                                 st bk conn seq +op-idwr-full-stream+ +stream-status-token+
-                                                 %enc-frame %write-frame+payload!
-                                                 wave-buf out-u8 rss0 (.@ host step-cnt-box)
-                                                 max-toks temp seed)))
-                                   (when sp-brk? (atomic-box-set! broken? #t))
-                                   tsum))
+                                 (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
+                                   (when sp-brk? (atomic-box-set! broken? #t)) tsum))
                                 (use-pb?
-                                 (let* ((prog  (model-session-graph rt))
-                                        (tenc  (make-metal-tape-encoder prog))
-                                        (guard (default-vsync-pre-wave-guard))
-                                        (hooks (make-default-epistemic-hooks
-                                                 2200000000 #f #f #f #f
-                                                 (lambda (toks-s32 n run-lm)
-                                                   (gpu-prog-sync-forced-span! prog tenc toks-s32 n run-lm))
-                                                 #f
-                                                 (vsync-pre-wave-guard-bank guard)))
-                                        (ep-tel (epistemic-decode-run!
-                                                 bk hooks
-                                                 (model-session-next-input-tok rt)
-                                                 (model-session-last-prompt-ids rt)
-                                                 max-toks temp seed
-                                                 (lambda (tk) (emit-token! tk) (flush-wave!)))))
-                                   (vector
-                                     (epistemic-decode-telemetry-tokens-emitted ep-tel)
-                                     (fx+ (epistemic-decode-telemetry-l3-neural-waves ep-tel)
-                                          (epistemic-decode-telemetry-lazy-kv-sync-waves ep-tel))
-                                     (epistemic-decode-telemetry-tier0-forced-tokens ep-tel)
-                                     (epistemic-decode-telemetry-l0-tlb-tokens ep-tel)
-                                     (inexact->exact (round (* (epistemic-decode-telemetry-nsr ep-tel) 100.0)))
-                                     (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
+                                 (let* ((prog (model-session-graph rt)) (tenc (make-metal-tape-encoder prog)) (guard (default-vsync-pre-wave-guard))
+                                        (hooks (make-default-epistemic-hooks 2200000000 #f #f #f #f (lambda (toks-s32 n run-lm) (gpu-prog-sync-forced-span! prog tenc toks-s32 n run-lm)) #f (vsync-pre-wave-guard-bank guard)))
+                                        (ep-tel (epistemic-decode-run! bk hooks (model-session-next-input-tok rt) (model-session-last-prompt-ids rt) max-toks temp seed (lambda (tk) (emit-token! tk) (flush-wave!)))))
+                                   (vector (epistemic-decode-telemetry-tokens-emitted ep-tel) (fx+ (epistemic-decode-telemetry-l3-neural-waves ep-tel) (epistemic-decode-telemetry-lazy-kv-sync-waves ep-tel))
+                                           (epistemic-decode-telemetry-tier0-forced-tokens ep-tel) (epistemic-decode-telemetry-l0-tlb-tokens ep-tel)
+                                           (inexact->exact (round (* (epistemic-decode-telemetry-nsr ep-tel) 100.0))) (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
-                                 (let* ((tenc (make-metal-tape-encoder prog))
-                                        (c4   (full-rt-worker-ctx-c4-stack st))
-                                        (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
-                                        (nf-a (slot-natural-fork-try-trigger-a!
-                                                rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool c4 emit-text-str!)))
+                                 (let* ((tenc (make-metal-tape-encoder prog)) (c4 (full-rt-worker-ctx-c4-stack st))
+                                        (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
+                                        (nf-a (%feat idwr-natural-fork try-trigger-a! rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool c4 emit-text-str!)))
                                    (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
                                    (if (vector? nf-a)
-                                     (begin
-                                       (atomic-box-set! nf-box nf-a)
-                                       (unless (vector-ref nf-a 11) (emit-text-str! (vector-ref nf-a 0)))
-                                       (slot-natural-fork-summary-vec nf-a 0 0 0.0 0 0 #f #f))
+                                     (begin (atomic-box-set! nf-box nf-a) (unless (vector-ref nf-a 11) (emit-text-str! (vector-ref nf-a 0))) (%feat idwr-natural-fork summary-vec nf-a 0 0 0.0 0 0 #f #f))
                                      (let* ((eng    (make-decode-engine strat bk))
                                             (pdrv-d (pre-wired-expert-slab-driver-for-prog prog))
                                             (rk->c  (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
@@ -668,104 +633,83 @@
                                                        (and pdrv-d #t) #t 0
                                                        (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
                                                               (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-                                            (dec-rk  (let ((pl (and think-val pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
-                                                       (if (and (pre-wired-pool-state? pl)
-                                                                (fx< (fx* (pre-wired-pool-state-cap-per-layer pl) 100)
-                                                                     (fx* (pre-wired-pool-state-n-experts pl) (active-headroom-think-min-bkl-residency-pct))))
-                                                         (fxmax dec-rk0 1) dec-rk0)))
+                                            (ans-rk (if (and think-val (%feat think-oopp allow-think-bkl?)) (fxmax dec-rk0 1) dec-rk0))
+                                            (tg     (%feat think-oopp create-stream-guard prog think-val ans-rk
+                                                      (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
+                                                      (lambda (toks) (model-session-decode-tokens->string rt toks))))
+                                            (dec-rk (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0))
                                             (dec-fl (rk->c dec-rk))
-                                            (_sync  (when pdrv-d (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
+                                            (_sync  (when (and pdrv-d (not think-val)) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
                                             (pdrv-cb (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
-                                                       (and pdrv-d
-                                                            (or (not (pre-wired-pool-state? pl))
-                                                                (live-slab-bridge-coupling-admissible?
-                                                                  (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl)
-                                                                  dec-rk0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
-                                                            pdrv-d)))
+                                                       (and pdrv-d (or (not (pre-wired-pool-state? pl)) (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) dec-rk0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum))) pdrv-d)))
                                             (cb     (and (c4-rewriter-stack? c4)
-                                                         (create-entropy-certificate-bridge
-                                                           caller-floor: dec-fl
-                                                           span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg))
-                                                           initial-protected-span?: (and think-val span-pt?)
-                                                           cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
-                                                           holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
-                                                           tenc-opt: tenc
-                                                           slab-drv-opt: pdrv-cb)))
-                                            (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
+                                                         (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
+                                                           cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))
+                                            (_tg (atomic-box-set! tg-box tg))
+                                            (_tj (decode-engine-attach-trace-jit-bridge! eng (%feat idwr-span-stream ensure-trace-jit-locked! st)))
                                             (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
                                             (_cb (when cb (entropy-certificate-bridge-reset! cb) (atomic-box-set! cb-box cb) (decode-engine-attach-cert-bridge! eng cb)))
-                                            (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st)))
-                                                        (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt))))
-                                            (tel (decode-engine-run! eng first-in-tok hist-ids
-                                                                     max-toks temp seed emit-token! flush-wave! #f
-                                                                     (lambda () (slot-natural-fork-trigger-b-ready? tb-st))))
-                                            (em0 (decode-telemetry-tokens-emitted tel))
-                                            (nf-b (and (slot-natural-fork-trigger-b-ready? tb-st)
-                                                       (slot-natural-fork-exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em0)) pool c4 emit-text-str!))))
-                                       (if (vector? nf-b)
-                                         (begin
-                                           (atomic-box-set! nf-box nf-b)
-                                           (unless (vector-ref nf-b 11) (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0))))
-                                           (slot-natural-fork-summary-vec
-                                             nf-b em0 (decode-telemetry-waves tel) (decode-telemetry-elapsed-ms tel)
-                                             (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
-                                             (decode-engine-entropy-governor eng) cb))
-                                         (vector em0 (decode-telemetry-waves tel) (decode-telemetry-draft-proposed tel) (decode-telemetry-draft-accepted tel)
-                                                 (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
-                                                 (inexact->exact (round (decode-telemetry-elapsed-ms tel)))
-                                                 (decode-engine-entropy-governor eng) cb))))))))
-                             ;; 3. Sync live KV/GDN ledger for multi-turn LCP reuse & flush trailing UTF-8
-                             (_kv-sync (unless (or use-span? use-ecc?)
-                                         (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
-                             (_tl-cmit (topic-lifecycle-commit-turn!
-                                         prog (not (atomic-box-ref broken?))
+                                            (hist-ids (let ((lrev (full-rt-worker-ctx-live-kv-rev st))) (if (pair? lrev) (reverse lrev) (model-session-last-prompt-ids rt)))))
+                                       (try
+                                         (let* ((tel (decode-engine-run! eng first-in-tok hist-ids max-toks temp seed emit-token! flush-wave! #f
+                                                                         (lambda () (or (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat think-oopp force-close-ready? tg)))))
+                                                (em0 (decode-telemetry-tokens-emitted tel)) (w0 (decode-telemetry-waves tel))
+                                                (dp0 (decode-telemetry-draft-proposed tel)) (da0 (decode-telemetry-draft-accepted tel)) (ms0 (decode-telemetry-elapsed-ms tel))
+                                                (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (atomic-box-ref broken?)) (fx> (fx- max-toks em0) 2))
+                                                        (let-values (((cl-tok cl-n) (%feat think-oopp force-close! tg tenc emit-token!)))
+                                                          (flush-wave!)
+                                                          (if (and (fx>= cl-tok 0) (fx> cl-n 0))
+                                                            (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
+                                                                   (t2   (decode-engine-run! eng cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 temp (+ seed 1000) emit-token! flush-wave! #f
+                                                                                             (lambda () (%feat idwr-natural-fork trigger-b-ready? tb-st)))))
+                                                              (vector (fx+ em0 (fx+ cl-n (decode-telemetry-tokens-emitted t2))) (fx+ w0 (fx+ 1 (decode-telemetry-waves t2)))
+                                                                      (fx+ dp0 (decode-telemetry-draft-proposed t2)) (fx+ da0 (decode-telemetry-draft-accepted t2))
+                                                                      (fl+ ms0 (decode-telemetry-elapsed-ms t2))))
+                                                            #f))
+                                                        #f))
+                                                (em-f (if tel2 (vector-ref tel2 0) em0)) (w-f (if tel2 (vector-ref tel2 1) w0))
+                                                (dp-f (if tel2 (vector-ref tel2 2) dp0)) (da-f (if tel2 (vector-ref tel2 3) da0)) (ms-f (if tel2 (vector-ref tel2 4) ms0))
+                                                (av-f (if (fx> w-f 0) (fl/ (exact->inexact em-f) (exact->inexact w-f)) 0.0))
+                                                (nf-b (and (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat idwr-natural-fork exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em-f)) pool c4 emit-text-str!))))
+                                           (if (vector? nf-b)
+                                             (begin (atomic-box-set! nf-box nf-b) (unless (vector-ref nf-b 11) (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0))))
+                                                    (%feat idwr-natural-fork summary-vec nf-b em-f w-f ms-f dp-f da-f (decode-engine-entropy-governor eng) cb))
+                                             (vector em-f w-f dp-f da-f (inexact->exact (round (* av-f 100.0))) (inexact->exact (round ms-f)) (decode-engine-entropy-governor eng) cb)))
+                                         (finally (%feat think-oopp finalize! tg)))))))))
+                             (_kv-sync (unless (or use-span? use-ecc?) (%sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
+                             (_tl-cmit (topic-lifecycle-commit-turn! prog (not (atomic-box-ref broken?))
                                          sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))
                                          topic-sediment-path: (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))
-                             (eos-len (if (atomic-box-ref broken?) 0
-                                          (model-session-decode-token->utf8! rt 0 #t out-u8)))
+                             (eos-len (if (atomic-box-ref broken?) 0 (model-session-decode-token->utf8! rt 0 #t out-u8)))
                              (rss-end (quotient (host-os-port-footprint-kb) 1024)))
-                        (full-rt-worker-drain-evict-locked! st)
+                        (%feat idwr-span-stream drain-evict-locked! st)
                         (flush-wave!)
                         (unless (atomic-box-ref broken?)
                           (when (> eos-len 0)
                             (with-catch
                               (lambda (_e) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t) (void))
-                              (lambda ()
-                                (%write-frame+payload! conn
-                                  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                    (list 0 (atomic-box-ref step-box) eos-len rss-end))
-                                  out-u8 eos-len))))
-                          (let* ((emitted-n (vector-ref tel-summary 0))
-                                 (em-rev    (atomic-box-ref emitted-rev))
-                                 (eos-hit?  (and (pair? em-rev)
-                                                 (memv (car em-rev) (model-session-eos-ids rt))))
-                                 (fr-code   (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0))
-                                 (egov-opt  (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
-                                 (cb-opt    (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
-                                 (meta-u8   (let-values (((adv tot cur res) (full-rt-worker-wiring-stats st))
-                                                         ((swp prs) (%live-swap-pressure)))
-                                              (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (slot-emmu-org-gql-stats (full-rt-worker-ctx-emmu-org-gql st)))))
-                                 (meta-len  (u8vector-length meta-u8)))
+                              (lambda () (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+ (list 0 (atomic-box-ref step-box) eos-len rss-end)) out-u8 eos-len))))
+                          (let* ((emitted-n (vector-ref tel-summary 0)) (em-rev (atomic-box-ref emitted-rev))
+                                 (eos-hit? (and (pair? em-rev) (memv (car em-rev) (model-session-eos-ids rt))))
+                                 (fr-code (if (and (not eos-hit?) (fx>= emitted-n max-toks)) 1 0))
+                                 (egov-opt (and (fx>= (vector-length tel-summary) 7) (vector-ref tel-summary 6)))
+                                 (cb-opt (and (fx>= (vector-length tel-summary) 8) (vector-ref tel-summary 7)))
+                                 (meta-u8 (let-values (((adv tot cur res) (%feat idwr-span-stream wiring-stats st)) ((swp prs) (%live-swap-pressure)))
+                                            (worker-collect-acceleration-json (full-rt-worker-ctx-c4-stack st) (full-rt-worker-ctx-trace-jit st) egov-opt adv tot cur res cb-opt swp prs (make-metal-tape-encoder prog) (atomic-box-ref nf-box) (full-rt-worker-ctx-spine-slab-ledger st) (topic-lifecycle-stats prog) (pre-wired-expert-slab-driver-for-prog prog) (%feat idwr-context-folding stats (full-rt-worker-ctx-emmu-org-gql st)))))
+                                 (meta-len (u8vector-length meta-u8)))
                             (%full-rt-rpc-step! "stream-done-reply" (lambda ()
-                              (%write-frame+payload! conn
-                                (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
-                                  (list emitted-n (vector-ref tel-summary 1) (vector-ref tel-summary 2)
-                                        (vector-ref tel-summary 3) (vector-ref tel-summary 4)
-                                        (vector-ref tel-summary 5) rss-end 0 fr-code meta-len))
-                                meta-u8 meta-len)
+                              (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
+                                (list emitted-n (vector-ref tel-summary 1) (vector-ref tel-summary 2) (vector-ref tel-summary 3) (vector-ref tel-summary 4) (vector-ref tel-summary 5) rss-end 0 fr-code meta-len)) meta-u8 meta-len)
                               (force-output conn)))
                             (when (fx= (release-turn-once!) 0)
-                              (slot-natural-fork-maybe-preload-quiescent!)
+                              (%feat idwr-natural-fork maybe-preload-quiescent!)
                               (let-values (((swp prs) (%live-swap-pressure)))
-                                (full-rt-worker-upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs)
+                                (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs)
                                 (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog)))
                                   (when (and pdrv-q (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                     (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4))))
-                              (unless (or (pre-wired-expert-slab-driver-for-prog prog)
-                                          (let ((c4 (full-rt-worker-ctx-c4-stack st)))
-                                            (and (c4-rewriter-stack? c4)
-                                                 (c4-rewriter-stack-q4gpu-arena c4))))
-                                (full-rt-worker-resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))
+                              (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
+                                (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal
@@ -773,6 +717,8 @@
 ;; or inline-router modules.
 (def (make-full-rt-direct-host p-registry)
   (.o profile-registry: p-registry
+      features:         FullRtWorkerFeatures.
+      enabled-features: (full-rt-enabled-features)
       active-slot-box:  (make-atomic-box 0)
       swap-cnt-box:     (make-atomic-box 0)
       step-cnt-box:     (make-atomic-box 0)

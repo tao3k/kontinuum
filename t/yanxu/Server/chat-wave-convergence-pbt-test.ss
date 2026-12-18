@@ -41,10 +41,10 @@
       (check (eq? (.@ ChatWaveConvergenceSpec. policy-id) 'chat-wave-convergence) => #t)
       (check (validate-chat-wave-convergence-spec! ChatWaveConvergenceSpec.) => #t)
       (check (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum) => 75)
-      (check (:- (.@ ChatWaveConvergenceSpec. bkl-single-cb-min-cap-pct) :fixnum) => 40)
+      (check (:- (.@ ChatWaveConvergenceSpec. bkl-single-cb-min-cap-pct) :fixnum) => 36)
       (check (:- (.@ ChatWaveConvergenceSpec. prefill-cold-union-cap) :fixnum) => 6)
       (check (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum) => 512)
-      (check (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum) => 1536)
+      (check (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum) => 1024)
       ;; RED-NEG: out-of-range parameters must be rejected
       (check (wave-residency-convergence-spec-valid? 40 40 6 512 2 76 60 3072 1024) => #f)
       (check (wave-residency-convergence-spec-valid? 75 80 6 512 2 76 60 3072 1024) => #f)

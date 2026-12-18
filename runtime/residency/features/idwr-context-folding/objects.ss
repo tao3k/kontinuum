@@ -4,11 +4,19 @@
 
 ;;; Yuanxu Feature refinement object for `(residency +idwr-context-folding)`.
 
-(import (only-in :clan/poo/object .o object?)
+(import (only-in :clan/poo/object .o .@ object?)
+        (only-in "./prefill-folding-policy.ss" chat-context-resolve-max-seq ChatContextPrefillSpec.)
         (only-in "./context-folding.ss" create-slot-emmu-org-gql-state slot-emmu-org-gql-close! slot-emmu-org-gql-prepare-turns! slot-emmu-org-gql-sync-anchors! slot-emmu-org-gql-stats slot-emmu-strip-thinking-trace slot-emmu-encode-turns-wire))
 
 (export IdwrContextFoldingExports
         EnableIdwrContextFolding)
+
+(def (%resolve-max-seq-for-ram (avail-ram-mb : :fixnum)) => :fixnum
+  (chat-context-resolve-max-seq
+    avail-ram-mb
+    (:- (.@ ChatContextPrefillSpec. max-seq-high-ram-mib) :fixnum)
+    (:- (.@ ChatContextPrefillSpec. max-seq-high-cap) :fixnum)
+    (:- (.@ ChatContextPrefillSpec. max-seq-low-cap) :fixnum)))
 
 (def IdwrContextFoldingExports
   (.o (feature := 'residency-idwr-context-folding)
@@ -20,7 +28,8 @@
       (sync-anchors! := slot-emmu-org-gql-sync-anchors!)
       (stats := slot-emmu-org-gql-stats)
       (strip-thinking-trace := slot-emmu-strip-thinking-trace)
-      (encode-turns-wire := slot-emmu-encode-turns-wire)))
+      (encode-turns-wire := slot-emmu-encode-turns-wire)
+      (resolve-max-seq := %resolve-max-seq-for-ram)))
 
 (def (EnableIdwrContextFolding (inherited :~ object?))
   (.o (:: self inherited)

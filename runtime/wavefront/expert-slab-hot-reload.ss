@@ -661,7 +661,9 @@
            ;; Zero prefix re-execution on Mode-A miss via per-layer `save-x[miss-li]` direct resume!
            (let* ((sb-ovr (current-single-cb-superblock-layers))
                   (blk-sz (if (fixnum? sb-ovr) (fxmax 2 (:- sb-ovr :fixnum)) (ect-moe-mode-b-adaptive-span cap E (expert-slab-ind-table-roi-score tbl) m)))
-                  (max-mm (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
+                  (raw-mm (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
+                  ;; Per-layer `save-x[miss-li]` direct resume avoids prefix re-exec; allow up to `m/3` recoveries before exact tail dump.
+                  (max-mm (fxmax raw-mm (fxquotient m 3)))
                   (mk-chunks
                     (lambda (s0 e0 lo0 hi0 lm0?)
                       (let blp ((s s0) (lo lo0) (acc '()))
@@ -692,7 +694,12 @@
                                      (when (and (fx> li 0) (fx>= ptop 0) (pair? eids)) (pre-wired-pool-corouter-observe! pool (fx- li 1) ptop eids))
                                      (lp (fx+ idx 1) (if (pair? eids) (car eids) -1)))))))))
                        (set! (expert-slab-ind-table-fast-1cb-fallbacks tbl) (fx+ (expert-slab-ind-table-fast-1cb-fallbacks tbl) 1))))
-                   (set! (expert-slab-ind-table-consec-clean tbl) (if (fx> misses-n 0) 0 (fx+ (expert-slab-ind-table-consec-clean tbl) 1)))
+                   ;; Keep checkpointed Mode-A sticky on single-layer misses (`misses-n <= 1`, 2 CBs vs 30 CBs!)
+                   ;; and only reset `consec-clean` when `misses-n >= 2` or full-tail bailout occurs.
+                   (set! (expert-slab-ind-table-consec-clean tbl)
+                         (if (or bailed? (fx>= misses-n 2))
+                           0
+                           (fx+ (expert-slab-ind-table-consec-clean tbl) 1)))
                    (gpu-prog-submit-tape! prog (expert-slab-ind-table-tape-u8 tbl) 0 0))
                  (let* ((h   (car hs)) (htpair (and (null? (cdr hs)) tpair))
                         (s   (vector-ref h 0)) (e (vector-ref h 1))

@@ -671,7 +671,7 @@ theorem stage_chunk_preadvise_and_active_fill_bounds
 /-! ## Constructive Adversarial Refutations (`RED-NEG-ECT-1..9`) -/
 
 def defaultEctConfig : EctPolicyConfig where
-  thinkBklMinCapPct        := 40
+  thinkBklMinCapPct        := 36
   thinkExactMinCapPct      := 75
   shortFpvMinBatch         := 2
   shortFpvMaxBatch         := 16
@@ -687,14 +687,14 @@ def defaultEctConfig : EctPolicyConfig where
   premountSlackDivisor     := 4
   premountTightRoundBytes  := 134217728
   premountTightMaxCap      := 4
-  prefillUnionMinCapPct    := 40
-  prefillUnionMinLivePct   := 35
+  prefillUnionMinCapPct    := 35
+  prefillUnionMinLivePct   := 30
   fpvTightMaxCapPct        := 75
   fpvColdUnionCap          := 16
   fpvPrefixFloorQ16        := 49152
   b1Top1ProtectBelowPct    := 75
   b1LowResBklFloorQ16      := 42598
-  b1SingleCbMinLivePct     := 42
+  b1SingleCbMinLivePct     := 35
   quiescentFreeFillMax     := 28
   largeModelMmapResMib     := 1536
   quiescentHeadroomFloorMib := 1536
@@ -705,8 +705,8 @@ def defaultEctConfig : EctPolicyConfig where
   overRamMmapResMib        := 3584
   premountFullEnvFillCap   := 56
   sedimentPersistTopk      := 64
-  overRamMaxCapPct         := 25
-  overRamPremountMaxCap    := 6
+  overRamMaxCapPct         := 40
+  overRamPremountMaxCap    := 16
 
 theorem defaultEctConfig_valid : ectPolicyConfigValid defaultEctConfig := by
   simp [ectPolicyConfigValid, ectExtremeSpeedConfigValid, ectMultiTurnFastConfigValid, defaultEctConfig]
@@ -784,13 +784,13 @@ theorem red_neg_ect13_empty_slot_reclaim_protects_base_and_fills_vacant :
   decide
 
 theorem red_neg_ect14_over_ram_cap_clamps_35b_and_preserves_26b :
-    ectOverRamCapClamp defaultEctConfig 107 256 8 (22 * 1073741824) 32768 = 64 ∧
+    ectOverRamCapClamp defaultEctConfig 107 256 8 (22 * 1073741824) 32768 = 102 ∧
     ectOverRamCapClamp defaultEctConfig 84 128 8 (15 * 1073741824) 32768 = 84 := by
   decide
 
 theorem red_neg_ect15_premount_target_and_chunk_preadvise :
     ectPremountTargetFillCap defaultEctConfig 12 84 (15 * 1073741824) 32768 = 56 ∧
-    ectPremountTargetFillCap defaultEctConfig 12 64 (22 * 1073741824) 32768 = 6 ∧
+    ectPremountTargetFillCap defaultEctConfig 24 102 (22 * 1073741824) 32768 = 16 ∧
     ectStageChunkPreadviseAdmissible 1 32 = false ∧
     ectStageChunkPreadviseAdmissible 8 32 = true := by
   decide

@@ -23,7 +23,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/list/walist
-        (only-in :clan/poo/object .o force-object)
+        (only-in :clan/poo/object .o .@ .has? .slot? .ref object? force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defmethod)
         "types.ss")
@@ -31,6 +31,10 @@
 (export defprotocol-snapshot
         defpipeline-chain
         defmethod/tracked
+        def-feature-assembly
+        apply-yuanxu-feature
+        feature-assembly-enabled?
+        feature-assembly-enabled-list
         protocol-pipeline-short-circuit
         protocol-pipeline-reject
         protocol-pipeline-result-tag
@@ -183,6 +187,79 @@
          (lambda ()
            (.defmethod (gf-name arg ...) body ...)
            (clos-bump-epoch! 'gf-name))))))
+
+;; -------------------------------------------------------------------------
+;; 4. `def-feature-assembly`: NixOS-Style Declarative Yuanxu Feature Composition
+;; -------------------------------------------------------------------------
+;;
+;; Composes Yuanxu's canonical `Feature` objects (`refine:`, `requires:`, `contract:`)
+;; onto a base POO prototype with explicit per-feature `enable?` toggles — zero
+;; second feature system, zero flat internal imports in host modules:
+;;
+;;   (def-feature-assembly <Name>
+;;     base: <base-poo-expr>
+;;     enable:
+;;       ((<slot-name> <YuanxuFeature> <enable-bool-expr>) ...))
+(def (apply-yuanxu-feature
+       (host-name : :symbol)
+       (slot-name : :symbol)
+       feat
+       (enable? : :boolean)
+       inherited)
+  (unless (object? inherited)
+    (error "def-feature-assembly: inherited prototype must be a POO object" host-name slot-name))
+  (if (not enable?)
+    inherited
+    (begin
+      (unless (and (object? feat) (.has? feat refine) (procedure? (.ref feat 'refine)))
+        (error "def-feature-assembly: Yuanxu Feature missing procedure `refine`" host-name slot-name feat))
+      (let* ((refined ((.ref feat 'refine) inherited))
+             (prev    (if (.has? inherited enabled-features) (.ref inherited 'enabled-features) '()))
+             (next    (append (if (list? prev) prev '()) (list slot-name))))
+        (unless (and (object? refined) (.slot? refined slot-name))
+          (error "def-feature-assembly: Feature `refine` did not attach declared slot" host-name slot-name))
+        (let ((out (.o (:: self refined) (enabled-features := next))))
+          (force-object out)
+          out)))))
+
+(def (feature-assembly-enabled-list host) => :list
+  (if (and (object? host) (.has? host enabled-features))
+    (let ((xs (.ref host 'enabled-features)))
+      (if (list? xs) xs '()))
+    '()))
+
+(def (feature-assembly-enabled? host (slot-name : :symbol)) => :boolean
+  (and (memq slot-name (feature-assembly-enabled-list host))
+       (object? host)
+       (.slot? host slot-name)
+       #t))
+
+(defsyntax (def-feature-assembly stx)
+  (syntax-case stx ()
+    ((_ name base: base-expr enable: ((slot-id feat-expr en-expr) ...))
+     (let ((sids (syntax->list #'(slot-id ...))))
+       (when (null? sids)
+         (raise-syntax-error 'def-feature-assembly "enable list must be non-empty" stx #'name))
+       (let ((seen (make-hash-table-eq)))
+         (for-each
+           (lambda (sid)
+             (unless (identifier? sid)
+               (raise-syntax-error 'def-feature-assembly "feature slot must be an identifier" stx sid))
+             (let ((sym (syntax->datum sid)))
+               (when (hash-key? seen sym)
+                 (raise-syntax-error 'def-feature-assembly "duplicate feature slot in assembly" stx sid))
+               (hash-put! seen sym #t)))
+           sids))
+       (let build ((clauses (syntax->list #'((slot-id feat-expr en-expr) ...)))
+                   (acc     #'base-expr))
+         (if (null? clauses)
+           (with-syntax ((final-expr acc))
+             #'(def name final-expr))
+           (syntax-case (car clauses) ()
+             ((s f e)
+              (with-syntax ((acc-stx acc))
+                (build (cdr clauses)
+                       #'(apply-yuanxu-feature 'name 's f (and e #t) acc-stx)))))))))))
 
 (def (protocol-pipeline-short-circuit val)
   (cons 'short-circuit val))

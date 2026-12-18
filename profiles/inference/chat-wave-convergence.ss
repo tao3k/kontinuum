@@ -30,12 +30,12 @@
 
 ;; Interactive chat workload default preset bounds (profile-owned, not in Std.Algorithms).
 (def +chat-wave-default-exact-min-cap-pct+             75)
-(def +chat-wave-default-bkl-single-cb-min-cap-pct+     40)
+(def +chat-wave-default-bkl-single-cb-min-cap-pct+     36)
 (def +chat-wave-default-prefill-cold-union-cap+        6)
 (def +chat-wave-default-prefill-chunk-cap-prewired+    512)
 (def +chat-wave-default-spec-min-draft-len-bkl+        2)
-(def +chat-wave-default-envelope-clean-share-pct+      76)
-(def +chat-wave-default-envelope-warn-share-pct+       60)
+(def +chat-wave-default-envelope-clean-share-pct+      82)
+(def +chat-wave-default-envelope-warn-share-pct+       72)
 (def +chat-wave-default-envelope-os-safety-floor-mib+  3072)
 (def +chat-wave-default-breaker-headroom-mib+          1024)
 

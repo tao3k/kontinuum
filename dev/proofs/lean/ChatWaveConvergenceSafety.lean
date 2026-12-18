@@ -20,15 +20,15 @@ namespace Kontinuum.ChatWaveConvergence
 /-! ## 1. Unbounded Mathematical Models of SSOT Policy (`LCC-1..8`) -/
 
 def defaultExactMinCapPct : Nat := 75
-def defaultBklSingleCbMinCapPct : Nat := 40
+def defaultBklSingleCbMinCapPct : Nat := 32
 def defaultPrefillColdUnionCap : Nat := 6
 def defaultPrefillChunkCapPrewired : Nat := 512
 def defaultBklFloorQ16 : Nat := 39322
 def defaultArgmaxFloorQ16 : Nat := 52429
 def defaultZeroUlpFloorQ16 : Nat := 65536
 def defaultSpecMinDraftLenBkl : Nat := 2
-def defaultEnvCleanSharePct : Nat := 76
-def defaultEnvWarnSharePct : Nat := 60
+def defaultEnvCleanSharePct : Nat := 82
+def defaultEnvWarnSharePct : Nat := 72
 def defaultEnvOsSafetyFloorMib : Nat := 3072
 def defaultBreakerHeadroomMib : Nat := 1024
 

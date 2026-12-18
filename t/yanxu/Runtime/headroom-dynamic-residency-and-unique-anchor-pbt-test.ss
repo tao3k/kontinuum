@@ -32,7 +32,7 @@
       (check (.@ HeadroomOverclockEngine. moe-burst-warn) => 10)
       (check (.@ HeadroomOverclockEngine. prefill-cold-union-cap) => 8)
       (check (.@ HeadroomOverclockEngine. think-min-bkl-residency-pct) => 26)
-      (check (.@ HeadroomOverclockEngine. bkl-single-cb-min-cap-pct) => 32)
+      (check (.@ HeadroomOverclockEngine. bkl-single-cb-min-cap-pct) => 36)
       (check (.@ HeadroomOverclockEngine. mtp-min-avail-mib) => 24576)
       (check (.@ HeadroomOverclockEngine. mtp-rollout-cap) => 3)
       (check (.@ HeadroomOverclockEngine. unique-anchor-suffix-enabled) => #t)
@@ -68,7 +68,7 @@
               (check (and obg (hash-get obg "ok")) => #t)
               (check (active-headroom-moe-burst-normal) => 16)
               (check (active-headroom-moe-burst-warn) => 10)
-              (check (active-headroom-bkl-single-cb-min-cap-pct) => 32)
+              (check (active-headroom-bkl-single-cb-min-cap-pct) => 36)
               (check (active-headroom-unique-anchor-suffix-enabled?) => #t))
             ;; Hot-reload headroom domain atomically and observe wait-free update
             (dynamic-config-reload-json!

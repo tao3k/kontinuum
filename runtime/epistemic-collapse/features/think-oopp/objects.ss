@@ -6,7 +6,8 @@
 
 (import (only-in :clan/poo/object .o object?)
         "policy.ss"
-        "controller.ss")
+        "controller.ss"
+        "live-stream-adapter.ss")
 
 (export EpistemicCollapseThinkOoppExports
         EnableEpistemicCollapseThinkOopp)
@@ -18,7 +19,15 @@
       (policy := EpistemicThinkOoppPolicy.)
       (phase-effective-cert-rank := ect-phase-effective-cert-rank)
       (query-prefill-oopp-admissible? := ect-query-prefill-oopp-admissible?)
-      (think-collapse-action := ect-think-collapse-action)))
+      (think-collapse-action := ect-think-collapse-action)
+      (allow-think-bkl? := ect-stream-allow-think-bkl?)
+      (create-stream-guard := ect-stream-create-guard)
+      (prepare-phase-cert! := ect-stream-prepare-phase-cert!)
+      (observe-token! := ect-stream-observe-token!)
+      (in-think-phase? := ect-stream-in-think-phase?)
+      (force-close-ready? := ect-stream-force-close-ready?)
+      (force-close! := ect-stream-force-close!)
+      (finalize! := ect-stream-finalize!)))
 
 (def (EnableEpistemicCollapseThinkOopp (inherited :~ object?))
   (.o (:: self inherited)

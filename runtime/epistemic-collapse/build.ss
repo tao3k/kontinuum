@@ -94,6 +94,7 @@
         "features/think-oopp/types"
         "features/think-oopp/policy"
         "features/think-oopp/controller"
+        "features/think-oopp/live-stream-adapter"
         "features/think-oopp/objects"
         "features/think-oopp/interface"
         "features/jacobi-lookahead/objects"

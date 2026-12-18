@@ -45,7 +45,8 @@
                  active-headroom-bkl-single-cb-min-cap-pct)
         "device-program.ss"
         "unified-wave-compiler.ss"
-        "graph-dispatch-encoder.ss")
+        "graph-dispatch-encoder.ss"
+        "epistemic-collapse-moe-fastpath.ss")
 
 (export
   (struct-out expert-slab-split-ind-table)
@@ -522,8 +523,11 @@
                 (rb      (expert-slab-split-ind-table-res-bytes t))
                 (full?   (live-single-cb-mode-a-cert-admissible?
                            1 cap E fl-eff (fx>= m 8) (expert-slab-split-ind-table-consec-clean t) 1 bkl-p ex-p))
-                (blk-sz  (if full? m (wave-gov-single-cb-superblock-layers cap E)))
-                (max-mm  (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
+                (blk-sz  (if full? m (ect-moe-mode-b-adaptive-span cap E (expert-slab-split-ind-table-roi-score t) m)))
+                (raw-mm  (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
+                ;; With zero-prefix-re-exec post-`A_l` `save-res[miss-li]` direct resume,
+                ;; break-even is `2*k + 1 < m` (`k <= m/3` saves >= 33% of CBs vs exact tail dump!).
+                (max-mm  (fxmax raw-mm (fxquotient m 3)))
                 (tb      (current-fused-lmhead-tail-tape))
                 (tpair   (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
                 (blocks
@@ -535,14 +539,21 @@
                              (hi    (if last? op-end (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec e)) :fixnum)))))
                         (blp (if (fx= hi op-end) m (fx+ e 1)) hi
                              (cons (vector s (if (fx= hi op-end) (fx- m 1) e) lo hi (and (fx= hi op-end) lm?)) acc)))))))
-           (let hlp ((hs blocks) (misses-n 0))
+           (let hlp ((hs blocks) (hits-n 0) (misses-n 0) (bailed? #f))
              (if (null? hs)
                (begin
-                 (when (fx= misses-n 0)
-                   (set! (expert-slab-split-ind-table-consec-clean t) (fx+ (expert-slab-split-ind-table-consec-clean t) 1))
-                   (when full? (set! (expert-slab-split-ind-table-fast-1cb-hits t) (fx+ (expert-slab-split-ind-table-fast-1cb-hits t) 1))))
-                 (when (fx> misses-n 0)
-                   (set! (expert-slab-split-ind-table-consec-clean t) 0))
+                 (unless bailed?
+                   (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-split-ind-table-roi-score t) m hits-n misses-n 0)))
+                     (set! (expert-slab-split-ind-table-roi-score t) nroi)
+                     (when (fx> ncd 0) (set! (expert-slab-split-ind-table-cooldown-left t) ncd))))
+                 (when (and full? (fx= misses-n 0))
+                   (set! (expert-slab-split-ind-table-fast-1cb-hits t) (fx+ (expert-slab-split-ind-table-fast-1cb-hits t) 1)))
+                 ;; Sticky checkpointed Mode-A: 1-miss takes ONLY 2 CBs (`save-res[miss-li]` direct resume)
+                 ;; vs 40 CBs exact — only reset `consec-clean` on `misses-n >= 2` or bailout!
+                 (set! (expert-slab-split-ind-table-consec-clean t)
+                       (if (or bailed? (fx>= misses-n 2))
+                         0
+                         (fx+ (expert-slab-split-ind-table-consec-clean t) 1)))
                  (gpu-prog-submit-tape! prog (expert-slab-split-ind-table-tape-u8 t) 0 0))
                (let* ((h      (car hs))
                       (s      (vector-ref h 0)) (e (vector-ref h 1))
@@ -557,13 +568,11 @@
                     ;; Aborted BEFORE GPU submission -> safe to decline to exact path!
                     (if (and (fx= lo op-start) (fx= misses-n 0)) #f
                       (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                        (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) -1 (hlp '() (fx+ misses-n 1))))))
+                        (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) -1 (hlp '() hits-n (fx+ misses-n 1) #t)))))
                    ((fx= mf 0)
                     (when htpair (vector-set! tb 2 #t))
                     (set! (expert-slab-split-ind-table-superblock-hits t) (fx+ (expert-slab-split-ind-table-superblock-hits t) 1))
-                    (let-values (((nroi _ncd _rx) (single-cb-mode-b-block-outcome 0 (expert-slab-split-ind-table-roi-score t))))
-                      (set! (expert-slab-split-ind-table-roi-score t) nroi))
-                    (hlp (cdr hs) misses-n))
+                    (hlp (cdr hs) (fx+ hits-n 1) misses-n bailed?))
                    (else
                     ;; Exact post-`A_m` in-place recovery: restore `b-res <- save-res[miss-li]`,
                     ;; run ONLY stateless `M_m` (`moe-entry[m] .. layer-end[m]`), then continue forward!
@@ -591,15 +600,14 @@
                                 -1
                                 (cond
                                   ((and (fx= m-hi op-end) (null? (cdr hs)))
-                                   (hlp '() nm))
+                                   (hlp '() hits-n nm bailed?))
                                   ((fx>= nm max-mm)
-                                   (set! (expert-slab-split-ind-table-cooldown-left t) 1)
                                    (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
-                                     (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() nm))))
+                                     (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
                                   ((and (fx< mk e) (fx< m-hi hi))
-                                   (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm?) (cdr hs)) nm))
+                                   (hlp (cons (vector (fx+ mk 1) e m-hi hi hlm?) (cdr hs)) hits-n nm bailed?))
                                   (else
-                                   (hlp (cdr hs) nm))))))))))))))))))))
+                                   (hlp (cdr hs) hits-n nm bailed?))))))))))))))))))))
 
 (def (expert-slab-split-ind-close! tbl prog) => :void
   (when (and (expert-slab-split-ind-table? tbl) (not (expert-slab-split-ind-table-closed? tbl)))

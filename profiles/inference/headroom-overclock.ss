@@ -135,7 +135,7 @@
       (list 'moe-burst-warn              ProtoInteger 10)
       (list 'prefill-cold-union-cap      ProtoInteger 8)
       (list 'think-min-bkl-residency-pct  ProtoInteger 26)
-      (list 'bkl-single-cb-min-cap-pct    ProtoInteger 32)
+      (list 'bkl-single-cb-min-cap-pct    ProtoInteger 36)
       (list 'mtp-min-avail-mib            ProtoInteger 24576)
       (list 'mtp-rollout-cap              ProtoInteger 3)
       (list 'unique-anchor-suffix-enabled ProtoBool    #t))))
