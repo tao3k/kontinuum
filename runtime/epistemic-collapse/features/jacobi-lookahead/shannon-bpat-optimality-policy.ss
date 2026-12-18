@@ -29,6 +29,11 @@
   shannon-bpat-coalesced-moe-required?
   shannon-bpat-mcone-width-admissible?
   shannon-bpat-safe-collapse-width
+  shannon-bpat-inram-prefill-chunk-cap
+  shannon-bpat-live-turn-ttft-admissible?
+  shannon-bpat-resident-breaker-avail
+  shannon-bpat-birth-swapout-rate
+  shannon-bpat-dflash-live-wiring-admissible?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -121,6 +126,51 @@
   (if (and abliterated? distinguish? loop-veto-active?)
     1
     (fxmax 1 requested-width)))
+
+;; In-RAM zero-copy strided prefill chunk cap (`SB-13`): prevents 8x-16x WARNING-pressure collapse to 64.
+(def (shannon-bpat-inram-prefill-chunk-cap
+       (inram-strided? : :boolean)
+       (pressure-level : :fixnum)
+       (default-prewired-cap : :fixnum := 512)) => :fixnum
+  (if inram-strided?
+    (if (fx<= pressure-level 1) 1024 64)
+    (if (fx= pressure-level 0) default-prewired-cap 64)))
+
+;; Live turn TTFT path guard (`SB-14`): requires primed warm residency & forbids sync aux drafter load.
+(def (shannon-bpat-live-turn-ttft-admissible?
+       (warm-residency-primed? : :boolean)
+       (sync-aux-load-on-live-turn? : :boolean)) => :boolean
+  (and warm-residency-primed? (not sync-aux-load-on-live-turn?)))
+
+;; Resident-model host-telemetry breaker availability (`SB-15`): prevents false HTTP 500
+;; when a resident model dips `zero-swap` below `r-trip` under healthy XNU headroom,
+;; while failing closed on `kpres >= 2`, `eff-avail < 1024 MiB`, or `kfree-pct < 25%`.
+(def (shannon-bpat-resident-breaker-avail
+       (eff-avail : :fixnum) (total-ram : :fixnum) (kfree-pct : :fixnum)
+       (kpres : :fixnum) (r-recover : :fixnum)) => :fixnum
+  (if (and (fx< kpres 2) (fx>= eff-avail 1024) (fx>= kfree-pct 25))
+    (let ((k-avail (fxquotient (fx* total-ram kfree-pct) 100)))
+      (fxmin r-recover (fxmax eff-avail k-avail)))
+    eff-avail))
+
+;; Birth vs live swapout projection (`SB-15`): suppresses one-time cold-prime swapout burst
+;; ONLY at breaker birth under healthy XNU headroom; live refresh always preserves raw swapout.
+(def (shannon-bpat-birth-swapout-rate
+       (is-birth? : :boolean) (raw-swapout : :fixnum)
+       (eff-avail : :fixnum) (kfree-pct : :fixnum) (kpres : :fixnum)) => :fixnum
+  (if (and is-birth? (fx< kpres 2) (fx>= eff-avail 1024) (fx>= kfree-pct 25))
+    0
+    raw-swapout))
+
+;; Live IDWR DFlash session wiring admissibility (`SB-16`): requires full-vocab or ranked
+;; multilingual shortlist, synced entropy governor, and full prompt-row grounding.
+(def (shannon-bpat-dflash-live-wiring-admissible?
+       (uses-full-vocab? : :boolean) (has-ranked-shortlist? : :boolean)
+       (has-synced-gov? : :boolean)
+       (prompt-len : :fixnum) (max-tap-rows : :fixnum) (grounded-rows : :fixnum)) => :boolean
+  (and (or uses-full-vocab? has-ranked-shortlist?)
+       has-synced-gov?
+       (fx>= grounded-rows (fxmin prompt-len max-tap-rows))))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

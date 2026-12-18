@@ -25,13 +25,18 @@
                  host-clock-now-s host-storage-file-exists?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
                  DFlashDrafterPolicy.)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+                 current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
+                 dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
+                 dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
+                 dflash-engine-ground-context-rows! dflash-engine-reset!
                  dflash-engine-rollback-ctx! dflash-engine-stats)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 model-session-encode-text
+                 model-session-encode-text model-session-ranked-shortlist-core
                  model-session-mtp-draft-fn model-session-mtp-advance!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq)
@@ -72,6 +77,7 @@
 (export
   full-rt-wave-session-ensure!
   full-rt-wave-session-ensure-dflash!
+  full-rt-wave-session-sync-dflash-prefill!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats
@@ -98,21 +104,36 @@
   (void))
 
 ;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
-(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt)
+;; SB-16: Always wire `model-session-ranked-shortlist-core` (`32768` multilingual CJK+code shortlist)
+;; when `rt-opt` is supplied and sync `entropy-gov` with the live `EpistemicWaveSession`.
+(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f))
   (let ((cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (cond
-      ((dflash-block-engine? cur) cur)
+      ((dflash-block-engine? cur)
+       (let ((ws (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
+         (when ws
+           (dflash-block-engine-governor-set! cur (epistemic-wave-session-entropy-gov ws))
+           (pb-session-attach-dflash! ws cur)))
+       cur)
       ((eq? cur 'unavailable) #f)
       ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
       (else
-       (let* ((pol  DFlashDrafterPolicy.)
-              (ws   (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
-              (egov (and ws (epistemic-wave-session-entropy-gov ws)))
-              (df   (dflash-engine-create prog
-                      governor: egov
-                      block-size: (:- (.@ pol default-block-size) :fixnum)
-                      max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
-                      max-frspec-k: (:- (.@ pol default-frspec-k) :fixnum))))
+       (let* ((pol    DFlashDrafterPolicy.)
+              (df-sp  (current-epistemic-collapse-think-oopp-spec))
+              (df-blk (fxmax 4 (:- (.@ df-sp dflash-block-size) :fixnum)))
+              (df-kfr (fxmax (:- (.@ pol default-frspec-k) :fixnum)
+                             (:- (.@ df-sp dflash-frspec-k) :fixnum)))
+              (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
+              (df-ids (and rt-opt (not fv?)
+                           (model-session-ranked-shortlist-core rt-opt df-kfr 0.26 0.68)))
+              (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
+              (egov   (and ws (epistemic-wave-session-entropy-gov ws)))
+              (df     (dflash-engine-create prog
+                        governor: egov
+                        block-size: df-blk
+                        max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
+                        max-frspec-k: df-kfr
+                        frspec-ids-opt: df-ids)))
          (if (and (dflash-block-engine? df) (dflash-engine-load-safetensors! df dflash-path-opt))
            (begin
              (when tenc (dflash-engine-install-tap-hook! df tenc))
@@ -122,6 +143,24 @@
            (begin
              (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
              #f)))))))
+
+;; SB-16: Ground all newly prefilled prompt rows (`min(delta, tap-max-rows, ctx-room)`)
+;; into DFlash's context KV immediately after prefill, resetting/rolling back cleanly on
+;; fresh turns (`saved-toks = 0`) or multi-turn LCP continuation (`saved-toks > 0`).
+(def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (if (fx<= saved-toks 0)
+        (dflash-engine-reset! df)
+        (dflash-engine-rollback-ctx! df saved-toks))
+      (let* ((pos  (:- (gpu-prog-pos prog) :fixnum))
+             (clen (dflash-block-engine-ctx-len df))
+             (need (fxmax 0 (fx- pos clen)))
+             (room (fxmax 0 (fx- (dflash-block-engine-max-ctx df) (fx+ clen 128))))
+             (gn   (fxmin need (fxmin (dflash-block-engine-tap-max-rows df) room))))
+        (when (fx> gn 0)
+          (dflash-engine-ground-context-rows! df #f gn 0)))))
+  (void))
 
 (def (full-rt-wave-session-dflash-stats prog)
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
@@ -284,7 +323,7 @@
        (stab-br-opt #f)
        (profile-id-opt #f))
   (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
-         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
@@ -303,10 +342,15 @@
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt)
     (when (pair? hist-ids) (seed! ws hist-ids))
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))
       (pb-session-attach-dflash! ws df)
-      (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
-      (when (and (fx= (dflash-block-engine-ctx-len df) 0) (fx> (:- (gpu-prog-pos prog) :fixnum) 0))
-        (dflash-engine-ground-context! df 0)))
+      (let* ((pos  (:- (gpu-prog-pos prog) :fixnum))
+             (clen (dflash-block-engine-ctx-len df)))
+        (when (fx> clen pos) (dflash-engine-rollback-ctx! df pos))
+        (when (and (fx= (dflash-block-engine-ctx-len df) 0) (fx> pos 0))
+          (let* ((room (fxmax 0 (fx- (dflash-block-engine-max-ctx df) 128)))
+                 (gn   (fxmin pos (fxmin (dflash-block-engine-tap-max-rows df) room))))
+            (when (fx> gn 0) (dflash-engine-ground-context-rows! df #f gn 0))))))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)

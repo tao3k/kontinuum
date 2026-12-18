@@ -79,7 +79,7 @@
    (n-layers : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum) (ctx-len : :fixnum)
    (K-fr : :fixnum) (max-ram-mb : :fixnum) (max-obs-frac : :flonum) (eps : :flonum) (rope-theta : :flonum)
    (ram-mb : :fixnum) (tap-valid? : :boolean) (fc-in-mult : :fixnum)
-   (mask-stride : :fixnum) (mask-token-id : :fixnum) (target-layer-ids : :t) (frspec-ids-u32 : :u32vector)
+   (mask-stride : :fixnum) (mask-token-id : :fixnum) (act-kind : :fixnum) (target-layer-ids : :t) (frspec-ids-u32 : :u32vector)
    (w-fc-bid : :fixnum) (wn-hid-bid : :fixnum) (w-ctx-kv-bid : :fixnum)
    (wn-ctx-k-bid : :fixnum) (mask-emb-bid : :fixnum) (wn-out-bid : :fixnum) (layers : :vector)
    (tap-lo-bid : :fixnum) (tap-mid-bid : :fixnum) (tap-hi-bid : :fixnum)
@@ -169,7 +169,7 @@
               (gpu-prog-write-u32! prog fr-bid 0 fr-u32 kfr)
               (make-dflash-block-engine
                 prog taps egov #f #f #f #f use-cbn?
-                H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 #f fr-u32
+                H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 1 #f fr-u32
                 -1 -1 -1 -1 -1 -1 '#()
                 (gpu-prog-alloc-raw-buf! prog tap-b 0)
                 (gpu-prog-alloc-raw-buf! prog tap-b 0)
@@ -363,7 +363,7 @@
                         (set! e.fc-packed-q4gpu? (and real? fc-pk? pk?))
                         (set! e.eps (dflash-ckpt-config-rms-norm-eps cfg))
                         (set! e.rope-theta (dflash-ckpt-config-rope-theta cfg))
-                        (set! e.mask-token-id mtid)
+                        (set! e.mask-token-id mtid) (set! e.act-kind (dflash-ckpt-config-act-kind cfg))
                         (set! e.target-layer-ids (and (pair? tids) (list->vector tids)))
                         (set! e.mask-stride (if (and e-mk (fx>= m-rows (fx- e.block-size 1))) H 0))
                         (set! e.w-fc-bid w-fc)
@@ -663,10 +663,10 @@
           (if (and use-q4? (fx>= p-qg 0))
             (%pack2d! tape ci p-qg (%cdiv e.I-d 32) 1 256
                       `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                      `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le '(0)))))
+                      `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind)))))
             (%pack2d! tape ci e.p-glu (%cdiv e.I-d 4) bd 128
                       `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                      `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le '(0))))))
+                      `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))
           (set! ci (fx+ ci 1))
           (set! ci (%emit-dflash-lin! e tape ci lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?))))
       (%pack2d! tape ci e.p-norm bd 1 256

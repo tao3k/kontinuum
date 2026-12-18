@@ -159,18 +159,24 @@
           (if force-unthrottled?
             (values added (s32vector-ref node-br (fx- added 1))
                     (f64vector-ref node-el (fx- added 1)))
-            ;; Select exact optimal tree width `k* in [1..added]` under Maxwell's Demon!
-            (let lp ((k 2) (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
-              (if (fx> k added)
+            ;; Select exact optimal tape-aligned tree width `k* in {4, 8, 12, 16}` (or `added`
+            ;; when `added < 4`) under Maxwell's Demon — avoids `O(B)` arbitrary-width tape misses
+            ;; and Coupon-Collector traps at `B in {5, 6, 7}` below Grouped-GEMM threshold!
+            (let lp ((ks (if (fx< added 4) (list added) '(4 8 12 16)))
+                     (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
+              (if (null? ks)
                 (values best-k best-br best-el)
-                (let* ((el-k  (f64vector-ref node-el (fx- k 1)))
-                       (br-k  (s32vector-ref node-br (fx- k 1)))
-                       (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
-                       (gain  (fl/ el-k (fl+ tau-b c-obs))))
-                  (if (and (entropy-observer-admissible? c-obs el-k tau-b max-obs-frac)
-                           (fl> gain best-g))
-                    (lp (fx+ k 1) k gain el-k br-k)
-                    (lp (fx+ k 1) best-k best-g best-el best-br)))))))))))
+                (let ((k (:- (car ks) :fixnum)))
+                  (if (or (fx<= k 1) (fx> k added))
+                    (lp (cdr ks) best-k best-g best-el best-br)
+                    (let* ((el-k  (f64vector-ref node-el (fx- k 1)))
+                           (br-k  (s32vector-ref node-br (fx- k 1)))
+                           (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
+                           (gain  (fl/ el-k (fl+ tau-b c-obs))))
+                      (if (and (entropy-observer-admissible? c-obs el-k tau-b max-obs-frac)
+                               (fl> gain best-g))
+                        (lp (cdr ks) k gain el-k br-k)
+                        (lp (cdr ks) best-k best-g best-el best-br)))))))))))))
 
 ;; Pure-Scheme synthetic `.safetensors` builder (`F16` weights) for zero-Python PBT & silicon harness.
 ;; Supports optional HuggingFace `model.` prefix and Qwen3/Qwen3.5 per-head `q_norm`/`k_norm` (`hd <= 256`).

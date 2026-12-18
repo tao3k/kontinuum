@@ -808,6 +808,7 @@ def run_turn(
     decode_strategy: Optional[str] = None,
     enable_thinking: bool = DEFAULT_ENABLE_THINKING,
     wait_prefix: str = "Assistant> ",
+    wait_label_override: Optional[str] = None,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -823,7 +824,10 @@ def run_turn(
     if decode_strategy:
         eb["decode_strategy"] = decode_strategy
     extra_body: Dict[str, Any] = {"extra_body": eb}
-    wait_ind = _TtftWaitIndicator("thinking/prefill" if enable_thinking else "warming/prefill", prefix=wait_prefix)
+    wait_ind = _TtftWaitIndicator(
+        wait_label_override or ("thinking/prefill" if enable_thinking else "warming/prefill"),
+        prefix=wait_prefix,
+    )
     renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
     active_resp: Any = None
     wait_ind.start()
@@ -888,7 +892,8 @@ def run_turn(
                 if ev.choices:
                     if getattr(ev.choices[0], "finish_reason", None):
                         finish_reason = ev.choices[0].finish_reason
-                    delta = ev.choices[0].delta.content or ""
+                    d0 = ev.choices[0].delta
+                    delta = (getattr(d0, "reasoning_content", None) or "") + (d0.content or "")
                     if delta:
                         if first_tok_t is None:
                             first_tok_t = time.perf_counter()
@@ -1086,10 +1091,17 @@ def run_chat_session(
     if is_idwr:
         print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
 
+    warm_done_ev = threading.Event()
+    if not is_idwr:
+        warm_done_ev.set()
+
     def _trigger_bg_warm(target_model: str) -> None:
         if not is_idwr or not target_model:
+            warm_done_ev.set()
             return
+        warm_done_ev.clear()
         def _warm() -> None:
+            t_w0 = time.perf_counter()
             try:
                 body = json.dumps({"model": target_model}).encode("utf-8")
                 req = urllib.request.Request(
@@ -1100,8 +1112,16 @@ def run_chat_session(
                 )
                 with urllib.request.urlopen(req, timeout=180) as _resp:
                     _resp.read()
-            except Exception:
-                pass
+                dt_w = time.perf_counter() - t_w0
+                if sys.stdout.isatty():
+                    sys.stdout.write(f"\r\033[2m[model ready in {dt_w:.1f}s]\033[0m\nYou> ")
+                    sys.stdout.flush()
+            except Exception as _exc:
+                if sys.stdout.isatty():
+                    sys.stdout.write(f"\r\033[33m[warm deferred: {_exc}]\033[0m\nYou> ")
+                    sys.stdout.flush()
+            finally:
+                warm_done_ev.set()
         threading.Thread(target=_warm, daemon=True).start()
 
     _trigger_bg_warm(model)
@@ -1244,6 +1264,7 @@ def run_chat_session(
                 include_usage_opt=not is_idwr,
                 decode_strategy=strategy,
                 enable_thinking=enable_thinking,
+                wait_label_override=("warming model -> thinking/prefill" if (is_idwr and not warm_done_ev.is_set()) else None),
             )
         except KeyboardInterrupt:
             print("\n[interrupted — generation aborted]\n")

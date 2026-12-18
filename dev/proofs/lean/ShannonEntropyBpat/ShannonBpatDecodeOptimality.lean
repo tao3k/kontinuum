@@ -455,4 +455,99 @@ theorem sb12_unique_beyond_3x_bpat_frontier :
   | p6_unguardedBpatAbliterated => simp [paradigmAdmissible, evalParadigm] at hadm
   | p7_unifiedShannonBpat       => exact absurd rfl hne
 
+/-- **SB-13 (In-RAM Strided Prefill Chunk-Cap Conservation under Non-Critical Pressure)**:
+    For zero-copy `inram-strided` residency (`0 B` extra weight staging RAM), normal
+    host `WARNING` pressure (`pressureLevel <= 1`) preserves `chunkCap = 1024`
+    (preventing the `8×–16×` collapse to `64` on 4K/8K prefill), while `CRITICAL`
+    pressure (`>= 2`) or over-RAM residency still fails closed to `64`. -/
+def inramPrefillEffectiveChunkCap
+    (inramStrided : Bool) (pressureLevel : Nat) (defaultPrewiredCap : Nat) : Nat :=
+  if inramStrided then
+    if pressureLevel ≤ 1 then 1024 else 64
+  else
+    if pressureLevel = 0 then defaultPrewiredCap else 64
+
+theorem sb13_inram_prefill_chunk_cap_no_warn_collapse :
+    inramPrefillEffectiveChunkCap true 0 512 = 1024 ∧
+    inramPrefillEffectiveChunkCap true 1 512 = 1024 ∧
+    inramPrefillEffectiveChunkCap true 2 512 = 64 ∧
+    inramPrefillEffectiveChunkCap false 1 512 = 64 := by
+  decide
+
+/-- **SB-14 (Zero Cold-Residency & Zero Sync-Aux-Load on Live Turn TTFT)**:
+    Live turn first-token latency (`TTFT`) is admissible ONLY when (a) warm path
+    primed GPU residency for `inram-strided`, and (b) auxiliary drafter checkpoint
+    loading NEVER executes synchronously on a live turn's prefill path. -/
+def liveTurnTtftPathAdmissible
+    (warmResidencyPrimed : Bool) (syncAuxLoadOnLiveTurn : Bool) : Bool :=
+  warmResidencyPrimed && !syncAuxLoadOnLiveTurn
+
+theorem sb14_live_turn_ttft_forbids_unprimed_or_sync_aux_load :
+    liveTurnTtftPathAdmissible true false = true ∧
+    liveTurnTtftPathAdmissible false false = false ∧
+    liveTurnTtftPathAdmissible true true = false := by
+  decide
+
+/-- **SB-15 (Resident-Model Host-Telemetry Breaker Availability & Birth Swapout Safety)**:
+    Once a single resident model (e.g. `16.5 GiB` on `32 GiB` unified memory) is wired into
+    Metal, immediate `zero-swap` free+file memory can sit at `1.5–3.0 GiB` (`>= 1024 MiB`)
+    while macOS XNU kernel pressure is non-critical (`kpres < 2`) and `kfreePct >= 25%`.
+    1. Under non-critical XNU pressure with `effAvail >= 1024` and `kfreePct >= 25%`,
+       the effective breaker availability uses `min(rRecover, max(effAvail, totalRam * kfreePct / 100))`,
+       preventing false `'open` HTTP 500 denials while entering `'degraded` cleanly.
+    2. **Fail-Closed Safety**: If `kpres >= 2` OR `effAvail < 1024` OR `kfreePct < 25%`,
+       raw `effAvail` is returned untouched (immediately tripping `'open` on real OOM).
+    3. **Birth vs Live Swapout**: One-time cold-prime `swapout` burst is suppressed ONLY at
+       breaker birth under healthy XNU headroom; live refresh ALWAYS preserves raw `swapout`. -/
+def residentBreakerEffectiveAvail
+    (effAvail totalRam kfreePct kpres rRecover : Nat) : Nat :=
+  if kpres < 2 && effAvail ≥ 1024 && kfreePct ≥ 25 then
+    let kAvail := (totalRam * kfreePct) / 100
+    let lifted := if effAvail ≥ kAvail then effAvail else kAvail
+    if lifted ≤ rRecover then lifted else rRecover
+  else
+    effAvail
+
+def residentBreakerEffectiveSwapout
+    (isBirth : Bool) (rawSwapout effAvail kfreePct kpres : Nat) : Nat :=
+  if isBirth && kpres < 2 && effAvail ≥ 1024 && kfreePct ≥ 25 then 0 else rawSwapout
+
+theorem sb15_resident_breaker_no_false_500_and_fail_closed :
+    -- Healthy 32 GiB Mac with 16.5 GiB Gemma4-26B resident (`effAvail=1769, kpres=1, kfree=50%, rTrip=3046, rRecover=4569`)
+    residentBreakerEffectiveAvail 1769 32768 50 1 4569 ≥ 3046 ∧
+    -- Fail-closed on real macOS CRITICAL pressure (`kpres=2`)
+    residentBreakerEffectiveAvail 1769 32768 50 2 4569 = 1769 ∧
+    -- Fail-closed on `< 1 GiB` physical floor (`effAvail=800`)
+    residentBreakerEffectiveAvail 800 32768 50 1 4569 = 800 ∧
+    -- Fail-closed on low XNU kernel-free percentage (`kfree=15%`)
+    residentBreakerEffectiveAvail 1769 32768 15 1 4569 = 1769 ∧
+    -- Birth suppresses cold-prime swapout burst; live refresh NEVER suppresses real swapouts!
+    residentBreakerEffectiveSwapout true 6017 1769 50 1 = 0 ∧
+    residentBreakerEffectiveSwapout false 128 1769 50 1 = 128 ∧
+    residentBreakerEffectiveSwapout true 128 800 50 1 = 128 := by
+  decide
+
+/-- **SB-16 (Live IDWR DFlash Session Wiring Admissibility)**:
+    Prevents silent degradation to `16–28 tok/s` on multilingual/chat turns by requiring:
+    1. Either full-vocab AMX LM-Head OR a ranked multilingual shortlist (`not` raw `0..8191` IDs);
+    2. Prompt context grounding covers `min(promptLen, maxTapRows)` rows (`not` BOS-only 1 row);
+    3. DFlash `entropy-gov` is synchronized with the live wave session's `entropy-gov`. -/
+def dflashLiveSessionWiringAdmissible
+    (usesFullVocab hasRankedShortlist hasSyncedGov : Bool)
+    (promptLen maxTapRows groundedRows : Nat) : Bool :=
+  (usesFullVocab || hasRankedShortlist) &&
+  hasSyncedGov &&
+  (groundedRows ≥ Nat.min promptLen maxTapRows)
+
+theorem sb16_dflash_live_wiring_rejects_naive_shortlist_and_bos_only :
+    -- Properly wired live IDWR DFlash session: ADMITTED
+    dflashLiveSessionWiringAdmissible false true true 19 512 19 = true ∧
+    -- Counterexample 1: Naive `0..8191` shortlist without full vocab (excludes CJK!): REJECTED
+    dflashLiveSessionWiringAdmissible false false true 19 512 19 = false ∧
+    -- Counterexample 2: BOS-only 1-row grounding on 19-token prompt: REJECTED
+    dflashLiveSessionWiringAdmissible false true true 19 512 1 = false ∧
+    -- Counterexample 3: Detached `entropy-gov` (created before `ws`): REJECTED
+    dflashLiveSessionWiringAdmissible false true false 19 512 19 = false := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.DecodeOptimality

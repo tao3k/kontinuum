@@ -58,11 +58,12 @@
    (rope-theta       : :flonum)
    (sliding-window   : :fixnum) ;; 0 if none
    (layer-sliding-v  : :vector) ;; vector of booleans per draft layer
-   (final-softcap    : :flonum))
+   (final-softcap    : :flonum)
+   (act-kind         : :fixnum)) ;; 1 = SiLU (Qwen3/DFlash default), 0 = GELU-tanh
   transparent: #t final: #t)
 
 (def (dflash-default-ckpt-config) => dflash-ckpt-config
-  (make-dflash-ckpt-config #f -1 0 1e-6 1000000.0 0 '#() 0.0))
+  (make-dflash-ckpt-config #f -1 0 1e-6 1000000.0 0 '#() 0.0 1))
 
 (def (%ht-ref-num ht key defv)
   (let ((v (and (hash-table? ht) (hash-get ht key))))
@@ -99,8 +100,12 @@
              (lsv  (if (list? lts)
                      (list->vector (map (lambda (s) (and (string? s) (string=? s "sliding_attention"))) lts))
                      '#()))
-             (scap (%ht-ref-flo j "final_logit_softcapping" 0.0)))
-        (values (make-dflash-ckpt-config tids mtok bsz eps rth sw lsv scap) j)))))
+             (scap (%ht-ref-flo j "final_logit_softcapping" 0.0))
+             (hact (let ((s (hash-get j "hidden_act")))
+                     (if (and (string? s)
+                              (or (string=? s "gelu") (string=? s "gelu_pytorch_tanh") (string=? s "gelu_new")))
+                       0 1))))
+        (values (make-dflash-ckpt-config tids mtok bsz eps rth sw lsv scap hact) j)))))
 
 (def (dflash-read-sibling-config path-or-u8) => dflash-ckpt-config
   (if (not (string? path-or-u8))

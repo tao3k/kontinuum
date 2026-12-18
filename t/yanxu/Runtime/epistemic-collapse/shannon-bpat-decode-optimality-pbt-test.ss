@@ -17,6 +17,11 @@
                  shannon-bpat-coalesced-moe-required?
                  shannon-bpat-mcone-width-admissible?
                  shannon-bpat-safe-collapse-width
+                 shannon-bpat-inram-prefill-chunk-cap
+                 shannon-bpat-live-turn-ttft-admissible?
+                 shannon-bpat-resident-breaker-avail
+                 shannon-bpat-birth-swapout-rate
+                 shannon-bpat-dflash-live-wiring-admissible?
                  shannon-bpat-achieves-gain?)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-cold-lookup-bytes
@@ -76,4 +81,33 @@
       (check (shannon-bpat-achieves-gain? 80000 17500 45000) => #t)  ;; 26B W=8: 4.57x
       (check (shannon-bpat-achieves-gain? 80000 15100 50000) => #t)  ;; 35B W=8: 5.30x
       (check (shannon-bpat-achieves-gain? 100000 17500 55000) => #t) ;; 26B unified: 5.71x
-      (check (shannon-bpat-achieves-gain? 100000 15100 65000) => #t)))) ;; 35B unified: 6.62x
+      (check (shannon-bpat-achieves-gain? 100000 15100 65000) => #t)) ;; 35B unified: 6.62x
+
+    (test-case "SB-13..14: In-RAM prefill chunk-cap conservation & live TTFT guard"
+      ;; SB-13: In-RAM strided preserves 1024 under normal/WARNING pressure; CRITICAL/over-RAM -> 64
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512) => 1024)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 1 512) => 1024)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 2 512) => 64)
+      (check (shannon-bpat-inram-prefill-chunk-cap #f 0 512) => 512)
+      (check (shannon-bpat-inram-prefill-chunk-cap #f 1 512) => 64)
+      ;; SB-14: Live TTFT forbids unprimed warm residency or synchronous aux load on live turn
+      (check (shannon-bpat-live-turn-ttft-admissible? #t #f) => #t)
+      (check (shannon-bpat-live-turn-ttft-admissible? #f #f) => #f)
+      (check (shannon-bpat-live-turn-ttft-admissible? #t #t) => #f))
+
+    (test-case "SB-15..16: Resident-model breaker safety & live IDWR DFlash wiring"
+      ;; SB-15: Healthy 32 GiB Mac with 16.5 GiB resident model enters degraded (not false 500 open)
+      (check (fx>= (shannon-bpat-resident-breaker-avail 1769 32768 50 1 4569) 3046) => #t)
+      ;; Fail-closed on critical pressure, <1 GiB floor, or <25% kernel-free headroom
+      (check (shannon-bpat-resident-breaker-avail 1769 32768 50 2 4569) => 1769)
+      (check (shannon-bpat-resident-breaker-avail 800 32768 50 1 4569) => 800)
+      (check (shannon-bpat-resident-breaker-avail 1769 32768 15 1 4569) => 1769)
+      ;; Birth cold-prime swapout burst suppressed; live refresh ALWAYS fail-closed
+      (check (shannon-bpat-birth-swapout-rate #t 6017 1769 50 1) => 0)
+      (check (shannon-bpat-birth-swapout-rate #f 128 1769 50 1) => 128)
+      (check (shannon-bpat-birth-swapout-rate #t 128 800 50 1) => 128)
+      ;; SB-16: DFlash live wiring rejects naive 0..8191 shortlist, BOS-only grounding, detached gov
+      (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #t 19 512 19) => #t)
+      (check (shannon-bpat-dflash-live-wiring-admissible? #f #f #t 19 512 19) => #f)
+      (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #t 19 512 1) => #f)
+      (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #f 19 512 19) => #f))))

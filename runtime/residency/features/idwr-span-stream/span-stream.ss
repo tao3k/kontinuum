@@ -23,7 +23,9 @@
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-                 pre-wired-expert-slab-driver-for-prog)
+                 pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+                 shannon-bpat-inram-prefill-chunk-cap)
         "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "../idwr-context-folding/context-folding.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
@@ -274,7 +276,7 @@
         (circuit-breaker-refresh-host-telemetry! (:- cb residency-breaker)))))
   (let ((budget (residency-wave-guard-snapshot-budget)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
-      (values -99 0)
+      (begin (let ((cb (residency-wave-guard-circuit-breaker))) (display (list '[span-stream-deny] 'pres (residency-wave-budget-pressure budget) 'cb (and (residency-circuit-breaker? cb) (circuit-breaker-state (:- cb residency-breaker)))) (host-console-error-port)) (newline (host-console-error-port)) (force-output (host-console-error-port))) (values -99 0))
       (let* ((rt        (full-rt-worker-ctx-rt w))
              (prog      (model-session-graph rt))
              (think?    (and (current-enable-thinking?) #t))
@@ -342,10 +344,14 @@
              (res
               (residency-wave-guard-execute!
                 (lambda ()
+                  (let* ((pdrv-pf (pre-wired-expert-slab-driver-for-prog prog))
+                         (inram?  (and pdrv-pf (pre-wired-expert-slab-driver-inram-strided? pdrv-pf)))
+                         (bp      (residency-wave-budget-pressure budget))
+                         (prs-lv  (cond ((eq? bp 'nominal) 0) ((eq? bp 'critical) 2) (else 1)))
+                         (eff-nom (if inram? (fx<= prs-lv 1) nominal?))
+                         (hi-cap  (shannon-bpat-inram-prefill-chunk-cap inram? prs-lv (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum))))
                   (with-prefill-chunk-cap
-                    (live-prefill-effective-chunk-cap
-                      (and (pre-wired-expert-slab-driver-for-prog prog) #t) nominal? n-pids
-                      (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum))
+                    (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap)
                     (lambda ()
                       (let ((pool (model-session-gdn-pool rt)))
                         (slot-spine-slab-ledger-maybe-spill-branch!
@@ -430,7 +436,7 @@
                            (full-rt-worker-release-prefix-locked! w #f)
                            (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                            (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                             (cons (:- tot :fixnum) (:- sv :fixnum))))))))))
+                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))))))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))

@@ -37,6 +37,7 @@
         "objects.ss"
         :tao3k/kontinuum/std/lease/memory-floor-governor
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-birth-effective-burn-rate)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-resident-breaker-avail shannon-bpat-birth-swapout-rate)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count) (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
@@ -380,19 +381,17 @@
           1 0
           (make-atomic-fxbox 0) '())))))
 
-(def (make-host-probed-residency-circuit-breaker (display-hz : :fixnum := 60))
-  => residency-breaker
+(def (make-host-probed-residency-circuit-breaker (display-hz : :fixnum := 60)) => residency-breaker
   (let ((t (host-os-detailed-memory-telemetry)))
     (using (ht t :- host-memory-telemetry)
-      (let ((cb (make-residency-circuit-breaker
-                  (fxmax 4096 ht.total-ram-mib)
-                  unified?: ht.unified-memory?
-                  pcores: (fxmax 2 (if (fx> ht.pcores 0) ht.pcores ht.ncpu))
-                  display-hz: (if ht.unified-memory? display-hz 0)
-                  gpu-hint-mib: ht.gpu-working-set-cap-mib
-                  init-avail-mib: ht.effective-avail-mib)))
+      (let* ((h (fxmax 4096 ht.total-ram-mib))
+             (rr0 (let-values (((_rt rr _rw) (adaptive-watermarks-mib h ht.unified-memory?))) rr))
+             (av-eff (shannon-bpat-resident-breaker-avail ht.effective-avail-mib ht.total-ram-mib ht.kernel-free-pct ht.kernel-pressure-level rr0))
+             (sw-eff (shannon-bpat-birth-swapout-rate #t ht.swapout-pages-per-s ht.effective-avail-mib ht.kernel-free-pct ht.kernel-pressure-level))
+             (cb (make-residency-circuit-breaker h unified?: ht.unified-memory? pcores: (fxmax 2 (if (fx> ht.pcores 0) ht.pcores ht.ncpu))
+                   display-hz: (if ht.unified-memory? display-hz 0) gpu-hint-mib: ht.gpu-working-set-cap-mib init-avail-mib: av-eff)))
         (circuit-breaker-ingest-telemetry!
-          cb ht.effective-avail-mib ht.swapout-pages-per-s ht.pageout-pages-per-s
+          cb av-eff sw-eff (if (and (fx= sw-eff 0) (fx< ht.kernel-pressure-level 2) (fx>= av-eff rr0)) 0 ht.pageout-pages-per-s)
           (breaker-birth-effective-burn-rate ht.avail-burn-mib-per-s #t) (fx>= ht.kernel-pressure-level 2))
         cb))))
 
@@ -476,7 +475,9 @@
                                         (now-us-opt #f)) => :symbol
   (let* ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us)))
          (av     (if (host-memory-telemetry? sample)
-                   (host-memory-telemetry-effective-avail-mib sample)
+                   (shannon-bpat-resident-breaker-avail
+                     (host-memory-telemetry-effective-avail-mib sample) (host-memory-telemetry-total-ram-mib sample)
+                     (host-memory-telemetry-kernel-free-pct sample) (host-memory-telemetry-kernel-pressure-level sample) (residency-breaker-r-recover-mib cb))
                    (fxmax 0 (:- sample :fixnum))))
          (zsw    (if (host-memory-telemetry? sample)
                    (host-memory-telemetry-zero-swap-avail-mib sample)
@@ -485,7 +486,7 @@
                    (host-memory-telemetry-swapout-pages-per-s sample)
                    swapout-rate))
          (po-r   (if (host-memory-telemetry? sample)
-                   (host-memory-telemetry-pageout-pages-per-s sample)
+                   (if (and (fx= sw-r 0) (fx< (host-memory-telemetry-kernel-pressure-level sample) 2) (fx>= av (residency-breaker-r-recover-mib cb))) 0 (host-memory-telemetry-pageout-pages-per-s sample))
                    pageout-rate))
          (bn-r   (if (host-memory-telemetry? sample)
                    (host-memory-telemetry-avail-burn-mib-per-s sample)

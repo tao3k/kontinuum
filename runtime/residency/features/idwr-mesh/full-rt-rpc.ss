@@ -307,6 +307,7 @@
                                      (fx= (full-rt-worker-ctx-active-slot st) slot)
                                      (full-rt-worker-ctx-backend st))))
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+                (residency-wave-guard-ensure-host-circuit-breaker!)
                 (let ((prewired? (and (pre-wired-expert-slab-driver-for-prog (model-session-graph (full-rt-worker-ctx-rt st))) #t)))
                   (%ensure-slot-backend-locked! st strat #f
                     (and (not prewired?) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
@@ -319,14 +320,23 @@
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; AR-8: Dense models & In-RAM Zero-Copy Strided MoE hold 100% weights — zero warm-calibration churn.
-                           ;; Pre-load declarative DFlash drafter if profile specifies one and install tap hook before first turn.
+                           ;; AR-8 + SB-14: Prime GPU ResidencySet & 1-CB tapes once inside `warm`
+                           ;; so Turn 1 never pays cold 3.7-6.4s Metal page-in, and load DFlash here (never on live TTFT!).
                            (let* ((mname (car (cdr entry)))
                                   (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
                                   (dfdir (and mprof (model-profile-dflash-dir mprof)))
                                   (mroot (path-directory (path-strip-trailing-directory-separator (path-directory prefetch-gguf))))
                                   (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
-                             (when dfp (full-rt-wave-session-ensure-dflash! prog (make-metal-tape-encoder prog) dfp))))
+                             (when dfp (full-rt-wave-session-ensure-dflash! prog (make-metal-tape-encoder prog) dfp rt)))
+                           (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
+                             (dynamic-wind void
+                               (lambda ()
+                                 (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
+                                 (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
+                               (lambda ()
+                                 (model-session-reset! rt)
+                                 (set! (full-rt-worker-ctx-live-kv-rev st) '())
+                                 (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))
@@ -375,7 +385,7 @@
                                    (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
                           ((not (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                            (%feat idwr-span-stream spawn-weight-wiring-locked! st prefetch-gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))
-                    (residency-wave-guard-ensure-host-circuit-breaker!)
+                    (host-os-detailed-memory-telemetry)
                     (let ((dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
                       (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss)) 0 64 conn)
                       (force-output conn))))))))))))
@@ -534,12 +544,7 @@
                         ((fx= pf-rk 0) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre BoundedKlCert.))
                         ((fx= pf-rk 1) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ArgmaxInvariantCert.))
                         ((fx>= pf-rk 2) (pre-wired-expert-slab-driver-set-certificate! pdrv-pre ZeroUlpExactCert.))))
-                    (let* ((mname-p (car (cdr entry)))
-                           (mprof-p (and (string? mname-p) (resolve-model-profile (string->symbol mname-p))))
-                           (dfdir-p (and mprof-p (model-profile-dflash-dir mprof-p)))
-                           (mroot-p (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
-                           (dfp-p   (and dfdir-p (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir-p mroot-p)))))
-                      (when dfp-p (full-rt-wave-session-ensure-dflash! prog-pre (make-metal-tape-encoder prog-pre) dfp-p)))
+                    ;; SB-14: Never block live turn TTFT with synchronous 4.5s DFlash safetensors load (loaded in warm/quiescent).
                     (topic-lifecycle-begin-turn!
                       prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
                       tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))))
@@ -553,6 +558,7 @@
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
                        (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st)))
+                               (when (> ntoks 0) (full-rt-wave-session-sync-dflash-prefill! prog saved-toks))
                                (when (and (> ntoks 0) (c4-rewriter-stack? c4-p))
                                  (c4-rewriter-stack-sync-hologram-after-prefill! c4-p (make-metal-tape-encoder prog))
                                  (%feat idwr-span-stream sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val)
