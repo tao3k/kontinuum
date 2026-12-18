@@ -20,6 +20,7 @@
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-topic-shift-reclaim-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.
                  coerce-information-certificate cert-strictness-rank)
@@ -393,16 +394,19 @@
                    (rec-n    (begin
                                (pre-wired-transient-reset-prefill-hist! stg)
                                (if do-shift?
-                                 (let-values (((rem _def)
-                                               (lineage-expert-reloader-remove-overlay!
-                                                 prog
-                                                 (string-append "TOPIC:" (number->string ts.prev-topic-hash))
-                                                 protect-eids-vec: cvec
-                                                 max-removes-per-layer: eff-rec)))
+                                 (let ((rem
+                                         (if (live-topic-shift-reclaim-admissible? #t (pre-wired-expert-slab-driver-mass-floor-q16 drv))
+                                           (let-values (((rm _def)
+                                                         (lineage-expert-reloader-remove-overlay!
+                                                           prog (string-append "TOPIC:" (number->string ts.prev-topic-hash))
+                                                           protect-eids-vec: cvec max-removes-per-layer: eff-rec)))
+                                             rm)
+                                           0)))
                                    (expert-apply-shift-dynamic-decay! drv bcap +default-shift-decay-bits+)
                                    (pre-wired-transient-arm-shift-boost! stg +default-shift-boost-waves+)
-                                   (set! ts.topic-shift-removes (fx+ ts.topic-shift-removes 1))
-                                   (set! ts.topic-shift-reclaimed-slots (fx+ ts.topic-shift-reclaimed-slots rem))
+                                   (when (fx> rem 0)
+                                     (set! ts.topic-shift-removes (fx+ ts.topic-shift-removes 1))
+                                     (set! ts.topic-shift-reclaimed-slots (fx+ ts.topic-shift-reclaimed-slots rem)))
                                    rem)
                                  (begin
                                    (pre-wired-transient-clear-shift-armed! stg)

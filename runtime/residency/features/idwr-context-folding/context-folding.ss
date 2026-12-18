@@ -13,7 +13,7 @@
 ;;; EMUU-KV arena code, zero C/FFI, zero top-level mutable globals.
 
 (import (only-in :std/list/list filter)
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .o)
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
@@ -22,6 +22,10 @@
                  chat-context-idf-term-weight
                  chat-context-continue-encoded-cap
                  chat-context-post-fold-tokens-within-ring?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+                 live-fold-reuse-cached-prefix?)
+        (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
+                 ef-pack-virtual-cut-spans ef-physical-spans-bounded?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
                  ChatContextPrefillSpec.)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
@@ -65,7 +69,9 @@
    (thinking-rewinds  : :fixnum)
    (last-ratio-pct    : :fixnum)
    (last-focal-spans  : :list)
-   (last-budget       : :fixnum))
+   (last-budget       : :fixnum)
+   (v2p-spans         : :list)    ;; 1000M-scale virtual->physical `EMMU-KV` page table
+   (v2p-bounded?      : :boolean))
   final: #t)
 
 (def (%put-u64-le! (dst : :u8vector) (off : :fixnum) (val : :integer)) => :void
@@ -176,15 +182,18 @@
                   (if (fx>= (string-length seg) 12) seg tail)))
                (else (find-nl (fx- i 1)))))))))))
 
-;; Star-topology canonical Org projection for huge plain-text pastes (`LCP-4` / `[RED-NEG-LCP-2]`):
-;; EVERY chunk attaches directly to Stratum-0 root (`s0`) with ZERO transitive `:AFTER:` chain
-;; between arbitrary chunks so `OrgBabelGqlCompressor.` backward closure stays strictly `O(maxSeeds)`.
-(def (%plain-text->canonical-org (turn-idx : :fixnum) (text : :string)) => :string
+;; Direct `O(N)` star-topology section projection (`LCC-5`) for huge plain-text pastes:
+;; constructs `ics-org-element-section-spec` records + lightweight POO scanned stub in a
+;; single linear pass (bypassing redundant `org-scan-projection-document` re-parsing of
+;; synthetic headers!) while preserving 100% Stratum-0 root + Stratum-1 star topology.
+(def (%plain-text->section-specs (turn-idx : :fixnum) (path : :string) (text : :string))
   (let* ((n        (string-length text))
-         (chunk-sz (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum)))
-    (let lp ((pos 0) (k 0) (parts '()))
+         (chunk-sz (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum))
+         (doc-u8   (string->utf8 text))
+         (stub     (.o bytes: doc-u8 keywords: '() drawers-and-specials: '() src-blocks: '())))
+    (let lp ((pos 0) (boff 0) (k 0) (acc '()))
       (if (fx>= pos n)
-        (apply string-append (reverse parts))
+        (values stub (reverse acc))
         (let* ((raw-end (fxmin n (fx+ pos chunk-sz)))
                (end (if (fx>= raw-end n) n
                       (let seek ((j raw-end))
@@ -192,15 +201,18 @@
                           ((fx<= j (fx+ pos 300)) raw-end)
                           ((char=? (string-ref text j) #\newline) (fx+ j 1))
                           (else (seek (fx- j 1)))))))
-               (cid (string-append "t" (number->string turn-idx) "-s" (number->string k)))
-               (sec (string-append
-                      "* Section " (number->string k) "\n"
-                      ":PROPERTIES:\n"
-                      ":ID: " cid "\n"
-                      ":EMUU_STRATUM: " (if (fx= k 0) "0" "1") "\n"
-                      ":END:\n"
-                      (substring text pos end) "\n")))
-          (lp end (fx+ k 1) (cons sec parts)))))))
+               (cid    (string-append "t" (number->string turn-idx) "-s" (number->string k)))
+               (title  (string-append "Section " (number->string k)))
+               (seg    (substring text pos end))
+               (blen   (u8vector-length (string->utf8 seg)))
+               (bend   (fx+ boff blen))
+               (rtxt   (string-append "* " title "\n" seg "\n"))
+               (rdig   (number->string (c4-fnv1a-64-string rtxt)))
+               (cdig   (ics-disclosure-tagged-digest 'L3 rtxt))
+               (spec   (make-ics-org-element-section-spec
+                         cid path title 1 (if (fx= k 0) 0 1) k
+                         '() '() 'L3 #f boff bend cdig rdig rtxt)))
+          (lp end bend (fx+ k 1) (cons spec acc)))))))
 
 ;; Compute IDF-weighted relevance score for each Org section (`LCP-5` / `[RED-NEG-LCP-3]`):
 ;; Ubiquitous boilerplate appearing in > `idf-boilerplate-max-df-pct`% of sections gets weight 0;
@@ -292,9 +304,9 @@
                                   (if (%has-org-headlines? body)
                                     (let-values (((sc0 sp0) (scan-org body)))
                                       (if (bad-org? sp0)
-                                        (scan-org (%plain-text->canonical-org turn-idx body))
+                                        (%plain-text->section-specs turn-idx path body)
                                         (values sc0 sp0)))
-                                    (scan-org (%plain-text->canonical-org turn-idx body)))))
+                                    (%plain-text->section-specs turn-idx path body))))
                       (when (and ckey (fx< (hash-length cache-ht) 64))
                         (hash-put! cache-ht ckey (cons sc sp)))
                       (values sc sp)))))
@@ -312,23 +324,30 @@
                (seeds  (if (pair? pos-s)
                          pos-s
                          (list (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))))
-               (rcpt   (ics-compress-org-babel-gql
-                         #f (list (cons path scanned)) specs
-                         gql-seed-ids: seeds
-                         gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
-                         gql-max-hops: 2)))
-          (if (not (ics-babel-gql-compression-receipt-admitted? rcpt))
-            (values body 0 100 '())
-            (let* ((pspecs   (ics-babel-gql-compression-receipt-projected-specs rcpt))
-                   (l3-ids   (ics-babel-gql-compression-receipt-l3-ids rcpt))
-                   (l2-ids   (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))
-                   (folded   (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
-                                  (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
-                                  (length l2-ids)))
-                   (pct      (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
-                   (ancs     (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
-                   (joined   (%coalesce-projected-specs pspecs (append l3-ids l2-ids) max-stub)))
-              (values joined folded pct ancs))))))))
+               (fkey   (and ckey (string-append "__fold__|" ckey)))
+               (fprev  (and fkey (hash-get cache-ht fkey))))
+          (if (and (vector? fprev)
+                   (live-fold-reuse-cached-prefix? #t (vector-ref fprev 0) seeds))
+            (values (vector-ref fprev 1) (vector-ref fprev 2) (vector-ref fprev 3) (vector-ref fprev 4))
+            (let ((rcpt (ics-compress-org-babel-gql
+                          #f (list (cons path scanned)) specs
+                          gql-seed-ids: seeds
+                          gql-relations: '(AFTER DEPENDS_ON SUPPORTS)
+                          gql-max-hops: 2)))
+              (if (not (ics-babel-gql-compression-receipt-admitted? rcpt))
+                (values body 0 100 '())
+                (let* ((pspecs   (ics-babel-gql-compression-receipt-projected-specs rcpt))
+                       (l3-ids   (ics-babel-gql-compression-receipt-l3-ids rcpt))
+                       (l2-ids   (ics-babel-gql-compression-receipt-l2-babel-folded-ids rcpt))
+                       (folded   (fx+ (length (ics-babel-gql-compression-receipt-l1-stub-ids rcpt))
+                                      (length (ics-babel-gql-compression-receipt-l0-stub-ids rcpt))
+                                      (length l2-ids)))
+                       (pct      (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
+                       (ancs     (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
+                       (joined   (%coalesce-projected-specs pspecs (append l3-ids l2-ids) max-stub)))
+                  (when (and fkey (fx< (hash-length cache-ht) 64))
+                    (hash-put! cache-ht fkey (vector (append l3-ids l2-ids) joined folded pct ancs)))
+                  (values joined folded pct ancs))))))))))
 
 (def (create-slot-emmu-org-gql-state (arena-cap : :fixnum := 256)) => slot-emmu-org-gql-state
   (make-slot-emmu-org-gql-state
@@ -336,7 +355,7 @@
     (emmu-arena-create-direct arena-cap)
     arena-cap 0 0
     (make-hash-table)
-    0 0 0 0 0 0 100 '() 0))
+    0 0 0 0 0 0 100 '() 0 '() #t))
 
 (def (slot-emmu-org-gql-close! st-opt) => :void
   (when (slot-emmu-org-gql-state? st-opt)
@@ -559,6 +578,20 @@
               (set! (slot-emmu-org-gql-state-gql-writebacks st) (fx+ (slot-emmu-org-gql-state-gql-writebacks st) wb-cnt))
               (set! (slot-emmu-org-gql-state-last-ratio-pct st) last-pct)
               (set! (slot-emmu-org-gql-state-last-focal-spans st) (reverse spans))
+              ;; Maintain injective 1000M-virtual -> bounded-physical `EMMU-KV` page table (`EF-3`).
+              (let* ((v-ents
+                       (let lp ((i 0) (vcur 0) (acc '()))
+                         (if (fx>= i nt)
+                           (reverse acc)
+                           (let ((vl (list-ref ests i)))
+                             (if (vector-ref keep-v i)
+                               (lp (fx+ i 1) (+ vcur vl)
+                                   (cons (vector (list-ref nids i) vcur vl (%est-toks (vector-ref eff-bodies i))) acc))
+                               (lp (fx+ i 1) (+ vcur vl) acc)))))))
+                (let-values (((v2p _ptot) (ef-pack-virtual-cut-spans v-ents 0)))
+                  (set! (slot-emmu-org-gql-state-v2p-spans st) v2p)
+                  (set! (slot-emmu-org-gql-state-v2p-bounded? st)
+                    (ef-physical-spans-bounded? v2p max-seq))))
               (values (%enforce-hard-token-cap (reverse out-turns) max-seq encode-len-fn qfocus)
                       folded-n mounted-n))))))))
 
@@ -595,4 +628,6 @@
         (gql-writebacks   . ,(slot-emmu-org-gql-state-gql-writebacks st-opt))
         (thinking-rewinds . ,(slot-emmu-org-gql-state-thinking-rewinds st-opt))
         (comp-ratio-pct   . ,(slot-emmu-org-gql-state-last-ratio-pct st-opt))
-        (focal-budget     . ,(slot-emmu-org-gql-state-last-budget st-opt))))))
+        (focal-budget     . ,(slot-emmu-org-gql-state-last-budget st-opt))
+        (v2p-span-count   . ,(length (slot-emmu-org-gql-state-v2p-spans st-opt)))
+        (v2p-bounded?     . ,(slot-emmu-org-gql-state-v2p-bounded? st-opt))))))

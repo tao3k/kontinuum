@@ -50,9 +50,12 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq
                  gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-slab-bridge-coupling-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
-                 pre-wired-expert-slab-driver-quiescent-promote!
+                 pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
@@ -665,6 +668,13 @@
                                                              (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
                                             (dec-fl (rk->c dec-rk))
                                             (_sync  (when pdrv-d (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
+                                            (pdrv-cb (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
+                                                       (and pdrv-d
+                                                            (or (not (pre-wired-pool-state? pl))
+                                                                (live-slab-bridge-coupling-admissible?
+                                                                  (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl)
+                                                                  dec-rk (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
+                                                            pdrv-d)))
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge
                                                            caller-floor: dec-fl
@@ -673,7 +683,7 @@
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4)
                                                            holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4)
                                                            tenc-opt: tenc
-                                                           slab-drv-opt: pdrv-d)))
+                                                           slab-drv-opt: pdrv-cb)))
                                             (_tj (decode-engine-attach-trace-jit-bridge! eng (full-rt-worker-ensure-trace-jit-locked! st)))
                                             (_es (when (c4-rewriter-stack? c4) (decode-engine-attach-entropy-sensor! eng (c4-rewriter-stack-active-logit-entropy-sensor c4))))
                                             (_cb (when cb (entropy-certificate-bridge-reset! cb) (atomic-box-set! cb-box cb) (decode-engine-attach-cert-bridge! eng cb)))

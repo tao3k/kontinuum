@@ -31,26 +31,16 @@
         (only-in :tao3k/kontinuum/std/lease/holographic-residency-corouting
                  hr-b1-mass-floor-q16 hr-clamp-floor-q16 hr-default-k-min)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
-                 +single-cb-max-batch+
-                 uma-expert-slab-regime-decision
-                 uma-expert-slab-calm-headroom?
-                 uma-expert-slab-prefetch-admissible?
-                 uma-expert-slab-adaptive-budget
-                 uma-expert-slab-burst-factor
-                 single-cb-speculation-admissible?
-                 single-cb-batch-admissible?
-                 single-cb-b1-roi-admissible?
-                 bounded-kl-b1-effective-floor-q16
-                 bounded-kl-effective-k-min
-                 single-cb-row-floor-q16
-                 single-cb-preseed-slot-count
-                 single-cb-select-mode
-                 single-cb-mode-a-outcome
-                 single-cb-mode-b-block-outcome
-                 current-fused-lmhead-tail-tape)
+                 +single-cb-max-batch+ uma-expert-slab-regime-decision uma-expert-slab-calm-headroom?
+                 uma-expert-slab-prefetch-admissible? uma-expert-slab-adaptive-budget uma-expert-slab-burst-factor
+                 single-cb-speculation-admissible? single-cb-batch-admissible? bounded-kl-b1-effective-floor-q16
+                 bounded-kl-effective-k-min single-cb-row-floor-q16 single-cb-preseed-slot-count
+                 single-cb-select-mode single-cb-mode-a-outcome single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+                 live-single-cb-b1-cert-admissible? live-single-cb-mode-a-cert-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-single-cb-superblock-layers
-                 wave-gov-single-cb-max-layer-misses)
+                 wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  ExpertSlabHotReloadDefaultSpec.
                  MoeHeadroomOverclockPolicy.
@@ -620,7 +610,11 @@
        (lay-dn-path-fn : :procedure) (lay-dn-off-fn : :procedure) (lay-dn-stride-fn : :procedure))
   (let* ((cap (expert-slab-ind-table-cap-per-layer tbl))
          (E   (expert-slab-ind-table-n-experts tbl))
-         (cd  (expert-slab-ind-table-cooldown-left tbl)))
+         (cd  (expert-slab-ind-table-cooldown-left tbl))
+         (ck  (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
+         (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
+         (bkl-p (:- (.@ ChatWaveConvergenceSpec. bkl-single-cb-min-cap-pct) :fixnum))
+         (ex-p  (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))
     (cond
       ((fx> cd 0)
        (set! (expert-slab-ind-table-cooldown-left tbl) (fx- cd 1))
@@ -629,15 +623,11 @@
                    (expert-slab-ind-table-closed? tbl)
                    (and (gpu-prog-has-recurrent? prog) #t)
                    B cap E cd)
-                 (single-cb-b1-roi-admissible? B cap E)))
+                 (live-single-cb-b1-cert-admissible? B cap E fl-eff bkl-p ex-p)))
        #f)
       (else
        (let* ((m        (vector-length lvec))
               (ends     (expert-slab-ind-table-layer-end-ops tbl))
-              (ck       (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact)
-                              ((fx>= res-floor-q16 52429) 'argmax-invariant)
-                              (else 'bounded-kl)))
-              (fl-eff   (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
               (fl-root  (single-cb-row-floor-q16 B 0 fl-eff fl-eff))
               (fl-spec  (single-cb-row-floor-q16 B 1 fl-eff fl-eff))
               (bx       (expert-slab-ind-table-b-x tbl))
@@ -646,11 +636,8 @@
               (split    (fxmin 4 (fx- m 1)))
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
-              ;; Only promote to full-30 Mode A when residency >= 75% (at lower caps, 6×5L
-              ;; with single-layer miss resume runs at ~17.7ms clean with zero 60ms rollbacks!).
-              (full?    (or (fx> B 8)
-                            (and (fx= B 1) (fx>= (fx* cap 100) (fx* E 75))
-                                 (eq? (single-cb-select-mode can-split? (expert-slab-ind-table-consec-clean tbl)) 'mode-a-full))))
+              (full?    (live-single-cb-mode-a-cert-admissible?
+                          B cap E fl-eff can-split? (expert-slab-ind-table-consec-clean tbl) 2 bkl-p ex-p))
               (tb       (and (fx= B 1) (current-fused-lmhead-tail-tape)))
               (tpair    (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1)))))
          (if full?

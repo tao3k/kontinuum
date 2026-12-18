@@ -209,6 +209,7 @@
         "resumable-wiring-and-holographic-moe-policy"
         "certificate-morph-and-swap-guard-policy"
         "expert-slab-single-cb-and-cold-boot-policy"
+        "chat-wave-convergence-policy"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

@@ -10,6 +10,7 @@
   (.o spec:
       '("json-proto-codec"
         "wave-execution-governor"
+        "chat-wave-convergence"
         "chat-context-prefill"
         "concurrency-core"
         "headroom-overclock"

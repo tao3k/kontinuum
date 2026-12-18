@@ -12,20 +12,16 @@
 
 (import :std/interface :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor
-                 start-span-kernel-supervisor! stop-span-kernel-supervisor!)
-        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec
-                 span-kernel-supervisor? execute-span-turn-actor! make-span-turn-request)
-        (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/std/algorithms/suffix-automaton
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
-                 +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor start-span-kernel-supervisor! stop-span-kernel-supervisor!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec span-kernel-supervisor? execute-span-turn-actor! make-span-turn-request)
+        (only-in :clan/poo/object .call .@) :tao3k/kontinuum/std/algorithms/suffix-automaton
+        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
-                 chat-context-multiturn-kv-reuse-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-snapshot-kv-coherent? wave-gov-oopp-prefill-chunk-cap)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy chat-context-multiturn-kv-reuse-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-snapshot-kv-coherent?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog)
         "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "../idwr-context-folding/context-folding.ss"
@@ -303,9 +299,11 @@
                             (if (fx>= v 0) v
                               (let ((c (:- (model-session-ephemeral-tail-len rt #f) :fixnum)))
                                 (set! (full-rt-worker-ctx-eph-tail-nt w) c) c)))))
-             (new-anc   (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail))))
-             (nominal?  (eq? (residency-wave-budget-pressure budget) 'nominal))
              (has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
+             (new-anc   (if (live-prefill-gqa-anchor-split-needed? has-rec?)
+                          (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail)))
+                          (fxmax 0 (fx- n-pids 1))))
+             (nominal?  (eq? (residency-wave-budget-pressure budget) 'nominal))
              (cur-pos   (:- (gpu-prog-pos prog) :fixnum))
              (live-ok?  (and (fx> (full-rt-worker-ctx-live-kv-len w) 0)
                              (fx= cur-pos (full-rt-worker-ctx-live-kv-len w))))
@@ -333,9 +331,9 @@
                  (rl-evp?   (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b w) (memory-order acquire)) :fixnum) rl-ack)))
                  (best-live (if (or (not kv-reuse-ok?) (eq? reuse-strat 'reset)) 0 (:- reuse-len :fixnum))) (wbox (make-atomic-box 0))
              (snap-mt!
-               (lambda ()
-                 (when (and nominal? (fx> new-anc 0) (fx> n-pids 1)
-                            (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
+                 (lambda ()
+                   (when (and has-rec? nominal? (fx> new-anc 0) (fx> n-pids 1)
+                              (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
                    (let* ((pool   (model-session-gdn-pool rt))
                           (old-mt (full-rt-worker-ctx-mt-slot-id w))
                           (nep    (fx+ (full-rt-worker-ctx-mt-slot-epoch w) 1))
@@ -355,8 +353,9 @@
               (residency-wave-guard-execute!
                 (lambda ()
                   (with-prefill-chunk-cap
-                    (wave-gov-oopp-prefill-chunk-cap
-                      (and (pre-wired-expert-slab-driver-for-prog prog) #t) nominal? n-pids)
+                    (live-prefill-effective-chunk-cap
+                      (and (pre-wired-expert-slab-driver-for-prog prog) #t) nominal? n-pids
+                      (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum))
                     (lambda ()
                       (let ((pool (model-session-gdn-pool rt)))
                         (slot-spine-slab-ledger-maybe-spill-branch!

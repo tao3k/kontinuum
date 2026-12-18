@@ -8,22 +8,20 @@
 
 (import (only-in :tao3k/kontinuum/std/lease/host-os-probe
                  host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib
-                 host-memory-telemetry-effective-avail-mib host-memory-telemetry-compressor-mib
+                 host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
-        (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
-                 HostUmaCrossProcessGuard. host-uma-effective-cap-mib)
+        (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease HostUmaCrossProcessGuard. host-uma-effective-cap-mib)
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
-        :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
-        :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence
-        :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
-        :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
-        :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
+        :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
+        :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
+        :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
-                 wave-gov-adaptive-envelope-budget-mib wave-gov-adaptive-envelope-cap
-                 wave-gov-b1-promotion-admissible?)
+                 wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+                 live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         "device-program.ss" "expert-slab-hot-reload.ss")
 
 (export
@@ -397,13 +395,11 @@
                           1))
                  (inc   (eg-wave-freq-increment pf? batch raw-c))
                  (gf    (fxmin +eg-slot-freq-cap+ (fx+ (s32vector-ref gfreq e) inc)))
-                 ;; Defer 1-hit prefill cold misses to Tier-2 staging so `expert-handoff-prefill-to-decode!`
-                 ;; promotes true `hits >= 2` hot prompt experts with zero TTFT IOMMU bind storms.
-                 (free-s (if (and pf? (or (fx< raw-c +default-prefill-handoff-min-hits+)
-                                          (fx>= live-n (fxmax (fxquotient cap 2)
-                                                              (fx- cap (:- (.@ WaveExecutionGovernorSpec. prefill-probation-reserve-slots) :fixnum))))))
-                           -1
-                           (%find-free-slot slots bcap cap reserved))))
+                 (free-s (if (live-active-wave-free-fill-admissible?
+                               pf? raw-c live-n cap
+                               (:- (.@ WaveExecutionGovernorSpec. prefill-probation-reserve-slots) :fixnum))
+                           (%find-free-slot slots bcap cap reserved)
+                           -1)))
             (s32vector-set! gfreq e gf)
             (when (and (not pf?) (not (fx= (s32vector-ref wte-l e) wseq)))
               (s32vector-set! wte-l e wseq)
@@ -745,17 +741,17 @@
   (let* ((tel    (host-os-detailed-memory-telemetry))
          (tram   (host-memory-telemetry-total-ram-mib tel))
          (eavail (fxmin tram (fx+ (host-memory-telemetry-effective-avail-mib tel) (fx+ dkvmib smib))))
-         (comp   (host-memory-telemetry-compressor-mib tel))
          (press  (host-memory-telemetry-kernel-pressure-level tel))
          (swp    (host-memory-telemetry-swapout-pages-per-s tel))
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
-         (sbud   (wave-gov-adaptive-envelope-budget-mib
-                   eavail margin hcap um2a-fl press swp
-                   (:- (.@ WaveExecutionGovernorSpec. envelope-clean-share-nominal-pct) :fixnum)
-                   (:- (.@ WaveExecutionGovernorSpec. envelope-clean-share-warn-pct) :fixnum)
-                   (:- (.@ WaveExecutionGovernorSpec. envelope-os-safety-floor-mib) :fixnum)))
+         (sbud   (live-adaptive-envelope-budget-mib
+                   tram eavail margin hcap um2a-fl press swp
+                   (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)
+                   (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
+                   (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum)
+                   (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
          (be-cap (wave-gov-adaptive-envelope-cap
                    nl E K sbyte dkvmib smib sbud press swp
                    (:- (.@ WaveExecutionGovernorSpec. envelope-burst-normal) :fixnum)
