@@ -312,6 +312,154 @@
         { "tag": "engine-state-index", "feat": "runtime/inference-engine/features/engine-state-index" },
         { "tag": "recurrent-tier-block-pool", "feat": "runtime/recurrent-state/features/tier-block-pool" }
       ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-core-scheme-heavy-ffi-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "profiles/inference",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "begin-ffi", "pat": "begin-ffi" },
+        { "tag": "c-lambda", "pat": "c-lambda" },
+        { "tag": "c-declare", "pat": "c-declare" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-lower-tier-upward-import-${self.tag}",
+      "domain": "layer-hierarchy-purity",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "profiles/inference"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": ":tao3k/kontinuum/${self.upTier}/",
+      "$variants": [
+        { "tag": "runtime", "upTier": "runtime" },
+        { "tag": "server", "upTier": "server" },
+        { "tag": "models", "upTier": "models" },
+        { "tag": "kernel", "upTier": "kernel" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-wavefront-blocking-hack-${self.tag}",
+      "domain": "data-plane-determinism",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "thread-sleep", "pat": "thread-sleep!" },
+        { "tag": "open-process", "pat": "(open-process" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-wavefront-model-hardcode-${self.tag}",
+      "domain": "model-blind-architecture",
+      "kind": "forbidPattern",
+      "roots": [
+        "std/lease",
+        "std/algorithms",
+        "runtime/wavefront",
+        "runtime/residency"
+      ],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "gemma4", "pat": "Gemma-4" },
+        { "tag": "deepseek", "pat": "DeepSeek" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "thin-blind-metal-actuator-forbid-${self.tag}",
+      "domain": "thin-blind-actuator-boundary",
+      "kind": "forbidPattern",
+      "roots": ["csrc/backends/metal"],
+      "suffixes": [".m", ".h"],
+      "commentPrefixes": ["//", "/*", "*"],
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "pthread-mutex", "pat": "pthread_mutex_t" },
+        { "tag": "dusa-policy", "pat": "dusa" },
+        { "tag": "ascent-policy", "pat": "ascent" },
+        { "tag": "bit58-strided-ffi", "pat": "gpu_addr_strided_flag" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar16-roofline-constitution-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "ar1_b1_roofline_ceiling",
+        "ar1_bgt1_required_beyond_b1_wall",
+        "ar2_inram_zero_churn_closure",
+        "ar2_overram_forbids_inram_swap_storm",
+        "ar3_inram_prefill_zero_cpu_sync",
+        "ar4_inram_bgt1_zero_rollback",
+        "ar5_kmsl_dual_stamp_prevents_poisoning",
+        "ar5_fast_path_hard_contract_forbids_silent_fallback",
+        "ar6_pure_scheme_strided_e2addr_exact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ar16-roofline-constitution-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "AR1_HardwareRooflineBgt1Necessity",
+        "AR2_InRamVsOverRamZeroChurnBifurcation",
+        "AR3_GpuNativePrefillSingleCbGroupedGemm",
+        "AR4_ZeroRollbackBgt1AndLinearPleAdmission",
+        "AR5_KmslDualStampAndFailClosedFastPathContract",
+        "AR6_ThinBlindActuatorPureSchemeCore"
+      ]
     }
   ]
 }
