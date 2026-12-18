@@ -54,8 +54,6 @@
   host-uma-estimate-session-profile
   host-uma-estimate-session-mib
   host-uma-lease-dir
-  host-uma-parse-unregistered-peers
-  host-uma-scan-unregistered-peers
   host-uma-acquire-model-lease!
   host-uma-release-model-lease!
   with-acquired-model-uma-lease
@@ -367,112 +365,6 @@
           (string-append (:- hm :string) "/" (host-cache-subpath "kontinuum-uma-leases"))
           (host-cache-subpath "kontinuum-uma-leases"))))))
 
-;; Pure substring matcher (case-insensitive) for cross-worktree unregistered peer detection.
-(def (%str-has-ci? (hay : :string) (ndl : :string)) => :boolean
-  (let* ((hl (string-length hay)) (nl (string-length ndl)))
-    (if (fx= nl 0) #t
-      (let lp ((i 0))
-        (cond
-          ((fx> (fx+ i nl) hl) #f)
-          ((let chk ((j 0))
-             (cond ((fx>= j nl) #t)
-                   ((char=? (char-downcase (string-ref hay (fx+ i j)))
-                            (char-downcase (string-ref ndl j)))
-                    (chk (fx+ j 1)))
-                   (else #f)))
-           #t)
-          (else (lp (fx+ i 1))))))))
-
-(def (%trim-leading-ws (s : :string)) => :string
-  (let ((n (string-length s)))
-    (let lp ((i 0))
-      (if (or (fx>= i n) (not (char-whitespace? (string-ref s i))))
-        (substring s i n)
-        (lp (fx+ i 1))))))
-
-(def (%next-ws-token (s : :string))
-  (let* ((t (%trim-leading-ws s))
-         (n (string-length t)))
-    (if (fx= n 0) (values "" "")
-      (let lp ((i 0))
-        (if (or (fx>= i n) (char-whitespace? (string-ref t i)))
-          (values (substring t 0 i) (%trim-leading-ws (substring t i n)))
-          (lp (fx+ i 1)))))))
-
-;; Parse `ps -eo pid=,pcpu=,rss=,args=` to detect active UNREGISTERED cross-worktree
-;; Kontinuum/Metal model processes (e.g. an older worktree that has not adopted the
-;; shared lease file yet), while ignoring self, registered PIDs, & idle <64 MiB daemons!
-(def (host-uma-parse-unregistered-peers
-       (ps-text : :string)
-       (self-pid : :fixnum)
-       (known-pids : :list)
-       policy: (policy : :t := HostUmaCrossProcessGuard.)) => :list
-  (let ((lines (%split-char ps-text #\newline))
-        (out   '()))
-    (for-each
-      (lambda (ln)
-        (when (fx> (string-length (%trim-leading-ws ln)) 0)
-          (let*-values (((pid-s r1)  (%next-ws-token ln))
-                        ((cpu-s r2)  (%next-ws-token r1))
-                        ((rss-s cmd) (%next-ws-token r2)))
-            (let* ((pid     (%parse-int-def pid-s 0))
-                   (cpu-n   (string->number cpu-s))
-                   (pcpu    (if (number? cpu-n) (exact->inexact cpu-n) 0.0))
-                   (rss-kb  (%parse-int-def rss-s 0))
-                   (rss-mib (fxquotient (fxmax 0 rss-kb) 1024)))
-              (when (and (fx> pid 1)
-                         (not (fx= pid self-pid))
-                         (not (member pid known-pids))
-                         (or (%str-has-ci? cmd "gxi") (%str-has-ci? cmd "kontinuum"))
-                         (not (%str-has-ci? cmd "itf-conformance"))
-                         (not (%str-has-ci? cmd "gxtest"))
-                         (not (%str-has-ci? cmd "gxc"))
-                         ;; 0-MB-GPU Delimited-Control Coordinator passes `--gemma-gguf` on argv
-                         ;; without ever mapping GPU weights; never self-deadlock its child Worker!
-                         (not (%str-has-ci? cmd "delimited-control/serve"))
-                         (not (%str-has-ci? cmd "delimited-control/cli"))
-                         (not (%str-has-ci? cmd "kontinuum gateway")))
-                (let* ((heavy-model?
-                         (or (%str-has-ci? cmd "gemma") (%str-has-ci? cmd "26b")
-                             (%str-has-ci? cmd "27b")   (%str-has-ci? cmd "32b")
-                             (%str-has-ci? cmd "70b")))
-                       (any-model?
-                         (or heavy-model?
-                             (%str-has-ci? cmd "openjev") (%str-has-ci? cmd "qwen")
-                             (%str-has-ci? cmd "mcone")   (%str-has-ci? cmd "silicon")
-                             (%str-has-ci? cmd "bench")))
-                       (active-heavy? (fx>= rss-mib 512))
-                       (active-model? (and any-model? (or (fx>= rss-mib 256) (fl>= pcpu 5.0)))))
-                  (when (or active-heavy? active-model?)
-                    (let* ((is-prim? (or heavy-model? (fx>= rss-mib (.@ policy primary-threshold-mib))))
-                           (est-mib  (if is-prim?
-                                       (fxmax rss-mib 14746)
-                                       (fxmax rss-mib 2560))))
-                      (set! out
-                        (cons (make-host-uma-process-reservation
-                                (string-append "unreg-peer-" (number->string pid))
-                                pid (if is-prim? 'primary 'aux)
-                                est-mib 0 est-mib (%clean-tag cmd) 0)
-                              out))))))))))
-      lines)
-    (reverse out)))
-
-(def (host-uma-scan-unregistered-peers
-       (self-pid : :fixnum)
-       (known-pids : :list)
-       policy: (policy : :t := HostUmaCrossProcessGuard.)) => :list
-  (with-catch
-    (lambda (e) (%record-uma-fault! e) '())
-    (lambda ()
-      (let-values (((rc out _to?)
-                    (host-process-run-capture
-                      (host-default-ps-executable)
-                      '("-eo" "pid=,pcpu=,rss=,args=")
-                      timeout-ms: 1500)))
-        (if (and (fx= rc 0) (string? out))
-          (host-uma-parse-unregistered-peers out self-pid known-pids policy: policy)
-          '())))))
-
 (def (%pid-alive? (pid : :fixnum) (self-pid : :fixnum) (probe-fn : :t)) => :boolean
   (cond
     ((fx<= pid 1) #f)
@@ -660,12 +552,14 @@
                                                           (inexact->exact (floor now-s)))))
                                           waits))
                                 (head?  (%fifo-head-for-role? waits1 lid role))
-                                (kpids  (append (map host-uma-process-reservation-pid acts)
-                                                (map host-uma-fifo-waiter-pid waits1)))
-                                (unregs (if (procedure? peer-fn)
-                                          (peer-fn pid kpids)
-                                          (host-uma-scan-unregistered-peers pid kpids policy: policy)))
-                                (all-a  (append acts unregs))
+                                ;; System-level memory accounting comes strictly from kernel telemetry
+                                ;; (`host-os-detailed-memory-telemetry`) + shared `flock` ledger (`acts`);
+                                ;; zero `ps` argv string scraping or hardcoded model/tool filters.
+                                (extra  (if (procedure? peer-fn)
+                                          (peer-fn pid (append (map host-uma-process-reservation-pid acts)
+                                                               (map host-uma-fifo-waiter-pid waits1)))
+                                          '()))
+                                (all-a  (if (null? extra) acts (append acts extra)))
                                 (verd   (host-uma-classify-admission-with-profile
                                           policy tel all-a role wprof head? rem-s))
                                 (act    (host-uma-admission-verdict-action verd)))

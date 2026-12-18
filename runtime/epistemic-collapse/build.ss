@@ -16,6 +16,7 @@
         "eagle-safetensors-loader"
         "dflash-tree-builder"
         "dflash-config-and-taps"
+        "dflash-real-ckpt-loader"
         "epistemic-trace-jit"
         "features/bitplane-fastweight/types"
         "features/epistemic-annihilation-plane/types"

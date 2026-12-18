@@ -38,7 +38,6 @@
                  uma-zero-ghost-wait-admissible?)
         (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
                  HostUmaCrossProcessGuard.
-                 host-uma-parse-unregistered-peers
                  host-uma-classify-admission-with-profile
                  host-uma-admission-verdict-action
                  host-uma-admission-verdict-reason)
@@ -161,12 +160,13 @@
       (let ((prof (active-graph-pipeline-profile)))
         (check (not (not prof)) => #t)))
 
-    (test-case "SD-8: 0-MB-GPU Coordinator argv (--gemma-gguf) never self-deadlocks Worker UMA lease"
-      (let* ((ps-txt (string-append
-                       "17790 0.2 286720 /opt/bin/gxi -e (load-module \"tao3k/kontinuum/server/delimited-control/serve\") --gemma-gguf gemma-4-26B_q4_0-it.gguf\n"
-                       "18888 12.0 300000 /opt/bin/gxi bench-gemma-26b.ss\n"))
-             (peers  (host-uma-parse-unregistered-peers ps-txt 17806 '())))
-        (check (length peers) => 1)))
+    (test-case "SD-8: UMA admission relies purely on kernel telemetry & flock ledger (0 ps argv scraping)"
+      (let* ((tel-ok (make-host-memory-telemetry
+                       32768 18000 18000 3200 1500 3000 6000 0 0 0 80 21845 0 0 0 0 12 8 4 #t))
+             (wp     (make-host-uma-weight-profile 13771 640 14411 6400 14411 #t #t #t 128 8 "moe"))
+             (verd   (host-uma-classify-admission-with-profile
+                       HostUmaCrossProcessGuard. tel-ok '() 'primary wp #t 0.0)))
+        (check (host-uma-admission-verdict-action verd) => 'admit-now)))
 
     (test-case "SD-9: Live active-machine-profile .solve-tile passes valid non-empty symbol catalog-id"
       (let* ((mach (active-machine-profile))

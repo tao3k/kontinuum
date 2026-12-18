@@ -25,6 +25,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
@@ -69,6 +70,7 @@
           (emit-mimo-dark-slot-tiles-ast)
           (emit-eagle-draft-tiles-ast)
           (emit-dflash-block-diffusion-tiles-ast)
+          (emit-dflash-real-ckpt-tiles-ast)
           (emit-eagle-distill-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)
           (emit-narrow-quant-decode-tiles-ast)

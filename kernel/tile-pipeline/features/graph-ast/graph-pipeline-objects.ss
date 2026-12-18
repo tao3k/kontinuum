@@ -142,7 +142,14 @@
     "mg_moe_dn_camx_wave_q4_k"
     "mg_moe_dn_camx_wave_q5_k"
     "mg_moe_dn_camx_wave_q8_0"
-    "mg_moe_reduce_k_f32"))
+    "mg_moe_reduce_k_f32"
+    "mg_dflash_bf16_to_q4_0"
+    "mg_dflash_f32_to_q4_0"
+    "mg_dflash_tap_scatter_f16_b"
+    "mg_dflash_gather_f16_to_f32_b"
+    "mg_dflash_ctx_kv_write_f16_b"
+    "mg_dflash_bidir_attn_sw_f16_b"
+    "mg_dflash_cbn_reduce_top2_b"))
 
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
 

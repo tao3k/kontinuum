@@ -321,11 +321,11 @@
     (flmax 0.0 margin-eps)
     (%clamp-fl max-obs-f 0.01 0.50)
     1.0
-    (if has-moe? 22.0 16.7)
-    (if has-moe? 1.25 1.42)
-    (if has-moe? 1.70 2.00)
-    (if has-moe? 2.05 2.16)
-    (if has-moe? 3.10 3.29)
+    (if has-moe? 22.5 16.7)
+    (if has-moe? 1.55 1.42)
+    (if has-moe? 2.15 2.00)
+    (if has-moe? 2.60 2.16)
+    (if has-moe? 3.85 3.29)
     0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
@@ -347,9 +347,12 @@
   (using (g gov :- entropy-tree-governor)
     (cond
       ((fx<= B 1)  1.0)
-      ((fx<= B 2)  g.tau-b2)
-      ((fx<= B 4)  g.tau-b4)
-      ((fx<= B 8)  g.tau-b8)
+      ((fx= B 2)   g.tau-b2)
+      ((fx< B 4)   (fl+ g.tau-b2 (fl* 0.5 (fl- g.tau-b4 g.tau-b2))))
+      ((fx= B 4)   g.tau-b4)
+      ((fx< B 8)   (fl+ g.tau-b4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- g.tau-b8 g.tau-b4))))
+      ((fx= B 8)   g.tau-b8)
+      ((fx< B 16)  (fl+ g.tau-b8 (fl* (fl/ (exact->inexact (fx- B 8)) 8.0) (fl- g.tau-b16 g.tau-b8))))
       (else        g.tau-b16))))
 
 ;; Select optimal tree width `B* in [1..avail-n]` from prefix path probabilities

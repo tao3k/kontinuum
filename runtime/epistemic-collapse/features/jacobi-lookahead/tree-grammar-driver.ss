@@ -17,7 +17,8 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
 
 (import :std/interface
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/emmu-kv/types
@@ -589,6 +590,7 @@
                           (w-us (flmax 1.0 (fl- (%now-us) t0))))
                       (s32vector-set! out-accepted 0 nt)
                       (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
+                      (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1 '#s32(0)))
                       (%pb-record-emitted! s cur-tok out-accepted 1)
                       (jacobi-device-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
@@ -632,41 +634,29 @@
                               ((and (eq? fed-win 'suffix) (fx<= fed-n 3) (fx<= sx-ml 2) s.epistemic-ctx-opt (fx> wave-cap fed-n))
                                (epistemic-context-bridge-propose-if-longer! s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap fed-n))
                               (else (values 1 0 0 'none)))))
+              (let* ((df-sp   (current-epistemic-collapse-think-oopp-spec))
+                     (df-on?  (and (not turn-0?) s.dflash-opt (dflash-block-engine-has-weights? s.dflash-opt) (dflash-block-engine-tap-valid? s.dflash-opt)))
+                     (df-smin (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum))
+                     (df-vcap (:- (.@ df-sp dflash-verify-cap) :fixnum))
+                     (df-br?  (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t)))
               (let-values (((v-n br-cnt g-nodes)
-                            (cond ((fx> ec-n 1) (values ec-n ec-br 0))
-                                  ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0))
-                              ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
-                                    (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
-                               (let-values (((en el _hb)
-                                             (eagle-engine-propose-tree!
-                                               s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf
-                                               (fxmin (if has-m? 8 16) room))))
-                                 (set! s.last-eagle-el el)
-                                 (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt))
-                                 (values en (if (fx> en 2) 1 0) 0)))
-                              ((and s.dflash-opt (dflash-block-engine-has-weights? s.dflash-opt))
-                               (let-values (((dn dbr del)
-                                             (dflash-engine-propose-tree!
-                                               s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf
-                                               (fxmin (if has-r? 8 16) room) (not has-m?) #f)))
-                                 (set! s.last-eagle-el del)
-                                 (set! s.last-eagle-obs (dflash-block-engine-last-draft-ms s.dflash-opt))
-                                 (values dn dbr 0)))
-                              ((and slot (SubMsDraftSlotIface? slot))
-                               (jacobi-build-multibranch-tree-v!
-                                 s.mb-pool s.prev2-tok s.prev1-tok cur-tok
-                                 s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
-                                 (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt)
-                                 slot (fxmax 1 budget)))
-                              (turn-0? (values 1 0 0))
-                              ((and s.grammar-opt (not s.grammar-hard-r1?))
-                               (jacobi-build-multibranch-tree-v!
-                                 s.mb-pool s.prev2-tok s.prev1-tok cur-tok
-                                 s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
-                                 s.grammar-opt #f budget))
-                              ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
-                               (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0))
-                              (else (values 1 0 0)))))
+                            (cond ((and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))) (values ec-n ec-br 0))
+                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin))) (values fed-n fed-br 0))
+                                  ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
+                                   (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
+                                     (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0)))
+                                  (df-on?
+                                   (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (fxmin df-vcap (if has-r? 8 16)) room) df-br? #f)))
+                                     (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-draft-ms s.dflash-opt))
+                                     (if (and (fx<= dn 1) (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))) (values fed-n fed-br 0) (values dn dbr 0))))
+                                  ((and slot (SubMsDraftSlotIface? slot))
+                                   (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget)))
+                                  (turn-0? (values 1 0 0))
+                                  ((and s.grammar-opt (not s.grammar-hard-r1?))
+                                   (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? s.grammar-opt #f budget))
+                                  ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
+                                   (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0))
+                                  (else (values 1 0 0)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 ;; Check if we are in pure incompressible `B=1` prose.
                 ;; On MoE models (`has-m?`), suppress `B=2` canary waves while `budget == 0`
@@ -728,7 +718,9 @@
                            (when s.eagle-opt
                              (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
                                (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
-                           (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt n-acc))
+                           (when s.dflash-opt
+                             (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
+                               (dflash-engine-commit-wave! s.dflash-opt n-acc acc)))
                            (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt v-n out-accepted n-acc))
                            ;; Exact dense/GDN hardware weight sweep: frozen dense weights are streamed
                            ;; ONCE per wave (`1 * b1-bytes`) regardless of compute-bound latency ratio
@@ -754,7 +746,7 @@
                            (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                            (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
                            (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
-                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave)))))))))))))))))))))))
+                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))))
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list
   (using (s sess :- epistemic-wave-session)
@@ -774,7 +766,7 @@
       (epistemic-ctx       . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
       (cegar               . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
-      (eagle               . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt)))
+      (eagle . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt))) (dflash . ,(and s.dflash-opt (dflash-engine-stats s.dflash-opt)))
       (entropy             . ,(entropy-governor-stats s.entropy-gov)))))
 
 (.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])

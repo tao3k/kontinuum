@@ -97,29 +97,7 @@
         (check (host-uma-bg-reload-pressure-safe? telemetry: tel-page) => #f)
         (check (host-uma-bg-reload-pressure-safe? telemetry: tel-low)  => #f)))
 
-    (test-case "Unregistered peer ps parser, hermetic lease acquire/release/reap & slot dependencies"
-      (let* ((ps-txt (string-append
-                       "  100  0.0   204800 /usr/bin/gxi some-gemma-26b-run.ss\n"
-                       "  200 12.5   102400 /usr/bin/gxi openjev-bench.ss\n"
-                       "  250  0.0    65536 /usr/bin/gxi openjev-idle.ss\n"
-                       "  260  0.2   327680 /usr/bin/gxi qwen-loaded.ss\n"
-                       "  300  0.1   600000 /usr/bin/kontinuum worker\n"
-                       "  400 20.0   900000 /usr/bin/gxi gxtest foo.ss\n"
-                       "  500  0.0   900000 /usr/bin/gxi gemma-26b.ss\n"
-                       "  600  1.0  1048576 /usr/bin/gxi gemma-26b.ss\n"))
-             (peers  (host-uma-parse-unregistered-peers ps-txt 100 '(500))))
-        ;; PID 250 (idle, 64 MiB < 256 MiB, 0% CPU) MUST be ignored; PID 260 (320 MiB >= 256 MiB) MUST be detected!
-        (check (length peers) => 4)
-        (check (host-uma-process-reservation-pid (list-ref peers 0)) => 200)
-        (check (host-uma-process-reservation-role (list-ref peers 0)) => 'aux)
-        (check (host-uma-process-reservation-total-mib (list-ref peers 0)) => 2560)
-        (check (host-uma-process-reservation-pid (list-ref peers 1)) => 260)
-        (check (host-uma-process-reservation-role (list-ref peers 1)) => 'aux)
-        (check (host-uma-process-reservation-pid (list-ref peers 2)) => 300)
-        (check (host-uma-process-reservation-role (list-ref peers 2)) => 'aux)
-        (check (host-uma-process-reservation-pid (list-ref peers 3)) => 600)
-        (check (host-uma-process-reservation-role (list-ref peers 3)) => 'primary)
-        (check (host-uma-process-reservation-total-mib (list-ref peers 3)) => 14746))
+    (test-case "Hermetic lease acquire/release/reap & slot dependencies (0 ps argv scraping)"
       (reset-host-uma-lease-fault-count!)
       (let* ((tel-idle (%mk-tel 32768 28000 21845 0 0 0 #t))
              (hstore   (make-hermetic-host-storage-capability '()))
@@ -322,13 +300,6 @@
                     (check (host-uma-release-model-lease! hdl) => #t)))))))
         (check (host-uma-weight-profile-fault-count) => 0)
         (check (>= (length (host-uma-weight-profile-slot-dependencies)) 5) => #t)))
-
-    (test-case "Registered FIFO waiter PIDs are excluded from unregistered-peer scan (zero symmetric livelock)"
-      (let* ((ps-txt "  701 12.0 300000 /usr/bin/gxi gemma-4-26b-worker.ss\n  702 12.0 300000 /usr/bin/gxi gemma-4-26b-worker.ss\n")
-             ;; When PID 702 is already registered as a FIFO waiter (`known-pids = '(702)`),
-             ;; PID 701 MUST NOT misclassify PID 702 as an unregistered active primary!
-             (peers  (host-uma-parse-unregistered-peers ps-txt 701 '(702))))
-        (check (null? peers) => #t)))
 
     (test-case "host-uma-lease-dir resolves non-empty HOME prefix when KONTINUUM_UMA_LEASE_DIR is unset"
       (let ((d (host-uma-lease-dir)))

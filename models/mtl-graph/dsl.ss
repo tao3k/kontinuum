@@ -369,15 +369,16 @@
          (pf  (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5))))
     (when pf (pf next-toks-s32 n-toks chunk-pos0 final-lslot))))
 
-(def (model-session-ranked-shortlist-core sess (cap 8192))
-  (let ((b (and (> (vector-length sess) 15) (vector-ref sess 15)))
+(def (model-session-ranked-shortlist-core sess (cap 8192) (cjk-ratio 0.58) (ascii-ratio 0.28))
+  (let ((b (and (fx= cap 8192) (= cjk-ratio 0.58) (= ascii-ratio 0.28)
+                (> (vector-length sess) 15) (vector-ref sess 15)))
         (build-core
           (lambda ()
             (let ((vocab (model-session-vocab-size sess)))
               (emmu-shortlist-build-ranked-core
                 vocab (min vocab cap)
                 (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))
-                0.58 0.28 (model-session-eos-ids sess))))))
+                cjk-ratio ascii-ratio (model-session-eos-ids sess))))))
     (if b
       (atomic-box-get-or-init! b build-core)
       (build-core))))

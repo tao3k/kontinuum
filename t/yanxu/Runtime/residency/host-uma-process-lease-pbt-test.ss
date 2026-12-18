@@ -138,18 +138,10 @@
                              pid-alive-fn: (lambda (p) (not (= p 999999))))))
                 (check (host-uma-lease-handle? hdl-c) => #t)
                 (check (host-uma-release-model-lease! hdl-c) => #t))
-              ;; 5) Unregistered Cross-Worktree Peer PID Detection:
-              ;;    - Active legacy worktree `gxi ... mcone_zero_regression_gate.ss gemma` (PID 81964) IS detected as primary!
-              ;;    - Idle 12 MiB `idwr-moe-worker-proc.ss` daemon (PID 21566, 0.2% CPU) is NOT a false positive!
-              (let* ((ps-sample (string-append
-                                  "21566   0.2  12352 gxi -:p12 t/yanxu/Server/idwr-moe-worker-proc.ss 52460\n"
-                                  "81964  18.5 320000 gxi /worktrees/kontinuum-four-dim/mcone_zero_regression_gate.ss gemma\n"))
-                     (peers     (host-uma-parse-unregistered-peers ps-sample 1000 '()))
+              ;; 5) Registered peer reservation enforces single-primary FIFO queue without ps scraping!
+              (let* ((peer-res  (list (make-host-uma-process-reservation "uma-peer-81964" 81964 'primary 14000 640 14640 "primary" 1)))
                      (v-blocked (host-uma-classify-admission
-                                  HostUmaCrossProcessGuard. tel-idle peers 'primary 15258 #t 300.0)))
-                (check (length peers) => 1)
-                (check (host-uma-process-reservation-pid (car peers)) => 81964)
-                (check (host-uma-process-reservation-role (car peers)) => 'primary)
+                                  HostUmaCrossProcessGuard. tel-idle peer-res 'primary 15258 #t 300.0)))
                 (check (host-uma-admission-verdict-action v-blocked) => 'queue-fifo-wait))
               ;; 6) CLOS-MOP slot dependency audit & zero faults!
               (check (pair? (host-uma-cross-process-slot-dependencies)) => #t)

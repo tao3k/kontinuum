@@ -214,7 +214,7 @@
          (q-cjk (fxmin rem (fxmax 0 (inexact->exact (floor (* rem (exact->inexact cjk-ratio)))))))
          (q-asc (fxmin (fx- rem q-cjk)
                        (fxmax 0 (inexact->exact (floor (* rem (exact->inexact ascii-ratio)))))))
-         (q-byt (fxmin 256 (fxmax 0 (fx- rem (fx+ q-cjk q-asc)))))
+         (q-byt (fxmin 640 (fxmax 0 (fx- rem (fx+ q-cjk q-asc)))))
          (bytes-v (make-u32vector (fxmax 1 q-byt) 0))
          (asc-v   (make-u32vector (fxmax 1 q-asc) 0))
          (cjk-v   (make-u32vector (fxmax 1 q-cjk) 0))

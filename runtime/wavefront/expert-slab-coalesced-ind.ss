@@ -140,15 +140,15 @@
             (list 3 (%h-dev wbuf)) (list 4 h-bv) (list 5 h-cm) (list 6 h-mf))
       (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 bkp)
             (list 11 fl-root-q16) (list 12 fl-spec-q16) (list 13 mpk)))
-    ;; 2. Hardware Indirect 4-token weight-reuse Q4_K Gate+Up (`coal_meta + 16`)
+    ;; 2. Hardware Indirect 4-token weight-reuse Q4_K Gate+Up (`coal_meta + 16`, 4 warps = 128t)
     (pack-gpu-dispatch-256b! tape (fx+ cur 1) +dev-disp-indirect+
-      (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li) 0 0 0 64 1 1
+      (s32vector-ref (expert-slab-coal-ind-state-pso-gu-v s) li) 0 0 0 128 1 1
       (list (list 0 (%h-dev gbuf)) (list 1 h-cm) (list 2 (%h-dev b-hm)) (list 3 (%h-dev b-act)))
       (list (list 4 H) (list 5 ff-e) (list 6 K) (list 7 act))
       h-cm 16)
-    ;; 3. Hardware Indirect 4-token weight-reuse Q8_0 Down (`coal_meta + 32`)
+    ;; 3. Hardware Indirect 4-token weight-reuse Q8_0/Q5_0 Down (`coal_meta + 32`, 4 warps = 128t)
     (pack-gpu-dispatch-256b! tape (fx+ cur 2) +dev-disp-indirect+
-      (s32vector-ref (expert-slab-coal-ind-state-pso-dn-v s) li) 0 0 0 64 1 1
+      (s32vector-ref (expert-slab-coal-ind-state-pso-dn-v s) li) 0 0 0 128 1 1
       (list (list 0 (%h-dev dbuf)) (list 1 h-cm) (list 2 (%h-dev b-act)) (list 3 h-ymp))
       (list (list 4 H) (list 5 ff-e))
       h-cm 32)

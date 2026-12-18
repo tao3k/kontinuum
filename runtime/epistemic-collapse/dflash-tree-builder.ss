@@ -121,9 +121,11 @@
                             (when (fl> pr best-prob)
                               (set! best-prob pr) (set! best-kind 1)
                               (set! best-r r) (set! best-par pidx) (set! best-tok t0))))
-                        ;; Top-2 sibling fork candidate at slot `r` (parent = spine(r-1))
-                        (when (and allow-branch? (fx= (u8vector-ref fk-used r) 0)
-                                   (not (fx= t1k t0)) (fl> p1 0.0))
+                        ;; Top-2 sibling fork candidate at slot `r` (parent = spine(r-1));
+                        ;; gate forks to high-confidence alternatives (`p1 >= 0.15`, max 2 forks)
+                        ;; so noisy low-prob siblings never starve primary spine depth!
+                        (when (and allow-branch? (fx< br-acc 2) (fx= (u8vector-ref fk-used r) 0)
+                                   (not (fx= t1k t0)) (fl>= p1 0.15))
                           (let ((pr (fl* (f64vector-ref pi-sp (fx- r 1)) p1)))
                             (when (fl> pr best-prob)
                               (set! best-prob pr) (set! best-kind 2)

@@ -484,7 +484,7 @@
               (set! segs (cons (vector 'moe lay) (cons (vector 'seg tu8 nd) segs)))
               (set! tot-nd (fx+ tot-nd (fx+ nd mnd)))))
           (lp (fx+ k 1) mlo))))
-    (let ((tape (%ind-ensure-tape! tbl (fx+ tot-nd 32))) (cur 0) (p0-acc '()) (p1-acc '()) (ok-tpl? (fx<= B 8)))
+    (let ((tape (%ind-ensure-tape! tbl (fx+ tot-nd 32))) (cur 0) (p0-acc '()) (p1-acc '()) (ok-tpl? (fx<= B 16)))
       (when save-x?
         (pack-gpu-dispatch-256b! tape 0 +dev-disp-blit-copy+ 0 xb 0 0 0 0 0
           (list (list 0 h-bx 0) (list 1 h-sx (if psx? (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xb) 0))) '())
@@ -542,7 +542,7 @@
   (let* ((mf-id  (expert-slab-ind-table-miss-flag-buf tbl))
          (ext-nd (if (pair? tail-tape-pair) (cdr tail-tape-pair) 0))
          (comp?  (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf))))
-         (use-c? (and (fx<= B 8) (not comp?) (fx<= ext-nd 32)))
+         (use-c? (and (fx<= B 16) (not comp?) (fx<= ext-nd 32)))
          (rev    (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                       (object-state-revision (graph-tape-encoder-tape-state enc)))))
     (when (and use-c? (or (not (eq? enc (expert-slab-ind-table-sb-cache-enc tbl)))

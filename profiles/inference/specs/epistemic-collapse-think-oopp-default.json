@@ -55,5 +55,14 @@
   "over-ram-prefill-handoff-max-per-layer": 2,
   "prefill-handoff-reserve-slots": 4,
   "in-ram-shared-chunk-max-pct": 62,
-  "split-ind-max-layer-misses": 4
+  "split-ind-max-layer-misses": 4,
+  "dflash-auto-discover": true,
+  "dflash-max-ram-mib": 384,
+  "dflash-block-size": 16,
+  "dflash-verify-cap": 12,
+  "dflash-frspec-k": 32768,
+  "dflash-max-obs-frac-pct": 60,
+  "dflash-use-full-vocab-amx": false,
+  "dflash-suffix-override-min-len": 6,
+  "dflash-allow-moe-branch": true
 }

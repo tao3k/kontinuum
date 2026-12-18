@@ -396,7 +396,7 @@
                             (and d.has-rec? v-chain? (fx> v-clamped 8))))
              (plan      (if direct-v?
                           #f
-                          (let ((plan-cap (if (fx>= v-clamped 4) v-clamped (fxmin 16 seq-cap))))
+                          (let ((plan-cap (if (or (fx>= v-clamped 4) (and d.has-moe? (fx>= v-clamped 2))) v-clamped (fxmin 16 seq-cap))))
                             (jacobi-plan-disjoint-wave! d.planner t-s32 p-s32 v-clamped plan-cap d.has-rec?))))
              (vc        (if direct-v? v-clamped (jacobi-wave-plan-verify-count plan)))
              (jn        (if direct-v? 0 (jacobi-wave-plan-lookahead-count plan)))
