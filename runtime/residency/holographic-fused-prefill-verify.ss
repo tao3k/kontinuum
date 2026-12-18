@@ -32,11 +32,15 @@
         :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-query-strip-bos-count)
+        (only-in :tao3k/kontinuum/std/lease/persistent-branch-kv-packstore-closure
+                 pb-partial-residency-recurrent-cold-fpv-budget)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-be-env-cap)
+                 pre-wired-expert-slab-driver-be-env-cap
+                 pre-wired-expert-slab-driver-layers
+                 pre-wired-slab-layer-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
@@ -475,10 +479,22 @@
                              (s32vector-set! v-pars idx (fx- idx 1)))))
                        (values (fx+ q-len warm-n) warm-n #f #f))
                       ((and (fx>= q-len 2) (fx> max-d 0) (not enable-thinking?) (not has-ple?))
-                       (let ((cbudget (if (and (pair? ranked) (not novel?))
-                                        0
-                                        (nd-cold-draft-budget
-                                          (length ranked) (nd-style-lifter-miss-streak lifter) max-d #f))))
+                       (let* ((pdrv    (pre-wired-expert-slab-driver-for-prog prog))
+                              (env-cap (if (pre-wired-expert-slab-driver? pdrv)
+                                         (pre-wired-expert-slab-driver-be-env-cap pdrv)
+                                         0))
+                              (n-exp   (if (and (pre-wired-expert-slab-driver? pdrv)
+                                                (fx> (vector-length (pre-wired-expert-slab-driver-layers pdrv)) 0))
+                                         (pre-wired-slab-layer-n-experts
+                                           (vector-ref (pre-wired-expert-slab-driver-layers pdrv) 0))
+                                         0))
+                              (raw-bud (if (and (pair? ranked) (not novel?))
+                                         0
+                                         (nd-cold-draft-budget
+                                           (length ranked) (nd-style-lifter-miss-streak lifter) max-d #f)))
+                              (cbudget (pb-partial-residency-recurrent-cold-fpv-budget
+                                         has-rec? env-cap n-exp #f
+                                         (nd-style-lifter-cold-hits lifter) raw-bud)))
                          (if (fx<= cbudget 0)
                            (begin
                              (cond
@@ -498,10 +514,6 @@
                                  (qlp (cdr xs) (fx+ i 1))))
                              (values q-len 0 #f #f))
                            (let* ((allow-tr? (not has-rec?))
-                                  (pdrv      (pre-wired-expert-slab-driver-for-prog prog))
-                                  (env-cap   (if (pre-wired-expert-slab-driver? pdrv)
-                                               (pre-wired-expert-slab-driver-be-env-cap pdrv)
-                                               0))
                                   (eff-cap   (nd8-cold-fpv-effective-node-cap allow-tr? env-cap q-len))
                                   (tree-cap  (if allow-tr?
                                                (fxmax cbudget (fxmax 0 (fx- eff-cap q-len)))

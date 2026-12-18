@@ -38,6 +38,7 @@
         "temporal-scope-expert-quota"
         "entropy-weighted-layer-quota"
         "emmu-kv-followup-closure"
+        "persistent-branch-kv-packstore-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

@@ -789,15 +789,11 @@
       (handoff-advises     . ,(pre-wired-transient-staging-handoff-advises stg))
       ,@(expert-slab-ind-stats (pre-wired-transient-staging-ind-table stg)))))
 (def (pre-wired-transient-attach-ind! (stg : pre-wired-transient-staging) prog nl E K H cap lays rop mlo (gtf #f) (dtf #f)) => :void
-  (let ((ind (expert-slab-ind-create! prog nl E K H cap lays rop mlo gtf dtf)))
-    (when ind (set! (pre-wired-transient-staging-ind-table stg) ind))) (void))
+  (let ((ind (expert-slab-ind-create! prog nl E K H cap lays rop mlo gtf dtf))) (when ind (set! (pre-wired-transient-staging-ind-table stg) ind))) (void))
 (def (pre-wired-transient-sync-ind-unbind! (stg : pre-wired-transient-staging) prog (li : :fixnum) (slot : :fixnum)) => :void
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-unbind! ind prog li slot))) (void))
 (def (pre-wired-transient-sync-ind-bind! (stg : pre-wired-transient-staging) prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (dwid : :fixnum)) => :void
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (when ind (expert-slab-ind-sync-bind! ind prog li slot eid gwid dwid))) (void))
 (def (pre-wired-transient-try-ind! (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
-  (let ((ind (pre-wired-transient-staging-ind-table stg)))
-    (and (expert-slab-ind-table? ind)
-         (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
-(def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest)
-  (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))
+  (let ((ind (pre-wired-transient-staging-ind-table stg))) (and (expert-slab-ind-table? ind) (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
+(def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest) (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))

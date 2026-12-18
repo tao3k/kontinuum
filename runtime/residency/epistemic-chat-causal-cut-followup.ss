@@ -19,20 +19,40 @@
         (only-in :std/string/misc string-join)
         :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
+        :tao3k/kontinuum/std/lease/persistent-branch-kv-packstore-closure
+        (only-in :tao3k/kontinuum/std/lease/tight-moe-zero-spill-and-title-cold-subslice
+                 nd8-pure-attn-cut-coalesce-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+                 expert-fnv64-string)
         :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+                 with-six-law-oopp-context)
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
+                 +six-law-track-flat-strict-zero-ulp+)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-set-certificate!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
+                 topic-lifecycle-hydrate-sediment!
+                 topic-lifecycle-save-sediment!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+                 trace-jit-model-fingerprint-from-graph)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  coerce-information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-org-subsection-folder
+                 make-folded-cut-prefix-entry sf-tok-cache-key)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
         "epistemic-session-warmup.ss"
         "epistemic-chat-ics-bridge.ss"
-        "epistemic-chat-ics-emmu-kv-store.ss")
+        "epistemic-chat-ics-emmu-kv-store.ss"
+        "epistemic-chat-emmu-kv-gdn-chain.ss"
+        "holographic-branch-kv-packstore.ss"
+        "holographic-branch-kv-cache.ss")
 
 (export
   (struct-out epistemic-followup-turn-record)
@@ -47,6 +67,10 @@
   epistemic-followup-sync-pdrv-certificate!
   epistemic-followup-post-turn-quiescent-promote!
   epistemic-followup-trace-scope-digest
+  epistemic-followup-tokenize-sections!
+  epistemic-followup-prefill-sections-coalesced!
+  epistemic-followup-attach-packstore!
+  epistemic-followup-save-sediment!
   epistemic-followup-record-turn!
   epistemic-followup-reset-live!
   epistemic-followup-advance-epoch-if-clean!
@@ -85,7 +109,10 @@
    (pdrv-cert-syncs             : :fixnum)
    (quiescent-promotes          : :fixnum)
    (selective-branch-preserves  : :fixnum)
-   (selective-branch-evictions  : :fixnum))
+   (selective-branch-evictions  : :fixnum)
+   (packstore-dir-opt           : :t)
+   (sediment-path-opt           : :t)
+   (recurrent-coalesce-waves    : :fixnum))
   transparent: #t
   final: #t)
 
@@ -98,7 +125,7 @@
                  (ics-gpu-topology-swa-window (:- topo-opt ics-gpu-topology))
                  0)))
     (make-epistemic-followup-state
-      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0 0 0 0)))
+      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0 0 0 0 #f #f 0)))
 
 (def (epistemic-followup-make-5axis-key
        (bkey : hc-branch-kv-key)
@@ -386,6 +413,157 @@
        (base-pos : :fixnum) (live-append? : :boolean)) => :integer
   (ef-trace-scope-digest cut-digest active-cut-len base-pos live-append?))
 
+(def (%ef-list->s32 (xs : :list)) => :s32vector
+  (let* ((n (length xs)) (v (make-s32vector n 0)))
+    (let lp ((cur xs) (i 0))
+      (when (fx< i n) (s32vector-set! v i (:- (car cur) :fixnum)) (lp (cdr cur) (fx+ i 1))))
+    v))
+
+;; Pure CPU memoized tokenization of projected `sec-data` sections (`< 0.5 ms`!).
+;; Returns `(values sec-tok-list full-tokens prefix-meta total-len hits misses)`.
+(def (epistemic-followup-tokenize-sections!
+       sess (tok-cache-ht : :t) (sec-data : :list) (corpus-epoch : :fixnum)
+       (start-pos : :fixnum := 0) (first-is-anchor? : :boolean := #t))
+  (let lp ((xs sec-data) (first? first-is-anchor?) (pos start-pos)
+           (stoks '()) (ftoks '()) (pmeta '()) (hits 0) (misses 0))
+    (if (null? xs)
+      (values (reverse stoks) (apply append (reverse ftoks)) (reverse pmeta) pos hits misses)
+      (let* ((sv   (:- (car xs) :vector))
+             (sid  (:- (vector-ref sv 0) :string))
+             (fmsk (:- (vector-ref sv 1) :fixnum))
+             (dig  (:- (vector-ref sv 2) :integer))
+             (txt  (:- (vector-ref sv 5) :string))
+             (ckey (sf-tok-cache-key sid fmsk dig corpus-epoch first?))
+             (ctok (hash-ref tok-cache-ht ckey #f))
+             (ts   (if ctok ctok
+                     (let ((enc (if first? (ics-session-encode-anchor-tokens sess txt)
+                                    (model-session-encode-text sess txt))))
+                       (hash-put! tok-cache-ht ckey enc) enc)))
+             (npos (fx+ pos (length ts))))
+        (lp (cdr xs) #f npos
+            (cons (vector sid fmsk dig ts npos) stoks)
+            (cons ts ftoks)
+            (cons (list sid fmsk dig corpus-epoch npos) pmeta)
+            (if ctok (fx+ hits 1) hits)
+            (if ctok misses (fx+ misses 1)))))))
+
+;; `PB-4` Anchor-Fenced Recurrent Tail Coalescing + Pure-Attention Coalescing (`0-ULP` Exact!).
+;; Returns `(values final-entries final-pos final-toks pf-spent hits misses)`.
+(def (epistemic-followup-prefill-sections-coalesced!
+       (fs : epistemic-followup-state)
+       sess pool (tok-cache-ht : :t) (rem-d : :list) (kept-e : :list)
+       (corpus-epoch : :fixnum) (lcp : :fixnum) (lcp-pos : :fixnum)
+       (init-toks : :list) (has-gdn? : :boolean) (max-seq : :fixnum))
+  (let-values (((sec-vs new-toks _pmeta end-pos hits misses)
+                (epistemic-followup-tokenize-sections!
+                  sess tok-cache-ht rem-d corpus-epoch lcp-pos (fx= lcp 0))))
+    (let* ((sec-n   (length sec-vs))
+           (plan    (pb-recurrent-tail-coalesce-plan has-gdn? lcp sec-n))
+           (pf-tot  (fxmax 0 (fx- end-pos lcp-pos)))
+           (run-pf! (lambda (toks npos)
+                      (when (pair? toks)
+                        (with-six-law-oopp-context
+                          (lambda () (model-session-prefill-delta! sess (%ef-list->s32 toks) npos))
+                          verify-track: +six-law-track-flat-strict-zero-ulp+
+                          capturing-emmu-slab?: #t)))))
+      (cond
+        ((fx<= sec-n 0)
+         (values kept-e lcp-pos init-toks 0 hits misses))
+        ;; Pure-Attention coalesced single-wave prefill (`ND-8b`)
+        ((and (not has-gdn?) (fx>= sec-n 2)
+              (nd8-pure-attn-cut-coalesce-admissible? #f sec-n pf-tot lcp-pos max-seq))
+         (run-pf! new-toks end-pos)
+         (let ((new-e (map (lambda (v)
+                             (make-folded-cut-prefix-entry
+                               (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)
+                               corpus-epoch (vector-ref v 4) -1))
+                           sec-vs)))
+           (values (append kept-e new-e) end-pos (append init-toks new-toks) pf-tot hits misses)))
+        ;; `PB-4` Recurrent (`has-gdn? = #t`): Anchor-Fenced Tail Coalescing (`<= 2` waves, `1` if `lcp > 0`!)
+        ((and has-gdn?
+              (or (and (fx= lcp 0) (fx>= sec-n 3))
+                  (and (fx> lcp 0) (fx>= sec-n 2))))
+         (set! (epistemic-followup-state-recurrent-coalesce-waves fs)
+           (fx+ (epistemic-followup-state-recurrent-coalesce-waves fs)
+                (pb-recurrent-coalesce-plan-prefill-calls plan)))
+         (let* ((split-anchor? (and (fx= lcp 0) (fx>= sec-n 3)))
+                (anc-v   (and split-anchor? (car sec-vs)))
+                (tail-vs (if split-anchor? (cdr sec-vs) sec-vs))
+                (anc-e   (if anc-v
+                           (let* ((ats  (vector-ref anc-v 3))
+                                  (apos (vector-ref anc-v 4)))
+                             (run-pf! ats apos)
+                             (let ((asl (if (and pool (fx> apos 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1)))
+                               (list (make-folded-cut-prefix-entry
+                                       (vector-ref anc-v 0) (vector-ref anc-v 1) (vector-ref anc-v 2)
+                                       corpus-epoch apos asl))))
+                           '()))
+                (tail-ts (apply append (map (lambda (v) (vector-ref v 3)) tail-vs))))
+           (run-pf! tail-ts end-pos)
+           (let* ((tip-sl (if (and pool (fx> end-pos 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1))
+                  (tn     (length tail-vs))
+                  (tail-e (let lp ((xs tail-vs) (i 0) (acc '()))
+                            (if (null? xs) (reverse acc)
+                              (let ((v (car xs)))
+                                (lp (cdr xs) (fx+ i 1)
+                                    (cons (make-folded-cut-prefix-entry
+                                            (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)
+                                            corpus-epoch (vector-ref v 4)
+                                            (if (fx= (fx+ i 1) tn) tip-sl -1))
+                                          acc)))))))
+             (values (append kept-e anc-e tail-e) end-pos (append init-toks new-toks) pf-tot hits misses))))
+        ;; Standard 1- or 2-section prefill with exact per-section snapshots
+        (else
+         (let lp ((xs sec-vs) (acc (reverse kept-e)))
+           (if (null? xs)
+             (values (reverse acc) end-pos (append init-toks new-toks) pf-tot hits misses)
+             (let* ((v    (car xs))
+                    (ts   (vector-ref v 3))
+                    (npos (vector-ref v 4)))
+               (run-pf! ts npos)
+               (let ((gsl (if (and has-gdn? pool (fx> npos 0)) (gdn-pool-alloc-and-snapshot! pool -1 1 0) -1)))
+                 (lp (cdr xs)
+                     (cons (make-folded-cut-prefix-entry
+                             (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)
+                             corpus-epoch npos gsl)
+                           acc)))))))))))
+
+;; `PB-6`: Attach Tier-2 persistent `PackStore` to `branch-kv-cache` & hydrate signed
+;; model-fenced cross-session topic-expert sediment (`HostStorageCap.`).
+(def (epistemic-followup-attach-packstore!
+       (fs : epistemic-followup-state)
+       (bcache : hc-branch-kv-cache)
+       prog
+       packstore-dir-opt
+       corpus-epoch: (corpus-epoch : :fixnum := 1)
+       tenant-domain: (tenant-domain : :string := "kontinuum/default")) => :boolean
+  (if (not (and (string? packstore-dir-opt) (fx> (string-length packstore-dir-opt) 0)))
+    #f
+    (let* ((dir   (:- packstore-dir-opt :string))
+           (kvdir (string-append dir "/kv-slabs"))
+           (mfp   (trace-jit-model-fingerprint-from-graph prog))
+           (spath (string-append dir "/topic-sediment-" (number->string mfp 16) ".sexp"))
+           (ps    (hc-branch-packstore-open kvdir)))
+      (hc-branch-kv-cache-attach-packstore! bcache ps)
+      (set! (epistemic-followup-state-packstore-dir-opt fs) dir)
+      (set! (epistemic-followup-state-sediment-path-opt fs) spath)
+      (topic-lifecycle-hydrate-sediment!
+        prog spath tenant-domain: tenant-domain slot-id: 1
+        corpus-epoch: corpus-epoch model-digest: mfp)
+      #t)))
+
+(def (epistemic-followup-save-sediment!
+       (fs : epistemic-followup-state)
+       prog
+       (corpus-epoch : :fixnum)
+       tenant-domain: (tenant-domain : :string := "kontinuum/default")) => :boolean
+  (let ((spath (epistemic-followup-state-sediment-path-opt fs)))
+    (if (not (and (string? spath) (fx> (string-length spath) 0)))
+      #f
+      (topic-lifecycle-save-sediment!
+        prog (:- spath :string) (expert-fnv64-string tenant-domain) 1 corpus-epoch
+        model-digest: (trace-jit-model-fingerprint-from-graph prog)))))
+
 (def (epistemic-followup-record-turn!
        (fs : epistemic-followup-state)
        bridge-opt
@@ -543,7 +721,8 @@
       (pdrv-cert-syncs            . ,s.pdrv-cert-syncs)
       (quiescent-promotes         . ,s.quiescent-promotes)
       (selective-branch-preserves . ,s.selective-branch-preserves)
-      (selective-branch-evictions . ,s.selective-branch-evictions))))
+      (selective-branch-evictions . ,s.selective-branch-evictions)
+      (recurrent-coalesce-waves   . ,s.recurrent-coalesce-waves))))
 
 (.def EpistemicCausalCutFollowUpManager.
   feature-name:                'epistemic-causal-cut-1000m-followup-manager

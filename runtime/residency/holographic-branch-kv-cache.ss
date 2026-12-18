@@ -39,7 +39,8 @@
         :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-split-moe-ops
                  pre-wired-split-up-advise-expert!)
-        "epistemic-emmu-kv-slab-codec.ss")
+        "epistemic-emmu-kv-slab-codec.ss"
+        "holographic-branch-kv-packstore.ss")
 
 (export
   (struct-out hc-cached-branch-entry)
@@ -48,7 +49,9 @@
   hc-branch-kv-entries->meta
   hc-branch-kv-meta->entries
   hc-branch-kv-cache-create
+  hc-branch-kv-cache-attach-packstore!
   hc-branch-kv-cache-lookup
+  hc-branch-kv-cache-try-hydrate-disk!
   hc-branch-kv-cache-store!
   hc-branch-kv-cache-mount!
   hc-branch-kv-cache-record-affinity!
@@ -87,7 +90,9 @@
    (cache-misses      : :fixnum)
    (lru-evictions     : :fixnum)
    (epoch-flushes     : :fixnum)
-   (affinity-prewarms : :fixnum))
+   (affinity-prewarms : :fixnum)
+   ;; Optional Tier-2 persistent `KONTSLB1`/`EMKV2` disk packstore (`PB-1..3`)
+   (packstore-opt     : :t))
   transparent: #t
   final: #t)
 
@@ -137,14 +142,21 @@
                     acc)))))))
 
 (def (hc-branch-kv-cache-create
-       max-branches: (max-branches : :fixnum := +hc-max-cached-branches+)
-       max-bytes:    (max-bytes : :integer := +hc-max-cache-bytes+)
-       live-epoch:   (live-epoch : :fixnum := 1)) => hc-branch-kv-cache
+       max-branches:  (max-branches : :fixnum := +hc-max-cached-branches+)
+       max-bytes:     (max-bytes : :integer := +hc-max-cache-bytes+)
+       live-epoch:    (live-epoch : :fixnum := 1)
+       packstore-opt: (packstore-opt #f)) => hc-branch-kv-cache
   (make-hc-branch-kv-cache
     (make-hash-table)
     (fxmax 1 (fxmin max-branches +hc-max-cached-branches+))
     (max 1 (min max-bytes +hc-max-cache-bytes+))
-    0 0 0 0 live-epoch 0 0 0 0 0 0))
+    0 0 0 0 live-epoch 0 0 0 0 0 0 packstore-opt))
+
+(def (hc-branch-kv-cache-attach-packstore!
+       (cache : hc-branch-kv-cache)
+       packstore-opt) => :void
+  (set! (hc-branch-kv-cache-packstore-opt cache) packstore-opt)
+  (void))
 
 ;; Build oldest-first `(key-str . bundle-bytes)` list for Lean `HC-1a` LRU planner.
 (def (%lru-sorted-pairs (ht : :t)) => :list
@@ -203,7 +215,87 @@
           (set! c.cache-misses (fx+ c.cache-misses 1))
           #f)))))
 
-;; Capture & store the currently mounted GPU KV + GDN state for `req-key` under `HC-1a` UMA budget.
+;; Insert an already-allocated `physical-emmu-kv-bundle` (e.g. from Tier-2 1-CB Dual-Target
+;; disk hydration) under strict `HC-1a` LRU budget. Frees `bnd` if budget rejects (`0 B` leak!).
+(def (%insert-existing-bundle!
+       (cache : hc-branch-kv-cache)
+       prog
+       (req-key : hc-branch-kv-key)
+       (bnd : physical-emmu-kv-bundle)
+       (tok-len : :fixnum)
+       (cut-ids : :list)
+       (cut-tokens : :list)
+       (prefix-meta : :list)) => :boolean
+  (using (c cache :- hc-branch-kv-cache)
+    (let* ((kstr  (hc-branch-kv-key->string req-key))
+           (needb (physical-emmu-kv-bundle-total-bytes bnd))
+           (prev-aff (let ((old (hash-ref c.entries-ht kstr #f)))
+                       (and (hc-cached-branch-entry? old)
+                            (hc-cached-branch-entry-moe-affinity-opt (:- old hc-cached-branch-entry))))))
+      (when (hash-key? c.entries-ht kstr)
+        (%evict-entry! cache prog kstr))
+      (let-values (((adm? ev-keys _rem)
+                    (hc-branch-cache-plan-lru-evictions
+                      (%lru-sorted-pairs c.entries-ht)
+                      c.live-count c.live-bytes needb c.max-branches c.max-bytes)))
+        (if (not adm?)
+          (begin
+            (when prog (ics-free-physical-emmu-kv-bundle! prog bnd))
+            #f)
+          (begin
+            (for-each
+              (lambda (ek)
+                (%evict-entry! cache prog (:- ek :string))
+                (set! c.lru-evictions (fx+ c.lru-evictions 1)))
+              ev-keys)
+            (set! c.tick (fx+ c.tick 1))
+            (hash-put! c.entries-ht kstr
+              (make-hc-cached-branch-entry
+                kstr req-key bnd needb tok-len cut-ids cut-tokens prefix-meta c.tick prev-aff))
+            (set! c.live-count (fx+ c.live-count 1))
+            (set! c.live-bytes (+ c.live-bytes needb))
+            (set! c.alloc-bundles (fx+ c.alloc-bundles 1))
+            #t))))))
+
+;; Attempt 6-axis verified Tier-2 disk hydration on Tier-1 miss (`PB-1..2`).
+;; Mounts Live GPU KV+GDN in ONE single Metal 3 CB (`DL-1d` dual-target into Live + Tier-1,
+;; or `DL-1c` direct-to-live when oversized), sets `gpu-prog-set-pos!`, and returns `#t` on hit!
+(def (hc-branch-kv-cache-try-hydrate-disk!
+       (cache : hc-branch-kv-cache)
+       prog
+       (topo : ics-gpu-topology)
+       (req-key : hc-branch-kv-key)
+       (live-epoch : :fixnum)
+       (domain-id : :string)
+       (tenant-tag : :fixnum)
+       (tok-len : :fixnum)
+       (cut-ids : :list)
+       (cut-tokens : :list)
+       (prefix-meta : :list)) => :boolean
+  (using (c cache :- hc-branch-kv-cache)
+    (let ((ps c.packstore-opt))
+      (if (or (not (hc-branch-kv-packstore? ps))
+              (fx<= tok-len 0)
+              (not (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
+        #f
+        (let-values (((mode bnd-opt _tb)
+                      (hc-branch-packstore-hydrate-branch!
+                        (:- ps hc-branch-kv-packstore)
+                        prog topo req-key live-epoch domain-id tenant-tag
+                        cut-ids cut-tokens c.max-bytes c.max-branches)))
+          (cond
+            ((and (eq? mode 'dual-target-single-cb) (physical-emmu-kv-bundle? bnd-opt))
+             (%insert-existing-bundle! cache prog req-key (:- bnd-opt physical-emmu-kv-bundle)
+                                       tok-len cut-ids cut-tokens prefix-meta)
+             (gpu-prog-set-pos! prog tok-len)
+             #t)
+            ((eq? mode 'direct-live-zero-tier1)
+             (gpu-prog-set-pos! prog tok-len)
+             #t)
+            (else #f)))))))
+
+;; Capture & store the currently mounted GPU KV + GDN state for `req-key` under `HC-1a` UMA budget,
+;; and write-through persist to Tier-2 `KONTSLB1`/`EMKV2` PackStore when attached (`PB-1..3`).
 (def (hc-branch-kv-cache-store!
        (cache : hc-branch-kv-cache)
        prog
@@ -212,7 +304,9 @@
        (tok-len : :fixnum)
        (cut-ids : :list)
        (cut-tokens : :list)
-       (prefix-meta : :list)) => :boolean
+       (prefix-meta : :list)
+       domain-id:  (domain-id : :string := "kontinuum/default")
+       tenant-tag: (tenant-tag : :fixnum := 0)) => :boolean
   (using (c cache :- hc-branch-kv-cache)
     (if (or (fx<= tok-len 0)
             (not (ics-emmu-kv-checkpoint-admissible? topo tok-len)))
@@ -246,6 +340,10 @@
                   (set! c.live-count (fx+ c.live-count 1))
                   (set! c.live-bytes (+ c.live-bytes bb))
                   (set! c.alloc-bundles (fx+ c.alloc-bundles 1))
+                  (when (hc-branch-kv-packstore? c.packstore-opt)
+                    (hc-branch-packstore-persist-bundle!
+                      (:- c.packstore-opt hc-branch-kv-packstore)
+                      prog topo req-key domain-id tenant-tag cut-ids cut-tokens bnd))
                   #t)))))))))
 
 ;; Fire non-blocking `HC-1d` MoE affinity `MADV_WILLNEED` pre-warming (`0 B` wired delta!).
@@ -363,6 +461,8 @@
                     (set! preserved (fx+ preserved 1))))))))
         keys)
       (for-each (lambda (pr) (hash-put! c.entries-ht (car pr) (cdr pr))) rekeyed)
+      (when (and (pair? blast-ids) (hc-branch-kv-packstore? c.packstore-opt))
+        (hc-branch-packstore-dred-evict-ids! (:- c.packstore-opt hc-branch-kv-packstore) blast-ids))
       (when (fx>= new-epoch 0) (set! c.live-epoch new-epoch))
       (when (fx> evicted 0) (set! c.epoch-flushes (fx+ c.epoch-flushes 1)))
       (values evicted preserved))))
@@ -380,6 +480,8 @@
           (%evict-entry! cache prog (:- k :string))
           (set! n (fx+ n 1)))
         keys)
+      (when (and (fx< new-epoch 0) (hc-branch-kv-packstore? c.packstore-opt))
+        (hc-branch-packstore-close! (:- c.packstore-opt hc-branch-kv-packstore) prog))
       (when (fx>= new-epoch 0) (set! c.live-epoch new-epoch))
       (when (fx> n 0) (set! c.epoch-flushes (fx+ c.epoch-flushes 1)))
       n)))
@@ -397,4 +499,6 @@
       (cache-misses      . ,c.cache-misses)
       (lru-evictions     . ,c.lru-evictions)
       (epoch-flushes     . ,c.epoch-flushes)
-      (affinity-prewarms . ,c.affinity-prewarms))))
+      (affinity-prewarms . ,c.affinity-prewarms)
+      (packstore         . ,(and (hc-branch-kv-packstore? c.packstore-opt)
+                                 (hc-branch-packstore-stats (:- c.packstore-opt hc-branch-kv-packstore)))))))

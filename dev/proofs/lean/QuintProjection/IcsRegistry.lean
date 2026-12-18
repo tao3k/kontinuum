@@ -71,6 +71,7 @@ import QuintProjection.IcsEntropyWeightedLayerQuotaSpec
 import QuintProjection.IcsNoDecodeBatchStagingSpec
 import QuintProjection.IcsMtpGroupedSplitMoeSpec
 import QuintProjection.IcsEmmuKv1000mFollowUpSpec
+import QuintProjection.IcsPersistentBranchKvPackstoreSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -371,6 +372,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_emmu_kv_1000m_followup_spec.qnt"
       "ics_emmu_kv_1000m_followup_spec"
-      (fun _ => IcsEmmuKv1000mFollowUp.artifact) ]
+      (fun _ => IcsEmmuKv1000mFollowUp.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_persistent_branch_kv_packstore_spec.qnt"
+      "ics_persistent_branch_kv_packstore_spec"
+      (fun _ => IcsPersistentBranchKvPackstore.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

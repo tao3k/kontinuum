@@ -411,6 +411,7 @@
         "epistemic-chat-mvcc-mcone-interlock"
         "epistemic-chat-uncompressed-kv-search"
         "epistemic-chat-uncompressed-kv-mcone"
+        "holographic-branch-kv-packstore"
         "holographic-branch-kv-cache"
         "holographic-fused-prefill-verify"
         "holographic-closed-set-nodecode"
