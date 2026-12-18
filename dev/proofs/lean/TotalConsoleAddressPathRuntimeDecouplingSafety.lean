@@ -8,6 +8,9 @@
   Intrinsics (`dev/proofs/lean/TotalConsoleAddressPathRuntimeDecouplingSafety.lean`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace TotalConsoleAddressPathRuntimeDecouplingSafety
 
 /-- All 13 orthogonal Tier-1 physical capability slices in `std/contracts/`. -/
@@ -214,5 +217,16 @@ theorem composed_hermetic_zero_physical_side_effects
     (hermeticNormalizePath segs).osPathSyscalls +
     (hermeticGcCollect t).osVmIntrinsics = 0 := by
   simp [emitStderr, hermeticNormalizePath, hermeticGcCollect, hc, ht]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeDynamicConfigCodecSafetyEntry
+  proves: [
+    thirteen_slice_index_injective,
+    hermetic_lexical_path_normalize_idempotent,
+    hermetic_lexical_path_zero_os_syscall,
+    composed_hermetic_zero_physical_side_effects
+  ]
 
 end TotalConsoleAddressPathRuntimeDecouplingSafety

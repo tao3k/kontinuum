@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-dynamic-config-codec-safety",
+  "description": "Adversarial attack claiming a retired tombstone slot or live cold-slot mutation bypassed the dynamic-config-codec firewall.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "composedLayers": 1,
+        "aliasRewrites": 0,
+        "coldMutated": false,
+        "retiredTombstoneHit": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_tombstone_or_cold_hot_swap_bypass",
+      "state": {
+        "composedLayers": 2,
+        "aliasRewrites": 1,
+        "coldMutated": true,
+        "retiredTombstoneHit": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

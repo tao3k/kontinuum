@@ -135,7 +135,7 @@
            (elems (* wave-tokens hdim))
            (fp32b (* elems 4))
            (fp16b (* elems 2)))
-      (.o parked-layer:     parked-layer
+      (.o (parked-layer := parked-layer)
           parity:           (bitwise-and parity 1)
           fp32-frame-bytes: fp32b
           fp16-equiv-bytes: fp16b))))

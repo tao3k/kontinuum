@@ -26,7 +26,7 @@
 ;;;   - ZERO C/FFI imports, ZERO `c-ast`/`gpu-dsl` imports, ZERO upward runtime imports.
 ;;;   - Pure O(1) arithmetic & state-machine transitions (`0.00 B/op` compiled).
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects)
 
 (export
@@ -335,7 +335,7 @@
   zero-ulp-exact?: #t
   vcv: epistemic-vcv
   nsr: epistemic-nsr
-  jit-positive-roi?: jit-positive-roi?
+  (jit-positive-roi? := jit-positive-roi?)
   jit-breaker-tripped?: jit-circuit-breaker-tripped?
   ranker-admitted?: closed-set-ranker-admitted?
   residual-admitted?: residual-partition-admitted?
@@ -351,3 +351,5 @@
   admit-bg!: frame-bank-admit-bg!
   make-policy: make-default-sealed-policy
   evolve-policy: evolve-policy-safe)
+
+(force-object EpistemicGovernor.)

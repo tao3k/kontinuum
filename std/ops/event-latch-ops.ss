@@ -18,7 +18,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        (only-in :clan/poo/object .def .mix .o)
+        (only-in :clan/poo/object .def .mix .o force-object)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :tao3k/kontinuum/std/contracts/types
@@ -235,10 +235,12 @@
         immediate-shutdown-broadcast))))
 
 (def EnableEventLatch
-  (.o coordinator:                EventLatchCoordinator.
-      create-event-latch:         create-event-latch
-      event-latch-signal!:        event-latch-signal!
-      event-latch-close!:         event-latch-close!
-      event-latch-wait-since!:    event-latch-wait-since!
-      event-latch-wait-predicate!: event-latch-wait-predicate!
-      event-latch-wait-timeout!:  event-latch-wait-timeout!))
+  (.o coordinator:                 EventLatchCoordinator.
+      (create-event-latch := create-event-latch)
+      (event-latch-signal! := event-latch-signal!)
+      (event-latch-close! := event-latch-close!)
+      (event-latch-wait-since! := event-latch-wait-since!)
+      (event-latch-wait-predicate! := event-latch-wait-predicate!)
+      (event-latch-wait-timeout! := event-latch-wait-timeout!)))
+
+(force-object EnableEventLatch)

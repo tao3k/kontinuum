@@ -12,4 +12,7 @@
         "dsl"
         "chat-templates"
         "compiler"
-        "registry")))
+        "registry"
+        "types"
+        "objects"
+        "interface")))

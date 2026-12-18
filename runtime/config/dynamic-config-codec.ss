@@ -11,9 +11,11 @@
 ;;; catalog JSON projection helpers.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/encoding/json
         (only-in :clan/poo/object
-                 .@ .ref .slot? .all-slots .+ .has? object?
+                 .def .@ .ref .slot? .all-slots .+ .has? object? force-object
                  make-object $constant-slot-spec $computed-slot-spec)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/profiles/inference/objects
@@ -33,7 +35,10 @@
   dc-decode-json-layer-for-domain
   dynamic-config-parse-dir-interface
   dc-str-split-slash
-  dc-model-profile-summary-hash)
+  dc-model-profile-summary-hash
+  dc-domain-stack-precedence-valid?
+  DynamicConfigCodecContract.
+  dynamic-config-codec-sealed?)
 
 (def %dc-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -88,10 +93,9 @@
                  (not (or (equal? new-val cur-v)
                           (and (symbol? cur-v) (string? new-val)
                                (string=? (symbol->string cur-v) new-val))))))))
-    (for-each
-      (lambda (raw-k)
+    (hash-for-each
+      (lambda (raw-k val)
         (let* ((sym (if (symbol? raw-k) raw-k (string->symbol raw-k)))
-               (val (hash-ref datum raw-k))
                (ret (assq sym retired))
                (ali (assq sym aliases)))
           (cond
@@ -102,21 +106,22 @@
                      (list 'slot sym 'reason reason 'replacement repl))))
            (ali
             (let* ((target-sym (cadr ali))
+                   (target-str (symbol->string target-sym))
                    (xform      (cddr ali))
                    (new-val    (if (procedure? xform) (xform val) val)))
               (when (%cold-mutated? target-sym new-val)
                 (error "Runtime.config: cold slot cannot be hot-swapped live"
                        (list 'slot target-sym 'hot-swappable? #f)))
-              (hash-put! out (symbol->string target-sym) new-val)
+              (hash-put! out target-str new-val)
               (set! notes (cons (string-append "slot-alias: " (symbol->string sym)
-                                               " -> " (symbol->string target-sym))
+                                               " -> " target-str)
                                 notes))))
            (else
             (when (%cold-mutated? sym val)
               (error "Runtime.config: cold slot cannot be hot-swapped live"
                      (list 'slot sym 'hot-swappable? #f)))
-            (hash-put! out (symbol->string sym) val)))))
-      (hash-keys datum))
+            (hash-put! out (if (string? raw-k) raw-k (symbol->string sym)) val)))))
+      datum)
     (values out (reverse notes))))
 
 ;; Rewrite `.@` forms inside dynamic Scheme POO overlays so `$computed(self, super)`
@@ -147,7 +152,11 @@
         proto-compose)))
 
 (def (dc-compile-scheme-layer scheme-str)
+  (unless (and (string? scheme-str) (fx> (string-length scheme-str) 0))
+    (error "Runtime.config: scheme layer must be a non-empty string" scheme-str))
   (let ((form (call-with-input-string scheme-str read)))
+    (when (eof-object? form)
+      (error "Runtime.config: empty Scheme layer form"))
     (cond
      ((and (pair? form) (eq? (car form) 'poo-overlay))
       (let ((specs
@@ -207,6 +216,8 @@
              (cdr form))))))
 
 (def (dc-str-split-slash s)
+  (unless (string? s)
+    (error "Runtime.config: dc-str-split-slash requires a string" s))
   (let ((n (string-length s)))
     (let lp ((i 0) (start 0) (acc '()))
       (cond
@@ -250,3 +261,37 @@
               ("weight_dtype" dtype)
               ("attention_kind" attn)
               ("ffn_kind" ffn))))))
+
+(def (dc-domain-stack-precedence-valid? (base-proto : :t)
+                                        (composed-proto : :t)
+                                        (cold-mutated? : :boolean)
+                                        (retired-hit? : :boolean))
+  => :boolean
+  (and (object? base-proto)
+       (object? composed-proto)
+       (not cold-mutated?)
+       (not retired-hit?)))
+
+(.def DynamicConfigCodecContract.
+  feature-name:           'runtime-config-dynamic-config-codec
+  implementation-name:    'c4-poo-json-overlay-and-cold-slot-firewall
+  zero-raw-mutex?:        #t
+  zero-ffi?:              #t
+  precedence-order:       '(user-case user-scheme evolution domain-base base-profile)
+  (dc-compose-opt := dc-compose-opt)
+  (dc-compose-domain-stack := dc-compose-domain-stack)
+  (dc-normalize-json-datum-for-domain := dc-normalize-json-datum-for-domain)
+  (dc-compile-scheme-layer := dc-compile-scheme-layer)
+  (dc-str-split-slash := dc-str-split-slash)
+  (dc-domain-stack-precedence-valid? := dc-domain-stack-precedence-valid?))
+
+(force-object DynamicConfigCodecContract.)
+
+(def (dynamic-config-codec-sealed?) => :boolean
+  (if (and (object? DynamicConfigCodecContract.)
+           (eq? (.@ DynamicConfigCodecContract. feature-name)
+                'runtime-config-dynamic-config-codec)
+           (eq? (.@ DynamicConfigCodecContract. zero-raw-mutex?) #t)
+           (eq? (.@ DynamicConfigCodecContract. zero-ffi?) #t))
+    #t
+    #f))

@@ -104,4 +104,4 @@
         hot-expert-dtype: hdt
         cold-expert-dtype: cdt
         ram-saved-bps: sav
-        audit-exact?: audit-exact?)))
+        (audit-exact? := audit-exact?))))

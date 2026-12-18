@@ -13,7 +13,6 @@
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
-        :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-compaction-focal-policy
         :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
         :tao3k/kontinuum/std/ops/runtime-paths
@@ -272,40 +271,6 @@
         (exit 0)))))
 
 ;; Witness #39 (Epistemic Gain Calibration & Regime Optimality Governor):
-;; Naive eager JIT (`330 > 300`), uncalibrated SLC cascade (`1100 > 1000`), and
-;; out-of-window micro-quanta (`200 us` over-sliced / `2000 us` VSync breach) degrade
-;; net gain; real `std/algorithms/epistemic-governor.ss` rejects all four breaches.
-(def (replay-epistemic-governor-negative-roi-and-double-tax wit)
-  (let* ((k     (jint (jref wit "jitFilesK")))
-         (d     (jint (jref wit "jitDeoptsD")))
-         (cc    (jint (jref wit "jitCompileCost")))
-         (cs    (jint (jref wit "jitSymCost")))
-         (cd    (jint (jref wit "jitDirectCost")))
-         (tries (jint (jref wit "slcTries")))
-         (hits  (jint (jref wit "slcHits")))
-         (cslc  (jint (jref wit "slcVerCost")))
-         (cl3   (jint (jref wit "slcL3Cost")))
-         (s-lo  (jint (jref wit "overSlicedUs")))
-         (s-hi  (jint (jref wit "vsyncBreachUs")))
-         (s-ok  (jint (jref wit "paretoSliceUs")))
-         (jit-bad? (jit-positive-roi? k d cc cs cd))
-         (jit-ok?  (jit-positive-roi? 5 0 cc cs cd))
-         (slc-bad? (closed-set-ranker-admitted? hits tries cslc cl3))
-         (slc-ok?  (closed-set-ranker-admitted? 5 tries cslc cl3))
-         (p-lo?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-lo #f)))
-         (p-hi?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-hi #f)))
-         (p-ok?    (policy-within-envelope? (make-sealed-epistemic-policy 3 12 8 s-ok #f))))
-    (if (and (not jit-bad?) jit-ok?
-             (not slc-bad?) slc-ok?
-             (not p-lo?) (not p-hi?) p-ok?)
-      (begin
-        (displayln "[WITNESS-REJECTED] epistemic-governor rejected negative-ROI eager JIT (330>300), SLC double-tax (1100>1000), and out-of-window slices (200/2000 us)")
-        (exit 1))
-      (begin
-        (displayln "[WITNESS-UNREJECTED] jit-bad=" jit-bad? " slc-bad=" slc-bad?
-                   " p-lo=" p-lo? " p-hi=" p-hi? " p-ok=" p-ok?)
-        (exit 0)))))
-
 ;; Witness #40 (Constitutional Law 19 Delta-Chain Compaction & Causal Focal Isolation):
 ;; Naive uncompacted linear chain (`depth = 8 > 1`) triggers compaction, while any
 ;; compaction mutating historical base bytes, reviving zombies, or losing verbatim bytes
@@ -685,8 +650,6 @@
        (replay-byte-dfa-naive-out-degree-one-bpe-split wit))
       ((string=? prop "naive-federated-oracle-admits-multihop-relay-inner-smuggling-and-lineage-cycles")
        (replay-ascent-lineage-multihop-smuggling-and-cycle wit))
-      ((string=? prop "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi")
-       (replay-epistemic-governor-negative-roi-and-double-tax wit))
       ((string=? prop "naive-uncompacted-chain-and-base-rewrite-preserve-law-compaction-safety")
        (replay-delta-compaction-naive-uncompacted-and-bleed wit))
       ((string=? prop "naive-uncoalesced-expert-reads-and-full-wave-tail-dominate-cegar-planner")

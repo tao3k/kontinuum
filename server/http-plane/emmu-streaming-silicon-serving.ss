@@ -14,7 +14,10 @@
 ;;;   - `POST /v1/emmu/sessions/streaming-fabric/reap`
 ;;;   - `GET  /v1/emmu/sessions/streaming-fabric/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/wire/route-contract
@@ -23,7 +26,10 @@
 
 (export dispatch-emmu-streaming-silicon-route
         reset-emmu-streaming-silicon-serving!
-        current-emmu-streaming-silicon-registry)
+        current-emmu-streaming-silicon-registry
+        ssf-route-admitted?
+        EmmuStreamingSiliconServingContract.
+        emmu-streaming-silicon-serving-sealed?)
 
 (def *ssf-serving-cell* (create-serving-singleton-cell 'ssf-serving-state 1))
 
@@ -49,10 +55,31 @@
 
 (def +ssf-max-force-evict+ 1024)
 
+(def +ssf-routes-lut+
+  (let ((ht (make-hash-table test: equal?)))
+    (hash-put! ht "/v1/emmu/sessions/streaming-fabric/telemetry" "GET")
+    (hash-put! ht "/v1/emmu/sessions/streaming-fabric/reap" "POST")
+    (hash-put! ht "/v1/emmu/sessions/resumable-wave/stream" "POST")
+    (hash-put! ht "/v1/emmu/sessions/resumable-wave/resume/stream" "POST")
+    ht))
+
+(def (ssf-route-admitted? method path) => :boolean
+  (if (and (string? method) (string? path))
+    (let ((expected (hash-ref +ssf-routes-lut+ path #f)))
+      (and expected (string=? method expected)))
+    #f))
+
+(def (%ssf-parse-body body allow-empty?)
+  (cond
+   ((not (string? body)) #f)
+   ((fx= (string-length body) 0) (if allow-empty? (hash) #f))
+   (else
+    (let ((j (tl-parse-json body)))
+      (if (hash-table? j) j #f)))))
+
 (def (%ssf-json (ok? : :boolean) (code : :fixnum) ht)
-  (let ((cp (hash-copy ht)))
-    (hash-put! cp "ok" ok?)
-    (values code "application/json" (tl-to-json cp))))
+  (hash-put! ht "ok" ok?)
+  (values code "application/json" (tl-to-json ht)))
 
 (def (%ssf-tel->hash tel)
   (hash ("hardware_ssf_caps" (cdr (assq 'hardware-ssf-caps tel)))
@@ -94,35 +121,35 @@
                                             bank: (opt-bank #f)
                                             registry: (opt-reg #f)
                                             segment-exec-fn: (seg-exec-fn #f))
-  (let ((bk (or opt-bank (current-emmu-resumable-silicon-bank)))
-        (reg (or opt-reg (%ensure-ssf-registry!))))
-    (cond
-     ;; GET /v1/emmu/sessions/streaming-fabric/telemetry
-     ((and (equal? method "GET")
-           (string=? path "/v1/emmu/sessions/streaming-fabric/telemetry"))
-      (let* ((btel (dual-silicon-bank-telemetry bk))
-             (stel (streaming-silicon-fabric-telemetry reg))
-             (probe (plan-streaming-segment-start 1
-                      idle-slots: (cdr (assq 'idle-slots btel))
-                      static-cap-bytes: (cdr (assq 'static-cap-bytes stel))
-                      headroom-bps: (cdr (assq 'headroom-bps stel))
-                      min-reserve-bytes: (cdr (assq 'min-reserve-bytes stel))
-                      fallback-bytes: (cdr (assq 'fallback-bytes stel)))))
-        (%ssf-json #t 200
-          (hash ("hardware_ssf_caps" (streaming-silicon-fabric-caps))
-                ("live_avail_mib" (cdr (assq 'live-avail-mib probe)))
-                ("live_pressure_level" (cdr (assq 'live-pressure-level probe)))
-                ("live_probe_ok" (cdr (assq 'live-probe-ok? probe)))
-                ("effective_byte_budget" (cdr (assq 'effective-byte-budget probe)))
-                ("bank" (%ssf-bank-tel->hash btel))
-                ("streaming" (%ssf-tel->hash stel))))))
+  (if (not (ssf-route-admitted? method path))
+    #f
+    (let ((bk (or opt-bank (current-emmu-resumable-silicon-bank)))
+          (reg (or opt-reg (%ensure-ssf-registry!))))
+      (cond
+       ;; GET /v1/emmu/sessions/streaming-fabric/telemetry
+       ((string=? path "/v1/emmu/sessions/streaming-fabric/telemetry")
+        (let* ((btel (dual-silicon-bank-telemetry bk))
+               (stel (streaming-silicon-fabric-telemetry reg))
+               (probe (plan-streaming-segment-start 1
+                        idle-slots: (cdr (assq 'idle-slots btel))
+                        static-cap-bytes: (cdr (assq 'static-cap-bytes stel))
+                        headroom-bps: (cdr (assq 'headroom-bps stel))
+                        min-reserve-bytes: (cdr (assq 'min-reserve-bytes stel))
+                        fallback-bytes: (cdr (assq 'fallback-bytes stel)))))
+          (%ssf-json #t 200
+            (hash ("hardware_ssf_caps" (streaming-silicon-fabric-caps))
+                  ("live_avail_mib" (cdr (assq 'live-avail-mib probe)))
+                  ("live_pressure_level" (cdr (assq 'live-pressure-level probe)))
+                  ("live_probe_ok" (cdr (assq 'live-probe-ok? probe)))
+                  ("effective_byte_budget" (cdr (assq 'effective-byte-budget probe)))
+                  ("bank" (%ssf-bank-tel->hash btel))
+                  ("streaming" (%ssf-tel->hash stel))))))
 
-     ;; POST /v1/emmu/sessions/streaming-fabric/reap (`F19` fail-closed exact integer validation)
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/streaming-fabric/reap"))
-      (let ((j (if (= (string-length body) 0) (hash) (tl-parse-json body))))
-        (if (not (hash-table? j))
-            (%ssf-json #f 400 (hash ("error" "invalid-json-body")))
+       ;; POST /v1/emmu/sessions/streaming-fabric/reap (`F19` fail-closed exact integer validation)
+       ((string=? path "/v1/emmu/sessions/streaming-fabric/reap")
+        (let ((j (%ssf-parse-body body #t)))
+          (if (not j)
+              (%ssf-json #f 400 (hash ("error" "invalid-json-body")))
             (let* ((ov-uma?  (if (hash-get j "override_uma") #t #f))
                    (ov-avail (rc-opt-exact-int j "override_avail_mib" 16384 0 +rc-max-u32+))
                    (ov-press (rc-opt-exact-int j "override_pressure_level" 0 0 16))
@@ -158,10 +185,9 @@
                           ("streaming" (%ssf-tel->hash (streaming-silicon-fabric-telemetry reg))))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave/stream (`F19` complete fail-closed int validation)
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/resumable-wave/stream"))
-      (let ((j (tl-parse-json body)))
-        (if (not (hash-table? j))
+     ((string=? path "/v1/emmu/sessions/resumable-wave/stream")
+      (let ((j (%ssf-parse-body body #f)))
+        (if (not j)
             (%ssf-json #f 400 (hash ("error" "invalid-json-body")))
             (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+)))
               (if (or (eq? tenant 'invalid) (not (rsb-valid-tenant-domain? tenant)))
@@ -235,10 +261,9 @@
                               (%ssf-json #f code (hash ("error" body-or-err))))))))))))
 
      ;; POST /v1/emmu/sessions/resumable-wave/resume/stream (`F19` complete fail-closed int validation)
-     ((and (equal? method "POST")
-           (string=? path "/v1/emmu/sessions/resumable-wave/resume/stream"))
-      (let ((j (tl-parse-json body)))
-        (if (not (hash-table? j))
+     ((string=? path "/v1/emmu/sessions/resumable-wave/resume/stream")
+      (let ((j (%ssf-parse-body body #f)))
+        (if (not j)
             (%ssf-json #f 400 (hash ("error" "invalid-json-body")))
             (let ((tenant (rc-opt-exact-int j "tenant_domain" 0 1 +rc-max-u32+))
                   (cid (hash-get j "checkpoint_id"))
@@ -248,7 +273,7 @@
                 (%ssf-json #f 403 (hash ("error" "forbidden-invalid-tenant-domain"))))
                ((not (and (string? cid) (> (string-length cid) 0)))
                 (%ssf-json #f 400 (hash ("error" "missing-checkpoint-id"))))
-               ((not (and (integer? cursor) (exact? cursor) (>= cursor 0)))
+               ((not (and (integer? cursor) (exact? cursor) (>= cursor 0) (<= cursor +rc-max-u32+)))
                 (%ssf-json #f 400 (hash ("error" "missing-or-invalid-resume-cursor"))))
                (else
                 (let* ((fw-q? (or (and (procedure? fw-q-fn) (fw-q-fn tenant))
@@ -279,4 +304,23 @@
                         (if ok?
                             (values code ctype body-or-err)
                             (%ssf-json #f code (hash ("error" body-or-err)))))))))))))
-     (else #f))))
+     (else #f)))))
+
+(.def EmmuStreamingSiliconServingContract.
+  feature-name:          'server-http-plane-emmu-streaming-silicon-serving
+  implementation-name:   'closed-lut-fail-closed-streaming-silicon-adapter
+  route-count:           4
+  max-force-evict:       +ssf-max-force-evict+
+  (ssf-route-admitted? := ssf-route-admitted?)
+  (dispatch-emmu-streaming-silicon-route := dispatch-emmu-streaming-silicon-route)
+  (reset-emmu-streaming-silicon-serving! := reset-emmu-streaming-silicon-serving!))
+
+(force-object EmmuStreamingSiliconServingContract.)
+
+(def (emmu-streaming-silicon-serving-sealed?) => :boolean
+  (if (and (object? EmmuStreamingSiliconServingContract.)
+           (eq? (.@ EmmuStreamingSiliconServingContract. feature-name)
+                'server-http-plane-emmu-streaming-silicon-serving)
+           (fx= (.@ EmmuStreamingSiliconServingContract. route-count) 4))
+    #t
+    #f))

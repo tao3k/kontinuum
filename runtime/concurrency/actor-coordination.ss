@@ -13,7 +13,9 @@
 ;;; Enforces strict `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, strict
 ;;; typed slots, and zero raw unguarded mutexes.
 
-(import (only-in :clan/poo/object .def force-object)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/ops/atomic-cell-ops
@@ -29,7 +31,11 @@
         actor-coordination-dispatch-wave!
         actor-coordination-submit-overlap!
         actor-coordination-await-overlap!
-        actor-coordination-snapshot)
+        actor-coordination-snapshot
+        actor-coordination-regime-valid?
+        actor-coordination-chunk-bounds-valid?
+        ActorCoordinationContract.
+        actor-coordination-sealed?)
 
 ;; Regime-aware work-stealing chunk granularity (matches formal `regimeChunkSize`).
 (def (actor-coordination-chunk-size (regime-sym : :symbol)
@@ -77,17 +83,19 @@
 ;;; Tracked CLOS-MOP Single-Authority Concurrency Coordinator Prototype
 ;;; =========================================================================
 
-(def %coord-new-micro-stream-broker new-micro-stream-broker)
-(def %coord-with-default-ws-pool    with-default-ws-pool)
-(def %coord-shutdown-default-ws-pool! shutdown-default-ws-pool!)
-(def %coord-new-race-cancel-fence   new-race-cancel-fence)
-(def %coord-new-stream-race-arbiter new-stream-race-arbiter)
-(def %coord-new-calm-quorum-collector new-calm-quorum-collector)
-(def %coord-new-credit-ledger       new-credit-ledger)
-(def %coord-new-takeover-tracker    new-takeover-tracker)
-(def %coord-new-topic-directory     new-topic-directory)
-(def %coord-new-affinity-directory  new-affinity-directory)
-(def %coord-new-fact-watch-index    new-fact-watch-index)
+(def (actor-coordination-regime-valid? (regime-sym : :symbol)) => :boolean
+  (or (eq? regime-sym 'cold-novelty)
+      (eq? regime-sym 'recurrent-barrier)))
+
+(def (actor-coordination-chunk-bounds-valid? (regime-sym : :symbol)
+                                             (total-items : :fixnum)
+                                             (workers : :fixnum)) => :boolean
+  (and (actor-coordination-regime-valid? regime-sym)
+       (fx>= total-items 0)
+       (fx>= workers 1)
+       (let ((c (actor-coordination-chunk-size regime-sym total-items workers)))
+         (and (fx>= c 1)
+              (fx<= c (fxmax 1 total-items))))))
 
 (.def (ActorConcurrencyCoordinator. self [AlgorithmEngineBase.])
   feature-name:                'concurrency-single-authority-actor-coordination
@@ -98,36 +106,59 @@
   submit-overlap!:             actor-coordination-submit-overlap!
   await-overlap!:              actor-coordination-await-overlap!
   snapshot:                    actor-coordination-snapshot
-  new-micro-stream-broker:     %coord-new-micro-stream-broker
+  (new-micro-stream-broker := new-micro-stream-broker)
   create-ws-pool:              create-ws-steal-pool
   close-ws-pool!:              ws-steal-pool-close!
-  with-default-ws-pool:        %coord-with-default-ws-pool
+  (with-default-ws-pool := with-default-ws-pool)
   default-ws-for-each-range!:  default-ws-pool-for-each-range!
   default-ws-submit-async!:    default-ws-pool-submit-async!
-  shutdown-default-ws-pool!:   %coord-shutdown-default-ws-pool!
-  new-race-cancel-fence:       %coord-new-race-cancel-fence
-  new-stream-race-arbiter:     %coord-new-stream-race-arbiter
-  new-calm-quorum-collector:   %coord-new-calm-quorum-collector
-  new-credit-ledger:           %coord-new-credit-ledger
-  new-takeover-tracker:        %coord-new-takeover-tracker
-  new-topic-directory:         %coord-new-topic-directory
-  new-affinity-directory:      %coord-new-affinity-directory
-  new-fact-watch-index:        %coord-new-fact-watch-index
+  (shutdown-default-ws-pool! := shutdown-default-ws-pool!)
+  (new-race-cancel-fence := new-race-cancel-fence)
+  (new-stream-race-arbiter := new-stream-race-arbiter)
+  (new-calm-quorum-collector := new-calm-quorum-collector)
+  (new-credit-ledger := new-credit-ledger)
+  (new-takeover-tracker := new-takeover-tracker)
+  (new-topic-directory := new-topic-directory)
+  (new-affinity-directory := new-affinity-directory)
+  (new-fact-watch-index := new-fact-watch-index)
   make-continuation-registry:  make-parked-continuation-registry)
 
 (force-object ActorConcurrencyCoordinator.)
+
+(.def ActorCoordinationContract.
+  feature-name:          'runtime-concurrency-actor-coordination
+  implementation-name:   'single-authority-poo-mop-concurrency-coordinator
+  zero-raw-mutex?:       #t
+  zero-ffi?:             #t
+  coordinator:           ActorConcurrencyCoordinator.
+  (actor-coordination-chunk-size := actor-coordination-chunk-size)
+  (actor-coordination-regime-valid? := actor-coordination-regime-valid?)
+  (actor-coordination-chunk-bounds-valid? := actor-coordination-chunk-bounds-valid?))
+
+(force-object ActorCoordinationContract.)
+
+(def (actor-coordination-sealed?) => :boolean
+  (if (and (object? ActorConcurrencyCoordinator.)
+           (object? ActorCoordinationContract.)
+           (eq? (.@ ActorCoordinationContract. feature-name)
+                'runtime-concurrency-actor-coordination)
+           (eq? (.@ ActorCoordinationContract. zero-raw-mutex?) #t))
+    #t
+    #f))
 
 (defmethod/tracked (engine-contract-admissible?
                      (eng (prototype ActorConcurrencyCoordinator.))
                      ctx)
   (qualifier contract-and)
   (let* ((w-pair (and (list? ctx) (assq 'workers ctx)))
-         (w (if (and w-pair (fixnum? (cdr w-pair))) (:- (cdr w-pair) :fixnum) 1))
+         (w-valid? (or (not w-pair)
+                       (and (fixnum? (cdr w-pair))
+                            (fx>= (:- (cdr w-pair) :fixnum) 1))))
          (lg-pair (and (list? ctx) (assq 'credit-ledger ctx)))
          (lg (and lg-pair (cdr lg-pair)))
          (pool-pair (and (list? ctx) (assq 'ws-pool ctx)))
          (pool (and pool-pair (cdr pool-pair))))
-    (and (fx>= w 1)
+    (and w-valid?
          (or (not lg)
              (not (credit-ledger? lg))
              (credit-ledger-all-conserved? (:- lg credit-ledger)))

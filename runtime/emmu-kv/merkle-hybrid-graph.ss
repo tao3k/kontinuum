@@ -10,7 +10,10 @@
 ;;; are strictly runtime Scheme parameters — zero hardcoded model names or layer counts.
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0]).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator)
@@ -40,7 +43,10 @@
         seal-and-dedup-emmu-merkle-prefix!
         compile-emmu-hybrid-layer-graph-plan/caps
         compile-emmu-hybrid-layer-graph-plan
-        execute-emmu-hybrid-graph-pingpong-fanout!)
+        execute-emmu-hybrid-graph-pingpong-fanout!
+        emmu-merkle-prefix-conservation-valid?
+        MerkleHybridGraphContract.
+        merkle-hybrid-graph-sealed?)
 
 (def +emmu-layer-kind-gdn-5tier+    0)
 (def +emmu-layer-kind-gqa-mix1024x+ 1)
@@ -73,15 +79,15 @@
   (unless (and (fx>= n-layers 1) (fx<= n-layers 128) (fx>= gdn-per-gqa 0))
     (error "make-periodic-hybrid-layer-schedule: invalid n-layers or gdn-per-gqa"
            n-layers gdn-per-gqa))
-  (let* ((period (fx+ gdn-per-gqa 1))
-         (v      (make-u8vector n-layers +emmu-layer-kind-gdn-5tier+)))
-    (let lp ((l 0 :- :fixnum))
-      (when (fx< l n-layers)
-        (when (or (fx= gdn-per-gqa 0)
-                  (fx= (fxmodulo l period) gdn-per-gqa))
-          (u8vector-set! v l +emmu-layer-kind-gqa-mix1024x+))
-        (lp (fx+ l 1))))
-    v))
+  (if (fx= gdn-per-gqa 0)
+    (make-u8vector n-layers +emmu-layer-kind-gqa-mix1024x+)
+    (let* ((period (fx+ gdn-per-gqa 1))
+           (v      (make-u8vector n-layers +emmu-layer-kind-gdn-5tier+)))
+      (let lp ((l gdn-per-gqa :- :fixnum))
+        (when (fx< l n-layers)
+          (u8vector-set! v l +emmu-layer-kind-gqa-mix1024x+)
+          (lp (fx+ l period))))
+      v)))
 
 ;; Seals all `(B * n_blocks)` Super32 blocks with tenant-bound chained FNV-64 Merkle
 ;; fingerprints, computes exact Longest-Common-Prefix `lcp`, and builds a formally
@@ -96,8 +102,10 @@
                (fx>= n-blocks 1) (fx<= n-blocks 1024)
                (fx>= blk-tokens 1)
                (or (fx= layer-kind +emmu-layer-kind-gdn-5tier+)
-                   (fx= layer-kind +emmu-layer-kind-gqa-mix1024x+)))
-    (error "seal-and-dedup-emmu-merkle-prefix!: invalid dimensions or layer kind"
+                   (fx= layer-kind +emmu-layer-kind-gqa-mix1024x+))
+               (fx>= (u32vector-length branch-domains) batch-size)
+               (fx>= (u32vector-length tok-ids-u32) (fx* (fx* batch-size n-blocks) blk-tokens)))
+    (error "seal-and-dedup-emmu-merkle-prefix!: invalid dimensions, buffer lengths, or layer kind"
            batch-size n-blocks blk-tokens layer-kind))
   (let* ((total  (fx* batch-size n-blocks))
          (hashes (make-u64vector total 0))
@@ -108,25 +116,27 @@
       (error "seal-and-dedup-emmu-merkle-prefix!: fail-closed Merkle sealing rejected (zero domain or size)"
              batch-size n-blocks))
     (let* ((lcp   (u32vector-ref lcp-v 0))
-           (naive total)
-           (dedup (fx+ lcp (fx* batch-size (fx- n-blocks lcp))))
-           (saved (fx- naive dedup))
-           (pmap  (make-u32vector total 0))
-           (next-slot lcp))
-      (let b-lp ((b 0 :- :fixnum))
-        (when (fx< b batch-size)
-          (let ((row (fx* b n-blocks)))
-            (let k-lp ((blk 0 :- :fixnum))
-              (when (fx< blk n-blocks)
-                (if (fx< blk lcp)
-                  (u32vector-set! pmap (fx+ row blk) blk)
-                  (begin
-                    (u32vector-set! pmap (fx+ row blk) next-slot)
-                    (set! next-slot (fx+ next-slot 1))))
-                (k-lp (fx+ blk 1)))))
-          (b-lp (fx+ b 1))))
-      (make-emmu-merkle-prefix-receipt
-        batch-size n-blocks lcp naive dedup saved pmap hashes))))
+           (naive total))
+      (unless (and (fx>= lcp 0) (fx<= lcp n-blocks))
+        (error "seal-and-dedup-emmu-merkle-prefix!: invalid lcp bound" lcp n-blocks))
+      (let* ((dedup (fx+ lcp (fx* batch-size (fx- n-blocks lcp))))
+             (saved (fx- naive dedup))
+             (pmap  (make-u32vector total 0))
+             (next-slot lcp))
+        (let b-lp ((b 0 :- :fixnum))
+          (when (fx< b batch-size)
+            (let ((row (fx* b n-blocks)))
+              (let k-lp ((blk 0 :- :fixnum))
+                (when (fx< blk n-blocks)
+                  (if (fx< blk lcp)
+                    (u32vector-set! pmap (fx+ row blk) blk)
+                    (begin
+                      (u32vector-set! pmap (fx+ row blk) next-slot)
+                      (set! next-slot (fx+ next-slot 1))))
+                  (k-lp (fx+ blk 1)))))
+            (b-lp (fx+ b 1))))
+        (make-emmu-merkle-prefix-receipt
+          batch-size n-blocks lcp naive dedup saved pmap hashes)))))
 
 (def (compile-emmu-hybrid-layer-graph-plan/caps (caps : substrate-caps)
                                                 (layer-kinds : :u8vector)
@@ -183,6 +193,45 @@
                (if (fx= (u8vector-ref kinds L) +emmu-layer-kind-gdn-5tier+)
                  (gdn-slice-fn! L mb sidx)
                  (gqa-slice-fn! L mb sidx)))))
-      (if (eq? mode 'unified-steal)
-        (execute-emmu-pingpong-unified-steal-fanout! ovl slab-pool dispatch-emmu! ffn-fn!)
-        (execute-emmu-pingpong-async-engine-fanout! ovl slab-pool dispatch-emmu! ffn-fn!)))))
+      (cond
+       ((eq? mode 'unified-steal)
+        (execute-emmu-pingpong-unified-steal-fanout! ovl slab-pool dispatch-emmu! ffn-fn!))
+       ((eq? mode 'async-dual)
+        (execute-emmu-pingpong-async-engine-fanout! ovl slab-pool dispatch-emmu! ffn-fn!))
+       (else
+        (error "execute-emmu-hybrid-graph-pingpong-fanout!: unknown execution mode" mode))))))
+
+(def (emmu-merkle-prefix-conservation-valid? (rec : emmu-merkle-prefix-receipt)) => :boolean
+  (using (r rec :- emmu-merkle-prefix-receipt)
+    (let* ((expected-naive (fx* r.batch-size r.n-blocks))
+           (expected-dedup (fx+ r.lcp-blocks (fx* r.batch-size (fx- r.n-blocks r.lcp-blocks))))
+           (expected-saved (fx- expected-naive expected-dedup)))
+      (and (fx>= r.batch-size 1)
+           (fx>= r.n-blocks 1)
+           (fx>= r.lcp-blocks 0)
+           (fx<= r.lcp-blocks r.n-blocks)
+           (fx= r.naive-blocks expected-naive)
+           (fx= r.dedup-blocks expected-dedup)
+           (fx= r.saved-blocks expected-saved)
+           (fx= (fx+ r.dedup-blocks r.saved-blocks) r.naive-blocks)))))
+
+(.def MerkleHybridGraphContract.
+  feature-name:          'runtime-emmu-kv-merkle-hybrid-graph
+  implementation-name:   'super32-merkle-prefix-dedup-and-hybrid-layer-graph
+  max-layers:            128
+  max-batch-size:        64
+  max-blocks:            1024
+  (make-periodic-hybrid-layer-schedule := make-periodic-hybrid-layer-schedule)
+  (seal-and-dedup-emmu-merkle-prefix! := seal-and-dedup-emmu-merkle-prefix!)
+  (compile-emmu-hybrid-layer-graph-plan/caps := compile-emmu-hybrid-layer-graph-plan/caps)
+  (emmu-merkle-prefix-conservation-valid? := emmu-merkle-prefix-conservation-valid?))
+
+(force-object MerkleHybridGraphContract.)
+
+(def (merkle-hybrid-graph-sealed?) => :boolean
+  (if (and (object? MerkleHybridGraphContract.)
+           (eq? (.@ MerkleHybridGraphContract. feature-name)
+                'runtime-emmu-kv-merkle-hybrid-graph)
+           (fx= (.@ MerkleHybridGraphContract. max-layers) 128))
+    #t
+    #f))

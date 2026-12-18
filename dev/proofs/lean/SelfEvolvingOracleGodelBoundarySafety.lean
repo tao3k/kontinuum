@@ -23,6 +23,9 @@
     valid coverage while strictly preserving `accepted(V') ⊆ accepted(V_root)`.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace SelfEvolvingOracleGodelBoundarySafety
 
 /-- An abstract verifier/oracle over domain `State` returning `true` iff accepted. -/
@@ -211,5 +214,28 @@ theorem blueteam_new_verified_tactic_yields_strict_sound_progress
     vRoot w = true := by
   unfold composeSoundTactic
   simp [hMiss, hHit, hTac w hHit]
+
+/-- Theorem 9 (Law-11 Anti-Entropy Purity Guard):
+    Promotion under `EpistemicMemoryPurityGuard.` requires `0-ULP`, zero stale
+    GPU KV leaks, and zero unverified upstream fixes. -/
+def memoryPurityGuardAllows (ulp0Clean : Bool) (staleLeak unverifiedFix : Nat) : Bool :=
+  ulp0Clean && decide (staleLeak = 0) && decide (unverifiedFix = 0)
+
+theorem blueteam_purity_guard_rejects_stale_or_unverified
+    (ulp0Clean : Bool) (staleLeak unverifiedFix : Nat) :
+    memoryPurityGuardAllows ulp0Clean staleLeak unverifiedFix = true ↔
+      (ulp0Clean = true ∧ staleLeak = 0 ∧ unverifiedFix = 0) := by
+  cases ulp0Clean <;> simp [memoryPurityGuardAllows]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionEpistemicMemoryEvolutionSafetyEntry
+  proves: [
+    blueteam_godelian_expansion_forbids_autonomous_mutation,
+    blueteam_unproved_autonomous_refinement_rejected,
+    blueteam_root_epoch_immutable_under_autonomous_steps,
+    blueteam_purity_guard_rejects_stale_or_unverified
+  ]
 
 end SelfEvolvingOracleGodelBoundarySafety

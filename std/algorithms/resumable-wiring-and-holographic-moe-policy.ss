@@ -24,7 +24,7 @@
 ;;;      all holographic GPU buffers are released BEFORE `model-session-close!`;
 ;;;   5. Zero-bleed turn isolation (`holographic-turn-isolation-valid?`).
 
-(import (only-in :clan/poo/object .def))
+(import (only-in :clan/poo/object .def force-object))
 
 (export
   +wiring-resume-ram-headroom-mb+
@@ -119,9 +119,11 @@
 (.def ResumableWiringAndHolographicMoePolicy.
   ram-headroom-mb: +wiring-resume-ram-headroom-mb+
   max-buf-bytes: +holographic-moe-max-buf-bytes+
-  turn-release-once-next: turn-release-once-next
-  wiring-resume-admissible?: wiring-resume-admissible?
-  wiring-cursor-advance: wiring-cursor-advance
-  holographic-moe-attach-admissible?: holographic-moe-attach-admissible?
-  holographic-teardown-complete?: holographic-teardown-complete?
-  holographic-turn-isolation-valid?: holographic-turn-isolation-valid?)
+  (turn-release-once-next := turn-release-once-next)
+  (wiring-resume-admissible? := wiring-resume-admissible?)
+  (wiring-cursor-advance := wiring-cursor-advance)
+  (holographic-moe-attach-admissible? := holographic-moe-attach-admissible?)
+  (holographic-teardown-complete? := holographic-teardown-complete?)
+  (holographic-turn-isolation-valid? := holographic-turn-isolation-valid?))
+
+(force-object ResumableWiringAndHolographicMoePolicy.)

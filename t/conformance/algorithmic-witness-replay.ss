@@ -71,7 +71,6 @@
                "naive-unbounded-observer-and-high-surprisal-wide-probe-worsen-bpat"
                "naive-byte-out-degree-one-jump-preserves-bpe-zero-ulp"
                "naive-federated-oracle-admits-multihop-relay-inner-smuggling-and-lineage-cycles"
-               "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi"
                "naive-uncompacted-chain-and-base-rewrite-preserve-law-compaction-safety"
                "naive-uncoalesced-expert-reads-and-full-wave-tail-dominate-cegar-planner"
                "naive-federated-import-accepts-tampered-digest-and-mutated-frozen-slots"
@@ -145,10 +144,11 @@
                "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law"
                "naive-cst-keyword-drift-and-unquoted-split-match-zero-cst-fold"))
      +EXT5-SHARD+)
-    ;; Ext7 lightweight shard (`causal-spec-tree` & `host-uma-process-lease`)
+    ;; Ext7 lightweight shard (`causal-spec-tree`, `host-uma-process-lease` & `epistemic-governor`)
     ((member prop
              '("naive-unguarded-spec-tree-and-retract-evict-match-ascent-causal-cert"
-               "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound"))
+               "naive-lazy-mmap-and-dual-primary-respect-windowserver-uma-bound"
+               "naive-eager-jit-slc-cascade-and-unbounded-slice-preserve-positive-roi"))
      +EXT7-SHARD+)
     ;; Ext6 shard (#105+)
     ((member prop

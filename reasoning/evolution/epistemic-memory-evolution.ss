@@ -28,7 +28,9 @@
 ;;;      evolution ledger across turns/cold restarts, guaranteeing monotonic
 ;;;      reduction of active temporal-entropy burden on verified healing (`Theorem ME-4a`).
 
-(import (only-in :clan/poo/object .def .@)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         (only-in :clan/poo/object/slot-observation without-observation)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
@@ -52,7 +54,10 @@
   make-epistemic-memory-evolution-controller
   epistemic-memory-evolution-attach-to-controller!
   epistemic-memory-evolution-record-revision!
-  epistemic-memory-evolution-snapshot)
+  epistemic-memory-evolution-snapshot
+  epistemic-memory-anti-entropy-monotone?
+  EpistemicMemoryEvolutionContract.
+  epistemic-memory-evolution-sealed?)
 
 ;; ============================================================================
 ;; 1. Records & Native POO Self-Evolution Guard + Mutator Prototypes
@@ -115,9 +120,18 @@
        (ulp0-clean? : :boolean)
        (stale-leak-in-gpu-kv : :fixnum)
        (unverified-fix-accepted : :fixnum)) => :boolean
-  (and ulp0-clean?
+  (and (eq? ulp0-clean? #t)
        (fx= stale-leak-in-gpu-kv 0)
        (fx= unverified-fix-accepted 0)))
+
+(def (epistemic-memory-anti-entropy-monotone? (snap : memory-evolution-snapshot)) => :boolean
+  (using (s snap :- memory-evolution-snapshot)
+    (and (fx= s.stale-leak-in-gpu-kv 0)
+         (fx= s.unverified-fix-accepted 0)
+         (eq? s.purity-guard-passed? #t)
+         (fx>= s.active-entropy-burden 0)
+         (fx<= s.active-entropy-burden s.peak-entropy-burden)
+         (fx= s.anti-entropy-reduction (fx- s.peak-entropy-burden s.active-entropy-burden)))))
 
 (def (%extra-fx extra-metrics key (default : :fixnum)) => :fixnum
   (if (hash-table? extra-metrics)
@@ -166,6 +180,11 @@
   purity-guard:        EpistemicMemoryPurityGuard.
   healing-mutator:     EpistemicMemoryRectificationMutator.
   reviser:             EpistemicMemoryBeliefReviser.)
+
+(for-each force-object
+  (list EpistemicMemoryPurityGuard.
+        EpistemicMemoryRectificationMutator.
+        EpistemicMemorySelfEvolutionController.))
 
 (.defgeneric memory-evolution-observe!
   (controller state idx rev-receipt event-kind active-cut-ids))
@@ -228,15 +247,27 @@
 ;; Verify ZERO overlap between `active-cut-ids` (mounted into GPU `EMUU-KV`) and
 ;; `all-retired-ids` (`direct-defeated ∪ transitive-stale`, `Theorem ME-3b`).
 (def (%count-stale-leak-in-cut (active-cut-ids : :list) (all-retired-ids : :list)) => :fixnum
-  (let ((ret-ht (make-hash-table))
-        (leaks  0))
-    (for-each (lambda (id) (hash-put! ret-ht id #t)) all-retired-ids)
-    (for-each
-      (lambda (id)
-        (when (hash-key? ret-ht id)
-          (set! leaks (fx+ leaks 1))))
-      active-cut-ids)
-    leaks))
+  (cond
+   ((or (null? active-cut-ids) (null? all-retired-ids)) 0)
+   ((null? (cdr all-retired-ids))
+    (let ((target (car all-retired-ids))
+          (leaks 0))
+      (for-each
+        (lambda (id)
+          (when (equal? id target)
+            (set! leaks (fx+ leaks 1))))
+        active-cut-ids)
+      leaks))
+   (else
+    (let ((ret-ht (make-hash-table))
+          (leaks  0))
+      (for-each (lambda (id) (hash-put! ret-ht id #t)) all-retired-ids)
+      (for-each
+        (lambda (id)
+          (when (hash-key? ret-ht id)
+            (set! leaks (fx+ leaks 1))))
+        active-cut-ids)
+      leaks))))
 
 ;; ============================================================================
 ;; 3. Controller Construction, Attachment & Closed-Loop Observation
@@ -321,3 +352,25 @@
   (let* ((obs  (memory-evolution-observe! controller state idx rev-receipt event-kind active-cut-ids))
          (snap (epistemic-memory-evolution-snapshot state)))
     (values obs snap)))
+
+(.def EpistemicMemoryEvolutionContract.
+  feature-name:        'reasoning-evolution-epistemic-memory-evolution
+  implementation-name: 'law11-anti-entropy-memory-evolution-contract
+  zero-eval?:          #t
+  zero-runtime-import?: #t
+  controller:          EpistemicMemorySelfEvolutionController.
+  (epistemic-memory-purity-guard-allows? := epistemic-memory-purity-guard-allows?)
+  (epistemic-memory-anti-entropy-monotone? := epistemic-memory-anti-entropy-monotone?))
+
+(force-object EpistemicMemoryEvolutionContract.)
+
+(def (epistemic-memory-evolution-sealed?) => :boolean
+  (if (and (object? EpistemicMemoryPurityGuard.)
+           (object? EpistemicMemoryRectificationMutator.)
+           (object? EpistemicMemorySelfEvolutionController.)
+           (object? EpistemicMemoryEvolutionContract.)
+           (eq? (.@ EpistemicMemoryEvolutionContract. feature-name)
+                'reasoning-evolution-epistemic-memory-evolution)
+           (eq? (.@ EpistemicMemoryEvolutionContract. zero-eval?) #t))
+    #t
+    #f))

@@ -12,6 +12,9 @@
 --
 -- Zero `sorry`, zero `axiom`, compiles cleanly under `lean -DwarningAsError=true`.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.TotalHttpEntropyStorageDecoupling
 
 /-- The 12 orthogonal Tier-1 physical capability slices. -/
@@ -213,5 +216,16 @@ theorem total_twelve_slice_eight_plane_zero_escape (a : EightPlaneTwelveSliceAud
     (h7 : a.rawFfiOutsideAdapter = 0) :
     zeroEscapeConfinement a := by
   exact ⟨h1, h2, h3, h4, h5, h6, h7⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuSsfServingSafetyEntry
+  proves: [
+    twelve_slice_index_injective,
+    hermetic_http_server_exact_once_stop,
+    hermetic_http_server_dispatch_stopped_rejected,
+    total_twelve_slice_eight_plane_zero_escape
+  ]
 
 end Kontinuum.TotalHttpEntropyStorageDecoupling

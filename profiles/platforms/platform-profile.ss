@@ -444,7 +444,7 @@
                   profile requested-slots model-mb dev-rt-mb dev-dr-mb host-rt-mb
                   max-order max-fanout io-override)))
     (values
-      (and tbl (.+ EngramPriorTable. (.o profile: profile table: tbl)))
+      (and tbl (.+ EngramPriorTable. (.o (profile := profile) table: tbl)))
       rep)))
 
 (for-each force-object

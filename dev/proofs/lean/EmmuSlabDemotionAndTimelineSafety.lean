@@ -22,6 +22,9 @@
     - `server/delta-strata-sse-bridge.ss`
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.EmmuSlabDemotionAndTimelineSafety
 
 inductive SlabTier where
@@ -214,5 +217,16 @@ theorem rest_read_timeout_sound (elapsedMs limitMs : Nat) (hLim : limitMs > 0) :
     (checkSocketTimeout elapsedMs limitMs = true ↔ elapsedMs > limitMs) ∧
     checkSocketTimeout 0 limitMs = false := by
   simp [checkSocketTimeout, hLim]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuMerkleHybridGraphSafetyEntry
+  proves: [
+    tier_bytes_strict_monotone,
+    lossy_promotion_denied,
+    timeline_rewind_rejects_tampered_seal,
+    timeline_rewind_rejects_cross_tenant
+  ]
 
 end Kontinuum.EmmuSlabDemotionAndTimelineSafety

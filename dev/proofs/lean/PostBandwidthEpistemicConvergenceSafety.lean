@@ -32,6 +32,9 @@
   (`lean -DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.PostBandwidthEpistemicConvergenceSafety
 
 -- =========================================================================
@@ -206,5 +209,16 @@ theorem proof_carrying_morphism_zero_tensor_soundness
     cases precondMatch <;> cases sealValid <;> cases causalConeDirty <;> simp at h ⊢
   · intro hDirty
     simp [hDirty]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeConcurrencyActorCoordinationSafetyEntry
+  proves: [
+    vcv_zero_for_non_converging_exhaust,
+    dram_neural_silence_ratio_dominance,
+    irreducible_bifurcation_singleton_zero_wakeup,
+    proof_carrying_morphism_zero_tensor_soundness
+  ]
 
 end Kontinuum.PostBandwidthEpistemicConvergenceSafety

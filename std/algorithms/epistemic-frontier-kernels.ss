@@ -24,7 +24,7 @@
 ;;;   - 100% unboxed fixnum arithmetic + preallocated `s64vector` reversible store.
 ;;;   - Strictly `0.00 B/op` on compiled hot-path admission, merge, rewind & codec ops.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def force-object)
         :tao3k/kontinuum/std/contracts/objects)
 
 (export
@@ -355,25 +355,27 @@
   feature-name: 'epistemic-frontier-kernels
   implementation-name: 'pure-gambit-zero-ffi-ceilings-7-to-15-kernels
   zero-ulp-exact?: #t
-  graph-diff-cones-disjoint?: graph-diff-cones-disjoint?
-  graph-diff-wave-admit: graph-diff-wave-admit
-  cartridge-capability-confined?: cartridge-capability-confined?
-  cartridge-admission-decision: cartridge-admission-decision
-  depth-adaptive-exit-safe?: depth-adaptive-exit-safe?
-  unsat-core-clause-admissible?: unsat-core-clause-admissible?
-  counterfactual-refute-decision: counterfactual-refute-decision
-  crdt-semilattice-merge-mask: crdt-semilattice-merge-mask
-  byzantine-packet-admit-decision: byzantine-packet-admit-decision
-  verifier-refines-root?: verifier-refines-root?
-  verifier-tactic-admit-decision: verifier-tactic-admit-decision
-  godelian-epoch-advance: godelian-epoch-advance
-  affine-op-eval: affine-op-eval
-  affine-op-compose-scale: affine-op-compose-scale
-  affine-op-compose-bias: affine-op-compose-bias
-  silicon-tile-certified?: silicon-tile-certified?
-  reversible-cone-store-create: reversible-cone-store-create
-  reversible-apply-delta!: reversible-apply-delta!
-  reversible-rewind-cone!: reversible-rewind-cone!
-  semantic-residual-encode: semantic-residual-encode
-  semantic-residual-decode: semantic-residual-decode
-  semantic-residual-transport-admit?: semantic-residual-transport-admit?)
+  (graph-diff-cones-disjoint? := graph-diff-cones-disjoint?)
+  (graph-diff-wave-admit := graph-diff-wave-admit)
+  (cartridge-capability-confined? := cartridge-capability-confined?)
+  (cartridge-admission-decision := cartridge-admission-decision)
+  (depth-adaptive-exit-safe? := depth-adaptive-exit-safe?)
+  (unsat-core-clause-admissible? := unsat-core-clause-admissible?)
+  (counterfactual-refute-decision := counterfactual-refute-decision)
+  (crdt-semilattice-merge-mask := crdt-semilattice-merge-mask)
+  (byzantine-packet-admit-decision := byzantine-packet-admit-decision)
+  (verifier-refines-root? := verifier-refines-root?)
+  (verifier-tactic-admit-decision := verifier-tactic-admit-decision)
+  (godelian-epoch-advance := godelian-epoch-advance)
+  (affine-op-eval := affine-op-eval)
+  (affine-op-compose-scale := affine-op-compose-scale)
+  (affine-op-compose-bias := affine-op-compose-bias)
+  (silicon-tile-certified? := silicon-tile-certified?)
+  (reversible-cone-store-create := reversible-cone-store-create)
+  (reversible-apply-delta! := reversible-apply-delta!)
+  (reversible-rewind-cone! := reversible-rewind-cone!)
+  (semantic-residual-encode := semantic-residual-encode)
+  (semantic-residual-decode := semantic-residual-decode)
+  (semantic-residual-transport-admit? := semantic-residual-transport-admit?))
+
+(force-object EpistemicFrontierKernels.)
