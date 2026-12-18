@@ -77,6 +77,7 @@ import QuintProjection.IcsStratumPrefixGdnKeyframeSpec
 import QuintProjection.IcsEpistemicCollapseThinkOoppSpec
 import QuintProjection.IcsDomainHotReloadAntiThrashSpec
 import QuintProjection.IcsRooflineAndEngineeringConstitutionSpec
+import QuintProjection.IcsAbliteratedDynamicalStabilitySpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -401,6 +402,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_roofline_and_engineering_constitution_spec.qnt"
       "ics_roofline_and_engineering_constitution_spec"
-      (fun _ => IcsRooflineAndEngineeringConstitution.artifact) ]
+      (fun _ => IcsRooflineAndEngineeringConstitution.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_abliterated_dynamical_stability_spec.qnt"
+      "ics_abliterated_dynamical_stability_spec"
+      (fun _ => IcsAbliteratedDynamicalStability.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

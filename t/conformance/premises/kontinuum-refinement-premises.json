@@ -596,6 +596,122 @@
     },
     {
       "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-lean-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/InferenceContextSystem"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "theorem ads1a_strict_contraction_decreases_energy",
+        "theorem ads1b_multistep_exponential_contraction",
+        "theorem ads1c_postnorm_rms_floor_bounds_gain",
+        "theorem ads2a_zero_extra_wave_observer_conservation",
+        "theorem ads2b_centered_relative_recurrence_scale_invariant",
+        "theorem ads3a_prompt_zone_strictly_protected",
+        "theorem ads3b_generated_periodic_clone_strictly_attenuated",
+        "theorem ads4a_step_preserves_causal_egress_and_dual_epoch",
+        "theorem ads4b_well_founded_termination_measure_decreases",
+        "theorem ads6_domain_scoped_epistemic_separation",
+        "theorem ads1d_two_sided_gdn_contraction_band",
+        "theorem ads2c_healthy_only_calibration_immune_to_loop_poisoning",
+        "theorem ads5b_tier_b_closure_trailer_restores_balanced_syntax",
+        "theorem ads7a_speculative_drafter_vetoes_periodic_loop",
+        "theorem ads7b_bgt1_partial_wave_causal_truncation",
+        "theorem ads8_inadmissible_dynamic_config_preserves_certified_envelope",
+        "theorem red_neg_ads1_fp32_upcast_without_contraction_standing_wave",
+        "theorem red_neg_ads4_extra_lookahead_wave_halves_throughput",
+        "theorem red_neg_ads9_naive_ast_guard_misses_boilerplate_and_unclosed_loops",
+        "theorem red_neg_ads11_suffix_drafter_turbocharges_repetition_loop",
+        "theorem red_neg_ads12_unguarded_ema_poisoned_by_loop",
+        "theorem red_neg_ads15_unvalidated_dynamic_config_disables_governor"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-quint-projection-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/proofs/lean/QuintProjection"],
+      "suffixes": [".lean"],
+      "requiredTokens": [
+        "theorem ads_trace_soundness",
+        "def neg1Fp32WithoutContractionStandingWave",
+        "def neg4ExtraLookaheadWaveHalvesTps",
+        "def neg5GlobalNoveltyEvictsPromptAnchor",
+        "def neg6RollbackPastCommittedEgress",
+        "def neg8UnboundedExcisionLivelock",
+        "def neg10UnscopedEndorserVetoesOpenProse",
+        "def neg11SuffixDrafterTurbochargesLoop",
+        "def neg12EmaCalibrationLoopPoisoning",
+        "def neg13OverdampedGdnMemoryAmnesia",
+        "def neg14UnclosedStopCorruptsParser",
+        "def neg15UnvalidatedDynamicConfigDisablesGov",
+        "IcsAbliteratedDynamicalStability.artifact"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "ads16-abliterated-dynamical-stability-sysml-presence",
+      "domain": "formal-evidence",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["dev/sysml"],
+      "suffixes": [".sysml"],
+      "requiredTokens": [
+        "ADS1_StrictGdnSpectralContractionAndPostNormFloor",
+        "ADS2_ZeroExtraWaveObserverAndCenteredCalibration",
+        "ADS3_TwoZonePromptProtectedRollingTailNovelty",
+        "ADS4_CausalEgressDualEpochAndWellFoundedTermination",
+        "ADS5_TwoTierStructureIndependentStoppingLattice",
+        "ADS6_DomainScopedEpistemicSeparation",
+        "ADS7_AntiLoopSpeculativeVetoAndPartialWaveTruncation",
+        "ADS8_AdmissibleDynamicConfigEnvelopeAndTwoSidedBand",
+        "ADS9_SelfContainedRuntimeModuleBoundary"
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-static-magic-abliterated-governor-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": ["std", "runtime", "kernel"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "poincare-hamming-max", "pat": "+poincare-hamming-loop-max+" },
+        { "tag": "induction-toxicity-bp", "pat": "+induction-tail-toxicity-bp+" },
+        { "tag": "shannon-stop-floor-mn", "pat": "+shannon-stop-gain-floor-mn+" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "zero-std-abliterated-domain-leakage-${self.tag}",
+      "domain": "scientific-code-engineering",
+      "kind": "forbidPattern",
+      "roots": ["std"],
+      "suffixes": {
+        "$import": "t/conformance/prod-planes.json#schemeSuffixes"
+      },
+      "commentPrefixes": {
+        "$import": "t/conformance/prod-planes.json#schemeCommentPrefixes"
+      },
+      "pattern": "${self.pat}",
+      "$variants": [
+        { "tag": "abliterated-regime", "pat": "classify-abliterated-step-regime" },
+        { "tag": "poincare-telemetry", "pat": "poincare-step-telemetry" },
+        { "tag": "two-zone-novelty", "pat": "two-zone-novelty" },
+        { "tag": "speculative-loop-veto", "pat": "speculative-loop-veto" }
+      ]
+    },
+    {
+      "extends": "blocking-premise-base",
       "name": "ar1-10-roofline-assume-guarantee-closure",
       "domain": "formal-evidence",
       "kind": "assumeGuaranteeClosure",
@@ -628,7 +744,14 @@
             "zero-lower-tier-upward-import-runtime",
             "zero-wavefront-blocking-hack-thread-sleep",
             "zero-silent-catch-swallow-false",
-            "zero-kernel-and-models-impurity-begin-ffi"
+            "zero-kernel-and-models-impurity-begin-ffi",
+            "zero-static-magic-abliterated-governor-poincare-hamming-max",
+            "zero-static-magic-abliterated-governor-induction-toxicity-bp",
+            "zero-static-magic-abliterated-governor-shannon-stop-floor-mn",
+            "zero-std-abliterated-domain-leakage-abliterated-regime",
+            "zero-std-abliterated-domain-leakage-poincare-telemetry",
+            "zero-std-abliterated-domain-leakage-two-zone-novelty",
+            "zero-std-abliterated-domain-leakage-speculative-loop-veto"
           ],
           "guarantees": ["scheme-core-and-kernel-pure"]
         },
@@ -642,9 +765,12 @@
             "ar710-beyond-bandwidth-lean-presence",
             "ar710-beyond-bandwidth-quint-projection-presence",
             "ar710-beyond-bandwidth-sysml-presence",
+            "ads16-abliterated-dynamical-stability-lean-presence",
+            "ads16-abliterated-dynamical-stability-quint-projection-presence",
+            "ads16-abliterated-dynamical-stability-sysml-presence",
             "rfc-0106-modular-index-integrity"
           ],
-          "guarantees": ["ar1-10-roofline-constitution-closed"]
+          "guarantees": ["ar1-10-and-ads1-6-constitution-closed"]
         }
       ]
     },
@@ -665,6 +791,19 @@
         "grouped-verify-attn-tiles.ss",
         "coalesced-lmhead-mma-tiles.ss",
         "graph-amx-algebra.ss"
+      ]
+    },
+    {
+      "name": "gdn-strict-upper-contraction-bound-radar",
+      "domain": "scientific-code-engineering",
+      "tier": "advisory",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": ["kernel/tile-pipeline/features/graph-ast"],
+      "suffixes": ["hc-ssm-gdn-wy.ss", "hc-ssm-gdn-ser.ss"],
+      "requiredTokens": [
+        "gdn_rho_max",
+        "gdn_log_decay_ceil"
       ]
     }
   ]
