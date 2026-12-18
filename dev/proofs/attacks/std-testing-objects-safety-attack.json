@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-testing-objects-safety",
+  "description": "Adversarial attack claiming an unadmitted verification spec passed or non-finite fixed-decimal formatting crashed.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "checkedSpecs": 0,
+        "passedChecks": 0,
+        "invalidSpecAdmitted": false,
+        "nonFiniteCrashObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_invalid_spec_or_nonfinite_crash",
+      "state": {
+        "checkedSpecs": 1,
+        "passedChecks": 1,
+        "invalidSpecAdmitted": true,
+        "nonFiniteCrashObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-federation-meta-gov-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_federation_meta_gov_safety_spec.qnt",
+  "main": "reasoning_evolution_federation_meta_gov_safety_spec",
+  "sources": [
+    "reasoning/evolution/federation-meta-governance.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "frozen-10-byzantine-and-sovereign-corner",
+      "predicate": "frozenSlots == 10 and byzantineContained >= 3 and sovereignTripped and not(sealOverrideBypass) and not(crossTenantBleedBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-seal-override-or-tenant-bleed",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "seal-override-or-cross-tenant-bleed",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-federation-meta-gov-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

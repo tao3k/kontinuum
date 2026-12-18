@@ -2,20 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure Gerbil-Scheme Runtime Feature for ADR-0150 (purified in ADR-0153):
+;;; Pure Gerbil-Scheme Runtime Feature:
 ;;;   Federated EMMU Merkle Prefix Bloom Inventory Gossip,
 ;;;   Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm
 ;;;   (Runtime.emmu +federated-bloom-inventory).
 ;;;
-;;; Scheme-First Architectural Purity Guarantees (ADR-0153):
+;;; Architectural & ORG Law Alignment:
+;;;   - Synchronized with `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;;     and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;   - 100% Pure Gerbil-Scheme: ZERO C files, ZERO C headers, ZERO FFI imports.
 ;;;   - Hot-path 256-bit Bloom filter uses 8 x 32-bit unboxed Gambit fixnum words
-;;;     (`u32vector`) compiled natively while remaining continuation-transparent.
+;;;     (`u32vector`) compiled natively under `(declare (block) ...)` while remaining
+;;;     continuation-transparent and multicore POO-sealed.
 ;;;   - Cryptographic gossip seals use pure Gerbil-Scheme FIPS 180-4 SHA-256
-;;;     (`runtime/emmu-kv/scheme-pure-crypto`, ZERO OpenSSL, ZERO FFI).
+;;;     (single-decode path, ZERO OpenSSL, ZERO FFI).
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
-(import (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def force-object object?)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
@@ -63,7 +69,11 @@
   federated-bloom-mesh-discover-peers
   federated-bloom-mesh-plan-prewarm!
   federated-bloom-mesh-commit-replica-prefix!
-  federated-bloom-mesh-telemetry federated-bloom-inventory-fault-count reset-federated-bloom-inventory-fault-count!)
+  federated-bloom-mesh-telemetry
+  FederatedBloomInventoryContract.
+  federated-bloom-inventory-sealed?
+  federated-bloom-inventory-fault-count
+  reset-federated-bloom-inventory-fault-count!)
 (def *federated-bloom-inventory-fault-count* (make-atomic-fxbox 0)) (def (federated-bloom-inventory-fault-count) => :fixnum (atomic-fxbox-ref *federated-bloom-inventory-fault-count* (memory-order acquire))) (def (reset-federated-bloom-inventory-fault-count!) => :void (atomic-fxbox-set! *federated-bloom-inventory-fault-count* 0 (memory-order release)) (void)) (def (%federated-bloom-inventory-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *federated-bloom-inventory-fault-count* 1 (memory-order relaxed)) #f)
 
 (def +fbi-caps-all+ 31)
@@ -209,67 +219,69 @@
 
 ;;; -------------------------------------------------------------------------
 ;;; 2. Domain-Separated Pure Gerbil-Scheme FIPS 180-4 SHA-256 Gossip Seal
-;;;    Zero C, zero FFI, zero OpenSSL (`scheme-pure-crypto`).
+;;;    Single-decode hot path; zero C, zero FFI, zero OpenSSL.
 ;;; -------------------------------------------------------------------------
 
-(def (%put-u32-be! buf off v) (u8-put-u32-be! buf off v))
-(def (%put-u64-be! buf off v) (u8-put-u64-be! buf off v))
-(def (%put-ascii! buf off s)  (u8-put-ascii! buf off s))
-
-(def (%u8vec32->hex64 u8) (hex-encode u8))
+(def (%compute-emmu-gossip-seal-u32v
+       cluster-id node-id tenant-domain inventory-epoch
+       prefix-count ttl-ms sent-ms bvec)
+  (let* ((cid (if (string? cluster-id) cluster-id ""))
+         (nid (if (string? node-id) node-id ""))
+         (dom "KONT-FBI-GOSSIP-SEAL-V1")
+         (dlen (string-length dom))
+         (clen (string-length cid))
+         (nlen (string-length nid))
+         ;; dom + len(cid)+cid + len(nid)+nid + 4*u32 + u64 + 8*u32 (bloom)
+         (total (fx+ dlen 4 clen 4 nlen 16 8 32))
+         (in (make-u8vector total 0))
+         (pos (u8-put-ascii! in 0 dom)))
+    (u8-put-u32-be! in pos clen)
+    (set! pos (u8-put-ascii! in (fx+ pos 4) cid))
+    (u8-put-u32-be! in pos nlen)
+    (set! pos (u8-put-ascii! in (fx+ pos 4) nid))
+    (u8-put-u32-be! in pos (%clamp-u32 tenant-domain))
+    (u8-put-u32-be! in (fx+ pos 4) (%clamp-u32 inventory-epoch))
+    (u8-put-u32-be! in (fx+ pos 8) (%clamp-u32 prefix-count))
+    (u8-put-u32-be! in (fx+ pos 12) (%clamp-u32 ttl-ms))
+    (u8-put-u64-be! in (fx+ pos 16) (%clamp-u64 sent-ms))
+    (set! pos (fx+ pos 24))
+    (let lp ((wi 0))
+      (when (fx< wi 8)
+        (u8-put-u32-be! in (fx+ pos (fx* wi 4)) (u32vector-ref bvec wi))
+        (lp (fx+ wi 1))))
+    (hex-encode (host-crypto-sha256 in))))
 
 (def (compute-emmu-gossip-seal
        cluster-id node-id tenant-domain inventory-epoch
        prefix-count ttl-ms sent-ms bloom-hex)
-  (let* ((cid (if (string? cluster-id) cluster-id ""))
-         (nid (if (string? node-id) node-id ""))
-         (bhex (if (string? bloom-hex) bloom-hex +fbi-empty-bloom-hex+))
+  (let* ((bhex (if (string? bloom-hex) bloom-hex +fbi-empty-bloom-hex+))
          (bvec (emmu-bloom-hex->u32v bhex)))
     (if (not bvec)
       (error "compute-emmu-gossip-seal: invalid bloom hex" bhex)
-      (let* ((dom "KONT-FBI-GOSSIP-SEAL-V1")
-             (dlen (string-length dom))
-             (clen (string-length cid))
-             (nlen (string-length nid))
-             ;; dom + len(cid)+cid + len(nid)+nid + 4*u32 + u64 + 8*u32 (bloom)
-             (total (fx+ dlen 4 clen 4 nlen 16 8 32))
-             (in (make-u8vector total 0))
-             (pos 0))
-        (set! pos (%put-ascii! in pos dom))
-        (%put-u32-be! in pos clen)
-        (set! pos (%put-ascii! in (fx+ pos 4) cid))
-        (%put-u32-be! in pos nlen)
-        (set! pos (%put-ascii! in (fx+ pos 4) nid))
-        (%put-u32-be! in pos (%clamp-u32 tenant-domain))
-        (%put-u32-be! in (fx+ pos 4) (%clamp-u32 inventory-epoch))
-        (%put-u32-be! in (fx+ pos 8) (%clamp-u32 prefix-count))
-        (%put-u32-be! in (fx+ pos 12) (%clamp-u32 ttl-ms))
-        (%put-u64-be! in (fx+ pos 16) (%clamp-u64 sent-ms))
-        (set! pos (fx+ pos 24))
-        (let lp ((wi 0))
-          (when (fx< wi 8)
-            (%put-u32-be! in (fx+ pos (fx* wi 4)) (u32vector-ref bvec wi))
-            (lp (fx+ wi 1))))
-        (hex-encode (host-crypto-sha256 in))))))
+      (%compute-emmu-gossip-seal-u32v
+        cluster-id node-id tenant-domain inventory-epoch
+        prefix-count ttl-ms sent-ms bvec))))
 
 (def (verify-emmu-gossip-seal?
        cluster-id node-id tenant-domain inventory-epoch
        prefix-count ttl-ms sent-ms bloom-hex claimed-hex)
-  (if (or (not (string? claimed-hex))
-          (not (fx= (string-length claimed-hex) 64))
-          (not (emmu-bloom-hex->u32v bloom-hex)))
-    #f
-    (let ((expected (compute-emmu-gossip-seal
-                      cluster-id node-id tenant-domain inventory-epoch
-                      prefix-count ttl-ms sent-ms bloom-hex)))
-      ;; Constant-time comparison across all 64 hex bytes
-      (let lp ((i 0) (diff 0))
-        (if (fx>= i 64)
-          (fx= diff 0)
-          (lp (fx+ i 1)
-              (fxior diff
-                     (fxxor (char->integer (string-ref expected i))
-                            (char->integer (string-ref claimed-hex i))))))))))
+  (let ((bvec (and (string? claimed-hex)
+                   (fx= (string-length claimed-hex) 64)
+                   (string? bloom-hex)
+                   (emmu-bloom-hex->u32v bloom-hex))))
+    (if (not bvec)
+      #f
+      (let ((expected (%compute-emmu-gossip-seal-u32v
+                        cluster-id node-id tenant-domain inventory-epoch
+                        prefix-count ttl-ms sent-ms bvec)))
+        ;; Constant-time comparison across all 64 hex bytes
+        (let lp ((i 0) (diff 0))
+          (if (fx>= i 64)
+            (fx= diff 0)
+            (lp (fx+ i 1)
+                (fxior diff
+                       (fxxor (char->integer (string-ref expected i))
+                              (char->integer (string-ref claimed-hex i)))))))))))
 
 ;;; -------------------------------------------------------------------------
 ;;; 3. Pure Scheme Gossip Anti-Entropy & Bounded Prewarm Admission Engines
@@ -557,64 +569,77 @@
        free-kv-blocks: (free-kv-blocks 128)
        draining?: (draining? #f)
        circuit-open?: (circuit-open? #f))
-  (let ((res
+  (let* ((src-id (if (string? source-node-id) source-node-id ""))
+         (res
          (%with-fbi-lock mesh
            (lambda ()
              (let* ((td (%clamp-u32 tenant-domain))
                     (cid (FederatedBloomInventoryMesh-cluster-id mesh))
-                    (pkey (%peer-key source-node-id td))
+                    (pkey (%peer-key src-id td))
                     (ptbl (FederatedBloomInventoryMesh-peers mesh))
                     (prev (table-ref ptbl pkey #f))
                     (last-ep (if prev (peer-bloom-record-inventory-epoch prev) 0))
                     (local-bhex (FederatedBloomInventoryMesh-local-bloom-hex mesh))
-                    (seal-ok? (verify-emmu-gossip-seal?
-                                cid source-node-id td inventory-epoch
-                                prefix-count ttl-ms sent-ms bloom-hex seal-hex))
-                    (adm (emmu-admit-gossip-digest
-                           td inventory-epoch last-ep prefix-count
-                           ttl-ms sent-ms now-ms seal-ok?
-                           local-bhex bloom-hex))
+                    (rem-bvec (and (string? bloom-hex) (emmu-bloom-hex->u32v bloom-hex)))
+                    (src-ok? (fx> (string-length src-id) 0))
+                    (seal-ok? (and src-ok?
+                                   rem-bvec
+                                   (verify-emmu-gossip-seal?
+                                     cid src-id td inventory-epoch
+                                     prefix-count ttl-ms sent-ms bloom-hex seal-hex)))
+                    (adm (if (not src-ok?)
+                           (list (cons 'http-status 400) (cons 'status-code 2)
+                                 (cons 'status 'invalid-bounds) (cons 'admitted #f)
+                                 (cons 'overlap-bits 0) (cons 'union-bits 0)
+                                 (cons 'new-bits 0) (cons 'next-epoch last-ep)
+                                 (cons 'merged-bloom-hex local-bhex) (cons 'policy-bits 0))
+                           (emmu-admit-gossip-digest
+                             td inventory-epoch last-ep prefix-count
+                             ttl-ms sent-ms now-ms seal-ok?
+                             local-bhex bloom-hex)))
                     (ok? (cdr (assq 'admitted adm))))
                (if ok?
                  (begin
                    (table-set! ptbl pkey
                      (make-peer-bloom-record
-                       source-node-id host port td inventory-epoch
+                       src-id host port td inventory-epoch
                        prefix-count ttl-ms sent-ms
-                       (emmu-bloom-hex->u32v bloom-hex) bloom-hex seal-hex
+                       rem-bvec bloom-hex seal-hex
                        free-kv-blocks draining? circuit-open?))
                    (set! (FederatedBloomInventoryMesh-gossip-accepted-count mesh)
-                     (+ (FederatedBloomInventoryMesh-gossip-accepted-count mesh) 1)))
+                     (fx+ (FederatedBloomInventoryMesh-gossip-accepted-count mesh) 1)))
                  (set! (FederatedBloomInventoryMesh-gossip-rejected-count mesh)
-                   (+ (FederatedBloomInventoryMesh-gossip-rejected-count mesh) 1)))
+                   (fx+ (FederatedBloomInventoryMesh-gossip-rejected-count mesh) 1)))
                (append adm
-                       (list (cons 'source-node-id source-node-id)
+                       (list (cons 'source-node-id src-id)
                              (cons 'tenant-domain td)
                              (cons 'inventory-epoch inventory-epoch)
                              (cons 'last-accepted-epoch last-ep)
-                             (cons 'seal-verified seal-ok?)
+                             (cons 'seal-verified (and seal-ok? #t))
                              (cons 'peer-count (table-length ptbl)))))))))
     (%fbi-audit! mesh tenant-domain
                  (if (cdr (assq 'admitted res)) 'drain-seal 'quota-reject)
                  (cdr (assq 'http-status res))
-                 (string-append "fbi-gossip:" source-node-id ":"
+                 (string-append "fbi-gossip:" src-id ":"
                                 (symbol->string (cdr (assq 'status res)))))
     res))
 
-(def (%insert-ranked-peer item sorted)
-  (cond
-   ((null? sorted) (list item))
-   ((let* ((a-hit (cdr (assq 'bloom-hit item)))
-           (b-hit (cdr (assq 'bloom-hit (car sorted))))
-           (a-ov  (cdr (assq 'overlap-bits item)))
-           (b-ov  (cdr (assq 'overlap-bits (car sorted))))
-           (a-kv  (cdr (assq 'free-kv-blocks item)))
-           (b-kv  (cdr (assq 'free-kv-blocks (car sorted)))))
-      (or (and a-hit (not b-hit))
-          (and (eq? a-hit b-hit) (> a-ov b-ov))
-          (and (eq? a-hit b-hit) (= a-ov b-ov) (> a-kv b-kv))))
-    (cons item sorted))
-   (else (cons (car sorted) (%insert-ranked-peer item (cdr sorted))))))
+(def (%peer-rank-better? a b)
+  (let ((a-hit (cdr (assq 'bloom-hit a)))
+        (b-hit (cdr (assq 'bloom-hit b))))
+    (if (not (eq? a-hit b-hit))
+      (and a-hit #t)
+      (let ((a-ov (cdr (assq 'overlap-bits a)))
+            (b-ov (cdr (assq 'overlap-bits b))))
+        (if (not (fx= a-ov b-ov))
+          (fx> a-ov b-ov)
+          (> (cdr (assq 'free-kv-blocks a))
+             (cdr (assq 'free-kv-blocks b))))))))
+
+(def (%sort-ranked-peers xs)
+  (if (or (null? xs) (null? (cdr xs)))
+    xs
+    (list-sort %peer-rank-better? xs)))
 
 (def (federated-bloom-mesh-discover-peers
        mesh tenant-domain hash-hi hash-lo
@@ -627,7 +652,8 @@
              (qvec (or (and (string? query-bloom-hex) (emmu-bloom-hex->u32v query-bloom-hex))
                        (emmu-bloom-insert-u32v! (emmu-bloom-make-empty) hi lo)))
              (ptbl (FederatedBloomInventoryMesh-peers mesh))
-             (ranked '())
+             (entries '())
+             (total 0)
              (hits 0))
         (table-for-each
           (lambda (_k rec)
@@ -651,17 +677,18 @@
                                   (cons 'free-kv-blocks (peer-bloom-record-free-kv-blocks rec))
                                   (cons 'draining (peer-bloom-record-draining? rec))
                                   (cons 'circuit-open (peer-bloom-record-circuit-open? rec)))))
-                (when hit? (set! hits (+ hits 1)))
-                (set! ranked (%insert-ranked-peer entry ranked)))))
+                (when hit? (set! hits (fx+ hits 1)))
+                (set! total (fx+ total 1))
+                (set! entries (cons entry entries)))))
           ptbl)
         (set! (FederatedBloomInventoryMesh-discover-count mesh)
-          (+ (FederatedBloomInventoryMesh-discover-count mesh) 1))
+          (fx+ (FederatedBloomInventoryMesh-discover-count mesh) 1))
         (list (cons 'tenant-domain td)
               (cons 'hash-hi hi)
               (cons 'hash-lo lo)
               (cons 'matched-peer-count hits)
-              (cons 'total-tenant-peers (length ranked))
-              (cons 'peers ranked))))))
+              (cons 'total-tenant-peers total)
+              (cons 'peers (%sort-ranked-peers entries)))))))
 
 (def (federated-bloom-mesh-plan-prewarm!
        mesh tenant-domain target-node-id hash-hi hash-lo
@@ -749,3 +776,19 @@
             (cons 'prewarm-skipped-count (FederatedBloomInventoryMesh-prewarm-skipped-count mesh))
             (cons 'prewarm-rejected-count (FederatedBloomInventoryMesh-prewarm-rejected-count mesh))
             (cons 'prewarm-blocks-total (FederatedBloomInventoryMesh-prewarm-blocks-total mesh))))))
+
+(.def (FederatedBloomInventoryContract. @ [])
+  contract-name: 'emmu-federated-bloom-inventory
+  org-spec: "docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org"
+  bloom-bits: +fbi-bloom-bits+
+  bloom-probes: +fbi-bloom-probes+
+  max-prewarm-blocks: +fbi-max-prewarm-blocks+
+  admit-gossip: emmu-admit-gossip-digest
+  plan-prewarm: emmu-plan-replica-prewarm
+  verify-seal?: verify-emmu-gossip-seal?)
+
+(force-object FederatedBloomInventoryContract.)
+
+(def (federated-bloom-inventory-sealed?) => :boolean
+  (and (object? FederatedBloomInventoryContract.)
+       (substrate-has-federated-bloom-inventory?)))

@@ -5,14 +5,19 @@
 ;;; POO-Extensible Algorithm Verification Specification Prototype
 ;;; (`std/testing/objects.ss`).
 ;;;
+;;; Synchronized with `docs/20-29-contributing/22.01-poo-composite-operators-and-strata.org`
+;;; and `docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org`.
+;;;
 ;;; Every `Std.Algorithms` engine (and any downstream POO child engine) defines
 ;;; a composable `clan/poo` specification inheriting `AlgorithmVerificationSpec.`.
 ;;; Child specs automatically inherit and dynamically re-bind parent properties,
 ;;; complexity laws, and benchmarks to the child's `engine:` via POO `self`.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/test
         :std/test/base
-        (only-in :clan/poo/object .def .@ .call .ref .slot? object?)
+        (only-in :clan/poo/object .def .@ .call .ref .slot? object? force-object)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects
@@ -28,21 +33,79 @@
   (import: "scenario-suite-contract.ss")
   (import: "scenario-suite-runner.ss")
   AlgorithmVerificationSpec.
+  AlgorithmVerificationObjectsContract.
+  algorithm-verification-objects-sealed?
+  algorithm-verification-spec-admissible?
+  summarize-verification-report
   format-fixed-dec
   verify-spec-in-test-suite!)
 
 (def (format-fixed-dec x)
-  (let* ((v (exact->inexact x))
-         (scaled (inexact->exact (round (fl* v 100.0))))
-         (neg? (< scaled 0))
-         (abs-s (abs scaled))
-         (whole (quotient abs-s 100))
-         (frac  (remainder abs-s 100)))
-    (string-append (if neg? "-" "")
-                   (number->string whole)
-                   "."
-                   (if (< frac 10) "0" "")
-                   (number->string frac))))
+  (cond
+   ((not (real? x)) "NaN")
+   ((not (finite? x))
+    (cond ((nan? x) "NaN")
+          ((> x 0) "+Inf")
+          (else "-Inf")))
+   (else
+    (let* ((v (exact->inexact x))
+           (scaled (inexact->exact (round (fl* v 100.0))))
+           (neg? (< scaled 0))
+           (abs-s (abs scaled))
+           (whole (if (fixnum? abs-s) (fxquotient abs-s 100) (quotient abs-s 100)))
+           (frac  (if (fixnum? abs-s) (fxremainder abs-s 100) (remainder abs-s 100))))
+      (string-append (if neg? "-" "")
+                     (number->string whole)
+                     "."
+                     (if (fx< frac 10) "0" "")
+                     (number->string frac))))))
+
+(def (algorithm-verification-spec-admissible? spec) => :boolean
+  (and (object? spec)
+       (element? VerificationSpecContract spec)
+       (let ((eng (.@ spec engine)))
+         (and (element? AlgorithmContract eng)
+              (let ((exp-feat (.@ spec expected-feature)))
+                (or (not exp-feat)
+                    (eq? (.@ eng feature-name) exp-feat)))
+              (or (not (.@ spec zero-ffi-required?))
+                  (not (.slot? eng 'zero-ffi?))
+                  (and (.ref eng 'zero-ffi?) #t))
+              (or (not (.@ spec zero-ulp-required?))
+                  (and (.@ eng zero-ulp-exact?) #t))))))
+
+(def (summarize-verification-report report)
+  (if (not (list? report))
+    (list (cons 'contract-ok? #f)
+          (cons 'passed-count 0)
+          (cons 'failed-count 1)
+          (cons 'all-passed? #f))
+    (let* ((c-pair (assq 'contract-ok? report))
+           (c-ok?  (and c-pair (cdr c-pair) #t))
+           (props  (let ((p (assq 'properties report))) (if (and p (list? (cdr p))) (cdr p) '())))
+           (comps  (let ((p (assq 'complexity report))) (if (and p (list? (cdr p))) (cdr p) '())))
+           (benchs (let ((p (assq 'benchmarks report))) (if (and p (list? (cdr p))) (cdr p) '())))
+           (pass-n 0)
+           (fail-n (if c-ok? 0 1)))
+      (for-each (lambda (r)
+                  (if (and (PropertyReport? r) (PropertyReport-passed? r))
+                    (set! pass-n (fx+ pass-n 1))
+                    (set! fail-n (fx+ fail-n 1))))
+                props)
+      (for-each (lambda (r)
+                  (if (and (ComplexityReport? r) (ComplexityReport-passed? r))
+                    (set! pass-n (fx+ pass-n 1))
+                    (set! fail-n (fx+ fail-n 1))))
+                comps)
+      (for-each (lambda (r)
+                  (if (and (BenchmarkReport? r) (BenchmarkReport-passed? r))
+                    (set! pass-n (fx+ pass-n 1))
+                    (set! fail-n (fx+ fail-n 1))))
+                benchs)
+      (list (cons 'contract-ok? c-ok?)
+            (cons 'passed-count pass-n)
+            (cons 'failed-count fail-n)
+            (cons 'all-passed? (and c-ok? (fx= fail-n 0)))))))
 
 (.def (AlgorithmVerificationSpec. self [])
   spec-name: 'unspecified-algorithm-spec
@@ -161,3 +224,19 @@
                   (host-console-displayln "  reason: " (BenchmarkReport-message r)))
                 (check (BenchmarkReport-passed? r) => #t))))))
       (.@ spec benchmarks))))
+
+(.def (AlgorithmVerificationObjectsContract. @ [])
+  contract-name: 'std-testing-algorithm-verification-objects
+  org-spec: "docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org"
+  base-spec: AlgorithmVerificationSpec.
+  spec-admissible?: algorithm-verification-spec-admissible?
+  format-fixed: format-fixed-dec
+  summarize-report: summarize-verification-report)
+
+(force-object AlgorithmVerificationSpec.)
+(force-object AlgorithmVerificationObjectsContract.)
+
+(def (algorithm-verification-objects-sealed?) => :boolean
+  (and (object? AlgorithmVerificationSpec.)
+       (object? AlgorithmVerificationObjectsContract.)
+       (algorithm-verification-spec-admissible? AlgorithmVerificationSpec.)))

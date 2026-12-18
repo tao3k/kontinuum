@@ -21,8 +21,10 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+        :tao3k/kontinuum/std/algorithms/wave-residency-convergence
         :tao3k/kontinuum/profiles/inference/chat-wave-convergence
+        :tao3k/kontinuum/runtime/config/dynamic-config
+        :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding)
 
 (export chat-wave-convergence-pbt-test)
@@ -44,12 +46,12 @@
       (check (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum) => 512)
       (check (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum) => 1536)
       ;; RED-NEG: out-of-range parameters must be rejected
-      (check (chat-wave-convergence-spec-valid? 40 40 6 512 2 76 60 3072 1024) => #f)
-      (check (chat-wave-convergence-spec-valid? 75 80 6 512 2 76 60 3072 1024) => #f)
-      (check (chat-wave-convergence-spec-valid? 75 40 1 512 2 76 60 3072 1024) => #f)
-      (check (chat-wave-convergence-spec-valid? 75 40 6 512 2 90 60 3072 1024) => #f)
-      (check (chat-wave-convergence-spec-valid? 75 40 6 512 2 76 60 1024 1024) => #f)
-      (check (chat-wave-convergence-spec-valid? 75 40 6 512 2 76 60 3072 256) => #f))
+      (check (wave-residency-convergence-spec-valid? 40 40 6 512 2 76 60 3072 1024) => #f)
+      (check (wave-residency-convergence-spec-valid? 75 80 6 512 2 76 60 3072 1024) => #f)
+      (check (wave-residency-convergence-spec-valid? 75 40 1 512 2 76 60 3072 1024) => #f)
+      (check (wave-residency-convergence-spec-valid? 75 40 6 512 2 90 60 3072 1024) => #f)
+      (check (wave-residency-convergence-spec-valid? 75 40 6 512 2 76 60 1024 1024) => #f)
+      (check (wave-residency-convergence-spec-valid? 75 40 6 512 2 76 60 3072 256) => #f))
 
     (test-case "LCC-1 & RED-NEG-LCC-1: Tight-UMA BoundedKl decouples; wide UMA & strict callers couple"
       (check (live-slab-bridge-coupling-admissible? 55 128 0 75) => #f)
@@ -197,4 +199,36 @@
       (check (live-active-wave-free-fill-admissible? #t 4 24 64 2) => #f)
       (check (live-active-wave-free-fill-admissible? #f 1 35 64 2) => #t)
       (check (live-active-wave-free-fill-admissible? #f 1 36 64 2) => #f)
-      (check (live-active-wave-free-fill-admissible? #f 1 40 64 2) => #f))))
+      (check (live-active-wave-free-fill-admissible? #f 1 40 64 2) => #f))
+
+    (test-case "Dynamic Config live reload, shadow promotion, and O(1) rollback drive wave residency convergence"
+      (let ((rt (make-dynamic-config-runtime)))
+        (with-active-serve-dynamic-config rt
+          (lambda ()
+            (refresh-serve-dynamic-config-cache! rt)
+            ;; Baseline active headroom proto satisfies wave-residency-convergence bounds
+            (let ((p0 (active-serve-headroom-proto)))
+              (check (wave-residency-convergence-spec-object-valid? p0) => #t)
+              (check (wave-residency-convergence-b1-admissible-for-config? p0 1 52 128 39322) => #t))
+            ;; Dynamically raise bkl-single-cb-min-cap-pct to 50% and prefill-cold-union-cap to 12 via JSON hot-reload
+            (let-values (((ok1 gen1 _notes1)
+                          (dynamic-config-reload-json!
+                            rt 'headroom
+                            "{\"bkl-single-cb-min-cap-pct\":50,\"prefill-cold-union-cap\":12}"
+                            "<test-dynamic-wave>" hot-swap?: #t)))
+              (check ok1 => #t)
+              (check (fx> gen1 0) => #t)
+              (refresh-serve-dynamic-config-cache! rt)
+              (check (active-headroom-bkl-single-cb-min-cap-pct) => 50)
+              (check (active-headroom-prefill-cold-union-cap) => 12)
+              (let ((p1 (active-serve-headroom-proto)))
+                (check (wave-residency-convergence-spec-object-valid? p1) => #t)
+                ;; 52/128 = 40.6% is now rejected under live 50% dynamic floor, while 64/128 = 50% is admitted!
+                (check (wave-residency-convergence-b1-admissible-for-config? p1 1 52 128 39322) => #f)
+                (check (wave-residency-convergence-b1-admissible-for-config? p1 1 64 128 39322) => #t)))
+            ;; Rollback restores previous generation cleanly
+            (let-values (((rb-ok? _rb-gen _rb-notes) (dynamic-config-rollback! rt 'headroom)))
+              (check rb-ok? => #t))
+            (refresh-serve-dynamic-config-cache! rt)
+            (let ((p2 (active-serve-headroom-proto)))
+              (check (wave-residency-convergence-b1-admissible-for-config? p2 1 52 128 39322) => #t))))))))

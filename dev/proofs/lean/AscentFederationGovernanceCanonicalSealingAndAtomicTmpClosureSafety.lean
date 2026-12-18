@@ -16,6 +16,9 @@
     5. Pure-Scheme emmu-kv non-negative saturating headroom & finite shadow price.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace AscentFederationGovernanceCanonicalSealingAndAtomicTmpClosureSafety
 
 -- ============================================================================
@@ -260,5 +263,16 @@ def safeShadowPriceValid (inputsValid resultFinite : Bool) : Bool :=
 
 theorem shadowPriceFailClosedOnInvalidInputs (resultFinite : Bool) :
     safeShadowPriceValid false resultFinite = true := rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionFederationMetaGovSafetyEntry
+  proves: [
+    peftRejectsNonCanonicalRawByte,
+    dscRejectsShadowKey,
+    atomicRenameLeavesZeroOrphanTmps,
+    saturatingHeadroomNeverExceedsCap
+  ]
 
 end AscentFederationGovernanceCanonicalSealingAndAtomicTmpClosureSafety

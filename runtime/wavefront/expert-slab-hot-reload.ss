@@ -32,7 +32,7 @@
                  single-cb-speculation-admissible? single-cb-batch-admissible? bounded-kl-b1-effective-floor-q16
                  bounded-kl-effective-k-min single-cb-row-floor-q16 single-cb-preseed-slot-count
                  single-cb-select-mode single-cb-mode-a-outcome single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-single-cb-b1-cert-admissible? live-single-cb-mode-a-cert-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
                  ics-bkl-mode-b-max-layer-misses)

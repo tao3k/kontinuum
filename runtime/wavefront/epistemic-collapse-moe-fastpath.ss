@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  bounded-kl-effective-k-min)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-b1-resident-first-prune)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec))

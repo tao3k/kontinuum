@@ -2,17 +2,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 Modular Live IoC Serving Adapter for ADR-0150:
+;;; Plane-3 Modular Live IoC Serving Adapter:
 ;;;   Scheme-First Federated EMMU Merkle Prefix Bloom Inventory Gossip,
 ;;;   Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm.
 ;;;
-;;; Exposes unified `json-proto` Bloom inventory endpoints on Island-2:
+;;; Synchronized with `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
+;;;
+;;; Exposes closed 4-route O(1) LUT `json-proto` Bloom inventory endpoints:
 ;;;   - `GET  /v1/protocols/inventory/telemetry`
 ;;;   - `POST /v1/protocols/inventory/gossip`
 ;;;   - `POST /v1/protocols/inventory/discover-peers`
 ;;;   - `POST /v1/protocols/inventory/prewarm`
 
-(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def force-object object?)
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-role-path?)
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
         :tao3k/kontinuum/runtime/residency/topology-governor
@@ -38,9 +44,25 @@
         make-emmu-federated-bloom-node-dispatcher
         reset-emmu-federated-bloom-serving!
         current-emmu-federated-bloom-mesh
-        dispatch-emmu-federated-bloom-route)
+        dispatch-emmu-federated-bloom-route
+        fbi-route-admitted?
+        EmmuFederatedBloomServingContract.
+        emmu-federated-bloom-serving-sealed?)
 
 (def *fbi-serving-cell* (create-serving-singleton-cell 'fbi-serving-state 3))
+
+(def +fbi-routes-lut+
+  (let ((ht (make-hash-table test: equal?)))
+    (hash-put! ht (cons "GET"  "/v1/protocols/inventory/telemetry") 'telemetry)
+    (hash-put! ht (cons "POST" "/v1/protocols/inventory/gossip") 'gossip)
+    (hash-put! ht (cons "POST" "/v1/protocols/inventory/discover-peers") 'discover)
+    (hash-put! ht (cons "POST" "/v1/protocols/inventory/prewarm") 'prewarm)
+    ht))
+
+(def (fbi-route-admitted? method path) => :boolean
+  (and (string? method)
+       (string? path)
+       (and (hash-get +fbi-routes-lut+ (cons method path)) #t)))
 
 (defstruct EmmuFederatedBloomNodeBundle
   (node-id
@@ -49,9 +71,8 @@
   transparent: #t)
 
 (def (%fbi-json (ok? : :boolean) (code : :fixnum) ht)
-  (let ((cp (hash-copy ht)))
-    (hash-put! cp "ok" ok?)
-    (values code "application/json" (tl-to-json cp))))
+  (hash-put! ht "ok" ok?)
+  (values code "application/json" (tl-to-json ht)))
 
 (def (%fbi-ensure-global-mesh!)
   (let ((cur (serving-cell-peek *fbi-serving-cell*)))
@@ -167,7 +188,7 @@
          peers-list)))
 
 (def (%fbi-handle-gossip mesh body fw-fn)
-  (let ((j (tl-parse-json body)))
+  (let ((j (and (string? body) (tl-parse-json body))))
     (if (not (hash-table? j))
       (%fbi-json #f 400 (hash ("error" "invalid-json-body")))
       (let ((td (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
@@ -178,27 +199,31 @@
           (%fbi-json #f 403 (hash ("error" "tenant-quarantined") ("tenant_domain" td))))
          ((and (list? (hash-get j "broadcast_peers"))
                (pair? (hash-get j "broadcast_peers")))
-          (let* ((ttl (rc-opt-exact-int j "ttl_ms" 30000 0 +rc-max-ts-ms+))
-                 (sms (rc-opt-exact-int j "sent_ms" 1000 0 +rc-max-ts-ms+))
-                 (nms (if (eq? sms 'invalid) 'invalid (rc-opt-exact-int j "now_ms" sms 0 +rc-max-ts-ms+)))
-                 (lhost (%fbi-str j "source_host" (host-default-loopback-address)))
-                 (lport (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
-                 (fkv (rc-opt-exact-int j "free_kv_blocks" 128 0 +rc-max-u32+)))
-            (if (rc-any-invalid? (list ttl sms nms lport fkv))
-              (%fbi-json #f 400 (hash ("error" "invalid-gossip-params")))
-              (let* ((results (%fbi-broadcast-gossip
-                                mesh td ttl sms nms (hash-get j "broadcast_peers")
-                                lhost lport fkv))
-                     (ok-count (let lp ((xs results) (c 0))
-                                 (if (null? xs) c
-                                   (lp (cdr xs) (if (hash-get (car xs) "delivered") (+ c 1) c))))))
-                (%fbi-json #t 200
-                  (hash ("mode" "broadcast")
-                        ("tenant_domain" td)
-                        ("source_node_id" (federated-bloom-mesh-node-id mesh))
-                        ("delivered_count" ok-count)
-                        ("total_targets" (length results))
-                        ("deliveries" results)))))))
+          (if (<= td 0)
+            (%fbi-json #f 403 (hash ("error" "zero-tenant-forbidden")))
+            (let* ((ttl (rc-opt-exact-int j "ttl_ms" 30000 0 +rc-max-ts-ms+))
+                   (sms (rc-opt-exact-int j "sent_ms" 1000 0 +rc-max-ts-ms+))
+                   (nms (if (eq? sms 'invalid) 'invalid (rc-opt-exact-int j "now_ms" sms 0 +rc-max-ts-ms+)))
+                   (lhost (%fbi-str j "source_host" (host-default-loopback-address)))
+                   (lport (rc-opt-exact-int j "source_port" 0 0 +rc-max-port+))
+                   (fkv (rc-opt-exact-int j "free_kv_blocks" 128 0 +rc-max-u32+)))
+              (if (rc-any-invalid? (list ttl sms nms lport fkv))
+                (%fbi-json #f 400 (hash ("error" "invalid-gossip-params")))
+                (let* ((results (%fbi-broadcast-gossip
+                                  mesh td ttl sms nms (hash-get j "broadcast_peers")
+                                  lhost lport fkv)))
+                  (let lp ((xs results) (ok-c 0) (tot 0))
+                    (if (null? xs)
+                      (%fbi-json #t 200
+                        (hash ("mode" "broadcast")
+                              ("tenant_domain" td)
+                              ("source_node_id" (federated-bloom-mesh-node-id mesh))
+                              ("delivered_count" ok-c)
+                              ("total_targets" tot)
+                              ("deliveries" results)))
+                      (lp (cdr xs)
+                          (if (hash-get (car xs) "delivered") (fx+ ok-c 1) ok-c)
+                          (fx+ tot 1)))))))))
          (else
           (let* ((src (%fbi-str j "source_node_id" "peer-unknown"))
                  (shost (%fbi-str j "source_host" (host-default-loopback-address)))
@@ -237,7 +262,7 @@
                         ("policy_bits" 0))))))))))))
 
 (def (%fbi-handle-discover mesh body fw-fn)
-  (let ((j (tl-parse-json body)))
+  (let ((j (and (string? body) (tl-parse-json body))))
     (if (not (hash-table? j))
       (%fbi-json #f 400 (hash ("error" "invalid-json-body")))
       (let ((td (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
@@ -278,7 +303,7 @@
                         ("policy_bits" 0))))))))))))
 
 (def (%fbi-handle-prewarm mesh body fw-fn)
-  (let ((j (tl-parse-json body)))
+  (let ((j (and (string? body) (tl-parse-json body))))
     (if (not (hash-table? j))
       (%fbi-json #f 400 (hash ("error" "invalid-json-body")))
       (let ((td (rc-opt-exact-int j "tenant_domain" 0 0 +rc-max-u32+)))
@@ -379,24 +404,22 @@
        method path body
        mesh: (mesh #f)
        firewall-quarantined?-fn: (fw-fn #f))
-  (let ((m (if (federated-bloom-inventory-mesh? mesh)
-             mesh
-             (%fbi-ensure-global-mesh!))))
-    (cond
-     ((and (string=? method "GET")
-           (string=? path "/v1/protocols/inventory/telemetry"))
-      (%fbi-json #t 200 (%fbi-telemetry-hash m)))
-     ((and (string=? method "POST")
-           (string=? path "/v1/protocols/inventory/gossip"))
-      (%fbi-handle-gossip m body fw-fn))
-     ((and (string=? method "POST")
-           (string=? path "/v1/protocols/inventory/discover-peers"))
-      (%fbi-handle-discover m body fw-fn))
-     ((and (string=? method "POST")
-           (string=? path "/v1/protocols/inventory/prewarm"))
-      (%fbi-handle-prewarm m body fw-fn))
-     (else
-      (%fbi-json #f 404 (hash ("error" "inventory-route-not-found") ("path" path)))))))
+  (let ((route (and (string? method)
+                    (string? path)
+                    (hash-get +fbi-routes-lut+ (cons method path)))))
+    (if (not route)
+      (%fbi-json #f 404 (hash ("error" "inventory-route-not-found")
+                              ("path" (if (string? path) path ""))))
+      (let ((m (if (federated-bloom-inventory-mesh? mesh)
+                 mesh
+                 (%fbi-ensure-global-mesh!))))
+        (case route
+          ((telemetry) (%fbi-json #t 200 (%fbi-telemetry-hash m)))
+          ((gossip)    (%fbi-handle-gossip m body fw-fn))
+          ((discover)  (%fbi-handle-discover m body fw-fn))
+          ((prewarm)   (%fbi-handle-prewarm m body fw-fn))
+          (else (%fbi-json #f 404 (hash ("error" "inventory-route-not-found")
+                                        ("path" path)))))))))
 
 (def (make-emmu-federated-bloom-node-dispatcher
        (bundle : EmmuFederatedBloomNodeBundle)
@@ -410,3 +433,16 @@
         (dispatch-emmu-federated-bloom-route
           method path body mesh: mesh firewall-quarantined?-fn: fw-fn)
         (topo-disp method path body)))))
+
+(.def (EmmuFederatedBloomServingContract. @ [])
+  contract-name: 'emmu-federated-bloom-serving
+  org-spec: "docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org"
+  route-count: 4
+  route-admitted?: fbi-route-admitted?
+  dispatch: dispatch-emmu-federated-bloom-route)
+
+(force-object EmmuFederatedBloomServingContract.)
+
+(def (emmu-federated-bloom-serving-sealed?) => :boolean
+  (and (object? EmmuFederatedBloomServingContract.)
+       (federated-bloom-inventory-sealed?)))

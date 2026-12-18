@@ -20,7 +20,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
         (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy chat-context-multiturn-kv-reuse-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-snapshot-kv-coherent?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog)

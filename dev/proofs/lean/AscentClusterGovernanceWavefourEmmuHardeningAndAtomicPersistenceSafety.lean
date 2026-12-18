@@ -9,6 +9,9 @@ Wave-4 EMMU-KV Hardening, and Atomic Control-Plane Persistence.
 30 public theorems, 0 private theorems, 0 digits in theorem names.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.AscentClusterGovernanceWavefourEmmuHardeningAndAtomicPersistence
 
 structure NodeState where
@@ -242,5 +245,16 @@ theorem monotonicAtomicSeqDistinctPaths (pid seqA seqB : Nat) (h : seqA < seqB) 
   right
   simp [bne_iff_ne]
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuFederatedBloomInventorySafetyEntry
+  proves: [
+    ringCreateExceedingCapRejected,
+    ringEnqueueAfterDestroyRejected,
+    ringFreshDequeueRejectsStaleEpoch,
+    pathTraversalSegmentRejected
+  ]
 
 end Kontinuum.AscentClusterGovernanceWavefourEmmuHardeningAndAtomicPersistence

@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure ect-short-fpv-single-cb-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
         "device-program.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-hot-reload.ss")

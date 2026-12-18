@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-federated-bloom-inventory-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_federated_bloom_inventory_safety_spec.qnt",
+  "main": "runtime_emmu_federated_bloom_inventory_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/federated-bloom-inventory.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bloom-256-gossip-and-prewarm-corner",
+      "predicate": "bloomBits == 256 and maxPrewarmBlocks == 64 and acceptedEpoch >= 2 and plannedBlocks >= 16 and not(zeroTenantAdmitted) and not(tamperOrStaleAdmitted) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tenant-tamper-or-stale-admit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "zero-tenant-or-tampered-seal-admit",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-federated-bloom-inventory-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -10,7 +10,7 @@
         "requirePooContract": true,
         "requireBatchInv": false,
         "requireFormalProof": false,
-        "catalogCount": 14,
+        "catalogCount": 19,
         "unsafeObserved": false
       }
     },

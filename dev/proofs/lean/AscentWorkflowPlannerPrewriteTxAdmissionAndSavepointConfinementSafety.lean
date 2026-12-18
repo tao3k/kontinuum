@@ -5,6 +5,9 @@
 -- Ascent Stratified Workflow-DAG Planner, Pre-Write Tx Patch-DAG Admission,
 -- Savepoint Workspace Confinement & Bounded TCP Frame/fan-out Oracle Hardening.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.AscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinementSafety
 
 /-- Workflow schedule cross-oracle outcome. -/
@@ -272,5 +275,16 @@ theorem fanoutTmpSequenceInjective (a b : Nat) (h : nextFanoutTmpSeq a = nextFan
 theorem productionPhaseHygieneSatisfied :
     phaseHygieneValid productionPhaseHygiene = true := by
   rfl
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingObjectsSafetyEntry
+  proves: [
+    savepointRejectsEmptyStack,
+    savepointRejectsUnsafeRel,
+    tcpFrameRejectsZeroLength,
+    fanoutTmpSequenceStrictlyIncreasing
+  ]
 
 end Kontinuum.AscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinementSafety

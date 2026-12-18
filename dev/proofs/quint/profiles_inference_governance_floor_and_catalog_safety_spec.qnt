@@ -22,7 +22,7 @@ module profiles_inference_governance_floor_and_catalog_safety_spec {
     requirePooContract' = true,
     requireBatchInv' = false,
     requireFormalProof' = false,
-    catalogCount' = 14,
+    catalogCount' = 19,
     unsafeObserved' = false,
   }
 
@@ -39,8 +39,8 @@ module profiles_inference_governance_floor_and_catalog_safety_spec {
       requirePooContract' = true,
       requireBatchInv' = bi,
       requireFormalProof' = fp,
-      catalogCount' = 14,
-      unsafeObserved' = if (bt < 0 or bt > 2 or kt < 0 or kt > 2 or not(requirePooContract) or catalogCount != 14) true else unsafeObserved,
+      catalogCount' = 19,
+      unsafeObserved' = if (bt < 0 or bt > 2 or kt < 0 or kt > 2 or not(requirePooContract) or catalogCount != 19) true else unsafeObserved,
     }
   }
 
@@ -51,5 +51,5 @@ module profiles_inference_governance_floor_and_catalog_safety_spec {
     backendTierId >= 0 and backendTierId <= 2 and
     kvTieringId >= 0 and kvTieringId <= 2 and
     requirePooContract and
-    catalogCount == 14
+    catalogCount == 19
 }

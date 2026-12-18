@@ -10,6 +10,9 @@
     4. Complete Atomic Persistent Writer Closure across Server & Residency (REQ-JPROTO-109)
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumAscentTrafficGovernanceCanonicalCartridgeSealingAndAtomicResidencyHardening
 
 -- ============================================================================
@@ -276,5 +279,16 @@ theorem atomic_write_flushed_rename_never_partial (tc rn fc : Bool) :
 theorem atomic_write_failed_rename_never_partial (tc fl fc : Bool) :
     atomicReaderSeesPartial { tempCreated := tc, flushed := fl, renamed := false, finallyCleaned := fc } = false := by
   simp [atomicReaderSeesPartial]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuFbiServingSafetyEntry
+  proves: [
+    unsigned_bound_rejects_overflow,
+    ticket_acquire_fail_closed_at_cap,
+    atomic_write_zero_orphans_on_rename,
+    atomic_write_flushed_rename_never_partial
+  ]
 
 end KontinuumAscentTrafficGovernanceCanonicalCartridgeSealingAndAtomicResidencyHardening

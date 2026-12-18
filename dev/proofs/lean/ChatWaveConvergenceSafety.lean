@@ -7,7 +7,7 @@ Formal Verification of Live Interactive Sparse-MoE Chat Wave Convergence
 
 Unbounded universal safety theorems (`LCC-1..8`) and constructive adversarial
 counterexample refutations (`[RED-NEG-LCC-1..8]`) bound 1-to-1 to:
-  - `std/algorithms/chat-wave-convergence-policy.ss`
+  - `std/algorithms/wave-residency-convergence.ss`
   - `profiles/inference/chat-wave-convergence.ss`
   - `profiles/inference/specs/chat-wave-convergence-default.json`
   - `kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles.ss`
@@ -32,7 +32,7 @@ def defaultEnvWarnSharePct : Nat := 60
 def defaultEnvOsSafetyFloorMib : Nat := 3072
 def defaultBreakerHeadroomMib : Nat := 1024
 
-/-- JSON-Prototype parameter contract validity predicate (`chat-wave-convergence-spec-valid?`). -/
+/-- JSON-Prototype parameter contract validity predicate (`wave-residency-convergence-spec-valid?`). -/
 def lccSpecValid
     (exactMinPct bklMinPct coldUnionCap pfChunkCap specMinDl
      cleanSharePct warnSharePct osFloorMib brkHeadroomMib : Nat) : Bool :=

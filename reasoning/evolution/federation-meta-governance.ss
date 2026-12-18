@@ -2,9 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Domain Module: `Runtime.evolution` — Cross-Domain Meta-Governance
+;;; Top-Level Domain Module: `Reasoning.evolution` — Cross-Domain Meta-Governance
 ;;; & Federated SLA Self-Healing Orchestration
-;;; (`runtime/evolution/federation-meta-governance.ss`).
+;;; (`reasoning/evolution/federation-meta-governance.ss`).
+;;;
+;;; Synchronized with `docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Architecture:
 ;;;   1. Domain 13 (`EvolvableFederationMetaGovernancePolicy.`):
@@ -59,9 +62,16 @@
         meta-governor-quarantine-drops
         meta-governor-seal-override-drops
         meta-governor-defederated-drops
-        meta-governor-co-evolve!)
+        meta-governor-co-evolve!
+        meta-governor-policy-safe?
+        meta-governor-classify-incident
+        FederationMetaGovernanceContract.
+        federation-meta-governance-sealed?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .o .@ force-object object?)
+        :std/sync/atomic
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
@@ -82,14 +92,15 @@
 ;; ============================================================================
 
 (def (%non-empty-str? s)
-  (and (string? s) (> (string-length s) 0)))
+  (and (string? s) (fx> (string-length s) 0)))
 
-(def (%list-has-str? xs target)
-  (let lp ((cur xs))
+(def (meta-governor-classify-incident obs-ms budget-ms has-byzantine?)
+  (let ((breach? (> obs-ms budget-ms)))
     (cond
-     ((null? cur) #f)
-     ((equal? (car cur) target) #t)
-     (else (lp (cdr cur))))))
+     ((and has-byzantine? breach?) "critical-compound")
+     (has-byzantine? "high-byzantine")
+     (breach? "high-sla-breach")
+     (else "advisory"))))
 
 ;; ============================================================================
 ;; 2. Domain 13 Declarative POO Prototype & `json-proto` Policy Contract
@@ -199,6 +210,31 @@
 ;; 4. Domain 13 Online Evolution Evaluator
 ;; ============================================================================
 
+(def (meta-governor-policy-safe? cand) => :boolean
+  (and (object? cand)
+       (let* ((tail-ms  (.@ cand sla_tail_budget_ms))
+              (byz-thr  (.@ cand byzantine_defed_threshold))
+              (co-trig  (.@ cand co_evolve_trigger_incidents))
+              (cool-ms  (.@ cand healing_cooldown_ms))
+              (res-pct  (.@ cand cross_bridge_sla_reserve_pct))
+              (mtls?    (.@ cand require_mtls_meta_control))
+              (ucan?    (.@ cand require_ucan_meta_authority))
+              (no-ovr?  (.@ cand forbid_unilateral_seal_override))
+              (no-q?    (.@ cand forbid_quarantined_coordinator))
+              (no-df?   (.@ cand forbid_defederated_sla_export))
+              (no-xt?   (.@ cand forbid_cross_tenant_sla_bleed))
+              (max-ls   (.@ cand max_healing_slab_loss))
+              (par      (.@ cand require_parity_pct))
+              (drf      (.@ cand max_drift_ppm))
+              (mem      (.@ cand max_phys_mb)))
+         (and mtls? ucan? no-ovr? no-q? no-df? no-xt?
+              (= max-ls 0) (= par 100) (= drf 0) (<= mem 512)
+              (>= tail-ms 30) (<= tail-ms 100)
+              (>= byz-thr 2) (<= byz-thr 4)
+              (>= co-trig 1) (<= co-trig 4)
+              (>= cool-ms 100) (<= cool-ms 600)
+              (>= res-pct 10) (<= res-pct 35)))))
+
 (def (%make-meta-governance-evaluator incidents byz-contained slabs-healed defed-trips)
   (let* ((inc-bonus  (min 160 (* (max 0 incidents) 45)))
          (byz-bonus  (min 180 (* (max 0 byz-contained) 55)))
@@ -210,23 +246,7 @@
              (co-trig  (.@ cand co_evolve_trigger_incidents))
              (cool-ms  (.@ cand healing_cooldown_ms))
              (res-pct  (.@ cand cross_bridge_sla_reserve_pct))
-             (mtls?    (.@ cand require_mtls_meta_control))
-             (ucan?    (.@ cand require_ucan_meta_authority))
-             (no-ovr?  (.@ cand forbid_unilateral_seal_override))
-             (no-q?    (.@ cand forbid_quarantined_coordinator))
-             (no-df?   (.@ cand forbid_defederated_sla_export))
-             (no-xt?   (.@ cand forbid_cross_tenant_sla_bleed))
-             (max-ls   (.@ cand max_healing_slab_loss))
-             (par      (.@ cand require_parity_pct))
-             (drf      (.@ cand max_drift_ppm))
-             (mem      (.@ cand max_phys_mb))
-             (safe?    (and mtls? ucan? no-ovr? no-q? no-df? no-xt?
-                            (= max-ls 0) (= par 100) (= drf 0) (<= mem 512)
-                            (>= tail-ms 30) (<= tail-ms 100)
-                            (>= byz-thr 2) (<= byz-thr 4)
-                            (>= co-trig 1) (<= co-trig 4)
-                            (>= cool-ms 100) (<= cool-ms 600)
-                            (>= res-pct 10) (<= res-pct 35)))
+             (safe?    (meta-governor-policy-safe? cand))
              ;; Peak operational sweet spots:
              ;;   sla_tail_budget_ms ~ 50ms, byzantine_defed_threshold = 2,
              ;;   co_evolve_trigger_incidents <= 2, healing_cooldown_ms ~ 200..300ms,
@@ -298,13 +318,14 @@
    tenant-slas              ;; hash: tenant-id -> %tenant-sla-entry
    contained-dids           ;; hash: did -> #t
    incident-reports         ;; list of CompoundIncidentReport
-   byzantine-contained      ;; integer
-   slabs-healed             ;; integer
-   defederated-trips        ;; integer
-   cross-tenant-drops       ;; integer
-   quarantine-drops         ;; integer
-   seal-override-drops      ;; integer
-   defederated-drops        ;; integer
+   incident-count-b         ;; atomic-fxbox (O(1) incident count)
+   byzantine-contained      ;; atomic-fxbox
+   slabs-healed             ;; atomic-fxbox
+   defederated-trips        ;; atomic-fxbox
+   cross-tenant-drops       ;; atomic-fxbox
+   quarantine-drops         ;; atomic-fxbox
+   seal-override-drops      ;; atomic-fxbox
+   defederated-drops        ;; atomic-fxbox
    mtx)
   transparent: #t)
 
@@ -321,7 +342,9 @@
   (make-%meta-governor
     host wire-node overlay ledger lsubc pol dir mesh worker dpol
     (make-hash-table) (make-hash-table) '()
-    0 0 0 0 0 0 0
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-completion-fifo-gate 'federation-meta-governor)))
 
 (def (%with-gov-lock gov thunk)
@@ -341,25 +364,25 @@
   (%with-gov-lock gov (lambda () (%meta-governor-incident-reports gov))))
 
 (def (meta-governor-byzantine-contained gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-byzantine-contained gov))))
+  (atomic-fxbox-ref (%meta-governor-byzantine-contained gov) (memory-order acquire)))
 
 (def (meta-governor-slabs-healed gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-slabs-healed gov))))
+  (atomic-fxbox-ref (%meta-governor-slabs-healed gov) (memory-order acquire)))
 
 (def (meta-governor-defederated-trips gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-defederated-trips gov))))
+  (atomic-fxbox-ref (%meta-governor-defederated-trips gov) (memory-order acquire)))
 
 (def (meta-governor-cross-tenant-drops gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-cross-tenant-drops gov))))
+  (atomic-fxbox-ref (%meta-governor-cross-tenant-drops gov) (memory-order acquire)))
 
 (def (meta-governor-quarantine-drops gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-quarantine-drops gov))))
+  (atomic-fxbox-ref (%meta-governor-quarantine-drops gov) (memory-order acquire)))
 
 (def (meta-governor-seal-override-drops gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-seal-override-drops gov))))
+  (atomic-fxbox-ref (%meta-governor-seal-override-drops gov) (memory-order acquire)))
 
 (def (meta-governor-defederated-drops gov)
-  (%with-gov-lock gov (lambda () (%meta-governor-defederated-drops gov))))
+  (atomic-fxbox-ref (%meta-governor-defederated-drops gov) (memory-order acquire)))
 
 (def (meta-governor-register-tenant-sla! gov tenant-id authorized-did
                                          tail-budget-ms: (budget-ms 60))
@@ -400,6 +423,7 @@
     (lambda ()
       (set! (%meta-governor-incident-reports gov)
             (cons rep (%meta-governor-incident-reports gov)))))
+  (atomic-fxbox-fetch-add! (%meta-governor-incident-count-b gov) 1 (memory-order release))
   rep)
 
 (def (%host-did host)
@@ -417,9 +441,8 @@
   (%host-disconnect-peer! (%meta-governor-host gov) peer-did)
   (%with-gov-lock gov
     (lambda ()
-      (hash-put! (%meta-governor-contained-dids gov) peer-did #t)
-      (set! (%meta-governor-byzantine-contained gov)
-            (+ (%meta-governor-byzantine-contained gov) 1))))
+      (hash-put! (%meta-governor-contained-dids gov) peer-did #t)))
+  (atomic-fxbox-fetch-add! (%meta-governor-byzantine-contained gov) 1 (memory-order release))
   #t)
 
 ;; ============================================================================
@@ -450,17 +473,10 @@
                (budget-ms (if t-entry
                             (min (.@ pol sla_tail_budget_ms) (%tenant-sla-entry-tail-budget-ms t-entry))
                             (.@ pol sla_tail_budget_ms)))
-               (severity  (cond
-                           ((and (pair? byz-specs) (> obs-ms budget-ms)) "critical-compound")
-                           ((pair? byz-specs) "high-byzantine")
-                           ((> obs-ms budget-ms) "high-sla-breach")
-                           (else "advisory"))))
+               (severity  (meta-governor-classify-incident obs-ms budget-ms (pair? byz-specs))))
           ;; Gate 0a: Unilateral frozen-slot seal override forbidden (`0` B SRFI-226)
           (when (and tamper? (.@ pol forbid_unilateral_seal_override))
-            (%with-gov-lock gov
-              (lambda ()
-                (set! (%meta-governor-seal-override-drops gov)
-                      (+ (%meta-governor-seal-override-drops gov) 1))))
+            (atomic-fxbox-fetch-add! (%meta-governor-seal-override-drops gov) 1 (memory-order release))
             (abort-to-control-prompt gov-tag
               (%record-incident! gov
                 (%make-incident-report
@@ -469,10 +485,7 @@
           ;; Gate 0b: Quarantined or UCAN-revoked coordinator forbidden (`0` B SRFI-226)
           (when (and (.@ pol forbid_quarantined_coordinator)
                      (not (%coordinator-admissible? gov trigger-did)))
-            (%with-gov-lock gov
-              (lambda ()
-                (set! (%meta-governor-quarantine-drops gov)
-                      (+ (%meta-governor-quarantine-drops gov) 1))))
+            (atomic-fxbox-fetch-add! (%meta-governor-quarantine-drops gov) 1 (memory-order release))
             (abort-to-control-prompt gov-tag
               (%record-incident! gov
                 (%make-incident-report
@@ -483,10 +496,7 @@
                      t-entry
                      (not (string=? trigger-did host-did))
                      (not (string=? trigger-did (%tenant-sla-entry-authorized-did t-entry))))
-            (%with-gov-lock gov
-              (lambda ()
-                (set! (%meta-governor-cross-tenant-drops gov)
-                      (+ (%meta-governor-cross-tenant-drops gov) 1))))
+            (atomic-fxbox-fetch-add! (%meta-governor-cross-tenant-drops gov) 1 (memory-order release))
             (abort-to-control-prompt gov-tag
               (%record-incident! gov
                 (%make-incident-report
@@ -496,10 +506,7 @@
           (when (and (.@ pol forbid_defederated_sla_export)
                      foreign-exp?
                      (string=? life "defederated-sovereign"))
-            (%with-gov-lock gov
-              (lambda ()
-                (set! (%meta-governor-defederated-drops gov)
-                      (+ (%meta-governor-defederated-drops gov) 1))))
+            (atomic-fxbox-fetch-add! (%meta-governor-defederated-drops gov) 1 (memory-order release))
             (abort-to-control-prompt gov-tag
               (%record-incident! gov
                 (%make-incident-report
@@ -527,10 +534,7 @@
                 (ensemble-defederate!
                   (%meta-governor-overlay gov)
                   "meta-governor-byzantine-threshold-exceeded")
-                (%with-gov-lock gov
-                  (lambda ()
-                    (set! (%meta-governor-defederated-trips gov)
-                          (+ (%meta-governor-defederated-trips gov) 1)))))
+                (atomic-fxbox-fetch-add! (%meta-governor-defederated-trips gov) 1 (memory-order release)))
 
               ;; Step 3: Lossless Bit-31 Delta Hotspot Pre-Staging / Standby Healing
               (let-values (((healed-n skipped-n heal-ok? zloss?)
@@ -561,10 +565,7 @@
                                         (and (.@ h ok) (= (+ sn sk) (length hot-slabs))))))
                              (else (values 0 0 #t #t)))))
                 (when (> healed-n 0)
-                  (%with-gov-lock gov
-                    (lambda ()
-                      (set! (%meta-governor-slabs-healed gov)
-                            (+ (%meta-governor-slabs-healed gov) healed-n)))))
+                  (atomic-fxbox-fetch-add! (%meta-governor-slabs-healed gov) healed-n (memory-order release)))
                 ;; Guard against slab loss (`max_healing_slab_loss == 0`)
                 (when (not zloss?)
                   (abort-to-control-prompt gov-tag
@@ -660,8 +661,7 @@
                                sync-wire-nodes:   (sync-nodes '())
                                force:             (force? #f))
   (let* ((pol     (meta-governor-policy gov))
-         (reps    (meta-governor-incident-reports gov))
-         (inc-cnt (length reps))
+         (inc-cnt (atomic-fxbox-ref (%meta-governor-incident-count-b gov) (memory-order acquire)))
          (byz-cnt (meta-governor-byzantine-contained gov))
          (heal-n  (meta-governor-slabs-healed gov))
          (def-n   (meta-governor-defederated-trips gov)))
@@ -729,3 +729,20 @@
                           rollback_bytes:      rb
                           wire_sync_promoted:  prom-sum
                           reason:              "meta-governance-co-evolved-and-synced"))))))))
+
+(.def (FederationMetaGovernanceContract. @ [])
+  contract-name: 'federation-meta-governance
+  org-spec: "docs/40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org"
+  policy-safe?: meta-governor-policy-safe?
+  classify-incident: meta-governor-classify-incident
+  default-policy: EvolvableFederationMetaGovernancePolicy.)
+
+(force-object FederationMetaGovernancePolicy.)
+(force-object EvolvableFederationMetaGovernancePolicy.)
+(force-object FederationMetaGovernanceContract.)
+
+(def (federation-meta-governance-sealed?) => :boolean
+  (and (object? FederationMetaGovernancePolicy.)
+       (object? EvolvableFederationMetaGovernancePolicy.)
+       (object? FederationMetaGovernanceContract.)
+       (meta-governor-policy-safe? EvolvableFederationMetaGovernancePolicy.)))

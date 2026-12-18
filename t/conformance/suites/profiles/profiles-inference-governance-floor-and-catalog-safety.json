@@ -7,7 +7,7 @@
     "profiles/inference/objects.ss"
   ],
   "fault": {
-    "anchor": "unsafeObserved' = if (bt < 0 or bt > 2 or kt < 0 or kt > 2 or not(requirePooContract) or catalogCount != 14) true else unsafeObserved,",
+    "anchor": "unsafeObserved' = if (bt < 0 or bt > 2 or kt < 0 or kt > 2 or not(requirePooContract) or catalogCount != 19) true else unsafeObserved,",
     "mutant": "unsafeObserved' = true,"
   },
   "adversarialGoals": [

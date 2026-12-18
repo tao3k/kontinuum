@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-handoff-midturn-swap-admissible? live-handoff-free-fill-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         "device-program.ss"

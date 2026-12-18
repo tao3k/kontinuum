@@ -42,7 +42,7 @@
                  gpu-prog-pos gpu-prog-max-seq
                  gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves gpu-prog-run-step!)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-slab-bridge-coupling-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver

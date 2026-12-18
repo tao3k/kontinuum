@@ -11,6 +11,9 @@ Strictly zero incomplete placeholders, zero external assumptions, and zero
 ASCII digits in theorem identifiers (30 public theorems).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace AscentTenantHealthGovernanceCanonicalTimelineSealingAndWavefiveEmmuHardeningSafety
 
 -- ============================================================================
@@ -295,5 +298,16 @@ theorem phaseOneHundredSixClosedSystemSound :
     layeringInvariantHolds ⟨0, true, true, true, true⟩ ∧
     atomicEvolutionSafe ⟨0, true, true, true, true⟩ = true := by
   exact ⟨⟨rfl, rfl⟩, rfl⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdAlgorithmsWaveResidencyConvergenceSafetyEntry
+  proves: [
+    arenaClosedFirewallCannotReset,
+    destroyedTableRejectsMutation,
+    uniqueTempSeqStrictlyIncreases,
+    atomicEvolutionRequiresCleanupAndUnlock
+  ]
 
 end AscentTenantHealthGovernanceCanonicalTimelineSealingAndWavefiveEmmuHardeningSafety

@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
-        (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy live-topic-shift-reclaim-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-topic-shift-reclaim-admissible?)
         (only-in :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
                  hf-sediment-pre-mount-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate

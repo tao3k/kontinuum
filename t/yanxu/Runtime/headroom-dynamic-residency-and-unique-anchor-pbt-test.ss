@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/dynamic-config-coupled
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
+        :tao3k/kontinuum/std/algorithms/wave-residency-convergence
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy)
 

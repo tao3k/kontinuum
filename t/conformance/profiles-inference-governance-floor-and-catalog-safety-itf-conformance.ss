@@ -96,8 +96,12 @@
 
     ;; 4. Model profile catalog uniqueness, canonical keys, aliases, and strict fail-closed lookup
     (cf-assert-true! "catalog-unique" (model-profile-catalog-unique-keys?))
+    (cf-assert-true!  "ckpt-dir-ok"   (string=? (model-profile-checkpoint-dir (.o checkpoint-dir: "ckpt/a")) "ckpt/a"))
+    (cf-assert-false! "ckpt-dir-emp"  (model-profile-checkpoint-dir (.o checkpoint-dir: "")))
+    (cf-assert-true!  "dh-rel-ok"     (string=? (model-profile-decision-head-relpath (.o checkpoint-dir: "ckpt/a" decision-head-file: "head.bin")) "ckpt/a/head.bin"))
+    (cf-assert-false! "dh-rel-emp"    (model-profile-decision-head-relpath (.o checkpoint-dir: "ckpt/a" decision-head-file: "")))
     (let ((keys (list-model-profiles)))
-      (cf-assert-eq! "catalog-len" (length keys) 14)
+      (cf-assert-eq! "catalog-len" (length keys) 19)
       (for-each (lambda (k)
                   (let ((p (resolve-model-profile/strict k)))
                     (cf-assert-true! "cat-obj" (object? p))))
