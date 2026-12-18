@@ -30,6 +30,7 @@
   gguf-mmap-store-has-tensor?
   gguf-mmap-store-tensor-info
   gguf-mmap-store-tensor-span
+  gguf-mmap-store-total-bytes
   gguf-mmap-store-read-bytes! gguf-mmap-store-fault-count reset-gguf-mmap-store-fault-count!)
 
 (def *gguf-mmap-store-fault-count* (make-atomic-fxbox 0))
@@ -287,6 +288,20 @@
                       (when sh (set! shards (append shards (list sh)))))
                     (slp (fx+ k 1))))))))
         (make-gguf-mmap-store (list->vector shards) metas tensors)))))
+
+(def (gguf-mmap-store-total-bytes store)
+  (if (not (gguf-mmap-store? store))
+    0
+    (let* ((shs (gguf-mmap-store-shards store))
+           (n   (vector-length shs)))
+      (let lp ((i 0) (acc 0))
+        (if (fx>= i n)
+          acc
+          (let ((sh (vector-ref shs i)))
+            (lp (fx+ i 1)
+                (if (gguf-file-shard? sh)
+                  (+ acc (gguf-file-shard-fsize sh))
+                  acc))))))))
 
 (def (gguf-mmap-store-close! store)
   (when (gguf-mmap-store? store)

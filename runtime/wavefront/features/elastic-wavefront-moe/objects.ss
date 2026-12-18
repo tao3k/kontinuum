@@ -7,7 +7,8 @@
 (import (only-in :clan/poo/object .o object?)
         "./moe.ss"
         "./slab-convergence.ss"
-        "./grouped-gemm-policy.ss")
+        "./grouped-gemm-policy.ss"
+        "./fastpath-and-overram-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports
         EnableDecodeElasticWavefrontMoe)
@@ -24,7 +25,8 @@
       (cosine-sim-milli := f32vector-cosine-sim-milli)
       (contract-admitted? := idwr-elastic-wavefront-admitted?)
       (SlabConvergencePolicy. := SlabConvergencePolicy.)
-      (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)))
+      (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)
+      (WavefrontFastPathOverRamPolicy. := WavefrontFastPathOverRamPolicy.)))
 
 (def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
   (.o (:: self inherited)

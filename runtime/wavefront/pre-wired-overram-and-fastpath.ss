@@ -1,0 +1,315 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+;;;
+;;; Sibling Fail-Closed Fast-Path Integrity Verifier (`AR-10`, `FI-1..FI-4`) &
+;;; Over-RAM SSD-I/O Roofline Prefill Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
+;;; for `pre-wired-expert-slab-driver`.
+;;;
+;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `std/` additions, ZERO `Chat`/`Live` naming.
+
+(import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
+                 host-console-error-port)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+                 WavefrontFastPathOverRamPolicy.
+                 current-wavefront-strict-fastpath?
+                 wavefront-fastpath-contract-verdict
+                 wavefront-over-ram-regime?
+                 wavefront-over-ram-prefill-cold-cap
+                 wavefront-over-ram-prefill-compact-safe?
+                 wavefront-over-ram-ssd-read-mib
+                 wavefront-over-ram-ssd-wall-ms)
+        "gguf-mmap-store.ss"
+        "device-program.ss"
+        "expert-slab-hot-reload.ss"
+        "expert-slab-split-ind.ss"
+        "pre-wired-transient-staging.ss"
+        "pre-wired-split-moe-ops.ss"
+        "pre-wired-grouped-gemm-dispatch.ss")
+
+(export
+  (struct-out pre-wired-fastpath-overram-ctx)
+  pre-wired-finalize-fastpath-and-overram!
+  pre-wired-overram-prefill-compact!
+  pre-wired-fastpath-overram-stats)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(defstruct pre-wired-fastpath-overram-ctx
+  ((fp-certified?        : :boolean)
+   (fp-verdict           : :symbol)
+   (ind-ready?           : :boolean)
+   (grouped-gemm-ready?  : :boolean)
+   (gated-rec-ready?     : :boolean)
+   (missing-psos         : :list)
+   (over-ram?            : :boolean)
+   (model-file-mib       : :fixnum)
+   (host-ram-mib         : :fixnum)
+   (prefill-cold-cap     : :fixnum)
+   (compact-waves        : :fixnum)
+   (compact-pruned-rows  : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#pre-wired-fastpath-overram-ctx)
+
+(def (%expected-ind-gu-name (sp? : :boolean) (gt : :fixnum))
+  (if sp?
+    (case gt ((2) "mg_moe_gu_split_ind_q4_0") ((8) "mg_moe_gu_split_ind_q8_0")
+             ((12) "mg_moe_gu_split_ind_q4_k") ((13) "mg_moe_gu_split_ind_q5_k")
+             ((23) "mg_moe_gu_split_ind_iq4xs") (else #f))
+    (case gt ((2) "mg_moe_gu_ind_q4_0") ((12) "mg_moe_gu_ind_q4_k") (else #f))))
+
+(def (%expected-ind-dn-name (dt : :fixnum))
+  (case dt ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0")
+           ((8) "mg_moe_down_ind_q8_0") ((12) "mg_moe_down_ind_q4_k")
+           ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k") (else #f)))
+
+(def (%expected-gg-gu-name (sp? : :boolean) (gt : :fixnum))
+  (if sp?
+    (case gt ((2) "mg_moe_gu_split_camx_wave_q4_0") ((8) "mg_moe_gu_split_camx_wave_q8_0")
+             ((12) "mg_moe_gu_split_camx_wave_q4_k") ((13) "mg_moe_gu_split_camx_wave_q5_k")
+             ((23) "mg_moe_gu_split_camx_wave_iq4xs") (else #f))
+    (case gt ((2) "mg_moe_gu_camx_wave_q4_0") ((12) "mg_moe_gu_camx_wave_q4_k") (else #f))))
+
+(def (%expected-gg-dn-name (dt : :fixnum))
+  (case dt ((2) "mg_moe_dn_camx_wave_q4_0") ((6) "mg_moe_dn_camx_wave_q5_0")
+           ((8) "mg_moe_dn_camx_wave_q8_0") ((12) "mg_moe_dn_camx_wave_q4_k")
+           ((13) "mg_moe_dn_camx_wave_q5_k") (else #f)))
+
+(def (%add-unique (x : :string) (xs : :list))
+  (if (member x xs) xs (cons x xs)))
+
+(def (%diagnose-missing-fastpath-psos
+       prog (nl : :fixnum) (lays : :vector)
+       (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure))
+  (let ((has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+        (has-ple? (and (gpu-prog-has-ple? prog) #t))
+        (ind-req? #t)
+        (gg-req?  #t)
+        (miss     '()))
+    (let ((chk! (lambda (nm)
+                  (when (and nm (fx< (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0) 0))
+                    (set! miss (%add-unique nm miss))))))
+      (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+        (let* ((ly  (vector-ref lays l))
+               (sp? (and (split?-fn ly) #t))
+               (gt  (:- (gu-t-fn ly) :fixnum))
+               (dt  (:- (dn-t-fn ly) :fixnum))
+               (ig  (%expected-ind-gu-name sp? gt))
+               (id  (%expected-ind-dn-name dt))
+               (gg  (%expected-gg-gu-name sp? gt))
+               (gd  (%expected-gg-dn-name dt)))
+          (if (and ig id) (begin (chk! ig) (chk! id)) (set! ind-req? #f))
+          (if (and gg gd) (begin (chk! gg) (chk! gd)) (set! gg-req? #f))))
+      (when gg-req? (chk! "mg_moe_coalesce_wave_buckets"))
+      (when has-rec?
+        (chk! "mg_gdn_conv1d_silu_b")
+        (chk! "mg_gdn_conv1d_silu_b_gated")
+        (chk! "mg_gdn_recurrence_b1")
+        (chk! "mg_gdn_recurrence_b1_gated")
+        (when has-ple?
+          (chk! "mg_ple_gate_and_conv_b")
+          (chk! "mg_ple_gate_and_conv_b_gated")))
+      (values ind-req? gg-req? has-rec? (reverse miss)))))
+
+;; Finalize fail-closed Fast-Path Integrity (`AR-10` / `FI-1..FI-4`) and
+;; exact multi-shard Over-RAM Roofline context (`OR-1..OR-4`).
+(def (pre-wired-finalize-fastpath-and-overram!
+       prog store (stg : pre-wired-transient-staging) stg-up gg-ctx
+       (nl : :fixnum) (E : :fixnum) (sbyte : :integer) (dkvmib : :fixnum)
+       (lays : :vector)
+       (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure))
+  => pre-wired-fastpath-overram-ctx
+  (let* ((pol     WavefrontFastPathOverRamPolicy.)
+         (sp0?    (and (fx> nl 0) (split?-fn (vector-ref lays 0)) #t))
+         (ind-t   (if sp0?
+                    (and (pre-wired-split-up-staging? stg-up)
+                         (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
+                    (pre-wired-transient-staging-ind-table stg)))
+         (ind-ok? (if sp0? (expert-slab-split-ind-table? ind-t) (expert-slab-ind-table? ind-t)))
+         (gg-ok?  (pre-wired-grouped-gemm-ctx? gg-ctx))
+         (has-r?  (and (gpu-prog-has-recurrent? prog) #t))
+         (grec-ok? (or (not has-r?)
+                       (and (expert-slab-split-ind-table? ind-t)
+                            (expert-slab-split-ind-table-gated-rec-ready?
+                              (:- ind-t expert-slab-split-ind-table))))))
+    (let-values (((ind-req? gg-req? gated-req? miss)
+                  (if (and ind-ok? gg-ok? grec-ok?)
+                    (values #t #t has-r? '())
+                    (%diagnose-missing-fastpath-psos prog nl lays split?-fn gu-t-fn dn-t-fn))))
+      (let* ((strict?  (and (current-wavefront-strict-fastpath?)
+                            (.@ pol require-fast-path-contract)
+                            #t))
+             (verdict  (wavefront-fastpath-contract-verdict
+                         strict? ind-req? ind-ok? gg-req? gg-ok? gated-req? grec-ok? (length miss)))
+             (store-b  (gguf-mmap-store-total-bytes store))
+             (est-b    (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576)))
+             (tot-b    (max store-b est-b))
+             (fmib     (:- (quotient (+ tot-b 1048575) 1048576) :fixnum))
+             (tel      (host-os-detailed-memory-telemetry))
+             (ram-mib  (host-memory-telemetry-total-ram-mib tel))
+             (over?    (wavefront-over-ram-regime?
+                         fmib ram-mib (:- (.@ pol over-ram-trigger-pct) :fixnum)))
+             (sc       (pre-wired-transient-staging-stage-cap stg))
+             (pf-cap   (wavefront-over-ram-prefill-cold-cap
+                         over? sc 0 E
+                         (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
+                         (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
+                         (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum))))
+        (when (and over? (.@ pol over-ram-require-cold-madvise-dontneed))
+          (set! (pre-wired-transient-staging-evict-cold-mmap? stg) #t))
+        (when (eq? verdict 'rejected-fail-closed)
+          (error "pre-wired-expert-slab-driver-finalize!: AR-10 fail-closed fast-path contract violation (missing Metal PSOs or stale .kmsl cache)"
+                 miss 'ind-ok? ind-ok? 'gg-ok? gg-ok? 'gated-rec-ok? grec-ok?))
+        (when (eq? verdict 'degraded-warn)
+          (let ((ep (host-console-error-port)))
+            (display "[fastpath-integrity] DEGRADED (non-strict): missing=" ep)
+            (write miss ep) (newline ep) (force-output ep)))
+        (make-pre-wired-fastpath-overram-ctx
+          (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
+          over? fmib ram-mib pf-cap 0 0)))))
+
+;; Over-RAM Hot-Core-Anchored Mass-Ranked Single-Micro-Wave (`nw = 1`) Prefill Compaction (`OR-2..OR-4`).
+;; Strictly:
+;;   - Fails closed (`0` pruning) when `not over-ram?` OR `floor-q16 >= 65536` (`zero-ulp-exact`)!
+;;   - Keeps spine row `sp-r` `100%` exact and ALL Tier-1 resident experts untouched.
+;;   - Ranks cold experts by batch router mass (with `+2.0 * w` Top-1 priority bonus) and caps
+;;     cold union `<= cold-cap <= stage-cap` so `nw = 1` (single micro-wave, 0 multi-wave stalls).
+;;   - Preserves non-empty renormalized rows (never zeros any bulk row!).
+;; Returns `(values zw cd rp re ren? pfp)`.
+(def (pre-wired-overram-prefill-compact!
+       (ctx : pre-wired-fastpath-overram-ctx)
+       (B : :fixnum) (K : :fixnum) (E : :fixnum)
+       (ids-u32 : :u32vector) (ws-f32 : :f32vector)
+       (e2s-s32 : :s32vector) (live-hot : :fixnum)
+       (stage-cap : :fixnum) (floor-q16 : :fixnum)
+       (spine-row : :fixnum) (evict-cold-mmap? : :boolean))
+  (let* ((pol     WavefrontFastPathOverRamPolicy.)
+         (over?   (pre-wired-fastpath-overram-ctx-over-ram? ctx))
+         (ccap    (wavefront-over-ram-prefill-cold-cap
+                    over? stage-cap live-hot E
+                    (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
+                    (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
+                    (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum)))
+         (sp-r    (if (and (fx>= spine-row 0) (fx< spine-row B)) spine-row (fx- B 1))))
+    (if (not (and (wavefront-over-ram-prefill-compact-safe?
+                    over? B floor-q16 ccap stage-cap #t evict-cold-mmap?)
+                  (fx> K 0) (fx> E 0)
+                  (fx>= (u32vector-length ids-u32) (fx* B K))
+                  (fx>= (f32vector-length ws-f32) (fx* B K))))
+      (values 0 0 0 (fxmax 0 B) #f 0)
+      (let* ((e2s-len (s32vector-length e2s-s32))
+             (admit   (make-u8vector E 0))
+             (cmass   (make-f32vector E 0.0))
+             (sp-used 0)
+             (zw 0) (cd 0) (rp 0) (re 1) (any-ren? #f))
+        ;; 1. Unconditionally admit ALL cold experts on spine row `sp-r` (`100%` exact).
+        (let ((sbase (fx* sp-r K)))
+          (do ((k 0 (fx+ k 1))) ((fx>= k K))
+            (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
+                  (w (f32vector-ref ws-f32 (fx+ sbase k))))
+              (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                           (fx= (u8vector-ref admit e) 0))
+                  (u8vector-set! admit e 1)
+                  (set! sp-used (fx+ sp-used 1)))))))
+        ;; 2. Accumulate batch router mass for cold experts across bulk rows (`+2*w` Top-1 priority).
+        (do ((b 0 (fx+ b 1))) ((fx>= b B))
+          (unless (fx= b sp-r)
+            (let ((base (fx* b K)) (t1-e -1) (t1-w -1.0))
+              (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                (let ((e (u32vector-ref ids-u32 (fx+ base k)))
+                      (w (f32vector-ref ws-f32 (fx+ base k))))
+                  (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                    (when (fl> w t1-w) (set! t1-w w) (set! t1-e e))
+                    (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                               (fx= (u8vector-ref admit e) 0))
+                      (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w))))))
+              (when (and (fx>= t1-e 0)
+                         (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                         (fx= (u8vector-ref admit t1-e) 0))
+                (f32vector-set! cmass t1-e (fl+ (f32vector-ref cmass t1-e) (fl* 2.0 t1-w)))))))
+        ;; 3. Greedily admit top `(ccap - sp-used)` cold experts by descending mass (`nw = 1` bound!).
+        (let ((rem (fxmax 0 (fx- ccap sp-used))))
+          (let glp ((picked 0))
+            (when (fx< picked rem)
+              (let ((be -1) (bw 0.0))
+                (do ((e 0 (fx+ e 1))) ((fx>= e E))
+                  (when (fx= (u8vector-ref admit e) 0)
+                    (let ((m (f32vector-ref cmass e)))
+                      (when (fl> m bw) (set! bw m) (set! be e)))))
+                (when (fx>= be 0)
+                  (u8vector-set! admit be 1)
+                  (set! sp-used (fx+ sp-used 1))
+                  (glp (fx+ picked 1)))))))
+        ;; 4. Prune non-admitted cold experts on bulk rows & renormalize kept mass to `tot`.
+        (do ((b 0 (fx+ b 1))) ((fx>= b B))
+          (unless (fx= b sp-r)
+            (let ((base (fx* b K)) (tot 0.0) (ksum 0.0) (vn 0) (kn 0) (t1-k -1) (t1-w -1.0))
+              (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                (let ((e (u32vector-ref ids-u32 (fx+ base k)))
+                      (w (f32vector-ref ws-f32 (fx+ base k))))
+                  (if (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                    (begin
+                      (set! vn (fx+ vn 1)) (set! tot (fl+ tot w))
+                      (when (fl> w t1-w) (set! t1-w w) (set! t1-k k))
+                      (when (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                                (not (fx= (u8vector-ref admit e) 0)))
+                        (set! kn (fx+ kn 1)) (set! ksum (fl+ ksum w))))
+                    (set! zw (fx+ zw 1)))))
+              ;; Never zero a row: if `kn == 0`, protect `t1-k` (admitting if `sp-used < stage-cap`).
+              (let ((prot-t1? (and (fx= kn 0) (fx>= t1-k 0))))
+                (when prot-t1?
+                  (let ((e1 (u32vector-ref ids-u32 (fx+ base t1-k))))
+                    (when (and (fx< sp-used stage-cap) (fx>= e1 0) (fx< e1 E) (fx= (u8vector-ref admit e1) 0))
+                      (u8vector-set! admit e1 1)
+                      (set! sp-used (fx+ sp-used 1)))
+                    (set! kn 1) (set! ksum t1-w)))
+                (let ((drop (fx- vn kn)))
+                  (if (fx<= drop 0)
+                    (set! re (fx+ re 1))
+                    (let ((sc-f (if (fl> ksum 0.0) (fl/ tot ksum) 1.0)))
+                      (set! cd (fx+ cd drop))
+                      (set! rp (fx+ rp 1))
+                      (set! any-ren? #t)
+                      (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                        (let ((e (u32vector-ref ids-u32 (fx+ base k)))
+                              (w (f32vector-ref ws-f32 (fx+ base k))))
+                          (if (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
+                                   (or (and prot-t1? (fx= k t1-k))
+                                       (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                                       (not (fx= (u8vector-ref admit e) 0))))
+                            (f32vector-set! ws-f32 (fx+ base k)
+                              (if (and prot-t1? (fx= k t1-k)) tot (fl* w sc-f)))
+                            (begin
+                              (u32vector-set! ids-u32 (fx+ base k) E)
+                              (f32vector-set! ws-f32 (fx+ base k) 0.0))))))))))))
+        (set! (pre-wired-fastpath-overram-ctx-prefill-cold-cap ctx) ccap)
+        (set! (pre-wired-fastpath-overram-ctx-compact-waves ctx)
+          (fx+ (pre-wired-fastpath-overram-ctx-compact-waves ctx) 1))
+        (set! (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx)
+          (fx+ (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx) rp))
+        (values zw cd rp re any-ren? cd)))))
+
+(def (pre-wired-fastpath-overram-stats ctx) => :list
+  (if (not (pre-wired-fastpath-overram-ctx? ctx))
+    '()
+    (let ((c (:- ctx pre-wired-fastpath-overram-ctx)))
+      `((fp-certified?       . ,(pre-wired-fastpath-overram-ctx-fp-certified? c))
+        (fp-verdict          . ,(pre-wired-fastpath-overram-ctx-fp-verdict c))
+        (fp-ind-ready?       . ,(pre-wired-fastpath-overram-ctx-ind-ready? c))
+        (fp-gg-ready?        . ,(pre-wired-fastpath-overram-ctx-grouped-gemm-ready? c))
+        (fp-gated-rec-ready? . ,(pre-wired-fastpath-overram-ctx-gated-rec-ready? c))
+        (fp-missing-psos     . ,(pre-wired-fastpath-overram-ctx-missing-psos c))
+        (over-ram?           . ,(pre-wired-fastpath-overram-ctx-over-ram? c))
+        (model-file-mib      . ,(pre-wired-fastpath-overram-ctx-model-file-mib c))
+        (host-ram-mib        . ,(pre-wired-fastpath-overram-ctx-host-ram-mib c))
+        (over-ram-cold-cap   . ,(pre-wired-fastpath-overram-ctx-prefill-cold-cap c))
+        (over-ram-pf-waves   . ,(pre-wired-fastpath-overram-ctx-compact-waves c))
+        (over-ram-pf-pruned  . ,(pre-wired-fastpath-overram-ctx-compact-pruned-rows c))))))

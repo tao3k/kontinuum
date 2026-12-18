@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss"
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-overram-and-fastpath.ss"
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
 
 (export
@@ -81,7 +81,7 @@
    (hr-rows-exact : :fixnum) (hr-renorm-writes : :fixnum)
    (staging : :t) (split-up : :t)
    (be-prefill-pruned : :fixnum) (be-env-cap : :fixnum) (be-safe-budget-mib : :fixnum)
-   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t))
+   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t) (fp-overram : :t))
   transparent: #t)
 
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
@@ -90,7 +90,7 @@
     -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
-    #f #f 0 0 0 0 0 #f))
+    #f #f 0 0 0 0 0 #f #f))
 
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
   (let* ((c  (coerce-information-certificate cert))
@@ -331,19 +331,22 @@
                     (else
                      (let* ((fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E))
                             (k-min  (bounded-kl-effective-k-min K fl-eff)))
-                       (if (ect-moe-prefill-union-compact-ok? (or pf? (fx<= fl-eff 39322)) B fl-eff cap liveh E)
-                         (live-prefill-residency-union-compact!
-                           B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
-                           sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0))
-                         (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f))
-                           (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
-                             (let* ((base (fx* b K))
-                                    (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
-                                    (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
-                               (let-values (((ke kw z1 c1 r1) (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min)))
-                                 (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
-                                 (when r1 (set! r0 #t)
-                                   (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '())))))))))))))))
+                       (let ((foc (pre-wired-expert-slab-driver-fp-overram drv)))
+                         (cond
+                           ((and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx)) pf? (fx>= B 16))
+                            (pre-wired-overram-prefill-compact! (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) liveh sc fl-eff (if pf? (fx- B 1) 0) (pre-wired-transient-staging-evict-cold-mmap? stg)))
+                           ((ect-moe-prefill-union-compact-ok? (or pf? (fx<= fl-eff 39322)) B fl-eff cap liveh E)
+                            (live-prefill-residency-union-compact! B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0)))
+                           (else
+                            (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f))
+                              (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
+                                (let* ((base (fx* b K))
+                                       (eids (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (u32vector-ref ids-u32 (fx+ base k)) a)))))
+                                       (wlst (let lp ((k 0) (a '())) (if (fx>= k K) (reverse a) (lp (fx+ k 1) (cons (f32vector-ref ws-f32 (fx+ base k)) a))))))
+                                  (let-values (((ke kw z1 c1 r1) (wave-gov-residency-invariant-row-prune eids wlst fl-eff k-min)))
+                                    (set! z0 (fx+ z0 z1)) (set! c0 (fx+ c0 c1)) (if (fx> c1 0) (set! p0 (fx+ p0 1)) (set! e0 (fx+ e0 1)))
+                                    (when r1 (set! r0 #t)
+                                      (let wlp ((k 0) (es ke) (ws kw)) (when (fx< k K) (u32vector-set! ids-u32 (fx+ base k) (if (pair? es) (car es) E)) (f32vector-set! ws-f32 (fx+ base k) (if (pair? es) (car ws) 0.0)) (wlp (fx+ k 1) (if (pair? es) (cdr es) '()) (if (pair? es) (cdr ws) '())))))))))))))))))
       (%hr-record-stats! drv zw cd rp re pfp)
       (when ren?
         (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
@@ -736,8 +739,8 @@
               (if (pre-wired-slab-layer-split-gu? lay0)
                 (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
                 (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
-              (set! (pre-wired-expert-slab-driver-grouped-gemm drv)
-                (pre-wired-grouped-gemm-create! prog nl ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
+              (set! (pre-wired-expert-slab-driver-grouped-gemm drv) (pre-wired-grouped-gemm-create! prog nl ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
+              (set! (pre-wired-expert-slab-driver-fp-overram drv) (pre-wired-finalize-fastpath-and-overram! prog (pre-wired-expert-slab-driver-store drv) stg stg-up (pre-wired-expert-slab-driver-grouped-gemm drv) nl E sbyte dkvmib ord pre-wired-slab-layer-split-gu? pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (graph-tape-set-policy! tenc (.+ (graph-tape-encoder-policy tenc) (.o tape-cache-max-entries: (wave-gov-tape-cache-target nl (:- (.@ WaveExecutionGovernorSpec. tape-cache-min-entries) :fixnum) (:- (.@ WaveExecutionGovernorSpec. tape-cache-entries-per-layer) :fixnum)))))
               (%ensure-bk-slot-buf! drv 4096)
               (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
@@ -781,7 +784,7 @@
     (let ((pool (pre-wired-expert-slab-driver-pool drv)) (stg (pre-wired-expert-slab-driver-staging drv)))
       (append
         (if (pre-wired-pool-state? pool) (pre-wired-pool-stats (:- pool pre-wired-pool-state)) '())
-        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-grouped-gemm-stats (pre-wired-expert-slab-driver-grouped-gemm drv))
+        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-grouped-gemm-stats (pre-wired-expert-slab-driver-grouped-gemm drv)) (pre-wired-fastpath-overram-stats (pre-wired-expert-slab-driver-fp-overram drv))
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'stats #f))) (if hk (hk drv) '()))
         (list (cons 'backing-mode 'two-tier-belady-envelope)
               (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg) (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))

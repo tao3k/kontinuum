@@ -33,7 +33,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-amx-algebra
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops fnv32-string fnv32-u8-slice)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
         (only-in :tao3k/kontinuum/std/algorithms/cold-boot-and-mmap-prefill-policy
                  +artifact-cache-magic+
                  +artifact-cache-version+
@@ -42,6 +42,7 @@
                  host-clock-now-ms
                  host-storage-create-directory*
                  host-storage-delete-file
+                 host-storage-directory-files
                  host-storage-file-exists?
                  host-storage-file-info
                  host-file-info-size
@@ -64,7 +65,11 @@
   registered-graph-pipeline-profiles
   resolve-graph-pipeline-profile
   active-graph-pipeline-profile
-  graph-pipeline-override)
+  graph-pipeline-override
+  kmsl-generator-tracked-files
+  kmsl-required-batch-symbols
+  kmsl-payload-missing-symbols
+  kmsl-symbol-reject-count)
 
 (def +msl-lib-slot-base+     0)
 (def +msl-lib-slot-batch+    1)
@@ -100,53 +105,96 @@
 ;; MSL emission from ~2,730 ms to < 5 ms while invalidating on any generator edit.
 (def +kmsl-header-bytes+ 32)
 (def +kmsl-u31-mask+ #x7FFFFFFF)
+(def +kmsl-graph-ast-dir+ "kernel/tile-pipeline/features/graph-ast")
 (def *msl-disk-cache-faults* (make-atomic-fxbox 0))
+(def *msl-disk-cache-symbol-rejects* (make-atomic-fxbox 0))
+(def (kmsl-symbol-reject-count) => :fixnum
+  (atomic-fxbox-ref *msl-disk-cache-symbol-rejects* (memory-order acquire)))
 (def (%msl-disk-cache-record-fault! _e)
   (atomic-fxbox-fetch-add! *msl-disk-cache-faults* 1 (memory-order relaxed))
   #f)
 
-(def +msl-generator-rel-paths+
-  '("kernel/tile-pipeline/features/graph-ast/quant-dequant.ss"
-    "kernel/tile-pipeline/features/graph-ast/base-gemv.ss"
-    "kernel/tile-pipeline/features/graph-ast/base-hc-ssm.ss"
-    "kernel/tile-pipeline/features/graph-ast/base-transformer-ops.ss"
-    "kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops.ss"
-    "kernel/tile-pipeline/features/graph-ast/batch-embed-attn.ss"
-    "kernel/tile-pipeline/features/graph-ast/batch-qmm-glu-router.ss"
-    "kernel/tile-pipeline/features/graph-ast/batch-router-select.ss"
-    "kernel/tile-pipeline/features/graph-ast/hc-ssm-pre.ss"
-    "kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-ser.ss"
-    "kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy.ss"
-    "kernel/tile-pipeline/features/graph-ast/moe-amx-and-lmhead.ss"
-    "kernel/tile-pipeline/features/graph-ast/moe-buckets-and-small.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-base-quant.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-base-ops.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-batch-algebra.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-moe-algebra.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-hc-ssm-algebra.ss"
-    "kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-multiquant-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/expert-grouped-moe-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/exact-lmhead-pruning-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles.ss"
-    "kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects.ss"))
+;; Required fast-path kernel symbols sealed into slot-1 (`batch`) `.kmsl` cache (`AR-10` / `FI-1`).
+;; If a cached `.kmsl` lacks ANY symbol below, it is auto-invalidated & regenerated from Scheme AST.
+(def +kmsl-required-batch-symbols+
+  '("mg_moe_gu_ind_q4_k"
+    "mg_moe_gu_split_ind_iq4xs"
+    "mg_moe_gu_split_ind_q5_k"
+    "mg_moe_down_ind_q4_k"
+    "mg_moe_down_ind_q5_0"
+    "mg_moe_down_ind_q8_0"
+    "mg_gdn_conv1d_silu_b_gated"
+    "mg_gdn_recurrence_b1_gated"
+    "mg_ple_gate_and_conv_b_gated"
+    "mg_moe_coalesce_wave_buckets"
+    "mg_moe_gu_camx_wave_q4_k"
+    "mg_moe_gu_split_camx_wave_iq4xs"
+    "mg_moe_gu_split_camx_wave_q5_k"
+    "mg_moe_dn_camx_wave_q5_0"
+    "mg_moe_dn_camx_wave_q4_k"
+    "mg_moe_dn_camx_wave_q5_k"
+    "mg_moe_dn_camx_wave_q8_0"
+    "mg_moe_reduce_k_f32"))
+
+(def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
+
+(def (%kmsl-str-suffix? (s : :string) (suf : :string)) => :boolean
+  (let ((n (string-length s)) (m (string-length suf)))
+    (and (fx>= n m) (string=? (substring s (fx- n m) n) suf))))
+
+(def (%kmsl-sort-strings (xs : :list)) => :list
+  (let lp ((r xs) (acc '()))
+    (if (null? r)
+      acc
+      (lp (cdr r)
+          (let ins ((x (:- (car r) :string)) (ys acc))
+            (if (or (null? ys) (string<=? x (:- (car ys) :string)))
+              (cons x ys)
+              (cons (car ys) (ins x (cdr ys)))))))))
+
+(def (kmsl-payload-missing-symbols (msl-str : :string)
+                                   (req-syms : :list := +kmsl-required-batch-symbols+))
+  (let lp ((rs req-syms) (miss '()))
+    (if (null? rs)
+      (reverse miss)
+      (let ((sym (car rs)))
+        (lp (cdr rs)
+            (if (str-find-sub msl-str (string-append sym "("))
+              miss
+              (cons sym miss)))))))
+
+;; Complete 0-omission dependency closure (`AR-10` / `FI-2`): dynamically enumerates EVERY `.ss`
+;; file in `kernel/tile-pipeline/features/graph-ast/` in deterministic sorted order.
+(def (kmsl-generator-tracked-files (root-dir #f))
+  (let* ((cwd  (if (and (string? root-dir) (fx> (string-length root-dir) 0))
+                 root-dir
+                 (host-process-current-directory)))
+         (adir (host-storage-path-expand +kmsl-graph-ast-dir+ cwd)))
+    (with-catch
+      (lambda (e) (%msl-disk-cache-record-fault! e) '())
+      (lambda ()
+        (if (host-storage-file-exists? adir)
+          (let* ((raw  (host-storage-directory-files adir))
+                 (ss   (let lp ((xs raw) (acc '()))
+                         (if (null? xs)
+                           acc
+                           (let ((nm (car xs)))
+                             (lp (cdr xs)
+                                 (if (and (string? nm) (%kmsl-str-suffix? nm ".ss"))
+                                   (cons (string-append +kmsl-graph-ast-dir+ "/" nm) acc)
+                                   acc)))))))
+            (%kmsl-sort-strings ss))
+          '())))))
 
 (def (%kmsl-source-stamp)
   (with-catch
     (lambda (e) (%msl-disk-cache-record-fault! e) (values 0 -1))
     (lambda ()
-      (let* ((cwd (host-process-current-directory))
-             (hit-any? #f)
-             (sz-acc 1)
-             (mt-acc 0))
+      (let* ((cwd   (host-process-current-directory))
+             (rels  (kmsl-generator-tracked-files cwd))
+             (cnt   0)
+             (mt-acc 0)
+             (sig-parts '()))
         (for-each
           (lambda (rel)
             (let ((p (host-storage-path-expand rel cwd)))
@@ -154,12 +202,18 @@
                 (let* ((fi (host-storage-file-info p))
                        (sz (inexact->exact (floor (host-file-info-size fi))))
                        (mt (inexact->exact (floor (host-file-info-mtime-s fi)))))
-                  (set! hit-any? #t)
-                  (set! sz-acc (fxand (fx+ sz-acc (:- (bitwise-and sz +kmsl-u31-mask+) :fixnum)) +kmsl-u31-mask+))
-                  (set! mt-acc (fxmax mt-acc (:- (bitwise-and mt +kmsl-u31-mask+) :fixnum)))))))
-          +msl-generator-rel-paths+)
-        (if hit-any?
-          (values (if (fx> sz-acc 0) sz-acc 1) mt-acc)
+                  (set! cnt (fx+ cnt 1))
+                  (set! mt-acc (fxmax mt-acc (:- (bitwise-and mt +kmsl-u31-mask+) :fixnum)))
+                  (set! sig-parts
+                    (cons (string-append rel ":" (number->string sz) ":" (number->string mt) ";")
+                          sig-parts))))))
+          rels)
+        (if (fx> cnt 0)
+          (let* ((manifest-str (apply string-append
+                                      (cons (string-append "n=" (number->string cnt) ";")
+                                            (reverse sig-parts))))
+                 (dig (fxand (fnv32-string manifest-str) +kmsl-u31-mask+)))
+            (values (if (fx> dig 0) dig 1) mt-acc))
           (let ((bin (car (host-process-command-line))))
             (if (and (string? bin) (host-storage-file-exists? bin))
               (let ((fi (host-storage-file-info bin)))
@@ -203,9 +257,17 @@
                                (and (artifact-cache-entry-admissible?
                                       mag ver src-sz src-mt st-sz st-mt st-ck comp-ck
                                       (fx= st-dig dig))
-                                    (let ((pay (make-u8vector plen 0)))
-                                      (subu8vector-move! raw +kmsl-header-bytes+ n pay 0)
-                                      (utf8->string pay))))))))))))))
+                                    (let* ((pay (make-u8vector plen 0))
+                                           (_mv (subu8vector-move! raw +kmsl-header-bytes+ n pay 0))
+                                           (str (utf8->string pay)))
+                                      (if (and (eq? tag 'batch)
+                                               (pair? (kmsl-payload-missing-symbols str)))
+                                        (begin
+                                          (atomic-fxbox-fetch-add! *msl-disk-cache-symbol-rejects* 1 (memory-order relaxed))
+                                          (with-catch %msl-disk-cache-record-fault!
+                                                      (lambda () (host-storage-delete-file cpath)))
+                                          #f)
+                                        str))))))))))))))
 
 (def (%kmsl-save! tag key-obj msl-str)
   (when (and (string? msl-str) (fx> (string-length msl-str) 0))

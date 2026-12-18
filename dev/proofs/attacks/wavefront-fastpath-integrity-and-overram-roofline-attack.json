@@ -1,0 +1,130 @@
+{
+  "attack_catalog_id": "wavefront-fastpath-integrity-and-overram-roofline-v1",
+  "component": "runtime/wavefront/features/elastic-wavefront-moe",
+  "json_prototype": "runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json",
+  "scheme_policy": "runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy.ss",
+  "lean_proof": "dev/proofs/lean/Wavefront/FastPathIntegrityAndOverRamRooflineSafety.lean",
+  "quint_spec": "dev/proofs/quint/wavefront_fastpath_integrity_and_overram_roofline_spec.qnt",
+  "backward_search_counterexamples": [
+    {
+      "id": "RED-NEG-FI-1",
+      "law": "FI-1 / AR-10",
+      "title": "Stale .kmsl cache missing gated recurrent/split-ind Metal kernels admitted into slot 1",
+      "bad_state": {
+        "total_deps": 60,
+        "tracked_deps": 60,
+        "src_digest_match": true,
+        "missing_required_symbols": 4,
+        "missing_examples": [
+          "mg_moe_gu_split_ind_q5_k",
+          "mg_gdn_conv1d_silu_b_gated",
+          "mg_gdn_recurrence_b1_gated",
+          "mg_ple_gate_and_conv_b_gated"
+        ]
+      },
+      "expected_outcome": "kmslCacheAdmissible = false (auto-delete stale .kmsl & regenerate)",
+      "lean_theorem": "fi1_stale_kmsl_missing_symbol_refuted",
+      "quint_invariant": "invKmslClosure"
+    },
+    {
+      "id": "RED-NEG-FI-2",
+      "law": "FI-2 / AR-10",
+      "title": "Hand-maintained +msl-generator-rel-paths+ omits 27/60 graph-ast .ss files causing silent cache drift",
+      "bad_state": {
+        "total_deps": 60,
+        "tracked_deps": 33,
+        "src_digest_match": true,
+        "missing_required_symbols": 0
+      },
+      "expected_outcome": "kmslCacheAdmissible = false (dynamic directory closure required)",
+      "lean_theorem": "fi2_incomplete_manifest_closure_refuted",
+      "quint_invariant": "invKmslClosure"
+    },
+    {
+      "id": "RED-NEG-FI-3",
+      "law": "FI-3 / AR-10",
+      "title": "Silent 10x fallback to 40-sync slow path when gated-rec or Grouped-GEMM PSO is absent",
+      "bad_state": {
+        "strict_fast_path": true,
+        "ind_req": true,
+        "ind_ok": false,
+        "gg_req": true,
+        "gg_ok": false,
+        "gated_rec_req": true,
+        "gated_rec_ok": false
+      },
+      "expected_outcome": "fastpathContractVerdict = rejectedFailClosed (hard error, never silent 7 tok/s fallback)",
+      "lean_theorem": "fi3_strict_missing_gated_rec_fails_closed",
+      "quint_invariant": "invFastPathStrict"
+    },
+    {
+      "id": "RED-NEG-FI-4",
+      "law": "FI-4 / AR-10",
+      "title": "Claiming certified fast-path telemetry while any required plane or kernel symbol is missing",
+      "bad_state": {
+        "verdict_claimed": "certified",
+        "missing_required_symbols": 1
+      },
+      "expected_outcome": "Impossible by theorem fi4_certified_implies_complete_fastpath",
+      "lean_theorem": "fi4_certified_implies_complete_fastpath",
+      "quint_invariant": "invCertifiedComplete"
+    },
+    {
+      "id": "RED-NEG-OR-1",
+      "law": "OR-1 / AR-2",
+      "title": "Shard-1-only (22,000 MiB) footprint accounting hides shard-2 + 12.2 GiB host-PLE (33,778 MiB > 32,768 MiB RAM)",
+      "bad_state": {
+        "shard1_only_mib": 22000,
+        "true_multishard_mib": 33778,
+        "host_ram_mib": 32768,
+        "trigger_pct": 95
+      },
+      "expected_outcome": "overRamRegime(33778, 32768, 95) = true (while 22000 falsely yielded false)",
+      "lean_theorem": "or1_multishard_overram_classification_witness",
+      "quint_invariant": "invOverRamRoofline"
+    },
+    {
+      "id": "RED-NEG-OR-2",
+      "law": "OR-2 / AR-8",
+      "title": "Unbounded 160-expert/layer cold SSD sweep during 35B prefill hits 4-wave NVMe I/O wall",
+      "bad_state": {
+        "over_ram": true,
+        "cold_staged_per_layer": 160,
+        "stage_cap": 48,
+        "micro_waves": 4,
+        "ssd_read_mib": 11609
+      },
+      "expected_outcome": "overRamPrefillColdCap <= stageCap (32 warm / 48 cold-boot) -> nw = 1, <= 2,322..3,483 MiB",
+      "lean_theorem": "or2_overram_cold_cap_single_microwave",
+      "quint_invariant": "invOverRamRoofline"
+    },
+    {
+      "id": "RED-NEG-OR-3",
+      "law": "OR-3 / WF-1",
+      "title": "Pruning under zero-ulp-exact (floor_q16 = 65536) OR staging cold Over-RAM slices without MADV_DONTNEED",
+      "bad_state": {
+        "over_ram": true,
+        "floor_q16": 65536,
+        "evict_cold_mmap": false,
+        "spine_exact": false
+      },
+      "expected_outcome": "overRamPrefillCompactSafe = false (0 pruning on zero-ulp-exact; MADV_DONTNEED mandatory)",
+      "lean_theorem": "or3a_zero_ulp_exact_forbids_overram_compaction",
+      "quint_invariant": "invOverRamRoofline"
+    },
+    {
+      "id": "RED-NEG-OR-4",
+      "law": "OR-4 / AR-7",
+      "title": "SSD bandwidth dominance (> 5x excess NVMe I/O) when prefill cold union is not capped to nw = 1",
+      "bad_state": {
+        "n_layers": 41,
+        "unbounded_cold": 160,
+        "bounded_cold": 32,
+        "slice_kib": 1812
+      },
+      "expected_outcome": "overRamSsdReadMib(41, 32, 1812) = 2322 MiB vs 11609 MiB (> 4x..5x SSD I/O cut)",
+      "lean_theorem": "or4_ssd_roofline_reduction_witness",
+      "quint_invariant": "invOverRamRoofline"
+    }
+  ]
+}
