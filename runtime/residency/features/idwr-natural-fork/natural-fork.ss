@@ -51,7 +51,15 @@
                  host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-fp-overram
+                 pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-be-env-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+                 pre-wired-fastpath-overram-ctx?
+                 pre-wired-fastpath-overram-ctx-over-ram?)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+                 pre-wired-pool-state? pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  natural-fork-prompt-might-enumerate?
                  natural-fork-stream-might-have-headings?)
@@ -106,10 +114,20 @@
 (def (%natural-fork-envelope-ready? prog (turn-adm? : :boolean)) => :boolean
   (let* ((pdrv   (and prog (pre-wired-expert-slab-driver-for-prog prog)))
          (pw?    (and pdrv #t))
-         (ecap   (if pw? (:- (pre-wired-expert-slab-driver-be-env-cap pdrv) :fixnum) 0))
+         (inram? (and pw? (pre-wired-expert-slab-driver-inram-strided? pdrv)))
+         (foc    (and pw? (pre-wired-expert-slab-driver-fp-overram pdrv)))
+         (over?  (and pw? (not inram?)
+                      (pre-wired-fastpath-overram-ctx? foc)
+                      (pre-wired-fastpath-overram-ctx-over-ram? foc)))
+         (ecap   (cond
+                   (inram? (let ((pl (pre-wired-expert-slab-driver-pool pdrv)))
+                             (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts pl) 128)))
+                   (pw?    (:- (pre-wired-expert-slab-driver-be-env-cap pdrv) :fixnum))
+                   (else   0)))
          (prs    (if pw? (:- (host-memory-telemetry-kernel-pressure-level (host-os-detailed-memory-telemetry)) :fixnum) 0))
+         (eff-p  (if (and (not over?) (fx<= prs 1)) 0 prs))
          (mcap   (:- (.@ WaveExecutionGovernorSpec. natural-fork-prewired-min-cap) :fixnum)))
-    (wave-gov-natural-fork-dispatch-admissible? turn-adm? #t pw? ecap prs mcap)))
+    (wave-gov-natural-fork-dispatch-admissible? turn-adm? #t pw? ecap eff-p mcap)))
 
 (export
   slot-natural-fork-preload-async!

@@ -71,6 +71,8 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+                 shannon-bpat-safe-collapse-width)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx
@@ -567,8 +569,8 @@
                       (let ((ecod (if (fx= ntoks -99) 2 3)))
                         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list ecod (fxmax 0 (fx- 0 ntoks)))) 0 64 conn)
                         (force-output conn)))
-                    (let* ((kv-rem       (fxmax 1 (fx- (:- (gpu-prog-max-seq prog) :fixnum)
-                                                       (:- (gpu-prog-pos prog) :fixnum))))
+                    (let* ((kv-rem       (fxmax 1 (fx- (fx- (:- (gpu-prog-max-seq prog) :fixnum)
+                                                            (:- (gpu-prog-pos prog) :fixnum)) 1)))
                            (max-toks     (fxmax 1 (fxmin req-max kv-rem)))
                            (pos-before   (full-rt-worker-ctx-live-kv-len st))
                            (first-in-tok (:- (model-session-next-input-tok rt) :fixnum))
@@ -610,7 +612,7 @@
                                         (atomic-box-set! wave-pos (+ wo need))))))))
                              (emit-text-str! (lambda (txt) (%feat idwr-natural-fork emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
                              (nf-box (make-atomic-box #f))
-                             (tb-st  (%feat idwr-natural-fork make-trigger-b-state prog turns-str max-toks temp think-val strat-nm))
+                             (tb-box (make-atomic-box (%feat idwr-natural-fork make-trigger-b-state prog turns-str max-toks temp think-val strat-nm)))
                              (gov-cfg (resolve-stream-cert-governance StreamCertGovernancePolicy.))
                              (span-pt? (and (stream-cert-governance-config-protect-thinking? gov-cfg) (not (%feat think-oopp allow-think-bkl?))))
                              (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
@@ -628,7 +630,7 @@
                                              (cb-cur (atomic-box-ref cb-box)))
                                         (atomic-box-set! span-tr-box nxt-tr)
                                         (when cb-cur (entropy-certificate-bridge-set-protected-span! cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
-                                        (%feat idwr-natural-fork observe-b1-token! tb-st tok-id piece)))
+                                        (%feat idwr-natural-fork observe-b1-token! (atomic-box-ref tb-box) tok-id piece)))
                                     (append-frame! tok-id out-u8 0 plen)))))
                              (use-pb? (or (string=? strat-nm "epistemic") (string=? strat-nm "forced-first")))
                              (use-ecc? (%feat idwr-nodecode-collapse strategy? strat-nm))
@@ -691,15 +693,16 @@
                                                             (decode-telemetry-elapsed-ms t)))))))
                                        (try
                                          (let* ((v0  (run-pass! first-in-tok hist-ids max-toks seed
-                                                                (lambda () (or (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat think-oopp force-close-ready? tg)))))
+                                                                (lambda () (or (%feat idwr-natural-fork trigger-b-ready? (atomic-box-ref tb-box)) (%feat think-oopp force-close-ready? tg)))))
                                                 (em0 (vector-ref v0 0)) (w0 (vector-ref v0 1)) (dp0 (vector-ref v0 2)) (da0 (vector-ref v0 3)) (ms0 (vector-ref v0 4))
                                                 (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (atomic-box-ref broken?)) (fx> (fx- max-toks em0) 2))
                                                         (let-values (((cl-tok cl-n) (%feat think-oopp force-close! tg tenc emit-token!)))
                                                           (flush-wave!)
                                                           (if (and (fx>= cl-tok 0) (fx> cl-n 0))
                                                             (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
+                                                                   (_arm (atomic-box-set! tb-box (%feat idwr-natural-fork make-trigger-b-state prog turns-str rem2 temp #f strat-nm)))
                                                                    (v2   (run-pass! cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 (+ seed 1000)
-                                                                                    (lambda () (%feat idwr-natural-fork trigger-b-ready? tb-st)))))
+                                                                                    (lambda () (%feat idwr-natural-fork trigger-b-ready? (atomic-box-ref tb-box))))))
                                                               (vector (fx+ em0 (fx+ cl-n (vector-ref v2 0))) (fx+ w0 (fx+ 1 (vector-ref v2 1)))
                                                                       (fx+ dp0 (vector-ref v2 2)) (fx+ da0 (vector-ref v2 3)) (fl+ ms0 (vector-ref v2 4))))
                                                             #f))
@@ -708,7 +711,12 @@
                                                 (dp-f (if tel2 (vector-ref tel2 2) dp0)) (da-f (if tel2 (vector-ref tel2 3) da0)) (ms-f (if tel2 (vector-ref tel2 4) ms0))
                                                 (av-f (if (fx> w-f 0) (fl/ (exact->inexact em-f) (exact->inexact w-f)) 0.0))
                                                 (egov (if greedy? (full-rt-wave-session-entropy-gov prog) (decode-engine-entropy-governor eng)))
-                                                (nf-b (and (%feat idwr-natural-fork trigger-b-ready? tb-st) (%feat idwr-natural-fork exec-trigger-b! rt prog tenc tb-st (max 0 (- max-toks em-f)) pool c4 emit-text-str!))))
+                                                (stab (full-rt-wave-session-stability-stats prog))
+                                                (lv?  (and (list? stab) (or (fx> (cond ((assq 'escapes-used stab) => cdr) (else 0)) 0) (fx> (cond ((assq 'vetoed-drafts-count stab) => cdr) (else 0)) 0))))
+                                                (tb-f (atomic-box-ref tb-box))
+                                                (nf-b (and (fx> (shannon-bpat-safe-collapse-width (and stab #t) lv? 4) 1)
+                                                           (%feat idwr-natural-fork trigger-b-ready? tb-f)
+                                                           (%feat idwr-natural-fork exec-trigger-b! rt prog tenc tb-f (max 0 (- max-toks em-f)) pool c4 emit-text-str!))))
                                            (if (vector? nf-b)
                                              (begin (atomic-box-set! nf-box nf-b) (unless (vector-ref nf-b 11) (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0))))
                                                     (%feat idwr-natural-fork summary-vec nf-b em-f w-f ms-f dp-f da-f egov cb))

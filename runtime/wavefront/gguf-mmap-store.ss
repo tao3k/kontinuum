@@ -31,6 +31,8 @@
   gguf-mmap-store-tensor-info
   gguf-mmap-store-tensor-span
   gguf-mmap-store-total-bytes
+  gguf-mmap-store-cold-lookup-bytes
+  gguf-mmap-store-compute-bytes
   gguf-mmap-store-read-bytes! gguf-mmap-store-fault-count reset-gguf-mmap-store-fault-count!)
 
 (def *gguf-mmap-store-fault-count* (make-atomic-fxbox 0))
@@ -302,6 +304,21 @@
                 (if (gguf-file-shard? sh)
                   (+ acc (gguf-file-shard-fsize sh))
                   acc))))))))
+
+;; Cold `O(1)` per-token lookup tables (e.g. `per_layer_token_embd.weight`, reading
+;; ~10 KB/token instead of sweeping the GPU working set; `SB-4`).
+(def (gguf-mmap-store-cold-lookup-bytes store)
+  (if (not (gguf-mmap-store? store))
+    0
+    (let ((te (hash-get (gguf-mmap-store-tensors store) "per_layer_token_embd.weight")))
+      (if (gguf-tensor-rec? te)
+        (gguf-tensor-rec-n-bytes te)
+        0))))
+
+;; GPU-swept compute weight bytes (`total - cold-lookup`; `SB-4`).
+(def (gguf-mmap-store-compute-bytes store)
+  (max 0 (- (gguf-mmap-store-total-bytes store)
+            (gguf-mmap-store-cold-lookup-bytes store))))
 
 (def (gguf-mmap-store-close! store)
   (when (gguf-mmap-store? store)

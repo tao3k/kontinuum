@@ -134,6 +134,7 @@
     "mg_gdn_conv1d_silu_b_gated"
     "mg_gdn_recurrence_b1_gated"
     "mg_ple_gate_and_conv_b_gated"
+    "mg_ple_gate_and_conv_mimo_b"
     "mg_moe_coalesce_wave_buckets"
     "mg_moe_gu_camx_wave_q4_k"
     "mg_moe_gu_split_camx_wave_iq4xs"

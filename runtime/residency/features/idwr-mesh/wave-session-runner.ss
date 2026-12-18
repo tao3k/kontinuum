@@ -27,7 +27,7 @@
                  DFlashDrafterPolicy.)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
-                 dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
+                 dflash-engine-create dflash-engine-load-safetensors!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
                  dflash-engine-rollback-ctx! dflash-engine-stats)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
@@ -305,7 +305,6 @@
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
       (pb-session-attach-dflash! ws df)
       (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
-      (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
       (when (and (fx= (dflash-block-engine-ctx-len df) 0) (fx> (:- (gpu-prog-pos prog) :fixnum) 0))
         (dflash-engine-ground-context! df 0)))
     (let lp ((cur first-in-tok :- :fixnum)

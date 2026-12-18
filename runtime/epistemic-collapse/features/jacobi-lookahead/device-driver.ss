@@ -31,6 +31,7 @@
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         "../../canonical-quotient-verifier.ss"
         "types.ss"
+        "shannon-bpat-optimality-policy.ss"
         "engine.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
@@ -108,7 +109,12 @@
    (causal-exact-rows : :fixnum)
    (causal-blocked-rows : :fixnum)
    (last-wave-ncmp?  : :boolean)
-   (quotient-opt     : :t))
+   (quotient-opt     : :t)
+   ;; `SB-3` Maxwell's Demon empirical LM-Head pruner ROI calibration:
+   ;; `0` = probe native B=1, `1` = probe pruner B=1, `2` = settled (`pruner-roi-ok?`).
+   (pruner-roi-state : :fixnum)
+   (pruner-native-us : :fixnum)
+   (pruner-roi-ok?   : :boolean))
   transparent: #t
   final: #t)
 
@@ -136,7 +142,7 @@
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 0 0 #f quotient-opt)))
+      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 ;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
@@ -406,11 +412,16 @@
              (st        d.kv-tree)
              (t0        (%now-us))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
-             ;; Silicon ROI gate: 1-CB fused `ExactBitplaneLmHeadPruner.` strictly wins at
-             ;; `B = 1` on `Q6_K` 262K vocab (`6/262K` survivors, `0-ULP`), while `Q4_0` full
-             ;; LM-head (`2.0 ms`) and `B >= 2` batched AMX LM-head (`7.7 ms`) beat union pruning.
-             (use-prn? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
-                            (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))))
+             ;; `SB-3` ROI-gated `ExactBitplaneLmHeadPruner.` admission:
+             ;; probes 1 native `B=1` wave (`state 0`) and 1 pruner `B=1` wave (`state 1`),
+             ;; then latches `pruner-roi-ok?` strictly via `shannon-bpat-pruner-roi-admissible?`
+             ;; so native `mg_lmhead_q6k_nr2` / batched AMX LM-Head NEVER suffers negative-ROI regression!
+             (prn-elig? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
+                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                             (exact-lmhead-pruner-should-use? d.pruner-opt)))
+             (use-prn?  (and prn-elig?
+                             (or (fx= d.pruner-roi-state 1)
+                                 (and (fx>= d.pruner-roi-state 2) d.pruner-roi-ok?)))))
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)
@@ -497,7 +508,19 @@
                                       0))
                            (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
                       (when (fx= eff-n 1)
-                        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 w-us))))
+                        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 w-us)))
+                        (when prn-elig?
+                          (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
+                            (cond
+                              ((fx= d.pruner-roi-state 0)
+                               (set! d.pruner-native-us w-i)
+                               (set! d.pruner-roi-state 1))
+                              ((and (fx= d.pruner-roi-state 1) use-prn?)
+                               (set! d.pruner-roi-ok?
+                                 (shannon-bpat-pruner-roi-admissible? d.pruner-native-us w-i))
+                               (set! d.pruner-roi-state 2))
+                              (use-prn?
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
                       ;; 1. Harvest exact committed token trajectory into rolling bigram pool!
                       (let ((root-t (s32vector-ref (emmu-kv-tree-state-eff-tokens st) 0)))
                         (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-t))

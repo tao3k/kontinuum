@@ -129,7 +129,8 @@
        (lays : :vector)
        (split?-fn : :procedure) (gu-t-fn : :procedure) (dn-t-fn : :procedure)
        (gu-p-fn #f) (gu-o-fn #f) (gu-s-fn #f)
-       (dn-p-fn #f) (dn-o-fn #f) (dn-s-fn #f))
+       (dn-p-fn #f) (dn-o-fn #f) (dn-s-fn #f)
+       (up-p-fn #f) (up-o-fn #f) (up-s-fn #f))
   => pre-wired-fastpath-overram-ctx
   (let* ((pol     WavefrontFastPathOverRamPolicy.)
          (sp0?    (and (fx> nl 0) (split?-fn (vector-ref lays 0)) #t))
@@ -153,7 +154,7 @@
                             #t))
              (verdict  (wavefront-fastpath-contract-verdict
                          strict? ind-req? ind-ok? gg-req? gg-ok? gated-req? grec-ok? (length miss)))
-             (store-b  (gguf-mmap-store-total-bytes store))
+             (store-b  (gguf-mmap-store-compute-bytes store))
              (est-b    (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576)))
              (tot-b    (max store-b est-b))
              (fmib     (:- (quotient (+ tot-b 1048575) 1048576) :fixnum))
@@ -180,7 +181,8 @@
                           (procedure? gu-p-fn) (procedure? dn-p-fn)
                           (pre-wired-inram-strided-create!
                             prog store stg gg-ctx nl E lays split?-fn
-                            gu-p-fn gu-o-fn gu-s-fn dn-p-fn dn-o-fn dn-s-fn))))
+                            gu-p-fn gu-o-fn gu-s-fn dn-p-fn dn-o-fn dn-s-fn
+                            stg-up up-p-fn up-o-fn up-s-fn))))
           (make-pre-wired-fastpath-overram-ctx
             (eq? verdict 'certified) verdict ind-ok? gg-ok? grec-ok? miss
             over? fmib ram-mib pf-cap 0 0 inram))))))

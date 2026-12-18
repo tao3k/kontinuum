@@ -1,0 +1,115 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "id": "shannon-bpat-decode-optimality-attack",
+  "date": "2026-12-18",
+  "title": "Hardware-Agnostic Shannon Predictive Entropy & Beyond-Bandwidth BPAT Decode Optimality & 10-Mutant Adversarial Refutation Catalog (SB-1..SB-12 / RED-NEG-SB-1..10)",
+  "observationPrinciple": "Strictly machine-agnostic and model-agnostic dimensionless BPAT conservation invariants (ZERO hardcoded chip bandwidths in GB/s, ZERO hardcoded RAM/model byte constants), grounded in Shannon Predictive Entropy (54.02), Maxwell's Demon Observer Conservation, Causal Antichain M-Cone Decomposition, and Runtime.DynamicalStability (ADS-1..9).",
+  "boundArtifacts": {
+    "jsonPrototype": "runtime/epistemic-collapse/features/jacobi-lookahead/specs/shannon-bpat-decode-optimality-default.json",
+    "leanProof": "dev/proofs/lean/ShannonEntropyBpat/ShannonBpatDecodeOptimality.lean",
+    "quintSpec": "dev/proofs/quint/shannon-entropy-bpat/shannon_bpat_decode_optimality_spec.qnt",
+    "quintMutants": "dev/proofs/quint/shannon-entropy-bpat/shannon_bpat_decode_optimality_negative_mutants.qnt"
+  },
+  "violationClasses": [
+    {
+      "law": "SB-1",
+      "id": "RED-NEG-SB-1",
+      "quintMutant": "stepM1 (m1_serialRooflineB1)",
+      "name": "Serial 1D Hardware-Roofline Mental Shackle (Phi <= 1.0x)",
+      "observable": "achievesBpatGain(10000, waveCostBps, targetGainBps) for targetGainBps > 10000",
+      "violatedCondition": "Treating output generation as a 1D serial Markov sweep paying full W_act per token regardless of conditional entropy H_t",
+      "firstPrinciplesConsequence": "Mathematically locked at dimensionless BPAT gain <= 1.0x on EVERY accelerator, making Beyond-Bandwidth (>3x..8x) impossible by construction",
+      "requiredInvariant": "Transcend 1D serial sweeps via Shannon Tier-0 H=0 collapse + M-Cone pairwise-disjoint causal antichains + Maxwell's-Demon-bounded 1D stem drafting"
+    },
+    {
+      "law": "SB-2",
+      "id": "RED-NEG-SB-2",
+      "quintMutant": "stepM2 (m2_heavyExternalDrafter)",
+      "name": "Maxwell's Demon Breach via Heavy External Drafter / Full-Depth Self-Draft",
+      "observable": "etaObsBps <= maxObserverCostRatioBps (900 bps = 9%)",
+      "violatedCondition": "Running heavy external drafters (e.g. 675 MiB DFlash with eta_obs = 62%..88%) or full-depth Sub-K self-draft (eta_obs = 75%) where tau(B) + eta_obs >= E[L]",
+      "firstPrinciplesConsequence": "Violates Maxwell's Demon information conservation and produces strict net slowdown (Phi = 0.57x < 1.0x) on EVERY hardware",
+      "requiredInvariant": "Enforce C_obs / C_1 <= 9% (Q4_0_GPU packed <= 128 MiB FR-Spec / GGUF-native MTP / O(1) Suffix+Trace-JIT) with strict Phi > 1.03x gate"
+    },
+    {
+      "law": "SB-4",
+      "id": "RED-NEG-SB-3",
+      "quintMutant": "stepM3 (m3_conflateColdPle)",
+      "name": "Cold O(1) Lookup Table Conflation Creates Spurious Residency Deficit",
+      "observable": "computeResidencyAdmissible(computeRamPct, coldBptBps)",
+      "violatedCondition": "Conflating O(1) lookup tables (coldBptBps <= 1 bps of active wave, e.g. 12.80 GB PLE reading 10 KB/tok) into GPU compute residency (108% > 72% instead of 68% <= 72%)",
+      "firstPrinciplesConsequence": "Falsely traps 35B-class hybrid GDN+MoE models in storage-paging Over-RAM regime, destroying In-RAM 1-CB execution",
+      "requiredInvariant": "Decouple O(1) cold lookup tables from GPU compute working set; admit compute residency iff computeRamPct <= 72% AND coldBptBps <= 1 bps"
+    },
+    {
+      "law": "SB-3",
+      "id": "RED-NEG-SB-4",
+      "quintMutant": "stepM4 (m4_regressivePruner)",
+      "name": "Unconditional Negative-ROI LM-Head Pruner BPAT Inversion",
+      "observable": "prunerRoiAdmissible(costNativeBps, costPrunerBps)",
+      "violatedCondition": "Enabling bitplane LM-Head pruner when native fused LM-Head has lower wave cost (e.g. costPruner = 33600 > costNative = 19500 at B=8)",
+      "firstPrinciplesConsequence": "Strictly worsens dimensionless BPAT across every acceptance length on every hardware",
+      "requiredInvariant": "Strictly ROI-gated pruner requiring costNative * 10000 >= costPruner * 10200"
+    },
+    {
+      "law": "SB-5",
+      "id": "RED-NEG-SB-5",
+      "quintMutant": "stepM5 (m5_uncoalescedMoe)",
+      "name": "Uncoalesced Per-Token MoE Tax Eroding Antichain & Speculative BPAT",
+      "observable": "(coneWidthW in 2..16) -> coalescedMoeActive",
+      "violatedCondition": "Executing W-cone parallel waves or B-token verify waves without cross-token expert coalescing (reading B*K experts instead of U_emp(B))",
+      "firstPrinciplesConsequence": "Inflates MoE traffic by 2.5x-4.5x redundancy, turning W=4..6 waves slower than coalesced W=8",
+      "requiredInvariant": "Enforce DHT-16 cross-token coalesced indirect MoE (and split-GU twin for 35B) across all B/W in 2..16"
+    },
+    {
+      "law": "SB-9",
+      "id": "RED-NEG-SB-6",
+      "quintMutant": "stepM6 (m6_promptInjectMcone)",
+      "name": "Prompt-Rewriting or Re-Prefilling M-Cone Violates Zero-Prompt Sanctity",
+      "observable": "(regime == mcone-antichain) -> zeroPromptRewrite AND liveRootReused",
+      "violatedCondition": "Injecting synthetic outline instructions into user prompt OR re-prefilling root KV/GDN prefix when forking causal cones",
+      "firstPrinciplesConsequence": "Corrupts user prompt semantics and pays redundant quadratic prefill tax instead of Trigger B 0-re-prefill live root reuse",
+      "requiredInvariant": "Zero-prompt-rewrite streaming fork (Trigger B) with live root KV/GDN reuse and BankedGdnPool for hybrid GDN+MoE"
+    },
+    {
+      "law": "SB-6",
+      "id": "RED-NEG-SB-7",
+      "quintMutant": "stepM7 (m7_uncertifiedLossy)",
+      "name": "Uncertified Lossy Expert or Layer Truncation Flips Target Argmax",
+      "observable": "not(argmaxFlipObserved) AND (sparseActive -> marginCertified OR surgicalReverifyDone)",
+      "violatedCondition": "Dropping tail experts or early-exiting layers without proving margin > 2 * C_moe * rho_sum or falling back to exact-K",
+      "firstPrinciplesConsequence": "Constructive counterexample flips greedy argmax and violates 0-ULP target distribution sanctity",
+      "requiredInvariant": "100% 0-ULP exact target verification (or fail-closed margin-certified sparse-K with surgical exact-K fallback)"
+    },
+    {
+      "law": "SB-7",
+      "id": "RED-NEG-SB-8",
+      "quintMutant": "stepM8 (m8_amplifyAbliteratedLoop)",
+      "name": "Pathological Abliterated Entropy Collapse Confused With Legitimate Tier-0",
+      "observable": "(abliterated && loopVetoActive) -> effectiveCollapseWidth == 1",
+      "violatedCondition": "Accelerating an abliterated repetition attractor (H_fake -> 0) with multi-token speculation or M-Cone parallel forks instead of honoring ADS-7 loop veto",
+      "firstPrinciplesConsequence": "Multiplies hallucinated repetition loops across W tokens per wave on uncensored 26B/35B models",
+      "requiredInvariant": "Immediate ADS-7 firewall: loopVetoActive collapses effectiveCollapseWidth to 1 and triggers suffix-continuation ban"
+    },
+    {
+      "law": "SB-9/ADS-2a",
+      "id": "RED-NEG-SB-9",
+      "quintMutant": "stepM9 (m9_observerBreach)",
+      "name": "Stability Observer Breaches ADS-2a 2% Overhead Budget",
+      "observable": "stabObserverPct <= 2",
+      "violatedCondition": "Adding multi-wave lookahead or heavy per-head attention readbacks exceeding 2% observer cost",
+      "firstPrinciplesConsequence": "Breaches ADS-2a Maxwell's Demon budget and erodes net Beyond-Bandwidth BPAT reduction",
+      "requiredInvariant": "Single-pass zero-extra-wave stability observer strictly <= 2%"
+    },
+    {
+      "law": "SB-11/AR-10",
+      "id": "RED-NEG-SB-10",
+      "quintMutant": "stepM10 (m10_silentFallback)",
+      "name": "Silent Fast-Path Fallback Destroys 1-CB Closure Without Contract Error",
+      "observable": "silentFallbackCount == 0",
+      "violatedCondition": "Silently degrading to multi-CB CPU-synchronized slow path on missing PSO or stale KMSL cache",
+      "firstPrinciplesConsequence": "Silently collapses throughput by 5x-10x while passing unguarded tests",
+      "requiredInvariant": "Fail-closed fast-path integrity contract (zero silent fallbacks)"
+    }
+  ]
+}

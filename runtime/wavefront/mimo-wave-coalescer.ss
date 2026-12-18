@@ -163,56 +163,47 @@
          has-recurrent? K expected-pos max-lane-need min-kv-cap
          gdn-banked?: gdn-banked?)))
 
-;; Scan compiled `gpu-program` for banked-GDN MIMO eligibility and allocate
-;; disjoint `K`-stream private GPU banks (`conv_bank` + `S_bank`) under the
-;; 512 MiB unified-memory bound (Lean Theorem 23). Returns `#f` if unsupported.
 (def (%mimo-gdn-bank-alloc prog (K : :fixnum))
   (let* ((p-conv (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_mimo_b" -1 0 0 0 0))
          (p-rec  (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_mimo_b" -1 0 0 0 0))
+         (p-ple  (gpu-prog-resolve-pso! prog 1 "mg_ple_gate_and_conv_mimo_b" -1 0 0 0 0))
          (nops   (:- (gpu-prog-op-count prog) :fixnum))
          (meta   (make-u32vector 40 0)))
     (if (not (and (fixnum? p-conv) (fx>= p-conv 0) (fixnum? p-rec) (fx>= p-rec 0)))
       #f
-      ;; First pass: fail-closed validation & exact total byte count before allocation
       (let lp ((i 0) (specs '()) (tot-bytes 0))
         (cond
           ((fx>= i nops)
            (if (or (null? specs) (> tot-bytes +mimo-gdn-max-bank-bytes+))
              #f
-             (let ((cmap  (make-hash-table))
-                   (smap  (make-hash-table)))
+             (let ((cmap (make-hash-table)) (smap (make-hash-table)) (pmap (make-hash-table)))
                (let alloc-lp ((xs (reverse specs)) (alloc '()))
                  (if (null? xs)
-                   (vector K p-conv p-rec cmap smap (reverse alloc) tot-bytes)
-                   (let* ((sp   (car xs))
-                          (op-i (vector-ref sp 0))
-                          (kind (vector-ref sp 1))
-                          (lh   (vector-ref sp 2))
-                          (esz  (vector-ref sp 3))
-                          (bh   (gpu-prog-alloc-raw-buf! prog (* K esz) 1)))
+                   (vector K p-conv p-rec cmap smap (reverse alloc) tot-bytes p-ple pmap)
+                   (let* ((sp (car xs)) (op-i (vector-ref sp 0)) (kind (vector-ref sp 1))
+                          (lh (vector-ref sp 2)) (esz (vector-ref sp 3))
+                          (bh (gpu-prog-alloc-raw-buf! prog (* K esz) 1)))
                      (if (fx< bh 0)
-                       (begin
-                         (for-each (lambda (e) (gpu-prog-free-buf! prog (vector-ref e 1))) alloc)
-                         #f)
+                       (begin (for-each (lambda (e) (gpu-prog-free-buf! prog (vector-ref e 1))) alloc) #f)
                        (let ((ent (vector lh bh esz)))
-                         (if (fx= kind +mg-op-gdn-conv-silu+)
-                           (hash-put! cmap op-i ent)
-                           (hash-put! smap op-i ent))
+                         (cond ((fx= kind +mg-op-gdn-conv-silu+) (hash-put! cmap op-i ent))
+                               ((fx= kind +mg-op-ple-gate-conv+) (hash-put! pmap op-i ent))
+                               (else (hash-put! smap op-i ent)))
                          (alloc-lp (cdr xs) (cons ent alloc))))))))))
           (else
            (gpu-prog-read-op prog i meta)
            (let ((k (u32vector-ref meta 0)))
              (cond
-               ((fx= k +mg-op-ple-gate-conv+) #f)
+               ((fx= k +mg-op-ple-gate-conv+)
+                (let* ((lh (u32vector-ref meta 4)) (esz (gpu-prog-buf-byte-size prog lh)))
+                  (if (or (not (and (fixnum? p-ple) (fx>= p-ple 0))) (fx<= esz 0)) #f
+                    (lp (fx+ i 1) (cons (vector i k lh esz) specs) (+ tot-bytes (* K esz))))))
                ((fx= k +mg-op-gdn-conv-silu+)
-                (let* ((lh  (u32vector-ref meta 2))
-                       (esz (gpu-prog-buf-byte-size prog lh)))
+                (let* ((lh (u32vector-ref meta 2)) (esz (gpu-prog-buf-byte-size prog lh)))
                   (if (fx<= esz 0) #f
                     (lp (fx+ i 1) (cons (vector i k lh esz) specs) (+ tot-bytes (* K esz))))))
                ((fx= k +mg-op-gdn-recurrence+)
-                (let* ((dk  (u32vector-ref meta 27))
-                       (lh  (u32vector-ref meta 3))
-                       (esz (gpu-prog-buf-byte-size prog lh)))
+                (let* ((dk (u32vector-ref meta 27)) (lh (u32vector-ref meta 3)) (esz (gpu-prog-buf-byte-size prog lh)))
                   (if (or (not (fx= dk 128)) (fx<= esz 0)) #f
                     (lp (fx+ i 1) (cons (vector i k lh esz) specs) (+ tot-bytes (* K esz))))))
                (else (lp (fx+ i 1) specs tot-bytes))))))))))
@@ -267,33 +258,20 @@
       (%mimo-gdn-bank-reset-lanes! prog bank lanes)))
   (void))
 
-;; Normalize active lane bitmask for banked GDN (`DyadicWideWaveAndSlcLifecycleSafety.lean`
-;; Theorems DW-2a/2b & `[RED-NEG-DW-2]`): sets trailing bits `>= eff-k` to `1` so
-;; interior-live trailing compaction (`8 -> 7 -> 6 -> ... -> 1`) keeps `gdn-m == #xFF`
-;; with ZERO spurious `graph-tape-invalidate-tapes!`, while preserving every bit `b < eff-k`.
+;; Normalize active lane bitmask (`>= eff-k` bits -> 1) so trailing compaction keeps `gdn-m == #xFF`.
 (def (mimo-normalize-gdn-mask (amask : :fixnum) (eff-k : :fixnum)) => :fixnum
   (let* ((ek      (fxmax 0 (fxmin 8 eff-k)))
          (low-m   (fxand (fx- (fxarithmetic-shift-left 1 ek) 1) #xFF))
          (hi-ones (fxand (fxnot low-m) #xFF)))
     (fxand (fxior amask hi-ones) #xFF)))
 
-;; Deterministic GPU-buffer-handle signature for banked GDN rewriter cache keying
-;; (`ZeroReprefillFocalSwitchAndPrewarmSafety.lean` `Theorem PW-3c`): distinct
-;; allocations always yield distinct tags so `tenc` never aliases stale GPU handles
-;; and never needs destructive full-cache `graph-tape-invalidate-tapes!` flushes!
+;; Deterministic GPU-buffer-handle signature for banked GDN/PLE rewriter cache keying.
 (def (%mimo-gdn-bank-sig bank) => :list
   (map (lambda (e) (vector-ref e 1)) (vector-ref bank 5)))
 
 (def (%mimo-gdn-bank-make-rw-tag (cap-k : :fixnum) prev-tag bank-sig (gdn-mask : :fixnum)) => :list
   (list 'mimo-gdn-bank cap-k prev-tag bank-sig (fxand gdn-mask #xFF)))
 
-;; Install a chained `graph-tape-encoder` op-rewriter that routes GDN ops (`17` & `19`)
-;; onto the `K`-banked parallel MIMO kernels across `1 <= B <= K` (supporting
-;; trailing idle-lane compaction `eff-K <= K`, Lean Theorem 29 & DW-2a/2b) while preserving
-;; any pre-installed rewriter (e.g., `Q4_0_GPU` Pareto runway) for dense ops.
-;; Reads `mask-box` so post-EOS interior lanes (`bit b == 0`) freeze `conv_bank[b]` & `S_bank[b]`.
-;; Returns `(vector prev-rw cap-k prev-tag bank-sig rw-fn)` so mask transitions re-tag
-;; without wiping unrelated pre-warmed tapes (`Theorem PW-3b/3c`).
 (def (%mimo-gdn-bank-install-rewriter! tenc bank mask-box (init-mask : :fixnum := #xFF))
   (let* ((prev    (graph-tape-encoder-op-rewriter tenc))
          (prev-tg (and prev (car prev)))
@@ -304,11 +282,31 @@
          (p-rec   (:- (vector-ref bank 2) :fixnum))
          (cmap    (vector-ref bank 3))
          (smap    (vector-ref bank 4))
+         (p-ple   (if (fx>= (vector-length bank) 9) (:- (vector-ref bank 7) :fixnum) -1))
+         (pmap    (if (fx>= (vector-length bank) 9) (vector-ref bank 8) #f))
+         (rt-fn   (graph-tape-encoder-runtime-bufs-fn tenc))
          (rw-fn
           (lambda (i op B emit-tg! rem)
             (let ((kind (u32vector-ref op 0))
                   (col  (graph-tape-encoder-patch-col tenc)))
               (cond
+                ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-ple-gate-conv+) pmap (fx>= p-ple 0))
+                 (let ((ent (hash-get pmap i)) (rb (and rt-fn (rt-fn))))
+                   (if (not (and ent rb (fx> (vector-length rb) 1))) 0
+                     (let* ((bh (vector-ref ent 1)) (tm-h (%h-dev (vector-ref rb 1)))
+                            (am (fxand (atomic-box-ref mask-box) #xFF))
+                            (wflg (fxarithmetic-shift-left am 1))
+                            (bp (emit-tg! p-ple (u32vector-ref op 26) B 1 256 1 1
+                                          `((0 ,(%h-dev (u32vector-ref op 1))) (1 ,(%h-dev (u32vector-ref op 2)))
+                                            (2 ,(%h-dev (u32vector-ref op 3))) (3 ,(%h-w (u32vector-ref op 9)))
+                                            (4 ,(%h-w (u32vector-ref op 10))) (5 ,(%h-w (u32vector-ref op 11)))
+                                            (6 ,(%h-w (u32vector-ref op 12))) (7 ,(%h-dev bh)) (8 ,tm-h))
+                                          `((9 ,(u32vector-ref op 25)) (10 ,(u32vector-ref op 26)) (11 ,(u32vector-ref op 27))
+                                            (12 ,B) (13 ,(u32vector-ref op 33)) (14 ,(u32vector-ref op 20)) (15 ,wflg)))))
+                       (when col
+                         (tape-patch-record-batch-mul! col (fx+ bp 12) 1)
+                         (tape-patch-record-batch-mul! col (fx+ bp 188) 1))
+                       1))))
                 ((and (fx>= B 1) (fx<= B K) (fx= kind +mg-op-gdn-conv-silu+))
                  (let ((ent (hash-get cmap i)))
                    (if (not ent) 0

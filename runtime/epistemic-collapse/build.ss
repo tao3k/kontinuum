@@ -33,6 +33,7 @@
         "features/epistemic-slot-slab/interface"
         "features/execution-residency/types"
         "features/jacobi-lookahead/types"
+        "features/jacobi-lookahead/shannon-bpat-optimality-policy"
         "eagle-tree-draft-engine"
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
