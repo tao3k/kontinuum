@@ -40,6 +40,7 @@
         "emmu-kv-followup-closure"
         "persistent-branch-kv-packstore-closure"
         "hierarchical-emmu-kv-folding-closure"
+        "stratum-prefix-gdn-keyframe-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

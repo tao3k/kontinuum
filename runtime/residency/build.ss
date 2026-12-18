@@ -419,6 +419,7 @@
         "holographic-fused-prefill-verify"
         "holographic-closed-set-nodecode"
         "epistemic-chat-causal-cut-followup"
+        "epistemic-stratum-gdn-keyframe"
         "epistemic-chat-causal-cut"
         "epistemic-temporal-scope-expert-bridge"
         "holographic-holedag-nodecode"

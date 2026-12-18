@@ -161,12 +161,15 @@
                 (check (fx= l2-2 2) => #t)
                 (check (fx>= aut2 1) => #t)
                 (check (and (string-contains (hash-ref pht2 "sec-anc-3" "") "NEEDLE_ANC_3_ZETA_9941") #t) => #t)
-                ;; Verify fold-mask stratum changed cleanly for `sec-anc-3` (`L1 -> L2`), breaking stale LCP!
+                ;; Verify invariant `L1` prefix at idx 3 AND appended `L2` detail overlay `"sec-anc-3#detail"` (`GK-1`)!
                 (let* ((m1-anc3 (vector-ref (list-ref sec1 3) 1))
-                       (m2-anc3 (vector-ref (list-ref sec2 3) 1)))
+                       (m2-anc3 (vector-ref (list-ref sec2 3) 1))
+                       (det-anc3 (find (lambda (v) (string=? (vector-ref v 0) "sec-anc-3#detail")) sec2)))
                   (check (hf-extract-stratum m1-anc3) => +hf-stratum-spine-l1+)
-                  (check (hf-extract-stratum m2-anc3) => +hf-stratum-query-l2+)
-                  (check (not (fx= m1-anc3 m2-anc3)) => #t))))))))
+                  (check (hf-extract-stratum m2-anc3) => +hf-stratum-spine-l1+)
+                  (check (vector? det-anc3) => #t)
+                  (check (hf-extract-stratum (vector-ref det-anc3 1)) => +hf-stratum-query-l2+)
+                  (check (not (fx= m1-anc3 (vector-ref det-anc3 1))) => #t))))))))
 
     (test-case "HF-3 & RED-NEG-HF-4: certificate-monotone cut-KV reuse admits relaxations & rejects upgrades"
       (check (hf-cert-monotone-admissible? +hf-cert-rank-zero-ulp+ +hf-cert-rank-zero-ulp+) => #t)

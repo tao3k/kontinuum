@@ -24,7 +24,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge trace-jit-wave-bridge?
                  trace-jit-bridge-set-context-scope! trace-jit-bridge-flush-tail!)
-        "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss" "epistemic-hierarchical-kv-folder.ss"
+        "holographic-branch-kv-cache.ss" "holographic-fused-prefill-verify.ss" "holographic-closed-set-nodecode.ss" "epistemic-hierarchical-kv-folder.ss" "epistemic-stratum-gdn-keyframe.ss"
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/std/lease/tight-causality-cold-convergence current-nd7-turn-cut-memo nd7-gdn-restore-skippable? nd7-turn-cut-memo-hit?)
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure ef-cut-cache-key-match? ef-live-append-admissible?)
@@ -392,40 +392,27 @@
                                       (if (hc-cached-branch-entry? t1h)
                                         (hc-cached-branch-entry-key (:- t1h hc-cached-branch-entry))
                                         bkey)))
-                    ;; Law 34 + Law 35 + `PB-4` Anchor-Fenced Recurrent Tail Coalesced LCP Mount!
-                    (let* ((evals   (length sec-data))
-                           (lcp     (sf-compute-lcp-len
-                                      ls.mounted-prefix-entries sec-data ls.corpus-epoch
-                                      require-gdn-slot?: (and has-gdn? (not (not pool)))))
-                           (kept-e  (%take-first ls.mounted-prefix-entries lcp))
-                           (drop-e  (%drop-first ls.mounted-prefix-entries lcp))
-                           (rem-d   (%drop-first sec-data lcp)))
-                      (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
-                      (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t)
-                      (%release-prefix-gdn-slots! pool drop-e)
-                      (let* ((lcp-pos (if (fx> lcp 0)
-                                        (folded-cut-prefix-entry-end-tok-pos
-                                          (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
-                                        0))
-                             (lcp-gdn (if (fx> lcp 0)
-                                        (folded-cut-prefix-entry-gdn-slot-id
-                                          (:- (list-ref kept-e (fx- lcp 1)) folded-cut-prefix-entry))
-                                        -1))
-                             (init-tk (if (fx> lcp 0) (%take-first ls.active-cut-tokens lcp-pos) '())))
-                        (if (fx> lcp 0)
-                          (begin
-                            (gpu-prog-set-pos! prog lcp-pos)
-                            (when (and has-gdn? pool (fx>= lcp-gdn 0))
-                              (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool lcp-gdn 0)))
-                                (unless (fx= rc 0)
-                                  (error "epistemic-chat-causal-cut: lcp gdn restore failed" rc))))
-                            (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total lcp-pos))
-                            (set! ls.lcp-partial-hits-total (fx+ ls.lcp-partial-hits-total 1)))
-                          (begin (set! ls.gdn-tip-slot-id -1) (epistemic-chat-reset! drv)))
+                    ;; Law 34 + Law 35 + `GK-1..3` Stratum-Prefix L1-Base Reuse & Bounded <= 3-Wave GDN Keyframe Mount!
+                    (let ((evals (length sec-data)))
+                      (let-values (((lcp lcp-pos init-tk kept-e rem-d b-th b-tm)
+                                    (gk-prepare-prefix-for-cut!
+                                      fs sess prog topo pool ls.branch-kv-cache ls.section-tok-cache-ht
+                                      sec-data ls.mounted-prefix-entries ls.active-cut-tokens ls.corpus-epoch
+                                      cert tenant has-gdn?
+                                      (lambda ()
+                                        (pb-session-discard-pending-r1! (epistemic-chat-driver-wave-sess drv))
+                                        (pb-session-flush! (epistemic-chat-driver-wave-sess drv) #t))
+                                      (lambda () (set! ls.gdn-tip-slot-id -1) (epistemic-chat-reset! drv)))))
+                        (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot b-th))
+                        (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot b-tm))
+                        (when (fx> lcp 0)
+                          (set! ls.lcp-reused-tokens-total (fx+ ls.lcp-reused-tokens-total lcp-pos))
+                          (set! ls.lcp-partial-hits-total (fx+ ls.lcp-partial-hits-total 1)))
                         (let-values (((final-e cur-pos toks-acc pf-spent th tm)
-                                      (epistemic-followup-prefill-sections-coalesced!
-                                        fs sess pool ls.section-tok-cache-ht rem-d kept-e
-                                        ls.corpus-epoch lcp lcp-pos init-tk has-gdn? (gpu-prog-max-seq prog))))
+                                      (gk-prefill-sections-with-l1-keyframes!
+                                        fs sess prog topo pool ls.branch-kv-cache ls.section-tok-cache-ht
+                                        sec-data rem-d kept-e ls.corpus-epoch cert tenant
+                                        lcp lcp-pos init-tk has-gdn? (gpu-prog-max-seq prog))))
                           (set! ls.tok-cache-hits-tot (fx+ ls.tok-cache-hits-tot th))
                           (set! ls.tok-cache-misses-tot (fx+ ls.tok-cache-misses-tot tm))
                           (let ((tip-sl (if (pair? final-e)

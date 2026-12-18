@@ -73,6 +73,7 @@ import QuintProjection.IcsMtpGroupedSplitMoeSpec
 import QuintProjection.IcsEmmuKv1000mFollowUpSpec
 import QuintProjection.IcsPersistentBranchKvPackstoreSpec
 import QuintProjection.IcsHierarchical1000mKvFoldingSpec
+import QuintProjection.IcsStratumPrefixGdnKeyframeSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -381,6 +382,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_hierarchical_1000m_kv_folding_spec.qnt"
       "ics_hierarchical_1000m_kv_folding_spec"
-      (fun _ => IcsHierarchical1000mKvFolding.artifact) ]
+      (fun _ => IcsHierarchical1000mKvFolding.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_stratum_prefix_gdn_keyframe_spec.qnt"
+      "ics_stratum_prefix_gdn_keyframe_spec"
+      (fun _ => IcsStratumPrefixGdnKeyframe.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

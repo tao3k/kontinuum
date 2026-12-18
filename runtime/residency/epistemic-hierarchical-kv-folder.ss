@@ -24,6 +24,7 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
+        :tao3k/kontinuum/std/lease/stratum-prefix-gdn-keyframe-closure
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
                  nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
@@ -55,6 +56,7 @@
   +hf-default-l2-para-fold-chars+
   +hf-default-cut-decode-reserve+
   hf-extract-l1-structural-spine
+  hf-extract-detail-delta
   hf-fold-l2-spine-paragraphs
   hf-project-causal-cut-sections
   EpistemicHierarchicalKvFolder.)
@@ -210,6 +212,36 @@
       (thesis-ln thesis-ln)
       (first-nonempty first-nonempty)
       (else (org-folded-section-index-raw-text sec-index)))))
+
+;; Extract the strict lossless `L2`/`L3` detail overlay delta relative to `l1-spine`
+;; (`GK-1`, `summary-loss-bytes = 0`). Strips exact lines already emitted verbatim
+;; in `l1-spine`, returning `""` when no additional detail exists beyond `L1`, or
+;; `"\n<verbatim-headline><verbatim-delta-lines>\n"` otherwise.
+(def (hf-extract-detail-delta (l1-spine : :string) (full-proj : :string)) => :string
+  (if (or (fx= (string-length full-proj) 0) (string=? l1-spine full-proj))
+    ""
+    (let ((l1-lines (%split-lines-exact l1-spine))
+          (seen     (make-hash-table))
+          (head-ln  #f))
+      (for-each
+        (lambda (ln)
+          (let ((tr (%trim-str ln)))
+            (when (fx> (string-length tr) 0)
+              (when (and (not head-ln) (%headline-line? tr))
+                (set! head-ln ln))
+              (hash-put! seen tr #t))))
+        l1-lines)
+      (let ((rem '()))
+        (for-each
+          (lambda (ln)
+            (let ((tr (%trim-str ln)))
+              (unless (or (fx= (string-length tr) 0) (hash-key? seen tr))
+                (set! rem (cons ln rem)))))
+          (%split-lines-exact full-proj))
+        (if (null? rem)
+          ""
+          (let ((body (apply string-append (reverse rem))))
+            (string-append "\n" (or head-ln "") body)))))))
 
 ;; Losslessly fold non-matching prose paragraphs inside an oversized `L2` section
 ;; (`> max-chars` bytes), unconditionally retaining the Org headline, first
@@ -427,10 +459,13 @@
                         (if enable-folding?
                           (hf-plan-cut-strata-under-budget descs max-cut-phys-toks)
                           (values (let ((v (make-vector n +hf-stratum-full-l3+))) v) 0 0))))
-            (let ((proj-ht (make-hash-table))
-                  (sec-rev '())
-                  (saved-b 0)
-                  (auto-n  0)
+            (let ((proj-ht  (make-hash-table))
+                  (l1-rev   '())
+                  (det-rev  '())
+                  (flat-rev '())
+                  (det-cnt  0)
+                  (saved-b  0)
+                  (auto-n   0)
                   (l1-n 0) (l2-n 0) (l3-n 0))
               (do ((i 0 (fx+ i 1))) ((fx>= i n))
                 (let* ((it   (:- (vector-ref raw-items i) :vector))
@@ -449,7 +484,15 @@
                        (sm   (if (fx>= st +hf-stratum-query-l2+) subm 0))
                        (cmsk (hf-compose-fold-mask st sm))
                        (pb   (%utf8-len ptxt))
-                       (dig  (epistemic-fnv1a-64-normalized ptxt)))
+                       (dig  (epistemic-fnv1a-64-normalized ptxt))
+                       ;; Invariant `L1`-spine prefix entry (`GK-1`)
+                       (st-p (if (fx= st +hf-stratum-unmounted+) +hf-stratum-unmounted+ +hf-stratum-spine-l1+))
+                       (pt-p (if (fx= st +hf-stratum-unmounted+) "" l1tx))
+                       (mk-p (hf-compose-fold-mask st-p 0))
+                       (dg-p (epistemic-fnv1a-64-normalized pt-p))
+                       (dtxt (if (fx>= st +hf-stratum-query-l2+)
+                               (hf-extract-detail-delta l1tx ptxt)
+                               "")))
                   (cond
                     ((fx= st +hf-stratum-spine-l1+) (set! l1-n (fx+ l1-n 1)))
                     ((fx= st +hf-stratum-query-l2+) (set! l2-n (fx+ l2-n 1)))
@@ -458,13 +501,24 @@
                   (set! saved-b (fx+ saved-b (fxmax 0 (fx- rb pb))))
                   (when (and aut? (fx>= st +hf-stratum-query-l2+))
                     (set! auto-n (fx+ auto-n 1)))
-                  (set! sec-rev (cons (vector sid cmsk dig #f sh? ptxt) sec-rev))))
-              (values (reverse sec-rev) proj-ht saved-b auto-n l1-n l2-n l3-n raw-cone-bytes))))))))
+                  (set! flat-rev (cons (vector sid cmsk dig #f sh? ptxt) flat-rev))
+                  (set! l1-rev   (cons (vector sid mk-p dg-p #f sh? pt-p) l1-rev))
+                  (when (fx> (string-length dtxt) 0)
+                    (set! det-cnt (fx+ det-cnt 1))
+                    (set! det-rev
+                      (cons (vector (gk-overlay-section-id sid) cmsk
+                                    (epistemic-fnv1a-64-normalized dtxt) #f sh? dtxt)
+                            det-rev)))))
+              (let ((sec-data (if (gk-stratum-overlay-admissible? enable-folding? n det-cnt)
+                                (append (reverse l1-rev) (reverse det-rev))
+                                (reverse flat-rev))))
+                (values sec-data proj-ht saved-b auto-n l1-n l2-n l3-n raw-cone-bytes)))))))))
 
 (.def EpistemicHierarchicalKvFolder.
   feature-name:           'hierarchical-1000m-org-gql-kv-folder
   implementation-name:    'lossless-four-stratum-fold-progressive-unfold-and-phys-kv-governor
   zero-lossy-summary?:    #t
   extract-l1-spine:       hf-extract-l1-structural-spine
+  extract-detail-delta:   hf-extract-detail-delta
   fold-l2-paragraphs:     hf-fold-l2-spine-paragraphs
   project-cut-sections:   hf-project-causal-cut-sections)

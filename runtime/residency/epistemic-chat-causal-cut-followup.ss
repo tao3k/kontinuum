@@ -112,7 +112,9 @@
    (selective-branch-evictions  : :fixnum)
    (packstore-dir-opt           : :t)
    (sediment-path-opt           : :t)
-   (recurrent-coalesce-waves    : :fixnum))
+   (recurrent-coalesce-waves    : :fixnum)
+   (l1-base-hits                : :fixnum)
+   (l1-base-persists            : :fixnum))
   transparent: #t
   final: #t)
 
@@ -125,7 +127,7 @@
                  (ics-gpu-topology-swa-window (:- topo-opt ics-gpu-topology))
                  0)))
     (make-epistemic-followup-state
-      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0 0 0 0 #f #f 0)))
+      #f '() 0 '() 0 '() (fxmax 1 max-ep) swa-c #f 0 0 0 0 0 0 0 0 #f #f 0 0 0)))
 
 (def (epistemic-followup-make-5axis-key
        (bkey : hc-branch-kv-key)
@@ -722,7 +724,9 @@
       (quiescent-promotes         . ,s.quiescent-promotes)
       (selective-branch-preserves . ,s.selective-branch-preserves)
       (selective-branch-evictions . ,s.selective-branch-evictions)
-      (recurrent-coalesce-waves   . ,s.recurrent-coalesce-waves))))
+      (recurrent-coalesce-waves   . ,s.recurrent-coalesce-waves)
+      (l1-base-hits               . ,s.l1-base-hits)
+      (l1-base-persists           . ,s.l1-base-persists))))
 
 (.def EpistemicCausalCutFollowUpManager.
   feature-name:                'epistemic-causal-cut-1000m-followup-manager
