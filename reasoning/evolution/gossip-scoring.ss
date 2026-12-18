@@ -5,7 +5,7 @@
 ;;; Top-Level Domain Module: `Runtime.evolution` — GossipSub v1.1 Byzantine Peer
 ;;; Scoring, Automatic Graylist / Quarantine / GRAFT / PRUNE, Stage -1 SRFI-226
 ;;; Flood Suppression, and Content-Addressed Lazy `IHave -> IWant -> Delta`
-;;; Anti-Entropy (`runtime/evolution/gossip-scoring.ss`).
+;;; Anti-Entropy (`reasoning/evolution/gossip-scoring.ss`).
 ;;;
 ;;; Architecture:
 ;;;   Standalone, domain-agnostic top-level `Runtime.evolution` component with
@@ -31,31 +31,19 @@
 ;;;          `(target_id, policy_json)`, compute exact missing deltas, and
 ;;;          transfer `0` redundant records once synchronized.
 
-(export PeerScoringPolicySpec
-        PeerScoringPolicy.
-        EvolvablePeerScoringPolicy.
-        PeerReputationEntry
-        PeerScoreLedgerSnapshot
-        GossipIHaveSummary
-        GossipIWantRequest
-        ScoredGossipSyncReport
-        gossip-run-scoring-policy-evolution!
-        make-peer-score-ledger
-        peer-score-ledger?
-        gossip-ledger-policy
-        gossip-ledger-set-policy!
-        gossip-ledger-peer-entry
-        gossip-ledger-apply-penalty!
-        gossip-ledger-snapshot
-        gossip-peer-admitted?
-        gossip-content-key
-        gossip-build-ihave-summary
-        gossip-compute-iwant
-        gossip-export-iwant-delta
-        gossip-receive-scored!
-        gossip-scoring-fault-count reset-gossip-scoring-fault-count!)
+(export PeerScoringPolicySpec PeerScoringPolicy. EvolvablePeerScoringPolicy.
+        PeerReputationEntry PeerScoreLedgerSnapshot GossipIHaveSummary
+        GossipIWantRequest ScoredGossipSyncReport
+        gossip-run-scoring-policy-evolution! make-peer-score-ledger
+        peer-score-ledger? gossip-ledger-policy gossip-ledger-set-policy!
+        gossip-ledger-peer-entry gossip-ledger-apply-penalty!
+        gossip-ledger-snapshot gossip-peer-admitted? gossip-content-key
+        gossip-build-ihave-summary gossip-compute-iwant
+        gossip-export-iwant-delta gossip-receive-scored!
+        gossip-scoring-fault-count reset-gossip-scoring-fault-count!
+        gossip-scoring-sealed?)
 
-(import (only-in :clan/poo/object .def .o .@ .ref .slot?)
+(import (only-in :clan/poo/object .def .o .@ .ref .slot? force-object)
         :std/encoding/json
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
@@ -69,10 +57,13 @@
         :tao3k/kontinuum/reasoning/lineage/ascent-lineage-oracle
         :std/sync/atomic)
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (def *gossip-scoring-fault-count* (make-atomic-fxbox 0))
-(def (gossip-scoring-fault-count) (atomic-fxbox-ref *gossip-scoring-fault-count* (memory-order acquire)))
-(def (reset-gossip-scoring-fault-count!) (atomic-fxbox-set! *gossip-scoring-fault-count* 0 (memory-order release)) (void))
+(def (gossip-scoring-fault-count) => :fixnum (atomic-fxbox-ref *gossip-scoring-fault-count* (memory-order acquire)))
+(def (reset-gossip-scoring-fault-count!) => :void (atomic-fxbox-set! *gossip-scoring-fault-count* 0 (memory-order release)) (void))
 (def (%gossip-scoring-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *gossip-scoring-fault-count* 1 (memory-order relaxed)) '())
+(def (%gossip-scoring-record-fault-peer-remote! _e) (atomic-fxbox-fetch-add! *gossip-scoring-fault-count* 1 (memory-order relaxed)) "peer-remote")
 
 ;; ============================================================================
 ;; Domain 6: Declarative `EvolvablePeerScoringPolicy.`
@@ -237,45 +228,46 @@
 (def (%sort-strings-lex xs)
   (list-sort string<? xs))
 
-(def (%canonical-json-val v)
+(def (%write-canonical-json-val! v p)
   (cond
    ((hash-table? v)
     (let* ((ks (%sort-strings-lex
                  (map (lambda (k) (if (string? k) k (symbol->string k)))
                       (hash-keys v)))))
-      (string-append
-        "{"
-        (let lp ((rest ks) (first? #t) (acc ""))
-          (if (null? rest)
-            acc
-            (let* ((k   (car rest))
-                   (val (if (hash-key? v k) (hash-get v k) (hash-get v (string->symbol k))))
-                   (sep (if first? "" ",")))
-              (lp (cdr rest) #f
-                  (string-append acc sep "\"" k "\":" (%canonical-json-val val))))))
-        "}")))
+      (write-char #\{ p)
+      (let lp ((rest ks) (first? #t))
+        (when (pair? rest)
+          (unless first? (write-char #\, p))
+          (let* ((k   (car rest))
+                 (val (if (hash-key? v k) (hash-get v k) (hash-get v (string->symbol k)))))
+            (write-json p k)
+            (write-char #\: p)
+            (%write-canonical-json-val! val p))
+          (lp (cdr rest) #f)))
+      (write-char #\} p)))
    ((list? v)
-    (string-append
-      "["
-      (let lp ((rest v) (first? #t) (acc ""))
-        (if (null? rest)
-          acc
-          (lp (cdr rest) #f
-              (string-append acc (if first? "" ",") (%canonical-json-val (car rest))))))
-      "]"))
-   ((string? v)  (call-with-output-string (lambda (p) (write-json p v))))
-   ((boolean? v) (if v "true" "false"))
-   ((number? v)  (number->string v))
-   ((not v)      "null")
-   (else         (call-with-output-string (lambda (p) (write-json p v))))))
+    (write-char #\[ p)
+    (let lp ((rest v) (first? #t))
+      (when (pair? rest)
+        (unless first? (write-char #\, p))
+        (%write-canonical-json-val! (car rest) p)
+        (lp (cdr rest) #f)))
+    (write-char #\] p))
+   ((string? v)  (write-json p v))
+   ((boolean? v) (display (if v "true" "false") p))
+   ((number? v)  (display v p))
+   ((not v)      (display "null" p))
+   (else         (write-json p v))))
 
 (def (%canonicalize-json-str raw-json)
   (with-exception-catcher
-    (lambda (_e) raw-json)
+    (lambda (_e)
+      (atomic-fxbox-fetch-add! *gossip-scoring-fault-count* 1 (memory-order relaxed))
+      raw-json)
     (lambda ()
-      (%canonical-json-val
-        (call-with-input-string raw-json
-          (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))))
+      (let ((obj (call-with-input-string raw-json
+                   (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))
+        (call-with-output-string (lambda (p) (%write-canonical-json-val! obj p)))))))
 
 (def (gossip-content-key target-id policy-json)
   (let* ((canon (%canonicalize-json-str policy-json))
@@ -283,8 +275,10 @@
     (let-values (((ha hb) (fnv64-dual-lane-128 text +sm64-gamma+ 3 97)))
       (string-append "ih128:" (u64->hex16 ha) (u64->hex16 hb)))))
 
-(def (%str-in-list? xs s)
-  (and (member s xs) #t))
+(def (%list->string-set xs)
+  (let ((ht (make-hash-table size: (fxmax 8 (length xs)))))
+    (for-each (lambda (s) (hash-put! ht s #t)) xs)
+    ht))
 
 ;; ============================================================================
 ;; Mutable Peer Reputation State & Ledger
@@ -368,8 +362,8 @@
 ;; Bounded Sybil-resilient peer table allocation: never evicts quarantined or graylisted peers!
 (def (%evict-weakest-healthy-peer-locked! tbl)
   (let ((victim #f) (vd 0) (vs 0))
-    (for-each
-      (lambda (rec)
+    (hash-for-each
+      (lambda (_k rec)
         (when (string=? (peer-rep-rec-state rec) "healthy")
           (let ((d (peer-rep-rec-valid-deliveries rec))
                 (s (peer-rep-rec-score rec))
@@ -379,7 +373,7 @@
                       (and (= d vd) (< s vs))
                       (and (= d vd) (= s vs) (string<? pid victim)))
               (set! victim pid) (set! vd d) (set! vs s)))))
-      (hash-values tbl))
+      tbl)
     (when victim (hash-remove! tbl victim))))
 
 (def (%ensure-peer-rec! ledger peer-id subcluster-id)
@@ -427,31 +421,36 @@
           (not (string=? (peer-rep-rec-state rec) "quarantined"))))))
 
 (def (gossip-ledger-snapshot ledger)
-  (let-values (((lpid pol ent drp gft prn)
+  (let-values (((lpid pol ent n-tr n-ok n-gr n-qu drp gft prn)
                 (with-completion-fifo-gate (peer-score-ledger-state-state-mtx ledger)
-                  (let* ((tbl (peer-score-ledger-state-peer-table ledger))
-                         (ent (map %peer-rec->proto (hash-values tbl))))
+                  (let ((tbl (peer-score-ledger-state-peer-table ledger))
+                        (ent '()) (n-tr 0) (n-ok 0) (n-gr 0) (n-qu 0))
+                    (hash-for-each
+                      (lambda (_k rec)
+                        (let ((st (peer-rep-rec-state rec)))
+                          (set! ent (cons (%peer-rec->proto rec) ent))
+                          (set! n-tr (fx+ n-tr 1))
+                          (cond ((string=? st "healthy")     (set! n-ok (fx+ n-ok 1)))
+                                ((string=? st "graylisted")  (set! n-gr (fx+ n-gr 1)))
+                                ((string=? st "quarantined") (set! n-qu (fx+ n-qu 1))))))
+                      tbl)
                     (values (peer-score-ledger-state-local-peer-id ledger)
                             (peer-score-ledger-state-scoring-policy ledger)
-                            ent
+                            ent n-tr n-ok n-gr n-qu
                             (peer-score-ledger-state-stage-minus-one-drops-total ledger)
                             (peer-score-ledger-state-graft-actions-total ledger)
                             (peer-score-ledger-state-prune-actions-total ledger))))))
-    (let ((n-tr (length ent))
-          (n-ok (length (filter (lambda (r) (string=? (.@ r state) "healthy")) ent)))
-          (n-gr (length (filter (lambda (r) (string=? (.@ r state) "graylisted")) ent)))
-          (n-qu (length (filter (lambda (r) (string=? (.@ r state) "quarantined")) ent))))
-      (validate PeerScoreLedgerSnapshot
-                (.o local_peer_id:               lpid
-                    policy_name:                 (.@ pol policy_name)
-                    tracked_peers:               n-tr
-                    healthy_peers:               n-ok
-                    graylisted_peers:            n-gr
-                    quarantined_peers:           n-qu
-                    stage_minus_one_drops_total: drp
-                    graft_actions_total:         gft
-                    prune_actions_total:         prn
-                    peers:                       ent)))))
+    (validate PeerScoreLedgerSnapshot
+              (.o local_peer_id:               lpid
+                  policy_name:                 (.@ pol policy_name)
+                  tracked_peers:               n-tr
+                  healthy_peers:               n-ok
+                  graylisted_peers:            n-gr
+                  quarantined_peers:           n-qu
+                  stage_minus_one_drops_total: drp
+                  graft_actions_total:         gft
+                  prune_actions_total:         prn
+                  peers:                       ent))))
 
 ;; ============================================================================
 ;; 2-Phase Content-Addressed Lazy `IHave -> IWant -> Delta Bundle` Anti-Entropy
@@ -483,7 +482,7 @@
 (def (gossip-compute-iwant local-ov remote-ihave)
   (let* ((lst   (ensemble-overlay-status local-ov))
          (loc   (gossip-build-ihave-summary local-ov))
-         (lkeys (.@ loc ihave_keys))
+         (lset  (%list->string-set (.@ loc ihave_keys)))
          (rkeys (%normalize-ihave-keys remote-ihave)))
     (let lp ((xs rkeys) (miss '()) (synced 0))
       (if (null? xs)
@@ -495,8 +494,8 @@
                         missing_count:           (length mrev)
                         already_synced_count:    synced)))
         (let ((k (car xs)))
-          (if (%str-in-list? lkeys k)
-            (lp (cdr xs) miss (+ synced 1))
+          (if (hash-key? lset k)
+            (lp (cdr xs) miss (fx+ synced 1))
             (lp (cdr xs) (cons k miss) synced)))))))
 
 (def (%normalize-iwant-keys iwant-req)
@@ -510,17 +509,16 @@
    (else '())))
 
 (def (gossip-export-iwant-delta ov iwant-req)
-  (let* ((want-keys (%normalize-iwant-keys iwant-req))
-         (full      (ensemble-export-gossip ov))
-         (bver      (.@ full bundle_version))
-         (spid      (.@ full source_peer_id))
-         (dom       (.@ full domain))
-         (kept      (filter (lambda (env)
-                              (%str-in-list?
-                                want-keys
-                                (gossip-content-key (.@ env target_id) (.@ env policy_json))))
-                            (.@ full envelopes)))
-         (dig       (federated-bundle-digest bver spid dom kept)))
+  (let* ((want-set (%list->string-set (%normalize-iwant-keys iwant-req)))
+         (full     (ensemble-export-gossip ov))
+         (bver     (.@ full bundle_version))
+         (spid     (.@ full source_peer_id))
+         (dom      (.@ full domain))
+         (kept     (filter (lambda (env)
+                             (hash-key? want-set
+                               (gossip-content-key (.@ env target_id) (.@ env policy_json))))
+                           (.@ full envelopes)))
+         (dig      (federated-bundle-digest bver spid dom kept)))
     (validate FederatedGossipBundle
               (.o bundle_version: bver
                   source_peer_id: spid
@@ -544,7 +542,7 @@
       (if (and (string? s) (> (string-length s) 0)) s "peer-remote")))
    ((string? bundle-or-json)
     (with-exception-catcher
-      (lambda (_e) "peer-remote")
+      %gossip-scoring-record-fault-peer-remote!
       (lambda ()
         (let ((obj (call-with-input-string bundle-or-json
                      (lambda (p) (read-json p (JSONReadOptions object-as-hash: #t))))))
@@ -603,11 +601,11 @@
 (def (%ledger-quarantined-peers-locked ledger)
   (let ((tbl (peer-score-ledger-state-peer-table ledger))
         (acc '()))
-    (for-each
-      (lambda (rec)
+    (hash-for-each
+      (lambda (_k rec)
         (when (string=? (peer-rep-rec-state rec) "quarantined")
           (set! acc (cons (peer-rep-rec-peer-id rec) acc))))
-      (hash-values tbl))
+      tbl)
     acc))
 
 (def (%classify-peer-state score-val pol)
@@ -779,3 +777,13 @@
                         frozen_rejected_count:   0
                         hardware_rejected_count: 0
                         reason:                  drop-rsn))))))))
+
+(for-each force-object (list PeerScoringPolicy. EvolvablePeerScoringPolicy.))
+
+(def (gossip-scoring-sealed?) => :boolean
+  (and (eq? (.@ PeerScoringPolicy. quarantine_blocks_stage_zero) #t)
+       (fx= (.@ PeerScoringPolicy. require_parity_pct) 100)
+       (fx= (.@ PeerScoringPolicy. max_drift_ppm) 0)
+       (fx<= (.@ PeerScoringPolicy. max_phys_mb) 512)
+       (string=? (.@ EvolvablePeerScoringPolicy. evolvable_domain)
+                 "runtime-evolution-gossip-peer-scoring")))

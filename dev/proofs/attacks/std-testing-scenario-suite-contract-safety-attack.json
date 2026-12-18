@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-testing-scenario-suite-contract-safety",
+  "description": "Adversarial attack trace attempting un-admitted route bypass or inconsistent suite verdict projection.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRouteCount": 5,
+        "unadmittedRouteOrVerdictDriftObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_route_or_verdict_drift",
+      "state": {
+        "admittedRouteCount": 5,
+        "unadmittedRouteOrVerdictDriftObserved": true,
+        "contractSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

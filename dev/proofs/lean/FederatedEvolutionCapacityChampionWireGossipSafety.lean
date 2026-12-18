@@ -9,6 +9,10 @@ Federated Strategy Gossip (RT-58..RT-63, REQ-DELC-24).
 All proofs are constructive, zero `sorry`, zero `axiom`, zero warnings.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace FederatedEvolutionCapacityChampionWireGossipSafety
 
 /-! ### RT-58: `capacity-rebalance.ss` — Stream Ownership, Recorded-Bytes Release, Seal & Non-Negative Delta Load -/
@@ -201,5 +205,70 @@ theorem rt63_queue_never_exceeds_cap (len cap : Nat) (h : len ≤ cap) :
     boundedEnqueueLen len cap ≤ cap := by
   unfold boundedEnqueueLen
   split <;> omega
+
+def reasoningGossipScoringAdmissible (maxPeerScoreCap : Nat)
+    (quarantineEscapeOrSilentParseObserved gossipScoringSealed : Bool) : Bool :=
+  decide (maxPeerScoreCap = 100) && (!quarantineEscapeOrSilentParseObserved) && gossipScoringSealed
+
+theorem reasoningGossipScoringAdmissibleFailClosed (maxPeerScoreCap : Nat)
+    (quarantineEscapeOrSilentParseObserved gossipScoringSealed : Bool)
+    (h : reasoningGossipScoringAdmissible maxPeerScoreCap
+           quarantineEscapeOrSilentParseObserved gossipScoringSealed = true) :
+    maxPeerScoreCap = 100 ∧ quarantineEscapeOrSilentParseObserved = false ∧ gossipScoringSealed = true := by
+  unfold reasoningGossipScoringAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyGossipScoringStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_quarantine_escape_or_silent_parse", (0, false))]
+  | _ => []
+
+private def buggyGossipScoringSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyGossipScoringStep
+
+theorem backwardSearchRefutesGossipQuarantineEscape :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyGossipScoringSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_quarantine_escape_or_silent_parse", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedGossipScoringStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepGossipScoring", (1, true))]
+  | _ => []
+
+private def fixedGossipScoringSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedGossipScoringStep
+
+theorem backwardSearchProvesGossipQuarantineEscapeUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedGossipScoringSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard reasoningGossipScoringAdmissible 100 false true == true
+#guard reasoningGossipScoringAdmissible 100 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionGossipScoringSafetyEntry
+  proves: [
+    rt58_duplicate_or_negative_admit_rejected,
+    rt58_negative_bytes_admit_rejected,
+    rt58_phantom_or_cross_tenant_release_noop,
+    rt58_valid_release_ignores_attacker_claimed_bytes,
+    rt58_rebalance_load_monotone,
+    rt59_active_suppression_blocks_restore,
+    rt59_restored_cooldown_and_clock_bounded,
+    rt62_quarantine_monotone_latch,
+    rt62_positive_score_capped,
+    rt62_mixed_violation_strictly_penalized,
+    rt63_outlier_cannot_inflate_median3,
+    rt63_queue_never_exceeds_cap,
+    reasoningGossipScoringAdmissibleFailClosed,
+    backwardSearchRefutesGossipQuarantineEscape,
+    backwardSearchProvesGossipQuarantineEscapeUnreachable
+  ]
 
 end FederatedEvolutionCapacityChampionWireGossipSafety

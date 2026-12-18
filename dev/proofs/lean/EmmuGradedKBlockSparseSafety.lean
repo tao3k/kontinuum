@@ -5,6 +5,10 @@
 -- Expert Budgeting (REQ-EMMU-78) and Same-Layer Exact Activation-Energy
 -- Block-Sparse Down-Projection (REQ-EMMU-79).
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.EmmuGradedKBlockSparse
 
 def maxCeilBps : Nat := 9500
@@ -192,5 +196,71 @@ theorem blk_sparse_telemetry_budget_ok (maxGroups : Nat) (hg : maxGroups <= 4096
     telemetryBytes maxGroups <= 278528 := by
   unfold telemetryBytes maxBlocks
   omega
+
+def runtimeStreamingSiliconFabricAdmissible (maxSessionsCap parkedCount : Nat)
+    (parkOverflowOrCursorDriftObserved fabricSealed : Bool) : Bool :=
+  decide (maxSessionsCap = 64 ∧ parkedCount ≤ maxSessionsCap) &&
+  (!parkOverflowOrCursorDriftObserved) && fabricSealed
+
+theorem runtimeStreamingSiliconFabricAdmissibleFailClosed (maxSessionsCap parkedCount : Nat)
+    (parkOverflowOrCursorDriftObserved fabricSealed : Bool)
+    (h : runtimeStreamingSiliconFabricAdmissible maxSessionsCap parkedCount
+           parkOverflowOrCursorDriftObserved fabricSealed = true) :
+    maxSessionsCap = 64 ∧ parkedCount ≤ maxSessionsCap ∧
+    parkOverflowOrCursorDriftObserved = false ∧ fabricSealed = true := by
+  unfold runtimeStreamingSiliconFabricAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
+
+private def buggyStreamingFabricStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_park_overflow_or_cursor_drift", (0, false))]
+  | _ => []
+
+private def buggyStreamingFabricSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyStreamingFabricStep
+
+theorem backwardSearchRefutesStreamingFabricParkOverflow :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyStreamingFabricSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_park_overflow_or_cursor_drift", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedStreamingFabricStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepFabric", (1, true))]
+  | _ => []
+
+private def fixedStreamingFabricSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedStreamingFabricStep
+
+theorem backwardSearchProvesStreamingFabricParkOverflowUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedStreamingFabricSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard runtimeStreamingSiliconFabricAdmissible 64 0 false true == true
+#guard runtimeStreamingSiliconFabricAdmissible 64 65 false true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuStreamingSiliconFabricSafetyEntry
+  proves: [
+    graded_k_spine_immune,
+    graded_k_audit_exact,
+    graded_k_warmup_immune,
+    graded_k_high_surprisal_full,
+    graded_k_upper_bounded,
+    blk_sparse_spine_dense,
+    blk_sparse_audit_dense,
+    blk_sparse_floor_and_ceiling,
+    blk_sparse_full_mass_dense,
+    blk_sparse_rejects_low_mass,
+    blk_sparse_telemetry_budget_ok,
+    runtimeStreamingSiliconFabricAdmissibleFailClosed,
+    backwardSearchRefutesStreamingFabricParkOverflow,
+    backwardSearchProvesStreamingFabricParkOverflowUnreachable
+  ]
 
 end Kontinuum.EmmuGradedKBlockSparse

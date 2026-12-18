@@ -15,10 +15,107 @@
                     :tao3k/kontinuum/compiler/abi/c/audit
                     :tao3k/kontinuum/compiler/abi/c-ast
                     :tao3k/kontinuum/compiler/abi/gvm-c-inline)
+        (only-in :clan/poo/object .o force-object)
         :tao3k/kontinuum/compiler/abi/gvm-c-inline)
 
 (export define-c-ffi
-        define-gvm-c-ast-primitives)
+        define-gvm-c-ast-primitives
+        +ffi-hardware-only-cap+
+        ffi-header-safe?
+        ffi-header->include-line
+        ffi-fn-spec-valid?
+        ffi-inline-spec-valid?
+        ffi-binding-table-admitted?
+        FfiSyntaxContract.
+        ffi-syntax-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +ffi-hardware-only-cap+ 37)
+
+(def (ffi-header-safe? h) => :boolean
+  (and (string? h)
+       (let ((n (string-length h)))
+         (and (fx> n 0)
+              (fx<= n 256)
+              (let ((c0 (string-ref h 0))
+                    (cl (string-ref h (fx- n 1))))
+                (and (if (char=? c0 #\<)
+                       (and (fx>= n 3) (char=? cl #\>))
+                       (not (char=? cl #\>)))
+                     (let lp ((i 0 :- :fixnum)) => :boolean
+                       (if (fx>= i n)
+                         #t
+                         (let ((ch (string-ref h i)))
+                           (if (or (char=? ch #\newline)
+                                   (char=? ch #\return)
+                                   (char=? ch #\nul)
+                                   (char=? ch #\")
+                                   (char=? ch #\;))
+                             #f
+                             (lp (fx+ i 1))))))))))))
+
+(def (ffi-header->include-line h) => :string
+  (unless (ffi-header-safe? h)
+    (error "ffi-header->include-line: unsafe or malformed C header path" h))
+  (if (char=? (string-ref h 0) #\<)
+    (string-append "#include " h)
+    (string-append "#include \"" h "\"")))
+
+(def (ffi-fn-spec-valid? sp) => :boolean
+  (and (list? sp)
+       (fx= (length sp) 4)
+       (symbol? (car sp))
+       (list? (cadr sp))
+       (let ((cname (list-ref sp 3)))
+         (and (string? cname) (fx> (string-length cname) 0)))))
+
+(def (ffi-inline-spec-valid? pr) => :boolean
+  (and (list? pr)
+       (fx= (length pr) 5)
+       (symbol? (car pr))
+       (list? (cadr pr))
+       (eq? (caddr pr) '->)
+       (let ((callee (list-ref pr 4)))
+         (and (string? callee) (fx> (string-length callee) 0)))))
+
+(def (ffi-binding-table-admitted? headers fns inline-fns) => :boolean
+  (and (list? headers)
+       (list? fns)
+       (list? inline-fns)
+       (let ((total (fx+ (length fns) (length inline-fns))))
+         (and (fx<= total +ffi-hardware-only-cap+)
+              (let hlp ((hs headers)) => :boolean
+                (or (null? hs) (and (ffi-header-safe? (car hs)) (hlp (cdr hs)))))
+              (let ((seen (make-hash-table-eq size: (fxmax 8 total))))
+                (and (let flp ((fs fns)) => :boolean
+                       (if (null? fs)
+                         #t
+                         (let ((sp (car fs)))
+                           (and (ffi-fn-spec-valid? sp)
+                                (not (hash-key? seen (car sp)))
+                                (begin (hash-put! seen (car sp) #t) (flp (cdr fs)))))))
+                     (let ilp ((is inline-fns)) => :boolean
+                       (if (null? is)
+                         #t
+                         (let ((pr (car is)))
+                           (and (ffi-inline-spec-valid? pr)
+                                (not (hash-key? seen (car pr)))
+                                (begin (hash-put! seen (car pr) #t) (ilp (cdr is)))))))))))))
+
+(def FfiSyntaxContract.
+  (force-object
+    (.o feature-name:     'csrc-ffi-syntax-wall
+        hardware-ffi-cap: +ffi-hardware-only-cap+
+        header-safe?:     ffi-header-safe?
+        include-line:     ffi-header->include-line
+        fn-spec-valid?:   ffi-fn-spec-valid?
+        inline-valid?:    ffi-inline-spec-valid?
+        table-admitted?:  ffi-binding-table-admitted?)))
+
+(def (ffi-syntax-sealed?) => :boolean
+  (and (fx= +ffi-hardware-only-cap+ 37)
+       (and FfiSyntaxContract. #t)))
 
 (defsyntax (define-c-ffi stx)
   (syntax-case stx ()
@@ -49,10 +146,29 @@
        (let* ((pub-syms (append (map car fns) (map car inline-fns)))
               (all-fns  (append fns int-fns))
               (all-syms (append (map car all-fns) (map car inline-fns)))
+              (_check-dups
+                (let ((seen (make-hash-table-eq)))
+                  (for-each
+                    (lambda (sym)
+                      (when (hash-key? seen sym)
+                        (raise-syntax-error 'define-c-ffi "duplicate FFI binding symbol" stx sym))
+                      (hash-put! seen sym #t))
+                    all-syms)))
+              (_check-cap
+                (when (> (length pub-syms) 37)
+                  (raise-syntax-error 'define-c-ffi "FFI public binding count exceeds hardware-only wall (37)" stx (length pub-syms))))
               (hdr-forms
                 (map (lambda (h)
+                       (unless (and (string? h) (> (string-length h) 0)
+                                    (let lp ((i 0) (n (string-length h)))
+                                      (if (>= i n) #t
+                                        (let ((ch (string-ref h i)))
+                                          (if (or (char=? ch #\newline) (char=? ch #\return) (char=? ch #\nul))
+                                            #f
+                                            (lp (+ i 1) n))))))
+                         (raise-syntax-error 'define-c-ffi "invalid FFI header path" stx h))
                        `(c-declare
-                          ,(if (and (> (string-length h) 0) (char=? (string-ref h 0) #\<))
+                          ,(if (char=? (string-ref h 0) #\<)
                              (string-append "#include " h)
                              (string-append "#include \"" h "\""))))
                      headers))

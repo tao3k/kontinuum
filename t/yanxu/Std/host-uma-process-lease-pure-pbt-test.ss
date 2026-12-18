@@ -300,7 +300,26 @@
             (let-values (((arch ec eu) (host-uma-probe-gguf-header-moe "nonexistent.gguf")))
               (check arch => "")
               (check ec => 0)
-              (check eu => 0))))
+              (check eu => 0))
+            ;; 4) Sparse-MoE lease reservation keeps full committed pool when total-mib <= cap-m
+            (let* ((big-moe (make-u8vector (* 4 1024 1024) 0))
+                   (_copy   (subu8vector-move! moe-hdr 0 (u8vector-length moe-hdr) big-moe 0))
+                   (hs2     (make-hermetic-host-storage-capability
+                              (list (cons "gemma4-4m.gguf" big-moe))))
+                   (tel-big (%mk-tel 32768 28000 21845 0 0 0 #t)))
+              (with-host-storage-capability hs2
+                (lambda ()
+                  (let ((hdl (host-uma-acquire-model-lease!
+                               "gemma4-4m.gguf" 2048
+                               lease-dir: "hermetic-uma-sparse-pbt"
+                               wait-timeout-s: 0.0
+                               per-expert-sliced-gpu?: #t
+                               telemetry-fn: (lambda () tel-big)
+                               peer-scan-fn: (lambda (_s _k) '()))))
+                    (check (host-uma-lease-handle? hdl) => #t)
+                    ;; file-mib=4, kv=384 -> committed=388 <= cap=21300 -> must reserve 388 (not active 385)
+                    (check (host-uma-lease-handle-total-mib hdl) => 388)
+                    (check (host-uma-release-model-lease! hdl) => #t)))))))
         (check (host-uma-weight-profile-fault-count) => 0)
         (check (>= (length (host-uma-weight-profile-slot-dependencies)) 5) => #t)))
 

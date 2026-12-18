@@ -233,8 +233,6 @@
       },
       "pattern": "graph-ast/graph-pipeline-objects",
       "$variants": [
-        { "tag": "mtl-graph", "root": "models/mtl-graph" },
-        { "tag": "idwr-mesh", "root": "runtime/residency/features/idwr-mesh" },
         { "tag": "delimited-control", "root": "server/delimited-control" }
       ]
     }

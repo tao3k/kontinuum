@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-streaming-silicon-fabric-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_streaming_silicon_fabric_safety_spec.qnt",
+  "main": "runtime_emmu_streaming_silicon_fabric_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/streaming-silicon-fabric.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "caps-31-and-park-corner",
+      "predicate": "maxSessionsCap == 64 and parkedCount >= 0 and parkedCount <= maxSessionsCap and not(parkOverflowOrCursorDriftObserved) and fabricSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-park-overflow-or-cursor-drift",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "park-overflow-or-cursor-drift",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-streaming-silicon-fabric-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

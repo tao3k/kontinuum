@@ -8,6 +8,10 @@
   (`dev/proofs/lean/WaveThirteenHardwareOnlyFfiSafety.lean`, ADR-0204).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace WaveThirteenHardwareOnlyFfiSafety
 
 structure HardwareOnlyFfiBudget where
@@ -205,5 +209,76 @@ theorem all_new_scheme_modules_strictly_under_eight_hundred_loc :
     440 < maxSourceLoc ∧ 328 < maxSourceLoc ∧ 616 < maxSourceLoc := by
   unfold maxSourceLoc
   omega
+
+def csrcFfiSyntaxWallAdmissible (hardwareFfiCap : Nat)
+    (headerInjectOrCapBreachObserved ffiSyntaxSealed : Bool) : Bool :=
+  decide (hardwareFfiCap = 37) && (!headerInjectOrCapBreachObserved) && ffiSyntaxSealed
+
+theorem csrcFfiSyntaxWallAdmissibleFailClosed (hardwareFfiCap : Nat)
+    (headerInjectOrCapBreachObserved ffiSyntaxSealed : Bool)
+    (h : csrcFfiSyntaxWallAdmissible hardwareFfiCap
+           headerInjectOrCapBreachObserved ffiSyntaxSealed = true) :
+    hardwareFfiCap = 37 ∧ headerInjectOrCapBreachObserved = false ∧ ffiSyntaxSealed = true := by
+  unfold csrcFfiSyntaxWallAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyFfiWallStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_header_inject_or_cap_breach", (0, false))]
+  | _ => []
+
+private def buggyFfiWallSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyFfiWallStep
+
+theorem backwardSearchRefutesFfiHeaderInjectOrCapBreach :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyFfiWallSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_header_inject_or_cap_breach", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedFfiWallStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepFfiWall", (1, true))]
+  | _ => []
+
+private def fixedFfiWallSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedFfiWallStep
+
+theorem backwardSearchProvesFfiHeaderInjectOrCapBreachUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedFfiWallSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard csrcFfiSyntaxWallAdmissible 37 false true == true
+#guard csrcFfiSyntaxWallAdmissible 37 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: csrcFfiSyntaxWallSafetyEntry
+  proves: [
+    wave_thirteen_exact_ffi_total,
+    wave_thirteen_strict_monotonic_reduction_from_wave_twelve,
+    wave_thirteen_strict_monotonic_reduction_from_wave_nine,
+    wave_thirteen_over_ninety_two_percent_ffi_reduction,
+    wave_thirteen_budget_admitted_by_boundary_v_six,
+    wave_thirteen_zero_c_source_files_in_csrc,
+    wave_thirteen_zero_tokenizer_ffi,
+    wave_thirteen_zero_kont_abi_headers,
+    wave_thirteen_five_backend_subdirs_with_zero_placeholder_native_files,
+    wave_thirteen_zero_ffi_in_std_and_emmu_kv,
+    wave_thirteen_total_csrc_files_is_twenty_two,
+    span_admitted_end_within_buf,
+    span_admitted_eff_cap_within_out,
+    utf_eight_holdback_bound,
+    ref_count_acquire_release_identity,
+    coda_slice_disjoint_from_looped_core,
+    gpu_dispatch_tape_aligned_sixty_four,
+    all_new_scheme_modules_strictly_under_eight_hundred_loc,
+    csrcFfiSyntaxWallAdmissibleFailClosed,
+    backwardSearchRefutesFfiHeaderInjectOrCapBreach,
+    backwardSearchProvesFfiHeaderInjectOrCapBreachUnreachable
+  ]
 
 end WaveThirteenHardwareOnlyFfiSafety

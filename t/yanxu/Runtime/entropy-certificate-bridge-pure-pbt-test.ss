@@ -147,43 +147,53 @@
         (rst b)
         (check (%stat-ref (sts b) 'eff-rank) => +cert-rank-zero-ulp+)))
 
-    (test-case "Pre-wired expert slab driver follows BoundedKl on calm waves and tightens on surprisal spike or negative entropy"
+    (test-case "Pre-wired expert slab driver relaxes to BoundedKl on calm waves and snaps fail-closed on narrow margin, surprisal spike, or negative entropy"
       (let* ((pdrv-bkl (pre-wired-expert-slab-driver-create #f #f ""))
              (b-bkl    (create-entropy-certificate-bridge
                          caller-floor: BoundedKlCert.
-                         pdrv-opt:     pdrv-bkl))
+                         slab-drv-opt: pdrv-bkl))
              (pdrv-zul (pre-wired-expert-slab-driver-create #f #f ""))
              (b-zul    (create-entropy-certificate-bridge
                          caller-floor: ZeroUlpExactCert.
-                         pdrv-opt:     pdrv-zul)))
-        ;; Reset under BoundedKl sets slab driver directly to BoundedKl (no cold ZeroUlp lockout)
+                         slab-drv-opt: pdrv-zul)))
+        ;; Reset fails closed to ZeroUlpExact
         (entropy-certificate-bridge-reset! b-bkl)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'zero-ulp-exact)
+        ;; 6 calm waves relax slab driver through ArgmaxInvariant down to BoundedKl
+        (do ((i 0 (fx+ i 1))) ((fx>= i 6))
+          (entropy-certificate-bridge-observe-wave! b-bkl #t 400 1000))
         (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
-        ;; Calm wave keeps slab driver at BoundedKl even on narrow synonym margin
+        ;; Narrow logit margin (< 250) snaps immediately fail-closed to ZeroUlpExact
         (entropy-certificate-bridge-observe-wave! b-bkl #t 500 100)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'zero-ulp-exact)
+        ;; Calm recovery (6 calm waves) relaxes slab driver back to BoundedKl
+        (do ((i 0 (fx+ i 1))) ((fx>= i 6))
+          (entropy-certificate-bridge-observe-wave! b-bkl #t 400 1000))
         (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
-        ;; Negative fresh entropy reading fails closed to ArgmaxInvariant
+        ;; Negative fresh entropy reading snaps fail-closed to ZeroUlpExact
         (entropy-certificate-bridge-observe-wave! b-bkl #t -1 1000)
-        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'argmax-invariant)
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'zero-ulp-exact)
         ;; Calm recovery returns slab driver to BoundedKl
-        (entropy-certificate-bridge-observe-wave! b-bkl #t 400 1000)
+        (do ((i 0 (fx+ i 1))) ((fx>= i 6))
+          (entropy-certificate-bridge-observe-wave! b-bkl #t 400 1000))
         (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'bounded-kl)
-        ;; Genuine high-surprisal spike (> 3500 mbits) tightens slab driver to ArgmaxInvariant
+        ;; Genuine high-surprisal spike (> 3500 mbits) snaps slab driver to ZeroUlpExact
         (entropy-certificate-bridge-observe-wave! b-bkl #t 3600 1000)
-        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'argmax-invariant)
-        ;; ZeroUlp caller floor pins slab driver strictly at ZeroUlpExact
+        (check (pre-wired-expert-slab-driver-cert-kind pdrv-bkl) => 'zero-ulp-exact)
+        ;; ZeroUlp caller floor pins slab driver strictly at ZeroUlpExact across calm waves
         (entropy-certificate-bridge-reset! b-zul)
-        (entropy-certificate-bridge-observe-wave! b-zul #t 400 1000)
+        (do ((i 0 (fx+ i 1))) ((fx>= i 6))
+          (entropy-certificate-bridge-observe-wave! b-zul #t 400 1000))
         (check (pre-wired-expert-slab-driver-cert-kind pdrv-zul) => 'zero-ulp-exact)
-        ;; ArgmaxInvariant caller floor pins slab driver strictly at ArgmaxInvariant
-        ;; across reset!, calm waves, margin snaps, and high surprisal (no cold ZeroUlp lockout!)
+        ;; ArgmaxInvariant caller floor clamps calm waves at ArgmaxInvariant and snaps on spikes
         (let* ((pdrv-amx (pre-wired-expert-slab-driver-create #f #f ""))
                (b-amx    (create-entropy-certificate-bridge
                            caller-floor: ArgmaxInvariantCert.
-                           pdrv-opt:     pdrv-amx)))
+                           slab-drv-opt: pdrv-amx)))
           (entropy-certificate-bridge-reset! b-amx)
-          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant)
-          (entropy-certificate-bridge-observe-wave! b-amx #t 500 100)
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'zero-ulp-exact)
+          (do ((i 0 (fx+ i 1))) ((fx>= i 6))
+            (entropy-certificate-bridge-observe-wave! b-amx #t 400 1000))
           (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant)
           (entropy-certificate-bridge-observe-wave! b-amx #t 3600 1000)
-          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'argmax-invariant))))))
+          (check (pre-wired-expert-slab-driver-cert-kind pdrv-amx) => 'zero-ulp-exact))))))

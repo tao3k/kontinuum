@@ -10,6 +10,7 @@
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
 (import (only-in :std/encoding/json json->string)
+        (only-in :clan/poo/object .o force-object)
         (only-in :tao3k/kontinuum/std/ops/completion-gate make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
@@ -24,43 +25,20 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :std/sync/atomic)
 
-(export +ssf-cap-all+
-        +ssf-default-static-cap-bytes+
-        +ssf-default-headroom-bps+
-        +ssf-default-min-reserve-bytes+
-        +ssf-default-fallback-bytes+
-        +ssf-default-max-sessions+
-        +ssf-max-chunk-tokens+
-        +ssf-max-total-tokens+
-        StreamingSiliconSession
-        StreamingSiliconSession?
-        make-StreamingSiliconSession
-        StreamingSiliconSession-session-id
-        StreamingSiliconSession-tenant-domain
-        StreamingSiliconSession-state
-        StreamingSiliconSession-created-ms
-        StreamingSiliconSession-ttl-ms
-        StreamingSiliconSession-committed-seq
-        StreamingSiliconSession-total-tokens
-        StreamingSiliconSession-chunk-tokens
-        StreamingSiliconSession-audit-exact?
-        StreamingSiliconSession-auto-tier-requested?
-        StreamingSiliconSession-geom-alist
-        StreamingSiliconSession-escape-alist
-        StreamingSiliconSession-last-firewall-quarantined?
-        StreamingSiliconFabricRegistry
-        StreamingSiliconFabricRegistry?
-        streaming-silicon-fabric-caps
-        emmu-has-streaming-silicon-fabric?
-        estimate-dual-substrate-slot-bytes
-        plan-streaming-segment-start
-        plan-streaming-segment-resume
-        make-streaming-silicon-fabric-registry
-        encode-streaming-fabric-sse-frame
-        start-streaming-silicon-wave!
-        resume-streaming-silicon-wave!
-        reap-streaming-silicon-sessions!
-        streaming-silicon-fabric-telemetry)
+(export +ssf-cap-all+ +ssf-default-static-cap-bytes+ +ssf-default-headroom-bps+
+        +ssf-default-min-reserve-bytes+ +ssf-default-fallback-bytes+
+        +ssf-default-max-sessions+ +ssf-max-chunk-tokens+ +ssf-max-total-tokens+
+        (struct-out StreamingSiliconSession)
+        StreamingSiliconFabricRegistry StreamingSiliconFabricRegistry?
+        streaming-silicon-fabric-caps emmu-has-streaming-silicon-fabric?
+        estimate-dual-substrate-slot-bytes plan-streaming-segment-start
+        plan-streaming-segment-resume make-streaming-silicon-fabric-registry
+        encode-streaming-fabric-sse-frame start-streaming-silicon-wave!
+        resume-streaming-silicon-wave! reap-streaming-silicon-sessions!
+        streaming-silicon-fabric-telemetry
+        StreamingSiliconFabric. streaming-silicon-fabric-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +ssf-cap-all+                   31)
 (def +ssf-default-static-cap-bytes+  268435456)
@@ -79,7 +57,7 @@
 
 (defstruct StreamingSiliconFabricRegistry
   (mu max-sessions static-cap-bytes headroom-bps min-reserve-bytes fallback-bytes
-   next-seq sessions active-bytes idle-bytes streams-started streams-parked
+   next-seq sessions parked-count active-bytes idle-bytes streams-started streams-parked
    streams-resumed streams-completed emitted-tokens-total replay-rejected-total
    ahead-rejected-total tenant-rejected-total expired-rejected-total
    quarantine-downgrades-total)
@@ -92,10 +70,16 @@
   (with-completion-fifo-gate (StreamingSiliconFabricRegistry-mu reg) (thunk)))
 
 (def (%u32-nonneg x)
-  (if (and (integer? x) (exact? x) (>= x 0)) (min x 4294967295) 0))
+  (cond
+   ((fixnum? x) (if (fx>= x 0) (if (fx<= x 4294967295) x 4294967295) 0))
+   ((and (integer? x) (exact? x) (>= x 0)) (min x 4294967295))
+   (else 0)))
 
 (def (%u64-nonneg x)
-  (if (and (integer? x) (exact? x) (>= x 0)) (min x 18446744073709551615) 0))
+  (cond
+   ((fixnum? x) (if (fx>= x 0) x 0))
+   ((and (integer? x) (exact? x) (>= x 0)) (min x 18446744073709551615))
+   (else 0)))
 
 (def (%decode-segment-action code)
   (case code
@@ -195,26 +179,16 @@
 
 (def (plan-streaming-segment-resume owner-tenant req-tenant is-parked?
                                     created-ms ttl-ms now-ms
-                                    committed-seq resume-cursor
-                                    total-tokens chunk-tokens
-                                    audit-exact?: (audit-exact? #f)
-                                    live-firewall-quarantined?: (fw-q? #f)
-                                    override-uma?: (ov-uma? #f)
-                                    override-avail-mib: (ov-avail 16384)
-                                    override-pressure-level: (ov-press 0)
-                                    override-probe-ok?: (ov-probe-ok? #t)
-                                    min-avail-floor-mib: (min-floor 4096)
-                                    tier-trigger-avail-mib: (tier-trig 10240)
-                                    cold-tier-active?: (cold-active? #f)
-                                    auto-tier-requested?: (auto-tier? #t)
-                                    n-experts: (n-experts 64)
-                                    n-hot-pinned: (n-hot-pinned 16)
-                                    min-hot-floor: (min-hot-floor 8)
-                                    vpt-bank-count: (vpt-bank-count 4)
-                                    idle-slots: (idle-slots 0)
-                                    active-bytes: (active-bytes 0)
-                                    idle-bytes: (idle-bytes 0)
-                                    incoming-bytes: (incoming-bytes 0)
+                                    committed-seq resume-cursor total-tokens chunk-tokens
+                                    audit-exact?: (audit-exact? #f) live-firewall-quarantined?: (fw-q? #f)
+                                    override-uma?: (ov-uma? #f) override-avail-mib: (ov-avail 16384)
+                                    override-pressure-level: (ov-press 0) override-probe-ok?: (ov-probe-ok? #t)
+                                    min-avail-floor-mib: (min-floor 4096) tier-trigger-avail-mib: (tier-trig 10240)
+                                    cold-tier-active?: (cold-active? #f) auto-tier-requested?: (auto-tier? #t)
+                                    n-experts: (n-experts 64) n-hot-pinned: (n-hot-pinned 16)
+                                    min-hot-floor: (min-hot-floor 8) vpt-bank-count: (vpt-bank-count 4)
+                                    idle-slots: (idle-slots 0) active-bytes: (active-bytes 0)
+                                    idle-bytes: (idle-bytes 0) incoming-bytes: (incoming-bytes 0)
                                     static-cap-bytes: (static-cap +ssf-default-static-cap-bytes+)
                                     headroom-bps: (headroom-bps +ssf-default-headroom-bps+)
                                     min-reserve-bytes: (min-reserve +ssf-default-min-reserve-bytes+)
@@ -255,62 +229,73 @@
       (make-completion-fifo-gate 'streaming-silicon-fabric-registry)
       cap (%u64-nonneg static-cap) (min 8000 (%u64-nonneg headroom-bps))
       (%u64-nonneg min-reserve) (%u64-nonneg fallback-bytes)
-      1 (make-hash-table) 0 0 0 0 0 0 0 0 0 0 0 0)))
+      1 (make-hash-table) 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
-(def (%join-strings xs sep)
-  (string-join xs sep))
-
-(def (%json-escape-str (s : :string)) (json->string s))
-
-(def (%json-val v)
+(def (%write-json-val! v p)
   (cond
-   ((eq? v #t) "true")
-   ((eq? v #f) "false")
-   ((and (integer? v) (exact? v)) (number->string v))
+   ((eq? v #t) (display "true" p))
+   ((eq? v #f) (display "false" p))
+   ((fixnum? v) (display v p))
+   ((and (integer? v) (exact? v)) (display v p))
    ((real? v)
     (if (finite? v)
-        (let* ((scaled (inexact->exact (round (* v 1000.0))))
-               (neg? (< scaled 0)) (mag (abs scaled))
-               (wh (quotient mag 1000)) (fr (remainder mag 1000)))
-          (string-append (if neg? "-" "") (number->string wh) "."
-                         (cond ((< fr 10) (string-append "00" (number->string fr)))
-                               ((< fr 100) (string-append "0" (number->string fr)))
-                               (else (number->string fr)))))
-        "null"))
-   ((symbol? v) (%json-escape-str (symbol->string v)))
-   ((string? v) (%json-escape-str v))
-   ((list? v) (string-append "[" (%join-strings (map %json-val v) ",") "]"))
-   (else "null")))
+      (let* ((scaled (inexact->exact (round (* v 1000.0))))
+             (neg? (< scaled 0)) (mag (abs scaled))
+             (wh (quotient mag 1000)) (fr (remainder mag 1000)))
+        (when neg? (write-char #\- p))
+        (display wh p) (write-char #\. p)
+        (when (< fr 100) (write-char #\0 p))
+        (when (< fr 10) (write-char #\0 p))
+        (display fr p))
+      (display "null" p)))
+   ((symbol? v) (display (json->string (symbol->string v)) p))
+   ((string? v) (display (json->string v) p))
+   ((list? v)
+    (write-char #\[ p)
+    (let lp ((xs v) (first? #t))
+      (when (pair? xs)
+        (unless first? (write-char #\, p))
+        (%write-json-val! (car xs) p)
+        (lp (cdr xs) #f)))
+    (write-char #\] p))
+   (else (display "null" p))))
 
-(def (%alist->json-obj pairs)
-  (string-append
-    "{"
-    (%join-strings
-      (map (lambda (kv) (string-append (%json-escape-str (car kv)) ":" (%json-val (cdr kv))))
-           pairs)
-      ",")
-    "}"))
+(def (%write-alist-json! pairs p)
+  (write-char #\{ p)
+  (let lp ((xs pairs) (first? #t))
+    (when (pair? xs)
+      (unless first? (write-char #\, p))
+      (let ((kv (car xs)))
+        (display (json->string (car kv)) p)
+        (write-char #\: p)
+        (%write-json-val! (cdr kv) p))
+      (lp (cdr xs) #f)))
+  (write-char #\} p))
 
 (def (encode-streaming-fabric-sse-frame event-kind cursor-id payload-pairs)
-  (string-append
-    (if (and (integer? cursor-id) (>= cursor-id 0))
-        (string-append "id: " (number->string cursor-id) "\n")
-        "")
-    "event: " (if (symbol? event-kind) (symbol->string event-kind) event-kind) "\n"
-    "data: " (%alist->json-obj payload-pairs) "\n\n"))
+  (call-with-output-string
+    (lambda (p)
+      (when (and (integer? cursor-id) (>= cursor-id 0))
+        (display "id: " p) (display cursor-id p) (write-char #\newline p))
+      (display "event: " p)
+      (display (if (symbol? event-kind) (symbol->string event-kind) event-kind) p)
+      (display "\ndata: " p)
+      (%write-alist-json! payload-pairs p)
+      (display "\n\n" p))))
 
-(def (%count-parked-sessions reg)
-  (let ((cnt 0))
-    (hash-for-each
-      (lambda (_k s)
-        (when (eq? (StreamingSiliconSession-state s) 'parked)
-          (set! cnt (+ cnt 1))))
-      (StreamingSiliconFabricRegistry-sessions reg))
-    cnt))
+(def (%count-parked-sessions (reg : StreamingSiliconFabricRegistry))
+  (StreamingSiliconFabricRegistry-parked-count reg))
+
+(def (%bump-parked-count! (reg : StreamingSiliconFabricRegistry) (delta : :fixnum))
+  (let ((nxt (fx+ (:- (StreamingSiliconFabricRegistry-parked-count reg) :fixnum) delta)))
+    (StreamingSiliconFabricRegistry-parked-count-set! reg (if (fx> nxt 0) nxt 0))))
 
 (def (%build-token-indices start-seq end-seq)
-  (let lp ((i start-seq) (acc '()))
-    (if (>= i end-seq) (reverse acc) (lp (+ i 1) (cons i acc)))))
+  (let lp ((i (:- end-seq :fixnum)) (acc '()))
+    (if (fx<= i (:- start-seq :fixnum))
+      acc
+      (let ((prev (fx- i 1)))
+        (lp prev (cons prev acc))))))
 
 (def (%evict-for-plan! bank plan)
   (let ((ev-want (cdr (assq 'evict-idle-slots-target plan))))
@@ -383,37 +368,19 @@
 ;; Start a new streaming pressure-resumable byte-governed wave over `bank` & `reg`.
 ;; Returns `(values ok? http-code content-type payload-or-sse-string meta-alist)`.
 (def (start-streaming-silicon-wave!
-       (bank : DualSiliconBank)
-       (reg : StreamingSiliconFabricRegistry)
-       tenant-domain
-       total-tokens: (total-tokens 64)
-       chunk-tokens: (chunk-tokens 16)
-       n-layers: (n-layers 16)
-       n-experts: (n-experts 64)
-       hidden-dim: (hidden-dim 512)
-       sffn: (sffn 256)
-       shffn: (shffn 256)
-       b-logical: (b-logical 64)
-       top-k: (top-k 4)
-       vocab-size: (vocab-size 4096)
-       n-reqs: (n-reqs 4)
-       cand-count: (cand-count 256)
-       audit-exact?: (audit-exact? #f)
-       firewall-quarantined?: (fw-q? #f)
-       auto-tier-requested?: (auto-tier? #t)
-       override-uma?: (ov-uma? #f)
-       override-avail-mib: (ov-avail 16384)
-       override-pressure-level: (ov-press 0)
-       override-probe-ok?: (ov-probe-ok? #t)
-       min-avail-floor-mib: (min-floor 4096)
-       tier-trigger-avail-mib: (tier-trig 10240)
-       cand-think-elide: (cand-think 160)
-       cand-jump-fwd: (cand-jump 48)
-       draft-window: (draft-w 16)
-       raw-neural-tok-s: (raw-tps 1000000)
-       ttl-ms: (ttl-ms +rsb-default-ttl-ms+)
-       now-ms: (opt-now-ms #f)
-       segment-exec-fn: (seg-exec-fn #f))
+       (bank : DualSiliconBank) (reg : StreamingSiliconFabricRegistry) tenant-domain
+       total-tokens: (total-tokens 64) chunk-tokens: (chunk-tokens 16)
+       n-layers: (n-layers 16) n-experts: (n-experts 64) hidden-dim: (hidden-dim 512)
+       sffn: (sffn 256) shffn: (shffn 256) b-logical: (b-logical 64) top-k: (top-k 4)
+       vocab-size: (vocab-size 4096) n-reqs: (n-reqs 4) cand-count: (cand-count 256)
+       audit-exact?: (audit-exact? #f) firewall-quarantined?: (fw-q? #f)
+       auto-tier-requested?: (auto-tier? #t) override-uma?: (ov-uma? #f)
+       override-avail-mib: (ov-avail 16384) override-pressure-level: (ov-press 0)
+       override-probe-ok?: (ov-probe-ok? #t) min-avail-floor-mib: (min-floor 4096)
+       tier-trigger-avail-mib: (tier-trig 10240) cand-think-elide: (cand-think 160)
+       cand-jump-fwd: (cand-jump 48) draft-window: (draft-w 16)
+       raw-neural-tok-s: (raw-tps 1000000) ttl-ms: (ttl-ms +rsb-default-ttl-ms+)
+       now-ms: (opt-now-ms #f) segment-exec-fn: (seg-exec-fn #f))
   (let* ((now (or opt-now-ms (%now-ms)))
          (btel (dual-silicon-bank-telemetry bank))
          (idle-now (cdr (assq 'idle-slots btel)))
@@ -471,6 +438,7 @@
                                   audit-exact? auto-tier? geom esc-in fw-q?)))
                      (StreamingSiliconFabricRegistry-next-seq-set! reg (+ seq 1))
                      (hash-put! (StreamingSiliconFabricRegistry-sessions reg) id sess)
+                     (%bump-parked-count! reg 1)
                      (StreamingSiliconFabricRegistry-streams-started-set!
                        reg (+ (StreamingSiliconFabricRegistry-streams-started reg) 1))
                      (StreamingSiliconFabricRegistry-streams-parked-set!
@@ -524,8 +492,10 @@
                               (if done?
                                   (StreamingSiliconFabricRegistry-streams-completed-set!
                                     reg (+ (StreamingSiliconFabricRegistry-streams-completed reg) 1))
-                                  (StreamingSiliconFabricRegistry-streams-parked-set!
-                                    reg (+ (StreamingSiliconFabricRegistry-streams-parked reg) 1)))
+                                  (begin
+                                    (%bump-parked-count! reg 1)
+                                    (StreamingSiliconFabricRegistry-streams-parked-set!
+                                      reg (+ (StreamingSiliconFabricRegistry-streams-parked reg) 1))))
                               (when (eq? act 'emit-quarantine)
                                 (StreamingSiliconFabricRegistry-quarantine-downgrades-total-set!
                                   reg (+ (StreamingSiliconFabricRegistry-quarantine-downgrades-total reg) 1)))
@@ -606,6 +576,7 @@
                        ((eq? act 'reject-state)
                         (list 'reject 409 "session-not-resumable" plan))
                        ((eq? act 'reject-expired)
+                        (when (eq? st 'parked) (%bump-parked-count! reg -1))
                         (StreamingSiliconSession-state-set! sess 'expired)
                         (StreamingSiliconFabricRegistry-expired-rejected-total-set!
                           reg (+ (StreamingSiliconFabricRegistry-expired-rejected-total reg) 1))
@@ -622,6 +593,7 @@
                           (list 'reject 409 "cursor-ahead-gap-blocked" plan))
                          (else (list 'reject 400 "cursor-invalid" plan))))
                        ((eq? act 'complete)
+                        (when (eq? st 'parked) (%bump-parked-count! reg -1))
                         (StreamingSiliconSession-state-set! sess 'completed)
                         (list 'complete sess plan))
                        ((eq? act 'park-pressure)
@@ -629,6 +601,7 @@
                        ((not (eq? st 'parked))
                         (list 'reject 409 "session-already-active-or-completed" plan))
                        (else
+                        (%bump-parked-count! reg -1)
                         (StreamingSiliconSession-state-set! sess 'active)
                         (list 'exec sess plan))))))))))
     (case (car claim)
@@ -680,7 +653,8 @@
                  (%with-ssf-lock reg
                    (lambda ()
                      (when (eq? (StreamingSiliconSession-state sess) 'active)
-                       (StreamingSiliconSession-state-set! sess 'parked))))
+                       (StreamingSiliconSession-state-set! sess 'parked)
+                       (%bump-parked-count! reg 1))))
                  (values #f acode "application/json" lease-or-err plan))
                (dynamic-wind
                  void
@@ -706,6 +680,7 @@
                        (lambda ()
                          (StreamingSiliconSession-committed-seq-set! sess ee)
                          (StreamingSiliconSession-state-set! sess (if done? 'completed 'parked))
+                         (unless done? (%bump-parked-count! reg 1))
                          (StreamingSiliconSession-last-firewall-quarantined?-set! sess fw-q?)
                          (StreamingSiliconFabricRegistry-streams-resumed-set!
                            reg (+ (StreamingSiliconFabricRegistry-streams-resumed reg) 1))
@@ -733,7 +708,8 @@
                      (%with-ssf-lock reg
                        (lambda ()
                          (when (eq? (StreamingSiliconSession-state sess) 'active)
-                           (StreamingSiliconSession-state-set! sess 'parked)))))
+                           (StreamingSiliconSession-state-set! sess 'parked)
+                           (%bump-parked-count! reg 1)))))
                    (dual-silicon-bank-release! bank lease-or-err))))))))))
 
 (def (reap-streaming-silicon-sessions! (reg : StreamingSiliconFabricRegistry)
@@ -749,8 +725,10 @@
                       (ttl (min +rsb-max-ttl-ms+ (StreamingSiliconSession-ttl-ms sess))))
                   (when (or (< now created) (> (- now created) ttl))
                     (StreamingSiliconSession-state-set! sess 'expired)
-                    (set! reaped (+ reaped 1))))))
+                    (set! reaped (fx+ reaped 1))))))
             (StreamingSiliconFabricRegistry-sessions reg))
+          (when (fx> reaped 0)
+            (%bump-parked-count! reg (fx- 0 reaped)))
           (StreamingSiliconFabricRegistry-expired-rejected-total-set!
             reg (+ (StreamingSiliconFabricRegistry-expired-rejected-total reg) reaped))
           reaped)))))
@@ -788,3 +766,21 @@
           (cons 'tenant-rejected-total (StreamingSiliconFabricRegistry-tenant-rejected-total reg))
           (cons 'expired-rejected-total (StreamingSiliconFabricRegistry-expired-rejected-total reg))
           (cons 'quarantine-downgrades-total (StreamingSiliconFabricRegistry-quarantine-downgrades-total reg)))))))
+
+(def StreamingSiliconFabric.
+  (force-object
+    (.o feature-name: 'emmu-streaming-silicon-fabric
+        caps:         +ssf-cap-all+
+        max-sessions: +ssf-default-max-sessions+
+        make-registry: make-streaming-silicon-fabric-registry
+        plan-start:    plan-streaming-segment-start
+        plan-resume:   plan-streaming-segment-resume
+        start-wave!:   start-streaming-silicon-wave!
+        resume-wave!:  resume-streaming-silicon-wave!
+        reap!:         reap-streaming-silicon-sessions!
+        telemetry:     streaming-silicon-fabric-telemetry)))
+
+(def (streaming-silicon-fabric-sealed?) => :boolean
+  (and (fx= +ssf-cap-all+ 31)
+       (fx= +ssf-default-max-sessions+ 64)
+       (and StreamingSiliconFabric. #t)))

@@ -9,6 +9,7 @@
 
 (import 
         :std/encoding/json
+        (only-in :clan/poo/object .o force-object)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  OK Created No-Content
                  Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
@@ -66,8 +67,13 @@
         +chat-dialect-llama3+
         register-chat-dialect!
         resolve-chat-dialect
+        resolve-chat-dialect-gen-suffix
         format-chat-prompt
+        HttpJsonWire.
+        http-json-wire-sealed?
         (import: :tao3k/kontinuum/server/wire/route-contract) http-json-fault-count reset-http-json-fault-count!)
+
+(declare (block) (standard-bindings) (extended-bindings))
 (def *http-json-fault-count* (make-atomic-fxbox 0)) (def (http-json-fault-count) => :fixnum (atomic-fxbox-ref *http-json-fault-count* (memory-order acquire))) (def (reset-http-json-fault-count!) => :void (atomic-fxbox-set! *http-json-fault-count* 0 (memory-order release)) (void)) (def (%http-json-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-json-fault-count* 1 (memory-order relaxed)) #f)
 
 (def (encode-to-vector (tok : :t) (text : :string))
@@ -76,20 +82,24 @@
 
 (def (decode-token-list (tok : :t) (ids : :list))
   => :string
-  (if (null? ids)
-    ""
+  (cond
+   ((null? ids) "")
+   ((null? (cdr ids))
+    ;; Zero-copy single-token fast path (avoids intermediate list + buffer copy).
+    (let ((u0 (:- (c-kont-tok-decode-piece-u8 tok (:- (car ids) :fixnum)) :u8vector)))
+      (:- (c-kont-utf8-decode-slice u0 0 (u8vector-length u0)) :string)))
+   (else
     (let* ((chunks (map (lambda ((id :- :fixnum)) (:- (c-kont-tok-decode-piece-u8 tok id) :u8vector)) ids))
-           (total  (let sum ((xs chunks) (acc 0))
+           (total  (let sum ((xs chunks :- :list) (acc 0 :- :fixnum)) => :fixnum
                      (if (null? xs) acc (sum (cdr xs) (fx+ acc (u8vector-length (:- (car xs) :u8vector)))))))
            (buf    (make-u8vector total 0)))
-      (let fill ((xs chunks) (off 0))
+      (let fill ((xs chunks :- :list) (off 0 :- :fixnum))
         (when (pair? xs)
           (let* ((c (:- (car xs) :u8vector))
                  (n (u8vector-length c)))
-            (when (fx> n 0)
-              (subu8vector-move! c 0 n buf off))
+            (subu8vector-move! c 0 n buf off)
             (fill (cdr xs) (fx+ off n)))))
-      (:- (c-kont-utf8-decode-slice buf 0 total) :string))))
+      (:- (c-kont-utf8-decode-slice buf 0 total) :string)))))
 
 (def (%string-match-at? (hay : :string) (i : :fixnum)
                         (needle : :string) (nl : :fixnum)) => :boolean
@@ -430,17 +440,16 @@
           (lambda () (encode-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
         (let ((alen (string-length fargs))
               (step 24))
-          (let clp ((pos 0))
+          (let clp ((pos 0 :- :fixnum))
             (when (fx< pos alen)
               (let* ((end  (fxmin alen (fx+ pos step)))
-                     (seg  (substring fargs pos end))
-                     (ts-a (now-epoch-s)))
+                     (seg  (substring fargs pos end)))
                 (%write-sse-borrowed!
                   writer
                   (lambda (buf-a)
                     (using (enc default-sse-encoder :- SseEncoderIface)
-                      (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg)))
-                  (lambda () (encode-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
+                      (enc.encode-tool-arg-into! buf-a 0 req-id ts-h model-name choice-idx idx seg)))
+                  (lambda () (encode-sse-tool-arg-u8 req-id ts-h model-name choice-idx idx seg)))
                 (clp end))))))
       (lp (cdr xs) (fx+ idx 1))))
   (write-sse-meta-chunk! writer req-id 'tool_calls kont-meta model-name usage-obj choice-idx #t))
@@ -555,14 +564,17 @@
 (def +chat-dialect-llama3+
   (make-chat-dialect "llama3" "<|begin_of_text|>" "<|start_header_id|>" "<|end_header_id|>\n\n" "<|eot_id|>" "ipython" "<tool_response>\n" "\n</tool_response>"))
 
-;; Optional per-dialect assistant generation prefix (data-driven, zero hardcoded branches).
-;; Qwen3.5 / Bonsai GGUF `tokenizer.chat_template` requires `<think>\n\n</think>\n\n`
-;; (or `<think>\n` for reasoning mode) right after `<|im_start|>assistant\n`; omitting it
-;; causes Qwen3.5 to emit `<|im_end|>` immediately on turn 1.
-(def *chat-dialect-gen-suffix*
-  (let ((ht (make-hash-table)))
-    (hash-put! ht "qwen35" "<think>\n\n</think>\n\n")
-    ht))
+;; Atomic-COW per-dialect assistant generation prefix (data-driven, zero raw
+;; unsynchronized mutable sidecar hash tables, zero hardcoded branches).
+(def *chat-dialect-gen-suffix-box*
+  (make-atomic-box
+    (let ((ht (make-hash-table size: 4)))
+      (hash-put! ht "qwen35" "<think>\n\n</think>\n\n")
+      ht)))
+
+(def (resolve-chat-dialect-gen-suffix (dialect-name : :string)) => :string
+  (let ((hit (atomic-cow-hash-get *chat-dialect-gen-suffix-box* dialect-name #f)))
+    (if (string? hit) hit "")))
 
 (def *chat-dialect-registry*
   (make-atomic-box
@@ -578,18 +590,22 @@
 
 (def (register-chat-dialect! (arch-key : :string) (dialect : chat-dialect))
   => :void
+  (when (fx= (string-length arch-key) 0)
+    (error "register-chat-dialect!: arch-key must be non-empty" arch-key))
   (atomic-cow-hash-put! *chat-dialect-registry* arch-key dialect)
   (void))
 
 (def (resolve-chat-dialect arch-name)
   => chat-dialect
   (let ((found (and (string? arch-name)
+                    (fx> (string-length arch-name) 0)
                     (atomic-cow-hash-get *chat-dialect-registry* arch-name #f))))
     (if (chat-dialect? found) found +chat-dialect-chatml+)))
 
 (def (format-chat-prompt messages (tools-block #f) (arch-name "qwen2"))
   => :string
-  (let ((d (resolve-chat-dialect arch-name)))
+  (let ((d (resolve-chat-dialect arch-name))
+        (has-tools? (and (string? tools-block) (fx> (string-length tools-block) 0))))
     (using (dl d :- chat-dialect)
       (:- (call-with-output-string
             (lambda (p)
@@ -604,7 +620,7 @@
               (let* ((msgs (if (list? messages) messages '()))
                      (has-sys? (and (pair? msgs)
                                     (string=? (%normalize-chat-role (json-get (car msgs) "role")) "system"))))
-                (when (and (string? tools-block) (fx> (string-length tools-block) 0) (not has-sys?))
+                (when (and has-tools? (not has-sys?))
                   (emit-hdr! "system")
                   (display tools-block p)
                   (emit-end!))
@@ -615,7 +631,7 @@
                            (content (%message-content->string (json-get m "content")))
                            (tcalls (json-get m "tool_calls")))
                       (cond
-                       ((and first? has-sys? (string? tools-block) (fx> (string-length tools-block) 0))
+                       ((and first? has-sys? has-tools?)
                         (emit-hdr! "system")
                         (display content p)
                         (display "\n\n" p)
@@ -661,7 +677,24 @@
                         (emit-end!))))
                     (lp (cdr xs) #f))))
               (emit-hdr! "assistant")
-              (let ((sfx (hash-get *chat-dialect-gen-suffix* dl.name)))
-                (when (and (string? sfx) (fx> (string-length sfx) 0))
+              (let ((sfx (resolve-chat-dialect-gen-suffix dl.name)))
+                (when (fx> (string-length sfx) 0)
                   (display sfx p)))))
           :string))))
+
+(def HttpJsonWire.
+  (force-object
+    (.o feature-name: 'server-wire-http-json
+        strict-json-valid?:   strict-json-object-valid?
+        parse-stops:          parse-stop-sequences
+        trim-stops:           trim-at-stop-sequences
+        register-dialect!:    register-chat-dialect!
+        resolve-dialect:      resolve-chat-dialect
+        format-prompt:        format-chat-prompt
+        fault-count:          http-json-fault-count
+        reset-fault-count!:   reset-http-json-fault-count!)))
+
+(def (http-json-wire-sealed?) => :boolean
+  (and (chat-dialect? +chat-dialect-chatml+)
+       (chat-dialect? +chat-dialect-llama3+)
+       (and HttpJsonWire. #t)))

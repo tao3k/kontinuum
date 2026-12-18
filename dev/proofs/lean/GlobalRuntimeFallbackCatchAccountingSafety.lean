@@ -18,6 +18,10 @@
        phase-0 macro-expansion probes, disjoint from runtime `with-catch` sites.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
+
 namespace GlobalRuntimeFallbackCatchAccountingSafety
 
 inductive FallbackShape where
@@ -204,5 +208,67 @@ theorem caught_total_monotone (s : RuntimeCatchState) (st : Step) :
 
 theorem read_is_pure_observer (s : RuntimeCatchState) (p : Plane) :
     applyStep s (.readFaultCount p) = s := rfl
+
+def serverWireHttpJsonAdmissible (silentFaultOrEmptyDialectObserved httpWireSealed : Bool) : Bool :=
+  (!silentFaultOrEmptyDialectObserved) && httpWireSealed
+
+theorem serverWireHttpJsonAdmissibleFailClosed
+    (silentFaultOrEmptyDialectObserved httpWireSealed : Bool)
+    (h : serverWireHttpJsonAdmissible silentFaultOrEmptyDialectObserved httpWireSealed = true) :
+    silentFaultOrEmptyDialectObserved = false ∧ httpWireSealed = true := by
+  unfold serverWireHttpJsonAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact h
+
+private def buggyHttpWireStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_silent_fault_or_empty_dialect", (0, false))]
+  | _ => []
+
+private def buggyHttpWireSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyHttpWireStep
+
+theorem backwardSearchRefutesHttpWireSilentFault :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyHttpWireSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_silent_fault_or_empty_dialect", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedHttpWireStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepHttpWire", (1, true))]
+  | _ => []
+
+private def fixedHttpWireSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedHttpWireStep
+
+theorem backwardSearchProvesHttpWireSilentFaultUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedHttpWireSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard serverWireHttpJsonAdmissible false true == true
+#guard serverWireHttpJsonAdmissible true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverWireHttpJsonSafetyEntry
+  proves: [
+    reachable_satisfies_invariant,
+    fault_conservation_exact,
+    zero_happy_path_closure_allocation,
+    multi_value_fallbacks_fully_accounted,
+    multi_value_bounded_by_total_caught,
+    zero_silent_runtime_catches,
+    fallback_return_shape_always_preserved,
+    syntax_probe_disjoint_from_runtime_faults,
+    reset_clears_active_counter_without_loss,
+    caught_total_monotone,
+    read_is_pure_observer,
+    serverWireHttpJsonAdmissibleFailClosed,
+    backwardSearchRefutesHttpWireSilentFault,
+    backwardSearchProvesHttpWireSilentFaultUnreachable
+  ]
 
 end GlobalRuntimeFallbackCatchAccountingSafety

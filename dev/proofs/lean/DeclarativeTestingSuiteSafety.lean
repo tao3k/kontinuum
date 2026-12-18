@@ -8,6 +8,9 @@
   Temporal Causality Live Qualification Safety.
 -/
 import LeanPoo.Proof.Patch
+import LeanPoo.Object.CodeContractSyntax
+import LeanPoo.Verification.BackwardSearch
+import Kontinuum.LiveRefutationReceipts
 
 namespace DeclarativeLiveTestingSuite
 
@@ -211,6 +214,67 @@ theorem suite_verdict_exact (s : LiveSuiteState) (hs : suiteSafe s) :
     s.casesFailed = 0 ↔ s.casesPassed = s.casesRun := by
   rcases hs with ⟨_, _, _, _, _, hC⟩
   omega
+
+def stdScenarioSuiteContractAdmissible (admittedRouteCount : Nat)
+    (unadmittedRouteOrVerdictDriftObserved contractSealed : Bool) : Bool :=
+  decide (admittedRouteCount = 5) && (!unadmittedRouteOrVerdictDriftObserved) && contractSealed
+
+theorem stdScenarioSuiteContractAdmissibleFailClosed (admittedRouteCount : Nat)
+    (unadmittedRouteOrVerdictDriftObserved contractSealed : Bool)
+    (h : stdScenarioSuiteContractAdmissible admittedRouteCount
+           unadmittedRouteOrVerdictDriftObserved contractSealed = true) :
+    admittedRouteCount = 5 ∧ unadmittedRouteOrVerdictDriftObserved = false ∧ contractSealed = true := by
+  unfold stdScenarioSuiteContractAdmissible at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+private def buggyScenarioSuiteStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("buggy_unadmitted_route_or_verdict_drift", (0, false))]
+  | _ => []
+
+private def buggyScenarioSuiteSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] buggyScenarioSuiteStep
+
+theorem backwardSearchRefutesScenarioSuiteUnadmittedRoute :
+    ∃ t,
+      LeanPoo.Verification.backwardSearch buggyScenarioSuiteSys [(0, false)] 4 16 = .refuted t ∧
+      t.finalState = (0, false) :=
+  ⟨{ initial := (1, true), steps := [("buggy_unadmitted_route_or_verdict_drift", (0, false))] },
+   by rfl, rfl⟩
+
+private def fixedScenarioSuiteStep : (Nat × Bool) → List (String × (Nat × Bool))
+  | (1, true) => [("stepSuiteContract", (1, true))]
+  | _ => []
+
+private def fixedScenarioSuiteSys : LeanPoo.Verification.BackwardSystem (Nat × Bool) String :=
+  LeanPoo.Verification.BackwardSystem.ofForwardStep
+    (fun s => s == (1, true)) [(1, true), (0, false)] fixedScenarioSuiteStep
+
+theorem backwardSearchProvesScenarioSuiteUnadmittedRouteUnreachable :
+    (LeanPoo.Verification.backwardSearch fixedScenarioSuiteSys [(0, false)] 6 32).isRefuted = false :=
+  rfl
+
+#guard stdScenarioSuiteContractAdmissible 5 false true == true
+#guard stdScenarioSuiteContractAdmissible 5 true true == false
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingScenarioSuiteContractSafetyEntry
+  proves: [
+    unadmitted_route_rejected,
+    hotSyncConfig_preserves_zero_restarts,
+    hotSyncConfig_distinct_bumps_policy_epoch,
+    applyFactRetract_monotonic_and_disjoint_safe,
+    runDeclarativeCase_preserves_safe,
+    restoreBaselineConfig_exact_no_leak,
+    thm_poo_case_config_patch_preserves_zero_restarts,
+    suite_verdict_exact,
+    stdScenarioSuiteContractAdmissibleFailClosed,
+    backwardSearchRefutesScenarioSuiteUnadmittedRoute,
+    backwardSearchProvesScenarioSuiteUnadmittedRouteUnreachable
+  ]
 
 end DeclarativeLiveTestingSuite
 

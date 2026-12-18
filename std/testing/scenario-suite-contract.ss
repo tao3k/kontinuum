@@ -6,7 +6,8 @@
 ;;; (`std/testing/scenario-suite-contract.ss`, Ceiling XXXVI).
 ;;;
 ;;; Formal anchors:
-;;;   - Design Spec: `docs/designs/declarative-live-testing-suite-architecture.org`
+;;;   - ORG Specs:   `docs/10-19-users/13.01-openai-wire-and-continuation-sdk.org`
+;;;                  `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`
 ;;;   - SysML v2:    `dev/sysml/compiler/structural-context/declarative-testing-suite.sysml` (`REQ-DLTS-1..5`)
 ;;;   - Lean 4:      `dev/proofs/lean/DeclarativeTestingSuiteSafety.lean`
 ;;;   - Quint:       `dev/proofs/quint/declarative_testing_suite_spec.qnt`
@@ -18,7 +19,7 @@
 ;;;   - Enforces the closed 5-route OpenAI HTTP/SSE surface (`/health`,
 ;;;     `/v1/models`, `/metrics`, `/v1/chat/completions`, `/v1/completions`).
 
-(import (only-in :clan/poo/object .cc .def .mix .o .@ object?)
+(import (only-in :clan/poo/object .cc .def .mix .o .@ object? force-object)
         (only-in :clan/poo/type define-type Type. Record Function. Bool String Symbol List Object Or Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/std/contracts/types)
@@ -56,7 +57,12 @@
   assert-admitted-scenario-route!
   scenario-server-target->poo
   scenario-case-report->poo
-  scenario-suite-report->poo)
+  scenario-suite-report->poo
+  scenario-suite-report-consistent?
+  ScenarioSuiteContractFacade.
+  scenario-suite-contract-sealed?)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 ;; Closed 5-route OpenAI HTTP/SSE surface (zero ASCII digits in symbols).
 (define-type AdmittedRouteSymbol
@@ -107,28 +113,34 @@
   identity: 'std/testing-live-real
   .element?: (lambda (x) (and (real? x) (finite? x))))
 
-;; Closed 5-route string <-> symbol bridge (`REQ-DLTS-1`).
+;; O(1) prebuilt immutable closed 5-route string <-> symbol LUTs (`REQ-DLTS-1`).
+(def %route-str->sym-lut
+  (let ((ht (make-hash-table size: 8)))
+    (hash-put! ht "/health"              'health)
+    (hash-put! ht "/v1/models"           'models)
+    (hash-put! ht "/metrics"             'metrics)
+    (hash-put! ht "/v1/chat/completions" 'chat-completions)
+    (hash-put! ht "/v1/completions"      'completions)
+    ht))
+
+(def %route-sym->str-lut
+  (let ((ht (make-hash-table-eq size: 8)))
+    (hash-put! ht 'health           "/health")
+    (hash-put! ht 'models           "/v1/models")
+    (hash-put! ht 'metrics          "/metrics")
+    (hash-put! ht 'chat-completions "/v1/chat/completions")
+    (hash-put! ht 'completions      "/v1/completions")
+    ht))
+
 (def (route-string->symbol path)
-  (cond
-    ((not (string? path)) #f)
-    ((string=? path "/health")              'health)
-    ((string=? path "/v1/models")           'models)
-    ((string=? path "/metrics")             'metrics)
-    ((string=? path "/v1/chat/completions") 'chat-completions)
-    ((string=? path "/v1/completions")      'completions)
-    (else #f)))
+  (and (string? path) (hash-get %route-str->sym-lut path)))
 
 (def (route-symbol->string sym)
-  (case sym
-    ((health)           "/health")
-    ((models)           "/v1/models")
-    ((metrics)          "/metrics")
-    ((chat-completions) "/v1/chat/completions")
-    ((completions)      "/v1/completions")
-    (else (error "un-admitted live suite route symbol" sym))))
+  (let ((hit (and (symbol? sym) (hash-get %route-sym->str-lut sym))))
+    (or hit (error "un-admitted live suite route symbol" sym))))
 
-(def (admitted-route-string? path)
-  (if (route-string->symbol path) #t #f))
+(def (admitted-route-string? path) => :boolean
+  (and (string? path) (hash-key? %route-str->sym-lut path)))
 
 (def (assert-admitted-scenario-route! path)
   (let ((sym (route-string->symbol path)))
@@ -354,7 +366,23 @@
       (error "ScenarioCaseReportContract violation" obj))
     obj))
 
+;; Exact verdict & zero-restart conservation invariant (Lean 4 Theorems 2 & 8).
+(def (scenario-suite-report-consistent? r) => :boolean
+  (and (scenario-suite-report? r)
+       (let ((tot  (scenario-suite-report-total-cases r))
+             (pass (scenario-suite-report-passed-cases r))
+             (fail (scenario-suite-report-failed-cases r))
+             (rst  (scenario-suite-report-server-restarts r))
+             (ok?  (scenario-suite-report-passed? r)))
+         (and (fixnum? tot) (fixnum? pass) (fixnum? fail) (fixnum? rst)
+              (fx>= tot 0) (fx>= pass 0) (fx>= fail 0) (fx>= rst 0)
+              (fx= tot (fx+ pass fail))
+              (boolean? ok?)
+              (if ok? (and (fx= fail 0) (fx= rst 0)) #t)))))
+
 (def (scenario-suite-report->poo (r : scenario-suite-report))
+  (unless (scenario-suite-report-consistent? r)
+    (error "ScenarioSuiteReportContract accounting/verdict invariant violated" r))
   (let ((obj (.o suite-id: (scenario-suite-report-suite-id r)
                  title: (scenario-suite-report-title r)
                  server-url: (scenario-suite-report-server-url r)
@@ -370,3 +398,26 @@
     (unless (element? ScenarioSuiteReportContract obj)
       (error "ScenarioSuiteReportContract violation" obj))
     obj))
+
+(def ScenarioSuiteContractFacade.
+  (force-object
+    (.o feature-name: 'declarative-live-testing-suite-contract
+        admitted-route-count: 5
+        admitted-route?: admitted-route-string?
+        route-to-symbol: route-string->symbol
+        route-to-string: route-symbol->string
+        assert-route!:   assert-admitted-scenario-route!
+        report-consistent?: scenario-suite-report-consistent?)))
+
+(for-each
+  (lambda (c) (when (object? c) (force-object c)))
+  (list AdmittedRouteSymbol AssertionKindSymbol
+        ScenarioServerTargetContract ScenarioAssertionSpecContract
+        ScenarioCaseSpecContract ScenarioSuiteManifestContract
+        ScenarioCaseReportContract ScenarioSuiteReportContract
+        ScenarioTestingSuiteEngineContract))
+
+(def (scenario-suite-contract-sealed?) => :boolean
+  (and (fx= (hash-length %route-str->sym-lut) 5)
+       (fx= (hash-length %route-sym->str-lut) 5)
+       (object? ScenarioSuiteContractFacade.)))

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-gossip-scoring-safety",
+  "description": "Adversarial attack trace attempting quarantined peer escape or silent malformed-JSON swallow.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxPeerScoreCap": 100,
+        "quarantineEscapeOrSilentParseObserved": false,
+        "gossipScoringSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_quarantine_escape_or_silent_parse",
+      "state": {
+        "maxPeerScoreCap": 100,
+        "quarantineEscapeOrSilentParseObserved": true,
+        "gossipScoringSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
