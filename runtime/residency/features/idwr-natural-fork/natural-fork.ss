@@ -40,7 +40,7 @@
                  wave-gov-trigger-b-probe-budget
                  wave-gov-trigger-b-load-heavy?
                  wave-gov-natural-fork-dispatch-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-prompt-is-folded-archive?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor
                  WaveExecutionGovernorSpec.)

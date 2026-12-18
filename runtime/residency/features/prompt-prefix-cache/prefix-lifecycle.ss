@@ -2,13 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Single-Source-of-Truth Chat Turn Prefix-Reuse, Async Prefetch Residency,
-;;; Unified Thinking Template, and Zero-Orphan Worker Lifecycle Policy
-;;; (`std/algorithms/chat-turn-lifecycle-policy.ss`).
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
+;;;
+;;; Prompt-Prefix-Cache Feature-Owned POO Policy for Longest-Prefix KV/GDN Reuse,
+;;; Async Weight Prefetch Residency Budget, and Zero-Orphan Worker Process Lifecycle.
 ;;;
 ;;; Grounded in Quint (`dev/proofs/quint/chat_turn_prefix_and_worker_lifecycle_spec.qnt`)
-;;; and cryptographically bound via `leanpoo-verify` ITF conformance + source mutation.
-;;; Strictly zero C/FFI, zero heavy imports, zero raw mutexes, zero mutable globals.
+;;; and Lean 4 (`dev/proofs/lean/ChatTurnPrefixAndWorkerLifecycleSafety.lean`).
+
+(import (only-in :clan/poo/object .def force-object)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
   +worker-pipe-arm-byte+
@@ -20,16 +23,15 @@
   parse-worker-cli-args
   worker-parent-eof-should-stop?
   gemma4-template-opens-thinking?
-  qwen4-template-opens-thinking?)
+  qwen4-template-opens-thinking?
+  PrefixLifecyclePolicy.)
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (def +worker-pipe-arm-byte+    65)  ;; ASCII 'A' parent-pipe watchdog arm handshake
 (def +async-prefetch-guard-mb+ 512) ;; Safety headroom above floor before async read-ahead
-(def +dyadic-prefill-max-chunk+ 64) ;; Max dyadic prefill chunk (`epistemic-dyadic-tiered-uma-policy`)
+(def +dyadic-prefill-max-chunk+ 64) ;; Max dyadic prefill chunk
 
-;; SSOT longest-prefix KV/GDN reuse selector (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`).
-;; Strictly selects the valid reuse candidate with maximum reusable token count,
-;; preferring live GPU state (`live-exact` / `gqa-rewind`) over snapshot restore on ties.
-;; Prevents stale short prompt snapshots (`mt-slot`) from shadowing long generated turns!
 (def (full-rt-select-prefix-reuse-strategy
        (n-pids : :fixnum)
        (clen : :fixnum) (exact-slot-ok? : :boolean) (prefix-slot-ok? : :boolean)
@@ -57,16 +59,10 @@
         (set! best-len pr-cand))
       (values best-tag best-len))))
 
-;; SSOT off-lock async weight prefetch budget (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`).
-;; Strictly reserves `floor-ram-mb + 512 MiB` so OS page-cache read-ahead NEVER trips `-99`.
 (def (full-rt-compute-async-prefetch-budget-mb
-       (avail-ram-mb : :fixnum)
-       (floor-ram-mb : :fixnum)
-       (file-mb : :fixnum)) => :fixnum
+       (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum) (file-mb : :fixnum)) => :fixnum
   (let ((headroom (fx- avail-ram-mb (fx+ floor-ram-mb +async-prefetch-guard-mb+))))
-    (if (fx<= headroom 0)
-      0
-      (fxmin (fxmax 0 file-mb) headroom))))
+    (if (fx<= headroom 0) 0 (fxmin (fxmax 0 file-mb) headroom))))
 
 (def (worker-usage-string) => :string
   (string-append
@@ -75,8 +71,6 @@
     "  kontinuum worker [port]       Start single-active-big-model worker (default port: 19427)\n"
     "  kontinuum worker --help       Show this help message and exit\n"))
 
-;; SSOT CLI argument parser (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`).
-;; Never falls back to starting a blocking daemon on `--help` or invalid non-numeric ports!
 (def (parse-worker-cli-args args)
   (cond
    ((null? args) (cons 'port 19427))
@@ -92,14 +86,21 @@
             (cons 'port n)
             (cons 'error (string-append "invalid worker port: " a))))))))))
 
-;; SSOT parent-pipe EOF decision (`chat_turn_prefix_and_worker_lifecycle_spec.qnt`):
-;; triggers zero-orphan shutdown iff parent sent the arm byte ('A' = 65) and then closed pipe.
 (def (worker-parent-eof-should-stop? (arm-byte : :fixnum) (next-read-n : :fixnum)) => :boolean
   (and (fx= arm-byte +worker-pipe-arm-byte+) (fx<= next-read-n 0)))
 
-;; Unified thinking-channel policy shared across Gemma-4 (`gemma4-turn`) and Qwen4/OpenJEV (`qwen4-chatml`).
-(def (gemma4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean
-  enable-thinking?)
+(def (gemma4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean enable-thinking?)
+(def (qwen4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean enable-thinking?)
 
-(def (qwen4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean
-  enable-thinking?)
+(.def (PrefixLifecyclePolicy. self)
+  feature-name:                   'prompt-prefix-cache/prefix-lifecycle
+  worker-pipe-arm-byte:           +worker-pipe-arm-byte+
+  async-prefetch-guard-mb:        +async-prefetch-guard-mb+
+  dyadic-prefill-max-chunk:       +dyadic-prefill-max-chunk+
+  .select-prefix-reuse:           full-rt-select-prefix-reuse-strategy
+  .compute-async-prefetch-budget: full-rt-compute-async-prefetch-budget-mb
+  .parse-worker-cli-args:         parse-worker-cli-args
+  .parent-eof-should-stop?:       worker-parent-eof-should-stop?
+  .extend:                        (lambda (layer) (proto-compose layer self)))
+
+(force-object PrefixLifecyclePolicy.)

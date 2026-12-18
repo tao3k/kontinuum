@@ -6,7 +6,7 @@
   ],
   "main": "chat_turn_prefix_and_worker_lifecycle_spec",
   "sources": [
-    "std/algorithms/chat-turn-lifecycle-policy.ss"
+    "runtime/residency/features/prompt-prefix-cache/prefix-lifecycle.ss"
   ],
   "fault": {
     "anchor": "if (liveBest > 0 and liveBest >= mtBest)",

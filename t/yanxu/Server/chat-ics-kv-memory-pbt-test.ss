@@ -9,7 +9,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-kv-continue-ring-cap
                  ics-delta-append-admissible?
                  ics-delta-select-new-ids
@@ -21,11 +21,11 @@
                  ics-episodic-memory-mode
                  ics-stratum-boundary-retokenize-needed?
                  ics-prompt-is-folded-archive?
-                 ics-bkl-mode-b-max-layer-misses
-                 chat-ics-kv-memory-spec-valid?)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-ics-kv-memory
+                 chat-ics-kv-memory-spec-valid?
                  ChatIcsKvMemorySpec.
                  validate-chat-ics-kv-memory-spec!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
+                 ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl mg-parse-turns-wire)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-inverted-index

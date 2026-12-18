@@ -13,7 +13,7 @@
 (import (only-in :std/string/misc string-join)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-branch-cache-key-match?
                  ics-branch-lru-evict-needed?
                  ics-episodic-memory-mode)

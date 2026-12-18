@@ -90,13 +90,27 @@ DEFAULT_ENABLE_THINKING: bool = _resolve_default_enable_thinking()
 DEFAULT_CONFIG_DIR: Path = Path(os.environ.get("KONTINUUM_CONFIG_DIR") or str(REPO_ROOT / ".data" / "config"))
 QWEN4_GGUF = _resolve_profile_gguf_from_specs(
     "qwen4-35b",
-    ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+    ".cache/models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
 )
 GEMMA4_GGUF = _resolve_profile_gguf_from_specs(
     "gemma4-26b",
     ".cache/models/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced/Gemma4-26B-A4B-Uncensored-HauhauCS-Balanced-Q4_K_M.gguf",
 )
 OPENJEV_TOK = ".cache/models/openjev-4b/tokenizer/tokenizer.json"
+
+
+def _profile_checkpoint_exists(pid: str) -> bool:
+    mroot = discover_models_root()
+    if mroot is None or not _SPECS_DIR.is_dir():
+        return False
+    for sp in sorted(_SPECS_DIR.glob("*.json")):
+        obj = _load_profile_spec_json(sp.name)
+        if obj.get("profile-id") == pid:
+            cdir = obj.get("checkpoint-dir")
+            cfile = obj.get("checkpoint-file")
+            if isinstance(cdir, str) and cdir and isinstance(cfile, str) and cfile:
+                return (mroot / cdir / cfile).is_file()
+    return False
 
 
 def _profile_id_for_preset(preset_name: str) -> Optional[str]:
@@ -110,10 +124,12 @@ def _profile_id_for_preset(preset_name: str) -> Optional[str]:
     pfx = prefix_map.get(preset_name)
     if not pfx:
         return None
-    for pid in active:
-        if pid.startswith(pfx):
-            return pid
-    return None
+    base_pid = next((pid for pid in active if pid.startswith(pfx)), None)
+    if base_pid and not _profile_checkpoint_exists(base_pid):
+        unc_pid = f"{base_pid}-uncensored"
+        if _profile_checkpoint_exists(unc_pid):
+            return unc_pid
+    return base_pid
 
 
 def sync_chat_bench_config_dir(config_dir: Path, spec: PresetSpec, enable_thinking: bool) -> Path:

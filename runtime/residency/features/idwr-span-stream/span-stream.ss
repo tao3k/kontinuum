@@ -15,10 +15,10 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor start-span-kernel-supervisor! stop-span-kernel-supervisor!)
         (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec span-kernel-supervisor? execute-span-turn-actor! make-span-turn-request)
         (only-in :clan/poo/object .call .@) :tao3k/kontinuum/std/algorithms/suffix-automaton
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy chat-context-multiturn-kv-reuse-admissible?)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy chat-context-multiturn-kv-reuse-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-snapshot-kv-coherent?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)

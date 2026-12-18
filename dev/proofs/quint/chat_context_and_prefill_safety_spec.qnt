@@ -4,8 +4,8 @@
 //
 // Multi-Turn Ultra-Long Context & OOPP Prefill Ticket Safety State Machine
 // Bound to:
-//   - JSON-Prototype: profiles/inference/specs/chat-context-prefill-default.json
-//   - Tier-1 SSOT:    std/algorithms/chat-context-prefill-policy.ss
+//   - JSON-Prototype: runtime/residency/features/idwr-context-folding/specs/prefill-folding-default.json
+//   - Feature SSOT:   runtime/residency/features/idwr-context-folding/prefill-folding-policy.ss
 //   - Lean 4 Proofs:  dev/proofs/lean/ChatContextAndPrefillSafety.lean (LCP-1..11b)
 //   - Runtime:        runtime/wavefront/oopp-wave-planner.ss
 //                     runtime/residency/features/idwr-context-folding/context-folding.ss

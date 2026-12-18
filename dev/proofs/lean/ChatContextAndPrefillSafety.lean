@@ -7,8 +7,8 @@
 
   Universal safety theorems (`LCP-1..LCP-11b`) and concrete anti-regression
   refutation counterexamples (`[RED-NEG-LCP-1..10]`) bound to the JSON-Prototype
-  contract `profiles/inference/specs/chat-context-prefill-default.json`
-  and Tier-1 policy `std/algorithms/chat-context-prefill-policy.ss`.
+  contract `runtime/residency/features/idwr-context-folding/specs/prefill-folding-default.json`
+  and feature policy `runtime/residency/features/idwr-context-folding/prefill-folding-policy.ss`.
 
   Formally prevents ten real production regressions:
     1. `[RED-NEG-LCP-1]`: `Q4_0`-only indirect dispatch rejecting heterogeneous

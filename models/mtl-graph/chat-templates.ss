@@ -9,12 +9,13 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
-                 gemma4-template-opens-thinking? qwen4-template-opens-thinking?)
         :tao3k/kontinuum/models/mtl-graph/dsl)
 
 (export
   mtl-graph-make-turn-encoder)
+
+(def (gemma4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean enable-thinking?)
+(def (qwen4-template-opens-thinking? (enable-thinking? : :boolean)) => :boolean enable-thinking?)
 
 (def (%replace-space-spm s)
   (let* ((u (string->utf8 s))

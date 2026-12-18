@@ -6,14 +6,14 @@
 -- Slab Spilling, Bounded LRU Branch Isolation & Cut-Sufficient Episodic Memory
 -- (`ICM-1..6`, `[RED-NEG-ICM-1..6]`).
 --
--- Mirrors `std/algorithms/chat-ics-kv-memory-policy.ss` and
--- `profiles/inference/specs/chat-ics-kv-memory-default.json` 1-to-1.
+-- Mirrors `runtime/residency/features/idwr-context-folding/ics-kv-memory-policy.ss` and
+-- `runtime/residency/features/idwr-context-folding/specs/ics-kv-memory-default.json` 1-to-1.
 -- Zero `sorry`, zero `axiom`.
 
 namespace ChatIcsKvMemorySafety
 
 -- ---------------------------------------------------------------------------
--- 1. Core Algebraic Policy Functions (`std/algorithms/chat-ics-kv-memory-policy.ss`)
+-- 1. Core Algebraic Policy Functions (`runtime/residency/features/idwr-context-folding/ics-kv-memory-policy.ss`)
 -- ---------------------------------------------------------------------------
 
 def continueRingCap (maxSeq headroomPct : Nat) : Nat :=

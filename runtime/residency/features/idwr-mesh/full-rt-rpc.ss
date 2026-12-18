@@ -26,9 +26,9 @@
                  wave-gov-warm-hotcore-calibration-admissible? wave-gov-quiescent-promote-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy slab-pool-warm-stage-amx?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy chat-context-resolve-max-seq)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill ChatContextPrefillSpec.)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy chat-context-resolve-max-seq)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy ChatContextPrefillSpec.)
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/resumable-wiring-and-holographic-moe-policy turn-release-once-next)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         :tao3k/kontinuum/models/mtl-graph/registry

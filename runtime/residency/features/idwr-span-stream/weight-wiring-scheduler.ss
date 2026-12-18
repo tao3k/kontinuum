@@ -11,7 +11,7 @@
 ;;; Strictly cancels and drains active threads before slot swap or close.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
                  full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/weight-wiring-and-attention-cert-policy
                  +weight-advise-default-slice-mb+

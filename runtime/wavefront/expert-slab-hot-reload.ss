@@ -34,7 +34,7 @@
                  single-cb-select-mode single-cb-mode-a-outcome single-cb-mode-b-block-outcome current-fused-lmhead-tail-tape)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-single-cb-b1-cert-admissible? live-single-cb-mode-a-cert-admissible?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-bkl-single-cb-min-cap-pct)
@@ -636,7 +636,7 @@
               (split-op (and (fx= B 1) (fx>= m 8) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- split 1))) :fixnum))))
               (can-split? (and (fixnum? split-op) (fx> split-op op-start) (fx< split-op op-end)))
               (full?    (live-single-cb-mode-a-cert-admissible?
-                          B cap E fl-eff can-split? (expert-slab-ind-table-consec-clean tbl) 2 bkl-p ex-p))
+                          B cap E fl-eff can-split? (expert-slab-ind-table-consec-clean tbl) 1 bkl-p ex-p))
               (tb       (and (fx= B 1) (current-fused-lmhead-tail-tape)))
               (tpair    (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1)))))
          (if (and full? (fx> B 1))
@@ -749,7 +749,8 @@
 
 (def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)) => :fixnum
   (let* ((fl (bounded-kl-b1-effective-floor-q16 cert-kind floor-q16))
-         (mp (:- (.@ (current-epistemic-collapse-think-oopp-spec) think-bkl-min-cap-pct) :fixnum)))
+         (mp (fxmin (:- (.@ (current-epistemic-collapse-think-oopp-spec) think-bkl-min-cap-pct) :fixnum)
+                    (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))))
     (if (and (fx> E 0) (fx< fl 52429) (fx< (fx* (fxmax 0 cap) 100) (fx* E mp))) 52429 fl)))
 
 (def (expert-slab-ind-try-submit-b1! tbl prog enc pool hrst all-lays lvec op-start op-end pos0 lm? akb . rest)

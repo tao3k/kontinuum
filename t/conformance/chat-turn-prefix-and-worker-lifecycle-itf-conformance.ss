@@ -5,7 +5,7 @@
 ;;; Executable ITF differential conformance oracle bridging Quint specification
 ;;; `dev/proofs/quint/chat_turn_prefix_and_worker_lifecycle_spec.qnt` directly to
 ;;; REAL production Gerbil SSOT module:
-;;;   - `std/algorithms/chat-turn-lifecycle-policy.ss`
+;;;   - `runtime/residency/features/prompt-prefix-cache/prefix-lifecycle.ss`
 ;;;     (imported directly by `full-rt-span-bridge.ss`, `full-rt-rpc.ss`,
 ;;;      `moe-worker-main.ss`, and `models/mtl-graph/chat-templates.ss`).
 
@@ -13,7 +13,7 @@
         :std/misc/ports
         :std/sync/completion
         :gerbil/runtime/thread
-        :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy)
+        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle)
 
 (include "itf-harness.ss")
 

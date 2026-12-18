@@ -20,18 +20,18 @@
                  org-scan-projection-document)
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-fnv1a-64-string c4-stable-sort)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
                  chat-context-continue-encoded-cap
                  chat-context-post-fold-tokens-within-ring?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-delta-select-new-ids
                  ics-delta-candidate-salient?
                  ics-delta-preserve-turn0-mode)
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-pack-virtual-cut-spans ef-physical-spans-bounded?)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-context-prefill
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
                  ChatContextPrefillSpec.)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-ics-kv-memory
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ChatIcsKvMemorySpec.)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  mg-parse-turns-wire)

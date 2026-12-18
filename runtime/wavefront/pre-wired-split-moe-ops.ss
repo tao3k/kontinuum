@@ -15,7 +15,8 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
         "epistemic-collapse-moe-fastpath.ss"
-        "pre-wired-transient-staging.ss")
+        "pre-wired-transient-staging.ss"
+        "expert-slab-split-ind.ss")
 
 (export
   +split-ggml-q4-0+
@@ -40,7 +41,12 @@
   pre-wired-split-build-4args
   pre-wired-split-pack-b1-dispatches!
   pre-wired-split-pack-batch-dispatches!
-  pre-wired-split-pack-grouped-dispatches!)
+  pre-wired-split-pack-grouped-dispatches!
+  pre-wired-split-attach-ind!
+  pre-wired-split-sync-ind-unbind!
+  pre-wired-split-sync-ind-bind!
+  pre-wired-split-try-ind-b1!
+  pre-wired-split-ind-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -109,6 +115,7 @@
    (layer-up-strides : :vector)
    (staging-mib      : :fixnum)
    (stage-up-buf     : :fixnum)
+   (ind-table        : :t)
    (closed?          : :boolean))
   transparent: #t
   final: #t
@@ -125,14 +132,18 @@
       (when (fx< sbuf 0)
         (error "pre-wired-split-up-staging-create!: failed to allocate up staging slab" sc max-up-stride))
       (make-pre-wired-split-up-staging
-        prog n-layers sc max-up-stride (make-vector n-layers max-up-stride) smib sbuf #f))))
+        prog n-layers sc max-up-stride (make-vector n-layers max-up-stride) smib sbuf #f #f))))
 
 (def (pre-wired-split-up-staging-close! stg-up) => :void
   (when (and (pre-wired-split-up-staging? stg-up)
              (not (pre-wired-split-up-staging-closed? stg-up)))
     (set! (pre-wired-split-up-staging-closed? stg-up) #t)
     (let ((prog (pre-wired-split-up-staging-prog stg-up))
-          (sbuf (pre-wired-split-up-staging-stage-up-buf stg-up)))
+          (sbuf (pre-wired-split-up-staging-stage-up-buf stg-up))
+          (ind  (pre-wired-split-up-staging-ind-table stg-up)))
+      (when ind
+        (expert-slab-split-ind-close! ind prog)
+        (set! (pre-wired-split-up-staging-ind-table stg-up) #f))
       (when (and prog (fx>= sbuf 0))
         (gpu-prog-free-buf! prog sbuf)
         (set! (pre-wired-split-up-staging-stage-up-buf stg-up) -1))))
@@ -424,3 +435,30 @@
             (list (list 0 h-ymp) (list 1 h-tw) (list 2 h-bks 0) (list 3 h-ym))
             (list (list 4 H) (list 5 K))))
         (values mnd tot-t)))))
+
+(def (pre-wired-split-attach-ind! stg-up prog nl E K cap lays rop mlo gtf dtf) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (let ((ind (expert-slab-split-ind-create! prog nl E K cap lays rop mlo gtf dtf)))
+      (when ind (set! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) ind))))
+  (void))
+
+(def (pre-wired-split-sync-ind-unbind! stg-up prog (li : :fixnum) (slot : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sync-unbind! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot))
+  (void))
+
+(def (pre-wired-split-sync-ind-bind! stg-up prog (li : :fixnum) (slot : :fixnum) (eid : :fixnum) (gwid : :fixnum) (uwid : :fixnum) (dwid : :fixnum)) => :void
+  (when (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sync-bind! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid gwid uwid dwid))
+  (void))
+
+(def (pre-wired-split-try-ind-b1! stg-up prog enc lvec os oe pos0 lm? akb rfq sub! . fns)
+  (and (pre-wired-split-up-staging? stg-up)
+       (apply expert-slab-split-ind-try-submit-b1!
+              (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging))
+              prog enc lvec os oe pos0 lm? akb rfq sub! fns)))
+
+(def (pre-wired-split-ind-stats stg-up) => :list
+  (if (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-stats (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
+    '()))

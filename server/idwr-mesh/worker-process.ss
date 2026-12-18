@@ -34,7 +34,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
                  +worker-pipe-arm-byte+ worker-usage-string
                  parse-worker-cli-args worker-parent-eof-should-stop?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability

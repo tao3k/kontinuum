@@ -19,6 +19,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-residency-union-compact!)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss"
@@ -192,7 +193,7 @@
         (gwv  (pre-wired-slab-layer-slot-gu-wids lay)) (uwv (pre-wired-slab-layer-slot-up-wids lay)) (dwv (pre-wired-slab-layer-slot-dn-wids lay)))
     (for-each
       (lambda (slot)
-        (unless sp? (pre-wired-transient-sync-ind-unbind! stg prog li slot))
+        (if sp? (pre-wired-split-sync-ind-unbind! (pre-wired-expert-slab-driver-split-up drv) prog li slot) (pre-wired-transient-sync-ind-unbind! stg prog li slot))
         (let ((ogw (s32vector-ref gwv slot)) (ouw (if sp? (s32vector-ref uwv slot) -1)) (odw (s32vector-ref dwv slot)))
           (when (fx>= ogw 0) (gpu-prog-unbind-weight-slice! prog ogw) (s32vector-set! gwv slot -1) (set! (pre-wired-expert-slab-driver-slice-unbinds drv) (fx+ (pre-wired-expert-slab-driver-slice-unbinds drv) 1)))
           (when (fx>= ouw 0) (gpu-prog-unbind-weight-slice! prog ouw) (s32vector-set! uwv slot -1) (set! (pre-wired-expert-slab-driver-slice-unbinds drv) (fx+ (pre-wired-expert-slab-driver-slice-unbinds drv) 1)))
@@ -210,7 +211,7 @@
             (when (fx>= dwid 0) (gpu-prog-unbind-weight-slice! prog dwid))
             (error "pre-wired-expert-slab-driver: bit-62 zero-copy bind failed" li eid slot gwid uwid dwid))
           (s32vector-set! gwv slot gwid) (when sp? (s32vector-set! uwv slot uwid)) (s32vector-set! dwv slot dwid)
-          (unless sp? (pre-wired-transient-sync-ind-bind! stg prog li slot eid gwid dwid))
+          (if sp? (pre-wired-split-sync-ind-bind! (pre-wired-expert-slab-driver-split-up drv) prog li slot eid gwid uwid dwid) (pre-wired-transient-sync-ind-bind! stg prog li slot eid gwid dwid))
           (set! (pre-wired-expert-slab-driver-slice-binds drv) (fx+ (pre-wired-expert-slab-driver-slice-binds drv) (if sp? 3 2)))))
       bind-plans))
   (void))
@@ -333,7 +334,7 @@
                        (if (ect-moe-prefill-union-compact-ok? (or pf? (fx<= fl-eff 39322)) B fl-eff cap liveh E)
                          (live-prefill-residency-union-compact!
                            B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
-                           sc (:- (.@ ChatWaveConvergenceSpec. prefill-cold-union-cap) :fixnum) fl-eff k-min (if pf? (fx- B 1) 0))
+                           sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0))
                          (let ((z0 0) (c0 0) (p0 0) (e0 0) (r0 #f))
                            (do ((b 0 (fx+ b 1))) ((fx>= b B) (values z0 c0 p0 e0 r0 c0))
                              (let* ((base (fx* b K))
@@ -513,21 +514,14 @@
              (_bw  (pre-wired-transient-begin-wave! stg))
              (_ho  (when (fx= B 1) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
              (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays))
-             (ind-tk (and (or (fx= B 1) (pre-wired-transient-short-fpv-admissible? stg pool B (fxmax 0 (current-fused-prefill-spine-row)) run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
-                          (pre-wired-transient-try-ind!
-                            stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb
-                            (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)
-                            (lambda (lo hi rlm)
-                              (let ((sub (%pool-in-lays drv lo hi)))
-                                (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb)
-                                  (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb))))
-                            pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo
-                            pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
-                            pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H
-                            pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
-                            pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off
-                            pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off
-                            pre-wired-slab-layer-dn-stride))))
+             (fpl    (fxmax 0 (current-fused-prefill-spine-row)))
+             (sub!   (lambda (lo hi rlm) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb)))))
+             (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
+                              (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
+                                pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
+                         (and (fx= B 1)
+                              (pre-wired-split-try-ind-b1! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
+                                pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
         (if (and (fixnum? ind-tk) (fx>= ind-tk 0))
           (begin (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) ind-tk)
           (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))
@@ -732,10 +726,9 @@
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
               (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
-              (unless (pre-wired-slab-layer-split-gu? lay0)
-                (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord
-                  pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo
-                  pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
+              (if (pre-wired-slab-layer-split-gu? lay0)
+                (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)
+                (pre-wired-transient-attach-ind! stg prog nl E K (pre-wired-slab-layer-H lay0) cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type))
               (graph-tape-set-policy! tenc (.+ (graph-tape-encoder-policy tenc) (.o tape-cache-max-entries: (wave-gov-tape-cache-target nl (:- (.@ WaveExecutionGovernorSpec. tape-cache-min-entries) :fixnum) (:- (.@ WaveExecutionGovernorSpec. tape-cache-entries-per-layer) :fixnum)))))
               (%ensure-bk-slot-buf! drv 4096)
               (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
@@ -778,7 +771,7 @@
     (let ((pool (pre-wired-expert-slab-driver-pool drv)) (stg (pre-wired-expert-slab-driver-staging drv)))
       (append
         (if (pre-wired-pool-state? pool) (pre-wired-pool-stats (:- pool pre-wired-pool-state)) '())
-        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '())
+        (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv))
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'stats #f))) (if hk (hk drv) '()))
         (list (cons 'backing-mode 'two-tier-belady-envelope)
               (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg) (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))

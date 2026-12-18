@@ -10,8 +10,8 @@
         (only-in :clan/poo/object .@ .o object?)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl mg-parse-turns-wire)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        :tao3k/kontinuum/std/algorithms/chat-context-prefill-policy
-        :tao3k/kontinuum/profiles/inference/chat-context-prefill
+        :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
+        :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         (prefix-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/interface cf.)
         (prefix-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/interface mesh.))

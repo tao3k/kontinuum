@@ -8,7 +8,7 @@
   Unbounded universal safety proofs for the SSOT chat-turn prefix reuse,
   off-lock residency-guarded async GGUF prefetch budget, unified thinking
   channel alignment, and zero-orphan worker CLI/parent-pipe EOF lifecycle
-  (`std/algorithms/chat-turn-lifecycle-policy.ss`, wired into
+  (`runtime/residency/features/prompt-prefix-cache/prefix-lifecycle.ss`, wired into
   `runtime/residency/features/idwr-mesh/full-rt-span-bridge.ss`,
   `runtime/residency/features/idwr-mesh/full-rt-rpc.ss`,
   `models/mtl-graph/chat-templates.ss`,

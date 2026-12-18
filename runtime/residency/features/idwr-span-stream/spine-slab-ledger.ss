@@ -32,10 +32,10 @@
                  spine-slab-mt-anchor-spill-admissible?
                  stratum-turn-boundaries-admissible?
                  stratum-turn-boundary-offset-valid?)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-kv-clean-spill-prefix-len
                  ics-stratum-boundary-retokenize-needed?)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-ics-kv-memory
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ChatIcsKvMemorySpec.)
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl

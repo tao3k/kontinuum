@@ -29,7 +29,7 @@
                  resolve-model-profile model-profile-checkpoint-relpath)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  bootstrap-serve-dynamic-config! active-serve-model-profile-ids)
-        (only-in :tao3k/kontinuum/std/algorithms/chat-turn-lifecycle-policy +worker-pipe-arm-byte+)
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle +worker-pipe-arm-byte+)
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer

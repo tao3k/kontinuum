@@ -10,7 +10,7 @@
   "moe-burst-warn": 10,
   "prefill-cold-union-cap": 8,
   "think-min-bkl-residency-pct": 26,
-  "bkl-single-cb-min-cap-pct": 38,
+  "bkl-single-cb-min-cap-pct": 32,
   "mtp-min-avail-mib": 24576,
   "mtp-rollout-cap": 3,
   "unique-anchor-suffix-enabled": true
