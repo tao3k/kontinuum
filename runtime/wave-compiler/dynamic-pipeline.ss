@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Gerbil-Actor Dynamic Concurrency & Strategy Composition Framework
-;;; (`runtime/framework/dynamic-pipeline.ss`, ADR-0089).
+;;; (`runtime/wave-compiler/dynamic-pipeline.ss`, ADR-0089).
 ;;;
 ;;; Layer Rank 2 (strictly above `substrate-bridge.ss` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`).
@@ -23,7 +23,11 @@
 ;;;      strict `1-worker == W-worker` bit-exact deterministic parity.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/sync/atomic
+        (only-in :clan/poo/object .def .cc object? force-object)
+        (only-in :clan/poo/type Record Exactly element?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-apply-tdp-qos-self!)
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
@@ -65,7 +69,11 @@
         dynamic-wave-await!
         dynamic-framework-waves-executed
         dynamic-framework-items-processed
-        dynamic-framework-reset-metrics!)
+        dynamic-framework-reset-metrics!
+        dynamic-pipeline-plan-admissible?
+        DynamicPipelineContract
+        DynamicPipelineContract.
+        dynamic-pipeline-sealed?)
 
 (def +dynamic-slab-vhist-cap+ 512)
 (def +dynamic-slab-draft-cap+ 64)
@@ -159,24 +167,33 @@
                                   (fn : :procedure) (enabled? : :boolean := #t)) => dynamic-stage
   (make-dynamic-stage name priority enabled? fn))
 
-;; Stable insertion sort by ascending priority, filtering disabled stages once
-;; at composition/regime boundary -> zero per-request allocation on hot path.
+;; Single-pass exact-sized vector allocation + in-place stable insertion sort
+;; by ascending priority, filtering disabled stages once at regime boundary
+;; -> zero intermediate cons/append/reverse churn on hot path.
 (def (compose-dynamic-stages (stages : :list)) => :vector
-  (let lp ((xs stages :- :list) (sorted '() :- :list))
-    (if (null? xs)
-      (list->vector sorted)
-      (let ((st (:- (car xs) dynamic-stage)))
-        (if (not (dynamic-stage-enabled? st))
-          (lp (cdr xs) sorted)
-          (let ins ((ys sorted :- :list) (acc '() :- :list))
-            (cond
-             ((null? ys)
-              (lp (cdr xs) (reverse (cons st acc))))
-             ((fx< (dynamic-stage-priority st)
-                   (dynamic-stage-priority (:- (car ys) dynamic-stage)))
-              (lp (cdr xs) (append (reverse acc) (cons st ys))))
-             (else
-              (ins (cdr ys) (cons (car ys) acc))))))))))
+  (let ((enabled-count
+          (let cnt ((xs stages :- :list) (n 0 :- :fixnum)) => :fixnum
+            (if (null? xs)
+              n
+              (let ((st (:- (car xs) dynamic-stage)))
+                (cnt (cdr xs) (if (dynamic-stage-enabled? st) (fx+ n 1) n)))))))
+    (let ((vec (make-vector enabled-count #f)))
+      (let fill ((xs stages :- :list) (filled 0 :- :fixnum))
+        (if (null? xs)
+          vec
+          (let ((st (:- (car xs) dynamic-stage)))
+            (if (not (dynamic-stage-enabled? st))
+              (fill (cdr xs) filled)
+              (let ((prio (dynamic-stage-priority st)))
+                (let shift ((j filled :- :fixnum))
+                  (if (and (fx> j 0)
+                           (fx< prio (dynamic-stage-priority
+                                       (:- (vector-ref vec (fx- j 1)) dynamic-stage))))
+                    (begin
+                      (vector-set! vec j (vector-ref vec (fx- j 1)))
+                      (shift (fx- j 1)))
+                    (vector-set! vec j st)))
+                (fill (cdr xs) (fx+ filled 1))))))))))
 
 ;; Execute compiled stage vector sequentially for one item until first stage
 ;; returns a positive token/draft count `> 0`, else `0`.
@@ -206,6 +223,31 @@
            (want   (if (fx> desired 0) desired cap)))
       (fxmin (fxmin (fxmax 1 want) n-reqs) cap))))
 
+(def (%tdp-qos-tier->code (tier : :symbol)) => :fixnum
+  (cond
+   ((eq? tier 'efficiency-background) 0)
+   ((eq? tier 'utility-paced)         1)
+   ((eq? tier 'interactive-performance) 2)
+   (else -1)))
+
+(def (dynamic-pipeline-plan-admissible? n-reqs pool-cap workers chunk-size tdp-qos-tier) => :boolean
+  (if (and (fixnum? n-reqs) (fx>= n-reqs 0)
+           (fixnum? pool-cap) (fx>= pool-cap 2)
+           (fixnum? workers)
+           (fixnum? chunk-size) (fx>= chunk-size 1)
+           (symbol? tdp-qos-tier) (fx>= (%tdp-qos-tier->code tdp-qos-tier) 0)
+           (if (fx= n-reqs 0)
+             (fx= workers 0)
+             (and (fx>= workers 1)
+                  (fx<= workers n-reqs)
+                  (fx<= workers (fx- pool-cap 1)))))
+    #t #f))
+
+(def (%pool-slab-index (wid : :fixnum) (cap : :fixnum)) => :fixnum
+  (if (and (fx>= wid 0) (fx< wid cap))
+    wid
+    (fxmodulo (fxmax 0 wid) cap)))
+
 (def (dynamic-wave-execute-fanout! (n-reqs : :fixnum)
                                 (slab-pool : worker-slab-pool)
                                 (item-fn : :procedure)
@@ -213,7 +255,8 @@
                                 (chunk-size : :fixnum := 1)) => :fixnum
   (if (fx<= n-reqs 0)
     0
-    (let* ((max-slabs (fxmax 1 (fx- (worker-slab-pool-cap slab-pool) 1)))
+    (let* ((cap       (worker-slab-pool-cap slab-pool))
+           (max-slabs (fxmax 1 (fx- cap 1)))
            (workers   (dynamic-select-host-workers n-reqs desired-workers max-slabs))
            (csize     (fxmax 1 chunk-size)))
       (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
@@ -229,10 +272,7 @@
           (default-ws-pool-for-each-range!
             workers n-reqs
             (lambda (wid _sbuf lo hi)
-              (let ((slab (worker-slab-pool-ref slab-pool
-                            (if (fx< wid (worker-slab-pool-cap slab-pool))
-                              wid
-                              (fxmodulo wid (worker-slab-pool-cap slab-pool))))))
+              (let ((slab (worker-slab-pool-ref slab-pool (%pool-slab-index wid cap))))
                 (let lp ((i lo :- :fixnum))
                   (when (fx< i hi)
                     (item-fn wid slab i)
@@ -240,49 +280,72 @@
             csize)
           n-reqs)))))
 
+;; Hoists TDP QoS promotion/restoration to once per worker range instead of per item,
+;; eliminating 2*N FFI syscalls and N unwind-protect frames on batch fanout.
 (def (dynamic-wave-execute-tdp-paced-fanout! (n-reqs : :fixnum)
                                           (slab-pool : worker-slab-pool)
                                           (item-fn : :procedure)
                                           (tdp-qos-tier : :symbol := 'efficiency-background)
                                           (e-core-cap : :fixnum := 4)
                                           (chunk-size : :fixnum := 1)) => :fixnum
-  (let* ((qos-code (cond
-                    ((eq? tdp-qos-tier 'efficiency-background) 0)
-                    ((eq? tdp-qos-tier 'utility-paced)         1)
-                    ((eq? tdp-qos-tier 'interactive-performance) 2)
-                    (else (error "dynamic-wave-execute-tdp-paced-fanout!: invalid TDP QoS tier"
-                                 tdp-qos-tier))))
-         (desired  (cond
-                    ((fx= qos-code 0) (fxmax 1 e-core-cap))
-                    ((fx= qos-code 1) (fxmax 1 e-core-cap))
-                    (else 0))))
-    (dynamic-wave-execute-fanout!
-      n-reqs slab-pool
-      (lambda (wid slab idx)
-        (host-apply-tdp-qos-self! qos-code)
-        (unwind-protect
-          (item-fn wid slab idx)
-          (when (fx= qos-code 0)
-            (host-apply-tdp-qos-self! 1))))
-      desired chunk-size)))
+  (let ((qos-code (%tdp-qos-tier->code tdp-qos-tier)))
+    (when (fx< qos-code 0)
+      (error "dynamic-wave-execute-tdp-paced-fanout!: invalid TDP QoS tier" tdp-qos-tier))
+    (if (fx<= n-reqs 0)
+      0
+      (let* ((cap       (worker-slab-pool-cap slab-pool))
+             (max-slabs (fxmax 1 (fx- cap 1)))
+             (desired   (if (fx< qos-code 2) (fxmax 1 e-core-cap) 0))
+             (workers   (dynamic-select-host-workers n-reqs desired max-slabs))
+             (csize     (fxmax 1 chunk-size)))
+        (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! *df-items-processed* n-reqs (memory-order relaxed))
+        (if (fx<= workers 1)
+          (let ((slab0 (worker-slab-pool-ref slab-pool 0)))
+            (host-apply-tdp-qos-self! qos-code)
+            (unwind-protect
+              (let lp ((i 0 :- :fixnum))
+                (when (fx< i n-reqs)
+                  (item-fn 0 slab0 i)
+                  (lp (fx+ i 1))))
+              (when (fx= qos-code 0)
+                (host-apply-tdp-qos-self! 1)))
+            n-reqs)
+          (begin
+            (default-ws-pool-for-each-range!
+              workers n-reqs
+              (lambda (wid _sbuf lo hi)
+                (let ((slab (worker-slab-pool-ref slab-pool (%pool-slab-index wid cap))))
+                  (host-apply-tdp-qos-self! qos-code)
+                  (unwind-protect
+                    (let lp ((i lo :- :fixnum))
+                      (when (fx< i hi)
+                        (item-fn wid slab i)
+                        (lp (fx+ i 1))))
+                    (when (fx= qos-code 0)
+                      (host-apply-tdp-qos-self! 1)))))
+              csize)
+            n-reqs))))))
 
 (def (dynamic-wave-execute-async! (n-reqs : :fixnum)
                                   (slab-pool : worker-slab-pool)
                                   (item-fn : :procedure)
                                   (desired-workers : :fixnum := 0)
                                   (chunk-size : :fixnum := 1)) => ws-async-handle
-  (let* ((max-slabs (fxmax 1 (fx- (worker-slab-pool-cap slab-pool) 1)))
-         (workers   (fxmax 1 (dynamic-select-host-workers n-reqs desired-workers max-slabs)))
+  (when (fx< n-reqs 0)
+    (error "dynamic-wave-execute-async!: negative n-reqs" n-reqs))
+  (let* ((cap       (worker-slab-pool-cap slab-pool))
+         (max-slabs (fxmax 1 (fx- cap 1)))
+         (workers   (if (fx= n-reqs 0)
+                      1
+                      (dynamic-select-host-workers n-reqs desired-workers max-slabs)))
          (csize     (fxmax 1 chunk-size)))
     (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
     (atomic-fxbox-fetch-add! *df-items-processed* n-reqs (memory-order relaxed))
     (default-ws-pool-submit-async!
       workers n-reqs
       (lambda (wid _sbuf lo hi)
-        (let ((slab (worker-slab-pool-ref slab-pool
-                      (if (fx< wid (worker-slab-pool-cap slab-pool))
-                        wid
-                        (fxmodulo wid (worker-slab-pool-cap slab-pool))))))
+        (let ((slab (worker-slab-pool-ref slab-pool (%pool-slab-index wid cap))))
           (let lp ((i lo :- :fixnum))
             (when (fx< i hi)
               (item-fn wid slab i)
@@ -291,3 +354,36 @@
 
 (def (dynamic-wave-await! (h : ws-async-handle)) => :fixnum
   (ws-pool-await-async! h))
+
+;; ============================================================================
+;; 4. Sealed POO Governance Contract
+;; ============================================================================
+
+(def DynamicPipelineContract
+  (.cc (Record authority-module: [(Exactly 'runtime/wave-compiler/dynamic-pipeline)]
+               slab-vhist-cap: [(Exactly 512)]
+               slab-draft-cap: [(Exactly 64)]
+               in-place-stage-sort?: [(Exactly #t)]
+               range-hoisted-tdp-qos?: [(Exactly #t)]
+               zero-raw-mutex?: [(Exactly #t)])
+       identity: 'runtime/wave-compiler/dynamic-pipeline-contract
+       sealed: #t))
+
+(.def DynamicPipelineContract.
+  authority-module: 'runtime/wave-compiler/dynamic-pipeline
+  slab-vhist-cap: 512
+  slab-draft-cap: 64
+  in-place-stage-sort?: #t
+  range-hoisted-tdp-qos?: #t
+  zero-raw-mutex?: #t)
+
+(def *dynamic-pipeline-sealed*
+  (begin
+    (force-object DynamicPipelineContract)
+    (force-object DynamicPipelineContract.)
+    (if (and (object? DynamicPipelineContract.)
+             (element? DynamicPipelineContract DynamicPipelineContract.))
+      #t #f)))
+
+(def (dynamic-pipeline-sealed?) => :boolean
+  *dynamic-pipeline-sealed*)

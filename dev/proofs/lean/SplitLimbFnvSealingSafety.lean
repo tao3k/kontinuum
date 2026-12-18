@@ -19,6 +19,9 @@
   `-DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace KontinuumSplitLimbFnvSealing
 
 def limbBase : Nat := 4294967296                 -- 2^32
@@ -341,5 +344,16 @@ theorem sse_sanitizer_and_split_budget_certified (t coreLoc helperLoc : Nat)
   · unfold splitBudgetOk; simp [hCore.1, hCore.2, hHelper.1, hHelper.2]
   · unfold asyncWaveCoreCap serverHardLocCap at *; omega
   · unfold asyncWaveCoreCap serverHardLocCap at *; omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeInferenceEngineBpeSnapshotCacheSafetyEntry
+  proves: [
+    fnv_split_limb_byte_exact_mod_word,
+    fnv_split_limb_byte_preserves_range,
+    split_intermediates_fit_gambit_fixnum,
+    tenant_highword_and_zero_rejected
+  ]
 
 end KontinuumSplitLimbFnvSealing

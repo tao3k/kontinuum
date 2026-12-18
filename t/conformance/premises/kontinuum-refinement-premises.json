@@ -244,6 +244,30 @@
     },
     {
       "extends": "scheme-prod-forbid",
+      "name": "zero-prod-poo-record-unsealed-escape",
+      "domain": "poo-contract-safety",
+      "pattern": "sealed: #f"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-defclass",
+      "domain": "poo-contract-safety",
+      "pattern": "(defclass "
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-chat-algorithm-namespace",
+      "domain": "feature-scope-boundary",
+      "pattern": ":tao3k/kontinuum/std/algorithms/chat"
+    },
+    {
+      "extends": "scheme-prod-forbid",
+      "name": "zero-prod-legacy-c4-graph-kv",
+      "domain": "single-authority-anti-fallback",
+      "pattern": "c4-graph-kv"
+    },
+    {
+      "extends": "scheme-prod-forbid",
       "name": "feature-scope-forbid-private-objects-${self.tag}",
       "domain": "feature-scope-boundary",
       "pattern": ":tao3k/kontinuum/${self.feat}/objects",
@@ -253,6 +277,7 @@
         { "tag": "http-escalation-stream", "feat": "server/http-plane/features/escalation-stream" },
         { "tag": "wire-route-dispatch", "feat": "server/wire/features/route-dispatch" },
         { "tag": "evo-event-wire-guard", "feat": "reasoning/evolution/features/event-driven-wire-guard" },
+        { "tag": "cont-think-trap", "feat": "runtime/continuation/features/think-trap" },
         { "tag": "emmu-dram-residency", "feat": "runtime/emmu-kv/features/dram-residency" },
         { "tag": "emmu-fabric-session", "feat": "runtime/emmu-kv/features/fabric-session" },
         { "tag": "emmu-gguf-tensor-index", "feat": "runtime/emmu-kv/features/gguf-tensor-index" },

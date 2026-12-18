@@ -1,0 +1,36 @@
+{
+  "name": "runtime-wave-compiler-dynamic-pipeline-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_wave_compiler_dynamic_pipeline_safety_spec.qnt",
+  "main": "runtime_wave_compiler_dynamic_pipeline_safety_spec",
+  "sources": [
+    "runtime/wave-compiler/dynamic-pipeline.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dynamic-pipeline-slab-fanout-and-qos-corner",
+      "predicate": "wavesExecuted >= 3 and workers >= 2 and workers < poolCap and chunkSize >= 1 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-worker-or-invalid-qos",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-worker-or-invalid-qos-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-wave-compiler-dynamic-pipeline-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

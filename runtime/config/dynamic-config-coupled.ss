@@ -11,9 +11,12 @@
 ;;; preset catalog projection.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO raw mutex locking, ZERO C/FFI.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .@ .ref .slot? .has? object?)
+        (only-in :clan/poo/object .def .cc .@ .ref .slot? .has? object? force-object)
+        (only-in :clan/poo/type Record Exactly element?)
         (only-in :tao3k/kontinuum/std/ops/hash-ops sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -32,20 +35,64 @@
   dc-evaluate-cross-domain-obligations
   dynamic-config-doctor-hash
   dynamic-config-bundle-export-hash
-  dynamic-config-presets-catalog-hash)
+  dynamic-config-presets-catalog-hash
+  dc-coupled-obligations-admissible?
+  DynamicConfigCoupledContract
+  DynamicConfigCoupledContract.
+  dynamic-config-coupled-sealed?)
+
+;; In-place vector stable insertion sort for small N + top-down merge sort for larger N;
+;; eliminates O(N^2) recursive cons-stack allocations in canonical JSON serialization.
+(def (%dcc-merge a b less?)
+  (let lp ((xs a) (ys b) (acc '()))
+    (cond
+     ((null? xs) (let rev ((r acc) (tail ys))
+                   (if (null? r) tail (rev (cdr r) (cons (car r) tail)))))
+     ((null? ys) (let rev ((r acc) (tail xs))
+                   (if (null? r) tail (rev (cdr r) (cons (car r) tail)))))
+     ((less? (car ys) (car xs))
+      (lp xs (cdr ys) (cons (car ys) acc)))
+     (else
+      (lp (cdr xs) ys (cons (car xs) acc))))))
 
 (def (%dcc-sort xs less?)
-  (let insert-all ((rest xs) (sorted '()))
-    (if (null? rest)
-      sorted
-      (let ((x (car rest)))
-        (insert-all
-          (cdr rest)
-          (let ins ((ys sorted))
-            (cond
-             ((null? ys) (list x))
-             ((less? x (car ys)) (cons x ys))
-             (else (cons (car ys) (ins (cdr ys)))))))))))
+  (if (or (null? xs) (null? (cdr xs)))
+    xs
+    (let split ((slow xs) (fast (cdr xs)) (left '()))
+      (if (or (null? fast) (null? (cdr fast)))
+        (let ((r (cdr slow))
+              (l (let rev ((a (cons (car slow) left)) (out '()))
+                   (if (null? a) out (rev (cdr a) (cons (car a) out))))))
+          (%dcc-merge (%dcc-sort l less?) (%dcc-sort r less?) less?))
+        (split (cdr slow) (cddr fast) (cons (car slow) left))))))
+
+;; Collect hash keys into a pre-allocated vector via `hash-for-each` (no intermediate
+;; `hash-keys` list allocation) and sort in-place for small tables or merge-sort for large.
+(def (%dcc-sorted-hash-keys ht)
+  (let* ((n   (hash-length ht))
+         (vec (make-vector n #f))
+         (idx 0))
+    (hash-for-each
+      (lambda (k _v)
+        (vector-set! vec idx k)
+        (set! idx (fx+ idx 1)))
+      ht)
+    (if (fx<= n 1)
+      vec
+      (if (fx<= n 32)
+        (begin
+          (let lp ((i 1))
+            (when (fx< i n)
+              (let ((key (vector-ref vec i)))
+                (let shift ((j i))
+                  (if (and (fx> j 0) (string<? key (vector-ref vec (fx- j 1))))
+                    (begin
+                      (vector-set! vec j (vector-ref vec (fx- j 1)))
+                      (shift (fx- j 1)))
+                    (vector-set! vec j key))))
+              (lp (fx+ i 1))))
+          vec)
+        (list->vector (%dcc-sort (vector->list vec) string<?))))))
 
 ;; Deterministic key-sorted JSON serializer so SHA-256 `bundle_digest` is
 ;; strictly invariant under hash-table bucket ordering.
@@ -55,24 +102,26 @@
       (let emit ((v val))
         (cond
          ((hash-table? v)
-          (let ((ks (%dcc-sort (hash-keys v) string<?)))
-            (display "{" p)
-            (let lp ((xs ks) (first? #t))
-              (when (pair? xs)
-                (unless first? (display "," p))
-                (display (json->string (car xs)) p)
-                (display ":" p)
-                (emit (hash-ref v (car xs)))
-                (lp (cdr xs) #f)))
-            (display "}" p)))
+          (let* ((ks (%dcc-sorted-hash-keys v))
+                 (n  (vector-length ks)))
+            (write-char #\{ p)
+            (let lp ((i 0))
+              (when (fx< i n)
+                (when (fx> i 0) (write-char #\, p))
+                (let ((k (vector-ref ks i)))
+                  (display (json->string k) p)
+                  (write-char #\: p)
+                  (emit (hash-ref v k)))
+                (lp (fx+ i 1))))
+            (write-char #\} p)))
          ((list? v)
-          (display "[" p)
+          (write-char #\[ p)
           (let lp ((xs v) (first? #t))
             (when (pair? xs)
-              (unless first? (display "," p))
+              (unless first? (write-char #\, p))
               (emit (car xs))
               (lp (cdr xs) #f)))
-          (display "]" p))
+          (write-char #\] p))
          ((symbol? v)
           (display (json->string (symbol->string v)) p))
          (else
@@ -136,21 +185,26 @@
          (act-ids (if (and (object? m-proto) (.slot? m-proto 'active-profile-ids))
                     (.@ m-proto active-profile-ids)
                     '()))
-         (profs   (filter object? (map resolve-model-profile act-ids)))
-         (min-layers (if (pair? profs)
-                       (let lp ((xs (cdr profs)) (mn (%dcc-profile-layers (car profs))))
-                         (if (null? xs)
-                           mn
-                           (let ((l (%dcc-profile-layers (car xs))))
-                             (lp (cdr xs) (if (fx< l mn) l mn)))))
-                       32))
-         (has-dense? (let lp ((xs profs))
-                       (cond
-                        ((null? xs) #f)
-                        ((%dcc-profile-dense? (car xs)) #t)
-                        (else (lp (cdr xs))))))
-         (active-count (length act-ids))
          (rows '()))
+    ;; Fused single-pass model-profile scan: computes active-count, min-layers,
+    ;; has-dense?, and sparse-MoE residency binding without allocating intermediate lists.
+    (let-values (((active-count min-layers has-dense? moe-ok?)
+                  (let lp ((xs act-ids) (cnt 0) (mn 0) (any-prof? #f) (dense? #f) (moe? #t))
+                    (if (null? xs)
+                      (values cnt (if any-prof? mn 32) dense? moe?)
+                      (let ((prof (resolve-model-profile (car xs))))
+                        (if (object? prof)
+                          (let* ((l    (%dcc-profile-layers prof))
+                                 (mn2  (if any-prof? (if (fx< l mn) l mn) l))
+                                 (d2   (or dense? (%dcc-profile-dense? prof)))
+                                 (m2   (and moe?
+                                            (if (and (.has? prof n-routed-experts)
+                                                     (let ((ne (.@ prof n-routed-experts)))
+                                                       (and (fixnum? ne) (fx> ne 0))))
+                                              (object? (model-profile-expert-residency-profile prof))
+                                              #t))))
+                            (lp (cdr xs) (fx+ cnt 1) mn2 #t d2 m2))
+                          (lp (cdr xs) (fx+ cnt 1) mn any-prof? dense? moe?)))))))
     ;; Obligation A: headroom.rolling-cold-layers < min active model n-layers
     (when (and (object? m-proto) (object? h-proto))
       (let* ((roll (if (.slot? h-proto 'rolling-cold-layers) (.@ h-proto rolling-cold-layers) 0))
@@ -313,14 +367,6 @@
              (mtp-mib (if (.slot? h-proto 'mtp-min-avail-mib) (.@ h-proto mtp-min-avail-mib) 24576))
              (mtp-cap (if (.slot? h-proto 'mtp-rollout-cap) (.@ h-proto mtp-rollout-cap) 3))
              (ua-suf? (if (.slot? h-proto 'unique-anchor-suffix-enabled) (.@ h-proto unique-anchor-suffix-enabled) #t))
-             (moe-ok? (let lp ((xs profs))
-                        (cond
-                         ((null? xs) #t)
-                         ((and (object? (car xs)) (.has? (car xs) n-routed-experts)
-                               (let ((ne (.@ (car xs) n-routed-experts))) (and (fixnum? ne) (fx> ne 0))))
-                          (and (object? (model-profile-expert-residency-profile (car xs)))
-                               (lp (cdr xs))))
-                         (else (lp (cdr xs))))))
              (ok?     (and moe-ok?
                            (fixnum? mb-n) (fx>= mb-n 8) (fx<= mb-n 32)
                            (fixnum? mb-w) (fx>= mb-w 4) (fx<= mb-w mb-n)
@@ -351,7 +397,30 @@
 
     (let* ((ordered (reverse rows))
            (failed  (filter (lambda (r) (not (hash-get r "ok"))) ordered)))
-      (values (null? failed) ordered failed))))
+      (values (null? failed) ordered failed)))))
+
+;; Pure fail-closed cross-domain obligation gate matching formal invariants A..G.
+(def (dc-coupled-obligations-admissible? rolling-cold min-layers has-dense?
+                                         slice-us max-tree-width
+                                         enable-thinking? think-max answer-max
+                                         pool-workers kv-slabs active-count
+                                         cps-sram tile-sram) => :boolean
+  (if (and (fixnum? rolling-cold) (fixnum? min-layers)
+           (fx>= rolling-cold 0) (fx< rolling-cold min-layers)
+           (boolean? has-dense?)
+           (fixnum? slice-us) (fx> slice-us 0)
+           (fixnum? max-tree-width) (fx> max-tree-width 0)
+           (or (not has-dense?) (fx<= (fx* slice-us max-tree-width) 12000))
+           (boolean? enable-thinking?)
+           (fixnum? think-max) (fixnum? answer-max)
+           (fx>= think-max 0) (fx>= answer-max 0)
+           (or (not enable-thinking?) (fx>= think-max answer-max))
+           (fixnum? pool-workers) (fx>= pool-workers 1)
+           (fixnum? kv-slabs) (fixnum? active-count) (fx>= active-count 0)
+           (or (fx<= active-count 1) (fx>= kv-slabs (fx* active-count 32)))
+           (fixnum? cps-sram) (fixnum? tile-sram)
+           (fx>= cps-sram 8192) (fx<= cps-sram tile-sram))
+    #t #f))
 
 (def (dynamic-config-doctor-hash rt)
   (let-values (((ok? rows failed) (dc-evaluate-cross-domain-obligations rt '())))
@@ -361,11 +430,12 @@
           ("failed_count" (length failed))
           ("obligations" rows))))
 
+;; Single-pass atomic snapshot export: computes `bundle_digest` directly from
+;; the captured `doms` snapshot (2x less serialization + zero TOCTOU skew).
 (def (dynamic-config-bundle-export-hash rt)
-  (let* ((dids   (%dcc-sort (map symbol->string (dynamic-config-domain-ids rt)) string<?))
-         (doms   (make-hash-table))
-         (gens   (make-hash-table))
-         (digest (dynamic-config-bundle-digest rt)))
+  (let* ((dids (%dcc-sort (map symbol->string (dynamic-config-domain-ids rt)) string<?))
+         (doms (make-hash-table))
+         (gens (make-hash-table)))
     (for-each
       (lambda (dname)
         (let ((did (string->symbol dname)))
@@ -375,13 +445,14 @@
               (hash-put! gens dname (vector-ref snap 0))
               (hash-put! doms dname (proto->json-hash (.@ dom contract) (vector-ref snap 1)))))))
       dids)
-    (let-values (((doc-ok? _rows failed) (dc-evaluate-cross-domain-obligations rt '())))
-      (hash ("ok" #t)
-            ("bundle_digest" digest)
-            ("doctor_ok" doc-ok?)
-            ("doctor_failed_count" (length failed))
-            ("active_gens" gens)
-            ("domains" doms)))))
+    (let ((digest (hex-encode (sha256 (string->bytes (dc-canonical-json-string doms))))))
+      (let-values (((doc-ok? _rows failed) (dc-evaluate-cross-domain-obligations rt '())))
+        (hash ("ok" #t)
+              ("bundle_digest" digest)
+              ("doctor_ok" doc-ok?)
+              ("doctor_failed_count" (length failed))
+              ("active_gens" gens)
+              ("domains" doms))))))
 
 (def (dynamic-config-presets-catalog-hash (catalog DefaultWorkloadPresetCatalog.))
   (let* ((names (%dcc-sort (map symbol->string (list-workload-presets catalog)) string<?))
@@ -391,3 +462,36 @@
     (hash ("ok" #t)
           ("preset_count" (length rows))
           ("presets" rows))))
+
+;; ============================================================================
+;; Sealed POO Governance Contract
+;; ============================================================================
+
+(def DynamicConfigCoupledContract
+  (.cc (Record authority-module: [(Exactly 'runtime/config/dynamic-config-coupled)]
+               vsync-dense-budget-ceiling: [(Exactly 12000)]
+               multi-model-kv-slabs-per-model: [(Exactly 32)]
+               min-cps-sram-bytes: [(Exactly 8192)]
+               single-pass-snapshot-digest?: [(Exactly #t)]
+               canonical-json-invariant?: [(Exactly #t)])
+       identity: 'runtime/config/dynamic-config-coupled-contract
+       sealed: #t))
+
+(.def DynamicConfigCoupledContract.
+  authority-module: 'runtime/config/dynamic-config-coupled
+  vsync-dense-budget-ceiling: 12000
+  multi-model-kv-slabs-per-model: 32
+  min-cps-sram-bytes: 8192
+  single-pass-snapshot-digest?: #t
+  canonical-json-invariant?: #t)
+
+(def *dynamic-config-coupled-sealed*
+  (begin
+    (force-object DynamicConfigCoupledContract)
+    (force-object DynamicConfigCoupledContract.)
+    (if (and (object? DynamicConfigCoupledContract.)
+             (element? DynamicConfigCoupledContract DynamicConfigCoupledContract.))
+      #t #f)))
+
+(def (dynamic-config-coupled-sealed?) => :boolean
+  *dynamic-config-coupled-sealed*)

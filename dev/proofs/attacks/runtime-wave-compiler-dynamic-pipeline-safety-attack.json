@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-wave-compiler-dynamic-pipeline-safety",
+  "description": "Adversarial attack claiming an out-of-bounds worker count or invalid TDP QoS tier bypassed the dynamic pipeline wave executor.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "wavesExecuted": 0,
+        "poolCap": 5,
+        "workers": 1,
+        "chunkSize": 1,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_worker_or_invalid_qos",
+      "state": {
+        "wavesExecuted": 1,
+        "poolCap": 5,
+        "workers": 9,
+        "chunkSize": 0,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

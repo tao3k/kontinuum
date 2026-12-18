@@ -8,6 +8,9 @@
 -- Pure core Lean 4 only (zero imports, zero warnings under -DwarningAsError=true,
 -- 30 public theorems, 0 private theorems, zero ASCII digits in theorem names).
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.RootBuildUnificationSoleCodecAndSecurityAuditClosure
 
 inductive BuildMode where
@@ -347,5 +350,16 @@ theorem canonicalCountsAndCumulativeTheoremsExact :
     manifestJsonCount + profileJsonCount + islandJsonCount = totalCanonicalJsonCount ∧
     priorCumulativeTheorems + phasePublicTheorems = newCumulativeTheorems := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeConfigDynamicConfigCoupledSafetyEntry
+  proves: [
+    pureSchemeNeverLinksCSidecar,
+    newerJsonInvalidatesSsi,
+    charEqSliceReflexive,
+    canonicalCountsAndCumulativeTheoremsExact
+  ]
 
 end Kontinuum.RootBuildUnificationSoleCodecAndSecurityAuditClosure

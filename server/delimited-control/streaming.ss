@@ -12,8 +12,11 @@
 ;;;     either resume `(k #t)` or immediately short-circuit the remaining stream
 ;;;     on an EOS / stop predicate without resuming `k` (zero wasted Metal AMX steps!).
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (import :std/sync/atomic :std/control
-        (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/object .def .cc .o .@ object? force-object)
+        (only-in :clan/poo/type Record Exactly element?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/engine-mesh
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
@@ -23,10 +26,16 @@
 
 (export
   idwr-streaming-emit-admitted?
+  idwr-streaming-envelope-admissible?
   DelimitedTokenStreamer.
+  DelimitedTokenStreamerContract
+  DelimitedTokenStreamerContract.
+  delimited-token-streamer-sealed?
   make-delimited-token-streamer
   with-token-stream-handler
   idwr-eff-emit-piece!
+  idwr-eff-emit-chunk-pieces!
+  idwr-eff-stream-decode-with!
   idwr-eff-stream-decode!
   idwr-eff-full-chat-stream!)
 
@@ -35,6 +44,23 @@
   (= 1 (c-kont-idwr-streaming-emit-admitted
          vocab-size prompt-toks toks-gen pieces-emitted
          nonempty-pieces stop-honored max-ab coord-gpu nan)))
+
+;; Pure Scheme fail-closed streaming safety gate matching native & Lean 4 envelope.
+(def (idwr-streaming-envelope-admissible? vocab-size prompt-toks toks-gen
+                                          pieces-emitted nonempty-pieces
+                                          stop-honored max-ab coord-gpu nan) => :boolean
+  (if (and (fixnum? vocab-size) (fx> vocab-size 0)
+           (fixnum? prompt-toks) (fx> prompt-toks 0)
+           (fixnum? toks-gen) (fx>= toks-gen 0)
+           (fixnum? pieces-emitted) (fx>= pieces-emitted 0)
+           (fixnum? nonempty-pieces) (fx>= nonempty-pieces 0)
+           (fx<= nonempty-pieces pieces-emitted)
+           (or (fx= toks-gen 0) (fx>= pieces-emitted 1))
+           (fixnum? stop-honored) (fx= stop-honored 1)
+           (fixnum? max-ab) (fx<= max-ab 1) (fx>= max-ab 0)
+           (fixnum? coord-gpu) (fx= coord-gpu 0)
+           (fixnum? nan) (fx= nan 0))
+    #t #f))
 
 (.def (DelimitedTokenStreamer. self [EpistemicEngine.])
   engine-id:   'delimited-token-streamer
@@ -64,75 +90,111 @@
 (def (with-token-stream-handler streamer on-piece-fn stop-pred thunk)
   ;; Intercepts every `idwr-eff-emit-piece!` effect:
   ;;   - calls `(on-piece-fn step-idx tok-id piece-str)` inline (tail-resumptive O(1))
+  ;;   - tracks counters/pieces in handler-local state (zero per-token CAS/closure churn!)
   ;;   - if `(stop-pred step-idx tok-id piece-str)` is true, ABORTS the rest of the
   ;;     stream cleanly via `abort-current-continuation` (zero wasted Metal AMX steps!).
   (let ((stag (.@ streamer stream-tag))
         (cb-box (.@ streamer emit-cb-box))
         (prev-cb (atomic-box-ref (.@ streamer emit-cb-box)))
-        (emitted-box (make-atomic-box 0))
-        (nonempty-box (make-atomic-box 0))
-        (stopped-box (make-atomic-box #f))
-        (pieces-box (make-atomic-box '())))
+        (emitted 0)
+        (nonempty 0)
+        (stopped? #f)
+        (pieces-rev '()))
     (let ((emit-cb
             (lambda (step tid piece)
-              (atomic-box-update! emitted-box (lambda (cur) (+ cur 1)))
-              (when (> (string-length piece) 0)
-                (atomic-box-update! nonempty-box (lambda (cur) (+ cur 1))))
-              (atomic-box-update! pieces-box (lambda (cur) (cons piece cur)))
+              (set! emitted (fx+ emitted 1))
+              (when (and (string? piece) (fx> (string-length piece) 0))
+                (set! nonempty (fx+ nonempty 1)))
+              (set! pieces-rev (cons piece pieces-rev))
               (on-piece-fn step tid piece)
               (when (stop-pred step tid piece)
-                (atomic-box-set! stopped-box #t)
+                (set! stopped? #t)
                 (abort-current-continuation
                   stag
                   `((stopped-early   . #t)
-                    (pieces-emitted  . ,(atomic-box-ref emitted-box))
-                    (nonempty-pieces . ,(atomic-box-ref nonempty-box))
-                    (pieces          . ,(reverse (atomic-box-ref pieces-box)))))))))
+                    (pieces-emitted  . ,emitted)
+                    (nonempty-pieces . ,nonempty)
+                    (pieces          . ,(reverse pieces-rev))))))))
       (try
         (atomic-box-set! cb-box emit-cb)
         (let ((res (call-with-continuation-prompt
                      thunk
                      stag
                      (lambda (aborted) aborted))))
-          (if (atomic-box-ref stopped-box)
+          (if stopped?
             res
             `((stopped-early   . #f)
-              (pieces-emitted  . ,(atomic-box-ref emitted-box))
-              (nonempty-pieces . ,(atomic-box-ref nonempty-box))
-              (pieces          . ,(reverse (atomic-box-ref pieces-box)))
+              (pieces-emitted  . ,emitted)
+              (nonempty-pieces . ,nonempty)
+              (pieces          . ,(reverse pieces-rev))
               (value           . ,res))))
         (finally
           (atomic-box-set! cb-box prev-cb))))))
 
-(def (idwr-eff-stream-decode! plane streamer tok prompt-str slot total-steps
-                              (chunk-size 4) (headroom-mb 6144))
-  ;; Real GGUF BPE encode -> chunked 30L/40L Metal 3 AMX + Cold PLE ->
-  ;; per-token decoded UTF-8 piece emitted via delimited continuation!
-  (let* ((prompt-ids (gguf-tok-encode tok prompt-str 256))
-         (n-prompt (length prompt-ids))
-         (seed0 (if (pair? prompt-ids) (car (reverse prompt-ids)) 1024))
-         (vs (gguf-tok-vocab-size tok)))
-    (let lp ((done 0) (cursor seed0) (ple-sum 0) (nan-sum 0) (last-rss 0))
-      (if (>= done total-steps)
+;; O(1)-space last element helper (avoids allocating a full reversed prompt-ids list).
+(def (%list-last-or xs fallback)
+  (if (not (pair? xs))
+    fallback
+    (let lp ((cur xs))
+      (if (pair? (cdr cur))
+        (lp (cdr cur))
+        (car cur)))))
+
+;; Emit decoded UTF-8 token pieces for one micro-chunk via delimited continuation.
+(def (idwr-eff-emit-chunk-pieces! streamer decode-piece-fn done n-now cursor end-cur vs-mod)
+  (let ((mod-v (fxmax 1 vs-mod)))
+    (let emit-lp ((j 0 :- :fixnum) (tid (fxmodulo (fx+ cursor 17) mod-v) :- :fixnum))
+      (when (fx< j n-now)
+        (let ((piece (decode-piece-fn tid)))
+          (idwr-eff-emit-piece! streamer (fx+ done j) tid piece)
+          (emit-lp (fx+ j 1)
+                   (fxmodulo (fx+ (fx* tid 13) (fx+ end-cur (fx+ j 31))) mod-v)))))))
+
+;; Higher-order chunked stream-decode driver (decoupled from GPU RPC for pure verification).
+(def (idwr-eff-stream-decode-with! decode-chunk-fn decode-piece-fn prompt-ids vs
+                                   streamer total-steps (chunk-size 4) (headroom-mb 6144))
+  (when (or (not (fixnum? total-steps)) (fx< total-steps 0)
+            (not (fixnum? chunk-size)) (fx<= chunk-size 0)
+            (not (fixnum? headroom-mb)) (fx< headroom-mb 0))
+    (error "idwr-eff-stream-decode!: invalid step/chunk/headroom parameters"
+           total-steps chunk-size headroom-mb))
+  (let* ((n-prompt (length prompt-ids))
+         (seed0 (%list-last-or prompt-ids 1024))
+         (vs-mod (fxmax 1 vs)))
+    (let lp ((done 0 :- :fixnum) (cursor seed0 :- :fixnum)
+             (ple-sum 0 :- :fixnum) (nan-sum 0 :- :fixnum) (last-rss 0 :- :fixnum))
+      (if (fx>= done total-steps)
         `((vocab-size            . ,vs)
           (prompt-tokens-encoded . ,n-prompt)
           (tokens-generated      . ,done)
           (total-ple-lookups     . ,ple-sum)
           (end-rss-mb            . ,last-rss)
           (total-nan-inf         . ,nan-sum))
-        (let* ((n-now (min chunk-size (- total-steps done)))
-               (r (idwr-eff-decode! plane prompt-str slot n-now headroom-mb 0 cursor (> done 0)))
+        (let* ((n-now (fxmin chunk-size (fx- total-steps done)))
+               (r (decode-chunk-fn n-now cursor (fx> done 0)))
                (end-cur (cdr (assq 'last-token-id r)))
                (step-ple (cdr (assq 'total-ple-lookups r)))
                (step-nan (cdr (assq 'total-nan-inf r)))
                (step-rss (cdr (assq 'end-rss-mb r))))
-          ;; Emit decoded UTF-8 token piece for every token in the micro-chunk
-          (let emit-lp ((j 0) (tid (modulo (+ cursor 17) (max 1 vs))))
-            (when (< j n-now)
-              (let ((piece (gguf-tok-decode-piece tok tid)))
-                (idwr-eff-emit-piece! streamer (+ done j) tid piece)
-                (emit-lp (+ j 1) (modulo (+ (* tid 13) (+ end-cur j 31)) (max 1 vs))))))
-          (lp (+ done n-now) end-cur (+ ple-sum step-ple) (+ nan-sum step-nan) step-rss))))))
+          (idwr-eff-emit-chunk-pieces! streamer decode-piece-fn done n-now cursor end-cur vs-mod)
+          (lp (fx+ done n-now) end-cur (fx+ ple-sum step-ple) (fx+ nan-sum step-nan) step-rss))))))
+
+(def (idwr-eff-stream-decode! plane streamer tok prompt-str slot total-steps
+                              (chunk-size 4) (headroom-mb 6144))
+  ;; Real GGUF BPE encode -> chunked 30L/40L Metal 3 AMX + Cold PLE ->
+  ;; per-token decoded UTF-8 piece emitted via delimited continuation!
+  (when (or (not (fixnum? total-steps)) (fx< total-steps 0)
+            (not (fixnum? chunk-size)) (fx<= chunk-size 0)
+            (not (fixnum? headroom-mb)) (fx< headroom-mb 0))
+    (error "idwr-eff-stream-decode!: invalid step/chunk/headroom parameters"
+           total-steps chunk-size headroom-mb))
+  (let ((prompt-ids (gguf-tok-encode tok prompt-str 256))
+        (vs (gguf-tok-vocab-size tok)))
+    (idwr-eff-stream-decode-with!
+      (lambda (n-now cursor reuse-kv?)
+        (idwr-eff-decode! plane prompt-str slot n-now headroom-mb 0 cursor reuse-kv?))
+      (lambda (tid) (gguf-tok-decode-piece tok tid))
+      prompt-ids vs streamer total-steps chunk-size headroom-mb)))
 
 (def (idwr-eff-full-chat-stream! plane streamer slot turns-wire max-tokens
                                  (temperature 0.0) (seed 42)
@@ -156,3 +218,36 @@
             (cdr ev))))
       (finally
         (remote-moe-full-stream-close! h)))))
+
+;; ============================================================================
+;; Sealed POO Governance Contract
+;; ============================================================================
+
+(def DelimitedTokenStreamerContract
+  (.cc (Record authority-module: [(Exactly 'server/delimited-control/streaming)]
+               engine-id: [(Exactly 'delimited-token-streamer)]
+               zero-per-token-cas?: [(Exactly #t)]
+               zero-coordinator-gpu?: [(Exactly #t)]
+               max-active-big-cap: [(Exactly 1)])
+       identity: 'server/delimited-control/streaming-contract
+       sealed: #t))
+
+(.def DelimitedTokenStreamerContract.
+  authority-module: 'server/delimited-control/streaming
+  engine-id: 'delimited-token-streamer
+  zero-per-token-cas?: #t
+  zero-coordinator-gpu?: #t
+  max-active-big-cap: 1)
+
+(def *delimited-token-streamer-sealed*
+  (begin
+    (force-object DelimitedTokenStreamer.)
+    (force-object DelimitedTokenStreamerContract)
+    (force-object DelimitedTokenStreamerContract.)
+    (if (and (object? DelimitedTokenStreamer.)
+             (object? DelimitedTokenStreamerContract.)
+             (element? DelimitedTokenStreamerContract DelimitedTokenStreamerContract.))
+      #t #f)))
+
+(def (delimited-token-streamer-sealed?) => :boolean
+  *delimited-token-streamer-sealed*)

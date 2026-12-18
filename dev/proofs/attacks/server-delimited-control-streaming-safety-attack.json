@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-delimited-control-streaming-safety",
+  "description": "Adversarial attack claiming coordinator GPU allocation or unhonored early stop predicate bypassed delimited-control token streaming.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "piecesEmitted": 0,
+        "nonemptyPieces": 0,
+        "stopHonored": 1,
+        "coordGpuMb": 0,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_coord_gpu_or_unhonored_stop",
+      "state": {
+        "piecesEmitted": 2,
+        "nonemptyPieces": 5,
+        "stopHonored": 0,
+        "coordGpuMb": 1024,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

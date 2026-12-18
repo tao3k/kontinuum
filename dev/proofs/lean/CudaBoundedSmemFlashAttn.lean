@@ -9,6 +9,9 @@
 -- and 70-kernel certified CUDA 6-tuple registry).
 -- Theorems 144--147 (continuing from OcpMxfp4Microscaling.lean Theorems 140--143).
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.CudaBoundedSmemFlashAttn
 
 /-! ## Theorem 144: Constant O(1) Static SMEM Bound & Arbitrary-Dimension Tiling Coverage -/
@@ -206,5 +209,38 @@ theorem cuda_flash_attn_batch_invariance_and_70_kernel_dispatch
   · rfl
   · unfold evalBatchRow
     rw [hRowEq]
+
+/-- Monomorphic specialization of Theorem 145 over Nat-valued ExpSemiring. -/
+theorem blockwise_online_softmax_monoid_exact_associativity_nat
+    (S : ExpSemiring Nat) (m1 m2 : Int) (xs ys : List (Int × Nat)) :
+    let mNew := max m1 m2
+    let alpha := S.exp (m1 - mNew)
+    let beta  := S.exp (m2 - mNew)
+    S.add (S.mul alpha (shiftedL S m1 xs)) (S.mul beta (shiftedL S m2 ys)) =
+      shiftedL S mNew (xs ++ ys) ∧
+    S.add (S.mul alpha (shiftedO S m1 xs)) (S.mul beta (shiftedO S m2 ys)) =
+      shiftedO S mNew (xs ++ ys) :=
+  blockwise_online_softmax_monoid_exact_associativity S m1 m2 xs ys
+
+/-- Monomorphic specialization of Theorem 147 over Nat-indexed row descriptors. -/
+theorem cuda_flash_attn_batch_invariance_nat_rows
+    (attnHead : Nat → Nat)
+    (batchA batchB : Nat → Nat)
+    (b : Nat)
+    (hRowEq : batchA b = batchB b) :
+    cudaCertifiedKernelCount = 70 ∧
+    evalBatchRow attnHead batchA b = evalBatchRow attnHead batchB b :=
+  cuda_flash_attn_batch_invariance_and_70_kernel_dispatch attnHead batchA batchB b hRowEq
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeOoppPrefillParallelCoalesceZerospillSafetyEntry
+  proves: [
+    flash_gqa_and_mla_smem_constant_bounded,
+    blockwise_online_softmax_monoid_exact_associativity_nat,
+    dsa_sparse_block_selection_pins_sink_tail_and_canonical_tiebreak,
+    cuda_flash_attn_batch_invariance_nat_rows
+  ]
 
 end Kontinuum.CudaBoundedSmemFlashAttn

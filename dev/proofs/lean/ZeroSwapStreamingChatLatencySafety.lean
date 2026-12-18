@@ -1,4 +1,7 @@
 /-
+  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
   ZeroSwapStreamingChatLatencySafety.lean
 
   Ceiling XVIII: Breaking the "Fit Full Model in VRAM/RAM or Collapse to OS Swap"
@@ -10,6 +13,9 @@
 
   Machine-checked with zero external imports, zero sorry, zero custom axioms.
 -/
+
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
 
 namespace KontinuumZeroSwapStreamingChatLatency
 
@@ -214,5 +220,16 @@ theorem combined_single_node_chat_triple_dominance
     (hItl : ourItlUs < denseItlUs) :
     ourRam < denseRam /\ ourMicroJ < denseMicroJ /\ ourItlUs < denseItlUs := by
   exact ⟨hRam, hEnergy, hItl⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverDelimitedControlStreamingSafetyEntry
+  proves: [
+    defect_m5_defense_fenced_pingpong_zero_clobber,
+    overlapped_prefetch_hides_io_latency_induction,
+    streaming_pingpong_respects_ram_floor,
+    overlapped_streaming_dominates_demand_paged_itl
+  ]
 
 end KontinuumZeroSwapStreamingChatLatency

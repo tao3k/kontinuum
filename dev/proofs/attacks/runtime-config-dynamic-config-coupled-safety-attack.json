@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-config-dynamic-config-coupled-safety",
+  "description": "Adversarial attack claiming a dense VSync breach or SRAM ceiling overflow bypassed coupled cross-domain dynamic config obligations.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "checkedObligations": 0,
+        "rollingCold": 4,
+        "minLayers": 32,
+        "cpsSram": 16384,
+        "tileSram": 32768,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_vsync_breach_or_sram_overflow",
+      "state": {
+        "checkedObligations": 1,
+        "rollingCold": 40,
+        "minLayers": 32,
+        "cpsSram": 65536,
+        "tileSram": 32768,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}
