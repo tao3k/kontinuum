@@ -15,6 +15,9 @@ ADR-0142 (`REQ-JPROTO-16..20`) Pure-Core Lean 4 Safety Proofs:
   - Zero ASCII digits in every theorem name, 30 public theorems, 0 private.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.AgenticLabRevAndTypedJsonProto
 
 /-- Diamond dependency cohort pinned transitively by a single root SHA. -/
@@ -342,5 +345,16 @@ theorem standing_modularity_and_zero_digit_envelope
     maxLoc + 1 ≤ ceiling := by
   rcases hZero with ⟨h1, h2, h3, h4, h5, h6, h7⟩
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdTestingPropertyBenchSafetyEntry
+  proves: [
+    unified_cohort_satisfies_predicate,
+    unified_cohort_ascent_equals_orgize,
+    unified_cohort_yuanxu_equals_parser,
+    unified_cohort_all_pairs_equal
+  ]
 
 end Kontinuum.AgenticLabRevAndTypedJsonProto

@@ -2,9 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-Level Domain Module: `Runtime.evolution` — Hierarchical Prefix Directory
+;;; Top-Level Domain Module: `Reasoning.evolution` — Hierarchical Prefix Directory
 ;;; Index & Global Speculative Routing Evolution
-;;; (`runtime/evolution/prefix-directory.ss`).
+;;; (`reasoning/evolution/prefix-directory.ss`).
+;;; Synchronized with `docs/10-19-users/12.01-disaggregated-cluster-and-lemma-topologies.org`
+;;; and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 ;;;
 ;;; Architecture:
 ;;;   1. Domain 11 (`EvolvablePrefixDirectoryPolicy.`):
@@ -33,9 +35,12 @@
 ;;;        and hotspot staging telemetry, commits the champion into
 ;;;        `LineageRegistry`, and propagates over live mTLS `IHave -> IWant -> Delta`.
 
+(declare (block) (standard-bindings) (extended-bindings))
+
 (export PrefixDirectoryPolicySpec
         PrefixDirectoryPolicy.
         EvolvablePrefixDirectoryPolicy.
+        prefix-directory-sealed?
         PrefixDirectoryEntry
         PrefixLookupResult
         HotspotStageReport
@@ -60,7 +65,7 @@
         prefix-directory-lookup-hits
         prefix-directory-evolve-from-telemetry!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import (only-in :clan/poo/object .def .o .@ force-object)
         :tao3k/kontinuum/std/ops/completion-gate
         :tao3k/kontinuum/std/ops/runtime-paths
         :tao3k/kontinuum/std/ops/control-ops
@@ -81,15 +86,25 @@
 
 (def (%list-has-str? xs target)
   (let lp ((cur xs))
-    (cond ((null? cur) #f) ((equal? (car cur) target) #t) (else (lp (cdr cur))))))
+    (cond ((null? cur) #f) ((string=? (car cur) target) #t) (else (lp (cdr cur))))))
 
+;; O(N+M) hash-set deduplicated union (fast-paths 1-element `b` with zero table alloc).
 (def (%union-strs a b)
-  (let lp ((xs b) (acc a))
-    (cond ((null? xs) acc)
-          ((%list-has-str? acc (car xs)) (lp (cdr xs) acc))
-          (else (lp (cdr xs) (cons (car xs) acc))))))
+  (cond
+    ((null? b) a)
+    ((null? (cdr b))
+     (if (%list-has-str? a (car b)) a (cons (car b) a)))
+    (else
+     (let ((seen (make-hash-table)))
+       (for-each (lambda (s) (hash-put! seen s #t)) a)
+       (let lp ((xs b) (acc a))
+         (cond
+           ((null? xs) acc)
+           ((hash-key? seen (car xs)) (lp (cdr xs) acc))
+           (else (hash-put! seen (car xs) #t)
+                 (lp (cdr xs) (cons (car xs) acc)))))))))
 
-(def (%non-empty-str? x) (and (string? x) (> (string-length x) 0)))
+(def (%non-empty-str? x) (and (string? x) (fx> (string-length x) 0)))
 (def (%util-pct load cap) (min 100 (quotient (* (max 0 load) 100) (max 1 cap))))
 
 ;; ============================================================================
@@ -157,6 +172,14 @@
         "require_parity_pct"
         "max_drift_ppm"
         "max_phys_mb")))
+
+;; Eagerly seal Domain 11 POO prototypes for multicore `p8` zero-race slot access.
+(def %prefix-directory-sealed-ok?
+  (and (force-object PrefixDirectoryPolicy.)
+       (force-object EvolvablePrefixDirectoryPolicy.)
+       #t))
+
+(def (prefix-directory-sealed?) => :boolean %prefix-directory-sealed-ok?)
 
 ;; ============================================================================
 ;; 3. Typed `json-proto` Contracts
@@ -329,8 +352,7 @@
    quarantine-drops cross-tenant-drops defederated-drops stale-evictions lookup-hits)
   transparent: #t)
 
-(def (prefix-directory? x)
-  (%prefix-directory? x))
+(def (prefix-directory? x) (%prefix-directory? x))
 
 (def (make-prefix-directory host worker wire-node overlay ledger
                             directory-policy: (dpol EvolvablePrefixDirectoryPolicy.)
@@ -340,39 +362,19 @@
     (make-%prefix-directory
       (make-completion-fifo-gate 'prefix-directory)
       host worker wire-node overlay ledger dpol dispol subc
-      (make-hash-table)
-      (make-hash-table)
-      (make-hash-table)
-      '()
-      0 0 0 0 0)))
+      (make-hash-table) (make-hash-table) (make-hash-table) '() 0 0 0 0 0)))
 
-(def (%with-dir-lock dir thunk)
-  (with-completion-fifo-gate (%prefix-directory-mtx dir) (thunk)))
-
-(def (prefix-directory-policy dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-dir-pol dir))))
-
+(def (%with-dir-lock dir thunk) (with-completion-fifo-gate (%prefix-directory-mtx dir) (thunk)))
+(def (prefix-directory-policy dir) (%with-dir-lock dir (lambda () (%prefix-directory-dir-pol dir))))
 (def (prefix-directory-set-policy! dir new-pol)
   (validate PrefixDirectoryPolicySpec new-pol)
   (%with-dir-lock dir (lambda () (set! (%prefix-directory-dir-pol dir) new-pol) new-pol)))
-
-(def (prefix-directory-stage-reports dir)
-  (%with-dir-lock dir (lambda () (reverse (%prefix-directory-stage-reports dir)))))
-
-(def (prefix-directory-quarantine-drops dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-quarantine-drops dir))))
-
-(def (prefix-directory-cross-tenant-drops dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-cross-tenant-drops dir))))
-
-(def (prefix-directory-defederated-drops dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-defederated-drops dir))))
-
-(def (prefix-directory-stale-evictions dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-stale-evictions dir))))
-
-(def (prefix-directory-lookup-hits dir)
-  (%with-dir-lock dir (lambda () (%prefix-directory-lookup-hits dir))))
+(def (prefix-directory-stage-reports dir) (%with-dir-lock dir (lambda () (reverse (%prefix-directory-stage-reports dir)))))
+(def (prefix-directory-quarantine-drops dir) (%with-dir-lock dir (lambda () (%prefix-directory-quarantine-drops dir))))
+(def (prefix-directory-cross-tenant-drops dir) (%with-dir-lock dir (lambda () (%prefix-directory-cross-tenant-drops dir))))
+(def (prefix-directory-defederated-drops dir) (%with-dir-lock dir (lambda () (%prefix-directory-defederated-drops dir))))
+(def (prefix-directory-stale-evictions dir) (%with-dir-lock dir (lambda () (%prefix-directory-stale-evictions dir))))
+(def (prefix-directory-lookup-hits dir) (%with-dir-lock dir (lambda () (%prefix-directory-lookup-hits dir))))
 
 ;; ============================================================================
 ;; 6. Peer Registry & Two-Tier Prefix Advertisement / Eviction
@@ -533,45 +535,38 @@
                                (life      (.@ st lifecycle_state))
                                (brs       (.@ st bridged_clusters))
                                (loc       (or (hash-get (%prefix-directory-local-index dir) prefix-key) '()))
-                               (br        (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '()))
-                               (all       (append loc br)))
-                          (let lp ((es all) (best #f) (best-sc -1000000) (best-br? #f)
+                               (br        (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '())))
+                          ;; Zero-alloc two-tier scan: traverses `loc` then `br` without `(append loc br)`.
+                          (let lp ((es loc) (rem-br br) (best #f) (best-sc -1000000) (best-br? #f)
                                    (probed 0) (cands 0) (xt? #f) (defed? #f) (quar? #f) (stale? #f))
-                            (if (or (null? es) (>= probed fanout))
+                            (cond
+                             ((and (null? es) (pair? rem-br) (< probed fanout))
+                              (lp rem-br '() best best-sc best-br? probed cands xt? defed? quar? stale?))
+                             ((or (null? es) (>= probed fanout))
                               (cond
                                (best
-                                (set! (%dir-entry-hit-count best)
-                                      (+ (%dir-entry-hit-count best) 1))
-                                (set! (%prefix-directory-lookup-hits dir)
-                                      (+ (%prefix-directory-lookup-hits dir) 1))
-                                (let* ((hc   (%dir-entry-hit-count best))
-                                       (hot? (>= hc hot-th)))
+                                (set! (%dir-entry-hit-count best) (+ (%dir-entry-hit-count best) 1))
+                                (set! (%prefix-directory-lookup-hits dir) (+ (%prefix-directory-lookup-hits dir) 1))
+                                (let* ((hc (%dir-entry-hit-count best)) (hot? (>= hc hot-th)))
                                   (values #f
                                           (%make-lookup-result
                                             #t prefix-key tenant-id
-                                            (%dir-entry-owner-did best)
-                                            (%dir-entry-subcluster-id best)
+                                            (%dir-entry-owner-did best) (%dir-entry-subcluster-id best)
                                             best-br? cands probed hot? 0
                                             (if hot? "prefix-hit-hotspot" "prefix-hit")))))
                                (xt?
-                                (set! (%prefix-directory-cross-tenant-drops dir)
-                                      (+ (%prefix-directory-cross-tenant-drops dir) 1))
-                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                                                0 probed #f 0 "cross-tenant-prefix-forbidden")))
+                                (set! (%prefix-directory-cross-tenant-drops dir) (+ (%prefix-directory-cross-tenant-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f 0 probed #f 0 "cross-tenant-prefix-forbidden")))
                                (defed?
-                                (set! (%prefix-directory-defederated-drops dir)
-                                      (+ (%prefix-directory-defederated-drops dir) 1))
-                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                                                0 probed #f 0 "defederated-sovereign-lookup-blocked")))
+                                (set! (%prefix-directory-defederated-drops dir) (+ (%prefix-directory-defederated-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f 0 probed #f 0 "defederated-sovereign-lookup-blocked")))
                                (quar?
-                                (set! (%prefix-directory-quarantine-drops dir)
-                                      (+ (%prefix-directory-quarantine-drops dir) 1))
-                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                                                0 probed #f 0 "prefix-owners-quarantined")))
+                                (set! (%prefix-directory-quarantine-drops dir) (+ (%prefix-directory-quarantine-drops dir) 1))
+                                (values #t (%make-lookup-result #f prefix-key tenant-id "" "" #f 0 probed #f 0 "prefix-owners-quarantined")))
                                (else
-                                (values #f (%make-lookup-result #f prefix-key tenant-id "" "" #f
-                                                                0 probed #f 0
-                                                                (if stale? "prefix-entries-stale" "prefix-miss")))))
+                                (values #f (%make-lookup-result #f prefix-key tenant-id "" "" #f 0 probed #f 0
+                                                                (if stale? "prefix-entries-stale" "prefix-miss"))))))
+                             (else
                               (let* ((e     (car es))
                                      (etid  (%dir-entry-tenant-id e))
                                      (odid  (%dir-entry-owner-did e))
@@ -579,25 +574,24 @@
                                      (same? (string=? osubc lsubc)))
                                 (cond
                                  ((not (string=? etid tenant-id))
-                                  (lp (cdr es) best best-sc best-br? probed cands #t defed? quar? stale?))
+                                  (lp (cdr es) rem-br best best-sc best-br? probed cands #t defed? quar? stale?))
                                  ((> (- now-ms (%dir-entry-updated-ms e)) ttl)
-                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? #t))
+                                  (lp (cdr es) rem-br best best-sc best-br? probed cands xt? defed? quar? #t))
                                  ((not (%peer-admissible? dir odid))
-                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? #t stale?))
+                                  (lp (cdr es) rem-br best best-sc best-br? probed cands xt? defed? #t stale?))
                                  ((and (not same?) (string=? life "defederated-sovereign"))
-                                  (lp (cdr es) best best-sc best-br? probed cands xt? #t quar? stale?))
+                                  (lp (cdr es) rem-br best best-sc best-br? probed cands xt? #t quar? stale?))
                                  ((and (not same?) (not (%list-has-str? brs osubc)))
-                                  (lp (cdr es) best best-sc best-br? probed cands xt? defed? quar? stale?))
+                                  (lp (cdr es) rem-br best best-sc best-br? probed cands xt? defed? quar? stale?))
                                  (else
-                                  (let* ((p     (hash-get (%prefix-directory-peers dir) odid))
-                                         (util  (if p (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)) 20))
-                                         (rtt   (if p (%dir-peer-rtt-ms p) 5))
-                                         (sc    (+ (if same? 50 0) spec-bon (- 100 util) (- rtt)))
-                                         (prb+  (+ probed 1))
-                                         (cnd+  (+ cands 1)))
+                                  (let* ((p    (hash-get (%prefix-directory-peers dir) odid))
+                                         (util (if p (%util-pct (%dir-peer-load p) (%dir-peer-max-batch-cap p)) 20))
+                                         (rtt  (if p (%dir-peer-rtt-ms p) 5))
+                                         (sc   (+ (if same? 50 0) spec-bon (- 100 util) (- rtt)))
+                                         (prb+ (+ probed 1)) (cnd+ (+ cands 1)))
                                     (if (> sc best-sc)
-                                      (lp (cdr es) e sc (not same?) prb+ cnd+ xt? defed? quar? stale?)
-                                      (lp (cdr es) best best-sc best-br? prb+ cnd+ xt? defed? quar? stale?))))))))))))
+                                      (lp (cdr es) rem-br e sc (not same?) prb+ cnd+ xt? defed? quar? stale?)
+                                      (lp (cdr es) rem-br best best-sc best-br? prb+ cnd+ xt? defed? quar? stale?)))))))))))))
           (if abort?
             (abort-to-control-prompt lkp-tag out)
             out)))
@@ -611,20 +605,22 @@
   (append (or (hash-get (%prefix-directory-local-index dir) prefix-key) '())
           (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '())))
 
+(def (%entries-any? dir prefix-key pred)
+  (let lp ((es (or (hash-get (%prefix-directory-local-index dir) prefix-key) '()))
+           (br (or (hash-get (%prefix-directory-bridge-index dir) prefix-key) '())))
+    (cond ((and (null? es) (null? br)) #f)
+          ((null? es) (lp br '()))
+          ((pred (car es)) #t)
+          (else (lp (cdr es) br)))))
+
 (def (%owner-hosts-prefix? dir prefix-key tenant-id owner-did)
-  (let lp ((es (%all-prefix-entries dir prefix-key)))
-    (cond
-     ((null? es) #f)
-     ((and (string=? (%dir-entry-owner-did (car es)) owner-did)
-           (string=? (%dir-entry-tenant-id (car es)) tenant-id)) #t)
-     (else (lp (cdr es))))))
+  (%entries-any? dir prefix-key
+    (lambda (e) (and (string=? (%dir-entry-owner-did e) owner-did)
+                     (string=? (%dir-entry-tenant-id e) tenant-id)))))
 
 (def (%prefix-owned-by-other-tenant? dir prefix-key tenant-id)
-  (let lp ((es (%all-prefix-entries dir prefix-key)))
-    (cond
-     ((null? es) #f)
-     ((not (string=? (%dir-entry-tenant-id (car es)) tenant-id)) #t)
-     (else (lp (cdr es))))))
+  (%entries-any? dir prefix-key
+    (lambda (e) (not (string=? (%dir-entry-tenant-id e) tenant-id)))))
 
 (def (%select-hotspot-replica-peer dir prefix-key tenant-id source-did)
   (let* ((snap  (%with-dir-lock dir

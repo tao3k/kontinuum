@@ -8,6 +8,9 @@
 
    Verified with `lean -DwarningAsError=true` (zero sorry, zero warnings). -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.EmmuConvPyramidGateCompact
 
 def bpsScale : Nat := 10000
@@ -204,5 +207,17 @@ theorem energy_slot_disjoint (b1 b2 g1 g2 s : Nat)
   split at h1 <;> (try split at h1) <;> (try split at h1) <;>
     split at h2 <;> (try split at h2) <;> (try split at h2) <;>
     simp only [Option.some.injEq, reduceCtorEq] at h1 h2 <;> omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: stdOpsFusionSyntaxSafetyEntry
+  proves: [
+    protected_floor_le_batch,
+    protected_floor_ge_pinned,
+    protected_floor_ge_quarter,
+    round_up_capped_le,
+    energy_slot_disjoint
+  ]
 
 end Kontinuum.EmmuConvPyramidGateCompact

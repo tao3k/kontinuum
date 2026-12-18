@@ -14,12 +14,23 @@
 ;;;      strict upper/lower envelope guards.
 ;;;   3. Exact Gambit heap allocation tracking (`##process-statistics` slot 7)
 ;;;      and GC counting (slot 6) for hard zero-allocation hot-path gates.
+;;;   Synchronized with `docs/30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org`
+;;;   and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
 
-(import "types.ss"
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .o force-object)
+        "types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-vm-statistics))
 
 (export
+  ;; Sealed POO facade & fault accounting
+  PropertyBenchEngine.
+  property-bench-sealed?
+  property-bench-fault-count
+  reset-property-bench-fault-count!
   ;; Deterministic PRNG
   (struct-out SeedRng)
   make-seed-rng
@@ -61,6 +72,13 @@
 ;; -------------------------------------------------------------------------
 ;; 1. Deterministic Pure-Scheme PRNG (30-bit fixnum safe, zero bignum alloc)
 ;; -------------------------------------------------------------------------
+
+(def *property-bench-fault-count* (make-atomic-fxbox 0))
+(def (property-bench-fault-count) => :fixnum
+  (atomic-fxbox-ref *property-bench-fault-count* (memory-order acquire)))
+(def (reset-property-bench-fault-count!) => :void
+  (atomic-fxbox-set! *property-bench-fault-count* 0 (memory-order release))
+  (void))
 
 (defstruct SeedRng (state) transparent: #t)
 
@@ -249,20 +267,26 @@
 
 ;; Merges inherited + local entries while preserving declaration order and
 ;; allowing child entries with the same name to override parent entries.
+;; Single-table O(N) pass: records first-seen order in a list and overwrites
+;; the entry slot in-place in one hash table (no double hash table or O(K^2) append).
 (def (merge-named-entries parent-lists local-entries)
-  (let* ((all (apply append (append parent-lists (list local-entries))))
-         (latest (make-hash-table)))
-    (for-each (lambda (e) (hash-put! latest (entry-name e) e)) all)
-    (let ((seen (make-hash-table)))
-      (let lp ((xs all) (acc '()))
-        (if (null? xs)
-          (reverse acc)
-          (let ((nm (entry-name (car xs))))
-            (if (hash-key? seen nm)
-              (lp (cdr xs) acc)
-              (begin
-                (hash-put! seen nm #t)
-                (lp (cdr xs) (cons (hash-ref latest nm) acc))))))))))
+  (let ((latest (make-hash-table))
+        (order-rev '()))
+    (let ((ingest!
+            (lambda (xs)
+              (for-each
+                (lambda (e)
+                  (let ((nm (entry-name e)))
+                    (unless (hash-key? latest nm)
+                      (set! order-rev (cons nm order-rev)))
+                    (hash-put! latest nm e)))
+                xs))))
+      (for-each ingest! parent-lists)
+      (ingest! local-entries))
+    (let lp ((ks order-rev) (acc '()))
+      (if (null? ks)
+        acc
+        (lp (cdr ks) (cons (hash-ref latest (car ks)) acc))))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Property-Based Testing Runner
@@ -289,7 +313,9 @@
         (PropertyReport name #t trials seed #f #f "ok")
         (let* ((vals (map (lambda (g) (g rng)) generators))
                (res  (with-catch
-                      (lambda (ex) (cons 'exception ex))
+                      (lambda (ex)
+                        (atomic-fxbox-fetch-add! *property-bench-fault-count* 1 (memory-order relaxed))
+                        (cons 'exception ex))
                       (lambda () (apply pred spec vals)))))
           (cond
             ((and (pair? res) (eq? (car res) 'exception))
@@ -314,26 +340,17 @@
             (f64vector-ref st 7)
             (f64vector-ref st 6))))
 
-(def (insert-sorted x xs)
-  (cond
-    ((null? xs) (list x))
-    ((< x (car xs)) (cons x xs))
-    (else (cons (car xs) (insert-sorted x (cdr xs))))))
+;; O(N log N) sorted vector helper (replaces O(N^2) recursive insertion sort).
+(def (%sort-flonum-vec xs)
+  (list->vector (list-sort fl< xs)))
 
-(def (sort-ascending xs)
-  (let lp ((rem xs) (acc '()))
-    (if (null? rem)
-      acc
-      (lp (cdr rem) (insert-sorted (car rem) acc)))))
-
-(def (sorted-quantile xs frac)
-  (let* ((s (sort-ascending xs))
-         (n (length s)))
+(def (%sorted-vec-quantile vec frac)
+  (let ((n (vector-length vec)))
     (if (fx= n 0)
       0.0
-      (let* ((idx (min (fx- n 1)
-                       (max 0 (inexact->exact (floor (fl* frac (exact->inexact n))))))))
-        (list-ref s idx)))))
+      (let ((idx (fxmin (fx- n 1)
+                        (fxmax 0 (inexact->exact (floor (fl* frac (exact->inexact n))))))))
+        (vector-ref vec idx)))))
 
 ;; Measures one operation with warm-up and `samples` independent batches.
 ;; Returns `(values q25-ns-per-op median-ns-per-op median-bytes-per-op total-gcs)`.
@@ -346,10 +363,12 @@
   ;; Independent sample batches
   (let lp-s ((s 0) (ns-list '()) (bytes-list '()) (gc-acc 0.0))
     (if (fx>= s samples)
-      (values (sorted-quantile ns-list 0.25)
-              (sorted-quantile ns-list 0.50)
-              (sorted-quantile bytes-list 0.50)
-              (inexact->exact (round gc-acc)))
+      (let ((ns-vec    (%sort-flonum-vec ns-list))
+            (bytes-vec (%sort-flonum-vec bytes-list)))
+        (values (%sorted-vec-quantile ns-vec 0.25)
+                (%sorted-vec-quantile ns-vec 0.50)
+                (%sorted-vec-quantile bytes-vec 0.50)
+                (inexact->exact (round gc-acc))))
       (let-values (((t0 b0 g0) (sample-runtime-counters)))
         (let lp-i ((i 0))
           (when (fx< i iters)
@@ -404,30 +423,34 @@
     ((O-n-log-n) 1.55)
     ((O-quad)    2.35)))
 
+(def +inv-ln-two+ (fl/ 1.0 (fllog 2.0)))
+
 (def (complexity-class-model-value cls n)
   (let ((fn (exact->inexact (max 2 n))))
     (case (normalize-complexity-class cls)
       ((O-const)   1.0)
-      ((O-log-n)   (fl/ (fllog fn) (fllog 2.0)))
+      ((O-log-n)   (fl* (fllog fn) +inv-ln-two+))
       ((O-linear)  fn)
-      ((O-n-log-n) (fl* fn (fl/ (fllog fn) (fllog 2.0))))
+      ((O-n-log-n) (fl* fn (fl* (fllog fn) +inv-ln-two+)))
       ((O-quad)    (fl* fn fn)))))
 
 ;; Ordinary Least Squares log-log slope `p` in `T(N) ~ c * N^p`.
 (def (compute-log-log-slope sizes times-ns)
-  (let* ((xs (map (lambda (n) (fllog (exact->inexact (max 1 n)))) sizes))
-         (ys (map (lambda (t) (fllog (flmax 1.0 (exact->inexact t)))) times-ns))
-         (k  (exact->inexact (length xs)))
-         (mx (fl/ (foldl fl+ 0.0 xs) k))
-         (my (fl/ (foldl fl+ 0.0 ys) k)))
-    (let lp ((lx xs) (ly ys) (num 0.0) (den 0.0))
-      (if (null? lx)
-        (if (fl> den 1e-12) (fl/ num den) 0.0)
-        (let ((dx (fl- (car lx) mx))
-              (dy (fl- (car ly) my)))
-          (lp (cdr lx) (cdr ly)
-              (fl+ num (fl* dx dy))
-              (fl+ den (fl* dx dx))))))))
+  (if (or (null? sizes) (null? times-ns) (not (fx= (length sizes) (length times-ns))))
+    0.0
+    (let* ((xs (map (lambda (n) (fllog (exact->inexact (max 1 n)))) sizes))
+           (ys (map (lambda (t) (fllog (flmax 1.0 (exact->inexact t)))) times-ns))
+           (k  (exact->inexact (length xs)))
+           (mx (fl/ (foldl fl+ 0.0 xs) k))
+           (my (fl/ (foldl fl+ 0.0 ys) k)))
+      (let lp ((lx xs) (ly ys) (num 0.0) (den 0.0))
+        (if (null? lx)
+          (if (fl> den 1e-12) (fl/ num den) 0.0)
+          (let ((dx (fl- (car lx) mx))
+                (dy (fl- (car ly) my)))
+            (lp (cdr lx) (cdr ly)
+                (fl+ num (fl* dx dy))
+                (fl+ den (fl* dx dx)))))))))
 
 (defstruct ComplexityReport
   (name complexity-class passed? sizes ns-per-op empirical-slope max-slope min-slope
@@ -523,3 +546,18 @@
                             (else "ok"))))
         (BenchmarkReport name ok? iters us-per-op ops-per-sec med-bytes gcs
                          max-us max-b msg)))))
+
+;; Eagerly sealed POO facade for multicore `p8` zero-race property & benchmark execution.
+(def PropertyBenchEngine.
+  (force-object
+    (.o rng-mask:         +rng-mask+
+        merge-entries:    merge-named-entries
+        run-property:     run-property-entry
+        run-complexity:   run-complexity-entry
+        run-benchmark:    run-benchmark-entry
+        log-log-slope:    compute-log-log-slope
+        fault-count:      property-bench-fault-count)))
+
+(def (property-bench-sealed?) => :boolean
+  (and (fx= +rng-mask+ #x3FFFFFFF)
+       (and PropertyBenchEngine. #t)))

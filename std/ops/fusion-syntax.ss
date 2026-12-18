@@ -20,11 +20,25 @@
 ;;;     5-backend portable GPU epilogue chain in `kernel/tile-pipeline/`.
 ;;;   - Zero-capture SRFI-226 delimited prompt escape (`with-epistemic-escape`)
 ;;;     and capability-passing tail effects (`with-control-capability`).
+;;;   Synchronized with `docs/20-29-contributing/22.01-poo-composite-operators-and-strata.org`
+;;;   and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/iter
-        :std/control)
+        :std/control
+        (only-in :clan/poo/object .o force-object))
 
 (export
+  ;; Sealed POO contract & closed-alphabet runtime validators (zero ASCII digits)
+  FusionSyntaxContract.
+  fusion-syntax-sealed?
+  +transform-alphabet-size+
+  transform-op-admitted?
+  transform-pipe-admitted?
+  slice-bounds-valid?
+  eval-transform-pipe
+
   ;; Hygienic unboxed `:std/iter` numeric fold operators
   for/fxsum
   for/flsum
@@ -203,10 +217,12 @@
   ((_ v (bias b))
    (##fl+ v b))
   ((_ v (softcap c))
-   (let* ((%cap c)
-          (%s   (fl/ v %cap))
-          (%cl  (if (##fl< %s -20.0) -20.0 (if (##fl> %s 20.0) 20.0 %s))))
-     (##fl* %cap (fltanh %cl))))
+   (let ((%cap c))
+     (if (##fl<= %cap 0.0)
+       0.0
+       (let* ((%s  (fl/ v %cap))
+              (%cl (if (##fl< %s -20.0) -20.0 (if (##fl> %s 20.0) 20.0 %s))))
+         (##fl* %cap (fltanh %cl))))))
   ((_ v (clamp lo hi))
    (let ((%x v)) (if (##fl< %x lo) lo (if (##fl> %x hi) hi %x)))))
 
@@ -239,3 +255,102 @@
 (defrules emit-control-capability ()
   ((_ cap arg ...)
    (perform-cap cap arg ...)))
+
+;; ============================================================================
+;; 5. Closed-Alphabet Runtime Contract Validators & Sealed POO Facade
+;; ============================================================================
+
+(def +transform-alphabet-size+ 8)
+
+(def %transform-alphabet-lut
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (kv) (hash-put! ht (car kv) (cdr kv)))
+              '((relu    . 0)
+                (relu2   . 0)
+                (silu    . 0)
+                (tanh    . 0)
+                (scale   . 1)
+                (bias    . 1)
+                (softcap . 1)
+                (clamp   . 2)))
+    ht))
+
+(def (%finite-real? x) => :boolean
+  (and (real? x)
+       (let ((fx (exact->inexact x)))
+         (and (not (flnan? fx)) (not (flinfinite? fx))))))
+
+(def (transform-op-admitted? spec) => :boolean
+  (if (and (pair? spec) (symbol? (car spec)))
+    (let ((arity (hash-get %transform-alphabet-lut (car spec))))
+      (if (and arity (fx= (length (cdr spec)) (:- arity :fixnum)))
+        (let ((op (car spec)) (args (cdr spec)))
+          (cond
+            ((eq? op 'softcap)
+             (and (%finite-real? (car args))
+                  (fl> (exact->inexact (car args)) 0.0)))
+            ((eq? op 'clamp)
+             (and (%finite-real? (car args))
+                  (%finite-real? (cadr args))
+                  (fl<= (exact->inexact (car args))
+                        (exact->inexact (cadr args)))))
+            ((fx= (:- arity :fixnum) 1)
+             (%finite-real? (car args)))
+            (else #t)))
+        #f))
+    #f))
+
+(def (transform-pipe-admitted? ops) => :boolean
+  (if (list? ops)
+    (let lp ((xs ops)) => :boolean
+      (cond
+        ((null? xs) #t)
+        ((transform-op-admitted? (car xs)) (lp (cdr xs)))
+        (else #f)))
+    #f))
+
+(def (slice-bounds-valid? (vec-len : :fixnum) (off : :fixnum) (n : :fixnum)) => :boolean
+  (and (fx>= vec-len 0)
+       (fx>= off 0)
+       (fx>= n 0)
+       (fx<= (fx+ off n) vec-len)))
+
+;; Bit-identical runtime evaluator over the closed 8-op FP64 transform alphabet.
+(def (eval-transform-pipe (v : :flonum) (ops : :list)) => :flonum
+  (unless (and (not (flnan? v)) (not (flinfinite? v)))
+    (error "eval-transform-pipe: non-finite input" v))
+  (unless (transform-pipe-admitted? ops)
+    (error "eval-transform-pipe: unadmitted transform op in pipe" ops))
+  (let lp ((cur v) (xs ops))
+    (if (null? xs)
+      cur
+      (let* ((spec (car xs)) (op (car spec)) (args (cdr spec))
+             (nxt  (case op
+                     ((relu)    (if (fl> cur 0.0) cur 0.0))
+                     ((relu2)   (let ((r (if (fl> cur 0.0) cur 0.0))) (fl* r r)))
+                     ((silu)    (fl/ cur (fl+ 1.0 (flexp (fl- 0.0 cur)))))
+                     ((tanh)    (fltanh cur))
+                     ((scale)   (fl* cur (exact->inexact (car args))))
+                     ((bias)    (fl+ cur (exact->inexact (car args))))
+                     ((softcap) (let* ((cap (exact->inexact (car args)))
+                                       (s   (fl/ cur cap))
+                                       (cl  (if (fl< s -20.0) -20.0 (if (fl> s 20.0) 20.0 s))))
+                                  (fl* cap (fltanh cl))))
+                     ((clamp)   (let ((lo (exact->inexact (car args)))
+                                      (hi (exact->inexact (cadr args))))
+                                  (if (fl< cur lo) lo (if (fl> cur hi) hi cur))))
+                     (else      (error "eval-transform-pipe: unknown op" op)))))
+        (lp nxt (cdr xs))))))
+
+;; Eagerly sealed POO facade for multicore `p8` zero-race fusion contract queries.
+(def FusionSyntaxContract.
+  (force-object
+    (.o alphabet-size:  +transform-alphabet-size+
+        op-admitted?:   transform-op-admitted?
+        pipe-admitted?: transform-pipe-admitted?
+        slice-valid?:   slice-bounds-valid?
+        eval-pipe:      eval-transform-pipe)))
+
+(def (fusion-syntax-sealed?) => :boolean
+  (and (fx= (hash-length %transform-alphabet-lut) +transform-alphabet-size+)
+       (and FusionSyntaxContract. #t)))

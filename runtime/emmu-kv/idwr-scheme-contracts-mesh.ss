@@ -5,8 +5,18 @@
 ;;; REQ-IDWR-109: Pure-Scheme Runtime Governance Contracts (Vector-Packed Admission Predicates).
 ;;;   Zero C FFI bindings, zero C shim wrappers, zero runtime contract headers.
 ;;;   Algebraically identical to offline CBMC 6.11 C11 predicates in `csrc/include/`.
+;;;   Synchronized with `docs/20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org`
+;;;   and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .o force-object))
 
 (export
+  +idwr-mesh-contract-count+
+  idwr-mesh-contract-admitted
+  idwr-scheme-contracts-mesh-sealed?
+  IdwrSchemeContractsMesh.
   c-kont-idwr-unified-8d-runtime-admitted
   c-kont-idwr-unified-8d-gateway-admitted
   c-kont-idwr-unified-8d-emmu-cache-admitted
@@ -45,8 +55,13 @@
   c-kont-idwr-plas-metal-serving-admitted
   c-kont-idwr-plas-wave3-decode-admitted)
 
+(def +idwr-mesh-contract-count+ 37)
+
+(def (%u32v-at-least? v (n : :fixnum)) => :boolean
+  (and (u32vector? v) (fx>= (u32vector-length v) n)))
+
 (def (c-kont-idwr-unified-8d-runtime-admitted v)
-  (if (< (u32vector-length v) 19)
+  (if (not (%u32v-at-least? v 19))
     0
     (let ((anon-slab-bytes (u32vector-ref v 0)) (aux-router-ram-mb (u32vector-ref v 1)) (endo-gate-us (u32vector-ref v 2)) (endo-detected-ood (u32vector-ref v 3)) (full-wave-tokens (u32vector-ref v 4)) (co-resident-big-models (u32vector-ref v 5)) (dual-phys-mb (u32vector-ref v 6)) (dual-mtl-mb (u32vector-ref v 7)) (darwin-headroom-mb (u32vector-ref v 8)) (cegar-clean-freeze-ppm (u32vector-ref v 9)) (cegar-dirty-parity-ppm (u32vector-ref v 10)) (cegar-cold-red-pct (u32vector-ref v 11)) (bitplane-p1-saving-pct (u32vector-ref v 12)) (bitplane-exact-argmax (u32vector-ref v 13)) (bitplane-parity-ppm (u32vector-ref v 14)) (spectral-comp-x (u32vector-ref v 15)) (spectral-ortho-parity-ppm (u32vector-ref v 16)) (predictive-mincore-pct (u32vector-ref v 17)) (total-nan-inf (u32vector-ref v 18)))
       (if (or (not (= aux-router-ram-mb 0)) (= endo-gate-us 0) (> endo-gate-us 5000) (= full-wave-tokens 0) (= endo-detected-ood 0) (>= endo-detected-ood full-wave-tokens) (not (= anon-slab-bytes 0)) (< co-resident-big-models 2) (= dual-phys-mb 0) (> dual-phys-mb 512) (= dual-mtl-mb 0) (> dual-mtl-mb 512) (< darwin-headroom-mb 4096) (not (= cegar-clean-freeze-ppm 0)) (> cegar-dirty-parity-ppm 5) (< cegar-cold-red-pct 50) (< bitplane-p1-saving-pct 85) (not (= bitplane-exact-argmax full-wave-tokens)) (> bitplane-parity-ppm 5) (< spectral-comp-x 10) (> spectral-ortho-parity-ppm 5) (< predictive-mincore-pct 90) (not (= total-nan-inf 0))) 0 1))))
@@ -262,7 +277,69 @@
       (if (or (not (= emmu-cache-native-only 1)) (not (= c-ast-codegen-drift-free 1)) (< c-lines-deleted-wave2 700) (not (= elastic-scheme-parity-ok 1)) (< hw-models-proved 2) (< qwen-hw-cold-red-pct 50) (< gemma-hw-cold-red-pct 50) (< min-hw-speedup-milli 1250) (not (= http-coalesce-200 1)) (not (= http-merkle-200 1)) (not (= http-epistemic-200 1)) (not (= http-merkle-hit-pct 100)) (not (= http-epistemic-rb-bytes 0)) (not (= gw-reloads 0)) (= peak-phys-mb 0) (> peak-phys-mb 512) (> peak-mtl-mb 512) (not (= nan-inf-count 0))) 0 1))))
 
 (def (c-kont-idwr-plas-wave3-decode-admitted v)
-  (if (< (u32vector-length v) 17)
+  (if (not (%u32v-at-least? v 17))
     0
     (let ((emmu-cache-native-only (u32vector-ref v 0)) (c-ast-codegen-drift-free (u32vector-ref v 1)) (c-lines-deleted-wave3-gross (u32vector-ref v 2)) (scheme-actor-pager-parity-ok (u32vector-ref v 3)) (hw-models-decoded (u32vector-ref v 4)) (min-hw-cold-red-pct (u32vector-ref v 5)) (min-hw-speedup-milli (u32vector-ref v 6)) (min-gray-hamming-red-pct (u32vector-ref v 7)) (min-freeriders-promoted (u32vector-ref v 8)) (token-exact-parity-pct (u32vector-ref v 9)) (max-logit-drift-ppm (u32vector-ref v 10)) (neon-lm-head-used (u32vector-ref v 11)) (http-decode-200 (u32vector-ref v 12)) (gw-reloads (u32vector-ref v 13)) (peak-phys-mb (u32vector-ref v 14)) (peak-mtl-mb (u32vector-ref v 15)) (nan-inf-count (u32vector-ref v 16)))
-      (if (or (not (= emmu-cache-native-only 1)) (not (= c-ast-codegen-drift-free 1)) (< c-lines-deleted-wave3-gross 600) (not (= scheme-actor-pager-parity-ok 1)) (< hw-models-decoded 2) (< min-hw-cold-red-pct 50) (< min-hw-speedup-milli 1250) (< min-gray-hamming-red-pct 20) (< min-freeriders-promoted 2) (not (= token-exact-parity-pct 100)) (> max-logit-drift-ppm 100) (not (= neon-lm-head-used 1)) (not (= http-decode-200 1)) (not (= gw-reloads 0)) (= peak-phys-mb 0) (> peak-phys-mb 512) (> peak-mtl-mb 512) (not (= nan-inf-count 0))) 0 1))))
+      (if (or (not (fx= emmu-cache-native-only 1)) (not (fx= c-ast-codegen-drift-free 1)) (fx< c-lines-deleted-wave3-gross 600) (not (fx= scheme-actor-pager-parity-ok 1)) (fx< hw-models-decoded 2) (fx< min-hw-cold-red-pct 50) (fx< min-hw-speedup-milli 1250) (fx< min-gray-hamming-red-pct 20) (fx< min-freeriders-promoted 2) (not (fx= token-exact-parity-pct 100)) (fx> max-logit-drift-ppm 100) (not (fx= neon-lm-head-used 1)) (not (fx= http-decode-200 1)) (not (fx= gw-reloads 0)) (fx= peak-phys-mb 0) (fx> peak-phys-mb 512) (fx> peak-mtl-mb 512) (not (fx= nan-inf-count 0))) 0 1))))
+
+;; O(1) immutable contract dispatch LUT over all 37 zero-FFI governance predicates.
+(def %idwr-mesh-contract-lut
+  (let ((ht (make-hash-table-eq)))
+    (for-each
+      (lambda (kv) (hash-put! ht (car kv) (cdr kv)))
+      (list
+        (cons 'unified-8d-runtime                 c-kont-idwr-unified-8d-runtime-admitted)
+        (cons 'unified-8d-gateway                 c-kont-idwr-unified-8d-gateway-admitted)
+        (cons 'unified-8d-emmu-cache              c-kont-idwr-unified-8d-emmu-cache-admitted)
+        (cons 'emmu-closed-loop-feedback          c-kont-idwr-emmu-closed-loop-feedback-admitted)
+        (cons 'emmu-escape-firewall-bitplane      c-kont-idwr-emmu-escape-firewall-bitplane-admitted)
+        (cons 'wormhole-attractor-bifurcation     c-kont-idwr-wormhole-attractor-bifurcation-admitted)
+        (cons 'predictive-pager-concurrent-8d     c-kont-idwr-predictive-pager-concurrent-8d-admitted)
+        (cons 'universal-basis-module-serve       c-kont-idwr-universal-basis-module-serve-admitted)
+        (cons 'cross-model-emmu-transfer          c-kont-idwr-cross-model-emmu-transfer-admitted)
+        (cons 'multicluster-bidirectional-transfer c-kont-idwr-multicluster-bidirectional-transfer-admitted)
+        (cons 'paged-multiturn-chat-bank          c-kont-idwr-paged-multiturn-chat-bank-admitted)
+        (cons 'multitenant-concurrent-paged-bank  c-kont-idwr-multitenant-concurrent-paged-bank-admitted)
+        (cons 'online-pack-compaction-multitenant c-kont-idwr-online-pack-compaction-multitenant-admitted)
+        (cons 'packstore-restart-recovery         c-kont-idwr-packstore-restart-recovery-admitted)
+        (cons 'packstore-integrity-guard          c-kont-idwr-packstore-integrity-guard-admitted)
+        (cons 'packstore-ab-rotation              c-kont-idwr-packstore-ab-rotation-admitted)
+        (cons 'packstore-daemon-lifecycle         c-kont-idwr-packstore-daemon-lifecycle-admitted)
+        (cons 'packstore-cloud-daemon             c-kont-idwr-packstore-cloud-daemon-admitted)
+        (cons 'packstore-observability-quota      c-kont-idwr-packstore-observability-quota-admitted)
+        (cons 'packstore-tenant-auth-reload       c-kont-idwr-packstore-tenant-auth-reload-admitted)
+        (cons 'packstore-rate-limit-audit         c-kont-idwr-packstore-rate-limit-audit-admitted)
+        (cons 'packstore-audit-hashchain-rotate   c-kont-idwr-packstore-audit-hashchain-rotate-admitted)
+        (cons 'standard-serving-protocol          c-kont-idwr-standard-serving-protocol-admitted)
+        (cons 'json-proto-distributed-serving     c-kont-idwr-json-proto-distributed-serving-admitted)
+        (cons 'cluster-router-epp                 c-kont-idwr-cluster-router-epp-admitted)
+        (cons 'state-handoff-unified-proto        c-kont-idwr-state-handoff-unified-proto-admitted)
+        (cons 'cluster-membership-drain           c-kont-idwr-cluster-membership-drain-admitted)
+        (cons 'cluster-health-rebalance           c-kont-idwr-cluster-health-rebalance-admitted)
+        (cons 'cluster-traffic-governance         c-kont-idwr-cluster-traffic-governance-admitted)
+        (cons 'cluster-rollout-orchestrator       c-kont-idwr-cluster-rollout-orchestrator-admitted)
+        (cons 'cluster-state-snapshot             c-kont-idwr-cluster-state-snapshot-admitted)
+        (cons 'scheme-abi-core                    c-kont-idwr-scheme-abi-core-admitted)
+        (cons 'scheme-cutover                     c-kont-idwr-scheme-cutover-admitted)
+        (cons 'scheme-bundle-serving              c-kont-idwr-scheme-bundle-serving-admitted)
+        (cons 'plas-epistemic-wavefront           c-kont-idwr-plas-epistemic-wavefront-admitted)
+        (cons 'plas-metal-serving                 c-kont-idwr-plas-metal-serving-admitted)
+        (cons 'plas-wave3-decode                  c-kont-idwr-plas-wave3-decode-admitted)))
+    ht))
+
+(def (idwr-mesh-contract-admitted (kind : :symbol) v) => :fixnum
+  (let ((fn (hash-get %idwr-mesh-contract-lut kind)))
+    (if (and fn (u32vector? v))
+      (fn v)
+      0)))
+
+;; Eagerly sealed POO facade for multicore `p8` zero-race dispatch.
+(def IdwrSchemeContractsMesh.
+  (force-object
+    (.o contract-count: +idwr-mesh-contract-count+
+        zero-ffi?:      #t
+        dispatch-fn:    idwr-mesh-contract-admitted)))
+
+(def (idwr-scheme-contracts-mesh-sealed?) => :boolean
+  (and (fx= (hash-length %idwr-mesh-contract-lut) +idwr-mesh-contract-count+)
+       (and IdwrSchemeContractsMesh. #t)))

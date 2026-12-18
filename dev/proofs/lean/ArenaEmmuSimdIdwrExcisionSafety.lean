@@ -15,6 +15,9 @@
     5. Pure-Scheme COW slab arena refcount conservation and zero-leak safety.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.WaveTenZeroLegacyArenaEmmuSimdIdwrExcision
 
 structure WaveTenLedger where
@@ -241,5 +244,18 @@ theorem cow_fork_preserves_live_blocks (live : Nat) :
 theorem dusa_and_fwht_fit_unboxed_fixnum_ceiling :
     30 * 2 = 60 ∧ 4 * 60 + 16 = 256 := by
   exact ⟨rfl, rfl⟩
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuIdwrSchemeContractsMeshSafetyEntry
+  proves: [
+    surviving_ffi_equals_two_hundred_twenty_eight,
+    net_excised_ffi_equals_two_hundred_seventy_four,
+    ffi_budget_exact_conservation,
+    idwr_zero_c_ffi_enforced,
+    cow_fork_preserves_live_blocks,
+    dusa_and_fwht_fit_unboxed_fixnum_ceiling
+  ]
 
 end Kontinuum.WaveTenZeroLegacyArenaEmmuSimdIdwrExcision

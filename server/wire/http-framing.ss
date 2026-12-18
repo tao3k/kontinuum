@@ -15,8 +15,13 @@
 ;;;     (`truncated-body`).
 ;;;   - Mutex-protected active-connection semaphore (`active < max-conns`), returning
 ;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
+;;;   Synchronized with `docs/10-19-users/13.01-openai-wire-and-continuation-sdk.org`
+;;;   and `docs/30-39-architecture/31.01-six-layer-pure-scheme-and-poo-mop-foundation.org`.
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .o force-object)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
@@ -31,6 +36,10 @@
         +max-rest-body-bytes+
         +default-rest-read-timeout-sec+
         +default-rest-max-conns+
+        HttpFramingContract.
+        http-framing-sealed?
+        http-framing-parse-head
+        http-framing-admit-conn-cap?
         http-status-reason
         make-http-error-response
         write-http-response!
@@ -55,19 +64,83 @@
     (get-output-string sp)))
 
 (def (http-status-reason (code : :fixnum)) => :string
-  (cond ((= code 200) "OK")
-        ((= code 400) "Bad Request")
-        ((= code 403) "Forbidden")
-        ((= code 404) "Not Found")
-        ((= code 408) "Request Timeout")
-        ((= code 409) "Conflict")
-        ((= code 410) "Gone")
-        ((= code 413) "Payload Too Large")
-        ((= code 422) "Unprocessable Entity")
-        ((= code 429) "Too Many Requests")
-        ((= code 502) "Bad Gateway")
-        ((= code 503) "Service Unavailable")
-        (else "Internal Server Error")))
+  (case code
+    ((200) "OK")
+    ((400) "Bad Request")
+    ((403) "Forbidden")
+    ((404) "Not Found")
+    ((408) "Request Timeout")
+    ((409) "Conflict")
+    ((410) "Gone")
+    ((413) "Payload Too Large")
+    ((422) "Unprocessable Entity")
+    ((429) "Too Many Requests")
+    ((502) "Bad Gateway")
+    ((503) "Service Unavailable")
+    (else  "Internal Server Error")))
+
+(def (http-framing-admit-conn-cap? (active : :fixnum) (max-conns : :fixnum)) => :boolean
+  (and (fx>= max-conns 1)
+       (fx>= active 0)
+       (fx< active max-conns)))
+
+;; Pure RFC-9112 / ADR-0099 fail-closed HTTP/1.1 header parser & admission guard.
+;; Returns `(values ok? code-or-method target-or-reason clen)` where:
+;;   - On success: `(values #t method target clen)`
+;;   - On reject:  `(values #f http-status-code reason-sym 0)`
+(def (http-framing-parse-head (hstr : :string)
+                              (max-body : :fixnum := +max-rest-body-bytes+)
+                              (preserve-query? : :boolean := #f)
+                              (max-hdr : :fixnum := +max-rest-header-bytes+))
+  (cond
+    ((fx> (string-length hstr) max-hdr)
+     (values #f 413 'header-too-large 0))
+    ((fx= (string-length hstr) 0)
+     (values #f 400 'malformed-request-line 0))
+    (else
+     (let ((lines (map %trim-cr (%split-ch hstr #\newline))))
+       (if (null? lines)
+         (values #f 400 'malformed-request-line 0)
+         (let ((parts (%split-ch (car lines) #\space)))
+           (if (or (fx< (length parts) 2)
+                   (fx= (string-length (car parts)) 0)
+                   (fx= (string-length (cadr parts)) 0))
+             (values #f 400 'malformed-request-line 0)
+             (let ((method (car parts))
+                   (target (if preserve-query?
+                             (cadr parts)
+                             (car (%split-ch (cadr parts) #\?))))
+                   (clen   0)
+                   (cl-seen? #f)
+                   (bad-cl? #f)
+                   (has-te? #f))
+               (for-each
+                 (lambda (th)
+                   (let ((cp-idx (let lp ((i 0) (n (string-length th)))
+                                   (cond ((fx>= i n) #f)
+                                         ((char=? (string-ref th i) #\:) i)
+                                         (else (lp (fx+ i 1) n))))))
+                     (when cp-idx
+                       (let ((kn (%ascii-lower (substring th 0 cp-idx)))
+                             (kv (%trim-ws (substring th (fx+ cp-idx 1) (string-length th)))))
+                         (cond
+                          ((string=? kn "content-length")
+                           (if cl-seen?
+                             (set! bad-cl? #t)
+                             (let ((v (string->number kv)))
+                               (set! cl-seen? #t)
+                               (if (and (integer? v) (exact? v) (>= v 0))
+                                 (set! clen v)
+                                 (set! bad-cl? #t)))))
+                          ((string=? kn "transfer-encoding")
+                           (set! has-te? #t)))))))
+                 (cdr lines))
+               (cond
+                 (has-te? (values #f 400 'unsupported-transfer-encoding 0))
+                 (bad-cl? (values #f 400 'invalid-content-length 0))
+                 ((or (fx< max-body 0) (> clen max-body))
+                  (values #f 413 'payload-too-large 0))
+                 (else (values #t method target clen)))))))))))
 
 (def (make-http-error-response (code : :fixnum) rsn)
   (values code "application/json"
@@ -125,18 +198,20 @@
 
 (def (write-http-response! conn (code : :fixnum) (ctype : :string) (rbody : :string))
   (let* ((rb (string->bytes rbody))
+         (rlen (u8vector-length rb))
          (hb (string->bytes
-               (string-append
-                 "HTTP/1.1 " (number->string code) " " (http-status-reason code) "\r\n"
-                 "Content-Type: " ctype "\r\n"
-                 (if (string=? ctype "text/event-stream")
-                   "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
-                   "")
-                 "Content-Length: " (number->string (u8vector-length rb)) "\r\n"
-                 "Connection: close\r\n\r\n"))))
+               (call-with-output-string
+                 (lambda (p)
+                   (display "HTTP/1.1 " p) (display code p) (display " " p)
+                   (display (http-status-reason code) p) (display "\r\nContent-Type: " p)
+                   (display ctype p) (display "\r\n" p)
+                   (when (string=? ctype "text/event-stream")
+                     (display "Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n" p))
+                   (display "Content-Length: " p) (display rlen p)
+                   (display "\r\nConnection: close\r\n\r\n" p))))))
     (host-port-write-subu8vector! hb 0 (u8vector-length hb) conn)
-    (when (> (u8vector-length rb) 0)
-      (host-port-write-subu8vector! rb 0 (u8vector-length rb) conn))
+    (when (fx> rlen 0)
+      (host-port-write-subu8vector! rb 0 rlen conn))
     (force-output conn)))
 
 (def (%bump-stat! bx)
@@ -146,6 +221,7 @@
                    (preserve-query? #f))
   (with-catch
     (lambda (e)
+      (%http-framing-record-fault! e)
       (display "[http-framing] connection error: " (host-console-error-port))
       (display-exception e (host-console-error-port)))
     (lambda ()
@@ -163,74 +239,31 @@
             (let-values (((c ct b) (make-http-error-response 413 'header-too-large)))
               (write-http-response! conn c ct b)))
            ((u8vector? hb)
-            (let* ((hstr  (bytes->string hb))
-                   (lines (map %trim-cr (%split-ch hstr #\newline))))
-              (if (null? lines)
-                (let-values (((c ct b) (make-http-error-response 400 'malformed-request-line)))
+            (let-values (((ok? method-or-code target-or-rsn clen)
+                          (http-framing-parse-head (bytes->string hb) max-body preserve-query?)))
+              (if (not ok?)
+                (let-values (((c ct b) (make-http-error-response method-or-code target-or-rsn)))
                   (write-http-response! conn c ct b))
-                (let ((parts (%split-ch (car lines) #\space)))
-                  (if (< (length parts) 2)
-                    (let-values (((c ct b) (make-http-error-response 400 'malformed-request-line)))
-                      (write-http-response! conn c ct b))
-                    (let ((method (car parts))
-                          (target (if preserve-query?
-                                    (cadr parts)
-                                    (car (%split-ch (cadr parts) #\?))))
-                          (clen   0)
-                          (cl-seen? #f)
-                          (bad-cl? #f)
-                          (has-te? #f))
-                      (for-each
-                        (lambda (th)
-                          (let ((cp-idx (let lp ((i 0) (n (string-length th)))
-                                          (cond ((fx>= i n) #f)
-                                                ((char=? (string-ref th i) #\:) i)
-                                                (else (lp (fx+ i 1) n))))))
-                            (when cp-idx
-                              (let ((kn (%ascii-lower (substring th 0 cp-idx)))
-                                    (kv (%trim-ws (substring th (+ cp-idx 1) (string-length th)))))
-                                (cond
-                                 ((equal? kn "content-length")
-                                  (if cl-seen?
-                                    (set! bad-cl? #t)
-                                    (let ((v (string->number kv)))
-                                      (set! cl-seen? #t)
-                                      (if (and (integer? v) (exact? v) (>= v 0))
-                                        (set! clen v)
-                                        (set! bad-cl? #t)))))
-                                 ((equal? kn "transfer-encoding")
-                                  (set! has-te? #t)))))))
-                        (cdr lines))
-                      (cond
-                       (has-te?
-                        (let-values (((c ct b) (make-http-error-response 400 'unsupported-transfer-encoding)))
-                          (write-http-response! conn c ct b)))
-                       (bad-cl?
-                        (let-values (((c ct b) (make-http-error-response 400 'invalid-content-length)))
-                          (write-http-response! conn c ct b)))
-                       ((> clen max-body)
-                        (let-values (((c ct b) (make-http-error-response 413 'payload-too-large)))
-                          (write-http-response! conn c ct b)))
-                       (else
-                        (let ((raw (if (> clen 0) (%read-exact-bytes conn clen) #u8())))
-                          (cond
-                           ((not (fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 0))
-                            (%bump-stat! to408-b)
-                            (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
-                              (write-http-response! conn c ct b)))
-                           ((< (u8vector-length raw) clen)
-                            (%bump-stat! trunc400-b)
-                            (let-values (((c ct b) (make-http-error-response 400 'truncated-body)))
-                              (write-http-response! conn c ct b)))
-                           (else
-                            (let-values (((code ctype rbody)
-                                          (with-catch
-                                            (lambda (e)
-                                              (display "[http-framing] handler error: " (host-console-error-port))
-                                              (display-exception e (host-console-error-port))
-                                              (make-http-error-response 500 'internal-server-error))
-                                            (lambda () (handler method target (bytes->string raw))))))
-                              (write-http-response! conn code ctype rbody)))))))))))))))))))
+                (let ((raw (if (fx> clen 0) (%read-exact-bytes conn clen) #u8())))
+                  (cond
+                   ((not (fx= (atomic-fxbox-ref timed-out? (memory-order acquire)) 0))
+                    (%bump-stat! to408-b)
+                    (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
+                      (write-http-response! conn c ct b)))
+                   ((fx< (u8vector-length raw) clen)
+                    (%bump-stat! trunc400-b)
+                    (let-values (((c ct b) (make-http-error-response 400 'truncated-body)))
+                      (write-http-response! conn c ct b)))
+                   (else
+                    (let-values (((code ctype rbody)
+                                  (with-catch
+                                    (lambda (e)
+                                      (%http-framing-record-fault! e)
+                                      (display "[http-framing] handler error: " (host-console-error-port))
+                                      (display-exception e (host-console-error-port))
+                                      (make-http-error-response 500 'internal-server-error))
+                                    (lambda () (handler method-or-code target-or-rsn (bytes->string raw))))))
+                      (write-http-response! conn code ctype rbody))))))))))))))
 
 ;; Launch ephemeral `127.0.0.1:0` byte-framed HTTP/1.1 loopback server with
 ;; fail-closed `408` timeout, `413` body cap, `400` truncation guard, and
@@ -330,3 +363,18 @@
 
 (def (loopback-server-stats handle)
   ((vector-ref handle 4)))
+
+;; Eagerly sealed POO facade for multicore `p8` zero-race HTTP/1.1 framing admission.
+(def HttpFramingContract.
+  (force-object
+    (.o max-header-bytes: +max-rest-header-bytes+
+        max-body-bytes:   +max-rest-body-bytes+
+        default-max-conns: +default-rest-max-conns+
+        parse-head:       http-framing-parse-head
+        admit-conn-cap?:  http-framing-admit-conn-cap?
+        status-reason:    http-status-reason)))
+
+(def (http-framing-sealed?) => :boolean
+  (and (fx= +max-rest-header-bytes+ 16384)
+       (fx= +max-rest-body-bytes+ 1048576)
+       (and HttpFramingContract. #t)))

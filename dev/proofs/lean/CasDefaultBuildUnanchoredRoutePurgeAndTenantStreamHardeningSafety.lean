@@ -11,6 +11,9 @@
 --
 -- Zero placeholders, zero digits in theorem names, 30 public theorems.
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace KontinuumCasDefaultBuildUnanchoredRoutePurgeAndTenantStreamHardening
 
 def maxTenantId : Nat := 4294967295
@@ -242,5 +245,18 @@ theorem repoGateRefusesMissingCasRecipes (s : RepoGateState) (h : s.casJustRecip
     repoGateAdmitted s = false := by
   have hnot : ¬ (4 ≤ s.casJustRecipes) := Nat.not_le_of_gt h
   simp [repoGateAdmitted, hnot]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverWireHttpFramingSafetyEntry
+  proves: [
+    casHitReflexive,
+    casHitSymmetric,
+    casHitImpliesEqualJsonDigests,
+    casMissWhenJsonDigestChanges,
+    repoGateRefusesImplicitTenantFallbacks,
+    repoGateRefusesMissingCasRecipes
+  ]
 
 end KontinuumCasDefaultBuildUnanchoredRoutePurgeAndTenantStreamHardening

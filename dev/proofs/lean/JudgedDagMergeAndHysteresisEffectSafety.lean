@@ -20,6 +20,9 @@
   15 theorem declarations, zero `sorry`, zero extra axioms (`-DwarningAsError=true`).
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import Kontinuum.LiveRefutationReceipts
+
 namespace Kontinuum.JudgedDagMergeAndHysteresisEffectSafety
 
 inductive JudgeOutcome where
@@ -196,5 +199,18 @@ theorem seqlock_batch_even_monotone (seq k : Nat) (hEven : seq % 2 = 0) :
 theorem q4_to_q8_times18_no_int8_overflow (q : Int) (hLo : -7 ≤ q) (hHi : q ≤ 7) :
     -126 ≤ q * 18 ∧ q * 18 ≤ 126 ∧ (q * 18) / 18 = q := by
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionPrefixDirectorySafetyEntry
+  proves: [
+    judge_rejects_when_all_fail,
+    judge_req_both_rejects_single_fail,
+    judge_aborts_low_confidence,
+    judge_tie_breaks_left,
+    seqlock_batch_even_monotone,
+    q4_to_q8_times18_no_int8_overflow
+  ]
 
 end Kontinuum.JudgedDagMergeAndHysteresisEffectSafety
