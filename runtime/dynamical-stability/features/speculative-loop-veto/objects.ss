@@ -59,30 +59,36 @@
       (make-partial-wave-commit-plan #f 0 base-pos base-pos base-pos))))
 
 ;; Zero-allocation `O(W_rec)` periodic suffix detector on an unboxed `s32vector` token buffer.
-;; Returns `#t` iff the tail `[len - min-repeats * p .. len)` repeats an identical period `p`
-;; (`1 <= p <= max-period`) at least `min-repeats` times (`min-repeats >= 2`).
+;; Enforces `ADS-SPEC-2` minimum sustained span (`p * eff-reps >= min-span`, default `8` tokens)
+;; so doubled tokens (`p = 1, reps = 2..6` like C alignment spaces, `0x00`, `\n\n`, `**`) NEVER
+;; false-trigger a limit cycle, while genuine loops (`p = 3, reps = 3` or `p = 4, reps = 3`) fire.
 (def (detect-periodic-token-tail?
        (toks : :s32vector)
        (len : :fixnum)
        (max-period : :fixnum)
-       (min-repeats : :fixnum := 2)) => :boolean
-  (let ((reps (fxmax 2 min-repeats))
-        (mp   (fxmax 1 max-period)))
-    (if (fx< len reps)
+       (min-repeats : :fixnum := 2)
+       (min-span : :fixnum := 8)) => :boolean
+  (let ((base-reps (fxmax 2 min-repeats))
+        (mp        (fxmax 1 max-period))
+        (mspan     (fxmax 2 min-span)))
+    (if (fx< len (fxmax base-reps mspan))
       #f
       (let try-p ((p 1))
-        (cond
-          ((or (fx> p mp) (fx> (fx* p reps) len)) #f)
-          (else
-           (let ((span (fx* p (fx- reps 1)))
-                 (base (fx- len (fx* p reps))))
-             (let cmp ((i 0))
-               (cond
-                 ((fx>= i span) #t)
-                 ((fx= (s32vector-ref toks (fx+ base i))
-                       (s32vector-ref toks (fx+ base (fx+ i p))))
-                  (cmp (fx+ i 1)))
-                 (else (try-p (fx+ p 1))))))))))))
+        (if (fx> p mp)
+          #f
+          (let* ((need-reps (fxmax base-reps (fxquotient (fx+ mspan (fx- p 1)) p)))
+                 (total     (fx* p need-reps)))
+            (if (fx> total len)
+              (try-p (fx+ p 1))
+              (let ((span (fx* p (fx- need-reps 1)))
+                    (base (fx- len total)))
+                (let cmp ((i 0))
+                  (cond
+                    ((fx>= i span) #t)
+                    ((fx= (s32vector-ref toks (fx+ base i))
+                          (s32vector-ref toks (fx+ base (fx+ i p))))
+                     (cmp (fx+ i 1)))
+                    (else (try-p (fx+ p 1)))))))))))))
 
 ;; Native POO Mixin decorating `SuffixTreeDrafter.` (or any conforming drafter prototype)
 ;; via `(:: self inherited)` with zero edits to `std/algorithms/suffix-automaton.ss` (`ADS-9`)!

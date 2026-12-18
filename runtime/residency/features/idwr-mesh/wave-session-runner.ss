@@ -24,22 +24,30 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
-                 DFlashDrafterPolicy.)
+                 DFlashDrafterPolicy.
+                 stability-loop-evidence-sound?)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
                  dflash-block-engine-governor-set!
-                 dflash-engine-create dflash-engine-load-safetensors!
+                 dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
-                 dflash-engine-ground-context-rows! dflash-engine-reset!
-                 dflash-engine-rollback-ctx! dflash-engine-stats)
+                 dflash-engine-ground-context-rows! dflash-engine-sync-prefill-context!
+                 dflash-engine-reset! dflash-engine-rollback-ctx!
+                 dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
+                 dflash-engine-stats)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
+                 emmu-shortlist-build-ranked-core)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
+                 tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-encode-text model-session-ranked-shortlist-core
+                 model-session-vocab-size model-session-eos-ids
                  model-session-mtp-draft-fn model-session-mtp-advance!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-max-seq)
+                 gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
                  exact-lmhead-pruner-for-prog exact-lmhead-pruner-unregister-prog!)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
@@ -81,6 +89,7 @@
   full-rt-wave-session-release!
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats
+  full-rt-wave-session-rollback-dflash!
   full-rt-wave-session-entropy-gov
   full-rt-wave-session-stability-stats
   full-rt-wave-session-run-stream!)
@@ -103,8 +112,36 @@
     (exact-lmhead-pruner-unregister-prog! prog))
   (void))
 
+;; `DF-10`: Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
+;; ASCII/punctuation including Gemma-4 `236700+` + `72%` ASCII/code + `25%` CJK + EOS)
+;; once at DFlash load time via zero-alloc `tok-decode-piece-into-u8!` (`< 40 ms`).
+(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum))
+  (if (or (not (vector? rt-opt)) (fx< (vector-length rt-opt) 7) (fx<= kfr 0))
+    #f
+    (let ((v   (:- (model-session-vocab-size rt-opt) :fixnum))
+          (tok (vector-ref rt-opt 3))
+          (cln (vector-ref rt-opt 6)))
+      (if (or (fx<= v kfr) (not tok))
+        #f
+        (let ((raw-tmp (make-u8vector 256 0)))
+          (emmu-shortlist-build-ranked-core
+            v kfr
+            (lambda (tid buf)
+              (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
+                (if (fx<= rlen 0)
+                  0
+                  (if (procedure? cln)
+                    (let-values (((cb cl) (cln raw-tmp rlen)))
+                      (let ((n (fxmin cl (u8vector-length buf))))
+                        (when (fx> n 0) (subu8vector-move! cb 0 n buf 0))
+                        n))
+                    (let ((n (fxmin rlen (u8vector-length buf))))
+                      (subu8vector-move! raw-tmp 0 n buf 0)
+                      n)))))
+            0.25 0.72 (model-session-eos-ids rt-opt)))))))
+
 ;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
-;; SB-16: Always wire `model-session-ranked-shortlist-core` (`32768` multilingual CJK+code shortlist)
+;; SB-16: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
 ;; when `rt-opt` is supplied and sync `entropy-gov` with the live `EpistemicWaveSession`.
 (def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f))
   (let ((cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
@@ -125,7 +162,8 @@
                              (:- (.@ df-sp dflash-frspec-k) :fixnum)))
               (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
               (df-ids (and rt-opt (not fv?)
-                           (model-session-ranked-shortlist-core rt-opt df-kfr 0.26 0.68)))
+                           (or (model-session-ranked-shortlist-core rt-opt df-kfr 0.26 0.68)
+                               (%build-dflash-ranked-shortlist rt-opt df-kfr))))
               (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
               (egov   (and ws (epistemic-wave-session-entropy-gov ws)))
               (df     (dflash-engine-create prog
@@ -134,7 +172,8 @@
                         max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
                         max-frspec-k: df-kfr
                         frspec-ids-opt: df-ids)))
-         (if (and (dflash-block-engine? df) (dflash-engine-load-safetensors! df dflash-path-opt))
+         (if (and (dflash-block-engine? df)
+                  (dflash-engine-load-safetensors! df dflash-path-opt shortlist-u32: df-ids))
            (begin
              (when tenc (dflash-engine-install-tap-hook! df tenc))
              (concurrent-table-set! +full-rt-dflash-cache+ prog df)
@@ -144,27 +183,30 @@
              (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
              #f)))))))
 
-;; SB-16: Ground all newly prefilled prompt rows (`min(delta, tap-max-rows, ctx-room)`)
-;; into DFlash's context KV immediately after prefill, resetting/rolling back cleanly on
-;; fresh turns (`saved-toks = 0`) or multi-turn LCP continuation (`saved-toks > 0`).
+;; SB-16 + dyadic prefill coherence: Ground any remaining prefill tail rows into DFlash KV
+;; immediately after prefill (`pre-submit-hook` already streamed earlier dyadic chunks and
+;; rewound on `pos0 < base + ctx`), restoring `base-pos + ctx-len == kvPos`.
 (def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (if (fx<= saved-toks 0)
-        (dflash-engine-reset! df)
-        (dflash-engine-rollback-ctx! df saved-toks))
-      (let* ((pos  (:- (gpu-prog-pos prog) :fixnum))
-             (clen (dflash-block-engine-ctx-len df))
-             (need (fxmax 0 (fx- pos clen)))
-             (room (fxmax 0 (fx- (dflash-block-engine-max-ctx df) (fx+ clen 128))))
-             (gn   (fxmin need (fxmin (dflash-block-engine-tap-max-rows df) room))))
-        (when (fx> gn 0)
-          (dflash-engine-ground-context-rows! df #f gn 0)))))
+      (let ((pos (:- (gpu-prog-pos prog) :fixnum)))
+        (when (fx= pos 0)
+          (dflash-engine-reset! df))
+        (when (and (fx> saved-toks 0) (fx= pos saved-toks))
+          (dflash-engine-rollback-ctx! df saved-toks))
+        (when (fx> pos 0)
+          (dflash-engine-sync-prefill-context! df)))))
   (void))
 
 (def (full-rt-wave-session-dflash-stats prog)
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (and (dflash-block-engine? df) (dflash-engine-stats df))))
+
+(def (full-rt-wave-session-rollback-dflash! prog (target-pos : :fixnum)) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (dflash-block-engine? df)
+      (dflash-engine-rollback-ctx! df target-pos)))
+  (void))
 
 (def (%make-live-mtp-slot rt prog)
   (let ((draft-fn (and rt (model-session-mtp-draft-fn rt))))
@@ -206,6 +248,8 @@
           (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
         (let ((df (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
           (when (dflash-block-engine? df)
+            ;; `DF-8a`: Always bind DFlash to `ws`'s live `entropy-tree-governor` (never an orphan 16.7ms default!).
+            (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))
             (pb-session-attach-dflash! ws df)))
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
@@ -252,6 +296,20 @@
              (hv (and hp (cdr hp))))
         (and (real? hv) (finite? hv) (fl< (exact->inexact hv) 0.05)))
       #f)))
+
+;; Count distinct token IDs inside the last `win` slots of `tail[0..tlen)` (O(win^2), zero alloc).
+(def (%rolling-tail-unique-count (tail : :s32vector) (tlen : :fixnum) (win : :fixnum)) => :fixnum
+  (let* ((w     (fxmin (fxmax 0 tlen) (fxmax 0 win)))
+         (start (fx- tlen w)))
+    (let lp ((i start :- :fixnum) (uniq 0 :- :fixnum))
+      (if (fx>= i tlen)
+        uniq
+        (let ((tk (s32vector-ref tail i)))
+          (let dup ((j start :- :fixnum))
+            (cond
+              ((fx>= j i) (lp (fx+ i 1) (fx+ uniq 1)))
+              ((fx= (s32vector-ref tail j) tk) (lp (fx+ i 1) uniq))
+              (else (dup (fx+ j 1))))))))))
 
 ;; Append `n-toks` from `acc` into fixed 64-slot rolling tail ring; return new filled len <= 64.
 (def (%rolling-tail-push! (tail : :s32vector) (tlen : :fixnum)
@@ -344,13 +402,10 @@
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
       (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))
       (pb-session-attach-dflash! ws df)
-      (let* ((pos  (:- (gpu-prog-pos prog) :fixnum))
-             (clen (dflash-block-engine-ctx-len df)))
-        (when (fx> clen pos) (dflash-engine-rollback-ctx! df pos))
-        (when (and (fx= (dflash-block-engine-ctx-len df) 0) (fx> pos 0))
-          (let* ((room (fxmax 0 (fx- (dflash-block-engine-max-ctx df) 128)))
-                 (gn   (fxmin pos (fxmin (dflash-block-engine-tap-max-rows df) room))))
-            (when (fx> gn 0) (dflash-engine-ground-context-rows! df #f gn 0))))))
+      (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
+      (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
+      ;; Ground any remaining prompt tail (`min(gap, last-tap-rows)`) in ONE CB.
+      (dflash-engine-sync-prefill-context! df))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
@@ -379,68 +434,103 @@
                   (when (trace-jit-wave-bridge? tjb-opt)
                     (trace-jit-bridge-flush-tail! tjb-opt))
                   (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
-                (let* ((spec-n (fxmax 0 (fx- n-acc 1)))
-                       (next-dp (fx+ d-prop spec-n))
-                       (next-da (fx+ d-acc spec-n)))
-                  (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
-                    (if (fx>= i n-acc)
-                      (let ((stop-by-stability?
+                ;; `ADS-DF-1` + `ADS-DF-2` + `ADS-DF-3` + `ADS-DF-4` (Pre-Egress Stability Ordering):
+                ;; Evaluate `Runtime.DynamicalStability` + zero-sync shared residual tap observer
+                ;; STRICTLY BEFORE `emit-token!` / `flush-wave!` so a periodic DFlash block
+                ;; NEVER leaks past `tCommitted`, never inflates `emp-p-ewma`, and always
+                ;; aligns `(kvPos, gdnEpoch, dflashBase + dflashCtx)`.
+                (let-values (((eff-n stop-by-stability?)
                               (if (not stab)
-                                #f
+                                (values n-acc #f)
                                 (begin
                                   (set! s-tlen (%rolling-tail-push! s-tail s-tlen acc n-acc))
-                                  (let* ((per? ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 2))
-                                         (exh? (%full-rt-sensor-info-exhausted? c4-opt))
-                                         (ev   ((.@ ds make-evidence)
-                                                #f                       ;; legal-close?
-                                                #f                       ;; eos-hazard-active?
-                                                (or per? exh?)           ;; innovation-exhausted?
-                                                per?                     ;; centered-recurrence?
-                                                (not per?)               ;; ast-cursor-advanced?
-                                                (if per? 2 0)            ;; sustained-loop-periods
-                                                (fxmax 0 (fx- em n-acc)) ;; recurrence-origin
-                                                #t))                     ;; has-matching-gdn-snap?
-                                         (rcpt ((.@ ds step-wave!)
-                                                stab ev
-                                                d-obs: (if per? 0 64)
-                                                periodic-draft-span?: per?
-                                                raw-draft-len: spec-n))
-                                         (reg  ((.@ ds receipt-regime) rcpt)))
-                                    (when (fx> n-acc 1)
-                                      ((.@ ds commit-partial-wave!) stab (fx- n-acc 1) (fx- n-acc 1)))
-                                    (or (eq? reg 'clean-stop-graceful)
-                                        (eq? reg 'clean-stop-with-closure)))))))
-                        (flush-wave!)
-                        (when stab
-                          ((.@ ds advance-egress!) stab em))
-                        (if stop-by-stability?
-                          (begin
-                            (fls! ws)
-                            (when (trace-jit-wave-bridge? tjb-opt)
-                              (trace-jit-bridge-flush-tail! tjb-opt))
-                            (vector em (fx+ waves 1) next-dp next-da
-                                    (flmax 0.01 (fl- (%now-ms) t0))))
-                          (lp (s32vector-ref acc (fx- n-acc 1))
-                              em (fx+ waves 1) next-dp next-da)))
-                      (let ((tk (s32vector-ref acc i)))
-                        (if (memv tk eos-ids)
-                          (begin
-                            (flush-wave!)
-                            (when stab
-                              ((.@ ds advance-egress!) stab em))
-                            (fls! ws)
-                            (when (trace-jit-wave-bridge? tjb-opt)
-                              (trace-jit-bridge-flush-tail! tjb-opt))
-                            (vector em (fx+ waves 1) next-dp next-da
-                                    (flmax 0.01 (fl- (%now-ms) t0))))
-                          (begin
-                            (emit-token! tk)
-                            (if (or (broken-fn) (stop-check-fn))
-                              (begin
-                                (flush-wave!)
-                                (when stab
-                                  ((.@ ds advance-egress!) stab (fx+ em 1)))
-                                (fls! ws)
-                                (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
-                                        (flmax 0.01 (fl- (%now-ms) t0))))
-                              (scan (fx+ i 1) (fx+ em 1)))))))))))))))))
+                                  (let* ((per?   ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 3 12))
+                                         (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
+                                         (uniq16 (%rolling-tail-unique-count s-tail s-tlen 16))
+                                         (tap-d  (if (dflash-block-engine? df)
+                                                   (dflash-engine-sample-tap-hamming-dist! df per?)
+                                                   -1))
+                                         (fresh? (fx>= tap-d 0))
+                                         (d-obs  (cond (fresh? tap-d)
+                                                       (per? 0)
+                                                       (else 64)))
+                                         ;; `ADS-DF-4b` + `ADS-SPEC-1`: Healthy diverse code/prose
+                                         ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
+                                         (rec?   (stability-loop-evidence-sound?
+                                                   per? fresh? exh? d-obs 6 uniq16 6))
+                                         (prog?  (and (not per?) (or (fx< s-tlen 16) (fx>= uniq16 6))))
+                                         (spec0  (fxmax 0 (fx- n-acc 1)))
+                                         (ev     ((.@ ds make-evidence)
+                                                  #f                  ;; legal-close?
+                                                  #f                  ;; eos-hazard-active?
+                                                  exh?                ;; innovation-exhausted? (real sensor!)
+                                                  rec?                ;; centered-recurrence?
+                                                  prog?               ;; ast-cursor-advanced? (real lexical diversity!)
+                                                  (if per? 2 (if rec? 1 0)) ;; sustained-loop-periods
+                                                  emitted             ;; recurrence-origin
+                                                  #t))                ;; has-matching-gdn-snap?
+                                         (rcpt   ((.@ ds step-wave!)
+                                                  stab ev
+                                                  d-obs: d-obs
+                                                  periodic-draft-span?: per?
+                                                  raw-draft-len: spec0))
+                                         (reg    ((.@ ds receipt-regime) rcpt))
+                                         (stop?  (or (eq? reg 'clean-stop-graceful)
+                                                     (eq? reg 'clean-stop-with-closure)))
+                                         (veto?  (or per? stop?
+                                                     (eq? reg 'rollback-excise-and-ban)
+                                                     (eq? reg 'forward-span-mask-and-ban)))
+                                         (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
+                                    (when (fx> cap-n 1)
+                                      ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
+                                    (when veto?
+                                      (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
+                                             (drop  (fx- n-acc cap-n))
+                                             (tgt-p (if (and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
+                                                      (let ((np (fxmax 0 (fx- cur-p drop))))
+                                                        (gpu-prog-set-pos! prog np)
+                                                        np)
+                                                      cur-p)))
+                                        (when (dflash-block-engine? df)
+                                          (dflash-engine-veto-periodic-loop! df tgt-p))))
+                                    (values cap-n stop?))))))
+                  (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
+                         (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))
+                         (next-da (fx+ d-acc spec-n)))
+                    (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
+                      (if (fx>= i eff-n)
+                        (begin
+                          (flush-wave!)
+                          (when stab
+                            ((.@ ds advance-egress!) stab em))
+                          (if stop-by-stability?
+                            (begin
+                              (fls! ws)
+                              (when (trace-jit-wave-bridge? tjb-opt)
+                                (trace-jit-bridge-flush-tail! tjb-opt))
+                              (vector em (fx+ waves 1) next-dp next-da
+                                      (flmax 0.01 (fl- (%now-ms) t0))))
+                            (lp (s32vector-ref acc (fx- eff-n 1))
+                                em (fx+ waves 1) next-dp next-da)))
+                        (let ((tk (s32vector-ref acc i)))
+                          (if (memv tk eos-ids)
+                            (begin
+                              (flush-wave!)
+                              (when stab
+                                ((.@ ds advance-egress!) stab em))
+                              (fls! ws)
+                              (when (trace-jit-wave-bridge? tjb-opt)
+                                (trace-jit-bridge-flush-tail! tjb-opt))
+                              (vector em (fx+ waves 1) next-dp next-da
+                                      (flmax 0.01 (fl- (%now-ms) t0))))
+                            (begin
+                              (emit-token! tk)
+                              (if (or (broken-fn) (stop-check-fn))
+                                (begin
+                                  (flush-wave!)
+                                  (when stab
+                                    ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                  (fls! ws)
+                                  (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
+                                          (flmax 0.01 (fl- (%now-ms) t0))))
+                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))

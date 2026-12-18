@@ -9,5 +9,5 @@
   "max-tap-count": 12,
   "layer-id-offset": 1,
   "min-net-gain-bps": 10300,
-  "max-obs-frac-bps": 3500
+  "max-obs-frac-bps": 5000
 }

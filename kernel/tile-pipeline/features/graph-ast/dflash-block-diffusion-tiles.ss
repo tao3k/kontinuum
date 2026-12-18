@@ -31,6 +31,7 @@
   DFlashFrSpecBlockScoreOp.
   DFlashFrSpecBlockCoalescedOp.
   DFlashFrSpecPackQ4GpuOp.
+  DFlashFrSpecPackQ6KToQ4GpuOp.
   DFlashBlockTopKEntropyOp.
   +dflash-block-op-catalog+
   emit-dflash-block-diffusion-tiles-ast)
@@ -594,9 +595,108 @@
           (set! (ref wq q_out) ,(pack2k 0 1))
           (set! (ref wq (+ q_out (u 1))) ,(pack2k 2 3))))))
 
+;; 7d. Indexed `Q6_K` `FR-Spec` -> K-Major `Q4_0_GPU` Tile Packer (`mg_dflash_pack_frspec_q6k_q4gpu`, `DF-7`):
+;;     Dequantizes `K_fr` indexed `Q6_K` LM-Head rows (`210 B / 256 cols`) ONCE into exact
+;;     `1,152 B` K-major `Q4_0_GPU` MMA tiles (`~25 MiB` for Gemma-4 `K_fr=16384, H=2816`)
+;;     so `mg_qmm_q4gpu_m8/m16` scores all `B_d <= 16` rows in `< 1 ms` instead of `~90-140 ms`!
+(.def (DFlashFrSpecPackQ6KToQ4GpuOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-frspec-q6k-to-q4gpu-tile-pack
+  op-kind: 'pack dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_dflash"
+  bm: 1 bn: 32 bk: 64 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  sram-bytes: 8448 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_pack_frspec_q6k_q4gpu"
+  .emit-ast:
+    (lambda (L)
+      (let* ((qsym (lambda (dk dn) (string->symbol (string-append "q" (number->string dk) (number->string dn)))))
+             (pack2k (lambda (ka kb)
+                       `(bit-or
+                          (bit-or (bit-or ,(qsym ka 0) (shl ,(qsym ka 1) (u 16)))
+                                  (bit-or (shl ,(qsym ka 2) (u 4)) (shl ,(qsym ka 3) (u 20))))
+                          (bit-or (bit-or (shl ,(qsym kb 0) (u 8)) (shl ,(qsym kb 1) (u 24)))
+                                  (bit-or (shl ,(qsym kb 2) (u 12)) (shl ,(qsym kb 3) (u 28))))))))
+        (tile-kernel-2d-tid L 'mg_dflash_pack_frspec_q6k_q4gpu
+          ((ro uchar W_lm 0) (ro uint frspec_ids 1) (rw uchar W_gpu 2)
+           (const uint K_fr 3) (const uint H 4))
+          (decl uint tn (gid-x))
+          (decl uint kp (gid-y))
+          (decl uint nt32 (shr (+ K_fr (u 31)) (int 5)))
+          (decl uint nk64 (shr H (int 6)))
+          (if (or (>= tn nt32) (>= kp nk64)) ((return)))
+          (decl ulong tidx (+ (* (call ulong tn) (call ulong nk64)) (call ulong kp)))
+          (decl (gptr-rw uchar) tbase (+ W_gpu (* tidx (ul 1152))))
+          (decl (gptr-rw uint) wq (cast (gptr-rw uint) tbase))
+          (decl (gptr-rw half) ws (cast (gptr-rw half) (+ tbase (ul 1024))))
+          (local-array float sW 2048)
+          (local-array float sInvD 64)
+          (decl ulong row_bytes (* (call ulong (shr H (int 8))) (ul 210)))
+          ;; Phase 1: Dequantize `32 x 64` Q6_K tile into SRAM `sW[r * 64 + c]`
+          (for (decl uint idx tid) (< idx (u 2048)) (+= idx (u 128))
+            (decl uint r (shr idx (int 6)))
+            (decl uint c (bit-and idx (u 63)))
+            (decl uint row (+ (shl tn (int 5)) r))
+            (if (>= row K_fr)
+              ((set! (ref sW idx) (f 0.0)))
+              ((decl uint tok (ref frspec_ids row))
+               (decl uint col (+ (shl kp (int 6)) c))
+               (decl uint sb (shr col (int 8)))
+               (decl uint in_sb (bit-and col (u 255)))
+               (decl uint half_i (shr in_sb (int 7)))
+               (decl uint in_h (bit-and in_sb (u 127)))
+               (decl uint quad (shr in_h (int 5)))
+               (decl uint l32 (bit-and in_h (u 31)))
+               (decl (gptr-ro uchar) p (+ (+ W_lm (* (call ulong tok) row_bytes)) (* (call ulong sb) (ul 210))))
+               (decl float d_sb (ld-f16 (+ p (u 208))))
+               (decl uint is_sc (+ (+ (shl half_i (int 3)) (shl quad (int 1))) (shr l32 (int 4))))
+               (decl float sc (call float (ref (cast-ro char (+ p (u 192))) is_sc)))
+               (decl uint ql_idx (+ (+ (shl half_i (int 6)) (shl (bit-and quad (u 1)) (int 5))) l32))
+               (decl uint ql_b (call uint (ref p ql_idx)))
+               (decl uint ql_n (?: (< quad (u 2)) (bit-and ql_b (u 15)) (shr ql_b (int 4))))
+               (decl uint qh_b (call uint (ref p (+ (+ (u 128) (shl half_i (int 5))) l32))))
+               (decl uint qh_n (bit-and (shr qh_b (shl quad (int 1))) (u 3)))
+               (decl int q6 (- (call int (bit-or ql_n (shl qh_n (int 4)))) (int 32)))
+               (set! (ref sW idx) (* (* d_sb sc) (call float q6))))))
+          (barrier)
+          ;; Phase 2: Compute 64 Q4_0 block scales (`2` 32-col blocks x `32` rows) & emit `ws`
+          (if (< tid (u 64))
+            ((decl uint kb (shr tid (int 5)))
+             (decl uint r  (bit-and tid (u 31)))
+             (decl uint base (+ (shl r (int 6)) (shl kb (int 5))))
+             (decl float amax (f 0.0))
+             (for (decl uint c (u 0)) (< c (u 32)) (++ c)
+               (decl float av (call fabs (ref sW (+ base c))))
+               (if (> av amax) ((set! amax av))))
+             (decl float d (/ amax (f 7.0)))
+             (set! (ref ws tid) (call half d))
+             (set! (ref sInvD tid) (?: (> d (f 1e-12)) (/ (f 1.0) d) (f 0.0)))))
+          (barrier)
+          ;; Phase 3: Quantize & pack K-major `Q4_0_GPU` nibbles (exact `DFlashFrSpecPackQ4GpuOp.` layout)
+          (decl uint nc4   (bit-and tid (u 7)))
+          (decl uint kg    (shr tid (int 3)))
+          (decl uint k_blk (shr tid (int 6)))
+          (decl uint col0  (+ (shl k_blk (int 5)) (shl (bit-and kg (u 7)) (int 2))))
+          (for-unroll (dn '(0 1 2 3))
+            (decl uint ,(%df-sym "q0" dn) (u 8))
+            (decl uint ,(%df-sym "q1" dn) (u 8))
+            (decl uint ,(%df-sym "q2" dn) (u 8))
+            (decl uint ,(%df-sym "q3" dn) (u 8))
+            (scope
+              (decl uint r (+ (shl nc4 (int 2)) (u ,dn)))
+              (decl float invd (ref sInvD (+ (shl k_blk (int 5)) r)))
+              (decl uint row_c (+ (shl r (int 6)) col0))
+              (for-unroll (dk '(0 1 2 3))
+                (set! ,(qsym dk dn)
+                      (call uint (call clamp (+ (call rint (* (ref sW (+ row_c (u ,dk))) invd)) (f 8.0))
+                                             (f 0.0) (f 15.0)))))))
+          (decl uint q_out (shl tid (u 1)))
+          (set! (ref wq q_out) ,(pack2k 0 1))
+          (set! (ref wq (+ q_out (u 1))) ,(pack2k 2 3))))))
+
 ;; 8. Parallel `B_d`-Row Top-2 + Shannon Entropy Reduction (`mg_dflash_block_topk_entropy_b`):
 ;;    `gx = B_d`, `bx = 256`: writes `out_toks[r*2..r*2+1]` and `out_meta[r*4..r*4+3]`
 ;;    (`[p0, p1, H_bits, margin]`), `<= 256 B` total host readback!
+;;    Supports fused lossless `softcap` (`> 0.0`) so `Q4_0_GPU` MMA logits preserve exact Gemma-4 softcap!
 (.def (DFlashBlockTopKEntropyOp. self [TileOpBase.])
   op-family: 'dflash-block-diffusion
   feature-name: 'dflash-parallel-draft
@@ -622,7 +722,10 @@
         (decl float v0 (neg (f 1e+30))) (decl uint i0 (u 0))
         (decl float v1 (neg (f 1e+30))) (decl uint i1 (u 0))
         (for (decl uint i tid) (< i K_fr) (+= i (u 256))
-          (decl float v (ref logits (+ lbase (call ulong i))))
+          (decl float raw_v (ref logits (+ lbase (call ulong i))))
+          (decl float v (?: (> softcap (f 0.0))
+                            (* softcap (call tanh (call clamp (/ raw_v softcap) (neg (f 20.0)) (f 20.0))))
+                            raw_v))
           (if (> v v0)
             ((set! v1 v0) (set! i1 i0) (set! v0 v) (set! i0 i))
             ((if (> v v1) ((set! v1 v) (set! i1 i))))))
@@ -693,6 +796,7 @@
     (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q6_k qname: "q6_k")
     (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q8_0 qname: "q8_0")
     DFlashFrSpecPackQ4GpuOp.
+    DFlashFrSpecPackQ6KToQ4GpuOp.
     DFlashBlockTopKEntropyOp.))
 
 (def (emit-dflash-block-diffusion-tiles-ast (L MetalTileLowering.))

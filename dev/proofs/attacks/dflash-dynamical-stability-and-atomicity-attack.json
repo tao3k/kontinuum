@@ -1,0 +1,158 @@
+{
+  "attack_catalog_id": "dflash-dynamical-stability-and-atomicity-v1",
+  "component": "runtime/epistemic-collapse + runtime/dynamical-stability + runtime/residency",
+  "lean_proof": "dev/proofs/lean/Wavefront/DFlashDynamicalStabilityAndAtomicitySafety.lean",
+  "quint_spec": "dev/proofs/quint/dflash_dynamical_stability_and_atomicity_spec.qnt",
+  "scheme_targets": [
+    "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+    "runtime/epistemic-collapse/dflash-block-drafter.ss",
+    "runtime/residency/features/idwr-mesh/wave-session-runner.ss",
+    "runtime/residency/features/idwr-mesh/full-rt-rpc.ss"
+  ],
+  "backward_search_counterexamples": [
+    {
+      "id": "RED-NEG-DF-ADS-1",
+      "law": "ADS-DF-1",
+      "title": "Abliterated periodic limit cycle yields 16/16 DFlash acceptance (H->0), tricking raw DF-4 into 16x loop amplification and emp-p-ewma inflation",
+      "bad_state": { "raw_el_bps": 160000, "tau_bps": 13500, "obs_bps": 2800, "periodic_loop": true },
+      "expected_outcome": "noveltyFilteredDflashNetGain = false (periodic drafts vetoed/clamped before verify & emp-p-ewma)",
+      "lean_theorem": "red_neg_df_ads1_loop_amplification_refuted",
+      "quint_invariant": "invNoveltyFilteredNetGain"
+    },
+    {
+      "id": "RED-NEG-DF-ADS-2a",
+      "law": "ADS-DF-2",
+      "title": "Stability rollback without rewinding DFlash internal KV poisons subsequent DFlash drafts with excised loop tokens",
+      "bad_state": { "kv_pos": 120, "dflash_base": 100, "dflash_ctx": 20, "rollback_to": 108 },
+      "expected_outcome": "dflashCoordRollback clamps dflash_base + dflash_ctx = 108 and syncs dflashEpoch = kvEpoch",
+      "lean_theorem": "red_neg_df_ads2a_dflash_kv_poisoning_refuted",
+      "quint_invariant": "invTripleStateCoordAtomicity"
+    },
+    {
+      "id": "RED-NEG-DF-ADS-2b",
+      "law": "ADS-DF-2",
+      "title": "Legacy relative clamp (ctx > targetPos) fails to roll back DFlash when multi-turn basePos > 0 (base=2000, ctx=30, targetPos=1950)",
+      "bad_state": { "dflash_base": 2000, "dflash_ctx": 30, "target_pos": 1950 },
+      "expected_outcome": "legacyRelativeRollbackEndPos = 2030 > 1950 refuted; coordRollback resets dflash_base=1950, dflash_ctx=0, tapValid=false",
+      "lean_theorem": "red_neg_df_ads2b_relative_vs_absolute_coord_refuted",
+      "quint_invariant": "invTripleStateCoordAtomicity"
+    },
+    {
+      "id": "RED-NEG-DF-ADS-3",
+      "law": "ADS-DF-3",
+      "title": "Calling stability-bridge-step-wave! AFTER emit-token! leaks all 16 DFlash loop tokens past causal egress frontier",
+      "bad_state": { "n_acc": 16, "trunc_len": 2, "pre_egress_check": false },
+      "expected_outcome": "preEgressCheck = true strictly bounds emitted tokens <= trunc_len (2)",
+      "lean_theorem": "red_neg_df_ads3_post_egress_leak_refuted",
+      "quint_invariant": "invPreEgressOrder"
+    },
+    {
+      "id": "RED-NEG-DF-ADS-4",
+      "law": "ADS-DF-4",
+      "title": "Launching extra forward wave or CPU layer sync for phase-space residual observation violates Maxwell's Demon ADS-2a",
+      "bad_state": { "dflash_tap_shared": true, "extra_forward_waves": 1, "cpu_layer_syncs": 0 },
+      "expected_outcome": "Shared 1-CB residual tap requires extraForwardWaves = 0 and cpuLayerSyncs = 0",
+      "lean_theorem": "red_neg_df_ads4_extra_sync_observer_refuted",
+      "quint_invariant": "invTapFusionZeroSync"
+    },
+    {
+      "id": "RED-NEG-DF-5",
+      "law": "DF-5",
+      "title": "Static DFlash ctx_len permanently shuts off speculation at ctx_len >= 1008 (max_ctx=1024, block_size=16) on 4K/8K sessions",
+      "bad_state": { "kv_pos": 4096, "dflash_base": 3088, "dflash_ctx": 1008, "g": 8, "max_ctx": 1024 },
+      "expected_outcome": "RoPE-coherent epoch rebase resets dflash_base=4096, dflash_ctx=8, rope_drift=0, keeping DFlash alive forever",
+      "lean_theorem": "red_neg_df5_1024_silent_death_refuted",
+      "quint_invariant": "invDFlashInfiniteLiveness"
+    },
+    {
+      "id": "RED-NEG-CB-ATOM-1",
+      "law": "CB-ATOM-1",
+      "title": "Mutating c4, topic-lifecycle, and emmu-org-gql BEFORE residency circuit-breaker check leaks open turn state on -99 denial",
+      "bad_state": { "breaker_admitted": false, "topic_open_depth": 0, "emmu_fold_epoch": 3 },
+      "expected_outcome": "Pre-mutation fail-closed breaker admission preserves exact postDenyState == preTurnState",
+      "lean_theorem": "red_neg_cb_atom1_pre_breaker_leak_refuted",
+      "quint_invariant": "invBreakerAtomicity"
+    },
+    {
+      "id": "RED-NEG-CB-ATOM-2",
+      "law": "CB-ATOM-2",
+      "title": "Mid-turn prefill abort (ntoks <= 0) without matched topic-lifecycle-commit-turn! #f leaves dangling lifecycle and stale DFlash coords",
+      "bad_state": { "breaker_admitted": true, "prefill_ok": false, "dflash_base": 120, "dflash_ctx": 32, "kv_pos": 100 },
+      "expected_outcome": "Matched cleanup leaves topicOpenDepth = 0 and clamps dflashBase + dflashCtx = 100",
+      "lean_theorem": "red_neg_cb_atom2_prefill_abort_cleanup_refuted",
+      "quint_invariant": "invBreakerAtomicity"
+    },
+    {
+      "id": "RED-NEG-DF-ADS-4b",
+      "law": "ADS-DF-4b",
+      "title": "Reading stale unchanged 1-CB tap buffer on B=1 cached tape emits counterfeit d_obs=0 and triggers false rollback",
+      "bad_state": { "tap_write_epoch": 5, "last_sampled_epoch": 5, "tap_dist": 0 },
+      "expected_outcome": "tapSampleFresh = false -> observer returns unavailable (-1), zero false recurrence",
+      "lean_theorem": "red_neg_df_ads4b_stale_tap_false_stop_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-SPEC-1",
+      "law": "ADS-SPEC-1",
+      "title": "Healthy C struct manual generation (Probe 3) falsely halted mid-sentence when adjacent residual closeness conflated with loop",
+      "bad_state": { "periodic_surface": false, "unique_window_tokens": 11, "min_unique": 6, "tap_dist": 0 },
+      "expected_outcome": "stabilityLoopEvidenceSound = false -> zero false stops on healthy diverse code",
+      "lean_theorem": "red_neg_spec1_healthy_c_struct_false_stop_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-6",
+      "law": "DF-6",
+      "title": "Full-vocab mg_lmhead_amx hijacking Gemma-4 Q6_K (V=262144 vs K_fr=16384) burns 140 ms/draft and causes 100% AR-7 blocking",
+      "bad_state": { "vocab_size": 262144, "k_fr": 16384, "has_frspec_blk": true },
+      "expected_outcome": "dflashPreferFrspecOverFullAmx = true -> selects 16x smaller coalesced FR-Spec block kernel",
+      "lean_theorem": "red_neg_df6_gemma4_full_amx_hijack_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-SPEC-2",
+      "law": "ADS-SPEC-2",
+      "title": "Allowing p=1, reps=2 (2-token span) causes C struct column alignment spaces and hex 0x00 to trigger false rollbacks/stop",
+      "bad_state": { "period": 1, "actual_repeats": 6, "min_repeats": 2, "min_span_tokens": 12 },
+      "expected_outcome": "periodicSpanAdmissible = false for p=1 reps=2..6; true for real p=4 reps=3 (12 tokens)",
+      "lean_theorem": "red_neg_spec2_c_alignment_spaces_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-7",
+      "law": "DF-7",
+      "title": "Legacy Q4_0-only & softcap==0 FR-Spec packer guard excludes Gemma-4 Q6_K (softcap=30.0), leaving scalar 90-112ms draft LM-head",
+      "bad_state": { "lm_dtype": 14, "hidden_dim": 2816, "k_fr": 16384, "softcap": 30.0 },
+      "expected_outcome": "dflashFrSpecQ4GpuPackAdmissible = true; 25 MiB Q4_0_GPU MMA tiles + fused topk softcap",
+      "lean_theorem": "red_neg_df7_legacy_q40_only_excludes_gemma4_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-9",
+      "law": "DF-9",
+      "title": "layer-id-offset=0 taps layer tid-1 instead of HF hidden_states[tid+1]=layer tid, collapsing multi-token acceptance",
+      "bad_state": { "target_layer_id": 1, "id_offset": 0, "num_target_layers": 30 },
+      "expected_outcome": "dflashTapLayerIndexAligned = true iff id_offset = 1",
+      "lean_theorem": "red_neg_df9_off_by_one_tap_offset0_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-10",
+      "law": "DF-10",
+      "title": "Naive prefix [0..16383] FR-Spec omits Gemma-4 single-byte ASCII punctuation (236764 comma, 236761 period, 236768 paren) and post-warmup repacking re-triggers 103ms cold Wave-0",
+      "bad_state": { "k_fr": 16384, "max_single_byte_token_id": 236764, "byte_slots": 0 },
+      "expected_outcome": "dflashFrSpecShortlistComplete requires >=256 byte slots + balanced ASCII/CJK packed prior to DF-8b warmup",
+      "lean_theorem": "red_neg_df10_naive_prefix_misses_gemma4_ascii_punct_refuted",
+      "quint_invariant": "invHealthySpecificityAndRoofline"
+    },
+    {
+      "id": "RED-NEG-DF-11",
+      "law": "DF-11",
+      "title": "Legacy B>16 => 1-row tap grid mismatches mg_eagle_tap_copy_b copy_rows=min(B,max_rows), writing stale row B-16 into dst[0] and starving prefill grounding to 1 token",
+      "bad_state": { "prefill_batch_B": 26, "tap_max_rows": 16, "legacy_grid_rows": 1 },
+      "expected_outcome": "tapGridRows = min(B, 128) and dflashPrefillGroundPlan grounds full prompt tail with newBase + newCtx = kvPos",
+      "lean_theorem": "red_neg_df11_b_gt_16_grid_mismatch_and_1row_starvation_refuted",
+      "quint_invariant": "invTripleStateCoordAtomicity"
+    }
+  ]
+}

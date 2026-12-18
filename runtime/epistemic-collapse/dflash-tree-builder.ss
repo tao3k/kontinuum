@@ -60,8 +60,9 @@
                  (el2   (fl+ el pi2))
                  (tau-b (flmax 1.0 (:- (tau-fn (fx+ k 1)) :flonum)))
                  (gain  (fl/ el2 (fl+ tau-b c-obs))))
-            (if (and (entropy-observer-admissible? c-obs el2 tau-b max-obs-frac)
-                     (fl> gain best-g))
+            ;; Exact Lean `DF-4` net-gain admission: `c_obs <= max_obs_frac` AND
+            ;; `E[L(k)] / (tau(k+1) + c_obs) > 1.0 + eps` (no double `(E[L]-1)/E[L]` penalty).
+            (if (and (fl<= c-obs max-obs-frac) (fl> el2 1.0) (fl> gain best-g))
               (lp (fx+ k 1) pi2 el2 k gain el2)
               (lp (fx+ k 1) pi2 el2 best-k best-g best-el))))))))
 
@@ -173,8 +174,9 @@
                            (br-k  (s32vector-ref node-br (fx- k 1)))
                            (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
                            (gain  (fl/ el-k (fl+ tau-b c-obs))))
-                      (if (and (entropy-observer-admissible? c-obs el-k tau-b max-obs-frac)
-                               (fl> gain best-g))
+                      ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
+                      ;; `E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (never double-penalizes positive-ROI drafts).
+                      (if (and (fl<= c-obs max-obs-frac) (fl> el-k 1.0) (fl> gain best-g))
                         (lp (cdr ks) k gain el-k br-k)
                         (lp (cdr ks) best-k best-g best-el best-br)))))))))))))
 

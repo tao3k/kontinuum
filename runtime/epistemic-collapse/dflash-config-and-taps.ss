@@ -36,6 +36,17 @@
   dflash-effective-max-ram-mb
   dflash-ram-budget-admissible?
   dflash-net-gain-admissible?
+  dflash-novelty-filtered-net-gain-admissible?
+  dflash-coord-rollback-plan
+  dflash-ground-rebase-needed?
+  dflash-prefer-frspec-over-full-amx?
+  dflash-frspec-q4gpu-pack-admissible?
+  dflash-tap-layer-index-aligned?
+  dflash-frspec-shortlist-complete?
+  dflash-tap-grid-rows
+  dflash-prefill-ground-plan
+  dflash-tap-sample-fresh?
+  stability-loop-evidence-sound?
   (struct-out dflash-checkpoint-config)
   dflash-read-sibling-config
   discover-dflash-layer-taps
@@ -89,6 +100,130 @@
                                   (min-gain-bps : :fixnum) (max-obs-bps : :fixnum)) => :boolean
   (and (fx> tau-bps 0) (fx>= obs-bps 0) (fx<= obs-bps max-obs-bps)
        (> (* el-bps 10000) (* min-gain-bps (+ tau-bps obs-bps)))))
+
+;; Pure `ADS-DF-1` novelty-filtered effective net-gain guard (bound 1-to-1 with
+;; `DFlashDynamicalStabilityAndAtomicitySafety.lean`: `noveltyFilteredDflashNetGain`).
+;; Any periodic loop wave clamps effective acceptance to `<= 10000 bps` (1 anchor token),
+;; strictly refuting 16x abliterated limit-cycle speculative amplification.
+(def (dflash-novelty-filtered-net-gain-admissible?
+       (raw-el-bps : :fixnum) (non-periodic-el-bps : :fixnum)
+       (tau-bps : :fixnum) (obs-bps : :fixnum)
+       (min-gain-bps : :fixnum) (max-obs-bps : :fixnum)
+       (periodic-loop? : :boolean)) => :boolean
+  (let ((eff-el (if periodic-loop?
+                  (fxmin non-periodic-el-bps 10000)
+                  (fxmin raw-el-bps non-periodic-el-bps))))
+    (and (fx> tau-bps 0) (fx>= obs-bps 0) (fx<= obs-bps max-obs-bps)
+         (> (* eff-el 10000) (* min-gain-bps (+ tau-bps obs-bps))))))
+
+;; Pure `ADS-DF-2` coordinate-aligned rollback planner (bound 1-to-1 with
+;; `dflashCoordRollback`): maps `(base-pos, ctx-len, target-pos)` to
+;; `(values new-base new-ctx keep-tap?)` preserving `new-base + new-ctx <= target-pos`.
+(def (dflash-coord-rollback-plan (base-pos : :fixnum) (ctx-len : :fixnum) (target-pos : :fixnum))
+  (let ((tp (fxmax 0 target-pos))
+        (bp (fxmax 0 base-pos))
+        (cl (fxmax 0 ctx-len)))
+    (cond
+      ((fx< tp bp)            (values tp 0 #f))
+      ((fx< tp (fx+ bp cl))   (values bp (fx- tp bp) (fx> tp 0)))
+      (else                   (values bp cl (fx> tp 0))))))
+
+;; Pure `DF-5` RoPE-coherent sliding epoch rebase trigger (bound 1-to-1 with
+;; `dflashGroundWithRebase`): triggers clean rebase before `ctx + g + block > max-ctx`.
+(def (dflash-ground-rebase-needed? (ctx-len : :fixnum) (g : :fixnum)
+                                   (block-size : :fixnum) (max-ctx : :fixnum)) => :boolean
+  (and (fx> block-size 0)
+       (fx<= (fx* 2 block-size) max-ctx)
+       (fx> (fx+ (fx+ (fxmax 0 ctx-len) (fxmax 0 g)) block-size) max-ctx)))
+
+;; Pure `DF-6` vocab-ratio roofline selection law (bound 1-to-1 with
+;; `dflashPreferFrspecOverFullAmx`): when `has-frspec-blk?` and `vocab > 2 * k-fr`
+;; (e.g. Gemma-4 `262144 > 32768`, 16x LM-head weight ratio), select coalesced `FR-Spec`
+;; instead of full-vocab `mg_lmhead_amx`.
+(def (dflash-prefer-frspec-over-full-amx? (vocab-size : :fixnum) (k-fr : :fixnum)
+                                          (has-frspec-blk? : :boolean)) => :boolean
+  (and has-frspec-blk? (fx> k-fr 0) (fx> vocab-size (fx* 2 k-fr))))
+
+;; Pure `DF-7` multi-dtype `FR-Spec -> Q4_0_GPU` MMA packing guard (bound 1-to-1 with
+;; `dflashFrSpecQ4GpuPackAdmissible`): admits both `Q4_0 (2)` and `Q6_K (14)` LM-heads
+;; regardless of `softcap` (`softcap` is applied losslessly inside `mg_dflash_block_topk_entropy_b`).
+(def (dflash-frspec-q4gpu-pack-admissible? (lm-dtype : :fixnum) (hidden-dim : :fixnum)
+                                           (k-fr : :fixnum) (has-packer? : :boolean)
+                                           (has-mma? : :boolean)) => :boolean
+  (and (or (fx= lm-dtype 2) (fx= lm-dtype 14))
+       (fx> hidden-dim 0)
+       (fx= (fxmodulo hidden-dim 64) 0)
+       (fx> k-fr 0)
+       has-packer?
+       has-mma?))
+
+;; Pure `DF-9` target layer tap offset coherence (bound 1-to-1 with `dflashTapLayerIndexAligned`):
+;; HF `hidden_states[tid + 1]` is 0-indexed layer `tid`, so `tid - 1 + id-offset == tid` iff `id-offset == 1`.
+(def (dflash-tap-layer-index-aligned? (tid : :fixnum) (id-offset : :fixnum) (num-layers : :fixnum)) => :boolean
+  (and (fx> tid 0) (fx< tid num-layers)
+       (fx= (fx+ (fx- tid 1) id-offset) tid)))
+
+;; Pure `DF-10` byte-complete ranked bilingual `FR-Spec` shortlist admission (bound 1-to-1 with
+;; `dflashFrSpecShortlistComplete`): ensures all 256 single-byte ASCII/punctuation tokens are
+;; covered (even when SentencePiece puts them at `236700+`) and packed BEFORE `DF-8b` warmup.
+(def (dflash-frspec-shortlist-complete?
+       (k-fr : :fixnum) (byte-slots : :fixnum) (ascii-slots : :fixnum)
+       (cjk-slots : :fixnum) (pinned-slots : :fixnum) (packed-before-warmup? : :boolean)) => :boolean
+  (and (fx>= byte-slots 256)
+       (fx> ascii-slots 0)
+       (fx> cjk-slots 0)
+       (fx<= (fx+ (fx+ byte-slots ascii-slots) (fx+ cjk-slots pinned-slots)) k-fr)
+       packed-before-warmup?))
+
+;; Pure `DF-11a` tap capture grid-kernel row parity (bound 1-to-1 with `dflashTapGridRows`):
+;; launch `min(B, tap-max-rows)` rows matching `mg_eagle_tap_copy_b` `copy_rows = min(B, max_rows)`.
+(def (dflash-tap-grid-rows (B : :fixnum) (tap-max-rows : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 B) (fxmax 0 tap-max-rows)))
+
+;; Pure `DF-11b` prefill multi-row tail grounding planner (bound 1-to-1 with `dflashPrefillGroundPlan`):
+;; returns `(values new-base new-ctx row-start ground-n rebased?)` restoring `new-base + new-ctx == kv-pos`.
+(def (dflash-prefill-ground-plan
+       (base-pos : :fixnum) (ctx-len : :fixnum) (kv-pos : :fixnum)
+       (last-tap-rows : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum))
+  (let* ((bp (fxmax 0 base-pos))
+         (cl (fxmax 0 ctx-len))
+         (kp (fxmax 0 kv-pos))
+         (tr (fxmax 0 last-tap-rows))
+         (abs-end (fx+ bp cl)))
+    (if (or (fx<= kp abs-end) (fx<= tr 0) (fx<= max-ctx block-size))
+      (values bp cl 0 0 #f)
+      (let ((gap (fx- kp abs-end))
+            (max-span (fx- max-ctx block-size)))
+        (if (and (fx<= gap tr) (fx<= (fx+ cl gap) max-span))
+          (values (if (fx= cl 0) (fx- kp gap) bp)
+                  (fx+ cl gap)
+                  (fx- tr gap)
+                  gap
+                  #f)
+          (let ((g (fxmin tr (fxmin kp max-span))))
+            (values (fx- kp g) g (fx- tr g) g #t)))))))
+
+;; Pure `ADS-DF-4b` tap freshness guard (bound 1-to-1 with `tapSampleFresh`):
+;; prevents counterfeit `d_obs = 0` from reading an unchanged cached tap buffer.
+(def (dflash-tap-sample-fresh? (tap-write-epoch : :fixnum) (last-sampled-epoch : :fixnum)) => :boolean
+  (fx> tap-write-epoch last-sampled-epoch))
+
+;; Pure `ADS-SPEC-1` specificity / non-interference guard (bound 1-to-1 with
+;; `stabilityLoopEvidenceSound`): healthy non-periodic diverse token windows NEVER
+;; fire false rollbacks/stops solely from 1-step residual closeness.
+(def (stability-loop-evidence-sound?
+       (periodic-surface? : :boolean)
+       (tap-fresh? : :boolean)
+       (info-exhausted? : :boolean)
+       (tap-dist : :fixnum)
+       (max-tap-rec-dist : :fixnum)
+       (unique-window-tokens : :fixnum)
+       (min-unique-for-healthy : :fixnum)) => :boolean
+  (or periodic-surface?
+      (and tap-fresh?
+           (fx<= tap-dist max-tap-rec-dist)
+           info-exhausted?
+           (fx< unique-window-tokens min-unique-for-healthy))))
 
 (defstruct dflash-checkpoint-config
   ((target-layer-ids : :list)

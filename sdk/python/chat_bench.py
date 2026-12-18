@@ -616,10 +616,25 @@ def _print_acceleration_summary(base_url: str) -> None:
         )
     pw = accel.get("prewired_moe")
     if isinstance(pw, dict):
+        ir_tag = (
+            f", inram=(pf={pw.get('inram_1cb_prefill', 0)}, dec={pw.get('inram_1cb_decode', 0)}, "
+            f"gg={pw.get('inram_1cb_verify_gg', 0)})"
+            if pw.get("inram_strided")
+            else ""
+        )
         parts.append(
             f"pw=(hot={pw.get('live_hot', 0)}/{pw.get('be_env_cap', 0)}, "
             f"sb={pw.get('sb_hits', 0)}/{pw.get('sb_hits', 0) + pw.get('sb_misses', 0)}, "
-            f"ev={pw.get('evictions', 0)})"
+            f"ev={pw.get('evictions', 0)}, stg={pw.get('stage_copies', 0)}{ir_tag})"
+        )
+    df = accel.get("dflash")
+    if isinstance(df, dict):
+        parts.append(
+            f"dflash=(w={df.get('has_weights', False)}, blk={df.get('total_blocks', 0)}, "
+            f"prop={df.get('total_proposed', 0)}, ctx={df.get('ctx_len', 0)}, "
+            f"reb={df.get('ctx_rebases', 0)}, lv={df.get('loop_vetoes', 0)}, "
+            f"eblk={df.get('entropy_blocked', 0)}, el={df.get('last_el', 0)}, "
+            f"ms={df.get('last_draft_ms', 0)})"
         )
     em = accel.get("emmu_org_gql")
     if isinstance(em, dict):

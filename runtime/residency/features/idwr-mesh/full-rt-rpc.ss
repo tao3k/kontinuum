@@ -335,6 +335,7 @@
                                  (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
                                (lambda ()
                                  (model-session-reset! rt)
+                                 (full-rt-wave-session-rollback-dflash! prog 0)
                                  (set! (full-rt-worker-ctx-live-kv-rev st) '())
                                  (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
                           (pdrv
@@ -529,6 +530,16 @@
                                           (lambda () (resolve-decode-strategy strat-nm)))))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
               (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
+              ;; `CB-ATOM-1`: Fail-closed residency circuit-breaker admission STRICTLY BEFORE
+              ;; mutating `c4-rewriter-stack`, `topic-lifecycle`, or `emmu-org-gql` so a denied
+              ;; wave leaves `postDenyState == preTurnState` with zero half-open turn leaks!
+              (if (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget)))
+                (begin
+                  (display "[full-rt-worker] stream pre-turn breaker denied (CB-ATOM-1 zero-mutation)\n" (host-console-error-port))
+                  (force-output (host-console-error-port))
+                  (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list 2 99)) 0 64 conn)
+                  (force-output conn))
+              (let ((topic-open? #f))
               (let ((c4-pre (full-rt-worker-ctx-c4-stack st))) (when (c4-rewriter-stack? c4-pre) (c4-rewriter-stack-on-turn-reset! c4-pre)))
               ;; Free-topic automatic `:gerbil-ascent` Remove & topic-recall Expand before prefill Layer 0.
               (let ((rt-pre (full-rt-worker-ctx-rt st)))
@@ -547,7 +558,8 @@
                     ;; SB-14: Never block live turn TTFT with synchronous 4.5s DFlash safetensors load (loaded in warm/quiescent).
                     (topic-lifecycle-begin-turn!
                       prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
-                      tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1))))
+                      tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
+                    (set! topic-open? #t))))
               (let* ((rt-pre0 (full-rt-worker-ctx-rt st))
                      (em-st   (or (full-rt-worker-ctx-emmu-org-gql st) (let ((ns (%feat idwr-context-folding create-state))) (set! (full-rt-worker-ctx-emmu-org-gql st) ns) ns)))
                      (mseq0   (if rt-pre0 (:- (gpu-prog-max-seq (model-session-graph rt-pre0)) :fixnum) 8192))
@@ -568,6 +580,13 @@
                        (rss0 (quotient (host-os-port-footprint-kb) 1024)))
                   (if (<= ntoks 0)
                     (begin
+                      ;; `CB-ATOM-2`: Matched abort cleanup closes `topic-lifecycle` and
+                      ;; aligns `DFlash` coordinates to `gpu-prog-pos` (`topicOpenDepth = 0`).
+                      (when topic-open?
+                        (topic-lifecycle-commit-turn! prog #f
+                          sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))
+                          topic-sediment-path: (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))
+                      (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
                       (display "[full-rt-worker] stream begin-chat failed ntoks=" (host-console-error-port))
                       (display ntoks (host-console-error-port))
                       (newline (host-console-error-port))
@@ -761,7 +780,7 @@
                                   (when (and pdrv-q (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q)) (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                     (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4))))
                               (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                                (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))
+                                (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal

@@ -830,6 +830,39 @@
         "mesh-gateway-apply-stability-and-stream!",
         "stability-bridge-advance-egress!"
       ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "dflash-dynamical-stability-joint-atomicity-wiring",
+      "domain": "scientific-code-engineering",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "kernel/tile-pipeline/features/graph-ast",
+        "runtime/epistemic-collapse",
+        "runtime/residency/features/idwr-mesh"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "dflash-novelty-filtered-net-gain-admissible?",
+        "dflash-coord-rollback-plan",
+        "dflash-ground-rebase-needed?",
+        "dflash-prefer-frspec-over-full-amx?",
+        "dflash-frspec-q4gpu-pack-admissible?",
+        "dflash-tap-layer-index-aligned?",
+        "dflash-frspec-shortlist-complete?",
+        "dflash-tap-grid-rows",
+        "dflash-prefill-ground-plan",
+        "dflash-engine-set-frspec-shortlist!",
+        "dflash-engine-sync-prefill-context!",
+        "mg_dflash_pack_frspec_q6k_q4gpu",
+        "dflash-tap-sample-fresh?",
+        "stability-loop-evidence-sound?",
+        "dflash-engine-veto-periodic-loop!",
+        "dflash-engine-sample-tap-hamming-dist!",
+        "full-rt-wave-session-rollback-dflash!",
+        "CB-ATOM-1"
+      ]
     }
   ]
 }
