@@ -15,4 +15,7 @@
         "frontier-tiered-and-cuda-oracles"
         "spec-and-looped-oracles"
         "spec-batch-oracles"
-        "tokenizer-and-ternary-oracles")))
+        "tokenizer-and-ternary-oracles"
+        "types"
+        "objects"
+        "interface")))

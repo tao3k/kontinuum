@@ -8,6 +8,9 @@
   BPE Tokenizer Teardown.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace InferenceExecutionPolicySafety
 
 -- ============================================================================
@@ -539,5 +542,16 @@ theorem inferenceExecutionPolicyMasterSafety
   · exact (blueTeamFencedRollbackRestoresCleanParity pso).1
   · exact (blueTeamRollbackInvalidatesPriorEvalEpoch pso).1
   · exact blueTeamAtomicSwapDestroyIgnoresReloadedForeignCell tokEntry tokHandle hcellDiff
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeInferenceExecutionPolicySafetyEntry
+  proves: [
+    blueTeamAtomicSwapDestroySecondCallIsNoOp,
+    blueTeamColdNoveltyAlwaysEnforcesZeroUlp,
+    redTeamZeroUlpDowngradeImpossibleInColdNovelty,
+    inferenceExecutionPolicyMasterSafety
+  ]
 
 end InferenceExecutionPolicySafety

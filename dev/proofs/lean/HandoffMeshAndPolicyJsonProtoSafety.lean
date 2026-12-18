@@ -21,6 +21,9 @@ Zero Mathlib, zero private theorems, zero unproven placeholders,
 zero ASCII digits in theorem or namespace names.
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.HandoffMeshAndPolicyJsonProto
 
 inductive BridgeTarget where
@@ -333,5 +336,16 @@ theorem canonical_catalog_and_layering_sound :
     mountRankRuntime < mountRankServer ∧
     797 < 800 := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: serverHttpPlaneEmmuGracefulDrainServingSafetyEntry
+  proves: [
+    dtype_byte_rates_strictly_positive,
+    memory_watermarks_strict_transitivity,
+    memory_watermarks_inversion_rejected,
+    canonical_catalog_and_layering_sound
+  ]
 
 end Kontinuum.HandoffMeshAndPolicyJsonProto

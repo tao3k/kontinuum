@@ -8,4 +8,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("core")))
+      '("core"
+        "types"
+        "objects"
+        "interface")))

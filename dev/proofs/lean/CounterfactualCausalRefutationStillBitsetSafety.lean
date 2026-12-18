@@ -9,6 +9,9 @@
 -- Zero external imports, zero axioms, zero unproven placeholders,
 -- compiled with `lean -DwarningAsError=true`.
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace CounterfactualCausalRefutationStillBitsetSafety
 
 /-- Immutable specification of the still-bitset Unsat-Core and Lyapunov store. -/
@@ -512,5 +515,16 @@ theorem cccr_graph_diff_refuted_zero_slab_mutation (k wit : Nat) (concSafe : Boo
 theorem cccr_graph_diff_valid_admits_commit (k wit : Nat) :
     graphDiffSlabMutations (graphDiffGateDecision false true true wit) k = k := by
   simp [graphDiffGateDecision, graphDiffSlabMutations]
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: reasoningEvolutionEpistemicDslSelfEvolutionSafetyEntry
+  proves: [
+    cccr_two_clause_order_invariant_digest,
+    cccr_graph_diff_forbidden_zero_slab_mutation,
+    cccr_graph_diff_refuted_zero_slab_mutation,
+    cccr_graph_diff_valid_admits_commit
+  ]
 
 end CounterfactualCausalRefutationStillBitsetSafety

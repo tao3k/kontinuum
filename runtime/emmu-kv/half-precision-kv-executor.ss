@@ -5,22 +5,24 @@
 ;;; Gerbil-Scheme Native FP16 Plane-B KV 2D (4-Batch x 2-QHead = 8-Way)
 ;;; Fused EMMU Super32 Executor (`runtime/emmu-kv/half-precision-kv-executor.ss`, ADR-0101).
 ;;;
+;;; Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
+;;; and `docs/40-49-specs/41.01-emmu-kv-memory-and-residency.org`.
 ;;; Layer Rank 2 (strictly above `runtime/substrate-bridge` [1] and C Substrate [0];
-;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports).
+;;; zero reverse imports from `server/`, zero umbrella `csrc/ffi` imports,
+;;; zero unused transitive imports).
 ;;; Strictly ZERO `:t`/`:Any`, ZERO blocking thread sleeps, ZERO env overrides.
 
-(import
- :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-        :tao3k/kontinuum/std/ops/simd-kernels
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
-        :tao3k/kontinuum/runtime/emmu-kv/wave-engine
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
-        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler 
         :tao3k/kontinuum/std/contracts/substrate-isa-caps-port-capability
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
-(export emmu-fp16-kv-2d-plan
+(export HalfPrecisionKvExecutorContract.
+        half-precision-kv-executor-sealed?
+        emmu-fp16-kv-2d-plan-valid?
+        emmu-fp16-kv-2d-plan
         make-emmu-fp16-kv-2d-plan
         emmu-fp16-kv-2d-plan?
         emmu-fp16-kv-2d-plan-batch-size
@@ -84,9 +86,10 @@
                (fx>= n-blocks 1) (fx<= n-blocks 1024)
                (fx>= blk-tokens 1)
                (fx>= head-dim 16) (fx<= head-dim 256) (fx= (fxand head-dim 15) 0)
-               (fx>= n-sink 0) (fx>= n-local 0))
-    (error "compile-emmu-fp16-kv-2d-plan/caps: invalid FP16-KV 2D dims or odd GQA ratio"
-           batch-size n-q-heads n-kv-heads n-blocks head-dim wave-domain))
+               (fx>= n-sink 0) (fx>= n-local 0)
+               (flonum? threshold) (finite? threshold))
+    (error "compile-emmu-fp16-kv-2d-plan/caps: invalid FP16-KV 2D dims, odd GQA ratio, or non-finite threshold"
+           batch-size n-q-heads n-kv-heads n-blocks head-dim wave-domain threshold))
   ;; Fail-closed Weaver tenant equality check
   (let lp ((b 0 :- :fixnum))
     (when (fx< b batch-size)
@@ -175,3 +178,40 @@
                   (error "execute-emmu-fp16-kv-2d-fanout!: C FP16-KV 2D slice failed" lo hi B wdom))))
             slices 1)
           slices)))))
+
+;; Pure structural invariant validator matching the compiled plan geometry.
+(def (emmu-fp16-kv-2d-plan-valid? plan) => :boolean
+  (and (emmu-fp16-kv-2d-plan? plan)
+       (using (p plan :- emmu-fp16-kv-2d-plan)
+         (and (fx>= p.batch-size 1) (fx<= p.batch-size 64)
+              (fx> p.wave-domain 0)
+              (fx> p.n-kv-heads 0) (fx> p.n-q-heads 0)
+              (fx= (fxmodulo p.n-q-heads p.n-kv-heads) 0)
+              (fx= p.n-pairs (fxarithmetic-shift-right p.n-q-heads 1))
+              (let ((gqa (fxquotient p.n-q-heads p.n-kv-heads)))
+                (and (fx>= gqa 2) (fx= (fxand gqa 1) 0)))
+              (fx>= p.n-blocks 1) (fx<= p.n-blocks 1024)
+              (fx>= p.blk-tokens 1)
+              (fx>= p.head-dim 16) (fx<= p.head-dim 256) (fx= (fxand p.head-dim 15) 0)
+              (fx>= p.n-sink 0) (fx>= p.n-local 0)
+              (flonum? p.threshold) (finite? p.threshold)
+              (fx>= p.workers 1) (fx<= p.workers p.n-pairs)
+              (= (* p.plane-b-fp16-bytes 2) p.plane-b-fp32-bytes)))))
+
+(.def HalfPrecisionKvExecutorContract.
+  identity: 'runtime/emmu-kv/half-precision-kv-executor-contract
+  max-batch-size: 64
+  max-blocks: 1024
+  min-head-dim: 16
+  max-head-dim: 256
+  requires-even-gqa?: #t
+  fail-closed-tenant-equality?: #t
+  fp16-half-fp32-bytes?: #t)
+
+(force-object HalfPrecisionKvExecutorContract.)
+
+(def (half-precision-kv-executor-sealed?) => :boolean
+  (if (and (object? HalfPrecisionKvExecutorContract.)
+           (.@ HalfPrecisionKvExecutorContract. fail-closed-tenant-equality?)
+           (.@ HalfPrecisionKvExecutorContract. fp16-half-fp32-bytes?))
+    #t #f))

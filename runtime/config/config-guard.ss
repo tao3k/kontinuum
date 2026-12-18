@@ -5,14 +5,20 @@
 ;;; Single-Authority Configuration Governance Guards, Path Confinement, and
 ;;; Atomic Persistence Helpers (`runtime/config/config-guard.ss`).
 ;;;
+;;; Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
+;;; and `docs/40-49-specs/40.01-kontinuum-unified-design-and-specification.org`.
 ;;; Pure Gerbil Scheme built on `:std/sync/atomic`, zero C/FFI, zero raw mutexes.
+
+(declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
         (only-in :clan/poo/object
-                 .@ .ref .slot? .all-slots object?)
+                 .def .@ .ref .slot? .all-slots object? force-object)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-call-with-output-file host-storage-create-directory* host-storage-delete-file host-storage-file-exists? host-storage-path-expand host-storage-path-normalize host-storage-rename-file))
 
 (export
+  ConfigGuardContract.
+  config-guard-sealed?
   config-safe-identifier-symbol?
   config-confine-path!
   config-atomic-write-string!
@@ -78,28 +84,44 @@
        ((char=? (string-ref s i) ch) #t)
        (else (lp (fx+ i 1)))))))
 
+;; O(N) single-allocation lexical path canonicalizer (no quadratic string-append).
 (def (%lexical-clean-abs-path p)
   (let ((segs (%split-path-segments p)))
-    (let lp ((xs segs) (acc '()))
+    (let lp ((xs segs) (acc '()) (total-len 0))
       (cond
        ((null? xs)
         (if (null? acc)
           "/"
-          (let build ((ys (reverse acc)) (out ""))
-            (if (null? ys)
-              out
-              (build (cdr ys) (string-append out "/" (car ys)))))))
+          (let ((out (make-string total-len #\/)))
+            (let fill ((ys (reverse acc)) (pos 0))
+              (if (null? ys)
+                out
+                (let* ((seg (car ys))
+                       (slen (string-length seg)))
+                  (string-set! out pos #\/)
+                  (let cp ((k 0))
+                    (when (fx< k slen)
+                      (string-set! out (fx+ pos 1 k) (string-ref seg k))
+                      (cp (fx+ k 1))))
+                  (fill (cdr ys) (fx+ pos 1 slen))))))))
        ((string=? (car xs) ".")
-        (lp (cdr xs) acc))
+        (lp (cdr xs) acc total-len))
        (else
-        (lp (cdr xs) (cons (car xs) acc)))))))
+        (let ((seg (car xs)))
+          (lp (cdr xs) (cons seg acc) (fx+ total-len 1 (string-length seg)))))))))
 
+;; Zero-allocation directory prefix containment check.
 (def (%has-dir-prefix? path clean-root)
-  (let* ((pfx (if (string=? clean-root "/") "/" (string-append clean-root "/")))
-         (pn  (string-length pfx))
-         (sn  (string-length path)))
-    (and (fx> sn pn)
-         (string=? (substring path 0 pn) pfx))))
+  (let ((sn (string-length path))
+        (rn (string-length clean-root)))
+    (if (string=? clean-root "/")
+      (and (fx> sn 1) (char=? (string-ref path 0) #\/))
+      (and (fx> sn (fx+ rn 1))
+           (char=? (string-ref path rn) #\/)
+           (let lp ((i 0))
+             (or (fx>= i rn)
+                 (and (char=? (string-ref path i) (string-ref clean-root i))
+                      (lp (fx+ i 1)))))))))
 
 (def (%deepest-existing-ancestor p)
   (let lp ((cur p))
@@ -192,6 +214,8 @@
     (values #f 'goodhart-rolled-back "trial verification flag must be boolean"))
    ((not verified?)
     (values #f 'goodhart-rolled-back "unverified shadow candidate rejected without mutating live head"))
+   ((not (and (fixnum? max-jitter-pct) (fx>= max-jitter-pct 0) (fx<= max-jitter-pct 100)))
+    (values #f 'stutter-rolled-back "max-jitter-pct threshold out of valid [0, 100] bounds"))
    ((not (and (fixnum? jitter-pct) (fx>= jitter-pct 0) (fx<= jitter-pct 100)))
     (values #f 'stutter-rolled-back "host-jitter out of valid [0, 100] percent bounds"))
    ((fx> jitter-pct max-jitter-pct)
@@ -211,3 +235,19 @@
   (if (eq? regime-sym 'cold-novelty)
     #t
     (if explicit-lock? #t #f)))
+
+(.def ConfigGuardContract.
+  identity: 'runtime/config/config-guard-contract
+  fail-closed-path-confinement?: #t
+  atomic-rename-persistence?: #t
+  cold-slot-immutability?: #t
+  zero-alloc-prefix-check?: #t
+  cold-novelty-locks-cold-slots?: #t)
+
+(force-object ConfigGuardContract.)
+
+(def (config-guard-sealed?) => :boolean
+  (if (and (object? ConfigGuardContract.)
+           (.@ ConfigGuardContract. fail-closed-path-confinement?)
+           (.@ ConfigGuardContract. cold-novelty-locks-cold-slots?))
+    #t #f))

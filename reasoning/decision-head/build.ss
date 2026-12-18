@@ -11,4 +11,7 @@
       '("decision-head-core"
         "decision-head"
         "decision-head-backend-profiles"
-        "decision-head-backend")))
+        "decision-head-backend"
+        "types"
+        "objects"
+        "interface")))

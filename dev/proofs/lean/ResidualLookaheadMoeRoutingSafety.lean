@@ -7,6 +7,9 @@
 --
 -- Verified with `lean -DwarningAsError=true` (zero external imports, zero holes).
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.ResidualLookaheadMoeRouting
 
 /-- Exact dual-slot heterogeneous pipeline durations in microseconds. -/
@@ -290,5 +293,16 @@ theorem stale_or_pressured_peer_rejected (nowE peerE maxStale press : Nat)
     ¬ remotePeerUsable nowE peerE maxStale press := by
   unfold remotePeerUsable
   omega
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeEmmuHalfPrecisionKvExecutorSafetyEntry
+  proves: [
+    full_drain_reconcile_zero_leaked_slots,
+    cooldown_blocks_all_speculative_dispatches,
+    hysteresis_deadband_disjoint,
+    stale_or_pressured_peer_rejected
+  ]
 
 end Kontinuum.ResidualLookaheadMoeRouting

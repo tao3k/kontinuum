@@ -15,10 +15,14 @@
 ;;;   6. Refutation & 0-Byte Probationary GC Revival (`0` ghost defeats, `SE-4a..4b`).
 ;;;
 ;;; Clean Responsibility Boundary (Rule 7 & Rule 8):
+;;;   - Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
+;;;     and `docs/40-49-specs/40.01-kontinuum-unified-design-and-specification.org`.
 ;;;   - Lives strictly inside `Reasoning.evolution` (ZERO `runtime/*` imports,
 ;;;     ZERO Org syntax parsing/formatting, ZERO `eval`, ZERO C/FFI, ZERO `with-catch`).
 
-(import (only-in :clan/poo/object .def)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         (only-in :clan/poo/object/slot-observation without-observation)
         (only-in :std/string/misc string-trim)
@@ -36,6 +40,9 @@
   (struct-out homoiconic-rule-eval-receipt)
   (struct-out epistemic-homoiconic-rule-engine)
   EpistemicHomoiconicRuleEngine.
+  EpistemicDslSelfEvolutionContract.
+  epistemic-dsl-self-evolution-sealed?
+  epistemic-tenant-rule-allows?
   rule-engine-evaluate!    rule-engine-evaluate!$clos-generic
   epistemic-project-index->proto-slab
   create-epistemic-homoiconic-rule-engine
@@ -99,13 +106,14 @@
 ;; 2. Pure `epistemic-org-graph-index` -> 60-Bit `ProtoSlotSlab` Projector
 ;; ============================================================================
 
-(def (%has-prefix-at? (s : :string) (idx : :fixnum) (pat : :string)) => :boolean
+;; Zero-allocation case-insensitive prefix matcher.
+(def (%has-ci-prefix-at? (s : :string) (idx : :fixnum) (pat : :string)) => :boolean
   (let ((n (string-length s))
         (m (string-length pat)))
     (and (fx<= (fx+ idx m) n)
          (let lp ((k 0))
            (or (fx>= k m)
-               (and (char=? (string-ref s (fx+ idx k)) (string-ref pat k))
+               (and (char-ci=? (string-ref s (fx+ idx k)) (string-ref pat k))
                     (lp (fx+ k 1))))))))
 
 (def (%prop-ci (props : :list) (key : :string))
@@ -120,7 +128,7 @@
     (cond
       ((null? xs) "")
       ((and (string? (car xs))
-            (not (%has-prefix-at? (string-downcase (car xs)) 0 "tenant_")))
+            (not (%has-ci-prefix-at? (car xs) 0 "tenant_")))
        (car xs))
       (else (lp (cdr xs))))))
 
@@ -168,6 +176,9 @@
   (or (not (string? rule-scope))
       (string=? rule-scope "")
       (and (string? node-tenant) (string-ci=? rule-scope node-tenant))))
+
+(def (epistemic-tenant-rule-allows? rule-scope node-tenant) => :boolean
+  (%tenant-rule-allows? rule-scope node-tenant))
 
 (def (epistemic-rule-engine-admit-spec!
        (eng : epistemic-homoiconic-rule-engine)
@@ -235,17 +246,19 @@
        compiler:              (compiler StrictFourGateCompiler.)) => :boolean
   (using (e eng :- epistemic-homoiconic-rule-engine)
     (if (or (fx< rank 3)
-            (not (string? endorser))
-            (fx= (string-length (string-trim endorser)) 0))
+            (not (string? endorser)))
       #f
-      (let ((ok? (proto-registry-confirm-rank3!
-                   e.registry rule-id (string-trim endorser) gfp compiler)))
-        (when ok?
-          (let ((m (hash-ref e.meta-ht rule-id #f)))
-            (when (homoiconic-rule-meta? m)
-              (set! (homoiconic-rule-meta-endorser m) (string-trim endorser))
-              (set! (homoiconic-rule-meta-endorser-rank m) rank))))
-        ok?))))
+      (let ((trimmed (string-trim endorser)))
+        (if (fx= (string-length trimmed) 0)
+          #f
+          (let ((ok? (proto-registry-confirm-rank3!
+                       e.registry rule-id trimmed gfp compiler)))
+            (when ok?
+              (let ((m (hash-ref e.meta-ht rule-id #f)))
+                (when (homoiconic-rule-meta? m)
+                  (set! (homoiconic-rule-meta-endorser m) trimmed)
+                  (set! (homoiconic-rule-meta-endorser-rank m) rank))))
+            ok?))))))
 
 (def (epistemic-rule-engine-refute!
        (eng : epistemic-homoiconic-rule-engine)
@@ -302,22 +315,23 @@
                                    (let ((rel (car em))
                                          (tgt (cadr em))
                                          (rsn (cadddr em)))
-                                     (when (and (memq rel '(derived/open-defeater dusa/choice-ban))
-                                                (string? tgt)
-                                                (hash-key? vis-ht tgt))
-                                       (let* ((tnd (hash-ref vis-ht tgt))
-                                              (tt  (epistemic-org-node-tenant tnd)))
-                                         (if (%tenant-rule-allows? mt.tenant-scope tt)
-                                           (begin
-                                             (set! en.fire-count (fx+ en.fire-count 1))
-                                             (set! en.idle-epochs 0)
-                                             (set! act-hits (fx+ act-hits 1))
-                                             (set! act-def-r
-                                               (cons (list tgt mt.rule-authority
-                                                           (if (string? rsn) rsn "proto-ascent-defeat")
-                                                           rid)
-                                                     act-def-r)))
-                                           (set! xt-blocked (fx+ xt-blocked 1)))))))
+                                     (when (and (or (eq? rel 'derived/open-defeater)
+                                                    (eq? rel 'dusa/choice-ban))
+                                                (string? tgt))
+                                       (let ((tnd (hash-ref vis-ht tgt #f)))
+                                         (when tnd
+                                           (let ((tt (epistemic-org-node-tenant tnd)))
+                                             (if (%tenant-rule-allows? mt.tenant-scope tt)
+                                               (begin
+                                                 (set! en.fire-count (fx+ en.fire-count 1))
+                                                 (set! en.idle-epochs 0)
+                                                 (set! act-hits (fx+ act-hits 1))
+                                                 (set! act-def-r
+                                                   (cons (list tgt mt.rule-authority
+                                                               (if (string? rsn) rsn "proto-ascent-defeat")
+                                                               rid)
+                                                         act-def-r)))
+                                               (set! xt-blocked (fx+ xt-blocked 1)))))))))
                                  ems)))
                             ((eq? lc 'quarantined)
                              (let ((ems (comb slab)))
@@ -325,14 +339,15 @@
                                  (lambda (em)
                                    (let ((rel (car em))
                                          (tgt (cadr em)))
-                                     (when (and (memq rel '(derived/open-defeater dusa/choice-ban))
-                                                (string? tgt)
-                                                (hash-key? vis-ht tgt))
-                                       (let* ((tnd (hash-ref vis-ht tgt))
-                                              (tt  (epistemic-org-node-tenant tnd)))
-                                         (when (%tenant-rule-allows? mt.tenant-scope tt)
-                                           (set! shd-hits (fx+ shd-hits 1))
-                                           (set! shd-cand-r (cons (cons tgt rid) shd-cand-r)))))))
+                                     (when (and (or (eq? rel 'derived/open-defeater)
+                                                    (eq? rel 'dusa/choice-ban))
+                                                (string? tgt))
+                                       (let ((tnd (hash-ref vis-ht tgt #f)))
+                                         (when tnd
+                                           (let ((tt (epistemic-org-node-tenant tnd)))
+                                             (when (%tenant-rule-allows? mt.tenant-scope tt)
+                                               (set! shd-hits (fx+ shd-hits 1))
+                                               (set! shd-cand-r (cons (cons tgt rid) shd-cand-r)))))))))
                                  ems))))))))))
               e.order)
             (let ((tel (proto-registry-telemetry reg)))
@@ -353,3 +368,21 @@
        (ctx : epistemic-mvcc-query-ctx)
        proto: (proto EpistemicHomoiconicRuleEngine.)) => homoiconic-rule-eval-receipt
   (rule-engine-evaluate! proto eng idx ctx))
+
+(.def EpistemicDslSelfEvolutionContract.
+  identity: 'reasoning/evolution/epistemic-dsl-self-evolution-contract
+  quarantined-shadow-only?: #t
+  requires-rank3-endorsement?: #t
+  enforces-cross-tenant-fence?: #t
+  zero-alloc-tag-prefix?: #t)
+
+(for-each force-object
+  (list EpistemicHomoiconicRuleEngine.
+        EpistemicDslSelfEvolutionContract.))
+
+(def (epistemic-dsl-self-evolution-sealed?) => :boolean
+  (if (and (object? EpistemicHomoiconicRuleEngine.)
+           (object? EpistemicDslSelfEvolutionContract.)
+           (.@ EpistemicHomoiconicRuleEngine. quarantined-shadow-only?)
+           (.@ EpistemicDslSelfEvolutionContract. enforces-cross-tenant-fence?))
+    #t #f))

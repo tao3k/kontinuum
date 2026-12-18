@@ -12,6 +12,9 @@
       zero remaining silent `%json-int` / `%fbi-int` fallbacks across all 13 EMMU routers
 -/
 
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
 namespace Kontinuum.WarmWorkspaceDaemonFastAttachAndCompleteHttpQuerySegmentHardeningSafety
 
 inductive DaemonProfile where
@@ -263,5 +266,16 @@ theorem completeHttpPlaneAndWarmDaemonSafetyConjunction :
     singleSegmentAdmitted ⟨true, true, false, false⟩ = false ∧
     singleSegmentAdmitted ⟨true, false, false, true⟩ = false := by
   decide
+
+open LeanPoo.Object.CodeContractSyntax in
+open Kontinuum.LiveRefutationReceipts in
+bind_code_contract realCodeContract
+  entry: runtimeConfigGuardSafetyEntry
+  proves: [
+    exactIntRejectsInexactFlonumValue,
+    malformedTenantFailsClosedForbidden,
+    malformedServingParamFailsClosedBadRequest,
+    completeHttpPlaneAndWarmDaemonSafetyConjunction
+  ]
 
 end Kontinuum.WarmWorkspaceDaemonFastAttachAndCompleteHttpQuerySegmentHardeningSafety

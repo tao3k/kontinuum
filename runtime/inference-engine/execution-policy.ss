@@ -5,6 +5,8 @@
 ;;; Single-Authority Inference Engine Execution-Policy Facade & Tracked
 ;;; CLOS-MOP Coordinator (`runtime/inference-engine/execution-policy.ss`).
 ;;;
+;;; Aligned with `docs/30-39-architecture/31.01-kontinuum-architecture-and-runtime.org`
+;;; and `docs/40-49-specs/40.01-kontinuum-unified-design-and-specification.org`.
 ;;; Unifies refcounted execution-engine plan hot-swapping, owner-verified
 ;;; CAS-once async ticket settlement, wait-free atomic WBT/KDT/DAG/Plan policy
 ;;; dispatch, rollback-epoch-fenced Metal PSO certification, and exact-once
@@ -13,7 +15,9 @@
 ;;; Enforces strict `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, strict
 ;;; typed slots, and zero raw unguarded mutexes.
 
-(import (only-in :clan/poo/object .def)
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import (only-in :clan/poo/object .def .@ object? force-object)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         "./execution-engine.ss"
@@ -22,6 +26,8 @@
         "./bpe-tokenizer.ss")
 
 (export InferenceExecutionCoordinator.
+        InferenceExecutionPolicyContract.
+        inference-execution-policy-sealed?
         inference-policy-require-zero-ulp
         inference-policy-select-kernel
         inference-policy-snapshot
@@ -107,14 +113,15 @@
   => :fixnum
   (metal-promote-certified-pso! op msl-source fn-name dim batch))
 
-;; Combined wait-free execution-engine + policy snapshot for observability.
+;; Combined wait-free execution-engine + policy snapshot for observability
+;; (direct `cons` chain without intermediate `list` + `append` copy).
 (def (inference-coordinator-snapshot eng) => :list
-  (append (list (cons 'engine-destroyed? (engine-destroyed? eng))
-                (cons 'engine-active-plan-id (engine-active-plan-id eng))
-                (cons 'engine-inflight-slots (engine-inflight-slots eng))
-                (cons 'engine-plans-created (engine-plans-created eng))
-                (cons 'engine-plans-reclaimed (engine-plans-reclaimed eng)))
-          (inference-policy-snapshot)))
+  (cons (cons 'engine-destroyed? (engine-destroyed? eng))
+        (cons (cons 'engine-active-plan-id (engine-active-plan-id eng))
+              (cons (cons 'engine-inflight-slots (engine-inflight-slots eng))
+                    (cons (cons 'engine-plans-created (engine-plans-created eng))
+                          (cons (cons 'engine-plans-reclaimed (engine-plans-reclaimed eng))
+                                (inference-policy-snapshot)))))))
 
 ;;; =========================================================================
 ;;; Tracked CLOS-MOP Single-Authority Inference Execution Coordinator
@@ -133,14 +140,14 @@
   hotswap-verified!:      inference-coordinator-hotswap-verified!
   promote-pso!:           inference-coordinator-promote-pso!
   snapshot:               inference-coordinator-snapshot
-  wbt-active-get:         wbt-active-get
-  wbt-validate?:          wbt-validate?
-  kdt-active-select:      kdt-active-select
-  dag-desc-validate?:     dag-desc-validate?
-  plan-program-validate?: plan-program-validate?
-  tok-load:               tok-load
-  tok-destroy!:           tok-destroy!
-  tok-cache-refcount:     tok-cache-refcount)
+  (wbt-active-get :=         wbt-active-get)
+  (wbt-validate? :=          wbt-validate?)
+  (kdt-active-select :=      kdt-active-select)
+  (dag-desc-validate? :=     dag-desc-validate?)
+  (plan-program-validate? := plan-program-validate?)
+  (tok-load :=               tok-load)
+  (tok-destroy! :=           tok-destroy!)
+  (tok-cache-refcount :=     tok-cache-refcount))
 
 (defmethod/tracked (engine-contract-admissible?
                      (coord (prototype InferenceExecutionCoordinator.))
@@ -190,3 +197,21 @@
         (cons 'owner-verified-tickets? #t)
         (cons 'rollback-epoch-fenced-pso? #t)
         (cons 'wait-free-policy-dispatch? #t)))
+
+(.def InferenceExecutionPolicyContract.
+  identity: 'runtime/inference-engine/execution-policy-contract
+  cold-novelty-mandates-zero-ulp?: #t
+  owner-verified-async-tickets?: #t
+  rollback-epoch-fenced-pso?: #t
+  wait-free-policy-dispatch?: #t)
+
+(for-each force-object
+  (list InferenceExecutionCoordinator.
+        InferenceExecutionPolicyContract.))
+
+(def (inference-execution-policy-sealed?) => :boolean
+  (if (and (object? InferenceExecutionCoordinator.)
+           (object? InferenceExecutionPolicyContract.)
+           (.@ InferenceExecutionCoordinator. zero-ulp-exact?)
+           (.@ InferenceExecutionPolicyContract. cold-novelty-mandates-zero-ulp?))
+    #t #f))

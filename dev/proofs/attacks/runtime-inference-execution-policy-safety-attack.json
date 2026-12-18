@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-inference-execution-policy-safety",
+  "description": "Adversarial attack claiming cold-novelty zero-ULP downgrade or cyclic POO coordinator slot bypassed execution-policy enforcement.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "coldNoveltyReq0": 1,
+        "snapshotsRead": 0,
+        "psoPromoted": 0,
+        "psoGeneration": 0,
+        "cyclicSlotObserved": false,
+        "zeroUlpDowngradeBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cold_novelty_zero_ulp_downgrade_or_cyclic_slot",
+      "state": {
+        "coldNoveltyReq0": 0,
+        "snapshotsRead": 1,
+        "psoPromoted": 5,
+        "psoGeneration": 1,
+        "cyclicSlotObserved": true,
+        "zeroUlpDowngradeBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -17,4 +17,7 @@
         "gvm-c-inline"
         "interface-macro"
         "spec-tables"
+        "types"
+        "objects"
+        "interface"
         "c/parser-test")))
