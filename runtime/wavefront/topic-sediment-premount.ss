@@ -21,8 +21,8 @@
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
-        (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
-                 ect-headroom-safe-premount-fill-cap)
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-headroom-safe-fill-cap)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         "device-program.ss"
@@ -66,7 +66,7 @@
              (av   (host-memory-telemetry-effective-avail-mib tel))
              (prs  (host-memory-telemetry-kernel-pressure-level tel))
              (swp  (host-memory-telemetry-swapout-pages-per-s tel)))
-        (ect-headroom-safe-premount-fill-cap av flr prs swp nl sb default-cap sdiv trb tcap)))))
+        (slab-headroom-safe-fill-cap av flr prs swp nl sb default-cap sdiv trb tcap)))))
 
 ;; Record a committed causal-cut turn's per-layer MoE expert footprint into
 ;; `entries-ht` keyed by `(ten-h, slot-id, corpus-epoch, plan-digest)`.

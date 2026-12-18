@@ -15,7 +15,7 @@
 
 (import (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure)
+        :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure)
 
 (export
   EpistemicCollapseThinkOoppContract
@@ -58,9 +58,15 @@
       (list 'fpv-prefix-floor-q16              ProtoInteger 49152)
       (list 'b1-top1-protect-below-cap-pct     ProtoInteger 75)
       (list 'b1-low-res-bkl-floor-q16          ProtoInteger 42598)
-      (list 'b1-single-cb-min-live-hot-pct     ProtoInteger 42)
-      (list 'quiescent-free-fill-max-per-layer ProtoInteger 16)
-      (list 'large-model-mmap-reserve-mib      ProtoInteger 1536))))
+      (list 'b1-single-cb-min-live-hot-pct          ProtoInteger 42)
+      (list 'quiescent-free-fill-max-per-layer      ProtoInteger 28)
+      (list 'large-model-mmap-reserve-mib           ProtoInteger 1536)
+      (list 'quiescent-free-fill-headroom-floor-mib ProtoInteger 1536)
+      (list 'mode-b-widen-roi-tier1                 ProtoInteger 2)
+      (list 'mode-b-widen-roi-tier2                 ProtoInteger 5)
+      (list 'mode-b-max-span-layers                 ProtoInteger 10)
+      (list 'over-ram-cold-evict-min-pct            ProtoInteger 55)
+      (list 'over-ram-mmap-reserve-mib              ProtoInteger 3584))))
 
 (def (validate-epistemic-collapse-think-oopp-spec! spec)
   (let ((bkl-min   (:- (.@ spec think-bkl-min-cap-pct) :fixnum))
@@ -87,15 +93,24 @@
         (lr-flr    (:- (.@ spec b1-low-res-bkl-floor-q16) :fixnum))
         (scb-live  (:- (.@ spec b1-single-cb-min-live-hot-pct) :fixnum))
         (qf-max    (:- (.@ spec quiescent-free-fill-max-per-layer) :fixnum))
-        (lm-res    (:- (.@ spec large-model-mmap-reserve-mib) :fixnum)))
-    (unless (and (ect-spec-bounds-valid?
-                   bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
-                   oopp-gqa oopp-rec th-flr th-pg th-max pm-flr pm-div pm-tcap)
-                 (ect-moe-fastpath-spec-bounds-valid?
-                   bkl-min pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res))
+        (lm-res    (:- (.@ spec large-model-mmap-reserve-mib) :fixnum))
+        (qf-flr    (:- (.@ spec quiescent-free-fill-headroom-floor-mib) :fixnum))
+        (mb-t1     (:- (.@ spec mode-b-widen-roi-tier1) :fixnum))
+        (mb-t2     (:- (.@ spec mode-b-widen-roi-tier2) :fixnum))
+        (mb-max    (:- (.@ spec mode-b-max-span-layers) :fixnum))
+        (or-evict  (:- (.@ spec over-ram-cold-evict-min-pct) :fixnum))
+        (or-res    (:- (.@ spec over-ram-mmap-reserve-mib) :fixnum)))
+    (unless (and (fx>= bkl-min 25) (fx<= bkl-min ex-min) (fx<= ex-min 100)
+                 (fx>= oopp-gqa 32) (fx<= oopp-gqa oopp-rec)
+                 (fx>= th-flr 4) (fx<= th-flr th-max) (fx>= th-pg 1)
+                 (slab-residency-fastpath-bounds-valid?
+                   bkl-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
+                   pm-flr pm-div pm-tcap pu-cap pu-live ft-cap fc-cap fp-flr
+                   t1-pct lr-flr scb-live qf-max lm-res qf-flr mb-t1 mb-t2 mb-max or-evict or-res))
       (error "EpistemicCollapseThinkOoppContract violation"
              bkl-min ex-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
-             pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res))
+             pu-cap pu-live ft-cap fc-cap fp-flr t1-pct lr-flr scb-live qf-max lm-res
+             qf-flr mb-t1 mb-t2 mb-max or-evict or-res))
     spec))
 
 (def EpistemicCollapseThinkOoppSpec.
@@ -119,10 +134,14 @@
   premount-tight-max-cap:      2)
 
 (.def ExtremeSpeedMoeMixin.
-  fpv-cold-union-cap:                12
-  fpv-prefix-floor-q16:              45875
-  b1-single-cb-min-live-hot-pct:     40
-  quiescent-free-fill-max-per-layer: 48)
+  fpv-cold-union-cap:                     12
+  fpv-prefix-floor-q16:                   45875
+  b1-single-cb-min-live-hot-pct:          40
+  quiescent-free-fill-max-per-layer:      48
+  quiescent-free-fill-headroom-floor-mib: 1280
+  mode-b-widen-roi-tier1:                 1
+  mode-b-widen-roi-tier2:                 3
+  mode-b-max-span-layers:                 12)
 
 (def current-epistemic-collapse-think-oopp-spec
   (make-parameter EpistemicCollapseThinkOoppSpec.))

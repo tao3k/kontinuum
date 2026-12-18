@@ -1,0 +1,317 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+;;;
+;;; Pure Domain-Agnostic Tier-1 `Std.Lease` Algebraic Laws for Pre-Wired Expert
+;;; Slab Residency, Live-Hot Single-CB Admission, ROI-Adaptive Mode-B Superblock
+;;; Spans, Checkpointed Mode-A Resume, UMA Headroom-Safe Fill Caps, and Over-RAM
+;;; Anti-Swap Cold Eviction / Page-Cache Reserves.
+;;;
+;;; Architectural Separation:
+;;;   - ZERO hardcoded policy thresholds (all knobs supplied from L1 Dynamic Config).
+;;;   - ZERO higher-plane feature semantics (think/OOPP/drafter policies live in
+;;;     `:tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy`).
+;;;   - Strictly `STD_IMPORTS_HIGHER = 0`.
+;;;
+;;; Formally verified in:
+;;;   - `dev/proofs/lean/InferenceContextSystem/EpistemicCollapseThinkOoppSafety.lean`
+;;;   - `dev/proofs/lean/QuintProjection/IcsEpistemicCollapseThinkOoppSpec.lean`
+
+(import (only-in :clan/poo/object .def))
+
+(export
+  slab-residency-fastpath-bounds-valid?
+  slab-headroom-safe-fill-cap
+  slab-short-fpv-single-cb-admissible?
+  slab-prefill-union-compact-admissible?
+  slab-fpv-tight-compact-admissible?
+  slab-fpv-effective-cold-cap
+  slab-b1-effective-floor-and-top1
+  slab-b1-single-cb-live-hot-admissible?
+  slab-mode-b-token-roi-next
+  slab-mode-b-adaptive-superblock-layers
+  slab-mode-a-b1-checkpointed-resume-admissible?
+  slab-large-model-mmap-reserve-mib
+  slab-over-ram-mmap-reserve-mib
+  slab-over-ram-cold-evict-admissible?
+  SlabResidencySingleCbAlgebra.)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Contract validator for slab residency, Single-CB, headroom, and over-RAM knobs
+;; mirroring Lean 4 `ectPolicyConfigValid` + `ectExtremeSpeedConfigValid`.
+(def (slab-residency-fastpath-bounds-valid?
+       (bkl-min-cap-pct : :fixnum)
+       (fpv-min-batch : :fixnum)
+       (fpv-max-batch : :fixnum)
+       (fpv-min-cap-pct : :fixnum)
+       (fpv-min-live-hot-pct : :fixnum)
+       (fpv-bkl-floor-q16 : :fixnum)
+       (premount-floor-mib : :fixnum)
+       (premount-slack-div : :fixnum)
+       (premount-tight-max-cap : :fixnum)
+       (prefill-union-min-cap-pct : :fixnum)
+       (prefill-union-min-live-pct : :fixnum)
+       (fpv-tight-max-cap-pct : :fixnum)
+       (fpv-cold-union-cap : :fixnum)
+       (fpv-prefix-floor-q16 : :fixnum)
+       (b1-top1-protect-below-pct : :fixnum)
+       (b1-low-res-bkl-floor-q16 : :fixnum)
+       (b1-single-cb-min-live-pct : :fixnum)
+       (quiescent-free-fill-max : :fixnum)
+       (large-model-mmap-res-mib : :fixnum)
+       (quiescent-floor-mib : :fixnum)
+       (widen-roi-t1 : :fixnum)
+       (widen-roi-t2 : :fixnum)
+       (max-span-layers : :fixnum)
+       (over-ram-evict-min-pct : :fixnum)
+       (over-ram-res-mib : :fixnum)) => :boolean
+  (and (fx>= fpv-min-batch 2) (fx<= fpv-min-batch fpv-max-batch) (fx<= fpv-max-batch 16)
+       (fx>= fpv-min-cap-pct 20) (fx<= fpv-min-cap-pct 100)
+       (fx>= fpv-min-live-hot-pct 20) (fx<= fpv-min-live-hot-pct 100)
+       (fx>= fpv-bkl-floor-q16 32768) (fx< fpv-bkl-floor-q16 52429)
+       (fx>= premount-floor-mib 1024)
+       (fx>= premount-slack-div 2) (fx<= premount-slack-div 16)
+       (fx>= premount-tight-max-cap 1)
+       (fx>= prefill-union-min-cap-pct 35) (fx<= prefill-union-min-cap-pct 100)
+       (fx>= prefill-union-min-live-pct 25) (fx<= prefill-union-min-live-pct prefill-union-min-cap-pct)
+       (fx>= fpv-tight-max-cap-pct 40) (fx<= fpv-tight-max-cap-pct 100)
+       (fx>= fpv-cold-union-cap 4) (fx<= fpv-cold-union-cap 32)
+       (fx>= fpv-prefix-floor-q16 39322) (fx<= fpv-prefix-floor-q16 65536)
+       (fx>= b1-top1-protect-below-pct 40) (fx>= b1-top1-protect-below-pct bkl-min-cap-pct)
+       (fx<= b1-top1-protect-below-pct 100)
+       (fx>= b1-low-res-bkl-floor-q16 39322) (fx<= b1-low-res-bkl-floor-q16 52429)
+       (fx>= b1-single-cb-min-live-pct 30) (fx<= b1-single-cb-min-live-pct 100)
+       (fx>= quiescent-free-fill-max 4) (fx<= quiescent-free-fill-max 64)
+       (fx>= large-model-mmap-res-mib 0) (fx<= large-model-mmap-res-mib 4096)
+       (fx>= quiescent-floor-mib 1024) (fx<= quiescent-floor-mib premount-floor-mib)
+       (fx>= widen-roi-t1 1) (fx<= widen-roi-t1 widen-roi-t2) (fx<= widen-roi-t2 8)
+       (fx>= max-span-layers 3) (fx<= max-span-layers 15)
+       (fx>= over-ram-evict-min-pct 50) (fx<= over-ram-evict-min-pct 150)
+       (fx>= over-ram-res-mib large-model-mmap-res-mib) (fx<= over-ram-res-mib 6144)))
+
+;; Pure parameterized UMA-headroom-aware dynamic Tier-1 fill cap per layer.
+(def (slab-headroom-safe-fill-cap
+       (avail-mib : :fixnum)
+       (floor-mib : :fixnum)
+       (pressure-level : :fixnum)
+       (swapout-rate : :fixnum)
+       (n-layers : :fixnum)
+       (slice-bytes : :integer)
+       (default-cap : :fixnum)
+       (slack-divisor : :fixnum)
+       (tight-round-bytes : :integer)
+       (tight-max-cap : :fixnum)) => :fixnum
+  (if (or (fx> pressure-level 0)
+          (fx> swapout-rate 0)
+          (fx<= avail-mib floor-mib)
+          (fx<= n-layers 0)
+          (<= slice-bytes 0)
+          (fx<= default-cap 0)
+          (fx<= slack-divisor 0))
+    0
+    (let* ((slack-mib    (fx- avail-mib floor-mib))
+           (budget-bytes (* (fxquotient slack-mib slack-divisor) 1048576))
+           (round-bytes  (* n-layers slice-bytes))
+           (max-rounds   (:- (quotient budget-bytes round-bytes) :fixnum))
+           (tight-cap    (if (> round-bytes tight-round-bytes)
+                           (fxmin default-cap tight-max-cap)
+                           default-cap)))
+      (fxmax 0 (fxmin tight-cap max-rounds)))))
+
+;; Live-hot-gated short-batch Single-CB indirect admission.
+(def (slab-short-fpv-single-cb-admissible?
+       (batch : :fixnum)
+       (fpl : :fixnum)
+       (run-lmhead : :fixnum)
+       (floor-q16 : :fixnum)
+       (bkl-floor-q16 : :fixnum)
+       (live-hot : :fixnum)
+       (cap-per-layer : :fixnum)
+       (n-experts : :fixnum)
+       (min-batch : :fixnum)
+       (max-batch : :fixnum)
+       (min-cap-pct : :fixnum)
+       (min-live-hot-pct : :fixnum)) => :boolean
+  (and (fx>= batch min-batch)
+       (fx<= batch max-batch)
+       (fx> run-lmhead 0)
+       (fx> n-experts 0)
+       (fx>= (fx* (fxmax 0 cap-per-layer) 100) (fx* n-experts min-cap-pct))
+       (fx>= (fx* (fxmax 0 live-hot) 100) (fx* n-experts min-live-hot-pct))
+       (or (fx<= fpl 0) (fx<= floor-q16 bkl-floor-q16))))
+
+;; Residency-ratio gate preventing low-residency context-mount union compaction KV corruption.
+(def (slab-prefill-union-compact-admissible?
+       (is-prefill? : :boolean)
+       (batch : :fixnum)
+       (floor-q16 : :fixnum)
+       (cap-per-layer : :fixnum)
+       (live-hot : :fixnum)
+       (n-experts : :fixnum)
+       (min-cap-pct : :fixnum)
+       (min-live-pct : :fixnum)) => :boolean
+  (and is-prefill?
+       (fx>= batch 2)
+       (fx< floor-q16 65536)
+       (fx> n-experts 0)
+       (fx>= (fx* (fxmax 0 cap-per-layer) 100) (fx* n-experts min-cap-pct))
+       (fx>= (fx* (fxmax 0 live-hot) 100) (fx* n-experts min-live-pct))))
+
+;; Scale-invariant residency-ratio admission for Resident-Aware Top-1-Protected FPV compaction.
+(def (slab-fpv-tight-compact-admissible?
+       (fused? : :boolean)
+       (alpha-q16 : :fixnum)
+       (batch : :fixnum)
+       (cap-per-layer : :fixnum)
+       (n-experts : :fixnum)
+       (stage-cap : :fixnum)
+       (tight-max-cap-pct : :fixnum)
+       (cold-union-cap : :fixnum)) => :boolean
+  (and fused?
+       (fx> alpha-q16 0)
+       (fx>= batch 2)
+       (fx> n-experts 0)
+       (fx> cap-per-layer 0)
+       (fx> stage-cap 0)
+       (fx> cold-union-cap 0)
+       (fx< (fx* cap-per-layer 100) (fx* n-experts tight-max-cap-pct))))
+
+;; Single-micro-wave (`nw = 1`) bounded cold expert budget for FPV compaction.
+(def (slab-fpv-effective-cold-cap
+       (stage-cap : :fixnum)
+       (cold-union-cap : :fixnum)) => :fixnum
+  (if (or (fx<= stage-cap 0) (fx<= cold-union-cap 0))
+    0
+    (fxmin cold-union-cap (fxmax 1 (fxquotient stage-cap 2)))))
+
+;; Top-1-protected `B = 1` effective floor & Top-1 protection flag
+;; (`cert-rank`: `0 = bounded-kl`, `1 = argmax`, `2 = zero-ulp`).
+(def (slab-b1-effective-floor-and-top1
+       (cert-rank : :fixnum)
+       (raw-floor-q16 : :fixnum)
+       (cap-per-layer : :fixnum)
+       (n-experts : :fixnum)
+       (bkl-min-cap-pct : :fixnum)
+       (low-res-bkl-floor-q16 : :fixnum)
+       (top1-protect-below-pct : :fixnum))
+  (let ((low-top1? (and (fx> n-experts 0)
+                        (fx< (fx* (fxmax 0 cap-per-layer) 100)
+                             (fx* n-experts top1-protect-below-pct)))))
+    (cond
+      ((fx>= cert-rank 2) (values 65536 #t))
+      ((fx= cert-rank 1)
+       (values (fxmax 52429 (fxmin 65536 raw-floor-q16)) low-top1?))
+      ((and (fx> n-experts 0)
+            (fx< (fx* (fxmax 0 cap-per-layer) 100) (fx* n-experts bkl-min-cap-pct)))
+       (values low-res-bkl-floor-q16 #t))
+      (else
+       (values 39322 low-top1?)))))
+
+;; Live-populated `e2addr_gu` admission gate for `B = 1` Single-CB / Mode-B.
+(def (slab-b1-single-cb-live-hot-admissible?
+       (batch : :fixnum)
+       (live-hot : :fixnum)
+       (cap-per-layer : :fixnum)
+       (n-experts : :fixnum)
+       (floor-q16 : :fixnum)
+       (bkl-floor-q16 : :fixnum)
+       (min-live-pct : :fixnum)
+       (exact-min-cap-pct : :fixnum)) => :boolean
+  (if (not (fx= batch 1))
+    #t
+    (let ((req-pct (if (fx<= floor-q16 bkl-floor-q16) min-live-pct exact-min-cap-pct)))
+      (and (fx> n-experts 0)
+           (fx> cap-per-layer 0)
+           (fx>= (fx* (fxmax 0 live-hot) 100) (fx* n-experts req-pct))))))
+
+;; Token-level Mode-B Net-Sync-Savings ROI transition (`(values next-roi cooldown)`).
+(def (slab-mode-b-token-roi-next
+       (cur-roi : :fixnum)
+       (n-layers : :fixnum)
+       (sb-hits : :fixnum)
+       (layer-misses : :fixnum)
+       (exact-tail-layers : :fixnum)
+       (roi-max : :fixnum))
+  (let ((tot-syncs (fx+ sb-hits (fx+ (fx* 2 layer-misses) exact-tail-layers))))
+    (if (fx< tot-syncs n-layers)
+      (values (fxmin roi-max (fx+ (fxmax 0 cur-roi) 1)) 0)
+      (let ((nr (fxmax 0 (fx- (fxmax 0 cur-roi) 2))))
+        (values nr (if (fx= nr 0) 4 0))))))
+
+;; ROI-adaptive Mode-B superblock span (`3 -> 6 -> 10` layers/CB), bounded & monotone.
+(def (slab-mode-b-adaptive-superblock-layers
+       (base-blk : :fixnum)
+       (roi-score : :fixnum)
+       (n-layers : :fixnum)
+       (widen-roi-t1 : :fixnum)
+       (widen-roi-t2 : :fixnum)
+       (max-span-layers : :fixnum)) => :fixnum
+  (let* ((lo (fxmax 2 base-blk))
+         (hi (fxmin n-layers (fxmax lo max-span-layers))))
+    (cond
+      ((fx<= n-layers lo) n-layers)
+      ((fx>= roi-score widen-roi-t2) (fxmin hi (fxmax lo 10)))
+      ((fx>= roi-score widen-roi-t1) (fxmin hi (fxmax lo 6)))
+      (else (fxmin hi lo)))))
+
+;; Checkpointed `B = 1` Mode-A miss resume predicate (zero prefix re-execution).
+(def (slab-mode-a-b1-checkpointed-resume-admissible?
+       (batch : :fixnum)
+       (miss-layer : :fixnum)
+       (n-layers : :fixnum)) => :boolean
+  (and (fx= batch 1) (fx>= miss-layer 0) (fx< miss-layer n-layers)))
+
+;; Large-GGUF (`total-model-bytes * 2 > total-ram-mib * 1048576`) anti-swap mmap reserve.
+(def (slab-large-model-mmap-reserve-mib
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (extra-reserve-mib : :fixnum)) => :fixnum
+  (if (and (fx> total-ram-mib 0)
+           (fx> extra-reserve-mib 0)
+           (> (* total-model-bytes 2) (* total-ram-mib 1048576)))
+    extra-reserve-mib
+    0))
+
+;; Over-RAM-aware mmap reserve escalating smoothly for models `>= 100%` of RAM.
+(def (slab-over-ram-mmap-reserve-mib
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (large-res-mib : :fixnum)
+       (over-ram-res-mib : :fixnum)) => :fixnum
+  (cond
+    ((fx<= total-ram-mib 0) 0)
+    ((>= total-model-bytes (* total-ram-mib 1048576))
+     (fxmax large-res-mib over-ram-res-mib))
+    ((> (* total-model-bytes 2) (* total-ram-mib 1048576))
+     large-res-mib)
+    (else 0)))
+
+;; Strict interior-page `MADV_DONTNEED` cold-staging eviction gate for large/over-RAM models.
+(def (slab-over-ram-cold-evict-admissible?
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (min-pct : :fixnum)) => :boolean
+  (and (fx> total-ram-mib 0)
+       (fx>= min-pct 50)
+       (>= (* total-model-bytes 100) (* total-ram-mib 1048576 min-pct))))
+
+(.def SlabResidencySingleCbAlgebra.
+  feature-name:              'slab-residency-single-cb-algebra
+  implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
+  bounds-valid?:             slab-residency-fastpath-bounds-valid?
+  headroom-safe-fill-cap:    slab-headroom-safe-fill-cap
+  short-fpv-single-cb?:      slab-short-fpv-single-cb-admissible?
+  prefill-union-compact?:    slab-prefill-union-compact-admissible?
+  fpv-tight-compact?:        slab-fpv-tight-compact-admissible?
+  fpv-effective-cold-cap:    slab-fpv-effective-cold-cap
+  b1-floor-and-top1:         slab-b1-effective-floor-and-top1
+  b1-single-cb-live-hot?:    slab-b1-single-cb-live-hot-admissible?
+  mode-b-token-roi-next:     slab-mode-b-token-roi-next
+  mode-b-adaptive-span:      slab-mode-b-adaptive-superblock-layers
+  mode-a-b1-resume?:         slab-mode-a-b1-checkpointed-resume-admissible?
+  large-model-mmap-reserve:  slab-large-model-mmap-reserve-mib
+  over-ram-mmap-reserve:     slab-over-ram-mmap-reserve-mib
+  over-ram-cold-evict?:      slab-over-ram-cold-evict-admissible?)

@@ -50,6 +50,23 @@ structure EctPolicyConfig where
   b1SingleCbMinLivePct   : Nat
   quiescentFreeFillMax   : Nat
   largeModelMmapResMib   : Nat
+  quiescentHeadroomFloorMib : Nat
+  modeBWidenRoiTier1     : Nat
+  modeBWidenRoiTier2     : Nat
+  modeBMaxSpanLayers     : Nat
+  overRamColdEvictMinPct : Nat
+  overRamMmapResMib      : Nat
+
+/-- Contract bounds for the extreme-speed Mode-B span, quiescent fill floor,
+    and over-RAM zero-swapout cold eviction Dynamic Config fields. -/
+def ectExtremeSpeedConfigValid (cfg : EctPolicyConfig) : Prop :=
+  1024 ≤ cfg.quiescentHeadroomFloorMib ∧
+  cfg.quiescentHeadroomFloorMib ≤ cfg.premountHeadroomFloorMib ∧
+  1 ≤ cfg.modeBWidenRoiTier1 ∧ cfg.modeBWidenRoiTier1 ≤ cfg.modeBWidenRoiTier2 ∧
+  cfg.modeBWidenRoiTier2 ≤ 8 ∧
+  3 ≤ cfg.modeBMaxSpanLayers ∧ cfg.modeBMaxSpanLayers ≤ 15 ∧
+  50 ≤ cfg.overRamColdEvictMinPct ∧ cfg.overRamColdEvictMinPct ≤ 150 ∧
+  cfg.largeModelMmapResMib ≤ cfg.overRamMmapResMib ∧ cfg.overRamMmapResMib ≤ 6144
 
 /-- Contract validity bounds matching `ect-spec-bounds-valid?` in Tier-1 Std. -/
 def ectPolicyConfigValid (cfg : EctPolicyConfig) : Prop :=
@@ -76,7 +93,8 @@ def ectPolicyConfigValid (cfg : EctPolicyConfig) : Prop :=
   39322 ≤ cfg.b1LowResBklFloorQ16 ∧ cfg.b1LowResBklFloorQ16 ≤ 52429 ∧
   30 ≤ cfg.b1SingleCbMinLivePct ∧ cfg.b1SingleCbMinLivePct ≤ 100 ∧
   4 ≤ cfg.quiescentFreeFillMax ∧ cfg.quiescentFreeFillMax ≤ 64 ∧
-  cfg.largeModelMmapResMib ≤ 4096
+  cfg.largeModelMmapResMib ≤ 4096 ∧
+  ectExtremeSpeedConfigValid cfg
 
 /-- Pure parameterized phase-stratified certificate law:
     - `ZeroUlpExact` (`>= 2`) NEVER relaxes under any Dynamic Config.
@@ -243,6 +261,57 @@ def ectLargeModelMmapReserveMib
   if totalRamMib > 0 ∧ totalModelBytes * 2 > totalRamMib * 1048576 then
     cfg.largeModelMmapResMib
   else 0
+
+/-- Over-RAM-aware mmap reserve: escalates smoothly to `overRamMmapResMib` when
+    `totalModelBytes >= totalRamMib * 1 MiB` (e.g. `34 GiB` on `32 GiB` UMA). -/
+def ectOverRamMmapReserveMib
+    (cfg : EctPolicyConfig) (totalModelBytes totalRamMib : Nat) : Nat :=
+  if totalRamMib = 0 then 0
+  else if totalModelBytes ≥ totalRamMib * 1048576 then
+    max cfg.largeModelMmapResMib cfg.overRamMmapResMib
+  else if totalModelBytes * 2 > totalRamMib * 1048576 then
+    cfg.largeModelMmapResMib
+  else 0
+
+/-- Strict interior-page `MADV_DONTNEED` cold-staging eviction gate for
+    over-RAM / large-GGUF models (`totalModelBytes * 100 >= totalRamBytes * minPct`). -/
+def ectOverRamColdEvictAdmissible
+    (cfg : EctPolicyConfig) (totalModelBytes totalRamMib : Nat) : Bool :=
+  decide (totalRamMib > 0 ∧
+          cfg.overRamColdEvictMinPct ≥ 50 ∧
+          totalModelBytes * 100 ≥ totalRamMib * 1048576 * cfg.overRamColdEvictMinPct)
+
+/-- ROI-adaptive Mode-B superblock span (`3 -> 6 -> 10` layers/CB as `roiScore`
+    confirms high live residency hit rate, strictly bounded in `[base, min(nLayers, maxSpan)]`). -/
+def ectModeBAdaptiveSuperblockLayers
+    (cfg : EctPolicyConfig) (baseBlk roiScore nLayers : Nat) : Nat :=
+  let lo := max 2 baseBlk
+  let hi := min nLayers (max lo cfg.modeBMaxSpanLayers)
+  if nLayers ≤ lo then nLayers
+  else if roiScore ≥ cfg.modeBWidenRoiTier2 then min hi (max lo 10)
+  else if roiScore ≥ cfg.modeBWidenRoiTier1 then min hi (max lo 6)
+  else min hi lo
+
+/-- Budgeted turn-end Tier-1 free-slot fill cap using `quiescentHeadroomFloorMib`
+    while strictly forbidding any fill under OS pressure (`prs > 0`) or swap (`swp > 0`). -/
+def ectQuiescentFreeFillCap
+    (cfg : EctPolicyConfig) (avail prs swp nl sb dcap : Nat) : Nat :=
+  if prs > 0 || swp > 0 || avail ≤ cfg.quiescentHeadroomFloorMib ||
+     nl = 0 || sb = 0 || dcap = 0 || cfg.premountSlackDivisor = 0 then
+    0
+  else
+    let slackMib := (avail - cfg.quiescentHeadroomFloorMib) / cfg.premountSlackDivisor
+    let perRound := nl * sb
+    let rawCap   := (slackMib * 1048576) / perRound
+    let effMax   := if perRound > cfg.premountTightRoundBytes then
+                      min dcap cfg.premountTightMaxCap
+                    else dcap
+    min effMax rawCap
+
+/-- Checkpointed `B = 1` Mode-A miss resume predicate: strictly resumes at
+    `missLayer` via `save-x[missLayer]` with zero prefix (`0 .. missLayer - 1`) re-execution. -/
+def ectModeAB1CheckpointedResumeAdmissible (batch missLayer nLayers : Nat) : Bool :=
+  decide (batch = 1 ∧ missLayer < nLayers)
 
 /-! ## Universal Safety Theorems (Over ALL Valid Dynamic Configs `cfg`) -/
 
@@ -412,10 +481,90 @@ theorem large_model_reserve_bounded
     (modelBytes ramMib : Nat) :
     ectLargeModelMmapReserveMib cfg modelBytes ramMib ≤ 4096 := by
   unfold ectLargeModelMmapReserveMib
-  have hR : cfg.largeModelMmapResMib ≤ 4096 := hVal.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have hR : cfg.largeModelMmapResMib ≤ 4096 := hVal.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   by_cases h : ramMib > 0 ∧ modelBytes * 2 > ramMib * 1048576
   · simp [h, hR]
   · simp [h]
+
+theorem mode_b_adaptive_span_bounded_and_monotone
+    (cfg : EctPolicyConfig) (hExt : ectExtremeSpeedConfigValid cfg)
+    (baseBlk roi1 roi2 nLayers : Nat)
+    (hRoi : roi1 ≤ roi2) :
+    ectModeBAdaptiveSuperblockLayers cfg baseBlk roi1 nLayers ≤
+    ectModeBAdaptiveSuperblockLayers cfg baseBlk roi2 nLayers ∧
+    ectModeBAdaptiveSuperblockLayers cfg baseBlk roi2 nLayers ≤ nLayers := by
+  unfold ectModeBAdaptiveSuperblockLayers
+  rcases hExt with ⟨_, _, _, hT12, _, _, _, _, _, _, _⟩
+  by_cases hLe : nLayers ≤ max 2 baseBlk
+  · simp [hLe]
+  · simp only [hLe, ↓reduceIte]
+    by_cases h22 : roi2 ≥ cfg.modeBWidenRoiTier2
+    · by_cases h12 : roi1 ≥ cfg.modeBWidenRoiTier2
+      · simp only [h22, h12, ↓reduceIte]; omega
+      · by_cases h11 : roi1 ≥ cfg.modeBWidenRoiTier1
+        · simp only [h22, h12, h11, ↓reduceIte]; omega
+        · simp only [h22, h12, h11, ↓reduceIte]; omega
+    · have h12 : ¬(roi1 ≥ cfg.modeBWidenRoiTier2) := by omega
+      by_cases h21 : roi2 ≥ cfg.modeBWidenRoiTier1
+      · by_cases h11 : roi1 ≥ cfg.modeBWidenRoiTier1
+        · simp only [h22, h12, h21, h11, ↓reduceIte]; omega
+        · simp only [h22, h12, h21, h11, ↓reduceIte]; omega
+      · have h11 : ¬(roi1 ≥ cfg.modeBWidenRoiTier1) := by omega
+        simp only [h22, h12, h21, h11, ↓reduceIte]; omega
+
+theorem quiescent_free_fill_pressure_or_swap_zero
+    (cfg : EctPolicyConfig) (avail prs swp nl sb dcap : Nat)
+    (hBad : prs > 0 ∨ swp > 0 ∨ avail ≤ cfg.quiescentHeadroomFloorMib) :
+    ectQuiescentFreeFillCap cfg avail prs swp nl sb dcap = 0 := by
+  unfold ectQuiescentFreeFillCap
+  have hCond : (prs > 0 || swp > 0 || avail ≤ cfg.quiescentHeadroomFloorMib ||
+                nl = 0 || sb = 0 || dcap = 0 || cfg.premountSlackDivisor = 0) = true := by
+    rcases hBad with h | h | h <;> simp [h]
+  simp [hCond]
+
+theorem over_ram_cold_evict_small_model_false_and_over_ram_true
+    (cfg : EctPolicyConfig) (hExt : ectExtremeSpeedConfigValid cfg)
+    (ramMib smallBytes bigBytes : Nat)
+    (hRam : ramMib > 0)
+    (hSmall : smallBytes * 100 < ramMib * 1048576 * cfg.overRamColdEvictMinPct)
+    (hBig : bigBytes ≥ ramMib * 1048576)
+    (hPctLe : cfg.overRamColdEvictMinPct ≤ 100) :
+    ectOverRamColdEvictAdmissible cfg smallBytes ramMib = false ∧
+    ectOverRamColdEvictAdmissible cfg bigBytes ramMib = true := by
+  unfold ectOverRamColdEvictAdmissible
+  rcases hExt with ⟨_, _, _, _, _, _, _, hMin50, _, _, _⟩
+  constructor
+  · have hF : ¬(ramMib > 0 ∧ cfg.overRamColdEvictMinPct ≥ 50 ∧
+                smallBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct) := by omega
+    simp [hF]
+  · have hMul : ramMib * 1048576 * cfg.overRamColdEvictMinPct ≤ ramMib * 1048576 * 100 :=
+      Nat.mul_le_mul_left (ramMib * 1048576) hPctLe
+    have hGe : bigBytes * 100 ≥ ramMib * 1048576 * cfg.overRamColdEvictMinPct := by omega
+    simp [hRam, hMin50, hGe]
+
+theorem over_ram_reserve_dominates_large_reserve
+    (cfg : EctPolicyConfig) (hExt : ectExtremeSpeedConfigValid cfg)
+    (modelBytes ramMib : Nat)
+    (hOver : ramMib > 0 ∧ modelBytes ≥ ramMib * 1048576) :
+    ectOverRamMmapReserveMib cfg modelBytes ramMib ≥
+    ectLargeModelMmapReserveMib cfg modelBytes ramMib ∧
+    ectOverRamMmapReserveMib cfg modelBytes ramMib ≤ 6144 := by
+  unfold ectOverRamMmapReserveMib ectLargeModelMmapReserveMib
+  rcases hExt with ⟨_, _, _, _, _, _, _, _, _, hLe, hCap⟩
+  have hR0 : ramMib ≠ 0 := by omega
+  have hGe : modelBytes ≥ ramMib * 1048576 := hOver.2
+  simp only [hR0, ↓reduceIte, hGe]
+  by_cases h2 : ramMib > 0 ∧ modelBytes * 2 > ramMib * 1048576
+  · simp [h2]; omega
+  · simp [h2]; omega
+
+theorem mode_a_b1_resume_rejects_batch_gt1_or_oob
+    (batch missLayer nLayers : Nat)
+    (hBad : batch ≠ 1 ∨ missLayer ≥ nLayers) :
+    ectModeAB1CheckpointedResumeAdmissible batch missLayer nLayers = false := by
+  unfold ectModeAB1CheckpointedResumeAdmissible
+  have hNot : ¬(batch = 1 ∧ missLayer < nLayers) := by omega
+  simp [hNot]
 
 /-! ## Constructive Adversarial Refutations (`RED-NEG-ECT-1..9`) -/
 
@@ -444,11 +593,17 @@ def defaultEctConfig : EctPolicyConfig where
   b1Top1ProtectBelowPct    := 75
   b1LowResBklFloorQ16      := 42598
   b1SingleCbMinLivePct     := 42
-  quiescentFreeFillMax     := 16
+  quiescentFreeFillMax     := 28
   largeModelMmapResMib     := 1536
+  quiescentHeadroomFloorMib := 1536
+  modeBWidenRoiTier1       := 2
+  modeBWidenRoiTier2       := 5
+  modeBMaxSpanLayers       := 10
+  overRamColdEvictMinPct   := 55
+  overRamMmapResMib        := 3584
 
 theorem defaultEctConfig_valid : ectPolicyConfigValid defaultEctConfig := by
-  simp [ectPolicyConfigValid, defaultEctConfig]
+  simp [ectPolicyConfigValid, ectExtremeSpeedConfigValid, defaultEctConfig]
 
 theorem red_neg_ect1_strict_fpv_and_cold_live_hot_rejected :
     ectShortFpvSingleCbAdmissible defaultEctConfig 8 4 1 52429 100 100 128 = false ∧
@@ -495,6 +650,25 @@ theorem red_neg_ect9_256e_low_res_b1_protects_top1_and_fpv_tight_admits :
     (ectB1EffectiveFloorAndTop1 defaultEctConfig certRankBoundedKl 39322 64 256) = (42598, true) ∧
     ectFpvTightCompactAdmissible defaultEctConfig true 16076 29 64 128 40 = true ∧
     ectFpvEffectiveColdCap defaultEctConfig 40 = 16 := by
+  decide
+
+theorem red_neg_ect10_mode_b_adaptive_span_widens_cleanly :
+    ectModeBAdaptiveSuperblockLayers defaultEctConfig 3 0 30 = 3 ∧
+    ectModeBAdaptiveSuperblockLayers defaultEctConfig 3 2 30 = 6 ∧
+    ectModeBAdaptiveSuperblockLayers defaultEctConfig 3 5 30 = 10 := by
+  decide
+
+theorem red_neg_ect11_over_ram_evict_separates_26b_and_35b :
+    ectOverRamColdEvictAdmissible defaultEctConfig (14 * 1073741824) 32768 = false ∧
+    ectOverRamColdEvictAdmissible defaultEctConfig (34 * 1073741824) 32768 = true ∧
+    ectOverRamMmapReserveMib defaultEctConfig (34 * 1073741824) 32768 = 3584 := by
+  decide
+
+theorem red_neg_ect12_quiescent_fill_pressure_fail_closed_and_mode_a_resume :
+    ectQuiescentFreeFillCap defaultEctConfig 2500 1 0 30 3145728 28 = 0 ∧
+    ectQuiescentFreeFillCap defaultEctConfig 2500 0 5 30 3145728 28 = 0 ∧
+    ectModeAB1CheckpointedResumeAdmissible 1 14 30 = true ∧
+    ectModeAB1CheckpointedResumeAdmissible 4 14 30 = false := by
   decide
 
 end Kontinuum.InferenceContextSystem.EpistemicCollapseThinkOoppSafety

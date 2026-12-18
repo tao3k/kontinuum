@@ -11,13 +11,14 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
         :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
                  expert-slab-b1-safe-floor-q16)
-        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/controller
         :tao3k/kontinuum/runtime/residency/epistemic-hierarchical-kv-folder
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
@@ -84,14 +85,14 @@
         (check (ect-phase-effective-cert-rank 1 #t #t 96 128 bklp exp) => 1)
         (check (ect-phase-effective-cert-rank 1 #t #f 64 128 bklp exp) => 1)
         ;; Short FPV Single-CB admission: live-hot + certificate floor strictly enforced
-        (check (ect-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #t)
+        (check (slab-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #t)
         ;; Strict Argmax/ZeroUlp rejected on FPV (`fpl > 0`)
-        (check (ect-short-fpv-single-cb-admissible? 8 4 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #f)
+        (check (slab-short-fpv-single-cb-admissible? 8 4 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #f)
         ;; Partial 50% Hot-Core (`live-hot = 64 / 128 < 75%`) rejected for `B >= 2` to prevent Mode-B miss storms!
-        (check (ect-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 64 100 128 fmin fmax fcap fliv) => #f)
+        (check (slab-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 64 100 128 fmin fmax fcap fliv) => #f)
         ;; Non-FPV multi-token speculative wave (`fpl = 0`) admitted when live-hot >= 75%
-        (check (ect-short-fpv-single-cb-admissible? 8 0 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #t)
-        (check (ect-short-fpv-single-cb-admissible? 17 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #f)
+        (check (slab-short-fpv-single-cb-admissible? 8 0 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #t)
+        (check (slab-short-fpv-single-cb-admissible? 17 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #f)
         ;; Ultra-sparse MoE (`cap/E < 40%`, e.g. 256-expert Qwen4-35B at 25%) clamps B1 BoundedKl up to Argmax (52429),
         ;; while 50%-residency MoE (`64/128`) keeps BoundedKl (39322)
         (check (expert-slab-b1-safe-floor-q16 'bounded-kl 39322 64 256) => 52429)
@@ -181,16 +182,17 @@
              (trb  (* (.@ sp premount-tight-round-mib) 1048576))
              (tcap (.@ sp premount-tight-max-cap)))
         ;; Pressure > 0 or swapout > 0 -> 0
-        (check (ect-headroom-safe-premount-fill-cap 8192 flr 1 0 40 3145728 10 sdiv trb tcap) => 0)
-        (check (ect-headroom-safe-premount-fill-cap 8192 flr 0 5 40 3145728 10 sdiv trb tcap) => 0)
-        (check (ect-headroom-safe-premount-fill-cap flr flr 0 0 40 3145728 10 sdiv trb tcap) => 0)
+        (check (slab-headroom-safe-fill-cap 8192 flr 1 0 40 3145728 10 sdiv trb tcap) => 0)
+        (check (slab-headroom-safe-fill-cap 8192 flr 0 5 40 3145728 10 sdiv trb tcap) => 0)
+        (check (slab-headroom-safe-fill-cap flr flr 0 0 40 3145728 10 sdiv trb tcap) => 0)
         ;; Tight 35B MoE (40 layers * 4.5 MiB = 180 MiB/round > 128 MiB) caps cleanly <= 4 & <= slack/4
         (let* ((nl 40) (sb 4718592)
-               (cap (ect-headroom-safe-premount-fill-cap 8192 flr 0 0 nl sb 10 sdiv trb tcap)))
+               (cap (slab-headroom-safe-fill-cap 8192 flr 0 0 nl sb 10 sdiv trb tcap)))
           (check (and (> cap 0) (<= cap 4)) => #t)
           (check (<= (* cap nl sb) (* (quotient (- 8192 flr) sdiv) 1048576)) => #t))
-        ;; Pure Tier-1 algebra & controller POO prototypes expose SSOT methods
-        (check ((.@ EpistemicCollapseThinkOoppAlgebra. phase-effective-cert-rank) 1 #t #t 64 128 40 75) => 0)
+        ;; Pure Tier-1 slab algebra, Epistemic Think/OOPP feature policy & controller POO prototypes
+        (check ((.@ EpistemicThinkOoppPolicy. phase-effective-cert-rank) 1 #t #t 64 128 40 75) => 0)
+        (check ((.@ SlabResidencySingleCbAlgebra. mode-b-adaptive-span) 3 5 30 2 5 10) => 10)
         (check ((.@ EpistemicThinkCollapseController. extract-close-tokens) '(1 2) '(1 2 3)) => '(3))))
 
     (test-case "Top-1-protected B=1 pruning, low-residency KV sanctity, FPV compaction & Mode-B ROI"
@@ -252,9 +254,20 @@
       (let-values (((nr ncd) (ect-moe-mode-b-token-roi-step 2 30 0 6 20)))
         (check nr => 0) (check ncd => 4))
       (check (> (ect-moe-large-model-reserve-mib 40 256 2097152 32768) 0) => #t)
-      (check (ect-moe-large-model-reserve-mib 30 128 1179648 32768) => 0)
+      (check (ect-moe-large-model-reserve-mib 40 256 2097152 32768 12288) => 3584)
+      (check (ect-moe-large-model-reserve-mib 30 128 1179648 32768 1800) => 0)
+      ;; 5. ROI-adaptive Mode-B superblock span, Mode-A B=1 resume, and over-RAM cold eviction
+      (check (ect-moe-mode-b-adaptive-span 64 128 0 30) => 3)
+      (check (ect-moe-mode-b-adaptive-span 64 128 2 30) => 6)
+      (check (ect-moe-mode-b-adaptive-span 64 128 5 30) => 10)
+      (check (slab-mode-a-b1-checkpointed-resume-admissible? 1 14 30) => #t)
+      (check (slab-mode-a-b1-checkpointed-resume-admissible? 4 14 30) => #f)
+      (check (slab-over-ram-cold-evict-admissible? (* 14 1073741824) 32768 55) => #f)
+      (check (slab-over-ram-cold-evict-admissible? (* 34 1073741824) 32768 55) => #t)
       (with-epistemic-collapse-think-oopp-spec ExtremeSpeedMoeMixin.
         (lambda ()
           (let ((sp (current-epistemic-collapse-think-oopp-spec)))
             (check (.@ sp fpv-cold-union-cap) => 12)
-            (check (.@ sp quiescent-free-fill-max-per-layer) => 48)))))))
+            (check (.@ sp quiescent-free-fill-max-per-layer) => 48)
+            (check (ect-moe-mode-b-adaptive-span 64 128 1 30) => 6)
+            (check (ect-moe-mode-b-adaptive-span 64 128 3 30) => 10)))))))

@@ -25,6 +25,12 @@
   "b1-top1-protect-below-cap-pct": 75,
   "b1-low-res-bkl-floor-q16": 42598,
   "b1-single-cb-min-live-hot-pct": 42,
-  "quiescent-free-fill-max-per-layer": 16,
-  "large-model-mmap-reserve-mib": 1536
+  "quiescent-free-fill-max-per-layer": 28,
+  "large-model-mmap-reserve-mib": 1536,
+  "quiescent-free-fill-headroom-floor-mib": 1536,
+  "mode-b-widen-roi-tier1": 2,
+  "mode-b-widen-roi-tier2": 5,
+  "mode-b-max-span-layers": 10,
+  "over-ram-cold-evict-min-pct": 55,
+  "over-ram-mmap-reserve-mib": 3584
 }

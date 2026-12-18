@@ -6,7 +6,7 @@
 ;;;
 ;;; Unified Epistemic-Collapse MoE Fastpath Executors driven by L1 Dynamic Config
 ;;; (`EpistemicCollapseThinkOoppSpec.` + POO mixins) and pure Tier-1 `Std.Lease`
-;;; algebraic laws (`epistemic-collapse-think-oopp-closure.ss`):
+;;; algebraic laws (`std/lease/slab-residency-single-cb-closure.ss`):
 ;;;   1. Top-1-Protected Resident-First `B = 1` Pruning (`ect-moe-b1-prune-row`)
 ;;;   2. Scale-Invariant Resident-Aware Top-1-Protected FPV Query-Prefix Compaction
 ;;;      (`ect-moe-fpv-prefix-compact!`)
@@ -17,13 +17,16 @@
 (import (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-kernel-pressure-level
                  host-memory-telemetry-swapout-pages-per-s)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
-        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  bounded-kl-effective-k-min)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-single-cb-superblock-layers)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-b1-resident-first-prune)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
@@ -36,16 +39,18 @@
   ect-moe-prefill-union-compact-ok?
   ect-moe-b1-single-cb-live-hot-ok?
   ect-moe-mode-b-token-roi-step
+  ect-moe-mode-b-adaptive-span
   ect-moe-quiescent-free-fill-cap
   ect-moe-large-model-reserve-mib
+  ect-moe-over-ram-cold-evict?
   EpistemicCollapseMoeFastpath.)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def (%cert-kind->rank ck) => :fixnum
-  (cond ((eq? ck 'zero-ulp-exact) +ect-cert-rank-zero-ulp+)
-        ((eq? ck 'argmax-invariant) +ect-cert-rank-argmax+)
-        (else +ect-cert-rank-bounded-kl+)))
+  (cond ((eq? ck 'zero-ulp-exact) 2)
+        ((eq? ck 'argmax-invariant) 1)
+        (else 0)))
 
 ;; 1. Top-1-Protected Resident-First `B = 1` Pruning.
 ;; Returns `(values kept-eids kept-ws zero-w-skipped cold-dropped renorm?)`.
@@ -54,7 +59,7 @@
        (eids : :list) (wlst : :list) (e2s-s32 : :s32vector))
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
     (let-values (((fl-eff top1-prot?)
-                  (ect-b1-effective-floor-and-top1
+                  (slab-b1-effective-floor-and-top1
                     (%cert-kind->rank cert-kind) raw-floor-q16 cap E
                     (:- (.@ sp think-bkl-min-cap-pct) :fixnum)
                     (:- (.@ sp b1-low-res-bkl-floor-q16) :fixnum)
@@ -116,7 +121,7 @@
        (cap : :fixnum) (E : :fixnum) (stage-cap : :fixnum) (sp-row : :fixnum)) => :boolean
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
     (and (fx> sp-row 1)
-         (ect-fpv-tight-compact-admissible?
+         (slab-fpv-tight-compact-admissible?
            fused? alpha-q16 B cap E stage-cap
            (:- (.@ sp fpv-tight-max-cap-pct) :fixnum)
            (:- (.@ sp fpv-cold-union-cap) :fixnum)))))
@@ -132,7 +137,7 @@
          (pf-fl (:- (.@ sp fpv-prefix-floor-q16) :fixnum))
          (e2s      (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
          (e2s-len  (s32vector-length e2s))
-         (cold-cap (ect-fpv-effective-cold-cap stage-cap ccfg))
+         (cold-cap (slab-fpv-effective-cold-cap stage-cap ccfg))
          (fl-f     (fl/ (exact->inexact (fxmax 39322 (fxmin 65535 pf-fl))) 65536.0))
          (k-min    (bounded-kl-effective-k-min K pf-fl))
          (end-b    (fx- sp-row 1)) ;; protects `sp-row - 1` and `sp-row` at 100% exact!
@@ -237,7 +242,7 @@
        (pf? : :boolean) (B : :fixnum) (fl-eff : :fixnum)
        (cap : :fixnum) (live-hot : :fixnum) (E : :fixnum)) => :boolean
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
-    (ect-prefill-union-compact-admissible?
+    (slab-prefill-union-compact-admissible?
       pf? B fl-eff cap live-hot E
       (:- (.@ sp prefill-union-min-cap-pct) :fixnum)
       (:- (.@ sp prefill-union-min-live-pct) :fixnum))))
@@ -248,7 +253,7 @@
        (B : :fixnum) (live-hot : :fixnum) (cap : :fixnum) (E : :fixnum) (raw-fl : :fixnum)) => :boolean
   (let* ((sp     (current-epistemic-collapse-think-oopp-spec))
          (fl-eff (if (fx< raw-fl 52429) 39322 raw-fl)))
-    (ect-b1-single-cb-live-hot-admissible?
+    (slab-b1-single-cb-live-hot-admissible?
       B live-hot cap E fl-eff
       (:- (.@ sp short-fpv-bkl-floor-q16) :fixnum)
       (:- (.@ sp b1-single-cb-min-live-hot-pct) :fixnum)
@@ -258,9 +263,22 @@
 (def (ect-moe-mode-b-token-roi-step
        (cur-roi : :fixnum) (n-layers : :fixnum)
        (sb-hits : :fixnum) (layer-misses : :fixnum) (exact-tail-layers : :fixnum))
-  (ect-mode-b-token-roi-next cur-roi n-layers sb-hits layer-misses exact-tail-layers 8))
+  (slab-mode-b-token-roi-next cur-roi n-layers sb-hits layer-misses exact-tail-layers 8))
+
+;; 5b. ROI-adaptive Mode-B superblock span (`3 -> 6 -> 10` layers/CB as live ROI confirms hits).
+(def (ect-moe-mode-b-adaptive-span
+       (cap : :fixnum) (E : :fixnum) (roi-score : :fixnum) (n-layers : :fixnum)) => :fixnum
+  (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
+         (base (wave-gov-single-cb-superblock-layers cap E)))
+    (slab-mode-b-adaptive-superblock-layers
+      base roi-score n-layers
+      (:- (.@ sp mode-b-widen-roi-tier1) :fixnum)
+      (:- (.@ sp mode-b-widen-roi-tier2) :fixnum)
+      (:- (.@ sp mode-b-max-span-layers) :fixnum))))
 
 ;; 6. Headroom-bounded Dynamic-Config quiescent free-slot fill cap per layer (`dSwapouts = 0`).
+;; Uses `quiescent-free-fill-headroom-floor-mib` for already-budgeted Tier-1 slots
+;; while strictly forbidding any fill under OS pressure (`prs > 0`) or swap (`swp > 0`).
 (def (ect-moe-quiescent-free-fill-cap
        (default-max : :fixnum) (n-layers : :fixnum) (slice-bytes : :integer)) => :fixnum
   (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
@@ -269,19 +287,33 @@
          (av   (host-memory-telemetry-effective-avail-mib tel))
          (prs  (host-memory-telemetry-kernel-pressure-level tel))
          (swp  (host-memory-telemetry-swapout-pages-per-s tel))
-         (flr  (:- (.@ sp premount-headroom-floor-mib) :fixnum))
+         (flr  (:- (.@ sp quiescent-free-fill-headroom-floor-mib) :fixnum))
          (sdiv (:- (.@ sp premount-slack-divisor) :fixnum))
          (trb  (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576))
          (tcap (:- (.@ sp premount-tight-max-cap) :fixnum)))
-    (ect-headroom-safe-premount-fill-cap av flr prs swp n-layers slice-bytes dcap sdiv trb tcap)))
+    (slab-headroom-safe-fill-cap av flr prs swp n-layers slice-bytes dcap sdiv trb tcap)))
 
-;; 7. Large-GGUF anti-swap mmap page-cache headroom reserve (`dSwapouts = 0` on 20 GiB 35B `Q4_0`).
+;; 7. Over-RAM-aware anti-swap mmap page-cache headroom reserve (`dSwapouts = 0` on 34 GiB 35B).
 (def (ect-moe-large-model-reserve-mib
-       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer) (total-ram-mib : :fixnum)) => :fixnum
-  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
-    (ect-large-model-mmap-reserve-mib
-      (* n-layers n-experts slice-bytes) total-ram-mib
-      (:- (.@ sp large-model-mmap-reserve-mib) :fixnum))))
+       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
+       (total-ram-mib : :fixnum) (dense-kv-mib : :fixnum := 0)) => :fixnum
+  (let ((sp (current-epistemic-collapse-think-oopp-spec))
+        (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
+    (slab-over-ram-mmap-reserve-mib
+      tot-b total-ram-mib
+      (:- (.@ sp large-model-mmap-reserve-mib) :fixnum)
+      (:- (.@ sp over-ram-mmap-reserve-mib) :fixnum))))
+
+;; 8. Strict interior-page `MADV_DONTNEED` cold-staging eviction gate for large/over-RAM models.
+(def (ect-moe-over-ram-cold-evict?
+       (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
+       (dense-kv-mib : :fixnum := 0)) => :boolean
+  (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
+         (tel  (host-os-detailed-memory-telemetry))
+         (tram (host-memory-telemetry-total-ram-mib tel))
+         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
+    (slab-over-ram-cold-evict-admissible?
+      tot-b tram (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath
@@ -291,5 +323,7 @@
   prefill-union-compact-ok?:   ect-moe-prefill-union-compact-ok?
   b1-single-cb-live-hot-ok?:   ect-moe-b1-single-cb-live-hot-ok?
   mode-b-token-roi-step:       ect-moe-mode-b-token-roi-step
+  mode-b-adaptive-span:        ect-moe-mode-b-adaptive-span
   quiescent-free-fill-cap:     ect-moe-quiescent-free-fill-cap
-  large-model-reserve-mib:     ect-moe-large-model-reserve-mib)
+  large-model-reserve-mib:     ect-moe-large-model-reserve-mib
+  over-ram-cold-evict?:        ect-moe-over-ram-cold-evict?)

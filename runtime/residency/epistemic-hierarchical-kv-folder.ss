@@ -25,7 +25,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
         :tao3k/kontinuum/std/lease/stratum-prefix-gdn-keyframe-closure
-        (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
                  ect-detail-overlay-suppressible?)
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
                  nd3-resolve-fold-prompt)

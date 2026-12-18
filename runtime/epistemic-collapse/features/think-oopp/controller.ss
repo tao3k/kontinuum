@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
+;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/controller
 ;;;
 ;;; Model-Blind Unified `Think` -> `Answer` Epistemic Collapse Controller:
 ;;;   1. Extracts exact model-specific `</think>` close delimiter tokens from the
@@ -21,7 +21,7 @@
 
 (import (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
-        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        "policy.ss"
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
@@ -43,8 +43,8 @@
                  super32-layer-bank?
                  super32-layer-bank-has-admissible-layer?
                  super32-layer-bank-prepare-wave!)
-        "features/jacobi-lookahead/device-driver.ss"
-        "features/jacobi-lookahead/tree-grammar-driver.ss")
+        "../jacobi-lookahead/device-driver.ss"
+        "../jacobi-lookahead/tree-grammar-driver.ss")
 
 (export
   (struct-out ect-think-collapse-stats)

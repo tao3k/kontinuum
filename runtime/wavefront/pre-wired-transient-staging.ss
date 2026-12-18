@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
-        :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure ect-short-fpv-single-cb-admissible?)
+        :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
@@ -86,7 +86,7 @@
    (handoff-advises   : :fixnum)
    (advised-seen-u8   : :u8vector)
    (ind-table         : :t)
-   (closed?           : :boolean)
+   (closed?           : :boolean) (evict-cold-mmap? : :boolean)
    (scope-victim-eval-fn  : :t)      ;; `#f` or `(li sl eid is-prefill?) => fixnum` (`<0` forbidden)
    (scope-slot-mutated-fn : :t))     ;; `#f` or `(li sl old-eid new-eid is-prefill?) => void`
   transparent: #t
@@ -131,7 +131,7 @@
       smib mi sgu sdn
       +be-default-promote-hysteresis+ +be-default-corouter-prefetch-k+
       0 (make-s32vector n-layers 0) gfv dtv wtc wte 0 0 0 0 #f #f phv (make-s32vector n-experts -1)
-      0 0 0 0 0 0 0 0 0 0 0 0 0 0 (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f)))
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 (make-u8vector (fx* (fxmax 1 n-layers) (fxmax 1 n-experts)) 0) #f #f #f #f #f)))
 
 (def (pre-wired-transient-set-layer-strides! (stg : pre-wired-transient-staging) (li : :fixnum) (gu-st : :integer) (dn-st : :integer)) => :void
   (let ((gv (pre-wired-transient-staging-layer-gu-strides stg)) (dv (pre-wired-transient-staging-layer-dn-strides stg)))
@@ -525,17 +525,16 @@
       (error "pre-wired-transient-stage-chunk!: BE-1b staging WAR race or overflow"
              cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
     (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
-    (let lp ((xs chunk-eids) (s 0))
-      (when (pair? xs)
-        (let ((e (:- (car xs) :fixnum)))
-          (let ((rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs))
-                (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds)))
-            (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
-              (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2)))
-          (s32vector-set! e2s e s)
-          (set! (pre-wired-transient-staging-stage-copies stg)
-            (fx+ (pre-wired-transient-staging-stage-copies stg) 1))
-          (lp (cdr xs) (fx+ s 1)))))
+    (let ((ev? (pre-wired-transient-staging-evict-cold-mmap? stg)))
+      (let lp ((xs chunk-eids) (s 0))
+        (when (pair? xs)
+          (let ((e (:- (car xs) :fixnum)))
+            (let ((rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
+                  (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
+              (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
+                (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2)))
+            (s32vector-set! e2s e s) (set! (pre-wired-transient-staging-stage-copies stg) (fx+ (pre-wired-transient-staging-stage-copies stg) 1))
+            (lp (cdr xs) (fx+ s 1))))))
     e2s))
 
 (def (pre-wired-transient-mark-stage-submitted!
@@ -748,7 +747,7 @@
                    tram eavail margin hcap um2a-fl press swp
                    (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
-                   (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) (ect-moe-large-model-reserve-mib nl E sbyte tram))
+                   (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib))
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
          (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))
                         (bw (fxmax 2 (fxmin bn (active-headroom-moe-burst-warn))))
@@ -796,4 +795,4 @@
 (def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest) (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))
 (def (pre-wired-transient-short-fpv-admissible? (stg : pre-wired-transient-staging) (pool : pre-wired-pool-state) (B : :fixnum) (fpl : :fixnum) (run-lmhead : :fixnum) (floor-q16 : :fixnum)) => :boolean
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
-    (ect-short-fpv-single-cb-admissible? B fpl run-lmhead floor-q16 (:- (.@ sp short-fpv-bkl-floor-q16) :fixnum) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-pool-state-cap-per-layer pool) (pre-wired-pool-state-n-experts pool) (:- (.@ sp short-fpv-min-batch) :fixnum) (:- (.@ sp short-fpv-max-batch) :fixnum) (:- (.@ sp short-fpv-min-cap-pct) :fixnum) (:- (.@ sp short-fpv-min-live-hot-pct) :fixnum))))
+    (slab-short-fpv-single-cb-admissible? B fpl run-lmhead floor-q16 (:- (.@ sp short-fpv-bkl-floor-q16) :fixnum) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-pool-state-cap-per-layer pool) (pre-wired-pool-state-n-experts pool) (:- (.@ sp short-fpv-min-batch) :fixnum) (:- (.@ sp short-fpv-max-batch) :fixnum) (:- (.@ sp short-fpv-min-cap-pct) :fixnum) (:- (.@ sp short-fpv-min-live-hot-pct) :fixnum))))

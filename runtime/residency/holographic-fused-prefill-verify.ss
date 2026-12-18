@@ -35,7 +35,7 @@
                  ef-query-strip-bos-count)
         (only-in :tao3k/kontinuum/std/lease/persistent-branch-kv-packstore-closure
                  pb-partial-residency-recurrent-cold-fpv-budget)
-        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/policy
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -51,7 +51,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
                  +six-law-track-flat-strict-zero-ulp+
                  +six-law-track-star-causal-routed-top-m+)
-        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/controller
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-sync-full! certified-super32-bank-prepare-step!)

@@ -1243,12 +1243,12 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
                               kont_gpu_device_t *dd, uint32_t db, uint64_t doff,
                               uint64_t nb) {
     if (!sd || !dd) return -1;
-    /* Blind read-only mmap-to-buffer copy sentinel (`bit 31` in `src_buf_id`):
-     * copies `nb` bytes from `sd->mmaps[sb & 0x7FFFFFFFu] + so` directly into
-     * host-visible pre-wired `MTLBuffer` `dd->bufs[db] + doff` with zero Metal
-     * buffer allocation/IOMMU churn (uses parallel GCD stripes for >= 1 MiB). */
+    /* Blind read-only mmap-to-buffer copy sentinel (`bit 31` in `src_buf_id`;
+     * optional `bit 30` evicts strictly interior aligned cold mmap pages via
+     * `MADV_DONTNEED` after copy so over-RAM streaming never triggers swapouts). */
     if ((sb & 0x80000000u) != 0u) {
-        uint32_t mi = sb & 0x7FFFFFFFu;
+        uint32_t evict_cold = ((sb & 0x40000000u) != 0u) ? 1u : 0u;
+        uint32_t mi = sb & 0x3FFFFFFFu;
         const uint8_t *mbase = NULL;
         uint64_t mlen = 0ULL;
         id<MTLBuffer> dbuf = nil;
@@ -1266,8 +1266,8 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
             doff > (uint64_t)dbuf.length || nb > (uint64_t)dbuf.length - doff) return -3;
         uint8_t *dp = (uint8_t *)[dbuf contents];
         if (!dp) return -4;
-        if (nb >= (1024ULL * 1024ULL)) {
-            const size_t n_stripes = 4u;
+        if (nb >= (512ULL * 1024ULL)) {
+            const size_t n_stripes = (nb >= (1024ULL * 1024ULL)) ? 4u : 2u;
             const size_t chunk = ((size_t)nb + n_stripes - 1u) / n_stripes;
             const uint8_t *src0 = mbase + so;
             uint8_t *dst0 = dp + doff;
@@ -1280,6 +1280,15 @@ int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
             });
         } else if (nb > 0ULL) {
             memcpy(dp + doff, mbase + so, (size_t)nb);
+        }
+        if (evict_cold && nb > 0ULL) {
+            size_t ps = (size_t)sysconf(_SC_PAGESIZE);
+            uint64_t pmask = ~(uint64_t)(ps - 1u);
+            uint64_t aoff = (so + ps - 1u) & pmask;
+            uint64_t aend = (so + nb) & pmask;
+            if (aend > aoff) {
+                (void)madvise((uint8_t *)mbase + aoff, (size_t)(aend - aoff), MADV_DONTNEED);
+            }
         }
         return 0;
     }
