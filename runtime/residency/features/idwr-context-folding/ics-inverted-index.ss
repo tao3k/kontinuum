@@ -64,6 +64,15 @@
         (and (fx>= b 65) (fx<= b 90))
         (and (fx>= b 97) (fx<= b 122)))))
 
+;; CJK & fullwidth punctuation / whitespace split boundaries so CJK runs never merge across clauses.
+(def (%cjk-punct-code? (b : :fixnum)) => :boolean
+  (or (and (fx>= b #x3000) (fx<= b #x303F))   ;; CJK symbols & punctuation (、。〈〉《》「」『』【】\u3000)
+      (and (fx>= b #xFF01) (fx<= b #xFF0F))   ;; Fullwidth ASCII punct (！＂＃＄％＆＇（）＊＋，－．／)
+      (and (fx>= b #xFF1A) (fx<= b #xFF20))   ;; Fullwidth ：；＜＝＞？＠
+      (and (fx>= b #xFF3B) (fx<= b #xFF40))   ;; Fullwidth ［＼］＾＿｀
+      (and (fx>= b #xFF5B) (fx<= b #xFF65))   ;; Fullwidth ｛｜｝～
+      (and (fx>= b #x2000) (fx<= b #x206F)))) ;; General punctuation (“”‘’—…·)
+
 (def (%ident-char? (c : :char)) => :boolean
   (let ((b (char->integer c)))
     (or (and (fx>= b 48) (fx<= b 57))
@@ -71,7 +80,7 @@
         (and (fx>= b 97) (fx<= b 122))
         (fx= b 45)
         (fx= b 95)
-        (fx>= b 128))))
+        (and (fx>= b 128) (not (%cjk-punct-code? b))))))
 
 ;; Lowercase ASCII-only fast path (avoids slow Unicode casefold per word).
 (def (%downcase-token (s : :string) (lo : :fixnum) (hi : :fixnum)) => :string
@@ -102,13 +111,15 @@
               (lp (fx+ i 1))
               (let ((b0 (char->integer c)))
                 (if (fx>= b0 128)
-                  ;; Non-ASCII / CJK run: emit full run (if >= 2) plus 2-char bigrams.
+                  ;; Non-ASCII / CJK run (split cleanly at CJK punctuation): emit full run + 2-char bigrams.
                   (let lp-cjk ((j (fx+ i 1)))
-                    (if (and (fx< j n) (fx>= (char->integer (string-ref text j)) 128))
+                    (if (and (fx< j n)
+                             (let ((bj (char->integer (string-ref text j))))
+                               (and (fx>= bj 128) (not (%cjk-punct-code? bj)))))
                       (lp-cjk (fx+ j 1))
                       (let ((rlen (fx- j i)))
                         (when (fx>= rlen 2)
-                          (add! (substring text i j))
+                          (when (fx<= rlen 16) (add! (substring text i j)))
                           (when (fx> rlen 2)
                             (let bg ((k i))
                               (when (and (fx<= (fx+ k 2) j) (fx< cnt max-terms))
@@ -147,7 +158,8 @@
         "had" "its" "you" "our" "now" "all" "any" "one" "two" "what" "that" "this"
         "with" "from" "into" "does" "have" "were" "will" "they" "them" "then"
         "than" "when" "your" "also" "just" "very" "some" "more" "only" "here"
-        "there" "where" "which" "about" "could" "would" "should" "please" "both"))
+        "there" "where" "which" "about" "could" "would" "should" "please" "both"
+        "请根" "根据" "回答" "请问" "什么" "多少" "如何" "是否" "关于" "内容" "以下" "可以" "以及" "进行" "说明" "总结" "详细" "简洁" "准确" "指出" "中文"))
     ht))
 
 (def +ics-query-stopwords+ (%make-query-stopword-ht))
@@ -196,7 +208,7 @@
             (let ((plist (hash-ref ix.postings-ht term #f)))
               (when (pair? plist)
                 (let* ((df (length plist))
-                       (w  (ics-inverted-term-idf-weight df ix.total-sections (string-length term) max-df-pct)))
+                       (w  (ics-inverted-term-idf-weight df ix.total-sections (ics-utf8-byte-length term) max-df-pct)))
                   (when (fx> w 0)
                     (for-each
                       (lambda (sidx)

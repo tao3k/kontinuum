@@ -308,4 +308,24 @@
                       (when (string=? (car rc) "assistant")
                         (check (str-find-sub (cdr rc) "<channel|>") => #f)
                         (check (str-find-sub (cdr rc) "</think>") => #f))))))))
+          (finally (slot-emmu-org-gql-close! st)))))
+
+    (test-case "EM-9: CJK punctuation-aware inverted index recalls Chinese needles across 4K/8K multi-turn"
+      (let* ((st (create-slot-emmu-org-gql-state 128))
+             (pad (%repeat-str "在主冷却回路中，工程师对热交换效率进行了连续七十二小时压力测试，记录显示流体保持稳定湍流。\n" 28))
+             (n1  "\n## 第十二节 核心校准\n【核心校准参数】：七号氦气压缩机额定出口压力为19.75兆帕，代号为「玄武-709」。\n")
+             (n2  "\n## 第二十一节 应急审计\n【应急审计结论】：三号蒸汽发生器传热管涡流检测零缺陷率达到99.98%，责任总工为林致远。\n")
+             (doc (string-append pad n1 pad n2 pad))
+             (t1  (slot-emmu-encode-turns-wire
+                    (list (cons "user" (string-append doc "\n问题1：请根据白皮书回答，七号氦气压缩机的额定出口压力是多少，代号是什么？")))))
+             (t2  (slot-emmu-encode-turns-wire
+                    (list (cons "user" (string-append doc "\n问题1：请根据白皮书回答，七号氦气压缩机的额定出口压力是多少，代号是什么？"))
+                          (cons "assistant" "额定出口压力为19.75兆帕，代号为玄武-709。")
+                          (cons "user" "问题2：三号蒸汽发生器传热管涡流检测的零缺陷率是多少？责任总工是谁？")))))
+        (try
+          (let-values (((e1 _f1 _m1) (slot-emmu-org-gql-prepare-turns! st t1 8192)))
+            (check (fx>= (str-find-sub e1 "玄武-709") 0) => #t))
+          (let-values (((e2 _f2 _m2) (slot-emmu-org-gql-prepare-turns! st t2 8192)))
+            (check (fx>= (str-find-sub e2 "林致远") 0) => #t)
+            (check (fx>= (str-find-sub e2 "99.98%") 0) => #t))
           (finally (slot-emmu-org-gql-close! st)))))))

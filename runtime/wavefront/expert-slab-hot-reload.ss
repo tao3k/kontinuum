@@ -370,7 +370,7 @@
                (wbufs (make-s32vector nl -1))
                (seids (make-vector nl #f))
                (mflag (gpu-prog-alloc-raw-buf! prog 4 0))
-               (savex (gpu-prog-alloc-raw-buf! prog (fx* (fxmax (fx* nl 8) +single-cb-max-batch+) (fx* H 4)) 0))
+               (savex (gpu-prog-alloc-raw-buf! prog (fx* nl (fx* +single-cb-max-batch+ (fx* H 4))) 0))
                (z64   (make-u8vector (fx* E 8) 0))
                (ok?   (and (fx>= mflag 0) (fx>= savex 0))))
           (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
@@ -462,7 +462,7 @@
          (dbufs (expert-slab-ind-table-e2addr-dn-bufs tbl)) (wbufs (expert-slab-ind-table-eff-w-bufs tbl))
          (ends  (expert-slab-ind-table-layer-end-ops tbl)) (h-mf (%ind-h-dev (expert-slab-ind-table-miss-flag-buf tbl)))
          (h-bx  (%ind-h-dev (expert-slab-ind-table-b-x tbl))) (h-sx (%ind-h-dev (expert-slab-ind-table-save-x-buf tbl)))
-         (xb    (fx* B (fx* (expert-slab-ind-table-H tbl) 4))) (b1? (fx= B 1)) (psx? (fx<= B 8))
+         (xb    (fx* B (fx* (expert-slab-ind-table-H tbl) 4))) (psx? (fx<= B +single-cb-max-batch+))
          (segs  '()) (tot-nd (if save-x? 2 1)))
     (let lp ((k 0) (cur-op blk-lo))
       (if (fx>= k cnt)
@@ -542,7 +542,7 @@
   (let* ((mf-id  (expert-slab-ind-table-miss-flag-buf tbl))
          (ext-nd (if (pair? tail-tape-pair) (cdr tail-tape-pair) 0))
          (comp?  (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf))))
-         (use-c? (and (fx<= B 8) (not comp?) (fx<= ext-nd 16)))
+         (use-c? (and (fx<= B +single-cb-max-batch+) (not comp?) (fx<= ext-nd 16)))
          (rev    (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                       (object-state-revision (graph-tape-encoder-tape-state enc)))))
     (when (and use-c? (or (not (eq? enc (expert-slab-ind-table-sb-cache-enc tbl)))
@@ -593,8 +593,9 @@
                 (gpu-prog-read-u32! prog mf-id 0 mv 1) (u32vector-ref mv 0)))))))))
 
 ;; Unified Online ROI-Gated Single-CB Indirect MoE Dispatcher for `B = 1..16`:
-;;   - `B = 1`: Mode A (full-30 1-CB) / Mode B (`L0..3` exact + 2 checkpointed Single-CBs);
-;;   - `2 <= B <= 16`: Full-30 Single-CB with checkpointed `b-x` restore on miss + Root-Exact spine sanctity!
+;; ALL `B = 1..16` (decode `B=1`, speculative verify `B=2..16`, short prompt prefill)
+;; run through per-layer `save-x[miss-li]` checkpointed Mode-A / ROI-adaptive Mode-B
+;; with ZERO prefix re-execution on miss and Root-Exact spine sanctity!
 (def (expert-slab-ind-try-submit!
        (tbl : expert-slab-ind-table) prog (enc : graph-tape-encoder) (pool : pre-wired-pool-state)
        hrst (all-lays : :vector) (lvec : :vector) (B : :fixnum)
@@ -639,120 +640,103 @@
                           B cap E fl-eff can-split? (expert-slab-ind-table-consec-clean tbl) 1 bkl-p ex-p))
               (tb       (and (fx= B 1) (current-fused-lmhead-tail-tape)))
               (tpair    (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1)))))
-         (if (and full? (fx> B 1))
-           ;; Mode A (`B = 2..16`): Full `0..m-1` in 1 Single CB with `save-x[0]` rollback.
-           (let ((mf (expert-slab-ind-run-superblock!
-                       tbl prog enc lvec 0 (fx- m 1) B op-start op-end pos0 lm? akb fl-root fl-spec #t
-                       lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-                       lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn #f)))
-             (let-values (((_ncc _nroi ncd _dem?) (single-cb-mode-a-outcome mf split (expert-slab-ind-table-roi-score tbl) (expert-slab-ind-table-consec-clean tbl))))
-               (when (fx> ncd 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd))
-               (if (fx= mf 0)
-                 (begin
-                   (set! (expert-slab-ind-table-fast-1cb-hits tbl) (fx+ (expert-slab-ind-table-fast-1cb-hits tbl) 1))
-                   (set! (expert-slab-ind-table-superblock-hits tbl) (fx+ (expert-slab-ind-table-superblock-hits tbl) 1))
-                   (gpu-prog-submit-tape! prog (expert-slab-ind-table-tape-u8 tbl) 0 0))
-                 (begin
-                   (gpu-prog-copy-buf! prog savex 0 prog bx 0 xbytes)
-                   (set! (expert-slab-ind-table-fast-1cb-fallbacks tbl) (fx+ (expert-slab-ind-table-fast-1cb-fallbacks tbl) 1))
-                   (when (fx> mf 0) (set! (expert-slab-ind-table-last-miss-layer tbl) (fx- mf 1)))
-                   #f))))
-           ;; Unified `B = 1` Checkpointed Mode-A (`full?`) + ROI-Adaptive Mode-B (`3 -> 6 -> 10`L).
-           ;; Zero prefix re-execution on Mode-A miss via per-layer `save-x[miss-li]` direct resume!
-           (let* ((sb-ovr (current-single-cb-superblock-layers))
-                  (blk-sz (if (fixnum? sb-ovr) (fxmax 2 (:- sb-ovr :fixnum)) (ect-moe-mode-b-adaptive-span cap E (expert-slab-ind-table-roi-score tbl) m)))
-                  (raw-mm (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
-                  ;; Per-layer `save-x[miss-li]` direct resume avoids prefix re-exec; allow up to `m/3` recoveries before exact tail dump.
-                  (max-mm (fxmax raw-mm (fxquotient m 3)))
-                  (mk-chunks
-                    (lambda (s0 e0 lo0 hi0 lm0?)
-                      (let blp ((s s0) (lo lo0) (acc '()))
-                        (if (fx> s e0) (reverse acc)
-                          (let* ((e (fxmin e0 (fx- (fx+ s blk-sz) 1))) (last? (fx= e e0))
-                                 (hi (if last? hi0 (let ((eop (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec e)) :fixnum)))) (if (and (fixnum? eop) (fx> eop lo) (fx< eop hi0)) eop hi0)))))
-                            (blp (if (fx= hi hi0) (fx+ e0 1) (fx+ e 1)) hi (cons (vector s (if (fx= hi hi0) e0 e) lo hi (and (fx= hi hi0) lm0?)) acc)))))))
-                  (halves (if full? (list (vector 0 (fx- m 1) op-start op-end lm?)) (mk-chunks 0 (fx- m 1) op-start op-end lm?))))
-             (let hlp ((hs halves) (hits-n 0) (misses-n 0) (bailed? #f))
-               (if (null? hs)
-                 (begin
-                   (when (and (fx= B 1) (not bailed?))
-                     (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-ind-table-roi-score tbl) m hits-n misses-n 0)))
-                       (set! (expert-slab-ind-table-roi-score tbl) nroi)
-                       (when (fx> ncd 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd))))
-                   (when (and full? (fx= B 1))
-                     (if (fx= misses-n 0)
-                       (let ((hits (fx+ (expert-slab-ind-table-fast-1cb-hits tbl) 1)))
-                         (set! (expert-slab-ind-table-fast-1cb-hits tbl) hits)
-                         (when (and (expert-slab-hot-reload-state? hrst)
-                                    (fx= (fxmodulo hits (fxmax 1 (:- (.@ (expert-slab-hot-reload-state-policy (:- hrst expert-slab-hot-reload-state)) corouter-sample-stride) :fixnum))) 0))
-                           (let ((sids (expert-slab-ind-table-sample-ids-u32 tbl)))
-                             (let lp ((idx 0) (ptop -1))
-                               (when (fx< idx m)
-                                 (let* ((lay (vector-ref lvec idx)) (li (:- (lay-idx-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)))
-                                   (gpu-prog-read-u32! prog (:- (lay-b-ids-fn lay) :fixnum) 0 sids K)
-                                   (let ((eids (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref sids k) a))))))
-                                     (when (and (fx> li 0) (fx>= ptop 0) (pair? eids)) (pre-wired-pool-corouter-observe! pool (fx- li 1) ptop eids))
-                                     (lp (fx+ idx 1) (if (pair? eids) (car eids) -1)))))))))
-                       (set! (expert-slab-ind-table-fast-1cb-fallbacks tbl) (fx+ (expert-slab-ind-table-fast-1cb-fallbacks tbl) 1))))
-                   ;; Keep checkpointed Mode-A sticky on single-layer misses (`misses-n <= 1`, 2 CBs vs 30 CBs!)
-                   ;; and only reset `consec-clean` when `misses-n >= 2` or full-tail bailout occurs.
-                   (set! (expert-slab-ind-table-consec-clean tbl)
-                         (if (or bailed? (fx>= misses-n 2))
-                           0
-                           (fx+ (expert-slab-ind-table-consec-clean tbl) 1)))
-                   (gpu-prog-submit-tape! prog (expert-slab-ind-table-tape-u8 tbl) 0 0))
-                 (let* ((h   (car hs)) (htpair (and (null? (cdr hs)) tpair))
-                        (s   (vector-ref h 0)) (e (vector-ref h 1))
-                        (lo  (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4))
-                        (mf  (expert-slab-ind-run-superblock!
-                               tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (fx> lo op-start)
-                               lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-                               lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn htpair)))
-                   (let-values (((_nroi ncd restore-x?) (single-cb-mode-b-block-outcome mf (expert-slab-ind-table-roi-score tbl))))
-                     (if (not restore-x?)
-                       (begin
-                         (when htpair (vector-set! tb 2 #t))
-                         (set! (expert-slab-ind-table-superblock-hits tbl) (fx+ (expert-slab-ind-table-superblock-hits tbl) 1))
-                         (hlp (cdr hs) (fx+ hits-n 1) misses-n bailed?))
-                       ;; Per-layer `save-x[miss-li]` direct resume (ZERO prefix re-execution!).
-                       (let* ((nm      (fx+ misses-n 1))
-                              (miss-li (if (fx> mf 0) (fx- mf 1) -1))
-                              (mk      (let flp ((k s))
-                                         (cond ((fx> k e) -1)
-                                               ((fx= (:- (lay-idx-fn (vector-ref lvec k)) :fixnum) miss-li) k)
-                                               (else (flp (fx+ k 1)))))))
-                         (when (and (fx= B 1) (fx< mf 0)) (set! (expert-slab-ind-table-cooldown-left tbl) (fxmax 1 ncd)))
-                         (set! (expert-slab-ind-table-superblock-misses tbl) (fx+ (expert-slab-ind-table-superblock-misses tbl) 1))
-                         (when (fx>= miss-li 0) (set! (expert-slab-ind-table-last-miss-layer tbl) miss-li))
-                         (if (and (fx>= mk s) (fx<= mk e))
-                           (let* ((m-lo   (if (fx> mk s) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- mk 1))) :fixnum)) lo))
-                                  (m-hi   (if (fx= mk e) hi (s32vector-ref ends miss-li)))
-                                  (valid? (and (or (fx= mk s) (and (fx> m-lo lo) (fx< m-lo hi)))
-                                               (or (fx= mk e) (and (fx> m-hi m-lo) (fx< m-hi hi))))))
-                             (when (and valid? (fx> m-lo op-start))
-                               (gpu-prog-copy-buf! prog savex (fx* miss-li xbytes) prog bx 0 xbytes))
-                             (cond
-                               ((not valid?)
-                                (when (fx> lo op-start)
-                                  (gpu-prog-copy-buf! prog savex (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog bx 0 xbytes))
-                                (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                                  (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
-                               ((fx>= nm max-mm)
-                                (let-values (((nroi2 ncd2) (ect-moe-mode-b-token-roi-step (expert-slab-ind-table-roi-score tbl) m hits-n nm (fx- m mk))))
-                                  (set! (expert-slab-ind-table-roi-score tbl) nroi2) (when (fx> ncd2 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd2)))
-                                (let ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0))))
-                                  (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
-                               (else
-                                (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0))))
-                                  (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f
-                                    (if (and (fx< mk e) (fx< m-hi hi))
-                                      (hlp (append (mk-chunks (fx+ mk 1) e m-hi hi hlm?) (cdr hs)) hits-n nm bailed?)
-                                      (hlp (cdr hs) hits-n nm bailed?)))))))
-                           (begin
-                             (when (fx> lo op-start)
-                               (gpu-prog-copy-buf! prog savex (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog bx 0 xbytes))
-                             (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
-                               (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))))))))))))))))
+         ;; Unified `B = 1..16` Checkpointed Mode-A (`full?`) + ROI-Adaptive Mode-B (`3 -> 6 -> 10`L).
+         ;; Zero prefix re-execution on miss via per-layer `save-x[miss-li]` direct resume!
+         (let* ((sb-ovr (current-single-cb-superblock-layers))
+                (blk-sz (if (fixnum? sb-ovr) (fxmax 2 (:- sb-ovr :fixnum)) (ect-moe-mode-b-adaptive-span cap E (expert-slab-ind-table-roi-score tbl) m)))
+                (raw-mm (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
+                ;; Per-layer `save-x[miss-li]` direct resume avoids prefix re-exec; allow up to `m/3` recoveries before exact tail dump.
+                (max-mm (fxmax raw-mm (fxquotient m 3)))
+                (mk-chunks
+                  (lambda (s0 e0 lo0 hi0 lm0?)
+                    (let blp ((s s0) (lo lo0) (acc '()))
+                      (if (fx> s e0) (reverse acc)
+                        (let* ((e (fxmin e0 (fx- (fx+ s blk-sz) 1))) (last? (fx= e e0))
+                               (hi (if last? hi0 (let ((eop (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec e)) :fixnum)))) (if (and (fixnum? eop) (fx> eop lo) (fx< eop hi0)) eop hi0)))))
+                          (blp (if (fx= hi hi0) (fx+ e0 1) (fx+ e 1)) hi (cons (vector s (if (fx= hi hi0) e0 e) lo hi (and (fx= hi hi0) lm0?)) acc)))))))
+                (halves (if full? (list (vector 0 (fx- m 1) op-start op-end lm?)) (mk-chunks 0 (fx- m 1) op-start op-end lm?))))
+           (let hlp ((hs halves) (hits-n 0) (misses-n 0) (bailed? #f))
+             (if (null? hs)
+               (begin
+                 (unless bailed?
+                   (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-ind-table-roi-score tbl) m hits-n misses-n 0)))
+                     (set! (expert-slab-ind-table-roi-score tbl) nroi)
+                     (when (fx> ncd 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd))))
+                 (when full?
+                   (if (fx= misses-n 0)
+                     (let ((hits (fx+ (expert-slab-ind-table-fast-1cb-hits tbl) 1)))
+                       (set! (expert-slab-ind-table-fast-1cb-hits tbl) hits)
+                       (when (and (fx= B 1)
+                                  (expert-slab-hot-reload-state? hrst)
+                                  (fx= (fxmodulo hits (fxmax 1 (:- (.@ (expert-slab-hot-reload-state-policy (:- hrst expert-slab-hot-reload-state)) corouter-sample-stride) :fixnum))) 0))
+                         (let ((sids (expert-slab-ind-table-sample-ids-u32 tbl)))
+                           (let lp ((idx 0) (ptop -1))
+                             (when (fx< idx m)
+                               (let* ((lay (vector-ref lvec idx)) (li (:- (lay-idx-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)))
+                                 (gpu-prog-read-u32! prog (:- (lay-b-ids-fn lay) :fixnum) 0 sids K)
+                                 (let ((eids (let elp ((k 0) (a '())) (if (fx>= k K) (reverse a) (elp (fx+ k 1) (cons (u32vector-ref sids k) a))))))
+                                   (when (and (fx> li 0) (fx>= ptop 0) (pair? eids)) (pre-wired-pool-corouter-observe! pool (fx- li 1) ptop eids))
+                                   (lp (fx+ idx 1) (if (pair? eids) (car eids) -1)))))))))
+                     (set! (expert-slab-ind-table-fast-1cb-fallbacks tbl) (fx+ (expert-slab-ind-table-fast-1cb-fallbacks tbl) 1))))
+                 ;; Keep checkpointed Mode-A sticky on single-layer misses (`misses-n <= 1`, 2 CBs vs 30 CBs!)
+                 ;; and only reset `consec-clean` when `misses-n >= 2` or full-tail bailout occurs.
+                 (set! (expert-slab-ind-table-consec-clean tbl)
+                       (if (or bailed? (fx>= misses-n 2))
+                         0
+                         (fx+ (expert-slab-ind-table-consec-clean tbl) 1)))
+                 (gpu-prog-submit-tape! prog (expert-slab-ind-table-tape-u8 tbl) 0 0))
+               (let* ((h   (car hs)) (htpair (and (null? (cdr hs)) tpair))
+                      (s   (vector-ref h 0)) (e (vector-ref h 1))
+                      (lo  (vector-ref h 2)) (hi (vector-ref h 3)) (hlm? (vector-ref h 4))
+                      (mf  (expert-slab-ind-run-superblock!
+                             tbl prog enc lvec s e B lo hi pos0 hlm? akb fl-root fl-spec (fx> lo op-start)
+                             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn htpair)))
+                 (let-values (((_nroi ncd restore-x?) (single-cb-mode-b-block-outcome mf (expert-slab-ind-table-roi-score tbl))))
+                   (if (not restore-x?)
+                     (begin
+                       (when htpair (vector-set! tb 2 #t))
+                       (set! (expert-slab-ind-table-superblock-hits tbl) (fx+ (expert-slab-ind-table-superblock-hits tbl) 1))
+                       (hlp (cdr hs) (fx+ hits-n 1) misses-n bailed?))
+                     ;; Per-layer `save-x[miss-li]` direct resume (ZERO prefix re-execution!).
+                     (let* ((nm      (fx+ misses-n 1))
+                            (miss-li (if (fx> mf 0) (fx- mf 1) -1))
+                            (mk      (let flp ((k s))
+                                       (cond ((fx> k e) -1)
+                                             ((fx= (:- (lay-idx-fn (vector-ref lvec k)) :fixnum) miss-li) k)
+                                             (else (flp (fx+ k 1)))))))
+                       (when (fx< mf 0) (set! (expert-slab-ind-table-cooldown-left tbl) (fxmax 1 ncd)))
+                       (set! (expert-slab-ind-table-superblock-misses tbl) (fx+ (expert-slab-ind-table-superblock-misses tbl) 1))
+                       (when (fx>= miss-li 0) (set! (expert-slab-ind-table-last-miss-layer tbl) miss-li))
+                       (if (and (fx>= mk s) (fx<= mk e))
+                         (let* ((m-lo   (if (fx> mk s) (s32vector-ref ends (:- (lay-idx-fn (vector-ref lvec (fx- mk 1))) :fixnum)) lo))
+                                (m-hi   (if (fx= mk e) hi (s32vector-ref ends miss-li)))
+                                (valid? (and (or (fx= mk s) (and (fx> m-lo lo) (fx< m-lo hi)))
+                                             (or (fx= mk e) (and (fx> m-hi m-lo) (fx< m-hi hi))))))
+                           (when (and valid? (fx> m-lo op-start))
+                             (gpu-prog-copy-buf! prog savex (fx* miss-li xbytes) prog bx 0 xbytes))
+                           (cond
+                             ((not valid?)
+                              (when (fx> lo op-start)
+                                (gpu-prog-copy-buf! prog savex (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog bx 0 xbytes))
+                              (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
+                                (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
+                             ((fx>= nm max-mm)
+                              (let-values (((nroi2 ncd2) (ect-moe-mode-b-token-roi-step (expert-slab-ind-table-roi-score tbl) m hits-n nm (fx- m mk))))
+                                (set! (expert-slab-ind-table-roi-score tbl) nroi2) (when (fx> ncd2 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd2)))
+                              (let ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0))))
+                                (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t))))
+                             (else
+                              (let ((etk (run-exact-subrange! m-lo m-hi (if (and (fx= m-hi hi) hlm?) 1 0))))
+                                (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f
+                                  (if (and (fx< mk e) (fx< m-hi hi))
+                                    (hlp (append (mk-chunks (fx+ mk 1) e m-hi hi hlm?) (cdr hs)) hits-n nm bailed?)
+                                    (hlp (cdr hs) hits-n nm bailed?)))))))
+                         (begin
+                           (when (fx> lo op-start)
+                             (gpu-prog-copy-buf! prog savex (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog bx 0 xbytes))
+                           (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
+                             (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() hits-n nm #t)))))))))))))))))
 
 (def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)) => :fixnum
   (let* ((fl (bounded-kl-b1-effective-floor-q16 cert-kind floor-q16))

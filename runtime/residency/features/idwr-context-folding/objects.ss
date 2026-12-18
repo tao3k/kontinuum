@@ -6,7 +6,7 @@
 
 (import (only-in :clan/poo/object .o .@ object?)
         (only-in "./prefill-folding-policy.ss" chat-context-resolve-max-seq ChatContextPrefillSpec.)
-        (only-in "./context-folding.ss" create-slot-emmu-org-gql-state slot-emmu-org-gql-close! slot-emmu-org-gql-prepare-turns! slot-emmu-org-gql-sync-anchors! slot-emmu-org-gql-stats slot-emmu-strip-thinking-trace slot-emmu-encode-turns-wire))
+        (only-in "./context-folding.ss" create-slot-emmu-org-gql-state slot-emmu-org-gql-close! slot-emmu-org-gql-prepare-turns! slot-emmu-org-gql-sync-anchors! slot-emmu-org-gql-focal-texts slot-emmu-org-gql-stats slot-emmu-strip-thinking-trace slot-emmu-encode-turns-wire))
 
 (export IdwrContextFoldingExports
         EnableIdwrContextFolding)
@@ -26,6 +26,7 @@
       (close! := slot-emmu-org-gql-close!)
       (prepare-turns! := slot-emmu-org-gql-prepare-turns!)
       (sync-anchors! := slot-emmu-org-gql-sync-anchors!)
+      (focal-texts := slot-emmu-org-gql-focal-texts)
       (stats := slot-emmu-org-gql-stats)
       (strip-thinking-trace := slot-emmu-strip-thinking-trace)
       (encode-turns-wire := slot-emmu-encode-turns-wire)

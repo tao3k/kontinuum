@@ -59,6 +59,7 @@
   slot-emmu-org-gql-close!
   slot-emmu-org-gql-prepare-turns!
   slot-emmu-org-gql-sync-anchors!
+  slot-emmu-org-gql-focal-texts
   slot-emmu-org-gql-stats)
 
 (defstruct slot-emmu-org-gql-state
@@ -76,6 +77,7 @@
    (thinking-rewinds    : :fixnum)
    (last-ratio-pct      : :fixnum)
    (last-focal-spans    : :list)
+   (last-focal-texts    : :list)
    (last-budget         : :fixnum)
    (v2p-spans           : :list)    ;; 1000M-scale virtual->physical `EMMU-KV` page table
    (v2p-bounded?        : :boolean)
@@ -172,19 +174,28 @@
                (else (find-nl (fx- i 1)))))))))))
 
 ;; Direct `O(N)` star-topology section projection for huge plain-text pastes.
+;; Chunks by UTF-8 byte budget (`plain-chunk-chars` bytes) so CJK (~3 B/char) and
+;; ASCII (~1 B/char) produce uniform ~250-300 token sections without starving L3 seeds.
 (def (%plain-text->section-specs (turn-idx : :fixnum) (path : :string) (text : :string))
   (let* ((n        (string-length text))
-         (chunk-sz (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum))
+         (chunk-b  (:- (.@ ChatContextPrefillSpec. plain-chunk-chars) :fixnum))
          (doc-u8   (string->utf8 text))
          (stub     (.o bytes: doc-u8 keywords: '() drawers-and-specials: '() src-blocks: '())))
     (let lp ((pos 0) (boff 0) (k 0) (acc '()))
       (if (fx>= pos n)
         (values stub (reverse acc))
-        (let* ((raw-end (fxmin n (fx+ pos chunk-sz)))
+        (let* ((raw-end
+                 (let adv ((j pos) (acc-b 0))
+                   (if (or (fx>= j n) (fx>= acc-b chunk-b))
+                     j
+                     (let* ((cp (char->integer (string-ref text j)))
+                            (cb (cond ((fx< cp #x80) 1) ((fx< cp #x800) 2) ((fx< cp #x10000) 3) (else 4))))
+                       (adv (fx+ j 1) (fx+ acc-b cb))))))
+               (min-end (fxmin raw-end (fx+ pos (fxmax 64 (fxquotient (fx- raw-end pos) 3)))))
                (end (if (fx>= raw-end n) n
-                      (let seek ((j raw-end))
+                      (let seek ((j (fx- raw-end 1)))
                         (cond
-                          ((fx<= j (fx+ pos 300)) raw-end)
+                          ((fx<= j min-end) raw-end)
                           ((char=? (string-ref text j) #\newline) (fx+ j 1))
                           (else (seek (fx- j 1)))))))
                (cid    (string-append "t" (number->string turn-idx) "-s" (number->string k)))
@@ -282,7 +293,12 @@
         (let* ((_iq    (set! (slot-emmu-org-gql-state-inverted-queries st)
                              (fx+ (slot-emmu-org-gql-state-inverted-queries st) 1)))
                (scored (ics-inverted-index-score inv qterms max-dfp))
-               (pos-s  (let lp ((xs scored) (k 0) (acc '()))
+               (last-sid (ics-org-element-section-spec-id (list-ref specs (fx- (length specs) 1))))
+               (scored-body (if (and is-active-turn? (fx>= (length specs) 3))
+                              (let ((nb (filter (lambda (p) (not (string=? (car p) last-sid))) scored)))
+                                (if (pair? nb) nb scored))
+                              scored))
+               (pos-s  (let lp ((xs scored-body) (k 0) (acc '()))
                          (if (or (null? xs) (fx>= k max-s))
                            (reverse acc)
                            (lp (cdr xs) (fx+ k 1) (cons (caar xs) acc)))))
@@ -384,7 +400,7 @@
       (emmu-arena-create-direct arena-cap)
       arena-cap 0 0
       (make-hash-table)
-      0 0 0 0 0 0 100 '() 0 '() #t
+      0 0 0 0 0 0 100 '() '() 0 '() #t
       pool 0 0 0 0 0 0)))
 
 (def (slot-emmu-org-gql-close! st-opt) => :void
@@ -527,7 +543,7 @@
                       est-tot))
            (last-q  (if (pair? clean-ts) (cdr (list-ref clean-ts (fx- nt 1))) ""))
            (qfocus  (%extract-query-focus last-q))
-           (qterms  (ics-extract-query-terms qfocus 64)))
+           (qterms  (ics-extract-query-terms qfocus 128)))
       (ics-branch-record-episodic-pairs! ws clean-ts nids nids max-ep max-sumc)
       (if (and (fx<= tot-est budget) (not big-doc?))
         (begin
@@ -535,6 +551,11 @@
           (set! (slot-emmu-org-gql-state-last-focal-spans st)
                 (let lp ((xs ests) (off 0) (acc '()))
                   (if (null? xs) (reverse acc) (lp (cdr xs) (fx+ off (car xs)) (cons (cons off (fx+ off (car xs))) acc)))))
+          (set! (slot-emmu-org-gql-state-last-focal-texts st)
+                (let lp ((xs clean-ts) (acc '()))
+                  (if (null? xs) (reverse acc)
+                    (let ((b (cdar xs)))
+                      (lp (cdr xs) (if (and (string? b) (fx> (string-length b) 0)) (cons b acc) acc))))))
           (values clean-wire 0 nt))
         (let* ((eff-bodies (list->vector (map cdr clean-ts)))
                (f-sec 0) (last-pct 100) (compacted? #f) (new-deltas '()))
@@ -563,7 +584,8 @@
                     (set! new-deltas (cons dstr new-deltas)))
                   (when (fx> fcnt 0)
                     (vector-set! eff-bodies i fb)
-                    (set! f-sec (fx+ f-sec fcnt))
+                    (unless (eq? mode 'exact-prefix-reuse)
+                      (set! f-sec (fx+ f-sec fcnt)))
                     (set! last-pct pct))))))
           ;; 3. Attach newly woken ICS L3 focal delta(s) cleanly onto Turn `nt - 1` and journal them
           ;;    (or replay exact journal if client retried the identical Turn `nt - 1`).
@@ -633,7 +655,7 @@
                             (fx+ (slot-emmu-org-gql-state-episodic-injects st) n-inj)))
                     (set! (slot-emmu-org-gql-state-episodic-skips st)
                           (fx+ (slot-emmu-org-gql-state-episodic-skips st) 1))))))
-            (let ((folded-n 0) (mounted-n 0) (out-turns '()) (spans '()) (off 0))
+            (let ((folded-n 0) (mounted-n 0) (out-turns '()) (spans '()) (ftexts '()) (off 0))
               (do ((i 0 (fx+ i 1))) ((fx>= i nt))
                 (if (vector-ref keep-v i)
                   (let* ((role (car (list-ref clean-ts i)))
@@ -641,6 +663,8 @@
                          (tk   (ics-fast-est-toks body)))
                     (set! mounted-n (fx+ mounted-n 1))
                     (set! spans (cons (cons off (fx+ off tk)) spans))
+                    (when (and (string? body) (fx> (string-length body) 0))
+                      (set! ftexts (cons body ftexts)))
                     (set! off (fx+ off tk))
                     (set! out-turns (cons (cons role body) out-turns)))
                   (set! folded-n (fx+ folded-n 1))))
@@ -650,6 +674,7 @@
               (set! (slot-emmu-org-gql-state-gql-writebacks st) (fx+ (slot-emmu-org-gql-state-gql-writebacks st) wb-cnt))
               (set! (slot-emmu-org-gql-state-last-ratio-pct st) last-pct)
               (set! (slot-emmu-org-gql-state-last-focal-spans st) (reverse spans))
+              (set! (slot-emmu-org-gql-state-last-focal-texts st) (reverse ftexts))
               ;; Maintain injective 1000M-virtual -> bounded-physical `EMMU-KV` page table (`EF-3`).
               (let* ((v-ents
                        (let lp ((i 0) (vcur 0) (acc '()))
@@ -684,6 +709,12 @@
           (let ((sorted (c4-stable-sort blks fx<)))
             (when (pair? sorted) (certified-super32-bank-set-org-anchors! cs32 sorted))
             (length sorted)))))))
+
+(def (slot-emmu-org-gql-focal-texts st-opt) => :list
+  (if (slot-emmu-org-gql-state? st-opt)
+    (let ((v (slot-emmu-org-gql-state-last-focal-texts (:- st-opt slot-emmu-org-gql-state))))
+      (if (list? v) v '()))
+    '()))
 
 (def (slot-emmu-org-gql-stats st-opt) => :list
   (if (not (slot-emmu-org-gql-state? st-opt))

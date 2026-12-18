@@ -80,7 +80,8 @@
                                        (tl-opt #f)
                                        (pdrv-opt #f)
                                        (emmu-opt #f)
-                                       (yuanxu-features-opt #f))
+                                       (yuanxu-features-opt #f)
+                                       (wave-stats-opt #f))
   => :u8vector
   (let* ((layers (if (c4-rewriter-stack? c4-opt)
                    (map symbol->string (c4-rewriter-stack-active-layers c4-opt))
@@ -278,6 +279,16 @@
       (hash-put! root "yuanxu_features"
         (map (lambda (s) (if (symbol? s) (symbol->string s) (if (string? s) s "")))
              yuanxu-features-opt)))
+    (when (and (pair? wave-stats-opt) (pair? (car wave-stats-opt)))
+      (let ((ectx (%alist-ref wave-stats-opt 'epistemic-ctx #f)))
+        (hash-put! root "wave_session"
+          (hash ("total_waves" (%alist-ref wave-stats-opt 'total-waves 0))
+                ("total_tokens" (%alist-ref wave-stats-opt 'total-tokens 0))
+                ("tok_per_wave" (%round2 (%alist-ref wave-stats-opt 'tok-per-wave 0.0)))
+                ("tree_branch_waves" (%alist-ref wave-stats-opt 'tree-branch-waves 0))
+                ("tree_branch_wins" (%alist-ref wave-stats-opt 'tree-branch-wins 0))
+                ("trace_jit_waves" (%alist-ref wave-stats-opt 'trace-jit-waves 0))
+                ("ctx_pruner_seeds" (if (pair? ectx) (%alist-ref ectx 'pruner-seeds-applied 0) 0))))))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

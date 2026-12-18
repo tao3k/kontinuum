@@ -6,14 +6,16 @@
 ;;;
 ;;; Unified Live-Streaming `EpistemicWaveSession` Runner for `full-rt-rpc`.
 ;;; Composes ONLY canonical Yuanxu features declared in `FullRtWorkerFeatures.`
-;;; (`jacobi-lookahead` + `think-oopp`):
+;;; (`jacobi-lookahead` + `think-oopp` + `idwr-context-folding`):
 ;;;   - Persistent per-`prog` `EpistemicWaveSession` (`jacobi-device-driver` +
-;;;     shared zero-duplicate-RAM `ExactBitplaneLmHeadPruner.` + context-scoped
-;;;     `W=16` `Trace-JIT` + `EpistemicContextWaveBridge` + multi-branch
-;;;     `SuffixWindowTreeDrafter` + `DraftFederationArbiter`).
-;;;   - Live SSE token streaming on every accepted wave span (`acc[0..n-acc-1]`).
-;;;   - Seamless integration with `think-oopp` natural `</think>` snap-back
-;;;     and 1-wave `R1` bounded-budget forced close.
+;;;     shared zero-duplicate-RAM `ExactBitplaneLmHeadPruner.` + GGUF-native
+;;;     `MTP` sub-ms draft slot + context-scoped `W=16` `Trace-JIT` +
+;;;     `EpistemicContextWaveBridge` + multi-branch `SuffixWindowTreeDrafter` +
+;;;     `DraftFederationArbiter`).
+;;;   - Feeds ICS-folded / active multi-turn focal sections (`idwr-context-folding`)
+;;;     and `think-oopp` close delimiters directly into `EpistemicContextWaveBridge`.
+;;;   - Drives `C4RewriterStack` `Super32` wave prep on long contexts (`pos >= 1024`).
+;;;   - Exposes live `entropy-gov` & `pb-session-stats` for `/v1/telemetry`.
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO second feature system.
 
@@ -21,15 +23,33 @@
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl
+                 model-session-encode-text
+                 model-session-mtp-draft-fn model-session-mtp-advance!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq)
         (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
                  exact-lmhead-pruner-for-prog exact-lmhead-pruner-unregister-prog!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-super32-bank)
+        (only-in :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
+                 super32-layer-bank super32-layer-bank?
+                 super32-layer-bank-has-admissible-layer?
+                 super32-layer-bank-prepare-wave!)
+        (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+                 epistemic-session-mtp-roi-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
-                 create-epistemic-context-wave-bridge)
+                 create-epistemic-context-wave-bridge
+                 epistemic-context-wave-bridge?
+                 epistemic-context-bridge-begin-turn!
+                 epistemic-context-bridge-set-thought-delimiters!
+                 epistemic-context-bridge-seed-grounded-nodes!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
                  trace-jit-bridge-flush-tail!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
+                 epistemic-wave-session-epistemic-ctx-opt
+                 epistemic-wave-session-entropy-gov)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
         "./full-rt-feature-assembly.ss")
@@ -37,6 +57,8 @@
 (export
   full-rt-wave-session-ensure!
   full-rt-wave-session-release!
+  full-rt-wave-session-stats
+  full-rt-wave-session-entropy-gov
   full-rt-wave-session-run-stream!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -53,23 +75,85 @@
     (exact-lmhead-pruner-unregister-prog! prog))
   (void))
 
-(def (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids)
+(def (%make-live-mtp-slot rt prog)
+  (let ((draft-fn (and rt (model-session-mtp-draft-fn rt))))
+    (and draft-fn
+         (epistemic-session-mtp-roi-admissible? prog)
+         ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) make-sub-ms-slot)
+          (lambda (anchor-tok out-toks max-j)
+            (let ((xs (draft-fn anchor-tok max-j)))
+              (let lp ((cur xs) (i 0))
+                (if (or (null? cur) (fx>= i max-j))
+                  i
+                  (begin
+                    (s32vector-set! out-toks i (:- (car cur) :fixnum))
+                    (lp (cdr cur) (fx+ i 1)))))))
+          (lambda (committed-toks n-acc)
+            (when (fx> n-acc 0)
+              (let ((tok-list (let lp ((i (fx- n-acc 1)) (acc '()))
+                                (if (fx< i 0) acc
+                                  (lp (fx- i 1) (cons (s32vector-ref committed-toks i) acc))))))
+                (model-session-mtp-advance! rt n-acc (fxmax 0 (fx- n-acc 1)) tok-list))))
+          (lambda () (void))))))
+
+(def (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids (rt-opt #f))
   (let ((hit (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
     (if hit
       (begin
         (when (trace-jit-wave-bridge? tjb-opt)
           (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
         hit)
-      (let* ((prn  (exact-lmhead-pruner-for-prog prog))
-             (jdrv ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) create-device-driver)
-                    prog tenc max-j: 0 init-budget: 0 pruner-opt: prn))
+      (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
+             (prn  (exact-lmhead-pruner-for-prog prog))
+             (mtp  (%make-live-mtp-slot rt-opt prog))
+             (jdrv ((.@ jl create-device-driver)
+                    prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
              (ecb  (create-epistemic-context-wave-bridge prog pruner-opt: prn))
-             (ws   ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) create-epistemic-session)
+             (ws   ((.@ jl create-epistemic-session)
                     jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
         (when (trace-jit-wave-bridge? tjb-opt)
           (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
+
+(def (full-rt-wave-session-stats prog)
+  (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-stats) ws))))
+
+(def (full-rt-wave-session-entropy-gov prog)
+  (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (and ws (epistemic-wave-session-entropy-gov ws))))
+
+(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt) => :void
+  (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
+    (when (epistemic-context-wave-bridge? ecb)
+      (epistemic-context-bridge-begin-turn! ecb)
+      ;; Propagate model-blind `</think>` close delimiter from `think-oopp` into fact-skeleton drafter.
+      (when tg-opt
+        (let ((ctoks ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
+          (when (pair? ctoks)
+            (epistemic-context-bridge-set-thought-delimiters! ecb -1 (:- (car ctoks) :fixnum)))))
+      ;; Seed ICS-folded / active multi-turn focal sections into grounded context drafter + pruner!
+      (when (and rt-opt em-st-opt)
+        (let ((ftexts ((.@ (.@ FullRtWorkerFeatures. idwr-context-folding) focal-texts) em-st-opt)))
+          (when (and (pair? ftexts) (pair? (cdr ftexts)))
+            (let ((specs
+                    (let lp ((xs ftexts) (k 0) (acc '()))
+                      (if (or (null? xs) (fx>= k 6))
+                        (reverse acc)
+                        (let* ((txt (car xs))
+                               (tlen (if (string? txt) (string-length txt) 0)))
+                          (if (and (fx>= tlen 24) (fx<= tlen 16384))
+                            (let ((toks (model-session-encode-text rt-opt txt)))
+                              (lp (cdr xs) (fx+ k 1)
+                                  (if (pair? toks)
+                                    (cons (vector "default" #f #f toks) acc)
+                                    acc)))
+                            (lp (cdr xs) k acc)))))))
+              (when (pair? specs)
+                (epistemic-context-bridge-seed-grounded-nodes!
+                  ecb "default" specs clear-prev?: #f))))))))
+  (void))
 
 ;; Run a greedy live streaming turn through `EpistemicWaveSession` (`pb-session-step!`).
 ;; Returns `(vector emitted waves draft-proposed draft-accepted elapsed-ms)` —
@@ -83,16 +167,24 @@
        (emit-token! : :procedure)
        (flush-wave! : :procedure)
        (stop-check-fn : :procedure)
-       (broken-fn : :procedure))
-  (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids))
+       (broken-fn : :procedure)
+       (rt-opt #f)
+       (c4-opt #f)
+       (tg-opt #f)
+       (em-st-opt #f))
+  (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
          (fls!  (.@ jl pb-flush!))
+         (s32b  (and (c4-rewriter-stack? c4-opt)
+                     (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
+                       (and (super32-layer-bank? b) b))))
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
     (beg! ws)
+    (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt)
     (when (pair? hist-ids) (seed! ws hist-ids))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
@@ -112,6 +204,9 @@
               (trace-jit-bridge-flush-tail! tjb-opt))
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
+            (when (and s32b (fx>= pos 1024)
+                       (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
+              (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (begin

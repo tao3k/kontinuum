@@ -216,7 +216,7 @@
 
 ;; Tier-1-Resident-Aware Non-Fused Prefill Staging-Fit Compaction:
 ;; Fails closed on ZeroUlpExact (`floor-q16 >= 65536`), invalid dimensions,
-;; or truncated input vectors.
+;; or truncated input vectors. Enforces Top-1 & bounded-renorm mass safety.
 ;; Returns `(values zero-w-skipped cold-dropped rows-pruned rows-exact any-renorm? prefill-pruned)`.
 (def (live-prefill-residency-union-compact!
        (B : :fixnum)
@@ -276,8 +276,10 @@
                       (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
                                  (fx= (u8vector-ref admit e) 0))
                         (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w))))))
-                (when (and (fx= rk 0) (fx>= top1-e 0) (fx= (u8vector-ref admit top1-e) 0))
-                  (f32vector-set! cmass top1-e (fl+ (f32vector-ref cmass top1-e) (fl* 3.0 top1-w)))))))))
+                (when (and (fx>= top1-e 0)
+                           (or (fx>= top1-e e2s-len) (fx< (s32vector-ref e2s-s32 top1-e) 0))
+                           (fx= (u8vector-ref admit top1-e) 0))
+                  (f32vector-set! cmass top1-e (fl+ (f32vector-ref cmass top1-e) (fl* (if (fx= rk 0) 3.0 2.0) top1-w)))))))))
       ;; 3. Greedily admit top `(cold-cap - sp-used)` highest-mass cold experts (`O(cold-cap * E)`).
       (let ((rem-slots (fxmax 0 (fx- cold-cap sp-used)))
             (ad-cnt    sp-used))
@@ -293,7 +295,8 @@
               (u8vector-set! admit best-e 1)
               (set! ad-cnt (fx+ ad-cnt 1)))))
       ;; 4. Compact each non-spine row: resident-only when `res-ok[b] == 1`, else
-      ;;    `Tier-1 resident U admitted-cold` (strictly `<= stage-cap` for `nw = 1`!).
+      ;;    `Tier-1 resident U admitted-cold`, strictly enforcing `LCC-3e` Top-1 &
+      ;;    bounded-renorm mass floor (`ksum >= fl-f * tot`, NEVER 20x tail amplification!).
       (let ((zw 0) (cd 0) (rp 0) (re 1) (ren? #f)
             (keep-e (make-s32vector K 0))
             (keep-w (make-f32vector K 0.0)))
@@ -302,16 +305,17 @@
             (let ((base (fx* b K))
                   (r-only? (not (fx= (u8vector-ref res-ok b) 0)))
                   (kn 0) (dn 0) (ksum 0.0) (tot 0.0)
-                  (top1-e -1) (top1-w -1.0))
+                  (top1-e -1) (top1-w -1.0) (top1-kept? #f))
               (do ((k 0 (fx+ k 1))) ((fx>= k K))
                 (let ((e (u32vector-ref ids-u32 (fx+ base k)))
                       (w (f32vector-ref ws-f32 (fx+ base k))))
                   (if (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
                     (begin
                       (set! tot (fl+ tot w))
-                      (when (fl> w top1-w) (set! top1-w w) (set! top1-e e))
-                      (let ((res? (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))))
-                        (if (or res? (and (not r-only?) (not (fx= (u8vector-ref admit e) 0))))
+                      (let* ((res? (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0)))
+                             (keep? (or res? (and (not r-only?) (not (fx= (u8vector-ref admit e) 0))))))
+                        (when (fl> w top1-w) (set! top1-w w) (set! top1-e e) (set! top1-kept? keep?))
+                        (if keep?
                           (begin
                             (s32vector-set! keep-e kn e)
                             (f32vector-set! keep-w kn w)
@@ -319,18 +323,21 @@
                             (set! ksum (fl+ ksum w)))
                           (set! dn (fx+ dn 1)))))
                     (set! zw (fx+ zw 1)))))
-              (when (and (fx= kn 0) (fx>= top1-e 0)
+              ;; Protect cold Top-1 on deficit rows (`LCC-3e`) whenever staging budget permits.
+              (when (and (not r-only?) (not top1-kept?) (fx>= top1-e 0) (fx< kn K)
                          (or (not (fx= (u8vector-ref admit top1-e) 0))
                              (fx< ad-cnt (fxmin stage-cap (fxmax 12 (fx* 2 cold-cap))))))
                 (when (fx= (u8vector-ref admit top1-e) 0)
                   (u8vector-set! admit top1-e 1)
                   (set! ad-cnt (fx+ ad-cnt 1)))
-                (s32vector-set! keep-e 0 top1-e)
-                (f32vector-set! keep-w 0 top1-w)
-                (set! kn 1)
-                (set! ksum top1-w)
+                (s32vector-set! keep-e kn top1-e)
+                (f32vector-set! keep-w kn top1-w)
+                (set! kn (fx+ kn 1))
+                (set! ksum (fl+ ksum top1-w))
+                (set! top1-kept? #t)
                 (set! dn (fxmax 0 (fx- dn 1))))
-              (if (fx= dn 0)
+              ;; Fail-closed to exact row if kept mass still violates `LCC-3e` floor (`scale > 1 / fl-f`).
+              (if (or (fx= dn 0) (not (and (fx> kn 0) (fl>= ksum (fl* fl-f tot)))))
                 (set! re (fx+ re 1))
                 (let ((scale (if (fl> ksum 0.0) (fl/ tot ksum) 1.0)))
                   (set! cd (fx+ cd dn))

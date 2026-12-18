@@ -39,6 +39,8 @@
   live-recurrent-split-single-cb-admissible?
   live-recurrent-split-unbind-order-safe?
   live-recurrent-split-recovery-bounds
+  slab-prefill-row-renorm-safe?
+  slab-mode-a-checkpointed-resume-admissible?
   SlabConvergenceContract
   SlabConvergencePolicy.
   ChatWaveConvergenceContract
@@ -92,6 +94,30 @@
        (fx> layer-end-op router-op)
        (fx<= layer-end-op blk-hi)))
 
+;; Wavefront bounded-renorm mass guard for prefill slab compaction
+;; (`Wavefront/ElasticSlabConvergenceSafety.lean`): kept mass >= floor_q16/65536
+;; of total router weight (`scale <= 1.67x`), forbidding 20x tail amplification.
+(def (slab-prefill-row-renorm-safe?
+       (kept-k : :fixnum)
+       (kept-mass : :flonum)
+       (tot-mass : :flonum)
+       (floor-q16 : :fixnum)) => :boolean
+  (and (fx>= kept-k 1)
+       (fl> tot-mass 0.0)
+       (let ((fl-f (fl/ (exact->inexact (fxmax +wrc-bkl-floor-q16+ (fxmin 65536 floor-q16))) 65536.0)))
+         (fl>= kept-mass (fl* fl-f tot-mass)))))
+
+;; Wavefront non-recurrent `B = 1..16` Mode-A / Mode-B per-layer checkpointed
+;; direct resume admissibility (`Wavefront/ElasticSlabConvergenceSafety.lean`).
+(def (slab-mode-a-checkpointed-resume-admissible?
+       (has-recurrent? : :boolean)
+       (batch : :fixnum)
+       (miss-layer : :fixnum)
+       (n-layers : :fixnum)) => :boolean
+  (and (not has-recurrent?)
+       (fx>= batch 1) (fx<= batch 16)
+       (fx>= miss-layer 0) (fx< miss-layer n-layers)))
+
 (def SlabConvergenceContract ChatWaveConvergenceContract)
 
 (def SlabConvergenceDefaultJson
@@ -114,6 +140,8 @@
         closed? has-rec? split-ok? gated-ok? B cap E floor-q16 cd
         (:- (.@ self bkl-single-cb-min-cap-pct) :fixnum)
         (:- (.@ self exact-min-cap-pct) :fixnum)))
+  .prefill-row-renorm-safe?: slab-prefill-row-renorm-safe?
+  .mode-a-checkpointed-resume-admissible?: slab-mode-a-checkpointed-resume-admissible?
   .to-json: (lambda () (proto->json-hash SlabConvergenceContract self)))
 
 (force-object SlabConvergencePolicy.)

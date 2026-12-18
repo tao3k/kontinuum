@@ -95,4 +95,22 @@
         (check (equal? (hash-get ht "yuanxu_features")
                        '("idwr-context-folding" "idwr-tape-prewarm" "idwr-natural-fork"
                          "idwr-nodecode-collapse" "idwr-span-stream" "think-oopp" "jacobi-lookahead"))
-               => #t)))))
+               => #t)))
+
+    (test-case "FA-5: Cross-feature cohesion exports & wave_session telemetry"
+      (check (procedure? (.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks)) => #t)
+      (check (procedure? (.@ (.@ FullRtWorkerFeatures. idwr-context-folding) focal-texts)) => #t)
+      (check (procedure? (.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) make-sub-ms-slot)) => #t)
+      (check (procedure? (.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-stats)) => #t)
+      (let* ((u8 (worker-collect-acceleration-json #f #f #f 0 0 -1 0 #f 0 0 #f #f #f #f #f #f
+                   (feature-assembly-enabled-list FullRtWorkerFeatures.)
+                   '((total-waves . 4) (total-tokens . 18) (tok-per-wave . 4.5)
+                     (tree-branch-waves . 2) (tree-branch-wins . 2) (trace-jit-waves . 1)
+                     (epistemic-ctx . ((pruner-seeds-applied . 3))))))
+             (ht (worker-decode-acceleration-json u8))
+             (ws (and (hash-table? ht) (hash-get ht "wave_session"))))
+        (check (hash-table? ws) => #t)
+        (check (hash-get ws "total_waves") => 4)
+        (check (hash-get ws "total_tokens") => 18)
+        (check (hash-get ws "tree_branch_wins") => 2)
+        (check (hash-get ws "ctx_pruner_seeds") => 3)))))

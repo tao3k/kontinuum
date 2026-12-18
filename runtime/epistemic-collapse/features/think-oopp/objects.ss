@@ -27,6 +27,7 @@
       (in-think-phase? := ect-stream-in-think-phase?)
       (force-close-ready? := ect-stream-force-close-ready?)
       (force-close! := ect-stream-force-close!)
+      (close-toks := ect-live-stream-guard-close-toks)
       (finalize! := ect-stream-finalize!)))
 
 (def (EnableEpistemicCollapseThinkOopp (inherited :~ object?))
