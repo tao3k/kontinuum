@@ -444,7 +444,8 @@
     ;; Op 0: Token Embedding at full `cb`
     (graph-tape-encode-oopp-op! enc 0 cb c0 #f #f)
     (cond
-      ((and (eq? mode 'pyramid-moe) (graph-tape-has-range-submit-hook? enc))
+      ((and (or (eq? mode 'pyramid-moe) (eq? mode 'pyramid-gdn-attn))
+            (graph-tape-has-range-submit-hook? enc))
        ;; Per-layer ticket reaping on the serial Metal queue (`LCP-9` / `[RED-NEG-LCP-7]`):
        ;; `graph-tape-submit-range!` synchronously waits router `tk-A`, so `prev-tk` and
        ;; `tk-pre` are ALREADY completed (~1us reap, 0 GPU stall), keeping peak active

@@ -1,0 +1,192 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Property-Based Tests for Pure Parameterized Tier-1 `Std.Lease` Laws,
+;;; L1 Dynamic Config (`json-proto` + `ProtoRecord`), Composable POO Mixins,
+;;; Phase-Stratified Certificates, Live-Hot-Gated Short-FPV Single-CB Admission,
+;;; Non-Slab Query-Prefill OOPP, Think->Answer Convergence Collapse, Delta
+;;; Drafter Seeding, Boilerplate Overlay Suppression, & Headroom-Safe Pre-Mount
+;;; Caps (`EpistemicCollapseThinkOoppSafety.lean`).
+
+(import :std/test
+        (only-in :clan/poo/object .@)
+        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
+                 expert-slab-b1-safe-floor-q16)
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
+        :tao3k/kontinuum/runtime/residency/epistemic-hierarchical-kv-folder
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
+        :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
+                 ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.))
+
+(export epistemic-collapse-think-oopp-pbt-test)
+
+(def epistemic-collapse-think-oopp-pbt-test
+  (test-suite "Epistemic Collapse Think/Prefill/OOPP Unified Safety PBT"
+    (test-case "L1 Dynamic Config contract and composable POO mixins"
+      (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+        (check (.@ sp policy-id) => 'epistemic-collapse-think-oopp)
+        (check (.@ sp allow-think-bkl) => #t)
+        (check (.@ sp think-bkl-min-cap-pct) => 40)
+        (check (.@ sp think-exact-min-cap-pct) => 75)
+        (check (.@ sp short-fpv-min-live-hot-pct) => 75)
+        (check (.@ sp query-oopp-min-gqa-tokens) => 64)
+        (check (.@ sp query-oopp-min-rec-tokens) => 128)
+        (check (.@ sp premount-headroom-floor-mib) => 4096))
+      ;; Mixin specialization via dynamic parameterization (`with-epistemic-collapse-think-oopp-spec`)
+      (with-epistemic-collapse-think-oopp-spec
+        StrictExactThinkOoppMixin.
+        (lambda ()
+          (check (.@ (current-epistemic-collapse-think-oopp-spec) allow-think-bkl) => #f)
+          (check (.@ (current-epistemic-collapse-think-oopp-spec) think-max-budget-tokens) => 64)))
+      (with-epistemic-collapse-think-oopp-spec
+        AggressiveThinkCollapseMixin.
+        (lambda ()
+          (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+            (check (.@ sp think-min-floor-tokens) => 12)
+            (check (.@ sp think-min-post-ground-tokens) => 4)
+            (check (.@ sp think-max-budget-tokens) => 48))))
+      (with-epistemic-collapse-think-oopp-spec
+        ConservativeUmaPremountMixin.
+        (lambda ()
+          (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+            (check (.@ sp premount-headroom-floor-mib) => 6144)
+            (check (.@ sp premount-slack-divisor) => 6)
+            (check (.@ sp premount-tight-max-cap) => 2))))
+      ;; Restored automatically outside dynamic scope
+      (check (.@ (current-epistemic-collapse-think-oopp-spec) allow-think-bkl) => #t))
+
+    (test-case "Phase-stratified cert relaxes ONLY Argmax tight-UMA think & snaps back"
+      (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
+             (bklp (.@ sp think-bkl-min-cap-pct))
+             (exp  (.@ sp think-exact-min-cap-pct))
+             (fmin (.@ sp short-fpv-min-batch))
+             (fmax (.@ sp short-fpv-max-batch))
+             (fcap (.@ sp short-fpv-min-cap-pct))
+             (fliv (.@ sp short-fpv-min-live-hot-pct))
+             (fflr (.@ sp short-fpv-bkl-floor-q16)))
+        ;; ZeroUlpExact NEVER relaxes
+        (check (ect-phase-effective-cert-rank 2 #t #t 64 128 bklp exp) => 2)
+        (check (ect-phase-effective-cert-rank 2 #f #t 64 128 bklp exp) => 2)
+        ;; BoundedKl stays BoundedKl
+        (check (ect-phase-effective-cert-rank 0 #t #t 64 128 bklp exp) => 0)
+        (check (ect-phase-effective-cert-rank 0 #f #t 64 128 bklp exp) => 0)
+        ;; Argmax tight-UMA (50% = 64/128) relaxes during think, snaps back in answer!
+        (check (ect-phase-effective-cert-rank 1 #t #t 64 128 bklp exp) => 0)
+        (check (ect-phase-effective-cert-rank 1 #f #t 64 128 bklp exp) => 1)
+        ;; Wide UMA (>= 75%) or disabled allow-think-bkl stays Argmax
+        (check (ect-phase-effective-cert-rank 1 #t #t 96 128 bklp exp) => 1)
+        (check (ect-phase-effective-cert-rank 1 #t #f 64 128 bklp exp) => 1)
+        ;; Short FPV Single-CB admission: live-hot + certificate floor strictly enforced
+        (check (ect-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #t)
+        ;; Strict Argmax/ZeroUlp rejected on FPV (`fpl > 0`)
+        (check (ect-short-fpv-single-cb-admissible? 8 4 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #f)
+        ;; Partial 50% Hot-Core (`live-hot = 64 / 128 < 75%`) rejected for `B >= 2` to prevent Mode-B miss storms!
+        (check (ect-short-fpv-single-cb-admissible? 8 4 1 39322 fflr 64 100 128 fmin fmax fcap fliv) => #f)
+        ;; Non-FPV multi-token speculative wave (`fpl = 0`) admitted when live-hot >= 75%
+        (check (ect-short-fpv-single-cb-admissible? 8 0 1 52429 fflr 100 100 128 fmin fmax fcap fliv) => #t)
+        (check (ect-short-fpv-single-cb-admissible? 17 4 1 39322 fflr 100 100 128 fmin fmax fcap fliv) => #f)
+        ;; Ultra-sparse MoE (`cap/E < 40%`, e.g. 256-expert Qwen4-35B at 25%) clamps B1 BoundedKl up to Argmax (52429),
+        ;; while 50%-residency MoE (`64/128`) keeps BoundedKl (39322)
+        (check (expert-slab-b1-safe-floor-q16 'bounded-kl 39322 64 256) => 52429)
+        (check (expert-slab-b1-safe-floor-q16 'bounded-kl 39322 58 256) => 52429)
+        (check (expert-slab-b1-safe-floor-q16 'bounded-kl 39322 64 128) => 39322)
+        (check (expert-slab-b1-safe-floor-q16 'zero-ulp-exact 65536 64 256) => 65536)
+        ;; Cert coercion parity
+        (check (ect-cert->rank BoundedKlCert.) => 0)
+        (check (ect-cert->rank ArgmaxInvariantCert.) => 1)
+        (check (ect-cert->rank ZeroUlpExactCert.) => 2)))
+
+    (test-case "Non-slab query OOPP admission & hybrid GDN+MoE ticket bound"
+      (let* ((sp  (current-epistemic-collapse-think-oopp-spec))
+             (gqa (.@ sp query-oopp-min-gqa-tokens))
+             (rec (.@ sp query-oopp-min-rec-tokens)))
+        (check (ect-query-prefill-oopp-admissible? 0 #f 96 #f gqa rec) => #t)
+        (check (ect-query-prefill-oopp-admissible? 1 #f 128 #t gqa rec) => #t)
+        (check (ect-query-prefill-oopp-admissible? 1 #f 96 #t gqa rec) => #f)
+        ;; Slab capture OR ZeroUlpExact ALWAYS fail closed
+        (check (ect-query-prefill-oopp-admissible? 0 #t 256 #f gqa rec) => #f)
+        (check (ect-query-prefill-oopp-admissible? 2 #f 256 #f gqa rec) => #f)
+        (check (ect-oopp-gdn-moe-peak-tickets #t #t) => 3)
+        (check (ect-oopp-gdn-moe-peak-tickets #f #t) => 1)))
+
+    (test-case "Model-blind think delimiter extraction & convergence collapse FSM"
+      ;; Qwen4-style template suffixes
+      (check (ect-extract-close-think-tokens '(10 11 12 13) '(10 11 12 13 14 15)) => '(14 15))
+      ;; Gemma4-style template suffixes
+      (check (ect-extract-close-think-tokens '(100 101 102) '(100 101 102 103)) => '(103))
+      ;; Identical suffixes -> empty (fail-closed)
+      (check (ect-extract-close-think-tokens '(1 2 3) '(1 2 3)) => '())
+      ;; `closeLen = 0` NEVER force-closes
+      (check (ect-think-collapse-action #t #f #t #t 64 16 16 6 64 0) => +ect-think-action-continue+)
+      ;; Premature grounded hit before `minFloor` NEVER force-closes
+      (check (ect-think-collapse-action #t #f #t #t 4 4 16 6 64 2) => +ect-think-action-continue+)
+      ;; Grounded hit at boundary after floor -> R1 force-close
+      (check (ect-think-collapse-action #t #f #t #t 20 2 16 6 64 2) => +ect-think-action-force-close+)
+      ;; Hard budget cap -> R1 force-close
+      (check (ect-think-collapse-action #t #f #f #f 64 0 16 6 64 2) => +ect-think-action-force-close+)
+      ;; Absorbing after close
+      (check (ect-think-collapse-action #t #t #t #t 20 6 16 6 64 2) => +ect-think-action-answer+))
+
+    (test-case "Delta drafter seeding & boilerplate :PROPERTIES: overlay suppression"
+      (check (ect-drafter-delta-seed-admissible? #t #t 400 24) => #t)
+      ;; Cut change forces full rebuild
+      (check (ect-drafter-delta-seed-admissible? #f #t 400 24) => #f)
+      (check (ect-drafter-delta-seed-admissible? #t #f 400 24) => #f)
+      ;; Pure :PROPERTIES: suppression vs matched/substantive preservation
+      (check (ect-detail-overlay-suppressible? 0 0 #f) => #t)
+      (check (ect-detail-overlay-suppressible? 0 1 #f) => #f)
+      (check (ect-detail-overlay-suppressible? 0 0 #t) => #f)
+      (check (ect-detail-overlay-suppressible? 1 0 #f) => #f)
+      ;; End-to-end `hf-project-causal-cut-sections` skips pure :PROPERTIES: focal overlay on ancestor drill-down
+      (let* ((anc6-txt "* Ancestor 6 Archive\nBaseline archive overview.\n")
+             (anc7-txt "* Ancestor 7 Telemetry\nThermal conduit baseline.\n:PROPERTIES:\n:VALVE_ID: ORION-7721-VALVE\n:END:\n")
+             (foc-txt  "* Focal Reactor Spec\nPrimary coolant specification is 418.7 K.\n:PROPERTIES:\n:ID: sec-focal-reactor\n:AUTHORITY: 2\n:END:\n")
+             (n0 (make-epistemic-org-node "sec-anc-6" #f "sec-anc-6" 1 1 "Ancestor 6 Archive"
+                   '("archive") '() '() '() '() #t +EPISTEMIC-MODE-COMMITTED+ 0 1 100 10 2 "default" 50 50 50 '()))
+             (n1 (make-epistemic-org-node "sec-anc-7" "sec-anc-6" "sec-anc-6" 2 1 "Ancestor 7 Telemetry"
+                   '("telemetry") '() '() '() '() #t +EPISTEMIC-MODE-COMMITTED+ 0 1 100 10 2 "default" 90 90 90 '()))
+             (n2 (make-epistemic-org-node "sec-focal-reactor" "sec-anc-7" "sec-anc-6" 3 1 "Focal Reactor Spec"
+                   '("reactor") '() '() '() '() #t +EPISTEMIC-MODE-COMMITTED+ 0 1 100 10 2 "default" 110 110 110 '()))
+             (gr (make-epistemic-org-graph (list n0 n1 n2) '() '()))
+             (ix (epistemic-build-org-graph-index gr))
+             (ctx (make-epistemic-mvcc-query-ctx 10 10 0 "default" 4))
+             (raw-ht (make-hash-table))
+             (fht (make-hash-table)))
+        (hash-put! raw-ht "sec-anc-6" anc6-txt)
+        (hash-put! raw-ht "sec-anc-7" anc7-txt)
+        (hash-put! raw-ht "sec-focal-reactor" foc-txt)
+        (let ((cplan (epistemic-resolve-causal-cut
+                       ix ctx '(id "sec-focal-reactor") max-hops: 4
+                       materialize-fn: (lambda (uid _nd) (cons uid (hash-ref raw-ht uid ""))))))
+          (check (epistemic-causal-cut-plan-admitted? cplan) => #t)
+          (let-values (((sec-data _pht _sb _an _l1 _l2 _l3 _rb)
+                        (hf-project-causal-cut-sections
+                          cplan fht raw-ht '(id "sec-focal-reactor")
+                          "What is the VALVE_ID ORION-7721-VALVE in Ancestor 7?" #t 2048)))
+            (let ((sids (map (lambda (v) (vector-ref v 0)) sec-data)))
+              (check (and (member "sec-anc-7#detail" sids) #t) => #t)
+              (check (and (member "sec-focal-reactor#detail" sids) #t) => #f))))))
+
+    (test-case "Headroom-safe pre-mount fill cap locks zero oversubscription"
+      (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
+             (flr  (.@ sp premount-headroom-floor-mib))
+             (sdiv (.@ sp premount-slack-divisor))
+             (trb  (* (.@ sp premount-tight-round-mib) 1048576))
+             (tcap (.@ sp premount-tight-max-cap)))
+        ;; Pressure > 0 or swapout > 0 -> 0
+        (check (ect-headroom-safe-premount-fill-cap 8192 flr 1 0 40 3145728 10 sdiv trb tcap) => 0)
+        (check (ect-headroom-safe-premount-fill-cap 8192 flr 0 5 40 3145728 10 sdiv trb tcap) => 0)
+        (check (ect-headroom-safe-premount-fill-cap flr flr 0 0 40 3145728 10 sdiv trb tcap) => 0)
+        ;; Tight 35B MoE (40 layers * 4.5 MiB = 180 MiB/round > 128 MiB) caps cleanly <= 4 & <= slack/4
+        (let* ((nl 40) (sb 4718592)
+               (cap (ect-headroom-safe-premount-fill-cap 8192 flr 0 0 nl sb 10 sdiv trb tcap)))
+          (check (and (> cap 0) (<= cap 4)) => #t)
+          (check (<= (* cap nl sb) (* (quotient (- 8192 flr) sdiv) 1048576)) => #t))
+        ;; Pure Tier-1 algebra & controller POO prototypes expose SSOT methods
+        (check ((.@ EpistemicCollapseThinkOoppAlgebra. phase-effective-cert-rank) 1 #t #t 64 128 40 75) => 0)
+        (check ((.@ EpistemicThinkCollapseController. extract-close-tokens) '(1 2) '(1 2 3)) => '(3))))))

@@ -74,6 +74,7 @@ import QuintProjection.IcsEmmuKv1000mFollowUpSpec
 import QuintProjection.IcsPersistentBranchKvPackstoreSpec
 import QuintProjection.IcsHierarchical1000mKvFoldingSpec
 import QuintProjection.IcsStratumPrefixGdnKeyframeSpec
+import QuintProjection.IcsEpistemicCollapseThinkOoppSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -386,6 +387,10 @@ def targets : List LazyVerifyTarget :=
     mkTarget
       "dev/proofs/quint/inference-context-system/ics_stratum_prefix_gdn_keyframe_spec.qnt"
       "ics_stratum_prefix_gdn_keyframe_spec"
-      (fun _ => IcsStratumPrefixGdnKeyframe.artifact) ]
+      (fun _ => IcsStratumPrefixGdnKeyframe.artifact),
+    mkTarget
+      "dev/proofs/quint/inference-context-system/ics_epistemic_collapse_think_oopp_spec.qnt"
+      "ics_epistemic_collapse_think_oopp_spec"
+      (fun _ => IcsEpistemicCollapseThinkOopp.artifact) ]
 
 end Kontinuum.QuintProjection.IcsRegistry

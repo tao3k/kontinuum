@@ -11,11 +11,20 @@
 ;;; Strictly pure Gerbil Scheme + POO: ZERO C/FFI, ZERO raw file I/O,
 ;;; ZERO model hardcodes, `0` evictions, `0 B` extra wired RAM.
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
+        (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+                 ect-headroom-safe-premount-fill-cap)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+                 current-epistemic-collapse-think-oopp-spec)
         "device-program.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
@@ -24,12 +33,40 @@
         "topic-sediment-store.ss")
 
 (export
+  topic-sediment-headroom-safe-fill-cap
   topic-sediment-record-cut-footprint!
   topic-sediment-extract-premount-candidates
   topic-sediment-advise-premount-3tensor!
   TopicSedimentPreMountHelper.)
 
 (declare (block) (standard-bindings) (extended-bindings))
+
+;; Live UMA-headroom-safe pre-mount dynamic fill cap per layer locking `dSwapouts = 0`
+;; on tight 32 GiB UMA (e.g. 35B MoE across consecutive multi-process restarts).
+(def (topic-sediment-headroom-safe-fill-cap
+       (drv : pre-wired-expert-slab-driver)
+       (default-cap : :fixnum)
+       (floor-mib-opt #f)) => :fixnum
+  (let* ((lays (pre-wired-expert-slab-driver-layers drv))
+         (nl   (vector-length lays)))
+    (if (or (fx<= nl 0) (fx<= default-cap 0))
+      0
+      (let* ((sp   (current-epistemic-collapse-think-oopp-spec))
+             (flr  (if (fixnum? floor-mib-opt)
+                     (:- floor-mib-opt :fixnum)
+                     (:- (.@ sp premount-headroom-floor-mib) :fixnum)))
+             (sdiv (:- (.@ sp premount-slack-divisor) :fixnum))
+             (trb  (* (:- (.@ sp premount-tight-round-mib) :fixnum) 1048576))
+             (tcap (:- (.@ sp premount-tight-max-cap) :fixnum))
+             (lay0 (:- (vector-ref lays 0) pre-wired-slab-layer))
+             (sb   (+ (pre-wired-slab-layer-gu-stride lay0)
+                      (pre-wired-slab-layer-up-stride lay0)
+                      (pre-wired-slab-layer-dn-stride lay0)))
+             (tel  (host-os-detailed-memory-telemetry))
+             (av   (host-memory-telemetry-effective-avail-mib tel))
+             (prs  (host-memory-telemetry-kernel-pressure-level tel))
+             (swp  (host-memory-telemetry-swapout-pages-per-s tel)))
+        (ect-headroom-safe-premount-fill-cap av flr prs swp nl sb default-cap sdiv trb tcap)))))
 
 ;; Record a committed causal-cut turn's per-layer MoE expert footprint into
 ;; `entries-ht` keyed by `(ten-h, slot-id, corpus-epoch, plan-digest)`.

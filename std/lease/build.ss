@@ -41,6 +41,7 @@
         "persistent-branch-kv-packstore-closure"
         "hierarchical-emmu-kv-folding-closure"
         "stratum-prefix-gdn-keyframe-closure"
+        "epistemic-collapse-think-oopp-closure"
         "host-uma-process-lease"
         "residency-headroom"
         "memory-floor-reclaim"

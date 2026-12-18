@@ -228,7 +228,7 @@
                    (clamped (nd10-clamp-hot-reload-policy eff-pol cap nl 'query-decode))
                    (part    (nd11-resolve-base-partition eff-pol cap))
                    (dyn-cap (fxmax 0 (fx- cap bcap)))
-                   (max-fil (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-fill-per-layer cfg)))
+                   (max-fil (topic-sediment-headroom-safe-fill-cap drv (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-fill-per-layer cfg))))
                    (max-rec (fxmin dyn-cap (nd12-lifecycle-config-pre-mount-max-reclaim-per-layer cfg))))
               (let-values (((strata sem-hit?)
                             (lineage-expert-reloader-collect-strata

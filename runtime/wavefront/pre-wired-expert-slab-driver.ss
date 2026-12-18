@@ -519,7 +519,7 @@
              (_bw  (pre-wired-transient-begin-wave! stg))
              (_ho  (when (fx= B 1) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
              (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays))
-             (ind-tk (and (or (fx= B 1) (and (fx>= B 2) (fx<= B 16) (not (fx= run-lmhead 0)) (fx< (current-fused-prefill-spine-row) 0)))
+             (ind-tk (and (or (fx= B 1) (pre-wired-transient-short-fpv-admissible? stg pool B (fxmax 0 (current-fused-prefill-spine-row)) run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                           (pre-wired-transient-try-ind!
                             stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb
                             (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)
@@ -593,7 +593,7 @@
                                (set! (pre-wired-expert-slab-driver-wave-epoch drv) ep)
                                (when (and (fx> li 0) (fx>= prev-top1 0))
                                  (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top1 eids))
-                               (let* ((fl-eff (bounded-kl-b1-effective-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv))))
+                               (let* ((fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E)))
                                  (let-values (((ke kw zw cd ren?)
                                                (live-b1-resident-first-prune eids wlst (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) fl-eff (bounded-kl-effective-k-min K fl-eff))))
                                    (%hr-record-stats! drv zw cd (if (fx> cd 0) 1 0) (if (fx> cd 0) 0 1))

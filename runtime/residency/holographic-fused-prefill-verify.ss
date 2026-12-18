@@ -22,7 +22,8 @@
 ;;;
 ;;; Strict boundaries: ZERO C/FFI imports, ZERO model/token hardcodes, ZERO raw mutexes.
 
-(import (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+(import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
         :tao3k/kontinuum/std/lease/full-line-nodecode-closure
         :tao3k/kontinuum/std/lease/dependent-tier-fpv-and-zero-spill-moe
@@ -34,6 +35,9 @@
                  ef-query-strip-bos-count)
         (only-in :tao3k/kontinuum/std/lease/persistent-branch-kv-packstore-closure
                  pb-partial-residency-recurrent-cold-fpv-budget)
+        :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+                 current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
@@ -45,7 +49,9 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert.)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
-                 +six-law-track-flat-strict-zero-ulp+)
+                 +six-law-track-flat-strict-zero-ulp+
+                 +six-law-track-star-causal-routed-top-m+)
+        :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-think-collapse-controller
         (only-in :tao3k/kontinuum/runtime/wavefront/certified-super32-driver
                  certified-super32-bank certified-super32-bank?
                  certified-super32-bank-sync-full! certified-super32-bank-prepare-step!)
@@ -81,7 +87,7 @@
                  epistemic-wave-session-turn-tokens-emitted epistemic-wave-session-turn-tokens-emitted-set!
                  epistemic-wave-session-accept-streak epistemic-wave-session-accept-streak-set!
                  mb-pool-observe-token!
-                 pb-session-begin-turn! pb-session-seed-tokens!)
+                 pb-session-begin-turn! pb-session-seed-tokens! pb-session-seed-delta-tokens!)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
                  epistemic-fnv1a-64-normalized)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
@@ -161,12 +167,20 @@
    (cold-drafter-seeds     : :fixnum)
    (cold-subslice-seeds    : :fixnum)
    (embedded-novelty-skips : :fixnum)
-   (bos-len-opt            : :t))
+   (bos-len-opt            : :t)
+   ;; Unified Epistemic Collapse Think/OOPP telemetry
+   (think-collapse-turns   : :fixnum)
+   (think-force-closes     : :fixnum)
+   (think-natural-closes   : :fixnum)
+   (think-tokens-total     : :fixnum)
+   (answer-tokens-total    : :fixnum)
+   (delta-drafter-skips    : :fixnum)
+   (oopp-query-prefills    : :fixnum))
   transparent: #t
   final: #t)
 
 (def (fp-session-memo-create (live-epoch : :fixnum := 1)) => fp-session-memo
-  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0 0 0 #f))
+  (make-fp-session-memo live-epoch (make-hash-table) (make-hash-table) #f 0 0 0 0 0 #f 0 0 0 0 0 0 0 0 0 '() 0 0 0 0 #f 0 0 0 0 0 0 0))
 
 ;; Strict `FP-1d` / `ND-4d` epoch-bump flush: zero stale BPE, focal-fact, or drafter cut-seed!
 (def (fp-session-memo-flush-epoch! (m : fp-session-memo) (new-epoch : :fixnum)) => :void
@@ -294,16 +308,16 @@
        (lifter : nd-style-lifter) (corpus-epoch : :fixnum)
        (enable-thinking? : :boolean) (has-ple? : :boolean)
        (warm-hit? : :boolean) (ranked : :list) (embedded-val-cnt : :fixnum)
-       (q-toks : :list) (last-tk : :fixnum) (eos-ids : :list) (max-tokens : :fixnum)) => :void
-  (when (and (not warm-hit?) (pair? ranked) (not enable-thinking?) (not has-ple?))
+       (q-toks : :list) (last-tk : :fixnum) (eos-ids : :list) (max-tokens : :fixnum)
+       force-lift?: (force-lift? : :boolean := #f)) => :void
+  (when (and (not warm-hit?) (pair? ranked) (or force-lift? (not enable-thinking?)) (not has-ple?))
     (let* ((c-strs   (nd-style-lifter-synthesize-candidates
-                       lifter enable-thinking? ranked +nd5-max-cold-seed-candidates+))
-           ;; `ND-6c`/`ND-7b`/`ND-8c`: Derive bounded `<= 8` Title-Case & delimiter-balanced BPE-clean sub-slices!
+                       lifter #f ranked +nd5-max-cold-seed-candidates+))
            (sub-strs (nd8-derive-cold-subslice-strings c-strs +nd6-max-cold-subslice-seeds+))
            (cnt      (length sub-strs))
            (rk-n     (length ranked)))
       (when (nd6-cold-subslice-admissible?
-              warm-hit? enable-thinking? has-ple? #t #t 0 rk-n embedded-val-cnt cnt)
+              warm-hit? (and (not force-lift?) enable-thinking?) has-ple? #t #t 0 rk-n embedded-val-cnt cnt)
         (let ((mbp (epistemic-wave-session-mb-pool ws))
               (sxd (epistemic-wave-session-suffix-drv ws))
               (sep (if (pair? eos-ids) (:- (car eos-ids) :fixnum) 0))
@@ -337,10 +351,18 @@
          (ftape (append cut-tokens q-toks))
          (s32   (%list->s32 ftape)))
     (set! (epistemic-chat-driver-tape-ids drv) ftape)
-    (mb-pool-reset! (epistemic-wave-session-mb-pool ws))
-    (suffix-drafter-reset! (epistemic-wave-session-suffix-drv ws))
-    (pb-session-seed-tokens! ws s32)
-    (set! (epistemic-chat-driver-drafter-seeded? drv) #t)
+    (if (ect-drafter-delta-seed-admissible?
+          same-cut? (epistemic-chat-driver-drafter-seeded? drv)
+          (length cut-tokens) (length q-toks))
+      (begin
+        (pb-session-seed-delta-tokens! ws s32 (length cut-tokens))
+        (set! (fp-session-memo-delta-drafter-skips memo)
+          (fx+ (fp-session-memo-delta-drafter-skips memo) 1)))
+      (begin
+        (mb-pool-reset! (epistemic-wave-session-mb-pool ws))
+        (suffix-drafter-reset! (epistemic-wave-session-suffix-drv ws))
+        (pb-session-seed-tokens! ws s32)
+        (set! (epistemic-chat-driver-drafter-seeded? drv) #t)))
     (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
       (when (epistemic-context-wave-bridge? ecb)
         (let ((dom (ics-tenant-scope-domain-id tenant)))
@@ -377,13 +399,53 @@
           (epistemic-fnv1a-64-normalized prompt-text)))))
   (void))
 
-;; Execute ONE unified `FP-1a` + `ND-1a/1b/1e` Fused Query-Prefill-Verify Turn:
-;;   1. Warm scoped Trace-JIT hit (`raw-d`): 1-wave linear `FPV` (`B <= 64`).
-;;   2. Cold unseen grounded query (`raw-d = #f`): `ND-1a/1b` Cold-Start Grounded
-;;      `Cold-FPV` (linear `B <= 64` on GDN, prefix-shared multi-branch tree
-;;      `B <= 64` on pure-Attention/MoE) governed by `ND-1e` anti-tax ROI gate!
-;;   3. Ungrounded prose (`0` focal clauses) or tripped ROI breaker: `draft-n = 0`
-;;      (exact query prefill + `y_0`, `0` speculative tax!).
+(def (%run-tail-decode-ect!
+       (memo : fp-session-memo) (drv : epistemic-chat-driver)
+       (max-gen : :fixnum) (enable-thinking? : :boolean)
+       (caller-rk : :fixnum) (th-pr : :pair) (eos-ids : :list)
+       (ranked : :list) (lifter : nd-style-lifter) (corpus-epoch : :fixnum)
+       (has-ple? : :boolean) (warm-hit? : :boolean) (emb-cnt : :fixnum)
+       (q-toks : :list)
+       init-emitted: (init-emitted : :list := '()))
+  (if (or (not enable-thinking?) (fx<= max-gen 0))
+    (epistemic-chat-generate-turn! drv max-gen)
+    (let* ((sess    (epistemic-chat-driver-sess drv))
+           (prog    (model-session-graph sess))
+           (ws      (epistemic-chat-driver-wave-sess drv))
+           (jdrv    (epistemic-chat-driver-jdrv drv))
+           (cart    (epistemic-chat-driver-cartridge drv))
+           (close-t (ect-extract-close-think-tokens (car th-pr) (cdr th-pr)))
+           (targets (map (lambda (c) (nd-grounded-clause-val-phrase (:- c nd-grounded-clause))) ranked)))
+      (let-values (((rids last-tk dms nan-c tst)
+                    (ect-run-think-collapse-decode!
+                      prog ws jdrv (epistemic-chat-driver-cur-tok drv) max-gen eos-ids
+                      (lambda (ids) (model-session-decode-tokens->string sess ids))
+                      caller-rk close-t targets
+                      (lambda (ctmp n-acc) (cross-turn-record-committed-span! cart ctmp 0 n-acc))
+                      (lambda (ans-last-tk)
+                        (%nd5-seed-cold-grounded-drafters!
+                          memo sess ws lifter corpus-epoch #t has-ple? warm-hit?
+                          ranked emb-cnt q-toks ans-last-tk eos-ids max-gen force-lift?: #t))
+                      init-emitted: init-emitted
+                      super32-bank-opt: (epistemic-chat-driver-super32-bank drv))))
+        (set! (epistemic-chat-driver-cur-tok drv) last-tk)
+        (set! (epistemic-chat-driver-tape-ids drv) (append (epistemic-chat-driver-tape-ids drv) rids))
+        (set! (epistemic-chat-driver-total-dec-ms drv) (fl+ (epistemic-chat-driver-total-dec-ms drv) dms))
+        (set! (epistemic-chat-driver-total-dec-toks drv) (fx+ (epistemic-chat-driver-total-dec-toks drv) (length rids)))
+        (cross-turn-capture-checkpoint! cart last-tk)
+        (epistemic-session-quiescent-promote-turn-end! prog)
+        (set! (fp-session-memo-think-collapse-turns memo) (fx+ (fp-session-memo-think-collapse-turns memo) 1))
+        (when (ect-think-collapse-stats-force-closed? tst)
+          (set! (fp-session-memo-think-force-closes memo) (fx+ (fp-session-memo-think-force-closes memo) 1)))
+        (when (ect-think-collapse-stats-natural-closed? tst)
+          (set! (fp-session-memo-think-natural-closes memo) (fx+ (fp-session-memo-think-natural-closes memo) 1)))
+        (set! (fp-session-memo-think-tokens-total memo)
+          (fx+ (fp-session-memo-think-tokens-total memo) (ect-think-collapse-stats-think-tokens tst)))
+        (set! (fp-session-memo-answer-tokens-total memo)
+          (fx+ (fp-session-memo-answer-tokens-total memo) (ect-think-collapse-stats-answer-tokens tst)))
+        (values (model-session-decode-tokens->string sess rids) rids dms nan-c)))))
+
+;; Execute ONE unified Fused Query-Prefill-Verify + Epistemic Collapse Turn.
 ;; Returns `(values reply-text reply-ids qpf-ms dec-ms)`.
 (def (fp-execute-fused-query-verify-turn!
        (memo : fp-session-memo)
@@ -545,15 +607,25 @@
                              is-tree? has-rec? has-ple?)
                            (nd-lmhead-tail-slice-valid? q-len draft-n q-pf-n (fx- tot-b q-pf-n)))))
           (if (not admit?)
-            ;; Exact fallback for oversized (`q-len > 64`) or degenerate queries!
+            ;; Non-slab query prefill fallback (`q-len > 64`): admit pyramidal OOPP
+            ;; when `cert < ZeroUlpExact` and chunk length meets architecture floor!
             (let* ((q-pfx (%take-first q-toks q-pf-n))
                    (tot-p (fx+ active-cut-len q-pf-n))
+                   (crk   (ect-cert->rank cert))
+                   (sp    (current-epistemic-collapse-think-oopp-spec))
+                   (oopp? (ect-query-prefill-oopp-admissible?
+                            crk #f q-pf-n has-rec?
+                            (:- (.@ sp query-oopp-min-gqa-tokens) :fixnum)
+                            (:- (.@ sp query-oopp-min-rec-tokens) :fixnum)))
                    (tp0   (%now-ms)))
               (set! (fp-session-memo-fused-fallbacks memo) (fx+ (fp-session-memo-fused-fallbacks memo) 1))
+              (when oopp?
+                (set! (fp-session-memo-oopp-query-prefills memo)
+                  (fx+ (fp-session-memo-oopp-query-prefills memo) 1)))
               (with-six-law-oopp-context
                 (lambda () (model-session-prefill-delta! sess (%list->s32 q-pfx) tot-p))
-                verify-track: +six-law-track-flat-strict-zero-ulp+
-                capturing-emmu-slab?: #t)
+                verify-track: (if oopp? +six-law-track-star-causal-routed-top-m+ +six-law-track-flat-strict-zero-ulp+)
+                capturing-emmu-slab?: (not oopp?))
               (when (and super32-bank-opt (certified-super32-bank? super32-bank-opt) (fx> tot-p 32))
                 (certified-super32-bank-sync-full! (:- super32-bank-opt certified-super32-bank) tot-p))
               (let ((qpf-ms (flmax 0.0 (fl- (%now-ms) tp0))))
@@ -561,28 +633,38 @@
                   (epistemic-session-warmup-decode-psos! prog tenc '(1 4 8))
                   (set! (fp-session-memo-psos-warmed? memo) #t))
                 (set! (epistemic-chat-driver-cur-tok drv) last-tk)
-                (let-values (((rtxt rids dms _nan) (epistemic-chat-generate-turn! drv max-tokens)))
+                (let-values (((rtxt rids dms _nan)
+                              (%run-tail-decode-ect!
+                                memo drv max-tokens enable-thinking? crk th-pr eos-ids
+                                ranked lifter corpus-epoch has-ple? warm-hit? emb-cnt q-toks)))
                   (when (trace-jit-wave-bridge? tjb)
                     (trace-jit-bridge-flush-tail! (:- tjb trace-jit-wave-bridge)))
                   (when (pair? ranked)
                     (nd-style-lifter-observe-turn! lifter enable-thinking? ranked rtxt))
                   (values rtxt rids qpf-ms dms))))
-            ;; `FP-1a` + `ND-1a` Rule: ONE single atomic Fused Query-Prefill-Verify GPU wave!
-            (let ((out-a (make-s32vector +fp-max-fused-nodes+ 0)))
+            ;; Atomic Fused Query-Prefill-Verify GPU wave + unified Think/Answer collapse!
+            (let ((out-a (make-s32vector +fp-max-fused-nodes+ 0))
+                  (crk   (ect-cert->rank cert)))
               (when (trace-jit-wave-bridge? tjb)
                 (trace-jit-bridge-set-eos-ids! (:- tjb trace-jit-wave-bridge) eos-ids))
               (pb-session-begin-turn! ws)
+              (when enable-thinking? (ect-sync-phase-pdrv-cert! prog crk #t))
               (let* ((t0 (now-ms-exact))
                      (exec-fn (lambda ()
                                 (parameterize ((current-fused-prefill-spine-row q-pf-n))
                                   (jacobi-device-exec-wave! jdrv v-toks v-pars tot-b out-a 0 tot-b q-pf-n)))))
                 (let-values (((n-acc nanf _jn _dr)
-                              (if (eq? cert ZeroUlpExactCert.)
-                                (with-six-law-oopp-context
-                                  exec-fn
-                                  verify-track: +six-law-track-flat-strict-zero-ulp+
-                                  capturing-emmu-slab?: #t)
-                                (exec-fn))))
+                              (dynamic-wind
+                                void
+                                (lambda ()
+                                  (if (eq? cert ZeroUlpExactCert.)
+                                    (with-six-law-oopp-context
+                                      exec-fn
+                                      verify-track: +six-law-track-flat-strict-zero-ulp+
+                                      capturing-emmu-slab?: #t)
+                                    (exec-fn)))
+                                (lambda ()
+                                  (when enable-thinking? (ect-sync-phase-pdrv-cert! prog crk #f))))))
                   (let* ((fms   (flmax 0.001 (fl- (now-ms-exact) t0)))
                          (n-gen (fxmax 0 (fx- n-acc q-pf-n))))
                     (set! (fp-session-memo-fused-waves memo) (fx+ (fp-session-memo-fused-waves memo) 1))
@@ -662,7 +744,10 @@
                               (certified-super32-bank-prepare-step!
                                 (:- super32-bank-opt certified-super32-bank) tenc (fx+ (gpu-prog-pos prog) 1)))
                             (let-values (((_tt tail-ids tail-ms _tnan)
-                                          (epistemic-chat-generate-turn! drv (fx- max-tokens emit-n))))
+                                          (%run-tail-decode-ect!
+                                            memo drv (fx- max-tokens emit-n) enable-thinking? crk th-pr eos-ids
+                                            ranked lifter corpus-epoch has-ple? warm-hit? emb-cnt q-toks
+                                            init-emitted: emit-ids)))
                               (when (trace-jit-wave-bridge? tjb)
                                 (trace-jit-bridge-flush-tail! (:- tjb trace-jit-wave-bridge)))
                               (let* ((all-ids (append emit-ids tail-ids))
@@ -694,5 +779,12 @@
       (cold-drafter-seeds     . ,(fp-session-memo-cold-drafter-seeds m))
       (cold-subslice-seeds    . ,(fp-session-memo-cold-subslice-seeds m))
       (embedded-novelty-skips . ,(fp-session-memo-embedded-novelty-skips m))
+      (think-collapse-turns   . ,(fp-session-memo-think-collapse-turns m))
+      (think-force-closes     . ,(fp-session-memo-think-force-closes m))
+      (think-natural-closes   . ,(fp-session-memo-think-natural-closes m))
+      (think-tokens-total     . ,(fp-session-memo-think-tokens-total m))
+      (answer-tokens-total    . ,(fp-session-memo-answer-tokens-total m))
+      (delta-drafter-skips    . ,(fp-session-memo-delta-drafter-skips m))
+      (oopp-query-prefills    . ,(fp-session-memo-oopp-query-prefills m))
       (style-lifter           . ,(and (nd-style-lifter? lf)
                                       (nd-style-lifter-stats (:- lf nd-style-lifter)))))))

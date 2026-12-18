@@ -161,6 +161,7 @@
   (using (ls csess :- epistemic-causal-cut-session)
     (let ((ws (epistemic-chat-driver-wave-sess ls.drv)))
       (pb-session-discard-pending-r1! ws) (pb-session-flush! ws #t)
+      (gpu-prog-set-oopp-compacted! prog #f)
       (gpu-prog-set-pos! prog ls.active-cut-len)
       (when (and pool (fx>= ls.gdn-tip-slot-id 0))
         (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot! pool ls.gdn-tip-slot-id 0)))

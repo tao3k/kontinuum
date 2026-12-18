@@ -41,6 +41,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/chat-ics-kv-memory-policy
                  ics-bkl-mode-b-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
@@ -60,7 +61,7 @@
   expert-slab-hot-reload-step! expert-slab-trigger-context-hot-reload!
   expert-slab-hot-reload-stats expert-slab-ind-create! expert-slab-ind-preseed-pool!
   expert-slab-ind-sync-unbind! expert-slab-ind-sync-bind! expert-slab-ind-run-superblock!
-  expert-slab-ind-try-submit! expert-slab-ind-try-submit-b1!
+  expert-slab-ind-try-submit! expert-slab-ind-try-submit-b1! expert-slab-b1-safe-floor-q16
   expert-slab-ind-close! expert-slab-ind-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -655,8 +656,9 @@
                              (expert-slab-ind-table-consec-clean tbl))))
                (when (fx= B 1)
                  (set! (expert-slab-ind-table-consec-clean tbl) ncc)
-                 (set! (expert-slab-ind-table-roi-score tbl) nroi)
-                 (when (fx> ncd 0) (set! (expert-slab-ind-table-cooldown-left tbl) ncd)))
+                 (set! (expert-slab-ind-table-roi-score tbl) nroi))
+               (when (fx> ncd 0)
+                 (set! (expert-slab-ind-table-cooldown-left tbl) ncd))
                (if (fx= mf 0)
                  (let ((hits (fx+ (expert-slab-ind-table-fast-1cb-hits tbl) 1)))
                    (when tpair (vector-set! tb 2 #t))
@@ -740,6 +742,7 @@
                                 (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
                                   (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() nm))))
                                ((fx>= nm max-mm)
+                                (set! (expert-slab-ind-table-cooldown-left tbl) (fxmax 2 ncd))
                                 (let ((etk (run-exact-subrange! m-lo op-end (if lm? 1 0))))
                                   (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() nm))))
                                (else
@@ -753,6 +756,11 @@
                                (gpu-prog-copy-buf! prog savex (fx* (:- (lay-idx-fn (vector-ref lvec s)) :fixnum) xbytes) prog bx 0 xbytes))
                              (let ((etk (run-exact-subrange! lo op-end (if lm? 1 0))))
                                (if (or (fx< etk 0) (not (fx= (gpu-prog-wait-ticket! prog etk) 0))) #f (hlp '() nm))))))))))))))))))
+
+(def (expert-slab-b1-safe-floor-q16 cert-kind (floor-q16 : :fixnum) (cap : :fixnum) (E : :fixnum)) => :fixnum
+  (let* ((fl (bounded-kl-b1-effective-floor-q16 cert-kind floor-q16))
+         (mp (:- (.@ (current-epistemic-collapse-think-oopp-spec) think-bkl-min-cap-pct) :fixnum)))
+    (if (and (fx> E 0) (fx< fl 52429) (fx< (fx* (fxmax 0 cap) 100) (fx* E mp))) 52429 fl)))
 
 (def (expert-slab-ind-try-submit-b1! tbl prog enc pool hrst all-lays lvec op-start op-end pos0 lm? akb . rest)
   (apply expert-slab-ind-try-submit! tbl prog enc pool hrst all-lays lvec 1 op-start op-end pos0 lm? akb rest))

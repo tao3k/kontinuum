@@ -15,20 +15,20 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
-        :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure ect-short-fpv-single-cb-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/chat-wave-convergence-policy
                  live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
-        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
+        (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         "device-program.ss" "expert-slab-hot-reload.ss")
 
 (export
   (struct-out pre-wired-transient-staging)
   pre-wired-transient-staging-create! pre-wired-transient-staging-close!
   pre-wired-transient-attach-ind! pre-wired-transient-sync-ind-unbind! pre-wired-transient-sync-ind-bind!
-  pre-wired-transient-try-ind! pre-wired-transient-try-ind-b1!
+  pre-wired-transient-try-ind! pre-wired-transient-try-ind-b1! pre-wired-transient-short-fpv-admissible? expert-slab-b1-safe-floor-q16
   pre-wired-transient-set-layer-strides! pre-wired-transient-layer-gu-stride pre-wired-transient-layer-dn-stride
   pre-wired-transient-resolve-layer-psos pre-wired-transient-set-base-core-cap!
   pre-wired-transient-set-scope-hooks!
@@ -793,3 +793,6 @@
 (def (pre-wired-transient-try-ind! (stg : pre-wired-transient-staging) prog enc pool all-lays lvec B os oe p0 lm? akb aq rfq sub! . fns)
   (let ((ind (pre-wired-transient-staging-ind-table stg))) (and (expert-slab-ind-table? ind) (apply expert-slab-ind-try-submit! ind prog enc pool #f all-lays lvec B os oe p0 lm? akb aq rfq sub! fns))))
 (def (pre-wired-transient-try-ind-b1! stg prog enc pool all-lays lvec . rest) (apply pre-wired-transient-try-ind! stg prog enc pool all-lays lvec 1 rest))
+(def (pre-wired-transient-short-fpv-admissible? (stg : pre-wired-transient-staging) (pool : pre-wired-pool-state) (B : :fixnum) (fpl : :fixnum) (run-lmhead : :fixnum) (floor-q16 : :fixnum)) => :boolean
+  (let ((sp (current-epistemic-collapse-think-oopp-spec)))
+    (ect-short-fpv-single-cb-admissible? B fpl run-lmhead floor-q16 (:- (.@ sp short-fpv-bkl-floor-q16) :fixnum) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-pool-state-cap-per-layer pool) (pre-wired-pool-state-n-experts pool) (:- (.@ sp short-fpv-min-batch) :fixnum) (:- (.@ sp short-fpv-max-batch) :fixnum) (:- (.@ sp short-fpv-min-cap-pct) :fixnum) (:- (.@ sp short-fpv-min-live-hot-pct) :fixnum))))

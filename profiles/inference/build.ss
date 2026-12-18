@@ -10,6 +10,7 @@
   (.o spec:
       '("json-proto-codec"
         "wave-execution-governor"
+        "epistemic-collapse-think-oopp"
         "chat-wave-convergence"
         "chat-ics-kv-memory"
         "chat-context-prefill"

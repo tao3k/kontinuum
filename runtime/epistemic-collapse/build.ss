@@ -91,6 +91,7 @@
         "epistemic-context-wave-bridge"
         "features/jacobi-lookahead/draft-federation-arbiter"
         "features/jacobi-lookahead/tree-grammar-driver"
+        "epistemic-think-collapse-controller"
         "features/jacobi-lookahead/objects"
         "features/jacobi-lookahead/interface"
         "types"

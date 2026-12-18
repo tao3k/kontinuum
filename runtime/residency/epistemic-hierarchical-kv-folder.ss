@@ -25,6 +25,8 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/lease/hierarchical-emmu-kv-folding-closure
         :tao3k/kontinuum/std/lease/stratum-prefix-gdn-keyframe-closure
+        (only-in :tao3k/kontinuum/std/lease/epistemic-collapse-think-oopp-closure
+                 ect-detail-overlay-suppressible?)
         (only-in :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
                  nd3-resolve-fold-prompt)
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
@@ -212,6 +214,22 @@
       (thesis-ln thesis-ln)
       (first-nonempty first-nonempty)
       (else (org-folded-section-index-raw-text sec-index)))))
+
+;; True iff `delta-text` contains at least one substantive non-headline,
+;; non-`:PROPERTIES:`/`:END:` drawer line (prose, table, src, list, etc.).
+(def (%detail-delta-has-non-prop-content? (delta-text : :string)) => :boolean
+  (let lp ((xs (%split-lines-exact delta-text)) (in-prop? #f))
+    (if (null? xs)
+      #f
+      (let* ((tr (%trim-str (:- (car xs) :string)))
+             (n  (string-length tr)))
+        (cond
+          ((fx= n 0) (lp (cdr xs) in-prop?))
+          ((%headline-line? tr) (lp (cdr xs) in-prop?))
+          ((string=? (string-upcase tr) ":PROPERTIES:") (lp (cdr xs) #t))
+          ((and in-prop? (string=? (string-upcase tr) ":END:")) (lp (cdr xs) #f))
+          ((or in-prop? (char=? (string-ref tr 0) #\:)) (lp (cdr xs) in-prop?))
+          (else #t))))))
 
 ;; Extract the strict lossless `L2`/`L3` detail overlay delta relative to `l1-spine`
 ;; (`GK-1`, `summary-loss-bytes = 0`). Strips exact lines already emitted verbatim
@@ -490,9 +508,15 @@
                        (pt-p (if (fx= st +hf-stratum-unmounted+) "" l1tx))
                        (mk-p (hf-compose-fold-mask st-p 0))
                        (dg-p (epistemic-fnv1a-64-normalized pt-p))
-                       (dtxt (if (fx>= st +hf-stratum-query-l2+)
-                               (hf-extract-detail-delta l1tx ptxt)
-                               "")))
+                       (dtxt0 (if (fx>= st +hf-stratum-query-l2+)
+                                (hf-extract-detail-delta l1tx ptxt)
+                                ""))
+                       (dtxt  (if (and (fx> (string-length dtxt0) 0)
+                                       (ect-detail-overlay-suppressible?
+                                         sm (%text-query-term-hits dtxt0 qht)
+                                         (%detail-delta-has-non-prop-content? dtxt0)))
+                                ""
+                                dtxt0)))
                   (cond
                     ((fx= st +hf-stratum-spine-l1+) (set! l1-n (fx+ l1-n 1)))
                     ((fx= st +hf-stratum-query-l2+) (set! l2-n (fx+ l2-n 1)))
