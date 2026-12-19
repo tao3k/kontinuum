@@ -29,8 +29,15 @@
         dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
         dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
+        dflash-warm-splitk-ctx
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
+
+;; Pure Lean-bound Split-K DFlash warm-prime context length (`inram_prewarm_closure_sound`):
+;; primes `p-bidir-sw-amx-sk` + `p-bidir-sw-sk-red` (`ctx >= 64`) during load/warm
+;; instead of triggering a 106ms Metal PSO compile spike on live Wave 0!
+(def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
+  (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
@@ -88,7 +95,7 @@
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
-   (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
+   (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
    (last-draft-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
@@ -171,7 +178,7 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0.72 78643 (f64vector 1.65 2.05 2.75) (f64vector 2.15 2.75 3.45) 0.0 0.0 1.0 0 1 0 0
+                0 0 0 0 0 0 0 0.72 78643 (f64vector 1.55 1.75 1.60) (f64vector 2.05 2.35 2.55) (f64vector 2.70 3.15 3.45) 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -337,7 +344,11 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
-                        (%dflash-run-block-diffusion! eng 0)
+                        (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
+                          (dynamic-wind
+                            (lambda () (set! e.ctx-len wctx))
+                            (lambda () (%dflash-run-block-diffusion! eng 0))
+                            (lambda () (set! e.ctx-len 0))))
                         (set! e.total-blocks 0) (set! e.last-draft-ms 0.0) (set! e.last-obs-ms 0.0) #t))))))))))))
 
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
@@ -739,11 +750,13 @@
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
       (entropy-governor-tau-for-width e.governor B)
-      (let ((t4 (dflash-cert-stratified-tau-select e.tau-b4-by-cert rk))
+      (let ((t2 (dflash-cert-stratified-tau-select e.tau-b2-by-cert rk))
+            (t4 (dflash-cert-stratified-tau-select e.tau-b4-by-cert rk))
             (t8 (dflash-cert-stratified-tau-select e.tau-b8-by-cert rk)))
         (cond
           ((fx<= B 1) 1.0)
-          ((fx<= B 4) (fl+ 1.0 (fl* (fl/ (exact->inexact (fx- B 1)) 3.0) (fl- t4 1.0))))
+          ((fx= B 2)  t2)
+          ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
           ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
           (else (fl+ t8 (fl* 0.25 (exact->inexact (fx- B 8))))))))))
 
@@ -756,8 +769,9 @@
         (when (fx>= rk 0)
           (let ((r (fl/ wave-ms (flmax 1.0 t1-ms))))
             (cond
-              ((fx<= B 4) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert rk r))
-              ((fx<= B 8) (dflash-cert-stratified-tau-update! e.tau-b8-by-cert rk r))))))))
+              ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert rk r))
+              ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert rk r))
+              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert rk r))))))))
   (void))
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
@@ -780,8 +794,10 @@
                                     allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
-                        (let ((p0 (if (fx>= (f32vector-length e.host-meta) 5) (flmax 0.25 (flmin 0.55 (f32vector-ref e.host-meta 4))) 0.35)))
-                          (set! e.emp-p-ewma (fl+ (fl* 0.7 e.emp-p-ewma) (fl* 0.3 p0)))
+                        ;; `dflash_unverified_block_no_emp_poisoning`: NEVER decay `emp-p-ewma`
+                        ;; on unverified blocked waves (kills the `emp-p -> cal-scale -> block` death spiral!).
+                        (begin
+                          (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
                           (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 8 32)))
                             (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
                             (when (fx> ncd 0) (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))) (values 1 0 1.0)))
@@ -796,7 +812,7 @@
       (when (fx> e.last-prop-n 1)
         (let* ((el  (exact->inexact n-acc))
                (obs (flmax 0.25 (flmin 0.95 (fl/ (fl- el 1.0) el)))))
-          (set! e.emp-p-ewma (fl+ (fl* 0.7 e.emp-p-ewma) (fl* 0.3 obs)))
+          (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-q16 (dflash-update-diffusion-cal-q16 e.diff-cal-q16 n-acc e.last-el))
           (set! e.last-prop-n 0)))
       ;; `SB-20` lazy `B=1` async blit stash + contiguous KV grounding (`base-pos + ctx-len + stash == kvPos`).
@@ -815,8 +831,9 @@
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
     (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
-    (f64vector-set! e.tau-b4-by-cert 0 1.65) (f64vector-set! e.tau-b4-by-cert 1 2.05) (f64vector-set! e.tau-b4-by-cert 2 2.75)
-    (f64vector-set! e.tau-b8-by-cert 0 2.15) (f64vector-set! e.tau-b8-by-cert 1 2.75) (f64vector-set! e.tau-b8-by-cert 2 3.45)
+    (f64vector-set! e.tau-b2-by-cert 0 1.55) (f64vector-set! e.tau-b2-by-cert 1 1.75) (f64vector-set! e.tau-b2-by-cert 2 1.60)
+    (f64vector-set! e.tau-b4-by-cert 0 2.05) (f64vector-set! e.tau-b4-by-cert 1 2.35) (f64vector-set! e.tau-b4-by-cert 2 2.55)
+    (f64vector-set! e.tau-b8-by-cert 0 2.70) (f64vector-set! e.tau-b8-by-cert 1 3.15) (f64vector-set! e.tau-b8-by-cert 2 3.45)
     (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)

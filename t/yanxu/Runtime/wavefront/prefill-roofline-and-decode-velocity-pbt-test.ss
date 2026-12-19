@@ -19,10 +19,14 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+        :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
+        :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
@@ -203,4 +207,48 @@
       (check (mcone-moe-coupon-collector-roi-admissible? #t #f 3) => #t)
       (check (mcone-moe-coupon-collector-roi-admissible? #t #t 2) => #f)
       (check (mcone-moe-coupon-collector-roi-admissible? #t #t 3) => #f)
-      (check (mcone-moe-coupon-collector-roi-admissible? #t #t 4) => #t))))
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #t 4) => #t))
+
+    (test-case "PBT: Round-5 In-RAM prewarm closure, ICS UTF-8 BPE skip, DFlash death-spiral cure, and B=2/3 width admission"
+      ;; 1. In-RAM prewarm batch cap, B=64 Grouped-GEMM prime, and Split-K DFlash warm ctx (`RED-NEG-PRDV-25A`)
+      (check (inram-prewarm-batch-cap #t 1024 64) => 1024)
+      (check (inram-prewarm-batch-cap #t 512 64) => 512)
+      (check (inram-prewarm-batch-cap #f 1024 64) => 64)
+      (check (inram-warm-prime-batch #t 8) => 64)
+      (check (inram-warm-prime-batch #f 8) => 4)
+      (check (dflash-warm-splitk-ctx #t 1024 8) => 128)
+      (check (dflash-warm-splitk-ctx #t 64 8) => 0)
+      (check (dflash-warm-splitk-ctx #f 1024 8) => 0)
+      ;; 2. Conservative UTF-8 BPE ceiling skip & bounded ICS archive snippets (`RED-NEG-PRDV-26A`)
+      (check (ics-utf8-skip-exact-encode-admissible? 4000 128 7900) => #t)
+      (check (ics-utf8-skip-exact-encode-admissible? 8000 128 7900) => #f)
+      (check (ics-salient-archive-bounded? 3 2048 3 2048) => #t)
+      (check (ics-salient-archive-bounded? 4 1000 3 2048) => #f)
+      ;; 3. Unverified-block emp-p-ewma isolation & non-compounding linear calibration (`RED-NEG-PRDV-27A`)
+      (check (fl< (flabs (fl- (dflash-next-emp-p-ewma 0.72 #f 0.25) 0.72)) 1e-9) => #t)
+      (check (fl> (dflash-next-emp-p-ewma 0.72 #t 0.90) 0.72) => #t)
+      (check (fl< (flabs (fl- (dflash-linear-cal-el 1.0 0.50) 1.0)) 1e-9) => #t)
+      (check (fl>= (dflash-linear-cal-el 1.96 0.86) 1.82) => #t)
+      ;; 4. Fine-grained B=2/3 Pareto width admission on high-p1/low-p2 (`RED-NEG-PRDV-28A`)
+      (check (dflash-width-admissible? 1.96 1.57 0.18 0.03 0.60) => #t)
+      (check (dflash-width-admissible? 1.96 2.05 0.18 0.03 0.60) => #f)
+      (let* ((htoks (make-u32vector 16 0))
+             (hmeta (make-f32vector 32 0.0))
+             (otoks (make-s32vector 8 999))
+             (opars (make-s32vector 8 -9)))
+        ;; Slot 1: p1=0.96, Slot 2: p2=0.12 (exact silicon W16/W33 profile!)
+        (u32vector-set! htoks 2 42) (f32vector-set! hmeta 4 0.96)
+        (u32vector-set! htoks 4 43) (f32vector-set! hmeta 8 0.12)
+        (u32vector-set! htoks 6 44) (f32vector-set! hmeta 12 0.10)
+        (let-values (((vn br el)
+                      (dflash-build-entropy-tree!
+                        7 htoks hmeta 8 otoks opars 8 4.4 25.0
+                        (lambda (B) (cond ((<= B 2) 1.55) ((<= B 4) 2.05) (else 2.70)))
+                        #t #f 0.03 0.60 0.90 78643)))
+          (check vn => 2)
+          (check (s32vector-ref otoks 0) => 7)
+          (check (s32vector-ref otoks 1) => 42)))
+      ;; 5. Recurrent GDN `ind-cache` save_recur_in propagation (`RED-NEG-PRDV-30A`)
+      (check (inram-recurrent-save-flag #t 520 520) => 1)
+      (check (inram-recurrent-save-flag #f 520 520) => 0)
+      (check (inram-recurrent-save-flag #t 400 520) => 0))))

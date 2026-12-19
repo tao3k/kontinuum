@@ -31,6 +31,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch
+                 pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-shared-chunk-mode?
                  pre-wired-expert-slab-driver-quiescent-promote!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
@@ -190,19 +191,21 @@
           (model-session-mtp-prefill-chunk! sess '#s32() 0 c0 (fx- last-cb 1))))))
   (void))
 
-;; Shannon/Maxwell residency-ratio ROI guard for native MTP (`cap / E >= 50%`
-;; on pre-wired tight-UMA MoE so cold-expert Coupon-Collector latency does not
-;; exceed expected accepted tokens per wave `E[L]`).
+;; Pure Lean-bound In-RAM Zero-Cold-Miss MTP ROI predicate (`inram_mtp_roi_sound`):
+;; In-RAM strided models hold 100% of experts resident in RAM (0 cold-expert misses),
+;; so legacy `poolCap / E < 50%` MUST NEVER falsely block native GGUF MTP heads!
 (def (epistemic-session-mtp-roi-admissible? prog (min-pct : :fixnum := 50)) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
-    (if (not (pre-wired-expert-slab-driver? pdrv))
-      #t
-      (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
-        (if (not (pre-wired-pool-state? pool))
-          #t
-          (let ((cap (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
-                (E   (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state))))
-            (or (fx<= E 0) (fx>= (fx* cap 100) (fx* E min-pct)))))))))
+    (cond
+      ((not (pre-wired-expert-slab-driver? pdrv)) #t)
+      ((pre-wired-expert-slab-driver-inram-strided? pdrv) #t)
+      (else
+       (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
+         (if (not (pre-wired-pool-state? pool))
+           #t
+           (let ((cap (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
+                 (E   (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state))))
+             (or (fx<= E 0) (fx>= (fx* cap 100) (fx* E min-pct))))))))))
 
 ;; Quiescent turn-boundary Hot-Core promotion (`MGS-5`: runs ONLY after turn
 ;; completion under calm UMA headroom with `0 ms` active-decode IOMMU stall).

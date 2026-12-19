@@ -729,4 +729,158 @@ theorem red_neg_prdv_round4_refuted :
     mconeMoeCouponCollectorRoiAdmissible false false 2 = true := by
   native_decide
 
+-- ============================================================================
+-- 24. Round-5: Complete In-RAM Prewarm & Split-K DFlash Residency Closure
+-- ============================================================================
+
+def inramPrewarmBatchCap (inramStrided : Bool) (prefillCap legacyCap : Nat) : Nat :=
+  if inramStrided then max legacyCap (min 1024 prefillCap) else legacyCap
+
+def inramWarmPrimeBatch (inramStrided : Bool) (minGgBatch : Nat) : Nat :=
+  if inramStrided then max 64 minGgBatch else 4
+
+def dflashWarmSplitkCtx (realMtap : Bool) (maxCtx blockSize : Nat) : Nat :=
+  if realMtap && maxCtx ≥ 128 + blockSize then 128 else 0
+
+theorem inram_prewarm_closure_sound (prefillCap legacyCap minGgBatch maxCtx blockSize : Nat) :
+    (prefillCap ≥ 512 → inramPrewarmBatchCap true prefillCap legacyCap ≥ 512) ∧
+    (inramWarmPrimeBatch true minGgBatch ≥ 64) ∧
+    (inramWarmPrimeBatch true minGgBatch ≥ minGgBatch) ∧
+    (maxCtx ≥ 128 + blockSize → dflashWarmSplitkCtx true maxCtx blockSize = 128) ∧
+    (maxCtx < 128 + blockSize → dflashWarmSplitkCtx true maxCtx blockSize = 0) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h; simp only [inramPrewarmBatchCap, ite_true]; omega
+  · simp only [inramWarmPrimeBatch, ite_true]; omega
+  · simp only [inramWarmPrimeBatch, ite_true]; omega
+  · intro h; simp [dflashWarmSplitkCtx, h]
+  · intro h
+    have hnot : ¬ (maxCtx ≥ 128 + blockSize) := by omega
+    simp [dflashWarmSplitkCtx, hnot]
+
+-- ============================================================================
+-- 25. Round-5: Conservative UTF-8 BPE Ceiling Skip & Bounded ICS Grounding
+-- ============================================================================
+
+def icsUtf8SkipExactEncodeAdmissible (utf8Bytes templateOverhead encodedCap : Nat) : Bool :=
+  utf8Bytes + templateOverhead ≤ encodedCap
+
+/-- For any byte-complete BPE tokenizer (`bpeTokens ≤ utf8Bytes + templateOverhead`),
+    skipping redundant full-prompt re-encoding is 100% safe whenever the UTF-8 byte
+    upper bound already fits inside `encodedCap`. -/
+theorem ics_utf8_cap_skip_sound (bpeTokens utf8Bytes templateOverhead encodedCap : Nat)
+    (hBpe : bpeTokens ≤ utf8Bytes + templateOverhead)
+    (hSkip : icsUtf8SkipExactEncodeAdmissible utf8Bytes templateOverhead encodedCap = true) :
+    bpeTokens ≤ encodedCap := by
+  simp only [icsUtf8SkipExactEncodeAdmissible, decide_eq_true_eq] at hSkip
+  omega
+
+def icsSalientArchiveBounded (nSnippets totalChars maxSnippets maxChars : Nat) : Bool :=
+  nSnippets ≤ maxSnippets && totalChars ≤ maxChars
+
+-- ============================================================================
+-- 26. Round-5: Unverified-Block `emp-p-ewma` Isolation & Linear Calibration
+-- ============================================================================
+
+/-- Empirical acceptance EWMA MUST update ONLY on verified target waves; an unverified
+    entropy-blocked wave MUST leave `empPMilli` untouched (killing the death spiral). -/
+def dflashNextEmpPMilli (empPMilli : Nat) (verified : Bool) (obsMilli : Nat) : Nat :=
+  if !verified then empPMilli
+  else
+    let cl := max 250 (min 950 obsMilli)
+    (7 * empPMilli + 3 * cl) / 10
+
+/-- Linear net-gain calibration: scales marginal speculative gain `(rawEl - 1)` ONCE
+    instead of compounding `calScale^r` exponentially across tree depth `r`. -/
+def dflashLinearCalElQ16 (rawElQ16 calScaleMilli : Nat) : Nat :=
+  let cs := max 500 (min 1000 calScaleMilli)
+  if rawElQ16 ≤ 65536 then 65536
+  else 65536 + ((rawElQ16 - 65536) * cs) / 1000
+
+theorem dflash_unverified_block_no_emp_poisoning (empPMilli obsMilli : Nat) :
+    dflashNextEmpPMilli empPMilli false obsMilli = empPMilli ∧
+    dflashLinearCalElQ16 65536 500 = 65536 ∧
+    (∀ a b cs, a ≤ b → dflashLinearCalElQ16 a cs ≤ dflashLinearCalElQ16 b cs) := by
+  refine ⟨rfl, by native_decide, ?_⟩
+  intro a b cs hab
+  simp only [dflashLinearCalElQ16]
+  by_cases ha : a ≤ 65536 <;> by_cases hb : b ≤ 65536
+  · simp [ha, hb]
+  · simp [ha, hb]
+  · omega
+  · simp only [ha, hb, ite_false]
+    have hsub : a - 65536 ≤ b - 65536 := by omega
+    have hmul : (a - 65536) * max 500 (min 1000 cs) ≤ (b - 65536) * max 500 (min 1000 cs) :=
+      Nat.mul_le_mul_right _ hsub
+    have hdiv : ((a - 65536) * max 500 (min 1000 cs)) / 1000 ≤
+                ((b - 65536) * max 500 (min 1000 cs)) / 1000 :=
+      Nat.div_le_div_right hmul
+    omega
+
+-- ============================================================================
+-- 27. Round-5: Fine-Grained `B ∈ {2, 3, 4, 6, 8}` Pareto Tree Width Admission
+-- ============================================================================
+
+def dflashWidthAdmissibleMilli (elMilli tauMilli obsMilli epsMilli : Nat) : Bool :=
+  elMilli * 1000 > (tauMilli + obsMilli) * (1000 + epsMilli)
+
+theorem dflash_narrow_b2_b3_admits_high_p1 :
+    dflashWidthAdmissibleMilli 1960 1570 180 30 = true ∧
+    dflashWidthAdmissibleMilli 1960 2050 180 30 = false ∧
+    dflashWidthAdmissibleMilli 2350 1740 180 30 = true := by
+  native_decide
+
+-- ============================================================================
+-- 28. Round-5: In-RAM Zero-Cold-Miss MTP ROI & UMA Envelope Admissibility
+-- ============================================================================
+
+def inramMtpRoiAdmissible (inramStrided : Bool) (poolCap nExperts minPct : Nat) : Bool :=
+  inramStrided || nExperts == 0 || poolCap * 100 ≥ nExperts * minPct
+
+def mtpUmaHeadroomAdmissible (computeMib mtpMib totalRamMib maxRamPct : Nat) : Bool :=
+  totalRamMib > 0 && (computeMib + mtpMib) * 100 ≤ totalRamMib * maxRamPct
+
+theorem inram_mtp_roi_sound (poolCap nExperts minPct : Nat) :
+    inramMtpRoiAdmissible true poolCap nExperts minPct = true ∧
+    inramMtpRoiAdmissible false 64 256 50 = false ∧
+    inramMtpRoiAdmissible false 128 256 50 = true := by
+  refine ⟨by simp [inramMtpRoiAdmissible], by native_decide, by native_decide⟩
+
+/-- `[RED-NEG-PRDV-25A..29A]`: Concrete Round-5 adversarial counterexamples refuted. -/
+theorem red_neg_prdv_round5_refuted :
+    inramPrewarmBatchCap true 1024 64 = 1024 ∧
+    inramPrewarmBatchCap false 1024 64 = 64 ∧
+    inramWarmPrimeBatch true 8 = 64 ∧
+    dflashWarmSplitkCtx true 1024 8 = 128 ∧
+    dflashWarmSplitkCtx true 64 8 = 0 ∧
+    icsUtf8SkipExactEncodeAdmissible 4000 128 7900 = true ∧
+    icsUtf8SkipExactEncodeAdmissible 8000 128 7900 = false ∧
+    dflashNextEmpPMilli 720 false 250 = 720 ∧
+    dflashLinearCalElQ16 128450 860 ≥ 119000 ∧
+    dflashWidthAdmissibleMilli 1960 1570 180 30 = true ∧
+    dflashWidthAdmissibleMilli 1960 2050 180 30 = false ∧
+    inramMtpRoiAdmissible true 64 256 50 = true ∧
+    mtpUmaHeadroomAdmissible 19500 500 32768 72 = true ∧
+    mtpUmaHeadroomAdmissible 23000 1500 32768 72 = false := by
+  native_decide
+
+-- ============================================================================
+-- 29. Round-5: Recurrent GDN `ind-cache` Key Partition & `save_recur_in` Propagation
+-- ============================================================================
+
+def inramRecurrentSaveFlag (saveRecurIn : Bool) (opEnd nops : Nat) : Nat :=
+  if saveRecurIn && opEnd == nops then 1 else 0
+
+def inramRecurrentCacheKeyDistinct (saveR1 gdnRo1 : Nat) (lin1 : Bool)
+    (saveR2 gdnRo2 : Nat) (lin2 : Bool) : Bool :=
+  (saveR1 != saveR2) || (gdnRo1 != gdnRo2) || (lin1 != lin2)
+
+theorem inram_indcache_recurrent_key_and_save_flag_sound (nops : Nat) :
+    inramRecurrentSaveFlag true nops nops = 1 ∧
+    inramRecurrentSaveFlag false nops nops = 0 ∧
+    inramRecurrentCacheKeyDistinct 1 1 false 1 0 false = true ∧
+    inramRecurrentCacheKeyDistinct 1 0 false 0 0 false = true ∧
+    inramRecurrentCacheKeyDistinct 0 0 true 0 0 false = true := by
+  refine ⟨by simp [inramRecurrentSaveFlag], by simp [inramRecurrentSaveFlag],
+          by native_decide, by native_decide, by native_decide⟩
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

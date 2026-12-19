@@ -83,7 +83,9 @@
                  epistemic-context-wave-bridge?
                  epistemic-context-bridge-begin-turn!
                  epistemic-context-bridge-set-thought-delimiters!
-                 epistemic-context-bridge-seed-grounded-nodes!)
+                 epistemic-context-bridge-seed-prompt!
+                 epistemic-context-bridge-seed-grounded-nodes!
+                 epistemic-context-bridge-seed-focal-facts!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
                  trace-jit-bridge-flush-tail!)
@@ -357,7 +359,7 @@
      policy: pol
      tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt)))))
 
-(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt) => :void
+(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt (hist-ids '()) (seed-fn #f)) => :void
   (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
     (when (epistemic-context-wave-bridge? ecb)
       (epistemic-context-bridge-begin-turn! ecb)
@@ -366,26 +368,41 @@
         (let ((ctoks ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
           (when (pair? ctoks)
             (epistemic-context-bridge-set-thought-delimiters! ecb -1 (:- (car ctoks) :fixnum)))))
-      ;; Seed ICS-folded / active multi-turn focal sections into grounded context drafter + pruner!
+      ;; Zero-re-encode grounding (`ics_utf8_cap_skip_sound`): feed already-tokenized `hist-ids`
+      ;; directly into `EpistemicContextDrafter` + `ExactBitplaneLmHeadPruner` (eliminates
+      ;; `53-71 ms` duplicate `model-session-encode-text` on live TTFT!).
+      (when (pair? hist-ids)
+        (epistemic-context-bridge-seed-prompt! ecb hist-ids clear-prev?: #f))
+      ;; Seed bounded ICS salient archive snippets (`<= 3` snippets, `<= 2048` chars total) into
+      ;; `FactSkeletonDrafter` (`active-facts > 0`) & pre-tail `SuffixWindowTreeDrafter` so
+      ;; verbatim symbols archived by ICS draft at `0.00 ms` observer cost!
       (when (and rt-opt em-st-opt)
-        (let ((ftexts ((.@ (.@ FullRtWorkerFeatures. idwr-context-folding) focal-texts) em-st-opt)))
-          (when (pair? ftexts)
-            (let ((specs
-                    (let lp ((xs ftexts) (k 0) (acc '()))
-                      (if (or (null? xs) (fx>= k 6))
-                        (reverse acc)
-                        (let* ((txt (car xs))
-                               (tlen (if (string? txt) (string-length txt) 0)))
-                          (if (and (fx>= tlen 24) (fx<= tlen 16384))
-                            (let ((toks (model-session-encode-text rt-opt txt)))
-                              (lp (cdr xs) (fx+ k 1)
-                                  (if (pair? toks)
-                                    (cons (vector "default" #f #f toks) acc)
-                                    acc)))
-                            (lp (cdr xs) k acc)))))))
-              (when (pair? specs)
-                (epistemic-context-bridge-seed-grounded-nodes!
-                  ecb "default" specs clear-prev?: #f))))))))
+        (let* ((icf    (.@ FullRtWorkerFeatures. idwr-context-folding))
+               (asnips ((.@ icf salient-archive-texts) em-st-opt))
+               (snips  (if (pair? asnips) asnips
+                         (let ((ft ((.@ icf focal-texts) em-st-opt)))
+                           (if (and (pair? ft) (string? (car ft)))
+                             (let* ((s (:- (car ft) :string))
+                                    (n (string-length s)))
+                               (if (fx>= n 24)
+                                 (list (if (fx> n 2048) (substring s 0 2048) s))
+                                 '()))
+                             '())))))
+          (when (pair? snips)
+            (let* ((enc-fn (lambda (s) (model-session-encode-text rt-opt s)))
+                   (fspecs (map (lambda (txt) (vector "default" #t #f #f txt)) snips)))
+              (epistemic-context-bridge-seed-focal-facts! ecb "default" fspecs enc-fn clear-prev?: #f)
+              ;; Also seed archived snippet tokens into suffix-tree BEFORE `hist-ids` so rolling
+              ;; suffix ring tail remains strictly aligned to the live prompt tail!
+              (when (and (pair? asnips) (procedure? seed-fn))
+                (for-each
+                  (lambda (txt)
+                    (let ((toks (model-session-encode-text rt-opt txt)))
+                      (when (pair? toks)
+                        (epistemic-context-bridge-seed-grounded-nodes!
+                          ecb "default" (list (vector "default" #f #f toks)) clear-prev?: #f)
+                        (seed-fn ws toks))))
+                  asnips))))))))
   (void))
 
 ;; Lightweight CJK + dual-band sentence-loop stopper for sampled (`temp > 0`) turns
@@ -445,7 +462,7 @@
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
     (beg! ws)
-    (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt)
+    (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
       (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))

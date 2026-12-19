@@ -61,6 +61,9 @@
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+                 graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
+        (only-in "../idwr-tape-prewarm/tape-prewarm.ss" inram-warm-prime-batch)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
@@ -295,7 +298,7 @@
                   ;; SB-18 + SB-28b: Fault-isolated DFlash warm attachment BEFORE backend C4/prewarm.
                   (when (and dfp (or (not pdrv0) (pre-wired-expert-slab-driver-inram-strided? pdrv0)))
                     (%full-rt-rpc-step! "warm-dflash" (lambda ()
-                      (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0))))
+                      (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname))))
                   (%ensure-slot-backend-locked! st strat #f
                     (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
                 (let-values (((swp prs) (%live-swap-pressure)))
@@ -307,16 +310,26 @@
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; AR-8 + SB-14 + SB-28b: Fault-isolated prime4 ResidencySet & 1-CB warm-up.
+                           ;; In-RAM 1-CB Grouped-GEMM prime (`inram_prewarm_closure_sound`):
+                           ;; primes `B=64` diverse tokens in `/warm` so ALL 128/256 MoE experts,
+                           ;; Grouped-GEMM PSOs, and Metal ResidencySet fault before Turn-1 live TTFT,
+                           ;; then resets KV + DFlash + tape stats cleanly inside `dynamic-wind`.
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                             (%full-rt-rpc-step! "warm-prime4" (lambda ()
-                               (dynamic-wind void
-                                 (lambda ()
-                                   (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
-                                   (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
-                                 (lambda ()
-                                   (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
-                                   (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
+                             (%full-rt-rpc-step! "warm-prime64" (lambda ()
+                               (let* ((tenc-w (make-metal-tape-encoder prog))
+                                      (pb     (inram-warm-prime-batch #t 8))
+                                      (ptoks  (make-s32vector pb 1)))
+                                 (do ((i 0 (fx+ i 1))) ((fx>= i pb))
+                                   (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
+                                 (dynamic-wind void
+                                   (lambda ()
+                                     (model-session-prefill-delta! rt ptoks pb)
+                                     (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f))
+                                   (lambda ()
+                                     (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
+                                     (set! (graph-tape-encoder-cache-hits tenc-w) 0)
+                                     (set! (graph-tape-encoder-cache-misses tenc-w) 0)
+                                     (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))

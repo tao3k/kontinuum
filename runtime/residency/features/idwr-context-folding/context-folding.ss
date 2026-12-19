@@ -53,6 +53,8 @@
 
 (export
   (struct-out slot-emmu-org-gql-state)
+  ics-utf8-skip-exact-encode-admissible?
+  ics-salient-archive-bounded?
   slot-emmu-strip-thinking-trace
   slot-emmu-encode-turns-wire
   create-slot-emmu-org-gql-state
@@ -60,7 +62,21 @@
   slot-emmu-org-gql-prepare-turns!
   slot-emmu-org-gql-sync-anchors!
   slot-emmu-org-gql-focal-texts
+  slot-emmu-org-gql-salient-archive-texts
   slot-emmu-org-gql-stats)
+
+;; Pure Lean-bound UTF-8 BPE ceiling skip (`ics_utf8_cap_skip_sound`):
+;; for any byte-complete BPE tokenizer (`bpeTokens <= utf8Bytes + templateOverhead`),
+;; skipping a duplicate full-prompt BPE pass is 100% sound whenever the byte upper bound
+;; already fits inside `encodedCap`.
+(def (ics-utf8-skip-exact-encode-admissible? (utf8-bytes : :fixnum)
+                                             (template-overhead : :fixnum)
+                                             (encoded-cap : :fixnum)) => :boolean
+  (fx<= (fx+ utf8-bytes template-overhead) encoded-cap))
+
+(def (ics-salient-archive-bounded? (n-snippets : :fixnum) (total-chars : :fixnum)
+                                   (max-snippets : :fixnum := 3) (max-chars : :fixnum := 2048)) => :boolean
+  (and (fx<= n-snippets max-snippets) (fx<= total-chars max-chars)))
 
 (defstruct slot-emmu-org-gql-state
   ((gql-store           : :t)       ;; active branch `ics-org-gql-store`
@@ -78,6 +94,7 @@
    (last-ratio-pct      : :fixnum)
    (last-focal-spans    : :list)
    (last-focal-texts    : :list)
+   (last-archive-snips  : :list)    ;; <= 3 salient archived ICS snippets (<= 2048 chars) for 0ms spec grounding
    (last-budget         : :fixnum)
    (v2p-spans           : :list)    ;; 1000M-scale virtual->physical `EMMU-KV` page table
    (v2p-bounded?        : :boolean)
@@ -151,7 +168,9 @@
   (or (and (fx>= (string-length text) 2) (string=? (substring text 0 2) "* "))
       (let ((p (str-find-sub text "\n* "))) (and (fixnum? p) (fx>= p 0)))))
 
-;; Extract focused query substring from the trailing question line/window of a prompt.
+;; Extract focused query block from the trailing heading/paragraph (`### `, `## `, or `\n\n`)
+;; up to `query-tail-window-chars`, preserving multi-line questions verbatim for both ICS folding
+;; and Turn-0 KV prefix determinism (`ICM-1`).
 (def (%extract-query-focus (text : :string)) => :string
   (let* ((n    (string-length text))
          (wlen (:- (.@ ChatContextPrefillSpec. query-tail-window-chars) :fixnum))
@@ -159,19 +178,24 @@
          (tn   (string-length tail)))
     (if (fx<= n wlen)
       text
-      (let find-end ((j (fx- tn 1)))
-        (cond
-          ((fx< j 0) tail)
-          ((or (char=? (string-ref tail j) #\newline) (char=? (string-ref tail j) #\return) (char=? (string-ref tail j) #\space))
-           (find-end (fx- j 1)))
-          (else
-           (let find-nl ((i j))
-             (cond
-               ((fx< i 0) tail)
-               ((char=? (string-ref tail i) #\newline)
-                (let ((seg (substring tail (fx+ i 1) (fx+ j 1))))
-                  (if (fx>= (string-length seg) 12) seg tail)))
-               (else (find-nl (fx- i 1)))))))))))
+      (let ((p-hdr (or (str-find-sub tail "\n### ")
+                       (str-find-sub tail "\n## ")
+                       (str-find-sub tail "\n\n"))))
+        (if (and (fixnum? p-hdr) (fx>= p-hdr 0) (fx>= (fx- tn (fx+ p-hdr 1)) 16))
+          (%trim-leading-ws (substring tail (fx+ p-hdr 1) tn))
+          (let find-end ((j (fx- tn 1)))
+            (cond
+              ((fx< j 0) tail)
+              ((or (char=? (string-ref tail j) #\newline) (char=? (string-ref tail j) #\return) (char=? (string-ref tail j) #\space))
+               (find-end (fx- j 1)))
+              (else
+               (let find-nl ((i j))
+                 (cond
+                   ((fx< i 0) tail)
+                   ((char=? (string-ref tail i) #\newline)
+                    (let ((seg (substring tail (fx+ i 1) (fx+ j 1))))
+                      (if (fx>= (string-length seg) 12) seg tail)))
+                   (else (find-nl (fx- i 1)))))))))))))
 
 ;; Direct `O(N)` star-topology section projection for huge plain-text pastes.
 ;; Chunks by UTF-8 byte budget (`plain-chunk-chars` bytes) so CJK (~3 B/char) and
@@ -271,6 +295,25 @@
               (hash-put! cache-ht ckey (vector sc sp inv)))
             (values path ckey sc sp inv)))))))
 
+;; Collect up to `max-snips` (`<= 3`) salient archived sections (`<= max-chars` total)
+;; from `inv` for zero-cost `EpistemicContextWaveBridge` + `FactSkeletonDrafter` grounding.
+(def (%collect-salient-archive-snips (inv : ics-section-inverted-index) (scored : :list)
+                                     (max-snips : :fixnum := 3) (max-chars : :fixnum := 2048)) => :list
+  (let lp ((xs scored) (k 0) (used 0) (acc '()))
+    (if (or (null? xs) (fx>= k max-snips) (fx>= used max-chars))
+      (reverse acc)
+      (let* ((sid (caar xs))
+             (sp  (ics-inverted-index-lookup-spec inv sid)))
+        (if (not (ics-org-element-section-spec? sp))
+          (lp (cdr xs) k used acc)
+          (let* ((raw (ics-org-element-section-spec-raw-text sp))
+                 (rem (fx- max-chars used))
+                 (ln  (string-length raw)))
+            (if (or (fx< ln 24) (fx< rem 24))
+              (lp (cdr xs) k used acc)
+              (let ((snip (if (fx> ln rem) (substring raw 0 rem) raw)))
+                (lp (cdr xs) (fx+ k 1) (fx+ used (string-length snip)) (cons snip acc))))))))))
+
 ;; Zero-invalidation ICS turn folding & append-only delta mounting (`ICM-1/2/5`):
 ;;   - Returns `(values eff-body delta-str folded-cnt pct ancs mode)` where `mode` is
 ;;     `'exact-prefix-reuse`, `'append-only-delta`, `'cold-fold`, `'compacted`, or `'raw`.
@@ -298,6 +341,9 @@
                               (let ((nb (filter (lambda (p) (not (string=? (car p) last-sid))) scored)))
                                 (if (pair? nb) nb scored))
                               scored))
+               (_arch  (let ((sn (%collect-salient-archive-snips inv scored-body 3 2048)))
+                         (when (pair? sn)
+                           (set! (slot-emmu-org-gql-state-last-archive-snips st) sn))))
                (pos-s  (let lp ((xs scored-body) (k 0) (acc '()))
                          (if (or (null? xs) (fx>= k max-s))
                            (reverse acc)
@@ -400,7 +446,7 @@
       (emmu-arena-create-direct arena-cap)
       arena-cap 0 0
       (make-hash-table)
-      0 0 0 0 0 0 100 '() '() 0 '() #t
+      0 0 0 0 0 0 100 '() '() '() 0 '() #t
       pool 0 0 0 0 0 0)))
 
 (def (slot-emmu-org-gql-close! st-opt) => :void
@@ -458,10 +504,14 @@
 (def (%enforce-hard-token-cap (turns : :list) (max-seq : :fixnum) (encode-len-fn #f) (qfocus : :string := "")) => :string
   (let* ((cap (chat-context-continue-encoded-cap max-seq))
          (measure (lambda (w)
-                    (if (procedure? encode-len-fn)
-                      (:- (encode-len-fn w) :fixnum)
-                      (let ((raw-b (ics-utf8-byte-length w)))
-                        (fxmax 1 (fxquotient (fx+ raw-b 1) 2)))))))
+                    (let ((raw-b (ics-utf8-byte-length w)))
+                      ;; `ics_utf8_cap_skip_sound`: skip redundant full BPE encode when the
+                      ;; conservative UTF-8 byte ceiling already fits inside `cap` (`saves 10-30 ms`!).
+                      (if (ics-utf8-skip-exact-encode-admissible? raw-b 128 cap)
+                        (fxmax 1 (fxquotient (fx+ raw-b 2) 3))
+                        (if (procedure? encode-len-fn)
+                          (:- (encode-len-fn w) :fixnum)
+                          (fxmax 1 (fxquotient (fx+ raw-b 1) 2))))))))
     (let lp ((ts turns) (iter 0))
       (let* ((wire (slot-emmu-encode-turns-wire ts))
              (tlen (measure wire)))
@@ -713,6 +763,12 @@
 (def (slot-emmu-org-gql-focal-texts st-opt) => :list
   (if (slot-emmu-org-gql-state? st-opt)
     (let ((v (slot-emmu-org-gql-state-last-focal-texts (:- st-opt slot-emmu-org-gql-state))))
+      (if (list? v) v '()))
+    '()))
+
+(def (slot-emmu-org-gql-salient-archive-texts st-opt) => :list
+  (if (slot-emmu-org-gql-state? st-opt)
+    (let ((v (slot-emmu-org-gql-state-last-archive-snips (:- st-opt slot-emmu-org-gql-state))))
       (if (list? v) v '()))
     '()))
 

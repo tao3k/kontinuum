@@ -53,11 +53,18 @@
 
 (export
   (struct-out pre-wired-inram-strided-ctx)
+  inram-recurrent-save-flag
   pre-wired-inram-strided-create!
   pre-wired-inram-strided-submit-1cb!
   pre-wired-inram-strided-emit-oopp-op!
   pre-wired-inram-strided-close!
   pre-wired-inram-strided-stats)
+
+;; Pure Lean-bound recurrent GDN snapshot submit flag (`inram_indcache_recurrent_key_and_save_flag_sound`):
+;; forwards `save_recur_in = 1` to `gpu-prog-submit-tape!` whenever `save-recur-in?` is armed
+;; and the submitted range reaches `nops`, matching `graph-tape-submit-range-raw!` bit-for-bit!
+(def (inram-recurrent-save-flag (save-recur-in? : :boolean) (op-end : :fixnum) (nops : :fixnum)) => :fixnum
+  (if (and save-recur-in? (fx= op-end nops)) 1 0))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -225,7 +232,7 @@
               (make-hash-table) #f -1
               0 0 0 #f)))))))
 
-(def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) (enc : graph-tape-encoder) tag
+(def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder) tag
                     (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum) (lm? : :boolean) (akb : :fixnum)
                     (fl-root : :fixnum := +ir-q16-exact+) (fl-spec : :fixnum := +ir-q16-exact+) (kmin : :fixnum := 0))
   (let* ((comp? (graph-tape-oopp-compacted? enc))
@@ -246,8 +253,15 @@
                (tokb (if (and (vector? rb) (fx> (vector-length rb) 0)) (vector-ref rb 0) -1))
                (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
                (mtmp (if (and (vector? rb) (fx> (vector-length rb) 3)) (vector-ref rb 3) -1))
-               (ooppb (if (and (vector? rb) (fx> (vector-length rb) 8)) (vector-ref rb 8) -1)))
-          (list tag B op-start op-end lm? akb fl-root fl-spec kmin comp? (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
+               (ooppb (if (and (vector? rb) (fx> (vector-length rb) 8)) (vector-ref rb 8) -1))
+               ;; `inram_indcache_recurrent_key_and_save_flag_sound`: ALWAYS partition `ind-cache`
+               ;; by `(save-recur-in?, gdn-readonly, last-plan-linear?)` so recurrent GDN speculative
+               ;; readonly verify (`gdn-ro=1`) NEVER aliases onto commit (`gdn-ro=0`)!
+               (save-r (if (gpu-program-wave-save-recur-in? prog) 1 0))
+               (gdn-ro (:- (gpu-program-wave-gdn-readonly? prog) :fixnum))
+               (lin?   (and (gpu-program-last-plan-linear? prog) #t)))
+          (list tag B op-start op-end lm? akb fl-root fl-spec kmin comp? save-r gdn-ro lin?
+                (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
                 tokb planb mtmp ooppb))))))
@@ -266,7 +280,7 @@
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)) => :fixnum
   (let* ((m    (vector-length lvec))
          (sp?  (pre-wired-inram-strided-ctx-split-gu? ctx))
-         (ckey (%ir-cache-key ctx enc 'gg B op-start op-end lm? akb))
+         (ckey (%ir-cache-key ctx prog enc 'gg B op-start op-end lm? akb))
          (ht   (pre-wired-inram-strided-ctx-ind-cache ctx))
          (ent  (and ckey (hash-get ht ckey))))
     (let-values (((tape cur)
@@ -369,7 +383,8 @@
       (if (fx>= B (:- (.@ WavefrontInRamStridedPolicy. min-prefill-1cb-batch) :fixnum))
         (set! (pre-wired-inram-strided-ctx-prefill-1cb ctx) (fx+ (pre-wired-inram-strided-ctx-prefill-1cb ctx) 1))
         (set! (pre-wired-inram-strided-ctx-verify-gg-1cb ctx) (fx+ (pre-wired-inram-strided-ctx-verify-gg-1cb ctx) 1)))
-      (gpu-prog-submit-tape! prog tape cur 0))))
+      (gpu-prog-submit-tape! prog tape cur
+        (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog))))))
 
 ;; 1-CB Zero-Miss Cached Indirect MoE for `B = 1..16` (SB-17 certificate-aware Wave-Union + Free-Ride!).
 (def (%submit-indirect-1cb!
@@ -391,7 +406,7 @@
          (tb     (and (fx= B 1) (current-fused-lmhead-tail-tape)))
          (tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
          (ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
-         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx enc 'ind B op-start op-end lm? akb fl-root fl-spec kmin)))
+         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc 'ind B op-start op-end lm? akb fl-root fl-spec kmin)))
          (ht     (pre-wired-inram-strided-ctx-ind-cache ctx))
          (ent    (and ckey (hash-get ht ckey))))
     (let-values (((tape base-nd)
@@ -501,7 +516,8 @@
         (set! (expert-slab-split-ind-table-fast-1cb-hits ts) (fx+ (expert-slab-split-ind-table-fast-1cb-hits ts) 1))
         (set! (expert-slab-ind-table-fast-1cb-hits tf) (fx+ (expert-slab-ind-table-fast-1cb-hits tf) 1)))
       (set! (pre-wired-inram-strided-ctx-decode-1cb ctx) (fx+ (pre-wired-inram-strided-ctx-decode-1cb ctx) 1))
-      (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd) 0))))
+      (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd)
+        (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog))))))
 
 ;; Unified 1-CB entry point for ALL `B >= 1` on In-RAM Zero-Copy Strided MoE (`SB-17` cert-aware!).
 (def (pre-wired-inram-strided-submit-1cb!

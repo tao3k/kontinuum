@@ -27,6 +27,9 @@
 (export
   dflash-rejected-draft-commits-buffer?
   dflash-pre-draft-entropy-admissible?
+  dflash-next-emp-p-ewma
+  dflash-linear-cal-el
+  dflash-width-admissible?
   dflash-calibrated-diffusion-el
   dflash-update-diffusion-cal-q16
   dflash-cert-stratified-tau-select
@@ -91,6 +94,30 @@
   (or force-unthrottled?
       (not live-h-valid?)
       (fx<= live-h-mbits h-gate-mbits)))
+
+;; Pure Unverified-Block `emp-p-ewma` Isolation (`dflash_unverified_block_no_emp_poisoning`):
+;; Empirical acceptance rate updates ONLY on verified target waves; an unverified
+;; entropy-blocked wave MUST NOT decay `emp-p-ewma` (eliminates the death spiral!).
+(def (dflash-next-emp-p-ewma (prev-emp-p : :flonum) (verified? : :boolean) (obs-p : :flonum)) => :flonum
+  (if (not verified?)
+    prev-emp-p
+    (let ((cl (flmax 0.25 (flmin 0.95 obs-p))))
+      (fl+ (fl* 0.7 prev-emp-p) (fl* 0.3 cl)))))
+
+;; Linear net-gain calibration (`dflashLinearCalElQ16`): scales marginal speculative
+;; gain `(raw-el - 1.0)` ONCE instead of compounding `cal-scale^r` across depth `r`.
+(def (dflash-linear-cal-el (raw-el : :flonum) (cal-scale : :flonum)) => :flonum
+  (let ((cs (flmax 0.50 (flmin 1.0 cal-scale))))
+    (if (fl<= raw-el 1.0)
+      1.0
+      (fl+ 1.0 (fl* (fl- raw-el 1.0) cs)))))
+
+;; Pure Maxwell's Demon width admission predicate (`dflashWidthAdmissibleMilli`).
+(def (dflash-width-admissible? (el : :flonum) (tau : :flonum) (c-obs : :flonum)
+                               (eps : :flonum := 0.03) (max-obs-frac : :flonum := 0.25)) => :boolean
+  (and (fl<= c-obs max-obs-frac)
+       (fl> el 1.0)
+       (fl> (fl/ el (fl+ (flmax 1.0 tau) (flmax 0.0 c-obs))) (fl+ 1.0 eps))))
 
 ;; Pure Parallel-Block-Diffusion Marginal->Conditional Calibration (bound 1-to-1 with
 ;; `dflashCalibratedDiffusionEl` & `dflashUpdateDiffusionCalQ16` in Lean 4):
@@ -187,10 +214,9 @@
         (s32vector-set! cand-pars 0 -1)
         (s32vector-set! sp-idx 0 0)
         (u8vector-set! sp-used 0 1)
-        (let ((cs (flmax 0.1 (flmin 1.0 cal-scale))))
-          (do ((r 1 (fx+ r 1))) ((fx>= r bd))
-            (let ((p0 (fl* cs (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4)))))))
-              (f64vector-set! pi-sp r (fl* (f64vector-ref pi-sp (fx- r 1)) p0)))))
+        (do ((r 1 (fx+ r 1))) ((fx>= r bd))
+          (let ((p0 (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4))))))
+            (f64vector-set! pi-sp r (fl* (f64vector-ref pi-sp (fx- r 1)) p0))))
         ;; Greedily add highest-marginal-survival valid frontier nodes in topological order!
         (let ((added 1) (cum-el 1.0) (br-acc 0))
           (let build ((step 1))
@@ -201,8 +227,7 @@
                     (when (fx>= pidx 0)
                       (let ((t0 (u32vector-ref host-toks (fx* r 2)))
                             (t1k (u32vector-ref host-toks (fx+ (fx* r 2) 1)))
-                            (p1 (fl* (flmax 0.1 (flmin 1.0 cal-scale))
-                                     (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx+ (fx* r 4) 1)))))))
+                            (p1 (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx+ (fx* r 4) 1))))))
                         ;; Primary spine candidate at slot `r`
                         (when (fx= (u8vector-ref sp-used r) 0)
                           (let ((pr (f64vector-ref pi-sp r)))
@@ -248,10 +273,11 @@
                         (if force-unthrottled?
                           (values added (s32vector-ref node-br (fx- added 1))
                                   (f64vector-ref node-el (fx- added 1)))
-                          ;; Select exact optimal tape-aligned tree width `k* in {4, 8, 12, 16}` (or `added`
-                          ;; when `added < 4`) under Maxwell's Demon — avoids `O(B)` arbitrary-width tape misses
-                          ;; and Coupon-Collector traps at `B in {5, 6, 7}` below Grouped-GEMM threshold!
-                          (let lp ((ks (if (fx< added 4) (list added) '(4 8 12 16)))
+                          ;; Fine-grained prewarmed Pareto width selection `k* in {2, 3, 4, 6, 8, 12, 16}`
+                          ;; (`dflash_narrow_b2_b3_admits_high_p1`): unlocks `B=2/3` when `p1` is high
+                          ;; (`0.85..0.99`) and `p2` drops off, while applying single linear calibration
+                          ;; (zero exponential `cal-scale^r` compounding!).
+                          (let lp ((ks '(2 3 4 6 8 12 16))
                                    (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
                             (if (null? ks)
                               (values best-k best-br best-el)
@@ -259,15 +285,16 @@
                                 (if (or (fx<= k 1) (fx> k added))
                                   (lp (cdr ks) best-k best-g best-el best-br)
                                   (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
-                                         (cs     (flmax 0.1 (flmin 1.0 cal-scale)))
-                                         (p1-m   (fl* cs (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4)))))
-                                         (el-k   (dflash-calibrated-diffusion-el el-raw p1-m k diff-cal-q16))
+                                         (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
+                                         (el-lin (dflash-linear-cal-el el-raw cal-scale))
+                                         (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16))
                                          (br-k   (s32vector-ref node-br (fx- k 1)))
                                          (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
                                          (gain   (fl/ el-k (fl+ tau-b c-obs))))
                                     ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
                                     ;; `cal_E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (noise-floor guarded).
-                                    (if (and (fl<= c-obs max-obs-frac) (fl> el-k 1.0) (fl> gain best-g))
+                                    (if (and (dflash-width-admissible? el-k tau-b c-obs eps max-obs-frac)
+                                             (fl> gain best-g))
                                       (lp (cdr ks) k gain el-raw br-k)
                                       (lp (cdr ks) best-k best-g best-el best-br))))))))))
             ;; Atomic commit: only write `out-toks`/`out-pars` when `res-n > 1` so rejected

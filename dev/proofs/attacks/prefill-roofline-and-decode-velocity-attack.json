@@ -170,6 +170,42 @@
       "target": "runtime/residency/features/idwr-natural-fork/natural-fork.ss",
       "theorem": "mcone_moe_coupon_collector_roi_sound",
       "description": "Launching W=2 independent M-Cone branches on Sparse MoE (or W<=3 on hybrid GDN-MoE) suffers Coupon-Collector 2x expert DRAM inflation and yields negative 0.54x-0.70x BPAT ROI; gating MoE M-Cone to W>=3 (and W>=4 for recurrent GDN-MoE) blocks negative-ROI forks while preserving dense W>=2 speedups."
+    },
+    {
+      "id": "RED-NEG-PRDV-25A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "inram_prewarm_closure_sound",
+      "description": "Capping In-RAM prewarm to legacy B<=64 / pos0=0 and warm-priming only B=4 leaves 75-87% of MoE experts cold and triggers 172-204 live tape misses (+580..930 ms Turn-1 TTFT) plus a 106 ms DFlash Split-K W0 cold spike; full In-RAM prewarm closure (B up to 1024, pos0 in {0,256,1088}, B=64 Grouped-GEMM prime, and ctx=128 DFlash Split-K prime) eliminates cold TTFT/W0 stalls."
+    },
+    {
+      "id": "RED-NEG-PRDV-26A",
+      "target": "runtime/residency/features/idwr-context-folding/context-folding.ss",
+      "theorem": "ics_utf8_cap_skip_sound",
+      "description": "Re-running full-prompt BPE tokenization inside ICS cap verification and focal-text seeding wastes 65-100 ms on every live turn TTFT while leaving FactSkeletonDrafter empty; conservative UTF-8 byte ceiling skip plus pre-tokenized hist-ids and bounded ICS archive grounding eliminates duplicate BPE overhead and feeds 0.00 ms verbatim drafts."
+    },
+    {
+      "id": "RED-NEG-PRDV-27A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_unverified_block_no_emp_poisoning",
+      "description": "Decaying emp-p-ewma on unverified entropy-blocked waves and compounding cal-scale^r exponentially across tree depth triggers an irreversible death spiral that blocks 96%-confident DFlash predictions into 32-wave lockouts; freezing emp-p-ewma on unverified blocks and applying single linear calibration breaks the spiral."
+    },
+    {
+      "id": "RED-NEG-PRDV-28A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_narrow_b2_b3_admits_high_p1",
+      "description": "Restricting DFlash candidate widths to {4,8,12,16} rejects high-p1/low-p2 predictions (e.g., p1=0.96, E[L]=1.96) that are strictly ROI-positive at B=2 (tau=1.57, +11% net gain) and B=3; searching B in {2,3,4,6,8,12,16} with B=2/3-stratified tau(cert,B) unlocks fine-grained speculative admission."
+    },
+    {
+      "id": "RED-NEG-PRDV-29A",
+      "target": "runtime/residency/epistemic-session-warmup.ss",
+      "theorem": "inram_mtp_roi_sound",
+      "description": "Checking legacy poolCap/nExperts>=50% in epistemic-session-mtp-roi-admissible? falsely disables native GGUF MTP heads on In-RAM strided MoE models whose effective expert residency is 100%; admitting In-RAM strided models subject to safe UMA headroom unlocks zero-duplicate-weight native MTP drafting."
+    },
+    {
+      "id": "RED-NEG-PRDV-30A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "inram_indcache_recurrent_key_and_save_flag_sound",
+      "description": "Omitting (save-recur-in?, gdn-readonly, last-plan-linear?) from %ir-cache-key and passing hardcoded 0 to gpu-prog-submit-tape! causes recurrent GDN speculative readonly-verify tapes (gdn-ro=1) to alias onto commit tapes (gdn-ro=0) and skips saving pre-wave GDN state S, corrupting Qwen4-35B output under multi-token speculation; partitioning ind-cache by all 3 recurrent/linear flags and forwarding save-recur-in restores 0-ULP GDN exactness."
     }
   ]
 }
