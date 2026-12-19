@@ -27,6 +27,9 @@
 (export
   dflash-rejected-draft-commits-buffer?
   dflash-pre-draft-entropy-admissible?
+  shannon-dflash-adaptive-pre-draft-gate-mbits
+  shannon-dflash-adaptive-pre-draft-admissible?
+  shannon-dflash-dual-regime-warm-prime-complete?
   dflash-next-emp-p-ewma
   dflash-linear-cal-el
   dflash-width-admissible?
@@ -94,6 +97,33 @@
   (or force-unthrottled?
       (not live-h-valid?)
       (fx<= live-h-mbits h-gate-mbits)))
+
+;; Adaptive Shannon pre-draft gate & canary liveness (bound 1-to-1 with
+;; `shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`):
+;;   - In-RAM strided models pay low `c_obs` vs target verify and large-vocab softcapped
+;;     block-max proxies naturally read higher `H_blk`; adaptive ceiling is `4500` mbits.
+;;   - Over-RAM models preserve strict `1850` mbits cold-DMA protection between canary probes.
+;;   - Guaranteed periodic canary liveness (`pre-draft-skips >= canary-interval`) prevents
+;;     permanent DFlash starvation (`blk == 1`) under any entropy ratchet spike.
+(def (shannon-dflash-adaptive-pre-draft-gate-mbits (inram-strided? : :boolean)) => :fixnum
+  (if inram-strided? 4500 +dflash-pre-draft-h-gate-mbits+))
+
+(def (shannon-dflash-adaptive-pre-draft-admissible?
+       (inram-strided? : :boolean)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (pre-draft-skips : :fixnum)
+       (canary-interval : :fixnum)
+       (force-unthrottled? : :boolean := #f)) => :boolean
+  (or force-unthrottled?
+      (not live-h-valid?)
+      (and (fx> canary-interval 0) (fx>= pre-draft-skips canary-interval))
+      (fx<= live-h-mbits (shannon-dflash-adaptive-pre-draft-gate-mbits inram-strided?))))
+
+(def (shannon-dflash-dual-regime-warm-prime-complete?
+       (short-ctx-primed? : :boolean)
+       (splitk-primed? : :boolean)) => :boolean
+  (and short-ctx-primed? splitk-primed?))
 
 ;; Pure Unverified-Block `emp-p-ewma` Isolation (`dflash_unverified_block_no_emp_poisoning`):
 ;; Empirical acceptance rate updates ONLY on verified target waves; an unverified

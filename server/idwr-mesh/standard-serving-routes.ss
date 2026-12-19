@@ -16,15 +16,17 @@
         standard-serving-routes-fault-count reset-standard-serving-routes-fault-count!)
 
 (import (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
+                 gateway-bridge-emmu-pack-stats-alist
+                 gateway-bridge-protocol-registry-version
+                 gateway-bridge-protocol-registry-ids)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
@@ -276,7 +278,7 @@
                  (gb     (standard-alist-ref t 'co-resident-gb 0.0))
                  (slp    (standard-sleep-state-snapshot gw))
                  (ec     (.@ gw emmu-cache))
-                 (ps     (emmu-cache-pack-stats-alist ec))
+                 (ps     (gateway-bridge-emmu-pack-stats-alist ec))
                  (reg    (gateway-protocol-registry gw))
                  (hits   (standard-alist-ref t 'responses-cache-hits 0))
                  (misses (standard-alist-ref t 'responses-cache-misses 0))
@@ -291,8 +293,8 @@
                       ("sleep_level"               . ,(standard-alist-ref slp 'level 0))
                       ("sleep_epoch"               . ,(standard-alist-ref slp 'epoch 0))
                       ("cache_engine"              . "emmu-cache")
-                      ("protocol_registry_version" . ,(protocol-registry-version reg))
-                      ("protocol_standards"        . ,(protocol-registry-ids reg))
+                      ("protocol_registry_version" . ,(gateway-bridge-protocol-registry-version reg))
+                      ("protocol_standards"        . ,(gateway-bridge-protocol-registry-ids reg))
                       ("models"                    . ,models)
                       ("co_resident_models"        . ,(length models))
                       ("co_resident_gb"            . ,gb)

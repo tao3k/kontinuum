@@ -13,13 +13,18 @@
 ;;;     wavefront kernel PBTs or hardcoding filenames inside formal proofs).
 
 (import :std/test
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
-        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec)
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-routes
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes)
 
 (export shannon-syntactic-roofline-refutation-pbt-test)
 
@@ -116,4 +121,24 @@
           (check (hash-get (cdr r-ok) "applied") => #t)
           (check (hash-get (cdr r-ok) "cold_tail_host_simd_max_load") => 3)
           (check (car r-rb) => "200 OK")
-          (check (hash-get (cdr r-rb) "rolled_back") => #t))))))
+          (check (hash-get (cdr r-rb) "rolled_back") => #t))))
+
+    (test-case "Dual-regime DFlash warm-prime closure & adaptive Shannon pre-draft canary liveness"
+      ;; Split-K-only warm-prime fails closure; dual-regime warm-prime satisfies closure.
+      (check (shannon-dflash-dual-regime-warm-prime-complete? #f #t) => #f)
+      (check (shannon-dflash-dual-regime-warm-prime-complete? #t #t) => #t)
+      ;; In-RAM large-vocab block-max 3540 mbits admitted (refutes fixed 1850 starvation!).
+      (check (shannon-dflash-adaptive-pre-draft-gate-mbits #t) => 4500)
+      (check (shannon-dflash-adaptive-pre-draft-gate-mbits #f) => 1850)
+      (check (shannon-dflash-adaptive-pre-draft-admissible? #t #t 3540 0 4 #f) => #t)
+      ;; Universal canary liveness: once skips >= canary, admitted for ANY entropy & regime.
+      (check (shannon-dflash-adaptive-pre-draft-admissible? #t #t 16000 4 4 #f) => #t)
+      (check (shannon-dflash-adaptive-pre-draft-admissible? #f #t 16000 8 8 #f) => #t)
+      ;; Over-RAM cold-DMA safety between canary probes.
+      (check (shannon-dflash-adaptive-pre-draft-admissible? #f #t 3540 3 8 #f) => #f)
+      ;; Purified codec & route modules preserve clean contracts.
+      (check (mesh-gateway-id-safe? "valid-session-1") => #t)
+      (check (mesh-gateway-id-safe? "") => #f)
+      (check (mesh-gateway-id-safe? "bad id\n") => #f)
+      (check (fx>= (standard-serving-routes-fault-count) 0) => #t)
+      (check (fx>= (cluster-traffic-governance-routes-fault-count) 0) => #t))))

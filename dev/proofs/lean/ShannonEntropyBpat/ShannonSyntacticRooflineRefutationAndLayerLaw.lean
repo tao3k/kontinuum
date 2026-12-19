@@ -369,4 +369,76 @@ theorem elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound
     omega
   · unfold elasticVmmOptimalConcurrency; dsimp only; omega
 
+-- ============================================================================
+-- 6. Dual-Regime DFlash Warm-Prime Closure, Adaptive Shannon Pre-Draft
+--    Canary Liveness, and Elastic Over-RAM Warm Reconcile Suppression
+-- ============================================================================
+
+/-- Dual-regime DFlash warm-prime closure: BOTH short-context (`ctx < splitKThreshold`)
+    AND Split-K (`ctx >= splitKThreshold`) diffusion attention kernels MUST be pre-compiled
+    during `/warm` so Turn 0 Step 0 never hits a cold PSO compilation spike. -/
+def dflashWarmPrimeRegimeClosure (shortCtxPrimed splitKPrimed : Bool) : Bool :=
+  shortCtxPrimed && splitKPrimed
+
+/-- Post-warm telemetry isolation: warm-prime probes MUST reset live counters to zero. -/
+def dflashWarmTelemetryClean
+    (totalBlocks ctxRebases entropyBlocked lastDraftUs : Nat) : Bool :=
+  (totalBlocks == 0) && (ctxRebases == 0) && (entropyBlocked == 0) && (lastDraftUs == 0)
+
+/-- Adaptive Shannon pre-draft entropy gate (in milli-bits) derived from residency cost ratio:
+    In-RAM strided draft waves pay minimal `c_obs` vs verify, while large-vocab softcapped
+    block-max proxies naturally read higher `H_blk`; Over-RAM keeps strict cold-DMA gating. -/
+def shannonDflashAdaptivePreDraftGateMbits (inramStrided : Bool) : Nat :=
+  if inramStrided then 4500 else 1850
+
+/-- Adaptive Shannon pre-draft admission with guaranteed periodic canary liveness:
+    prevents permanent DFlash starvation (`blk == 1`) from block-max entropy ratchet spikes,
+    while preserving post-draft exact BPAT ROI verification and Over-RAM cold-DMA safety. -/
+def shannonDflashAdaptivePreDraftAdmissible
+    (inramStrided liveHValid : Bool)
+    (liveHMbits preDraftSkips canaryInterval : Nat)
+    (forceUnthrottled : Bool) : Bool :=
+  forceUnthrottled ||
+  (!liveHValid) ||
+  (decide (0 < canaryInterval) && decide (canaryInterval ≤ preDraftSkips)) ||
+  decide (liveHMbits ≤ shannonDflashAdaptivePreDraftGateMbits inramStrided)
+
+/-- Over-RAM `/warm` legacy quiescent slab promote guard: MUST be suppressed whenever
+    `elastic-overram-vmm-pool` disables `legacySlabReconcile`. -/
+def warmQuiescentPromoteAdmissible
+    (legacySlabReconcile : Bool) (qcap availRamMib osFloorMib : Nat) : Bool :=
+  legacySlabReconcile && decide (0 < qcap) && decide (osFloorMib ≤ availRamMib)
+
+/-- Counterexample refutation: Split-K-only warm-prime leaves short-context Turn 0 unprimed,
+    and a fixed `1850`-mbits gate without canary escape permanently starves large-vocab
+    In-RAM models reading `3540` mbits block-max entropy during deterministic code generation. -/
+theorem shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound
+    (inramStrided : Bool)
+    (liveHMbits preDraftSkips canaryInterval qcap availRamMib osFloorMib : Nat)
+    (hCanaryPos : 0 < canaryInterval) :
+    -- 1. Split-K-only warm-prime fails closure; dual-regime warm-prime satisfies closure.
+    dflashWarmPrimeRegimeClosure false true = false ∧
+    dflashWarmPrimeRegimeClosure true true = true ∧
+    dflashWarmTelemetryClean 0 0 0 0 = true ∧
+    -- 2. In-RAM large-vocab block-max `3540` mbits is admitted (no starvation!).
+    shannonDflashAdaptivePreDraftAdmissible true true 3540 0 4 false = true ∧
+    -- 3. Universal Canary Liveness: once `preDraftSkips >= canaryInterval`, admission is GUARANTEED
+    --    for ANY entropy `liveHMbits` and ANY residency regime (zero permanent starvation!).
+    (canaryInterval ≤ preDraftSkips →
+      shannonDflashAdaptivePreDraftAdmissible inramStrided true liveHMbits preDraftSkips canaryInterval false = true) ∧
+    -- 4. Over-RAM cold-DMA protection: between canary probes, high entropy skips drafting at 0 ms.
+    (1850 < liveHMbits → preDraftSkips < canaryInterval →
+      shannonDflashAdaptivePreDraftAdmissible false true liveHMbits preDraftSkips canaryInterval false = false) ∧
+    -- 5. Elastic Over-RAM suppresses legacy warm slab promote thrashing unconditionally.
+    warmQuiescentPromoteAdmissible false qcap availRamMib osFloorMib = false := by
+  refine ⟨by decide, by decide, by decide, by decide, ?_, ?_, by simp [warmQuiescentPromoteAdmissible]⟩
+  · intro hSk
+    unfold shannonDflashAdaptivePreDraftAdmissible
+    simp [hCanaryPos, hSk]
+  · intro hHi hLt
+    unfold shannonDflashAdaptivePreDraftAdmissible shannonDflashAdaptivePreDraftGateMbits
+    have hNotSk : ¬(canaryInterval ≤ preDraftSkips) := by omega
+    have hNotLe : ¬(liveHMbits ≤ 1850) := by omega
+    simp [hNotSk, hNotLe]
+
 end Kontinuum.ShannonEntropyBpat.SyntacticRooflineRefutation

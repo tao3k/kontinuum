@@ -57,6 +57,24 @@
       "category": "emuu-gamma-miss-law",
       "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
       "description": "Lending EMUU-KV constant-state reclaimed pages to the Pre-Wired Expert Pool monotonically reduces expected cold misses under the two-parameter Gamma miss-law and sustains positive concurrency k* >= 1."
+    },
+    {
+      "id": "SHANNON-DFLASH-WARM-10",
+      "category": "dual-regime-warm-prime-closure",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Priming only Split-K DFlash attention during load leaves short-context Turn-0 non-Split-K attention uncompiled, causing a 101 ms cold draft spike that poisons c_obs and trips eblk=1; dual-regime warm-prime (short-ctx + Split-K) with clean telemetry reset eliminates Turn-0 cold draft spikes."
+    },
+    {
+      "id": "SHANNON-DFLASH-LIVENESS-11",
+      "category": "adaptive-pre-draft-canary-liveness",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Hardcoding a 1850 mbits pre-draft entropy gate without canary escape permanently starves DFlash (blk=1 across 160 tokens) on large-vocab softcapped In-RAM models whose nb-block-max proxy reads ~3.54 bits; adaptive residency gating + guaranteed periodic canary probes eliminate permanent starvation while preserving Over-RAM cold-DMA safety."
+    },
+    {
+      "id": "SHANNON-ELASTIC-WARM-12",
+      "category": "elastic-overram-warm-suppression",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Unconditionally running legacy quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool non-reconcile policy and triggers 35B startup memory stuttering; gating warm promote on resolved legacy-slab-reconcile? suppresses thrashing cleanly."
     }
   ]
 }

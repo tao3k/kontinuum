@@ -44,6 +44,7 @@
         dflash-topk-splitk-count
         dflash-tree-node-cold-byte-admissible?
         dflash-engine-observe-cert-tau!
+        dflash-engine-clear-telemetry!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
 ;; Pure Lean-bound isolated target-verify wave timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
@@ -186,7 +187,7 @@
    (tape-u8 : :u8vector) (host-tok1 : :u32vector) (host-acc-idx : :u32vector)
    (host-toks : :u32vector) (host-meta : :f32vector) (host-probs : :f32vector)
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
-   (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum)
+   (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
    (tau-inram-regime? : :boolean)
@@ -277,7 +278,7 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0.72 78643
+                0 0 0 0 0 0 0 0 0.72 78643
                 (let ((ir? (%dflash-inram-strided? prog)))
                   (f64vector (dflash-init-tau-for-cert ir? 0 2) (dflash-init-tau-for-cert ir? 1 2) (dflash-init-tau-for-cert ir? 2 2)))
                 (let ((ir? (%dflash-inram-strided? prog)))
@@ -453,12 +454,20 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
+                        ;; Dual-regime warm-prime closure (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`):
+                        ;; pre-compile BOTH short-context (`ctx = 1`, non-Split-K attention) AND Split-K
+                        ;; (`ctx = wctx`) diffusion tapes so Turn 0 Step 0 NEVER hits a cold Metal compile spike!
                         (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
                           (dynamic-wind
-                            (lambda () (set! e.ctx-len wctx))
-                            (lambda () (%dflash-run-block-diffusion! eng 0))
+                            void
+                            (lambda ()
+                              (set! e.ctx-len 1)
+                              (%dflash-run-block-diffusion! eng 0)
+                              (when (fx> wctx 1)
+                                (set! e.ctx-len wctx)
+                                (%dflash-run-block-diffusion! eng 0)))
                             (lambda () (set! e.ctx-len 0))))
-                        (set! e.total-blocks 0) (set! e.last-draft-ms 0.0) (set! e.last-obs-ms 0.0) #t))))))))))))
+                        (dflash-engine-clear-telemetry! eng) #t))))))))))))
 
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
 (def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
@@ -939,10 +948,16 @@
     (set! e.last-flush-ms 0.0)
     (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx)) (values 1 0 1.0)
       (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0)) (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
-        (let* ((lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
-               (lh-mb (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
-          (if (not (dflash-pre-draft-entropy-admissible? lh-ok? lh-mb 1850 force-unthrottled?)) (values 1 0 1.0)
+        (let* ((ir?    (%dflash-inram-strided? e.prog))
+               (canary (if ir? 4 8))
+               (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
+               (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
+          (if (not (shannon-dflash-adaptive-pre-draft-admissible? ir? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?))
             (begin
+              (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1))
+              (values 1 0 1.0))
+            (begin
+              (set! e.pre-draft-skips 0)
               (let ((tf0 (%now-ms)))
                 (%dflash-flush-stash! e)
                 (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
@@ -992,12 +1007,27 @@
            (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
         (e.real-mtap? (%dflash-flush-stash! e) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0))
         (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
+(def (dflash-engine-clear-telemetry! (eng : dflash-block-engine)) => :void
+  (using (e eng :- dflash-block-engine)
+    (set! e.total-blocks 0)
+    (set! e.total-proposed 0)
+    (set! e.total-tree-forks 0)
+    (set! e.entropy-blocked 0)
+    (set! e.ctx-rebases 0)
+    (set! e.loop-vetoes 0)
+    (set! e.pre-draft-skips 0)
+    (set! e.last-draft-ms 0.0)
+    (set! e.last-flush-ms 0.0)
+    (set! e.last-obs-ms 0.0)
+    (set! e.last-el 1.0))
+  (void))
+
 (def (dflash-engine-reset! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
+    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))

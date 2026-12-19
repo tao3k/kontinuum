@@ -40,7 +40,7 @@
                  dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
                  dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
-                 dflash-engine-reset! dflash-engine-rollback-ctx!
+                 dflash-engine-reset! dflash-engine-clear-telemetry! dflash-engine-rollback-ctx!
                  dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
                  dflash-engine-stats)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
@@ -87,6 +87,7 @@
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats
   full-rt-wave-session-rollback-dflash!
+  full-rt-wave-session-reset-dflash-telemetry!
   full-rt-wave-session-entropy-gov
   full-rt-wave-session-stability-stats
   full-rt-make-abliterated-loop-stopper
@@ -237,6 +238,12 @@
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (dflash-block-engine? df)
       (dflash-engine-rollback-ctx! df target-pos)))
+  (void))
+
+(def (full-rt-wave-session-reset-dflash-telemetry! prog) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (dflash-block-engine? df)
+      (dflash-engine-clear-telemetry! df)))
   (void))
 
 (def (%make-live-mtp-slot rt prog)

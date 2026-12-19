@@ -25,7 +25,10 @@
 (import (only-in :clan/poo/object .def .@ .ref .call)
         :std/sync/atomic
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
+                 gateway-bridge-verify-traffic-admission
+                 gateway-bridge-verify-traffic-canary-plan
+                 gateway-bridge-traffic-safe-target-string?)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -204,7 +207,7 @@
          (would-shed? (and (string=? prio "sheddable") (>= c-infl max-shed)))
          (tok-res  (traffic-governance-admit-token! r bearer-tok would-shed?))
          (has-tok? (not (eq? tok-res 'rate-limited)))
-         (ev       (ascent-verify-traffic-admission
+         (ev       (gateway-bridge-verify-traffic-admission
                      prio has-tok? c-infl max-shed max-rpm burst c-weight forbid-c)))
     (cond
      ((router-aref ev 'rate-limited #f)
@@ -276,7 +279,7 @@
           (when (not hlth)
             (set! unh-idxs (cons idx unh-idxs)))
           (lp (cdr xs) (fx+ pos 1)))))
-    (let* ((ev   (ascent-verify-traffic-canary-plan
+    (let* ((ev   (gateway-bridge-verify-traffic-canary-plan
                    b-idxs m-idxs drg-idxs drd-idxs slp-idxs q-idxs unh-idxs
                    weight tgt-nonempty? sticky-pin?))
            (lane (router-aref ev 'lane "stable"))
@@ -333,7 +336,7 @@
             (error "weight_percent must be in [0, 100]" w))
           (when (and (> w 0) (= (string-length tgt) 0))
             (error "canary_node_id or canary_url required when weight_percent > 0"))
-          (when (and (> (string-length tgt) 0) (not (traffic-safe-target-string? tgt)))
+          (when (and (> (string-length tgt) 0) (not (gateway-bridge-traffic-safe-target-string? tgt)))
             (error "canary target contains forbidden control or whitespace characters" tgt))
           (let ((nsnap (traffic-governance-install-canary! r tgt w)))
             `((ok . #t) (status . 200)

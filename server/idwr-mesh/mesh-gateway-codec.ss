@@ -61,10 +61,10 @@
                  model-catalog-desc?
                  model-catalog-desc-default-model-id
                  model-catalog-desc-active-profile-ids)
-        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
-                 dynamic-config-runtime?
-                 dynamic-config-active-desc)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
+                 gateway-bridge-dynamic-config-runtime?
+                 gateway-bridge-dynamic-config-active-desc
+                 gateway-bridge-unified-8d-contract-admitted?)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -253,9 +253,9 @@
 ;; `mesh-gateway-model-spec` records, placing `default-model-id` first and
 ;; preserving any caller-provided `(profile-sym . (gguf . kidx))` bindings.
 (def (mesh-gateway-models-from-dynamic-config rt (path-bindings '()) (existing-specs '()))
-  (if (not (dynamic-config-runtime? rt))
+  (if (not (gateway-bridge-dynamic-config-runtime? rt))
     '()
-    (let ((desc (dynamic-config-active-desc rt 'models)))
+    (let ((desc (gateway-bridge-dynamic-config-active-desc rt 'models)))
       (if (not (model-catalog-desc? desc))
         '()
         (let* ((def-id   (model-catalog-desc-default-model-id desc))
@@ -476,4 +476,4 @@
                       co-models distinct-models reloads anon-bytes aux-ram-mb
                       peak-phys-mb peak-mtl-mb darwin-hr-mb
                       endo-invocs endo-ood-escs neon-used nan-inf)))
-    (= (c-kont-idwr-unified-8d-gateway-admitted v) 1)))
+    (gateway-bridge-unified-8d-contract-admitted? v)))

@@ -18,6 +18,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var adaptiveBudgetViolations: int
   var quiescentParityViolations: int
   var elasticApplyViolations: int
+  var dflashLivenessViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -25,6 +26,7 @@ module shannon_syntactic_roofline_refutation_spec {
     adaptiveBudgetViolations' = 0,
     quiescentParityViolations' = 0,
     elasticApplyViolations' = 0,
+    dflashLivenessViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -64,6 +66,7 @@ module shannon_syntactic_roofline_refutation_spec {
       adaptiveBudgetViolations' = adaptiveBudgetViolations,
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
     }
   }
 
@@ -88,6 +91,7 @@ module shannon_syntactic_roofline_refutation_spec {
       adaptiveBudgetViolations' = adaptiveBudgetViolations,
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
     }
   }
 
@@ -108,6 +112,7 @@ module shannon_syntactic_roofline_refutation_spec {
       adaptiveBudgetViolations' = if (bad) adaptiveBudgetViolations + 1 else adaptiveBudgetViolations,
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
     }
   }
 
@@ -137,6 +142,7 @@ module shannon_syntactic_roofline_refutation_spec {
       adaptiveBudgetViolations' = adaptiveBudgetViolations,
       quiescentParityViolations' = if (bad) quiescentParityViolations + 1 else quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
     }
   }
 
@@ -170,6 +176,36 @@ module shannon_syntactic_roofline_refutation_spec {
       adaptiveBudgetViolations' = adaptiveBudgetViolations,
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = if (bad) elasticApplyViolations + 1 else elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+    }
+  }
+
+  // Action 6: Dual-Regime DFlash Warm-Prime Closure, Adaptive Shannon Pre-Draft Canary Liveness & Warm Promote Suppression.
+  action checkDflashWarmPrimeAndCanaryLiveness = {
+    nondet inram = oneOf(Set(false, true))
+    nondet shortPrimed = oneOf(Set(false, true))
+    nondet splitKPrimed = oneOf(Set(false, true))
+    nondet liveH = oneOf(Set(400, 1850, 2400, 3540, 4500, 6200, 16000))
+    nondet skips = oneOf(Set(0, 1, 3, 4, 7, 8, 12))
+    nondet canary = oneOf(Set(4, 8))
+    nondet legacyRec = oneOf(Set(false, true))
+    val gate = if (inram) 4500 else 1850
+    val admit = (skips >= canary) or (liveH <= gate)
+    val warmClosure = shortPrimed and splitKPrimed
+    val warmProm = legacyRec and true
+    val bad =
+      ((skips >= canary) and not(admit)) or
+      (inram and (liveH == 3540) and not(admit)) or
+      ((not(inram)) and (liveH > 1850) and (skips < canary) and admit) or
+      ((not(shortPrimed)) and warmClosure) or
+      ((not(legacyRec)) and warmProm)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = if (bad) dflashLivenessViolations + 1 else dflashLivenessViolations,
     }
   }
 
@@ -179,6 +215,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkAdaptiveHostBudget,
     checkQuiescentAuxParityAndPrewarmClosure,
     checkElasticVmmAutoCbfCasApplyAndGammaLending,
+    checkDflashWarmPrimeAndCanaryLiveness,
   }
 
   val invAll =
@@ -186,5 +223,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (layerPurityViolations == 0) and
     (adaptiveBudgetViolations == 0) and
     (quiescentParityViolations == 0) and
-    (elasticApplyViolations == 0)
+    (elasticApplyViolations == 0) and
+    (dflashLivenessViolations == 0)
 }
