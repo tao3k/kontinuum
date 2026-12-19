@@ -245,21 +245,25 @@
   (delimited-gateway-with-serialized-admission! gw thunk))
 
 (def (%ensure-worker-alive! gw)
-  ;; Pre-first-byte OS SIGKILL self-healing guard for `/v1/chat/completions`:
-  ;; Probes the Worker socket before flushing SSE headers; if the Worker died
-  ;; from `kill -9`, reaps it and cold-boots a fresh Worker OS PID transparently!
+  ;; Pre-first-byte OS SIGKILL self-healing guard for `/v1/chat/completions` & `/v1/models/warm`:
+  ;; Probes the Worker socket (with one immediate retry for transient accept startup races);
+  ;; if dead, closes the parent pipe BEFORE reaping (`SB-28a`, zero parent-pipe EOF deadlock!)
+  ;; and cold-boots a fresh Worker OS PID transparently!
   (let* ((sess   (.@ gw session))
          (eng    (.@ gw search-eng))
          (client (atomic-box-ref (.@ sess client-box)))
-         (alive? (and client
-                      (with-catch %http-sse-record-fault-false!
-                        (lambda () (pair? (remote-moe-stats client)))))))
+         (probe! (lambda ()
+                   (and client
+                        (with-catch %http-sse-record-fault-false!
+                          (lambda () (pair? (remote-moe-stats client)))))))
+         (alive? (or (probe!) (probe!))))
     (unless alive?
       (let ((old-proc (atomic-box-take! (.@ sess proc-box)))
             (new-port (atomic-box-update/old! (.@ eng next-port-box) (lambda (cur) (+ cur 1)))))
         (when old-proc
-          (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc)))
-          (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc))))
+          ;; `SB-28a`: Close parent stdin pipe FIRST so worker EOF watchdog exits cleanly before reap!
+          (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc)))
+          (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc))))
         (atomic-box-take! (.@ sess client-box))
         (session-open-worker! sess (car (host-process-command-line)) new-port)
         (atomic-box-update! (.@ eng crashes-recovered-box) (lambda (cur) (+ cur 1)))

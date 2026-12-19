@@ -230,6 +230,56 @@
       "violatedCondition": "Relaxing protected code fences from ZeroUlpExact (2) to ArgmaxInvariant (1) or BoundedKl (0) based on wave t's delayed sensor reading",
       "firstPrinciplesConsequence": "Wave t+1 boundary token after deterministic syntax (e.g. docstring opener) flips under expert pruning (Performs -> Finds), breaking cross-turn Trace-JIT prefix reuse (119 tok/s -> 62 tok/s)",
       "requiredInvariant": "Keep protected code fences strictly at ZeroUlpExactCert (rank >= 2) under 1-wave delayed sensors"
+    },
+    {
+      "law": "SB-28a",
+      "id": "RED-NEG-SB-23",
+      "quintMutant": "stepM23 (m23_missingModelsRootExport)",
+      "name": "Coordinator Forgets KONTINUUM_MODELS_ROOT Export Leaving Worker Registry Empty on Warm",
+      "observable": "warmModelsRootExported AND workerRegistryLen >= 1",
+      "violatedCondition": "run-delimited-serve! sets KONTINUUM_CONFIG_DIR but does not export KONTINUUM_MODELS_ROOT before spawning the worker",
+      "firstPrinciplesConsequence": "Worker falls back to relative .cache/models, builds an empty profile registry, and rejects POST /v1/models/warm with HTTP 500",
+      "requiredInvariant": "Always export KONTINUUM_MODELS_ROOT alongside KONTINUUM_CONFIG_DIR before spawning the worker process"
+    },
+    {
+      "law": "SB-28a",
+      "id": "RED-NEG-SB-24",
+      "quintMutant": "stepM24 (m24_reapBeforeCloseDeadlock)",
+      "name": "Worker Recovery Calls process-status Before Closing Parent Stdin Pipe Causing EOF Deadlock",
+      "observable": "warmCloseBeforeReap == true",
+      "violatedCondition": "%ensure-worker-alive! calls host-process-handle-status before host-port-close! on a still-live worker",
+      "firstPrinciplesConsequence": "Coordinator blocks waiting for worker exit while worker waits for parent-pipe EOF, stalling POST /v1/models/warm until timeout or HTTP 500",
+      "requiredInvariant": "Always close the worker parent pipe before reaping its exit status and retry transient startup probes"
+    },
+    {
+      "law": "SB-28b",
+      "id": "RED-NEG-SB-25",
+      "quintMutant": "stepM25 (m25_unisolatedOptionalWarm500)",
+      "name": "Unisolated Optional Warm Accelerator Failure or Stale AOT Fingerprint Aborts Warm with Opaque HTTP 500",
+      "observable": "warmOptionalStageIsolated AND warmFatalHasReason AND warmTracksLiveWavefront",
+      "violatedCondition": "Optional DFlash/prime4/hotcore warm fault aborts full-rt-worker-handle-warm! with status 2 and zero error payload, or chat_bench hides HTTP 500 body / checks deleted runtime/decode paths",
+      "firstPrinciplesConsequence": "Healthy loaded models report [warm deferred: HTTP Error 500: Internal Server Error] with zero actionable diagnostic",
+      "requiredInvariant": "Isolate optional warm stages so core-loaded warm returns HTTP 200, propagate UTF-8 error text on fatal warm failures, read HTTPError JSON body in chat_bench.py, and track live wavefront/serve sources in AOT staleness fingerprint"
+    },
+    {
+      "law": "SB-29a",
+      "id": "RED-NEG-SB-26",
+      "quintMutant": "stepM26 (m26_coalMetaOobOverflow)",
+      "name": "Coalesced-Ind Static-Max Register Spill (cntCap > 4) or coal_meta Buffer Overflow",
+      "observable": "cntCap <= 4 AND groupStrideU32 >= 2 + cntCap AND (16 + 128 * groupStrideU32) * 4 <= 8192",
+      "violatedCondition": "Embedding a cnt = 5..8 (16-acc) branch inside the same Metal kernel or using stride 16 (8256 B > 8192 B)",
+      "firstPrinciplesConsequence": "Apple GPU allocates registers as max(all branches), spilling registers onto every cnt=1..4 warp (+14..38 ms/wave) or overflowing coal-meta-buf",
+      "requiredInvariant": "Keep cntCap = 4, stride = 8 u32 (4160 B <= 8192 B), split sequential Gate-then-Up / Row0-then-Row1 loops (<= 4 live accs), and zero-ULP half4 unpack"
+    },
+    {
+      "law": "SB-29c",
+      "id": "RED-NEG-SB-27",
+      "quintMutant": "stepM27 (m27_coalGridKernelRowsMismatch)",
+      "name": "Indirect Grid Rows-Per-TG Mismatch Truncates Half of Hidden Dimension on Down Q8_0 / Q5_0",
+      "observable": "guGridRows == guKernelRows AND dnGridRows == dnQ8KernelRows == dnQ5KernelRows",
+      "violatedCondition": "Updating coal_meta[8] to (H+15)>>4 (16 rows/TG) while leaving Q5_0 or Q8_0 down kernel at 8 rows/TG",
+      "firstPrinciplesConsequence": "Silently leaves upper half of H uncomputed (zeros/garbage), corrupting logits on Q5_0/Q8_0 models",
+      "requiredInvariant": "Lock guGridRows = guKernelRows = 8 (2 rows/warp) and dnGridRows = dnQ8KernelRows = dnQ5KernelRows = 16 (4 rows/warp)"
     }
   ]
 }

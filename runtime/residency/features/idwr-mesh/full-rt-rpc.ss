@@ -263,17 +263,16 @@
 (def (full-rt-worker-handle-warm! host st conn req seq close-moe-fn)
   (with-catch
     (lambda (e)
-      (display "[full-rt-worker] warm error: " (host-console-error-port))
-      (display-exception e (host-console-error-port))
-      (%full-rt-rpc-step! "warm-error-reply" (lambda ()
-        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 2 '(0)) 0 64 conn)
-        (force-output conn))))
+      (display "[full-rt-worker] warm error: " (host-console-error-port)) (display-exception e (host-console-error-port))
+      (let* ((ebuf (string->utf8 (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
+             (elen (fxmin 1024 (u8vector-length ebuf))))
+        (%full-rt-rpc-step! "warm-error-reply" (lambda ()
+          (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 elen)) ebuf elen) (force-output conn)))))
     (lambda ()
-      (let* ((slot  (max 1 (%get-u32 req 4)))
-             (entry (assv slot (.@ host profile-registry))))
+      (let* ((slot (max 1 (%get-u32 req 4))) (entry (assv slot (.@ host profile-registry))))
         (if (not entry)
-          (begin
-            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 2 '(0)) 0 64 conn)
+          (let* ((ebuf (string->utf8 (string-append "unknown worker slot=" (number->string slot) " (check KONTINUUM_MODELS_ROOT)"))))
+            (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 (u8vector-length ebuf))) ebuf (u8vector-length ebuf))
             (force-output conn))
           (let ((prefetch-gguf #f))
             (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
@@ -290,9 +289,10 @@
                        (dfdir (and mprof (model-profile-dflash-dir mprof)))
                        (mroot (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
                        (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
-                  ;; SB-18: Load & attach DFlash tap BEFORE backend C4/prewarm so prewarmed tapes stay 100% resident!
+                  ;; SB-18 + SB-28b: Fault-isolated DFlash warm attachment BEFORE backend C4/prewarm.
                   (when (and dfp (or (not pdrv0) (pre-wired-expert-slab-driver-inram-strided? pdrv0)))
-                    (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0))
+                    (%full-rt-rpc-step! "warm-dflash" (lambda ()
+                      (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0))))
                   (%ensure-slot-backend-locked! st strat #f
                     (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
                 (let-values (((swp prs) (%live-swap-pressure)))
@@ -304,18 +304,16 @@
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; AR-8 + SB-14: Prime GPU ResidencySet & 1-CB tapes once inside `warm`
-                           ;; so Turn 1 never pays cold 3.7-6.4s Metal page-in.
+                           ;; AR-8 + SB-14 + SB-28b: Fault-isolated prime4 ResidencySet & 1-CB warm-up.
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                             (dynamic-wind void
-                               (lambda ()
-                                 (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
-                                 (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
-                               (lambda ()
-                                 (model-session-reset! rt)
-                                 (full-rt-wave-session-rollback-dflash! prog 0)
-                                 (set! (full-rt-worker-ctx-live-kv-rev st) '())
-                                 (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
+                             (%full-rt-rpc-step! "warm-prime4" (lambda ()
+                               (dynamic-wind void
+                                 (lambda ()
+                                   (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
+                                   (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
+                                 (lambda ()
+                                   (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
+                                   (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))

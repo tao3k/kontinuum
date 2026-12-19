@@ -3,26 +3,23 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; GPU-Only Cross-Token Expert-Coalesced Indirect `B = 2..16` MoE Kernels
-;;; (`mg_moe_ind_coalesce_b`, `mg_moe_gu_ind_coal_q4_k`, `mg_moe_down_ind_coal_q8_0`)
-;;; for Single-CB Epistemic Collapse multi-token verification (`DHT-16`).
+;;; (`mg_moe_ind_coalesce_b`, `mg_moe_gu_ind_coal_q4_k`, `mg_moe_down_ind_coal_q8_0`,
+;;;  `mg_moe_down_ind_coal_q5_0`) for Single-CB Epistemic Collapse (`DHT-16`, `SB-29`).
 ;;;
-;;; Eliminates redundant per-token DRAM expert weight reads when `B = 2..16`
-;;; tokens route to overlapping experts:
-;;;   1. `mg_moe_ind_coalesce_b` (1 SIMD warp, `< 5 us`, 0 CPU sync): enforces
-;;;      Shannon adaptive `K`-collapse + resident-mass floor on all `B` rows,
-;;;      groups kept `(b, k)` slots sharing an `eid` into tiles of `1 <= cnt <= 4`,
-;;;      and writes hardware `KONT_GPU_DISP_INDIRECT` grid arguments.
-;;;   2. `mg_moe_gu_ind_coal_q4_k`: loads each `Q4_K` superblock ONCE per tile
-;;;      and reuses it across `1..4` tokens in registers (`0` extra DRAM reads!).
-;;;   3. `mg_moe_down_ind_coal_q8_0`: loads each `Q8_0` block ONCE per tile and
-;;;      writes `ym_part[bk]` for canonical `0-ULP` `mg_moe_reduce_k_f32` fold.
+;;; Register-Lean Split-Stream `half4` Roofline Design (`0-ULP` bit-exact):
+;;;   - Apple GPU allocates registers statically as `max(all branches)`. Keeping
+;;;     `cnt <= 4` (`stride = 8 u32`, `16 + 128*8 = 1040 u32 = 4160 B <= 8192 B`),
+;;;     zero-ULP `half4` quant unpack (`[0, 15]` Q4_K / `[-128, 127]` Q8_0 exact in
+;;;     binary16), and split sequential Gate-then-Up / Row0-then-Row1 loops halves
+;;;     live register pressure (`~24..34` regs -> max SIMD occupancy) and eliminates
+;;;     DRAM row-buffer ping-ponging between Gate (`wge`) and Up (`wue`).
 
 (import (only-in :clan/poo/object .call)
         :tao3k/kontinuum/kernel/tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
 
-(def (%unpack-q4k-sb2-coal L ptr-expr)
+(def (%unpack-q4k-sb2-h4 L ptr-expr)
   `((decl uint4 hd ,(.call L .ld-ro 'uint4 ptr-expr))
     (decl float d  (call float ,(.call L .ld-ro 'half ptr-expr)))
     (decl float dm (call float ,(.call L .ld-ro 'half `(+ ,ptr-expr (u 2)))))
@@ -42,14 +39,14 @@
     (decl float dm1 (* dm (call float (bit-and (shr m16 (u 8)) (u 255)))))
     (decl uint2 qv ,(.call L .ld-ro 'uint2 `(+ (+ (+ ,ptr-expr (u 16)) (* pair (u 32))) off)))
     (decl uint qa (field qv x)) (decl uint qb (field qv y))
-    (decl float4 loa (call float4 (bit-and qa (u 15)) (bit-and (shr qa (u 8)) (u 15))
-                                  (bit-and (shr qa (u 16)) (u 15)) (bit-and (shr qa (u 24)) (u 15))))
-    (decl float4 lob (call float4 (bit-and qb (u 15)) (bit-and (shr qb (u 8)) (u 15))
-                                  (bit-and (shr qb (u 16)) (u 15)) (bit-and (shr qb (u 24)) (u 15))))
-    (decl float4 hia (call float4 (bit-and (shr qa (u 4)) (u 15)) (bit-and (shr qa (u 12)) (u 15))
-                                  (bit-and (shr qa (u 20)) (u 15)) (shr qa (u 28))))
-    (decl float4 hib (call float4 (bit-and (shr qb (u 4)) (u 15)) (bit-and (shr qb (u 12)) (u 15))
-                                  (bit-and (shr qb (u 20)) (u 15)) (shr qb (u 28))))))
+    (decl half4 loa (call half4 (call half (bit-and qa (u 15))) (call half (bit-and (shr qa (u 8)) (u 15)))
+                                (call half (bit-and (shr qa (u 16)) (u 15))) (call half (bit-and (shr qa (u 24)) (u 15)))))
+    (decl half4 lob (call half4 (call half (bit-and qb (u 15))) (call half (bit-and (shr qb (u 8)) (u 15)))
+                                (call half (bit-and (shr qb (u 16)) (u 15))) (call half (bit-and (shr qb (u 24)) (u 15)))))
+    (decl half4 hia (call half4 (call half (bit-and (shr qa (u 4)) (u 15))) (call half (bit-and (shr qa (u 12)) (u 15)))
+                                (call half (bit-and (shr qa (u 20)) (u 15))) (call half (shr qa (u 28)))))
+    (decl half4 hib (call half4 (call half (bit-and (shr qb (u 4)) (u 15))) (call half (bit-and (shr qb (u 12)) (u 15)))
+                                (call half (bit-and (shr qb (u 20)) (u 15))) (call half (shr qb (u 28)))))))
 
 (def (%gu-q4k-sb2-accum L b-sym acc-sym)
   `((decl ,(.call L .gptr-ro 'float) xb
@@ -62,25 +59,24 @@
                       (+ (+ (field x0b x) (field x0b y)) (+ (field x0b z) (field x0b w)))))
     (decl float s1 (+ (+ (+ (field x1a x) (field x1a y)) (+ (field x1a z) (field x1a w)))
                       (+ (+ (field x1b x) (field x1b y)) (+ (field x1b z) (field x1b w)))))
-    (+= ,acc-sym (+ (- (* ds0 (+ (call dot loa x0a) (call dot lob x0b))) (* dm0 s0))
-                    (- (* ds1 (+ (call dot hia x1a) (call dot hib x1b))) (* dm1 s1))))))
+    (+= ,acc-sym (+ (- (* ds0 (+ (call dot (call float4 loa) x0a) (call dot (call float4 lob) x0b))) (* dm0 s0))
+                    (- (* ds1 (+ (call dot (call float4 hia) x1a) (call dot (call float4 hib) x1b))) (* dm1 s1))))))
 
-(def (%gu-q4k-sb2-apply L ptr-expr a0 a1 a2 a3)
+(def (%gu-q4k-sb2-apply4 L ptr-expr a0 a1 a2 a3)
   `((scope
-      ,@(%unpack-q4k-sb2-coal L ptr-expr)
+      ,@(%unpack-q4k-sb2-h4 L ptr-expr)
       (scope ,@(%gu-q4k-sb2-accum L 'b0 a0))
-      (if (> cnt (u 1)) ,(%gu-q4k-sb2-accum L 'b1 a1))
+      (scope ,@(%gu-q4k-sb2-accum L 'b1 a1))
       (if (> cnt (u 2)) ,(%gu-q4k-sb2-accum L 'b2 a2))
       (if (> cnt (u 3)) ,(%gu-q4k-sb2-accum L 'b3 a3)))))
 
-(def (%gu-coal-store1 L bk-sym g-sym u-sym)
-  `((decl float gv ,(.call L .warp-sum g-sym))
-    (decl float uv ,(.call L .warp-sum u-sym))
+(def (%gu-coal-store-val L bk-sym gv-sym u-sym)
+  `((decl float uv ,(.call L .warp-sum u-sym))
     (if (== lane (u 0))
       ((decl ulong ob (+ (* (call ulong ,bk-sym) (call ulong ff_e)) (call ulong r0)))
-       (set! (ref moe_act ob) (* (call mg_act gv act_kind) uv))))))
+       (set! (ref moe_act ob) (* (call mg_act ,gv-sym act_kind) uv))))))
 
-(def (%unpack-q80-coal L ptr-expr d-sym qa-sym qb-sym pfx)
+(def (%unpack-q80-h4 L ptr-expr d-sym qa-sym qb-sym pfx)
   (let ((qp (string->symbol (string-append pfx "_qp")))
         (u0 (string->symbol (string-append pfx "_u0")))
         (u1 (string->symbol (string-append pfx "_u1")))
@@ -90,35 +86,31 @@
       (decl ,(.call L .gptr-ro 'ushort) ,qp (cast ,(.call L .gptr-ro 'ushort) (+ (+ ,ptr-expr (u 2)) off)))
       (decl ushort ,u0 (ref ,qp (int 0))) (decl ushort ,u1 (ref ,qp (int 1)))
       (decl ushort ,u2 (ref ,qp (int 2))) (decl ushort ,u3 (ref ,qp (int 3)))
-      (decl float4 ,qa-sym (call float4 (call float (call int8_t (bit-and ,u0 (u 255))))
-                                        (call float (call int8_t (shr ,u0 (u 8))))
-                                        (call float (call int8_t (bit-and ,u1 (u 255))))
-                                        (call float (call int8_t (shr ,u1 (u 8))))))
-      (decl float4 ,qb-sym (call float4 (call float (call int8_t (bit-and ,u2 (u 255))))
-                                        (call float (call int8_t (shr ,u2 (u 8))))
-                                        (call float (call int8_t (bit-and ,u3 (u 255))))
-                                        (call float (call int8_t (shr ,u3 (u 8)))))))))
+      (decl half4 ,qa-sym (call half4 (call half (call int8_t (bit-and ,u0 (u 255))))
+                                      (call half (call int8_t (shr ,u0 (u 8))))
+                                      (call half (call int8_t (bit-and ,u1 (u 255))))
+                                      (call half (call int8_t (shr ,u1 (u 8))))))
+      (decl half4 ,qb-sym (call half4 (call half (call int8_t (bit-and ,u2 (u 255))))
+                                      (call half (call int8_t (shr ,u2 (u 8))))
+                                      (call half (call int8_t (bit-and ,u3 (u 255))))
+                                      (call half (call int8_t (shr ,u3 (u 8)))))))))
 
 (def (%dn-q80-coal-accum1 L bk-sym acc-sym d-sym qa-sym qb-sym)
   `((decl ,(.call L .gptr-ro 'float) ab (+ moe_act (* (call ulong ,bk-sym) (call ulong ff_e))))
     (decl float4 x0 ,(.call L .ld-ro 'float4 '(+ (+ ab (* bi (u 32))) off)))
     (decl float4 x1 ,(.call L .ld-ro 'float4 '(+ (+ (+ ab (* bi (u 32))) off) (u 4))))
-    (+= ,acc-sym (* ,d-sym (+ (call dot ,qa-sym x0) (call dot ,qb-sym x1))))))
+    (+= ,acc-sym (* ,d-sym (+ (call dot (call float4 ,qa-sym) x0) (call dot (call float4 ,qb-sym) x1))))))
 
-(def (%dn-coal-store L bk-sym a0-sym a1-sym)
-  `((decl float v0 ,(.call L .warp-sum a0-sym))
-    (decl float v1 ,(.call L .warp-sum a1-sym))
+(def (%dn-coal-store1 L row-sym bk-sym a-sym)
+  `((decl float vv ,(.call L .warp-sum a-sym))
     (if (== lane (u 0))
-      ((decl ulong ob (+ (* (call ulong ,bk-sym) (call ulong H)) (call ulong r0)))
-       (set! (ref ym_part ob) v0)
-       (if (< (+ r0 (u 1)) H)
-         ((set! (ref ym_part (+ ob (ul 1))) v1)))))))
+      ((set! (ref ym_part (+ (* (call ulong ,bk-sym) (call ulong H)) (call ulong ,row-sym))) vv)))))
 
 ;; 1. Single-Warp GPU Expert Coalescer (`grid=(1,1,1), block=(32,1,1)`):
 ;;    `coal_meta` layout (`u32`):
 ;;      [0] = n_groups
-;;      [4..6]  = indirect GU grid: { (ff_e+1)>>1, n_groups, 1 } (byte off 16)
-;;      [8..10] = indirect DN grid: { (H+3)>>2,    n_groups, 1 } (byte off 32)
+;;      [4..6]  = indirect GU grid: { (ff_e+3)>>2, n_groups, 1 } (byte off 16, 4 rows/TG)
+;;      [8..10] = indirect DN grid: { (H+7)>>3,    n_groups, 1 } (byte off 32, 8 rows/TG)
 ;;      [16 + g*8 + 0..5] = { eid, cnt (1..4), bk0, bk1, bk2, bk3 }
 (def (%emit-moe-ind-coalesce-b L)
   (.call L .kernel-2d 'mg_moe_ind_coalesce_b
@@ -204,7 +196,6 @@
             (set! (ref tg_keep_w b) res_w)))))
       ,(.call L .local-sync)
       ;; Phase 2: Wave-union coalesced reuse (`BoundedKl` `b >= 1`) + zero-DRAM free-ride mass recovery.
-      ;; ExactCert (`floor >= 65536`) and root `b = 0` greedy selection remain 100% unaltered.
       (if (and (== lane (u 0)) (== (ref tg_miss (u 0)) (u 0))
                (or (< floor_root_q16 (u 65536)) (< floor_q16 (u 65536))))
         ((for (decl uint b (u 0)) (< b B) (++ b)
@@ -253,8 +244,6 @@
                 (if (!= (bit-and rm (shl (u 1) j)) (u 0))
                   ((decl uint ej (ref top_ids (+ base j)))
                    (if (< ej (u 256)) ((+= (ref tg_cnt ej) (u 1))))))))))
-         ;; Zero-DRAM Free-Ride Mass Recovery: fill remaining slots `< 4` in already-scheduled
-         ;; expert tiles (`ng` strictly invariant, `+0` DRAM bytes, higher kept router mass!).
          (for (decl uint b (u 0)) (< b B) (++ b)
            (if (< (ref tg_fl b) (u 65536))
              ((decl uint rm (ref tg_res_mask b))
@@ -324,7 +313,7 @@
             (set! (ref coal_meta (u 9)) ng)
             (set! (ref coal_meta (u 10)) (u 1)))))))))
 
-;; 2. Indirect 4-Token Weight-Reuse Q4_K Gate+Up (`block = 128`, 4 warps × 1 row/warp × 2 SB/warp, zero reg spill!)
+;; 2. Register-Lean Split-Stream Q4_K Gate+Up (`block = 128`, 4 warps × 1 row/warp, ONLY 4 live accs!)
 (def (%emit-moe-gu-ind-coal-q4-k L)
   (let ((ro (.call L .gptr-ro 'uchar)))
     (.call L .kernel-2d 'mg_moe_gu_ind_coal_q4_k
@@ -376,21 +365,28 @@
              (decl ulong bo (* (call ulong bi) (ul 144)))
              (+= g0 (call mg_q4_k_sb2 (+ pg0 bo) x0a x0b x1a x1b s0 s1 pair off))
              (+= u0 (call mg_q4_k_sb2 (+ pu0 bo) x0a x0b x1a x1b s0 s1 pair off)))
-           (scope ,@(%gu-coal-store1 L 'bk0 'g0 'u0)))
-          ((decl float g0 (f 0.0)) (decl float u0 (f 0.0))
-           (decl float g1 (f 0.0)) (decl float u1 (f 0.0))
-           (decl float g2 (f 0.0)) (decl float u2 (f 0.0))
-           (decl float g3 (f 0.0)) (decl float u3 (f 0.0))
+           (decl float gv0 ,(.call L .warp-sum 'g0))
+           (scope ,@(%gu-coal-store-val L 'bk0 'gv0 'u0)))
+          ;; Split sequential Gate-then-Up loops: ONLY 4 float accs + half4 live at once!
+          ((decl float g0 (f 0.0)) (decl float g1 (f 0.0))
+           (decl float g2 (f 0.0)) (decl float g3 (f 0.0))
            (for (decl uint bi sb0) (< bi nb) (+= bi (u 2))
              (decl ulong bo (* (call ulong bi) (ul 144)))
-             ,@(%gu-q4k-sb2-apply L '(+ pg0 bo) 'g0 'g1 'g2 'g3)
-             ,@(%gu-q4k-sb2-apply L '(+ pu0 bo) 'u0 'u1 'u2 'u3))
-           (scope ,@(%gu-coal-store1 L 'bk0 'g0 'u0))
-           (if (> cnt (u 1)) ,(%gu-coal-store1 L 'bk1 'g1 'u1))
-           (if (> cnt (u 2)) ,(%gu-coal-store1 L 'bk2 'g2 'u2))
-           (if (> cnt (u 3)) ,(%gu-coal-store1 L 'bk3 'g3 'u3))))))))
+             ,@(%gu-q4k-sb2-apply4 L '(+ pg0 bo) 'g0 'g1 'g2 'g3))
+           (decl float gv0 ,(.call L .warp-sum 'g0))
+           (decl float gv1 ,(.call L .warp-sum 'g1))
+           (decl float gv2 (?: (> cnt (u 2)) ,(.call L .warp-sum 'g2) (f 0.0)))
+           (decl float gv3 (?: (> cnt (u 3)) ,(.call L .warp-sum 'g3) (f 0.0)))
+           (set! g0 (f 0.0)) (set! g1 (f 0.0)) (set! g2 (f 0.0)) (set! g3 (f 0.0))
+           (for (decl uint bi sb0) (< bi nb) (+= bi (u 2))
+             (decl ulong bo (* (call ulong bi) (ul 144)))
+             ,@(%gu-q4k-sb2-apply4 L '(+ pu0 bo) 'g0 'g1 'g2 'g3))
+           (scope ,@(%gu-coal-store-val L 'bk0 'gv0 'g0))
+           (scope ,@(%gu-coal-store-val L 'bk1 'gv1 'g1))
+           (if (> cnt (u 2)) ,(%gu-coal-store-val L 'bk2 'gv2 'g2))
+           (if (> cnt (u 3)) ,(%gu-coal-store-val L 'bk3 'gv3 'g3))))))))
 
-;; 3. Indirect 4-Token Weight-Reuse Q8_0 Down (`block = 128`, 4 warps × 2 rows/warp)
+;; 3. Register-Lean Split-Row Q8_0 Down (`block = 128`, 4 warps × 2 rows/warp, ONLY 4 live accs!)
 (def (%emit-moe-down-ind-coal-q8-0 L)
   (let ((ro (.call L .gptr-ro 'uchar)))
     (.call L .kernel-2d 'mg_moe_down_ind_coal_q8_0
@@ -402,7 +398,6 @@
             (.call L .const-arg 'uint 'ff_e 5))
       `((decl uint r0 (+ (* ,(.call L .gid-x) (u 8)) (* sg (u 2))))
         (if (>= r0 H) ((return)))
-        (decl uint r1 (call min (+ r0 (u 1)) (- H (u 1))))
         (decl uint g ,(.call L .gid-y))
         (decl uint goff (+ (u 16) (* g (u 8))))
         (decl uint eid (ref coal_meta (+ goff (u 0))))
@@ -413,37 +408,49 @@
         (decl uint bk3 (ref coal_meta (+ goff (u 5))))
         (decl ulong addr (ref e2addr_dn eid))
         (if (== addr (ul 0)) ((return)))
-        (decl float a00 (f 0.0)) (decl float a01 (f 0.0))
-        (decl float a10 (f 0.0)) (decl float a11 (f 0.0))
-        (decl float a20 (f 0.0)) (decl float a21 (f 0.0))
-        (decl float a30 (f 0.0)) (decl float a31 (f 0.0))
         (decl uint nb (shr ff_e (int 5)))
         (decl ulong rb (* (call ulong nb) (ul 34)))
         (decl ,ro wd (cast ,ro addr))
-        (decl ,ro p0 (+ wd (* (call ulong r0) rb)))
-        (decl ,ro p1 (+ wd (* (call ulong r1) rb)))
         (decl uint blk0 (shr lane (int 2)))
         (decl uint off (* (bit-and lane (u 3)) (u 8)))
-        (for (decl uint bi blk0) (< bi nb) (+= bi (u 8))
-          (decl ulong bo (* (call ulong bi) (ul 34)))
-          (scope
-            (decl ,ro b0p (+ p0 bo))
-            ,@(%unpack-q80-coal L 'b0p 'd0 'q0a 'q0b "r0")
-            (scope ,@(%dn-q80-coal-accum1 L 'bk0 'a00 'd0 'q0a 'q0b))
-            (if (> cnt (u 1)) ,(%dn-q80-coal-accum1 L 'bk1 'a10 'd0 'q0a 'q0b))
-            (if (> cnt (u 2)) ,(%dn-q80-coal-accum1 L 'bk2 'a20 'd0 'q0a 'q0b))
-            (if (> cnt (u 3)) ,(%dn-q80-coal-accum1 L 'bk3 'a30 'd0 'q0a 'q0b)))
-          (scope
-            (decl ,ro b1p (+ p1 bo))
-            ,@(%unpack-q80-coal L 'b1p 'd1 'q1a 'q1b "r1")
-            (scope ,@(%dn-q80-coal-accum1 L 'bk0 'a01 'd1 'q1a 'q1b))
-            (if (> cnt (u 1)) ,(%dn-q80-coal-accum1 L 'bk1 'a11 'd1 'q1a 'q1b))
-            (if (> cnt (u 2)) ,(%dn-q80-coal-accum1 L 'bk2 'a21 'd1 'q1a 'q1b))
-            (if (> cnt (u 3)) ,(%dn-q80-coal-accum1 L 'bk3 'a31 'd1 'q1a 'q1b))))
-        (scope ,@(%dn-coal-store L 'bk0 'a00 'a01))
-        (if (> cnt (u 1)) ,(%dn-coal-store L 'bk1 'a10 'a11))
-        (if (> cnt (u 2)) ,(%dn-coal-store L 'bk2 'a20 'a21))
-        (if (> cnt (u 3)) ,(%dn-coal-store L 'bk3 'a30 'a31))))))
+        (if (== cnt (u 1))
+          ;; Fast path (`cnt == 1`): SINGLE `moe_act` load shared across `r0` & `r1` (`2` accs)!
+          ((decl uint r1 (call min (+ r0 (u 1)) (- H (u 1))))
+           (decl ,ro p0 (+ wd (* (call ulong r0) rb)))
+           (decl ,ro p1 (+ wd (* (call ulong r1) rb)))
+           (decl ,(.call L .gptr-ro 'float) ab (+ moe_act (* (call ulong bk0) (call ulong ff_e))))
+           (decl float a0 (f 0.0)) (decl float a1 (f 0.0))
+           (for (decl uint bi blk0) (< bi nb) (+= bi (u 8))
+             (decl uint xoff (+ (* bi (u 32)) off))
+             (decl float4 x0 ,(.call L .ld-ro 'float4 '(+ ab xoff)))
+             (decl float4 x1 ,(.call L .ld-ro 'float4 '(+ (+ ab xoff) (u 4))))
+             (decl ulong bo (* (call ulong bi) (ul 34)))
+             (+= a0 (call mg_q8_0_blk4 (+ p0 bo) x0 x1 off))
+             (+= a1 (call mg_q8_0_blk4 (+ p1 bo) x0 x1 off)))
+           (decl float v0 ,(.call L .warp-sum 'a0))
+           (decl float v1 ,(.call L .warp-sum 'a1))
+           (if (== lane (u 0))
+             ((decl ulong ob (+ (* (call ulong bk0) (call ulong H)) (call ulong r0)))
+              (set! (ref ym_part ob) v0)
+              (if (< (+ r0 (u 1)) H) ((set! (ref ym_part (+ ob (ul 1))) v1))))))
+          ;; Split sequential Row0-then-Row1 loops: ONLY 4 float accs + half4 live at once!
+          ((for (decl uint dr (u 0)) (< dr (u 2)) (++ dr)
+             (decl uint rr (+ r0 dr))
+             (if (< rr H)
+               ((decl ,ro pr (+ wd (* (call ulong rr) rb)))
+                (decl float a0 (f 0.0)) (decl float a1 (f 0.0))
+                (decl float a2 (f 0.0)) (decl float a3 (f 0.0))
+                (for (decl uint bi blk0) (< bi nb) (+= bi (u 8))
+                  (decl ,ro bp (+ pr (* (call ulong bi) (ul 34))))
+                  ,@(%unpack-q80-h4 L 'bp 'd0 'q0a 'q0b "r0")
+                  (scope ,@(%dn-q80-coal-accum1 L 'bk0 'a0 'd0 'q0a 'q0b))
+                  (scope ,@(%dn-q80-coal-accum1 L 'bk1 'a1 'd0 'q0a 'q0b))
+                  (if (> cnt (u 2)) ,(%dn-q80-coal-accum1 L 'bk2 'a2 'd0 'q0a 'q0b))
+                  (if (> cnt (u 3)) ,(%dn-q80-coal-accum1 L 'bk3 'a3 'd0 'q0a 'q0b)))
+                (scope ,@(%dn-coal-store1 L 'rr 'bk0 'a0))
+                (scope ,@(%dn-coal-store1 L 'rr 'bk1 'a1))
+                (if (> cnt (u 2)) ,(%dn-coal-store1 L 'rr 'bk2 'a2))
+                (if (> cnt (u 3)) ,(%dn-coal-store1 L 'rr 'bk3 'a3)))))))))))
 
 (def (%unpack-q50-coal L bp-sym d-sym la-sym lb-sym ha-sym hb-sym tag)
   (let ((qh  (string->symbol (string-append "qh_"  tag)))
@@ -462,30 +469,30 @@
       (decl ushort ,w2 (ref ,qp (int 2))) (decl ushort ,w3 (ref ,qp (int 3)))
       (decl uint ,hlo (shr ,qh off))
       (decl uint ,hhi (shr ,qh (+ off (u 16))))
-      (decl float4 ,la-sym
-        (call float4
-          (bit-or (bit-and ,w0 (u 15)) (shl (bit-and ,hlo (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w0 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 1)) (u 1)) (u 4)))
-          (bit-or (bit-and ,w1 (u 15)) (shl (bit-and (shr ,hlo (u 2)) (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w1 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 3)) (u 1)) (u 4)))))
-      (decl float4 ,lb-sym
-        (call float4
-          (bit-or (bit-and ,w2 (u 15)) (shl (bit-and (shr ,hlo (u 4)) (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w2 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 5)) (u 1)) (u 4)))
-          (bit-or (bit-and ,w3 (u 15)) (shl (bit-and (shr ,hlo (u 6)) (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w3 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 7)) (u 1)) (u 4)))))
-      (decl float4 ,ha-sym
-        (call float4
-          (bit-or (bit-and (shr ,w0 (u 4)) (u 15)) (shl (bit-and ,hhi (u 1)) (u 4)))
-          (bit-or (shr ,w0 (u 12)) (shl (bit-and (shr ,hhi (u 1)) (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w1 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 2)) (u 1)) (u 4)))
-          (bit-or (shr ,w1 (u 12)) (shl (bit-and (shr ,hhi (u 3)) (u 1)) (u 4)))))
-      (decl float4 ,hb-sym
-        (call float4
-          (bit-or (bit-and (shr ,w2 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 4)) (u 1)) (u 4)))
-          (bit-or (shr ,w2 (u 12)) (shl (bit-and (shr ,hhi (u 5)) (u 1)) (u 4)))
-          (bit-or (bit-and (shr ,w3 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 6)) (u 1)) (u 4)))
-          (bit-or (shr ,w3 (u 12)) (shl (bit-and (shr ,hhi (u 7)) (u 1)) (u 4))))))))
+      (decl half4 ,la-sym
+        (call half4
+          (call half (bit-or (bit-and ,w0 (u 15)) (shl (bit-and ,hlo (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w0 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 1)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and ,w1 (u 15)) (shl (bit-and (shr ,hlo (u 2)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w1 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 3)) (u 1)) (u 4))))))
+      (decl half4 ,lb-sym
+        (call half4
+          (call half (bit-or (bit-and ,w2 (u 15)) (shl (bit-and (shr ,hlo (u 4)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w2 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 5)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and ,w3 (u 15)) (shl (bit-and (shr ,hlo (u 6)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w3 (u 8)) (u 15)) (shl (bit-and (shr ,hlo (u 7)) (u 1)) (u 4))))))
+      (decl half4 ,ha-sym
+        (call half4
+          (call half (bit-or (bit-and (shr ,w0 (u 4)) (u 15)) (shl (bit-and ,hhi (u 1)) (u 4))))
+          (call half (bit-or (shr ,w0 (u 12)) (shl (bit-and (shr ,hhi (u 1)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w1 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 2)) (u 1)) (u 4))))
+          (call half (bit-or (shr ,w1 (u 12)) (shl (bit-and (shr ,hhi (u 3)) (u 1)) (u 4))))))
+      (decl half4 ,hb-sym
+        (call half4
+          (call half (bit-or (bit-and (shr ,w2 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 4)) (u 1)) (u 4))))
+          (call half (bit-or (shr ,w2 (u 12)) (shl (bit-and (shr ,hhi (u 5)) (u 1)) (u 4))))
+          (call half (bit-or (bit-and (shr ,w3 (u 4)) (u 15)) (shl (bit-and (shr ,hhi (u 6)) (u 1)) (u 4))))
+          (call half (bit-or (shr ,w3 (u 12)) (shl (bit-and (shr ,hhi (u 7)) (u 1)) (u 4)))))))))
 
 (def (%dn-q50-coal-accum1 L bk-sym acc-sym d-sym la-sym lb-sym ha-sym hb-sym)
   `((decl ,(.call L .gptr-ro 'float) xp (+ (+ (+ moe_act (* (call ulong ,bk-sym) (call ulong ff_e))) (* bi (u 32))) off))
@@ -498,11 +505,11 @@
             (+ (+ (field x0b x) (field x0b y)) (+ (field x0b z) (field x0b w))))
          (+ (+ (+ (field x1a x) (field x1a y)) (+ (field x1a z) (field x1a w)))
             (+ (+ (field x1b x) (field x1b y)) (+ (field x1b z) (field x1b w))))))
-    (+= ,acc-sym (* ,d-sym (- (+ (+ (call dot ,la-sym x0a) (call dot ,lb-sym x0b))
-                                 (+ (call dot ,ha-sym x1a) (call dot ,hb-sym x1b)))
+    (+= ,acc-sym (* ,d-sym (- (+ (+ (call dot (call float4 ,la-sym) x0a) (call dot (call float4 ,lb-sym) x0b))
+                                 (+ (call dot (call float4 ,ha-sym) x1a) (call dot (call float4 ,hb-sym) x1b)))
                               (* (f 16.0) xsum))))))
 
-;; 4. Indirect 4-Token Weight-Reuse Q5_0 Down (`block = 128`, 4 warps × 2 rows/warp)
+;; 4. Register-Lean Split-Row Q5_0 Down (`block = 128`, 4 warps × 2 rows/warp, ONLY 4 live accs!)
 (def (%emit-moe-down-ind-coal-q5-0 L)
   (let ((ro (.call L .gptr-ro 'uchar)))
     (.call L .kernel-2d 'mg_moe_down_ind_coal_q5_0
@@ -514,7 +521,6 @@
             (.call L .const-arg 'uint 'ff_e 5))
       `((decl uint r0 (+ (* ,(.call L .gid-x) (u 8)) (* sg (u 2))))
         (if (>= r0 H) ((return)))
-        (decl uint r1 (call min (+ r0 (u 1)) (- H (u 1))))
         (decl uint g ,(.call L .gid-y))
         (decl uint goff (+ (u 16) (* g (u 8))))
         (decl uint eid (ref coal_meta (+ goff (u 0))))
@@ -525,37 +531,28 @@
         (decl uint bk3 (ref coal_meta (+ goff (u 5))))
         (decl ulong addr (ref e2addr_dn eid))
         (if (== addr (ul 0)) ((return)))
-        (decl float a00 (f 0.0)) (decl float a01 (f 0.0))
-        (decl float a10 (f 0.0)) (decl float a11 (f 0.0))
-        (decl float a20 (f 0.0)) (decl float a21 (f 0.0))
-        (decl float a30 (f 0.0)) (decl float a31 (f 0.0))
         (decl uint nb (shr ff_e (int 5)))
         (decl ulong rb (* (call ulong nb) (ul 22)))
         (decl ,ro wd (cast ,ro addr))
-        (decl ,ro p0 (+ wd (* (call ulong r0) rb)))
-        (decl ,ro p1 (+ wd (* (call ulong r1) rb)))
         (decl uint blk0 (shr lane (int 1)))
         (decl uint off (* (bit-and lane (u 1)) (u 8)))
-        (for (decl uint bi blk0) (< bi nb) (+= bi (u 16))
-          (decl ulong bo (* (call ulong bi) (ul 22)))
-          (scope
-            (decl ,ro b0p (+ p0 bo))
-            ,@(%unpack-q50-coal L 'b0p 'd0 'l0a 'l0b 'h0a 'h0b "r0")
-            (scope ,@(%dn-q50-coal-accum1 L 'bk0 'a00 'd0 'l0a 'l0b 'h0a 'h0b))
-            (if (> cnt (u 1)) ,(%dn-q50-coal-accum1 L 'bk1 'a10 'd0 'l0a 'l0b 'h0a 'h0b))
-            (if (> cnt (u 2)) ,(%dn-q50-coal-accum1 L 'bk2 'a20 'd0 'l0a 'l0b 'h0a 'h0b))
-            (if (> cnt (u 3)) ,(%dn-q50-coal-accum1 L 'bk3 'a30 'd0 'l0a 'l0b 'h0a 'h0b)))
-          (scope
-            (decl ,ro b1p (+ p1 bo))
-            ,@(%unpack-q50-coal L 'b1p 'd1 'l1a 'l1b 'h1a 'h1b "r1")
-            (scope ,@(%dn-q50-coal-accum1 L 'bk0 'a01 'd1 'l1a 'l1b 'h1a 'h1b))
-            (if (> cnt (u 1)) ,(%dn-q50-coal-accum1 L 'bk1 'a11 'd1 'l1a 'l1b 'h1a 'h1b))
-            (if (> cnt (u 2)) ,(%dn-q50-coal-accum1 L 'bk2 'a21 'd1 'l1a 'l1b 'h1a 'h1b))
-            (if (> cnt (u 3)) ,(%dn-q50-coal-accum1 L 'bk3 'a31 'd1 'l1a 'l1b 'h1a 'h1b))))
-        (scope ,@(%dn-coal-store L 'bk0 'a00 'a01))
-        (if (> cnt (u 1)) ,(%dn-coal-store L 'bk1 'a10 'a11))
-        (if (> cnt (u 2)) ,(%dn-coal-store L 'bk2 'a20 'a21))
-        (if (> cnt (u 3)) ,(%dn-coal-store L 'bk3 'a30 'a31))))))
+        (for (decl uint dr (u 0)) (< dr (u 2)) (++ dr)
+          (decl uint rr (+ r0 dr))
+          (if (< rr H)
+            ((decl ,ro pr (+ wd (* (call ulong rr) rb)))
+             (decl float a0 (f 0.0)) (decl float a1 (f 0.0))
+             (decl float a2 (f 0.0)) (decl float a3 (f 0.0))
+             (for (decl uint bi blk0) (< bi nb) (+= bi (u 16))
+               (decl ,ro bp (+ pr (* (call ulong bi) (ul 22))))
+               ,@(%unpack-q50-coal L 'bp 'd0 'l0a 'l0b 'h0a 'h0b "r0")
+               (scope ,@(%dn-q50-coal-accum1 L 'bk0 'a0 'd0 'l0a 'l0b 'h0a 'h0b))
+               (if (> cnt (u 1)) ,(%dn-q50-coal-accum1 L 'bk1 'a1 'd0 'l0a 'l0b 'h0a 'h0b))
+               (if (> cnt (u 2)) ,(%dn-q50-coal-accum1 L 'bk2 'a2 'd0 'l0a 'l0b 'h0a 'h0b))
+               (if (> cnt (u 3)) ,(%dn-q50-coal-accum1 L 'bk3 'a3 'd0 'l0a 'l0b 'h0a 'h0b)))
+             (scope ,@(%dn-coal-store1 L 'rr 'bk0 'a0))
+             (if (> cnt (u 1)) ,(%dn-coal-store1 L 'rr 'bk1 'a1))
+             (if (> cnt (u 2)) ,(%dn-coal-store1 L 'rr 'bk2 'a2))
+             (if (> cnt (u 3)) ,(%dn-coal-store1 L 'rr 'bk3 'a3)))))))))
 
 (def (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast (lowering MetalTileLowering.))
   (list

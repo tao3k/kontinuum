@@ -29,6 +29,24 @@ module shannon_bpat_runtime_closure_v2_spec {
   var codeMarginMilli: int
   var codeCalmDwell: int
   var codeFenceSpanRank: int
+  // SB-28: Warm-Path Closure (`POST /v1/models/warm`)
+  var warmModelsRootExported: bool
+  var warmCloseBeforeReap: bool
+  var warmOptionalStageIsolated: bool
+  var warmFatalHasReason: bool
+  var warmCoreLoaded: bool
+  var warmOptionalFailed: bool
+  var warmHttpStatus: int
+  var warmTracksLiveWavefront: bool
+  // SB-29: 8-Token Coalesced-Ind Layout Bounds & Grid-Stride Parity
+  var coalCntCap: int
+  var coalGroupStrideU32: int
+  var coalBufBytes: int
+  var coalGuGridRows: int
+  var coalGuKernelRows: int
+  var coalDnGridRows: int
+  var coalDnQ8Rows: int
+  var coalDnQ5Rows: int
 
   action init = all {
     softcapPos' = true,
@@ -46,6 +64,22 @@ module shannon_bpat_runtime_closure_v2_spec {
     codeMarginMilli' = 12660,
     codeCalmDwell' = 0,
     codeFenceSpanRank' = 2,
+    warmModelsRootExported' = true,
+    warmCloseBeforeReap' = true,
+    warmOptionalStageIsolated' = true,
+    warmFatalHasReason' = true,
+    warmCoreLoaded' = true,
+    warmOptionalFailed' = false,
+    warmHttpStatus' = 200,
+    warmTracksLiveWavefront' = true,
+    coalCntCap' = 4,
+    coalGroupStrideU32' = 8,
+    coalBufBytes' = 8192,
+    coalGuGridRows' = 4,
+    coalGuKernelRows' = 4,
+    coalDnGridRows' = 8,
+    coalDnQ8Rows' = 8,
+    coalDnQ5Rows' = 8,
   }
 
   // SB-24: Softcap evaluation (single apply when softcapPos, zero when no softcap)
@@ -67,6 +101,22 @@ module shannon_bpat_runtime_closure_v2_spec {
       codeMarginMilli' = codeMarginMilli,
       codeCalmDwell' = codeCalmDwell,
       codeFenceSpanRank' = codeFenceSpanRank,
+      warmModelsRootExported' = warmModelsRootExported,
+      warmCloseBeforeReap' = warmCloseBeforeReap,
+      warmOptionalStageIsolated' = warmOptionalStageIsolated,
+      warmFatalHasReason' = warmFatalHasReason,
+      warmCoreLoaded' = warmCoreLoaded,
+      warmOptionalFailed' = warmOptionalFailed,
+      warmHttpStatus' = warmHttpStatus,
+      warmTracksLiveWavefront' = warmTracksLiveWavefront,
+      coalCntCap' = coalCntCap,
+      coalGroupStrideU32' = coalGroupStrideU32,
+      coalBufBytes' = coalBufBytes,
+      coalGuGridRows' = coalGuGridRows,
+      coalGuKernelRows' = coalGuKernelRows,
+      coalDnGridRows' = coalDnGridRows,
+      coalDnQ8Rows' = coalDnQ8Rows,
+      coalDnQ5Rows' = coalDnQ5Rows,
     }
   }
 
@@ -95,6 +145,22 @@ module shannon_bpat_runtime_closure_v2_spec {
       codeMarginMilli' = codeMarginMilli,
       codeCalmDwell' = codeCalmDwell,
       codeFenceSpanRank' = codeFenceSpanRank,
+      warmModelsRootExported' = warmModelsRootExported,
+      warmCloseBeforeReap' = warmCloseBeforeReap,
+      warmOptionalStageIsolated' = warmOptionalStageIsolated,
+      warmFatalHasReason' = warmFatalHasReason,
+      warmCoreLoaded' = warmCoreLoaded,
+      warmOptionalFailed' = warmOptionalFailed,
+      warmHttpStatus' = warmHttpStatus,
+      warmTracksLiveWavefront' = warmTracksLiveWavefront,
+      coalCntCap' = coalCntCap,
+      coalGroupStrideU32' = coalGroupStrideU32,
+      coalBufBytes' = coalBufBytes,
+      coalGuGridRows' = coalGuGridRows,
+      coalGuKernelRows' = coalGuKernelRows,
+      coalDnGridRows' = coalDnGridRows,
+      coalDnQ8Rows' = coalDnQ8Rows,
+      coalDnQ5Rows' = coalDnQ5Rows,
     }
   }
 
@@ -121,10 +187,85 @@ module shannon_bpat_runtime_closure_v2_spec {
       codeMarginMilli' = mrg,
       codeCalmDwell' = 0,
       codeFenceSpanRank' = effRk,
+      warmModelsRootExported' = warmModelsRootExported,
+      warmCloseBeforeReap' = warmCloseBeforeReap,
+      warmOptionalStageIsolated' = warmOptionalStageIsolated,
+      warmFatalHasReason' = warmFatalHasReason,
+      warmCoreLoaded' = warmCoreLoaded,
+      warmOptionalFailed' = warmOptionalFailed,
+      warmHttpStatus' = warmHttpStatus,
+      warmTracksLiveWavefront' = warmTracksLiveWavefront,
+      coalCntCap' = coalCntCap,
+      coalGroupStrideU32' = coalGroupStrideU32,
+      coalBufBytes' = coalBufBytes,
+      coalGuGridRows' = coalGuGridRows,
+      coalGuKernelRows' = coalGuKernelRows,
+      coalDnGridRows' = coalDnGridRows,
+      coalDnQ8Rows' = coalDnQ8Rows,
+      coalDnQ5Rows' = coalDnQ5Rows,
     }
   }
 
-  action step = any { evalSoftcap, stepDflashCooldown, stepCodeFenceCert }
+  // SB-28: Warm-Path End-to-End Closure (env export, close-before-reap, optional stage isolation, structured errors)
+  action stepWarmClosure = {
+    nondet coreOk = oneOf(Set(false, true))
+    nondet optFail = oneOf(Set(false, true))
+    val st = if (coreOk) 200 else 500
+    all {
+      softcapPos' = softcapPos,
+      softcapApplyCount' = softcapApplyCount,
+      dflashInnerCooldown' = dflashInnerCooldown,
+      dflashOuterCooldown' = dflashOuterCooldown,
+      streakResetOnSleep' = streakResetOnSleep,
+      turnCooldownReset' = turnCooldownReset,
+      prewarmVerifyCovered' = prewarmVerifyCovered,
+      unifiedCertArmed' = unifiedCertArmed,
+      tapePromoWipes' = tapePromoWipes,
+      inCodeFence' = inCodeFence,
+      codeSensorFresh' = codeSensorFresh,
+      codeHmbits' = codeHmbits,
+      codeMarginMilli' = codeMarginMilli,
+      codeCalmDwell' = codeCalmDwell,
+      codeFenceSpanRank' = codeFenceSpanRank,
+      warmModelsRootExported' = true,
+      warmCloseBeforeReap' = true,
+      warmOptionalStageIsolated' = true,
+      warmFatalHasReason' = true,
+      warmCoreLoaded' = coreOk,
+      warmOptionalFailed' = optFail,
+      warmHttpStatus' = st,
+      warmTracksLiveWavefront' = true,
+      coalCntCap' = coalCntCap,
+      coalGroupStrideU32' = coalGroupStrideU32,
+      coalBufBytes' = coalBufBytes,
+      coalGuGridRows' = coalGuGridRows,
+      coalGuKernelRows' = coalGuKernelRows,
+      coalDnGridRows' = coalDnGridRows,
+      coalDnQ8Rows' = coalDnQ8Rows,
+      coalDnQ5Rows' = coalDnQ5Rows,
+    }
+  }
+
+  // SB-29: 8-Token Coalesced-Ind exact tile layout & grid parity
+  action stepCoal8Tok = all {
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+    coalCntCap' = 4, coalGroupStrideU32' = 8, coalBufBytes' = 8192,
+    coalGuGridRows' = 4, coalGuKernelRows' = 4,
+    coalDnGridRows' = 8, coalDnQ8Rows' = 8, coalDnQ5Rows' = 8,
+  }
+
+  action step = any { evalSoftcap, stepDflashCooldown, stepCodeFenceCert, stepWarmClosure, stepCoal8Tok }
 
   // Safety Invariants (`SB-24..SB-27`)
   val invSoftcapSingleApply =
@@ -142,11 +283,24 @@ module shannon_bpat_runtime_closure_v2_spec {
   val invCodeFenceMarginCert =
     not(inCodeFence) or (codeFenceSpanRank >= 2)
 
+  val invWarmPathClosure =
+    warmModelsRootExported and warmCloseBeforeReap and warmOptionalStageIsolated and
+    warmTracksLiveWavefront and
+    (if (warmCoreLoaded) (warmHttpStatus == 200) else ((warmHttpStatus == 500) and warmFatalHasReason))
+
+  val invCoal8TokBoundsAndGridParity =
+    (coalCntCap >= 1) and (coalCntCap <= 4) and
+    (coalGroupStrideU32 >= 2 + coalCntCap) and
+    ((16 + 128 * coalGroupStrideU32) * 4 <= coalBufBytes) and
+    (coalGuGridRows == coalGuKernelRows) and (coalGuGridRows > 0) and
+    (coalDnGridRows == coalDnQ8Rows) and (coalDnGridRows == coalDnQ5Rows) and (coalDnGridRows > 0)
+
   val invAll =
     invSoftcapSingleApply and invSingleOwnerCooldown and
-    invPrewarmVerifyZeroWipe and invCodeFenceMarginCert
+    invPrewarmVerifyZeroWipe and invCodeFenceMarginCert and
+    invWarmPathClosure and invCoal8TokBoundsAndGridParity
 
-  // ==================== 4 ADVERSARIAL NEGATIVE MUTANTS (M19..M22) ====================
+  // ==================== 9 ADVERSARIAL NEGATIVE MUTANTS (M19..M27) ====================
 
   // M19 (`RED-NEG-SB-19`): Double-applying softcap in mg_dflash_block_topk_entropy_b collapses p0 = 1/Z
   action m19_doubleSoftcapCollapse = all {
@@ -158,6 +312,13 @@ module shannon_bpat_runtime_closure_v2_spec {
     codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
     codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
     codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
   }
   action stepM19 = any { step, m19_doubleSoftcapCollapse }
 
@@ -171,6 +332,13 @@ module shannon_bpat_runtime_closure_v2_spec {
     codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
     codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
     codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
   }
   action stepM20 = any { step, m20_stackedCooldownDeadlock }
 
@@ -183,6 +351,13 @@ module shannon_bpat_runtime_closure_v2_spec {
     inCodeFence' = inCodeFence, codeSensorFresh' = codeSensorFresh,
     codeHmbits' = codeHmbits, codeMarginMilli' = codeMarginMilli,
     codeCalmDwell' = codeCalmDwell, codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
   }
   action stepM21 = any { step, m21_prewarmVerifyGapOrWipe }
 
@@ -195,6 +370,113 @@ module shannon_bpat_runtime_closure_v2_spec {
     streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
     prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
     tapePromoWipes' = tapePromoWipes,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
   }
   action stepM22 = any { step, m22_unverifiedCodeFenceRelax }
+
+  // M23 (`RED-NEG-SB-23`): Coordinator forgets to export KONTINUUM_MODELS_ROOT -> worker registry empty -> HTTP 500
+  action m23_missingModelsRootExport = all {
+    warmModelsRootExported' = false, warmCloseBeforeReap' = true,
+    warmOptionalStageIsolated' = true, warmFatalHasReason' = false,
+    warmCoreLoaded' = false, warmOptionalFailed' = false,
+    warmHttpStatus' = 500, warmTracksLiveWavefront' = true,
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
+  }
+  action stepM23 = any { step, m23_missingModelsRootExport }
+
+  // M24 (`RED-NEG-SB-24`): %ensure-worker-alive! calls process-status before closing parent pipe (EOF deadlock!)
+  action m24_reapBeforeCloseDeadlock = all {
+    warmModelsRootExported' = true, warmCloseBeforeReap' = false,
+    warmOptionalStageIsolated' = true, warmFatalHasReason' = true,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = true,
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
+  }
+  action stepM24 = any { step, m24_reapBeforeCloseDeadlock }
+
+  // M25 (`RED-NEG-SB-25`): Optional warm stage (dflash/prime4/hotcore) fails unisolated and aborts healthy warm with opaque HTTP 500
+  action m25_unisolatedOptionalWarm500 = all {
+    warmModelsRootExported' = true, warmCloseBeforeReap' = true,
+    warmOptionalStageIsolated' = false, warmFatalHasReason' = false,
+    warmCoreLoaded' = true, warmOptionalFailed' = true,
+    warmHttpStatus' = 500, warmTracksLiveWavefront' = false,
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    coalCntCap' = coalCntCap, coalGroupStrideU32' = coalGroupStrideU32, coalBufBytes' = coalBufBytes,
+    coalGuGridRows' = coalGuGridRows, coalGuKernelRows' = coalGuKernelRows,
+    coalDnGridRows' = coalDnGridRows, coalDnQ8Rows' = coalDnQ8Rows, coalDnQ5Rows' = coalDnQ5Rows,
+  }
+  action stepM25 = any { step, m25_unisolatedOptionalWarm500 }
+
+  // M26 (`RED-NEG-SB-26`): 8-token Coalesced-Ind uses stride 16 (8256 B > 8192 B coal_meta buffer overflow!)
+  action m26_coalMetaOobOverflow = all {
+    coalCntCap' = 8, coalGroupStrideU32' = 16, coalBufBytes' = 8192,
+    coalGuGridRows' = 8, coalGuKernelRows' = 8,
+    coalDnGridRows' = 16, coalDnQ8Rows' = 16, coalDnQ5Rows' = 16,
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+  }
+  action stepM26 = any { step, m26_coalMetaOobOverflow }
+
+  // M27 (`RED-NEG-SB-27`): Indirect grid uses 16 rows/TG while Q5_0 down kernel stays at 8 rows/TG (truncates H!)
+  action m27_coalGridKernelRowsMismatch = all {
+    coalCntCap' = 8, coalGroupStrideU32' = 12, coalBufBytes' = 8192,
+    coalGuGridRows' = 8, coalGuKernelRows' = 8,
+    coalDnGridRows' = 16, coalDnQ8Rows' = 16, coalDnQ5Rows' = 8,
+    softcapPos' = softcapPos, softcapApplyCount' = softcapApplyCount,
+    dflashInnerCooldown' = dflashInnerCooldown, dflashOuterCooldown' = dflashOuterCooldown,
+    streakResetOnSleep' = streakResetOnSleep, turnCooldownReset' = turnCooldownReset,
+    prewarmVerifyCovered' = prewarmVerifyCovered, unifiedCertArmed' = unifiedCertArmed,
+    tapePromoWipes' = tapePromoWipes, inCodeFence' = inCodeFence,
+    codeSensorFresh' = codeSensorFresh, codeHmbits' = codeHmbits,
+    codeMarginMilli' = codeMarginMilli, codeCalmDwell' = codeCalmDwell,
+    codeFenceSpanRank' = codeFenceSpanRank,
+    warmModelsRootExported' = warmModelsRootExported, warmCloseBeforeReap' = warmCloseBeforeReap,
+    warmOptionalStageIsolated' = warmOptionalStageIsolated, warmFatalHasReason' = warmFatalHasReason,
+    warmCoreLoaded' = warmCoreLoaded, warmOptionalFailed' = warmOptionalFailed,
+    warmHttpStatus' = warmHttpStatus, warmTracksLiveWavefront' = warmTracksLiveWavefront,
+  }
+  action stepM27 = any { step, m27_coalGridKernelRowsMismatch }
 }

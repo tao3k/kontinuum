@@ -252,6 +252,10 @@
 
 (def (run-delimited-serve! (hport : :fixnum) (config-dir : :string) (model-root : :string))
   (host-env-set! "KONTINUUM_CONFIG_DIR" config-dir)
+  ;; `SB-28a`: Always export `KONTINUUM_MODELS_ROOT` before spawning the worker
+  ;; so `--model-root` CLI invocations never leave the worker registry empty.
+  (when (and (string? model-root) (fx> (string-length model-root) 0))
+    (host-env-set! "KONTINUUM_MODELS_ROOT" model-root))
   (bootstrap-serve-dynamic-config! config-dir)
   (let* ((wport       (fx+ hport 1))
          (worker-proc (%spawn-worker-proc! wport))

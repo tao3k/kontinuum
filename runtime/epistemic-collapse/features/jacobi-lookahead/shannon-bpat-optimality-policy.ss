@@ -47,6 +47,9 @@
   shannon-bpat-dflash-cooldown-policy-safe?
   shannon-bpat-prewarm-verify-closure-safe?
   shannon-bpat-code-fence-cert-safe?
+  shannon-bpat-warm-path-closure-safe?
+  shannon-bpat-coal-ind-reg-lean-safe?
+  shannon-bpat-inram-pareto-use-coal?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -270,6 +273,34 @@
 (def (shannon-bpat-code-fence-cert-safe?
        (in-code-fence? : :boolean) (sensor-lag : :fixnum) (active-rank : :fixnum)) => :boolean
   (or (not in-code-fence?) (fx= sensor-lag 0) (fx>= active-rank 2)))
+
+;; Warm-path end-to-end closure guard (`SB-28`: env export, close-before-reap, optional stage isolation, structured errors).
+(def (shannon-bpat-warm-path-closure-safe?
+       (models-root-exported? : :boolean) (close-before-reap? : :boolean)
+       (optional-stage-isolated? : :boolean) (fatal-has-reason? : :boolean)
+       (tracks-live-wavefront? : :boolean)) => :boolean
+  (and models-root-exported? close-before-reap? optional-stage-isolated?
+       fatal-has-reason? tracks-live-wavefront?))
+
+;; Register-lean split-stream Coalesced-Ind bounds & grid-stride parity guard (`SB-29`).
+(def (shannon-bpat-coal-ind-reg-lean-safe?
+       (max-pairs : :fixnum) (cnt-cap : :fixnum) (stride-u32 : :fixnum) (buf-bytes : :fixnum)
+       (max-live-accs : :fixnum)
+       (gu-grid-rows : :fixnum) (gu-kern-rows : :fixnum)
+       (dn-grid-rows : :fixnum) (dn-q8-rows : :fixnum) (dn-q5-rows : :fixnum)) => :boolean
+  (and (fx>= cnt-cap 1) (fx<= cnt-cap 4)
+       (fx>= stride-u32 (fx+ 2 cnt-cap))
+       (fx<= (fx* (fx+ 16 (fx* max-pairs stride-u32)) 4) buf-bytes)
+       (fx<= max-live-accs 4)
+       (fx> gu-grid-rows 0) (fx= gu-grid-rows gu-kern-rows)
+       (fx> dn-grid-rows 0) (fx= dn-grid-rows dn-q8-rows) (fx= dn-grid-rows dn-q5-rows)))
+
+;; Exact M2 Pro silicon Pareto boundary between Coalesced-Ind and Grouped-GEMM AMX (`SB-30`).
+(def (shannon-bpat-inram-pareto-use-coal?
+       (split-gu? : :boolean) (coal-ready? : :boolean)
+       (B : :fixnum) (min-gb : :fixnum) (fl-eff : :fixnum)) => :boolean
+  (and (not split-gu?) coal-ready? (fx>= B 2) (fx<= B 16)
+       (or (fx< B min-gb) (fx< fl-eff 52429))))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

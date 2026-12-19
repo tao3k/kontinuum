@@ -1117,23 +1117,41 @@ def run_chat_session(
         warm_done_ev.clear()
         def _warm() -> None:
             t_w0 = time.perf_counter()
+            last_detail = ""
             try:
                 body = json.dumps({"model": target_model}).encode("utf-8")
-                req = urllib.request.Request(
-                    f"{base_url.rstrip('/')}/models/warm",
-                    data=body,
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=180) as _resp:
-                    _resp.read()
-                dt_w = time.perf_counter() - t_w0
-                if sys.stdout.isatty():
-                    sys.stdout.write(f"\r\033[2m[model ready in {dt_w:.1f}s]\033[0m\nYou> ")
-                    sys.stdout.flush()
+                for _attempt in range(2):
+                    req = urllib.request.Request(
+                        f"{base_url.rstrip('/')}/models/warm",
+                        data=body,
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=180) as _resp:
+                            _resp.read()
+                        dt_w = time.perf_counter() - t_w0
+                        if sys.stdout.isatty():
+                            sys.stdout.write(f"\r\033[2m[model ready in {dt_w:.1f}s]\033[0m\nYou> ")
+                            sys.stdout.flush()
+                        return
+                    except urllib.error.HTTPError as _he:
+                        raw = ""
+                        try:
+                            raw = _he.read().decode("utf-8", errors="replace").strip()
+                            parsed = json.loads(raw) if raw.startswith("{") else {}
+                            err_txt = str(parsed.get("error") or raw).strip().splitlines()[0]
+                        except Exception:
+                            err_txt = raw.splitlines()[0] if raw else ""
+                        last_detail = f"{_he} ({err_txt})" if err_txt else str(_he)
+                        if _attempt == 0 and _he.code in (500, 502, 503):
+                            time.sleep(1.0)
+                            continue
+                        raise RuntimeError(last_detail) from _he
             except Exception as _exc:
+                msg = last_detail or str(_exc)
                 if sys.stdout.isatty():
-                    sys.stdout.write(f"\r\033[33m[warm deferred: {_exc}]\033[0m\nYou> ")
+                    sys.stdout.write(f"\r\033[33m[warm deferred: {msg}]\033[0m\nYou> ")
                     sys.stdout.flush()
             finally:
                 warm_done_ev.set()

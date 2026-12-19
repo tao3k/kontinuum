@@ -532,9 +532,15 @@
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
                         (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-           (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16) (fx< fl-eff 65536)))
+           ;; `SB-17` + `SB-30` Exact Silicon Pareto Boundary:
+           ;;   - `B in 2..7` (`B < min-gb`): `SB-29v2` Coalesced-Ind for ALL certs (eliminates uncoalesced B=4 exact DRAM!)
+           ;;   - `B in 8..16` (`B >= min-gb`): Coalesced-Ind ONLY for `BoundedKl` (`fl-eff < 52429`);
+           ;;     `ArgmaxInvariant` (`52429`) and `ZeroUlpExact` (`65536`) route to `Grouped-GEMM` AMX
+           ;;     (measured `-4.6..-14.6 ms/wave` faster AND 100% exact all-expert computation!).
            (min-gb (let ((mg (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-                     (if sp? (fxmin mg 4) mg))))
+                     (if sp? (fxmin mg 4) mg)))
+           (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16)
+                             (or (fx< B min-gb) (fx< fl-eff 52429)))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
         (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
       (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)
