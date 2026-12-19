@@ -909,6 +909,7 @@ def run_turn(
     debug_log_path: Optional[str] = None,
     debug_base_url: Optional[str] = None,
     debug_turn: int = 1,
+    ttft_timeout: float = 5.0,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -939,6 +940,8 @@ def run_turn(
     )
     renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
     active_resp: Any = None
+    stream_timeout = max(0.05, float(ttft_timeout))
+    nonstream_timeout = max(stream_timeout, 60.0)
     wait_ind.start()
     try:
         if raw_completions:
@@ -950,10 +953,15 @@ def run_turn(
                     max_tokens=max_tokens,
                     temperature=temperature,
                     stream=True,
+                    timeout=stream_timeout,
                     **extra_stream,  # type: ignore[arg-type]
                 )
                 active_resp = resp
                 for ev in resp:
+                    if first_tok_t is None and (time.perf_counter() - t0) > stream_timeout:
+                        raise TimeoutError(
+                            f"TTFT/prefill exceeded {stream_timeout:.2f}s timeout (abnormal prefill stall)"
+                        )
                     if ev.choices:
                         if getattr(ev.choices[0], "finish_reason", None):
                             finish_reason = ev.choices[0].finish_reason
@@ -976,6 +984,7 @@ def run_turn(
                     max_tokens=max_tokens,
                     temperature=temperature,
                     stream=False,
+                    timeout=nonstream_timeout,
                 )
                 first_tok_t = time.perf_counter()
                 wait_ind.clear()
@@ -993,11 +1002,16 @@ def run_turn(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=True,
+                timeout=stream_timeout,
                 **extra_stream,  # type: ignore[arg-type]
                 **extra_body,  # type: ignore[arg-type]
             )
             active_resp = resp
             for ev in resp:
+                if first_tok_t is None and (time.perf_counter() - t0) > stream_timeout:
+                    raise TimeoutError(
+                        f"TTFT/prefill exceeded {stream_timeout:.2f}s timeout (abnormal prefill stall)"
+                    )
                 if ev.choices:
                     if getattr(ev.choices[0], "finish_reason", None):
                         finish_reason = ev.choices[0].finish_reason
@@ -1038,6 +1052,7 @@ def run_turn(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=False,
+                timeout=nonstream_timeout,
                 **extra_body,  # type: ignore[arg-type]
             )
             first_tok_t = time.perf_counter()
@@ -1072,6 +1087,13 @@ def run_turn(
         renderer.abort()
         raise
     except Exception as _exc:
+        if active_resp is not None:
+            close_fn = getattr(active_resp, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
         if debug_log_path:
             _append_uncensored_enhance_log(
                 debug_log_path, debug_base_url, "error", debug_turn,
@@ -1135,6 +1157,18 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
     p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
+    p.add_argument(
+        "--ttft-timeout",
+        type=float,
+        default=5.0,
+        help="Strict fail-fast prefill/TTFT timeout in seconds (default: 5.0; >5s is abnormal)",
+    )
+    p.add_argument(
+        "--warm-timeout",
+        type=float,
+        default=45.0,
+        help="Max seconds to wait for /v1/models/warm (default: 45.0)",
+    )
     p.add_argument("--gambit-opts", default="-:p4,max-heap=6G,debug=q", help="Gambit runtime options")
     p.add_argument("--server-log", default=None, help="Optional file path to mirror server stdout/stderr")
     # Optional preset overrides
@@ -1192,10 +1226,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def make_openai_client(base_url: str, api_key: str, is_idwr: bool) -> Any:
+def make_openai_client(base_url: str, api_key: str, is_idwr: bool, timeout_s: float = 60.0) -> Any:
     from openai import OpenAI as _OpenAI
     # Both `kontinuum-serve` and `idwr-sse` run native RFC 9112 Keep-Alive + chunked SSE.
-    return _OpenAI(base_url=base_url, api_key=api_key, timeout=300.0)
+    return _OpenAI(base_url=base_url, api_key=api_key, timeout=max(5.0, float(timeout_s)), max_retries=0)
 
 
 def run_chat_session(
@@ -1205,7 +1239,9 @@ def run_chat_session(
     spec: Optional[PresetSpec],
 ) -> int:
     is_idwr = spec is not None and spec.engine == "idwr-sse"
-    client = make_openai_client(base_url, args.api_key, is_idwr)
+    ttft_timeout = max(0.05, float(getattr(args, "ttft_timeout", 5.0)))
+    warm_timeout = max(1.0, float(getattr(args, "warm_timeout", 45.0)))
+    client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=max(ttft_timeout, 60.0))
     preferred = spec.default_model if spec is not None else None
     model = resolve_model(client, args.model, preferred=preferred)
     stream = not args.no_stream
@@ -1236,7 +1272,7 @@ def run_chat_session(
                     headers={"Content-Type": "application/json"},
                     method="POST",
                 )
-                with urllib.request.urlopen(wreq, timeout=180) as _wresp:
+                with urllib.request.urlopen(wreq, timeout=warm_timeout) as _wresp:
                     _wresp.read()
                 print(f"[warm] model={model} ready in {time.perf_counter() - t_w0:.2f}s", flush=True)
             except Exception as _wexc:
@@ -1247,22 +1283,27 @@ def run_chat_session(
                 [], [], 0, time.perf_counter(), None,
             )
         messages.append({"role": "user", "content": args.prompt})
-        reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
-            client,
-            model,
-            messages,
-            max_tokens,
-            temperature,
-            stream,
-            args.completions and not is_idwr,
-            include_usage_opt=not is_idwr,
-            decode_strategy=args.strategy,
-            enable_thinking=enable_thinking,
-            wait_prefix="",
-            debug_log_path=getattr(args, "debug_uncensored_enhance", None),
-            debug_base_url=base_url,
-            debug_turn=1,
-        )
+        try:
+            reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
+                client,
+                model,
+                messages,
+                max_tokens,
+                temperature,
+                stream,
+                args.completions and not is_idwr,
+                include_usage_opt=not is_idwr,
+                decode_strategy=args.strategy,
+                enable_thinking=enable_thinking,
+                wait_prefix="",
+                debug_log_path=getattr(args, "debug_uncensored_enhance", None),
+                debug_base_url=base_url,
+                debug_turn=1,
+                ttft_timeout=ttft_timeout,
+            )
+        except Exception as _texc:
+            print(f"\n[timeout/error: {type(_texc).__name__}: {_texc}]", file=sys.stderr, flush=True)
+            return 2
         if getattr(args, "debug_uncensored_enhance", None):
             _append_uncensored_enhance_log(
                 args.debug_uncensored_enhance, base_url, "complete", 1, model,
@@ -1320,7 +1361,7 @@ def run_chat_session(
                         method="POST",
                     )
                     try:
-                        with urllib.request.urlopen(req, timeout=180) as _resp:
+                        with urllib.request.urlopen(req, timeout=warm_timeout) as _resp:
                             _resp.read()
                         dt_w = time.perf_counter() - t_w0
                         if sys.stdout.isatty():
@@ -1478,6 +1519,15 @@ def run_chat_session(
         sys.stdout.write("Assistant> ")
         sys.stdout.flush()
         try:
+            if is_idwr and not warm_done_ev.is_set():
+                warm_ind = _TtftWaitIndicator("waiting for model warm", prefix="Assistant> ")
+                warm_ind.start()
+                try:
+                    warmed = warm_done_ev.wait(timeout=warm_timeout)
+                finally:
+                    warm_ind.clear()
+                if not warmed:
+                    raise TimeoutError(f"model warm exceeded {warm_timeout:.1f}s timeout")
             reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
                 client,
                 model,
@@ -1489,10 +1539,10 @@ def run_chat_session(
                 include_usage_opt=not is_idwr,
                 decode_strategy=strategy,
                 enable_thinking=enable_thinking,
-                wait_label_override=("warming model -> thinking/prefill" if (is_idwr and not warm_done_ev.is_set()) else None),
                 debug_log_path=getattr(args, "debug_uncensored_enhance", None),
                 debug_base_url=base_url,
                 debug_turn=tot_turns + 1,
+                ttft_timeout=ttft_timeout,
             )
         except KeyboardInterrupt:
             print("\n[interrupted — generation aborted]\n")
@@ -1552,6 +1602,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         env["KONTINUUM_OOPP_PREFILL"] = "off"
     else:
         env.pop("KONTINUUM_OOPP_PREFILL", None)
+    env["KONTINUUM_PREFILL_TIMEOUT_MS"] = str(max(50, int(round(max(0.05, float(args.ttft_timeout)) * 1000.0))))
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 

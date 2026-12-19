@@ -167,6 +167,8 @@
     "mg_qmm_zshift_q6_k_m1"
     "mg_lmhead_zshift_q6_k_m1"
     "mg_qmm_pk_v8_f16_q4_k_w4"
+    "mg_qmm_pk_v8_f16_q5_0_w4"
+    "mg_qmm_pk_v8_f32_q5_0_w4"
     "mg_qmm_pk_v8_f16_q6_k_w4"
     "mg_qmm_pk_v8_f16_q8_0_w4"
     "mg_dflash_bidir_attn_sw_amx_f16_b"

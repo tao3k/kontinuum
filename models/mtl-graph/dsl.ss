@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/wavefront/per-expert-sliced-driver
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-                 oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
+                 +oopp-prefill-rc-timeout+ oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
         (only-in :tao3k/kontinuum/runtime/wavefront/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -660,12 +660,16 @@
              (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))
              (pos0      (gpu-prog-pos g))
              (rc        (oopp-run-prefill-chunks-async! g tenc s32 0 chunks tot-pf piece-fn)))
-        (unless (= rc 0)
-          (error "model-session-prefill-delta!: GPU wave failed"
-                 rc pos0 (gpu-prog-pos g) n (gpu-prog-max-seq g) chunk-sz (gpu-prog-oopp-compacted? g)))
-        (vector-set! sess 8 #t)
-        (vector-set! sess 9 #f)
-        n))))
+        (cond
+          ((= rc +oopp-prefill-rc-timeout+)
+           +oopp-prefill-rc-timeout+)
+          ((not (= rc 0))
+           (error "model-session-prefill-delta!: GPU wave failed"
+                  rc pos0 (gpu-prog-pos g) n (gpu-prog-max-seq g) chunk-sz (gpu-prog-oopp-compacted? g)))
+          (else
+           (vector-set! sess 8 #t)
+           (vector-set! sess 9 #f)
+           n))))))
 
 ;; Pure Lean-bound OOPP-aligned bounded-tail MTP prefill sync window (`mtp_prefill_oopp_compacted_window_sound`):
 ;; when `oopp-compacted? = #t`, `main-b-h4` holds strictly `[0 .. b-final - 1]` compacted Layer-N rows;
@@ -721,46 +725,58 @@
           (model-session-reset! sess)
           (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
             (when mtp ((vector-ref mtp 2) eff-pids))))
-        (when (> anc st)
-          (model-session-prefill-delta! sess (take-range eff-pids st anc) tot))
-        (when (and snap-hook (not over?) (= (gpu-prog-pos g) anc))
-          (snap-hook))
-        (when (> tot anc)
-          (model-session-prefill-delta! sess (take-range eff-pids anc tot) tot))
-        ;; Sync native MTP head KV & last-slot from the final prefill chunk (`mtp_prefill_oopp_compacted_window_sound`):
-        ;; bounds tail KV grounding to `<= 32` contiguous rows ending at exact `b-final - 1` (0 stale Layer-3 reads!).
-        (let* ((mtp    (and (> (vector-length sess) 13) (vector-ref sess 13)))
-               (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5))))
-          (when (and mtp-pf (> tot st))
-            (let* ((seg-len (if (> tot anc) (- tot anc) (- anc st)))
-                   (csz     (max 1 (min 2048 (if (> (*prefill-chunk-size*) 0) (*prefill-chunk-size*) 1))))
-                   (chunks  (plan-optimal-prefill-chunks seg-len csz))
-                   (last-cb (let lp ((xs chunks) (v seg-len)) (if (null? xs) v (lp (cdr xs) (car xs)))))
-                   (c0      (- tot last-cb))
-                   (mc      (min last-cb (max 0 (- (- n 2) c0))))
-                   (comp?   (and (gpu-prog-oopp-compacted? g) #t))
-                   (b-fin   (if comp?
-                              (let* ((lkv (gpu-prog-layer-emuu-kv-pos g))
-                                     (nl  (if (u32vector? lkv) (u32vector-length lkv) 0))
-                                     (lv  (if (fx> nl 0) (u32vector-ref lkv (fx- nl 1)) 0)))
-                                (if (and (fx> lv 0) (fx<= lv last-cb)) lv last-cb))
-                              last-cb))
-                   (lslot   (mtp-oopp-final-lslot comp? last-cb b-fin))
-                   (slen    (mtp-oopp-sync-len comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
-                   (soff    (mtp-oopp-src-off comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
-                   (sc0     (max 0 (- (- tot 1) slen))))
-              (if (> slen 0)
-                (let ((min2 (make-s32vector slen 0))
-                      (tail (take-range eff-pids (+ sc0 1) (+ sc0 1 slen))))
-                  (let lp ((xs tail) (j 0)) (when (and (pair? xs) (< j slen)) (s32vector-set! min2 j (car xs)) (lp (cdr xs) (+ j 1))))
-                  (mtp-pf min2 slen sc0 lslot soff))
-                (mtp-pf '#s32() 0 sc0 lslot soff)))))
-        (vector-set! sess 12 eff-pids)
-        (vector-set! sess 7 (list-ref eff-pids (- n 1)))
-        (vector-set! sess 8 #t)
-        (vector-set! sess 9 #f)
-        (u32vector-set! (vector-ref sess 11) 0 0)
-        (values n st)))))
+        (let ((rc1 (if (> anc st)
+                     (model-session-prefill-delta! sess (take-range eff-pids st anc) tot)
+                     0)))
+          (if (= rc1 +oopp-prefill-rc-timeout+)
+            (begin
+              (model-session-reset! sess)
+              (values +oopp-prefill-rc-timeout+ 0))
+            (begin
+              (when (and snap-hook (not over?) (= (gpu-prog-pos g) anc))
+                (snap-hook))
+              (let ((rc2 (if (> tot anc)
+                           (model-session-prefill-delta! sess (take-range eff-pids anc tot) tot)
+                           0)))
+                (if (= rc2 +oopp-prefill-rc-timeout+)
+                  (begin
+                    (model-session-reset! sess)
+                    (values +oopp-prefill-rc-timeout+ 0))
+                  (begin
+                    ;; Sync native MTP head KV & last-slot from the final prefill chunk (`mtp_prefill_oopp_compacted_window_sound`):
+                    ;; bounds tail KV grounding to `<= 32` contiguous rows ending at exact `b-final - 1` (0 stale Layer-3 reads!).
+                    (let* ((mtp    (and (> (vector-length sess) 13) (vector-ref sess 13)))
+                           (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5))))
+                      (when (and mtp-pf (> tot st))
+                        (let* ((seg-len (if (> tot anc) (- tot anc) (- anc st)))
+                               (csz     (max 1 (min 2048 (if (> (*prefill-chunk-size*) 0) (*prefill-chunk-size*) 1))))
+                               (chunks  (plan-optimal-prefill-chunks seg-len csz))
+                               (last-cb (let lp ((xs chunks) (v seg-len)) (if (null? xs) v (lp (cdr xs) (car xs)))))
+                               (c0      (- tot last-cb))
+                               (mc      (min last-cb (max 0 (- (- n 2) c0))))
+                               (comp?   (and (gpu-prog-oopp-compacted? g) #t))
+                               (b-fin   (if comp?
+                                          (let* ((lkv (gpu-prog-layer-emuu-kv-pos g))
+                                                 (nl  (if (u32vector? lkv) (u32vector-length lkv) 0))
+                                                 (lv  (if (fx> nl 0) (u32vector-ref lkv (fx- nl 1)) 0)))
+                                            (if (and (fx> lv 0) (fx<= lv last-cb)) lv last-cb))
+                                          last-cb))
+                               (lslot   (mtp-oopp-final-lslot comp? last-cb b-fin))
+                               (slen    (mtp-oopp-sync-len comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
+                               (soff    (mtp-oopp-src-off comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
+                               (sc0     (max 0 (- (- tot 1) slen))))
+                          (if (> slen 0)
+                            (let ((min2 (make-s32vector slen 0))
+                                  (tail (take-range eff-pids (+ sc0 1) (+ sc0 1 slen))))
+                              (let lp ((xs tail) (j 0)) (when (and (pair? xs) (< j slen)) (s32vector-set! min2 j (car xs)) (lp (cdr xs) (+ j 1))))
+                              (mtp-pf min2 slen sc0 lslot soff))
+                            (mtp-pf '#s32() 0 sc0 lslot soff)))))
+                    (vector-set! sess 12 eff-pids)
+                    (vector-set! sess 7 (list-ref eff-pids (- n 1)))
+                    (vector-set! sess 8 #t)
+                    (vector-set! sess 9 #f)
+                    (u32vector-set! (vector-ref sess 11) 0 0)
+                    (values n st)))))))))))
 
 (def (model-session-continue-encoded-from-lcp! sess pids lcp)
   (let ((n (if (list? pids) (length pids) 0)))

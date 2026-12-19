@@ -70,7 +70,9 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled? oopp-prewarm-psos!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+                 +oopp-prefill-rc-timeout+ current-oopp-prefill-deadline-ms oopp-prefill-default-timeout-ms
+                 current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled? oopp-prewarm-psos!)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -415,47 +417,41 @@
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; Declarative OOPP+In-RAM warm prime (`oopp_4k_8k_prewarm_closure_sound`):
-                           ;; - When lossy OOPP prefill is enabled, run full synchronous warm prime
-                           ;;   including compile-only PSO closure and DFlash diffusion warm-prime.
-                           ;; - In default lossless chat mode, skip the 13.7s blocking cold-mmap
-                           ;;   dummy forward pass (CPU-only tapes are already compiled above) while
-                           ;;   still running the lightweight zero-cold-start DFlash diffusion prime
-                           ;;   whenever DFlash weights are attached.
+                           ;; Declarative OOPP+In-RAM warm prime (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
+                           ;; executes a single bounded GPU forward prime (`pb = effective-warm-prime-batch` in OOPP mode,
+                           ;; `pb = 64` in lossless chat mode) + 1 decode step + DFlash diffusion prime so macOS mmap
+                           ;; pages and Metal JIT pipelines are 100% resident BEFORE Turn 1 (eliminating 2.5s..4.7s cold
+                           ;; Turn-1 TTFT stalls) with clean `dynamic-wind` reset to `pos = 0`.
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                             (let ((tp0 (%now-us)))
-                               (if (oopp-prefill-enabled?)
-                                 (%full-rt-rpc-step! "warm-prime-oopp" (lambda ()
-                                   (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
-                                     (when (idwr-plan-oopp-compile-only-prewarm? pplan)
-                                       (oopp-prewarm-psos! prog))
-                                     (let* ((tenc-w (make-metal-tape-encoder prog))
-                                            (pb     (idwr-plan-effective-warm-prime-batch pplan))
-                                            (ptoks  (make-s32vector pb 1)))
-                                       (do ((i 0 (fx+ i 1))) ((fx>= i pb))
-                                         (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
-                                       (dynamic-wind void
-                                         (lambda ()
-                                           (parameterize ((current-oopp-post-chunk-hook
-                                                            (full-rt-wave-session-dflash-post-chunk-hook prog))
-                                                          (current-oopp-post-chunk-tail-window
-                                                            (full-rt-wave-session-dflash-post-chunk-window prog)))
-                                             (model-session-prefill-delta! rt ptoks pb))
-                                           (full-rt-wave-session-sync-dflash-prefill! prog 0)
-                                           (full-rt-wave-session-warm-prime-dflash! prog 4)
-                                           (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
-                                           (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
-                                         (lambda ()
-                                           (model-session-reset! rt)
-                                           (full-rt-wave-session-reset-dflash! prog)
-                                           (set! (graph-tape-encoder-cache-hits tenc-w) 0)
-                                           (set! (graph-tape-encoder-cache-misses tenc-w) 0)
-                                           (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
-                                 (when (full-rt-wave-session-dflash-active? prog)
-                                   (%full-rt-rpc-step! "warm-prime-dflash" (lambda ()
+                             (let ((tp0 (%now-us))
+                                   (oopp-on? (and (oopp-prefill-enabled?) #t)))
+                               (%full-rt-rpc-step! (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
+                                 (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
+                                   (when (and oopp-on? (idwr-plan-oopp-compile-only-prewarm? pplan))
+                                     (oopp-prewarm-psos! prog))
+                                   (let* ((tenc-w (make-metal-tape-encoder prog))
+                                          (pb     (if oopp-on? (idwr-plan-effective-warm-prime-batch pplan) 64))
+                                          (ptoks  (make-s32vector pb 1)))
+                                     (do ((i 0 (fx+ i 1))) ((fx>= i pb))
+                                       (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
                                      (dynamic-wind void
-                                       (lambda () (full-rt-wave-session-warm-prime-dflash! prog 4))
-                                       (lambda () (full-rt-wave-session-reset-dflash! prog)))))))
+                                       (lambda ()
+                                         (parameterize ((current-oopp-prefill-deadline-ms #f)
+                                                        (current-oopp-post-chunk-hook
+                                                          (full-rt-wave-session-dflash-post-chunk-hook prog))
+                                                        (current-oopp-post-chunk-tail-window
+                                                          (full-rt-wave-session-dflash-post-chunk-window prog)))
+                                           (model-session-prefill-delta! rt ptoks pb))
+                                         (full-rt-wave-session-sync-dflash-prefill! prog 0)
+                                         (full-rt-wave-session-warm-prime-dflash! prog 4)
+                                         (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
+                                         (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
+                                       (lambda ()
+                                         (model-session-reset! rt)
+                                         (full-rt-wave-session-reset-dflash! prog)
+                                         (set! (graph-tape-encoder-cache-hits tenc-w) 0)
+                                         (set! (graph-tape-encoder-cache-misses tenc-w) 0)
+                                         (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
                                (set! t-prime-ms (quotient (max 0 (- (%now-us) tp0)) 1000)))))
                           (pdrv
                            (let-values (((wplan _wdfp) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
@@ -709,12 +705,15 @@
                      (elen-fn (and rt-pre0 (lambda (w) (length (model-session-encode-chat-tokens rt-pre0 w think-val))))))
                 (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                   (set! turns-str eff-turns)))
+              (let ((pf-budget-ms (oopp-prefill-default-timeout-ms)))
               (let-values (((ntoks saved-toks)
                             (let* ((rt0 (full-rt-worker-ctx-rt st))
                                    (pg0 (and rt0 (model-session-graph rt0)))
                                    (dfh (and pg0 (full-rt-wave-session-dflash-post-chunk-hook pg0)))
-                                   (dfw (if pg0 (full-rt-wave-session-dflash-post-chunk-window pg0) 0)))
+                                   (dfw (if pg0 (full-rt-wave-session-dflash-post-chunk-window pg0) 0))
+                                   (pf-dl-ms (fl+ (fl* 1000.0 (:- (exact->inexact (host-clock-now-s)) :flonum)) pf-budget-ms)))
                               (parameterize ((current-enable-thinking? think-val)
+                                             (current-oopp-prefill-deadline-ms pf-dl-ms)
                                              (current-oopp-post-chunk-hook dfh)
                                              (current-oopp-post-chunk-tail-window dfw))
                                 (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))))
@@ -737,16 +736,30 @@
                         (topic-lifecycle-commit-turn! prog #f
                           sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))
                           topic-sediment-path: (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))
+                      (when (fx= ntoks +oopp-prefill-rc-timeout+)
+                        (set! (full-rt-worker-ctx-live-kv-rev st) '())
+                        (set! (full-rt-worker-ctx-live-kv-len st) 0))
                       (full-rt-wave-session-rollback-dflash! prog (:- (gpu-prog-pos prog) :fixnum))
                       (display (string-append "[full-rt-worker] stream begin-chat failed ntoks=" (number->string ntoks) "\n") (host-console-error-port))
                       (force-output (host-console-error-port))
-                      (if (fx= ntoks -99)
-                        (let* ((det (string-append "span-stream " (%frt-breaker-deny-detail)))
-                               (db  (string->utf8 det)) (dl (fxmin 1024 (u8vector-length db))))
-                          (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq 2 (list 2 dl)) db dl)
-                          (force-output conn))
-                        (begin (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list 3 (fxmax 0 (fx- 0 ntoks)))) 0 64 conn)
-                               (force-output conn))))
+                      (cond
+                        ((fx= ntoks +oopp-prefill-rc-timeout+)
+                         (let* ((det (string-append "PREFILL_TIMEOUT: exceeded "
+                                                    (number->string (inexact->exact (round pf-budget-ms)))
+                                                    "ms prefill deadline (elapsed="
+                                                    (number->string (quotient dt 1000))
+                                                    "ms; aborted & rolled back cleanly)"))
+                                (db  (string->utf8 det)) (dl (fxmin 1024 (u8vector-length db))))
+                           (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq 2 (list 5 dl)) db dl)
+                           (force-output conn)))
+                        ((fx= ntoks -99)
+                         (let* ((det (string-append "span-stream " (%frt-breaker-deny-detail)))
+                                (db  (string->utf8 det)) (dl (fxmin 1024 (u8vector-length db))))
+                           (%write-frame+payload! conn (%enc-frame +op-idwr-full-stream+ seq 2 (list 2 dl)) db dl)
+                           (force-output conn)))
+                        (else
+                         (host-port-write-subu8vector! (%enc-frame +op-idwr-full-stream+ seq 2 (list 3 (fxmax 0 (fx- 0 ntoks)))) 0 64 conn)
+                         (force-output conn))))
                     (let* ((kv-rem       (fxmax 1 (fx- (fx- (:- (gpu-prog-max-seq prog) :fixnum)
                                                             (:- (gpu-prog-pos prog) :fixnum)) 1)))
                            (max-toks     (fxmax 1 (fxmin req-max kv-rem)))
@@ -989,7 +1002,7 @@
                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                       (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
                                   (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure)))))))))))))))))
+                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure))))))))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal

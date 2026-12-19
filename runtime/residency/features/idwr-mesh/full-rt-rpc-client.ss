@@ -210,7 +210,7 @@
                              (= (%get-u32 ack 2) seq)))
                (ecod (if hdr-ok? (%get-u32 ack 4) 0))
                (elen (if hdr-ok? (min 1024 (%get-u32 ack 5)) 0))
-               (ebuf (if (and (or (= ecod 2) (= ecod 4)) (> elen 0)) (%read-exact-bytes conn elen) #f))
+               (ebuf (if (and (or (= ecod 2) (= ecod 4) (= ecod 5)) (> elen 0)) (%read-exact-bytes conn elen) #f))
                (edet (if ebuf (utf8->string ebuf) "")))
           (%client-rpc-step! "stream-open-fail-close" (lambda () (host-port-close! conn)))
           (cond
@@ -227,6 +227,11 @@
              (error (if (> (string-length edet) 0)
                       (string-append "open-remote-moe-full-stream!: worker exception during stream prefill: " edet)
                       "open-remote-moe-full-stream!: worker raised exception during stream prefill (see worker stderr)")
+                    slot))
+            ((= ecod 5)
+             (error (if (> (string-length edet) 0)
+                      (string-append "open-remote-moe-full-stream!: prefill deadline exceeded (" edet ")")
+                      "open-remote-moe-full-stream!: prefill deadline exceeded (abnormal prefill stall)")
                     slot))
             (else
              (error "open-remote-moe-full-stream!: worker prefill/stream open failed"

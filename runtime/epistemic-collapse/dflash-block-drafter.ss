@@ -48,7 +48,18 @@
         dflash-fifo-pipeline-safe?
         dflash-async-ground-write-safe?
         dflash-tap-scatter-b-imm-offset
+        dflash-effective-cal-scale
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
+
+;; Pure Lean-bound single-calibration non-compounding selector
+;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
+;; once `total-blocks >= 4`, live `diff-cal-q16` directly calibrates `el-raw`
+;; against observed `n-acc / el-raw`; returning `1.0` prevents double-discounting
+;; `cal-scale * diff-cal-q16` that causes false entropy blocks and canary sleeps.
+(def (dflash-effective-cal-scale (emp-p-milli : :fixnum) (total-blocks : :fixnum)) => :flonum
+  (if (fx>= total-blocks 4)
+    1.0
+    (fl/ (:- (exact->inexact (shannon-bpat-dflash-cal-scale-milli emp-p-milli)) :flonum) 1000.0)))
 
 ;; Pure Lean-bound serial FIFO GPU queue stash-flush pipelining predicate
 ;; (`shannon_adaptive_gg_superwave_and_fifo_pipeline_sound`):
@@ -1059,7 +1070,7 @@
                   (if (fl< dt-ms 0.0) (values 1 0 1.0)
                     (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
                            (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
-                           (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0))
+                           (cal (dflash-effective-cal-scale em-m e.total-blocks))
                            (cold-fn (if (or force-unthrottled? ir?)
                                       #f
                                       (lambda (depth is-fork? prob)

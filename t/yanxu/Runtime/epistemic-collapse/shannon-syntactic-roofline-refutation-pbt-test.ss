@@ -31,6 +31,11 @@
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
                  emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
+                 emit-paired-k-verify-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-lang/objects all-tile-lowerings)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+                 spec-qmm-plan set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
                  create-kont-fiber-scheduler actor-exec-run-fiber! actor-exec-fiber-scheduler-suspended-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
@@ -467,4 +472,51 @@
       (let ((u4 (fxquotient (fx* 22 4 1000) (fx* (fxquotient (fx+ 22 7) 8) 32)))
             (u2 (fxquotient (fx* 22 2 1000) (fx* (fxquotient (fx+ 22 15) 16) 32))))
         (check u4 => 916)
-        (check (fx> u4 u2) => #t)))))
+        (check (fx> u4 u2) => #t)))
+
+    (test-case "Section 15: IEEE-754 0x6400 magic-bias Paired-K dequant & Q5_0 NarrowVerify8W4 occupancy"
+      ;; 1. All 5 GPU backends lower PairedKVerify including mg_qmm_pk_v8_{f16,f32}_q5_0_w4 cleanly
+      (for-each
+        (lambda (L)
+          (let* ((ast   (emit-paired-k-verify-tiles-ast L))
+                 (names (map (lambda (k) (and (pair? k) (pair? (cdr k)) (cadr k))) ast)))
+            (check (and (memq 'mg_qmm_pk_v8_f16_q5_0_w4 names) #t) => #t)
+            (check (and (memq 'mg_qmm_pk_v8_f32_q5_0_w4 names) #t) => #t)))
+        (all-tile-lowerings))
+      ;; 2. Exhaustive IEEE-754 binary16 0x6400 magic-bias integer bijection across Q4_K/Q5_0/Q6_K/Q8_0
+      (do ((q 0 (fx+ q 1))) ((fx>= q 256))
+        (let ((s8 (if (fx< q 128) q (fx- q 256)))
+              (x8 (fxxor q 128)))
+          (check (fx- (fx+ 1024 x8) 1152) => s8))
+        (when (fx< q 64) (check (fx- (fx+ 1024 q) 1056) => (fx- q 32)))
+        (when (fx< q 32) (check (fx- (fx+ 1024 q) 1040) => (fx- q 16)))
+        (when (fx< q 16) (check (fx- (fx+ 1024 q) 1024) => q)))
+      ;; 3. Physics solver selects Q5_0 w4 (`BN=32, 5440 B SRAM, 88 TGs`) at B=4/8 under both modes
+      (for-each
+        (lambda (ex?)
+          (set-prefill-audit-exact! ex?)
+          (let ((want (if ex? "mg_qmm_pk_v8_f32_q5_0_w4" "mg_qmm_pk_v8_f16_q5_0_w4")))
+            (check (car (spec-qmm-plan 'q5_0 4 #t 2816 2112)) => want)
+            (check (car (spec-qmm-plan 'q5_0 8 #t 2816 2112)) => want)))
+        '(#f #t))
+      (set-prefill-audit-exact! #f))
+
+    (test-case "Section 16: Fail-closed 5s prefill deadline, warm-prime closure, & DFlash single-calibration"
+      ;; 1. Fail-closed prefill deadline predicate & default 5000ms SLA
+      (check +oopp-prefill-rc-timeout+ => -104)
+      (check (oopp-prefill-deadline-exceeded? #f 99999.0) => #f)
+      (check (oopp-prefill-deadline-exceeded? 0.0 99999.0) => #f)
+      (check (oopp-prefill-deadline-exceeded? 5000.0 283.0) => #f)
+      (check (oopp-prefill-deadline-exceeded? 5000.0 5000.0) => #f)
+      (check (oopp-prefill-deadline-exceeded? 5000.0 5001.0) => #t)
+      (check (oopp-prefill-deadline-exceeded? 5000.0 33600.0) => #t)
+      (check (fl> (oopp-prefill-default-timeout-ms) 0.0) => #t)
+      ;; 2. DFlash single-calibration non-compounding once `total-blocks >= 4`
+      (check (fl< (dflash-effective-cal-scale 554 0) 0.90) => #t)
+      (check (fl< (dflash-effective-cal-scale 554 3) 0.90) => #t)
+      (check (fl= (dflash-effective-cal-scale 554 4) 1.0) => #t)
+      (check (fl= (dflash-effective-cal-scale 450 32) 1.0) => #t)
+      (let* ((el-double (dflash-linear-cal-el 3.2 (dflash-effective-cal-scale 554 0)))
+             (el-single (dflash-linear-cal-el 3.2 (dflash-effective-cal-scale 554 4))))
+        (check (fl> el-single el-double) => #t)
+        (check (fl= el-single 3.2) => #t)))))

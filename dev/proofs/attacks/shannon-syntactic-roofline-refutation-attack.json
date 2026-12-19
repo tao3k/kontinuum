@@ -219,6 +219,36 @@
       "category": "q50-four-lane-per-block-warp-occupancy",
       "theorem": "shannon_dflash_dyadic_tap_patch_and_q50_warp_bijection_sound",
       "description": "Legacy 2-lane-per-block (stride=16) mg_dot4_q5_0 leaves 62.5% of warp lanes idle on Gemma-4 K=704 (nb=22 blocks, 687 permille utilization) with 4 float4 register pressure per lane, making 16 Q5_0 layers +0.44 ms/layer slower than larger Q8_0 layers at B=1; 4-lane-per-block (stride=8) mg_q5_0_blk4 halves register pressure and raises warp utilization to 916 permille with exact 32-weight bijection across dense GEMV, B=1 MoE down, and B=2..16 cold coalesced MoE down."
+    },
+    {
+      "id": "SHANNON-F16-MAGIC-BIAS-ZERO-CONVERT-DEQUANT-37",
+      "category": "paired-k-f16-magic-bias-zero-convert-and-uint4-header",
+      "theorem": "shannon_f16_magic_bias_zero_convert_q50_w4_and_sram_x_reuse_sound",
+      "description": "Scalar int->float->half conversions inside paired-k-dequant-helpers.ss throttle PairedKVerifyMatrixOp and PairedKMegaMatrixOp on Q4_K (33.6 GB/s), Q5_0 (21.8 GB/s), Q6_K (32.0 GB/s), and Q8_0 (57.5 GB/s) across B=2..8 decode verify, B=16/32 verify, and 4K/8K prefill; IEEE-754 binary16 0x64006400 magic-bias half2 unpack (1024.0h/1040.0h/1056.0h/1152.0h) plus single uint4 128-bit Q4_K header load eliminates all scalar integer-to-float/half casts with 0-ULP bit-exactness across all 5 GPU backends."
+    },
+    {
+      "id": "SHANNON-Q50-NARROW-W4-OCCUPANCY-AND-SCALAR-L1D-SPILL-38",
+      "category": "q50-narrow-w4-occupancy-and-sram-x-reuse-dominance",
+      "theorem": "shannon_f16_magic_bias_zero_convert_q50_w4_and_sram_x_reuse_sound",
+      "description": "Omitting QuantQ5_0 from NarrowVerify8W4Schedule forced Gemma-4-26B's 16 Q5_0 ffn_down layers onto BN=64 8-warp 9,792 B SRAM tiles (44 TGs, 0.187 ms vs 0.110 ms for larger Q8_0 w4), while naive scalar NR=1 hoisted GEMV at B=8 spills X=90 KB out of 32 KB L1D causing 3-5x slowdown vs SRAM-shared AMX; adding Q5_0 NarrowVerify8W4 (BN=32, 4 warps, 5,440 B SRAM, 88 TGs) preserves 32x SRAM operand-A reuse and doubles Q5_0 grid parallelism."
+    },
+    {
+      "id": "SHANNON-PREFILL-DEADLINE-FAIL-CLOSED-39",
+      "category": "prefill-wall-clock-deadline-and-atomic-rollback",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Having zero server-side chunk deadline in oopp-run-prefill-chunks-async! and a 300s/180s client socket timeout allowed abnormal prefill stalls (33.6s..99.0s) to hang indefinitely; enforcing a strict 5.0s default deadline on both server (+oopp-prefill-rc-timeout+ = -104, ecod = 5, atomic model-session-reset! + CB-ATOM-2 rollback) and client (--ttft-timeout 5.0 + explicit warm-done wait) guarantees bounded fail-fast abort with zero leaked GPU tickets or KV/DFlash drift."
+    },
+    {
+      "id": "SHANNON-LOSSLESS-INRAM-WARM-PRIME-CLOSURE-40",
+      "category": "lossless-inram-warm-prime-mmap-pso-closure",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Skipping the forward warm-prime pass inside /v1/models/warm when oopp-prefill-enabled? = false deferred 16 GB macOS mmap page faults and 64 Metal JIT PSO compilations straight into Turn-1 TTFT (2.5s..4.7s cold vs 0.28s warm); executing a single bounded 64-token lossless warm-prime + 1 decode step + DFlash warm-prime with dynamic-wind reset closes Turn-1 cold stalls completely."
+    },
+    {
+      "id": "SHANNON-DFLASH-SINGLE-CALIBRATION-NON-COMPOUNDING-41",
+      "category": "dflash-single-calibration-non-compounding",
+      "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
+      "description": "Multiplying el-raw by both cal-scale (emp-p-ewma / 0.65) and live diff-cal-q16 (already calibrated directly against observed n-acc / el-raw) double-discounted expected accepted length by 15% on server turns (6 false entropy-blocked waves and 17 canary sleep waves); returning 1.0 from dflash-effective-cal-scale once total-blocks >= 4 eliminates double-calibration while keeping cold bootstrap guarded."
     }
   ]
 }

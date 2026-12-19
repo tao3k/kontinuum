@@ -486,13 +486,13 @@
       (%mix-verify-catalog LinearStoreEpilogue.
         (list QuantQ4_0. QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K.) profs)
       ;; High-occupancy `BN=32, 4-warp (128t)` `5,440 B` SRAM (`3` TGs/core, `2x` TG count)
-      ;; AMX verify tiles for `B in 2..8` dense linear projections (`Q4_K`/`Q6_K`/`Q8_0`).
+      ;; AMX verify tiles for `B in 2..8` dense linear projections (`Q5_0`/`Q8_0`/`Q4_K`/`Q6_K`).
       (apply append
         (map (lambda (prec-m)
                (map (lambda (q)
                       (.cc (.mix prec-m q NarrowVerify8W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
                         bn: 32 custom-tag: "w4"))
-                    (list QuantQ8_0. QuantQ4_K. QuantQ6_K.)))
+                    (list QuantQ5_0. QuantQ8_0. QuantQ4_K. QuantQ6_K.)))
              (list Fp16HighThroughput. Fp32ZeroUlp.)))
       (%mix-verify-catalog SwiGluEpilogue.
         (list QuantQ4_0. QuantQ8_0. QuantQ4_K.) profs)

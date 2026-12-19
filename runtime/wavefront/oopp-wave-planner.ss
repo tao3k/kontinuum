@@ -14,6 +14,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .o .+ .call)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/runtime/oopp-prefill/conv-pyramid-gate-compact
                  ConvergenceNoveltyPyramidPolicy.
                  SharedGateWarmupCompactPolicy.
@@ -46,6 +47,10 @@
   current-oopp-post-chunk-hook
   current-oopp-post-chunk-tail-window
   current-oopp-active-tail-cap
+  +oopp-prefill-rc-timeout+
+  current-oopp-prefill-deadline-ms
+  oopp-prefill-default-timeout-ms
+  oopp-prefill-deadline-exceeded?
   oopp-post-chunk-sync-required?
   oopp-swa-rope-horizon-reset-required?
   with-six-law-oopp-context
@@ -87,6 +92,25 @@
 (def current-oopp-post-chunk-hook        (make-parameter #f))
 (def current-oopp-post-chunk-tail-window (make-parameter 0))
 (def current-oopp-active-tail-cap        (make-parameter 0))
+
+;; Strict fail-closed prefill deadline return code & pure Lean-bound predicate
+;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
+;; any prefill exceeding its wall-clock deadline aborts cleanly at the next chunk
+;; boundary (or final drain) with zero leaked GPU tickets or dangling stage slots.
+(def +oopp-prefill-rc-timeout+ -104)
+(def current-oopp-prefill-deadline-ms    (make-parameter #f))
+
+(def (oopp-prefill-default-timeout-ms) => :flonum
+  (let ((raw (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f)))
+    (if (string? raw)
+      (let ((v (string->number raw)))
+        (if (and (real? v) (> v 0)) (:- (exact->inexact v) :flonum) 5000.0))
+      5000.0)))
+
+(def (oopp-prefill-deadline-exceeded? deadline-ms (now-ms : :flonum)) => :boolean
+  (and (real? deadline-ms)
+       (let ((dl (:- (exact->inexact deadline-ms) :flonum)))
+         (and (fl> dl 0.0) (fl> now-ms dl)))))
 
 ;; Pure Lean-bound `N=2` async ticket ring window isolation (`ooppPostChunkSyncRequired`):
 ;; synchronous post-chunk drain is ONLY required when the prior chunk overlaps the trailing
@@ -873,17 +897,29 @@
            (st4      (make-u32vector 4 0))
            (pc-hook  (current-oopp-post-chunk-hook))
            (pc-win   (:- (current-oopp-post-chunk-tail-window) :fixnum))
+           (dl-ms    (current-oopp-prefill-deadline-ms))
+           (now-ms   (lambda () (fl* 1000.0 (:- (exact->inexact (host-clock-now-s)) :flonum))))
            (drain!   (lambda (tk)
                        (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) 0))))
       (gpu-prog-ensure-batch-capacity! prog max-cb)
       (let lp ((cs chunks) (rel 0) (in-flight -1) (if-c0 0) (if-cb 0) (slot 0))
         (if (null? cs)
           (let ((dr (drain! in-flight)))
-            (when (and (= dr 0) pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
             (gpu-prog-set-stage-slot! prog 0)
             (gpu-prog-release-tickets! prog)
-            (if (= dr 0) 0 -41))
-          (let* ((cb  (car cs))
+            (cond
+              ((not (= dr 0)) -41)
+              ((oopp-prefill-deadline-exceeded? dl-ms (now-ms)) +oopp-prefill-rc-timeout+)
+              (else
+               (when (and pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
+               0)))
+          (if (oopp-prefill-deadline-exceeded? dl-ms (now-ms))
+            (begin
+              (drain! in-flight)
+              (gpu-prog-set-stage-slot! prog 0)
+              (gpu-prog-release-tickets! prog)
+              +oopp-prefill-rc-timeout+)
+            (let* ((cb  (car cs))
                  (c0  (gpu-prog-pos prog))
                  (use-oopp? (and elig? (>= cb 64)
                                  (or (not (eq? (oopp-graph-meta-mode meta) 'pyramid-hc-gdn-moe))
@@ -970,4 +1006,4 @@
                       ((not (= r2 0)) -65)
                       (else
                        (when pc-hook (pc-hook prog c0 cb total-pf))
-                       (lp (cdr cs) (+ rel cb) -1 0 0 0))))))))))))))
+                       (lp (cdr cs) (+ rel cb) -1 0 0 0)))))))))))))))
