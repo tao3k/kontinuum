@@ -34,7 +34,7 @@
                  dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
-                 dflash-engine-ground-context-rows! dflash-engine-sync-prefill-context!
+                 dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
                  dflash-engine-reset! dflash-engine-rollback-ctx!
                  dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
                  dflash-engine-stats)
@@ -93,6 +93,7 @@
 (export
   full-rt-wave-session-ensure!
   full-rt-wave-session-ensure-dflash!
+  full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-sync-dflash-prefill!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
@@ -190,6 +191,14 @@
            (begin
              (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
              #f)))))))
+
+;; Per-chunk OOPP/flat prefill hook grounding aligned trailing prompt chunks into DFlash KV.
+(def (full-rt-wave-session-dflash-post-chunk-hook prog)
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df)
+         (lambda (_p c0 cb tot)
+           (dflash-engine-on-prefill-chunk! df c0 cb tot)
+           (void)))))
 
 ;; SB-16 + dyadic prefill coherence: Ground any remaining prefill tail rows into DFlash KV
 ;; immediately after prefill (`pre-submit-hook` already streamed earlier dyadic chunks and

@@ -44,7 +44,10 @@
   dflash-tap-layer-index-aligned?
   dflash-frspec-shortlist-complete?
   dflash-tap-grid-rows
+  dflash-effective-tap-cap
+  dflash-tail-aligned-tap-source-row
   dflash-prefill-ground-plan
+  dflash-chunk-ground-plan
   dflash-tap-sample-fresh?
   dflash-aligned-verify-cap
   dflash-single-authority-cooldown
@@ -185,6 +188,22 @@
 (def (dflash-tap-grid-rows (B : :fixnum) (tap-max-rows : :fixnum)) => :fixnum
   (fxmin (fxmax 0 B) (fxmax 0 tap-max-rows)))
 
+;; Lean-bound OOPP tail-aligned tap cap: under compacted OOPP waves (`oopp-tail-cap > 0`),
+;; bounds every tap layer's `max_rows` to `min(max-tap-rows, oopp-tail-cap)` so all `M`
+;; tap layers capture the exact identical contiguous trailing suffix `[kvPos - cap .. kvPos - 1]`.
+(def (dflash-effective-tap-cap (max-tap-rows : :fixnum) (oopp-tail-cap : :fixnum)) => :fixnum
+  (let ((mr (fxmax 0 max-tap-rows)))
+    (if (fx> oopp-tail-cap 0)
+      (fxmin mr oopp-tail-cap)
+      mr)))
+
+;; Lean-bound tail-aligned source row index (`mg_dflash_tap_scatter_f16_b`):
+;; maps destination row `r in [0 .. min(B, cap)-1]` to `(B - min(B, cap)) + r`,
+;; eliminating the prefix-capture misalignment bug when `B > cap`.
+(def (dflash-tail-aligned-tap-source-row (B : :fixnum) (cap : :fixnum) (r : :fixnum)) => :fixnum
+  (let ((rows (dflash-tap-grid-rows B cap)))
+    (fx+ (fx- (fxmax 0 B) rows) (fxmax 0 r))))
+
 ;; Pure `DF-11b` prefill multi-row tail grounding planner (bound 1-to-1 with `dflashPrefillGroundPlan`):
 ;; returns `(values new-base new-ctx row-start ground-n rebased?)` restoring `new-base + new-ctx == kv-pos`.
 (def (dflash-prefill-ground-plan
@@ -207,6 +226,38 @@
                   #f)
           (let ((g (fxmin tr (fxmin kp max-span))))
             (values (fx- kp g) g (fx- tr g) g #t)))))))
+
+;; Pure Multi-Chunk Prefill Continuity planner (bound 1-to-1 with `dflashChunkGroundPlan`):
+;; Given a completed prefill chunk `[chunk-c0, chunk-c0 + chunk-cb)` within `total-pf`,
+;; `tap-rows-min` and `tap-rows-max` across all captured tap layers:
+;;   1. Refuses misaligned compacted OOPP chunks (`tap-rows-min != tap-rows-max` or `<= 0`).
+;;   2. Skips early bulk chunks strictly before `win-lo = max(0, total-pf - (max-ctx - block-size))`.
+;;   3. Grounds the exact trailing overlap `[chunk-end - ground-n, chunk-end)` immediately before
+;;      the next chunk overwrites `tap_mh_f16`, restoring `new-base + new-ctx == chunk-end`!
+(def (dflash-chunk-ground-plan
+       (base-pos : :fixnum) (ctx-len : :fixnum)
+       (chunk-c0 : :fixnum) (chunk-cb : :fixnum) (total-pf : :fixnum)
+       (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
+       (block-size : :fixnum) (max-ctx : :fixnum))
+  (let* ((bp   (fxmax 0 base-pos))
+         (cl   (fxmax 0 ctx-len))
+         (c0   (fxmax 0 chunk-c0))
+         (cb   (fxmax 0 chunk-cb))
+         (cend (fx+ c0 cb))
+         (span (fx- max-ctx block-size))
+         (win-lo (fxmax 0 (fx- total-pf span))))
+    (if (or (fx<= cb 0) (fx<= span 0)
+            (fx<= tap-rows-min 0) (not (fx= tap-rows-min tap-rows-max))
+            (fx<= cend win-lo))
+      (values bp cl 0 0 #f)
+      (let* ((need-lo (fxmax c0 win-lo))
+             (want    (fxmin tap-rows-min (fxmax 0 (fx- cend need-lo)))))
+        (if (fx<= want 0)
+          (values bp cl 0 0 #f)
+          (let ((abs-end (fx+ bp cl)))
+            (if (and (fx> cl 0) (fx= abs-end c0) (fx<= (fx+ cl want) span) (fx= want cb))
+              (values bp (fx+ cl want) (fx- tap-rows-min want) want #f)
+              (values (fx- cend want) want (fx- tap-rows-min want) want #t))))))))
 
 ;; Pure `ADS-DF-4b` tap freshness guard (bound 1-to-1 with `tapSampleFresh`):
 ;; prevents counterfeit `d_obs = 0` from reading an unchanged cached tap buffer.

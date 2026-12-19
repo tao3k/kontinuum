@@ -43,7 +43,10 @@
   current-oopp-verify-track
   current-oopp-capturing-emmu-slab?
   current-oopp-org-spine-spans
+  current-oopp-post-chunk-hook
+  current-oopp-active-tail-cap
   with-six-law-oopp-context
+  oopp-hc-gdn-moe-pyramid-admissible?
   (struct-out oopp-layer-desc)
   (struct-out oopp-graph-meta)
   (struct-out oopp-wave-plan)
@@ -75,6 +78,20 @@
 (def current-oopp-verify-track         (make-parameter +six-law-track-star-causal-routed-top-m+))
 (def current-oopp-capturing-emmu-slab? (make-parameter #f))
 (def current-oopp-org-spine-spans      (make-parameter '()))
+(def current-oopp-post-chunk-hook      (make-parameter #f))
+(def current-oopp-active-tail-cap      (make-parameter 0))
+
+;; Lean-bound predicate: 4-stream HC + GDN + MoE OOPP pyramidal compaction is admissible iff
+;; `ns in [2, 8]`, `(ns * H) % 64 == 0`, `nl >= 4`, `warmup > first-full-attn-layer`, and `omh-ready?`.
+(def (oopp-hc-gdn-moe-pyramid-admissible?
+       (ns : :fixnum) (H : :fixnum) (nl : :fixnum)
+       (first-attn-l : :fixnum) (warmup : :fixnum) (omh-ready? : :boolean)) => :boolean
+  (and omh-ready?
+       (fx>= ns 2) (fx<= ns 8)
+       (fx>= H 64) (fx= (fxmodulo (fx* ns H) 64) 0)
+       (fx>= nl 4)
+       (fx> warmup first-attn-l)
+       (fx< warmup nl)))
 
 (def (with-six-law-oopp-context thunk
        verify-track:         (trk +six-law-track-flat-strict-zero-ulp+)
@@ -119,15 +136,22 @@
   final: #t)
 
 (defstruct oopp-graph-meta
-  ((eligible?         : :boolean)
-   (mode              : :symbol)      ;; 'pyramid-moe | 'ffn-conv | 'none
-   (n-layers          : :fixnum)
-   (H                 : :fixnum)
-   (b-x               : :fixnum)
-   (layers            : :vector)      ;; vector of oopp-layer-desc
-   (attn-layer-indices : :vector))    ;; vector: attn-op-ordinal -> layer-idx
+  ((eligible?          : :boolean)
+   (mode               : :symbol)      ;; 'pyramid-moe | 'pyramid-gdn-attn | 'pyramid-hc-gdn-moe | 'none
+   (n-layers           : :fixnum)
+   (H                  : :fixnum)
+   (b-x                : :fixnum)
+   (layers             : :vector)      ;; vector of oopp-layer-desc
+   (attn-layer-indices : :vector)      ;; vector: attn-op-ordinal -> layer-idx
+   (n-streams          : :fixnum)      ;; 1 for standard residual, 4 for HC residual stream
+   (b-hc-tmp           : :fixnum))     ;; scratch buf of width `n-streams * H` (`b1` of hc-group-rmsnorm)
+  constructor: :init!
   transparent: #t
   final: #t)
+
+(defmethod {:init! oopp-graph-meta}
+  (lambda (self eligible? mode n-layers H b-x layers attn-layer-indices (n-streams 1) (b-hc-tmp -1))
+    (struct-instance-init! self eligible? mode n-layers H b-x layers attn-layer-indices n-streams b-hc-tmp)))
 
 (defstruct oopp-wave-plan
   ((mode             : :symbol)       ;; 'pyramid-moe | 'ffn-conv | 'flat
@@ -172,73 +196,140 @@
                      (if (and (< fdown 0) (>= fglu 0) (= kj +mg-op-linear+)) j fdown)
                      (if (and (< frouter 0) (= kj +mg-op-router-topk+)) j frouter)))))))))
 
+(def (%scan-hc-graph-layers prog nops op read-k b-x H ns)
+  (let ((b-hc-tmp -1))
+    (let lp ((i 1) (lidx 0) (layers-rev '()) (attn-rev '()))
+      (if (>= (+ i 4) nops)
+        (let* ((layers (list->vector (reverse layers-rev)))
+               (nl     (vector-length layers))
+               (alidx  (list->vector (reverse attn-rev)))
+               (ok?    (and (>= nl 4) (>= b-hc-tmp 0))))
+          (make-oopp-graph-meta
+            ok? (if ok? 'pyramid-hc-gdn-moe 'none) nl H b-x layers alidx ns b-hc-tmp))
+        (let ((ki (read-k i)))
+          (cond
+            ;; Final LM-head epilogue: `hc-group-rmsnorm`, `hc-coeffs`, `hc-pre-mix`, `lm-head-argmax`
+            ((and (= ki +mg-op-hc-group-rmsnorm+)
+                  (= (+ i 4) nops)
+                  (= (read-k (+ i 3)) +mg-op-lm-head-argmax+))
+             (lp nops lidx layers-rev attn-rev))
+            ((and (= ki +mg-op-hc-group-rmsnorm+) (= (u32vector-ref op 1) b-x))
+             (when (< b-hc-tmp 0) (set! b-hc-tmp (u32vector-ref op 2)))
+             (let scan-sub1 ((j (+ i 1)) (b-h -1) (rec? #f) (saw-qkv? #f))
+               (if (>= j nops)
+                 (lp nops lidx layers-rev attn-rev)
+                 (let ((kj (read-k j)))
+                   (cond
+                     ((and (= kj +mg-op-hc-post-inject+) (= (u32vector-ref op 1) b-x))
+                      (let ((b-o (u32vector-ref op 2))
+                            (ares j))
+                        (let scan-sub2 ((m (+ j 1)) (frouter -1))
+                          (if (>= m nops)
+                            (lp nops lidx layers-rev attn-rev)
+                            (let ((km (read-k m)))
+                              (cond
+                                ((and (= km +mg-op-hc-post-inject+) (= (u32vector-ref op 1) b-x))
+                                 ;; Include optional Layer-0 trailing PLE ops (`linear* -> ple-gate-conv`)
+                                 (let* ((after (+ m 1))
+                                        (end-op
+                                          (let scan-ple ((p after))
+                                            (cond
+                                              ((>= p nops) after)
+                                              ((= (read-k p) +mg-op-hc-group-rmsnorm+) after)
+                                              ((= (read-k p) +mg-op-ple-gate-conv+) (+ p 1))
+                                              ((< (- p after) 4) (scan-ple (+ p 1)))
+                                              (else after)))))
+                                   (lp end-op
+                                       (+ lidx 1)
+                                       (cons (make-oopp-layer-desc
+                                               lidx i end-op ares rec? #t
+                                               b-x (if (>= b-h 0) b-h b-o) b-o H 0 -1 -1 -1 -1 frouter)
+                                             layers-rev)
+                                       (if saw-qkv? (cons lidx attn-rev) attn-rev))))
+                                (else
+                                 (scan-sub2 (+ m 1)
+                                            (if (and (< frouter 0) (= km +mg-op-router-topk+)) m frouter)))))))))
+                     (else
+                      (scan-sub1 (+ j 1)
+                                 (if (and (< b-h 0) (= kj +mg-op-hc-up-mix+)) (u32vector-ref op 3) b-h)
+                                 (or rec? (= kj +mg-op-gdn-recurrence+))
+                                 (or saw-qkv? (= kj +mg-op-qkv-prep+)))))))))
+            (else
+             (lp (+ i 1) lidx layers-rev attn-rev))))))))
+
 (def (scan-gpu-prog-oopp-meta prog)
   (or (gpu-prog-oopp-layer-meta prog)
       (let* ((nops (gpu-prog-op-count prog))
              (op   (make-u32vector 40 0))
              (read-k (lambda (i) (gpu-prog-read-op prog i op) (u32vector-ref op 0)))
-             (none-meta (make-oopp-graph-meta #f 'none 0 0 -1 '#() '#())))
+             (none-meta (make-oopp-graph-meta #f 'none 0 0 -1 '#() '#() 1 -1)))
         (if (< nops 8)
           (begin (gpu-prog-set-oopp-layer-meta! prog none-meta '#()) none-meta)
           (let* ((k0  (read-k 0))
                  (b-x (u32vector-ref op 1))
                  (H   (u32vector-ref op 25))
                  (ns  (let ((v (u32vector-ref op 26))) (if (> v 0) v 1))))
-            (if (or (not (= k0 +mg-op-embed+)) (> ns 1) (< H 64) (not (= (modulo H 64) 0)))
-              (begin (gpu-prog-set-oopp-layer-meta! prog none-meta '#()) none-meta)
-              (let lp ((i 1) (lidx 0) (layers-rev '()) (attn-rev '())
-                       (has-rec? #f) (has-hc? #f) (has-par-moe? #f))
-                (if (or has-hc? (>= (+ i 1) nops))
-                  (let* ((layers (list->vector (reverse layers-rev)))
-                         (nl     (vector-length layers))
-                         (alidx  (list->vector (reverse attn-rev)))
-                         (mode   (cond
-                                   ((or has-hc? (< nl 4)) 'none)
-                                   ((not has-rec?)        'pyramid-moe)
-                                   ((not has-par-moe?)    'pyramid-gdn-attn)
-                                   (else                  'none)))
-                         (meta   (make-oopp-graph-meta
-                                   (not (eq? mode 'none)) mode nl H b-x layers alidx)))
-                    (gpu-prog-set-oopp-layer-meta! prog meta alidx)
-                    meta)
-                  (let ((ki (read-k i)))
-                    (cond
-                      ((= ki +mg-op-hc-group-rmsnorm+)
-                       (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?))
-                      ((and (= ki +mg-op-rmsnorm+)
-                            (= (+ i 2) nops)
-                            (= (read-k (+ i 1)) +mg-op-lm-head-argmax+))
-                       (lp nops lidx layers-rev attn-rev has-rec? has-hc? has-par-moe?))
-                      ((and (= ki +mg-op-rmsnorm+) (= (u32vector-ref op 1) b-x))
-                       (let ((b-h (u32vector-ref op 2))
-                             (eps-bits (u32vector-ref op 33)))
-                         (let scan-a ((j (+ i 1)) (rec? #f) (saw-qkv? #f))
-                           (if (>= j nops)
-                             (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?)
-                             (let ((kj (read-k j)))
-                               (cond
-                                 ((or (and (= kj +mg-op-rmsnorm-add+) (= (u32vector-ref op 2) b-x))
-                                      (and (= kj +mg-op-residual-add+) (= (u32vector-ref op 1) b-x)))
-                                  (let ((b-o (if (= kj +mg-op-rmsnorm-add+)
-                                               (u32vector-ref op 1)
-                                               (u32vector-ref op 2))))
-                                    (let-values (((ld next-i)
-                                                  (%scan-layer-ffn prog nops op b-x i j rec? saw-qkv? b-h b-o H eps-bits lidx)))
-                                      (if (not ld)
-                                        (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?)
-                                        (lp next-i
-                                            (+ lidx 1)
-                                            (cons ld layers-rev)
-                                            (if saw-qkv? (cons lidx attn-rev) attn-rev)
-                                            (or has-rec? rec?)
-                                            has-hc?
-                                            (or has-par-moe? (oopp-layer-desc-is-par-moe? ld)))))))
-                                 (else
-                                  (scan-a (+ j 1)
-                                          (or rec? (= kj +mg-op-gdn-recurrence+))
-                                          (or saw-qkv? (= kj +mg-op-qkv-prep+))))))))))
-                      (else
-                       (lp (+ i 1) lidx layers-rev attn-rev has-rec? has-hc? has-par-moe?))))))))))))
+            (cond
+              ((or (not (= k0 +mg-op-embed+)) (< H 64) (not (= (modulo (* ns H) 64) 0)) (> ns 8))
+               (gpu-prog-set-oopp-layer-meta! prog none-meta '#()) none-meta)
+              ((> ns 1)
+               (let ((meta (%scan-hc-graph-layers prog nops op read-k b-x H ns)))
+                 (gpu-prog-set-oopp-layer-meta! prog meta (oopp-graph-meta-attn-layer-indices meta))
+                 meta))
+              (else
+               (let lp ((i 1) (lidx 0) (layers-rev '()) (attn-rev '())
+                        (has-rec? #f) (has-hc? #f) (has-par-moe? #f))
+                 (if (or has-hc? (>= (+ i 1) nops))
+                   (let* ((layers (list->vector (reverse layers-rev)))
+                          (nl     (vector-length layers))
+                          (alidx  (list->vector (reverse attn-rev)))
+                          (mode   (cond
+                                    ((or has-hc? (< nl 4)) 'none)
+                                    ((not has-rec?)        'pyramid-moe)
+                                    ((not has-par-moe?)    'pyramid-gdn-attn)
+                                    (else                  'none)))
+                          (meta   (make-oopp-graph-meta
+                                    (not (eq? mode 'none)) mode nl H b-x layers alidx 1 -1)))
+                     (gpu-prog-set-oopp-layer-meta! prog meta alidx)
+                     meta)
+                   (let ((ki (read-k i)))
+                     (cond
+                       ((= ki +mg-op-hc-group-rmsnorm+)
+                        (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?))
+                       ((and (= ki +mg-op-rmsnorm+)
+                             (= (+ i 2) nops)
+                             (= (read-k (+ i 1)) +mg-op-lm-head-argmax+))
+                        (lp nops lidx layers-rev attn-rev has-rec? has-hc? has-par-moe?))
+                       ((and (= ki +mg-op-rmsnorm+) (= (u32vector-ref op 1) b-x))
+                        (let ((b-h (u32vector-ref op 2))
+                              (eps-bits (u32vector-ref op 33)))
+                          (let scan-a ((j (+ i 1)) (rec? #f) (saw-qkv? #f))
+                            (if (>= j nops)
+                              (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?)
+                              (let ((kj (read-k j)))
+                                (cond
+                                  ((or (and (= kj +mg-op-rmsnorm-add+) (= (u32vector-ref op 2) b-x))
+                                       (and (= kj +mg-op-residual-add+) (= (u32vector-ref op 1) b-x)))
+                                   (let ((b-o (if (= kj +mg-op-rmsnorm-add+)
+                                                (u32vector-ref op 1)
+                                                (u32vector-ref op 2))))
+                                     (let-values (((ld next-i)
+                                                   (%scan-layer-ffn prog nops op b-x i j rec? saw-qkv? b-h b-o H eps-bits lidx)))
+                                       (if (not ld)
+                                         (lp nops lidx layers-rev attn-rev has-rec? #t has-par-moe?)
+                                         (lp next-i
+                                             (+ lidx 1)
+                                             (cons ld layers-rev)
+                                             (if saw-qkv? (cons lidx attn-rev) attn-rev)
+                                             (or has-rec? rec?)
+                                             has-hc?
+                                             (or has-par-moe? (oopp-layer-desc-is-par-moe? ld)))))))
+                                  (else
+                                   (scan-a (+ j 1)
+                                           (or rec? (= kj +mg-op-gdn-recurrence+))
+                                           (or saw-qkv? (= kj +mg-op-qkv-prep+))))))))))
+                       (else
+                        (lp (+ i 1) lidx layers-rev attn-rev has-rec? has-hc? has-par-moe?)))))))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. AST / Sink / Local-Tail Protected Spine Mask Synthesis
@@ -267,7 +358,7 @@
                                        (total-pf : :fixnum)
                                        (decode-piece-fn #f))
   (let* ((spine    (make-u32vector cb 0))
-         (tail-len (%clamp-int 512 64 1024))
+         (tail-len (%clamp-int 256 64 1024))
          (tail-lo  (max 0 (- total-pf tail-len)))
          (n-sink   0)
          (n-tail   0)
@@ -356,20 +447,30 @@
     (if (or audit-exact? (not sl-ok?) (not (oopp-graph-meta-eligible? meta)) (< cb 64))
       (make-oopp-wave-plan 'flat cb (make-vector nl cb) 0 cb 0 0 (f32->u32-bits 1.0) 8 0)
       (let* ((py-moe?     (eq? m 'pyramid-moe))
+             (py-hc?      (eq? m 'pyramid-hc-gdn-moe))
              (use-bulk?   (and bulk-wave? (>= cb 256)))
-             (def-warm    (cond ((and use-bulk? swa-live?) 2)
+             (first-al    (let ((av (oopp-graph-meta-attn-layer-indices meta)))
+                            (if (and (vector? av) (> (vector-length av) 0)) (vector-ref av 0) 3)))
+             (def-warm    (cond ((and py-hc? use-bulk?) 1)
+                                (py-hc? (+ first-al 1))
+                                ((and use-bulk? swa-live?) 2)
                                 (use-bulk? 1)
-                                (py-moe? 5)
+                                (py-moe? 3)
                                 (else 3)))
-             (def-ret     (cond ((and use-bulk? swa-live?) 1250)
+             (def-ret     (cond ((and py-hc? use-bulk? (= n-sink 0)) 937)
+                                ((and py-hc? use-bulk?) 1250)
+                                (py-hc? 2500)
+                                ((and use-bulk? swa-live?) 1250)
                                 ((and use-bulk? (= n-sink 0)) 937)
                                 (use-bulk? 1250)
                                 (else 2500)))
-             (def-plat    (cond ((and use-bulk? swa-live?) 22)
-                                (use-bulk? 16)
-                                (py-moe? 35)
-                                (else 28)))
-             (def-stk     (if py-moe? 2 1))
+             (def-plat    (cond ((and py-hc? use-bulk?) 14)
+                                (py-hc? 24)
+                                ((and use-bulk? swa-live?) 20)
+                                (use-bulk? 14)
+                                (py-moe? 24)
+                                (else 24)))
+             (def-stk     (if (or py-moe? py-hc?) 2 1))
              (pol         (if use-bulk? BulkWavePyramidPolicy. ConvergenceNoveltyPyramidPolicy.))
              (min-ret     (if use-bulk? 625 2500))
              (warmup      (min (- nl 1) (%clamp-int def-warm 1 8)))
@@ -524,6 +625,46 @@
                                           k-flr max-stk (if warm? 0 1)))))
                    (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms))))))
          (graph-tape-submit-oopp-wave! enc)))
+      ((eq? mode 'pyramid-hc-gdn-moe)
+       ;; 4-Stream Hyper-Connections + GDN + Full-Attention + In-RAM 1-CB Grouped-GEMM MoE:
+       ;; - Warmup `L0..warmup-1` (`warmup > firstFullAttnLayer`, includes Layer-0 PLE + 1st Full Attn)
+       ;;   executes at 100% lossless full `cb`.
+       ;; - Deep `L >= warmup`: compacts ALL `ns` HC streams (`ns * H` floats) in lockstep via
+       ;;   `b-hc-tmp` (`b1` of `hc-group-rmsnorm`) preserving Sinks + Local Tail + Org Spine +
+       ;;   wave-end 4..32 tokens for exact GDN `conv1d` state, and dispatches MoE via `omh` 1-CB!
+       (let* ((cur-B    cb)
+              (omh      (graph-tape-oopp-moe-hook enc))
+              (h-stream (* (oopp-graph-meta-n-streams meta) H))
+              (b-tmp    (oopp-graph-meta-b-hc-tmp meta)))
+         (do ((l 0 (+ l 1))) ((= l nl))
+           (let* ((ld    (vector-ref layers l))
+                  (tgt-B (vector-ref lt-vec l))
+                  (kv-p0 (u32vector-ref lkv l))
+                  (b-h   (oopp-layer-desc-b-h ld))
+                  (b-o   (oopp-layer-desc-b-o ld))
+                  (ares  (oopp-layer-desc-attn-res-op ld))
+                  (rop   (oopp-layer-desc-router-op ld))
+                  (warm? (< l warmup)))
+             (when (< tgt-B cur-B)
+               (graph-tape-emit-oopp-tg! enc "mg_oopp_pyramid_rank_b" 1 1 256
+                                         '((0 rt 8)) `((1 ,cur-B) (2 ,tgt-B) (3 0) (4 0)))
+               (graph-tape-emit-oopp-tg! enc "mg_oopp_compact_rows_b" tgt-B 1 256
+                                         `((0 scratch ,b-x) (1 scratch ,b-tmp) (2 rt 8)) `((3 ,h-stream)))
+               (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
+                                         `((0 scratch ,b-tmp) (1 scratch ,b-x)) `((2 ,h-stream)))
+               (set! cur-B tgt-B))
+             (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
+                 ((= op-i (oopp-layer-desc-end-op ld)))
+               (when (= op-i ares)
+                 (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
+                                           `((0 scratch ,b-h) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
+               (unless (and omh (omh enc l op-i cur-B))
+                 (let ((r-imms (and (= op-i rop) (>= cur-B 33)
+                                    (list (if warm? zero-f tau-bits)
+                                          (if (= l 0) (f32->u32-bits 1.0) m-bits)
+                                          k-flr max-stk (if warm? 0 1)))))
+                   (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms))))))
+         (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-gdn-attn)
        ;; Full Pyramidal Compaction on Hybrid GDN + Attention:
        ;; - Warmup `L0..warmup-1`: 100% full `cb` GDN/Attn (lossless through 1st Full Attn),
@@ -589,11 +730,13 @@
         'flat
         (let-values (((spine n-sink n-tail n-spine)
                       (build-wave-protected-spine-mask! cin c0 cb total-pf decode-piece-fn)))
-          (let* ((tail-len (%clamp-int 512 64 1024))
+          (let* ((tail-len (%clamp-int 256 64 1024))
                  (bulk?    (<= (+ c0 cb) (max 0 (- total-pf tail-len))))
                  (swa-lv?  (and bulk? (> (+ c0 cb 1024) total-pf)))
                  (plan     (plan-oopp-wave meta cb n-sink n-tail n-spine #f bulk? swa-lv?)))
-            (if (eq? (oopp-wave-plan-mode plan) 'flat)
+            (if (or (eq? (oopp-wave-plan-mode plan) 'flat)
+                    (and (eq? (oopp-wave-plan-mode plan) 'pyramid-hc-gdn-moe)
+                         (not (graph-tape-oopp-moe-hook enc))))
               'flat
               (let ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f)))
                 (if (not (= r0 0))
@@ -602,7 +745,7 @@
                     (stage-oopp-wave-state! prog spine cb c0)
                     (let* ((tk (oopp-submit-prefill-wave! prog enc meta plan cb c0))
                            (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
-                           (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn)))
+                           (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe)))
                            (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 (if py? 0 1) cout st4) -1)))
                       (if (not (= r2 0))
                         -4
@@ -640,22 +783,26 @@
            (hook?    (and (graph-tape-has-range-submit-hook? enc) (not (graph-tape-oopp-moe-hook enc))))
            (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
-           (tail-len (%clamp-int 512 64 1024))
+           (tail-len (%clamp-int 256 64 1024))
            (cin      (make-s32vector max-cb 0))
            (cout     (make-s32vector max-cb -1))
            (st4      (make-u32vector 4 0))
+           (pc-hook  (current-oopp-post-chunk-hook))
            (drain!   (lambda (tk)
                        (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) 0))))
       (gpu-prog-ensure-batch-capacity! prog max-cb)
-      (let lp ((cs chunks) (rel 0) (in-flight -1) (slot 0))
+      (let lp ((cs chunks) (rel 0) (in-flight -1) (if-c0 0) (if-cb 0) (slot 0))
         (if (null? cs)
           (let ((dr (drain! in-flight)))
+            (when (and (= dr 0) pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
             (gpu-prog-set-stage-slot! prog 0)
             (gpu-prog-release-tickets! prog)
             (if (= dr 0) 0 -41))
           (let* ((cb  (car cs))
                  (c0  (gpu-prog-pos prog))
-                 (use-oopp? (and elig? (>= cb 64))))
+                 (use-oopp? (and elig? (>= cb 64)
+                                 (or (not (eq? (oopp-graph-meta-mode meta) 'pyramid-hc-gdn-moe))
+                                     (and (graph-tape-oopp-moe-hook enc) #t)))))
             (do ((j 0 (+ j 1))) ((= j cb))
               (s32vector-set! cin j (s32vector-ref s32-all (+ start-off rel j))))
             (if use-oopp?
@@ -666,6 +813,7 @@
                        (plan    (plan-oopp-wave meta cb n-sink n-tail n-spine #f bulk? swa-lv?)))
                   (if (eq? (oopp-wave-plan-mode plan) 'flat)
                     (let ((dr (drain! in-flight)))
+                      (when (and (= dr 0) pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
                       (gpu-prog-set-stage-slot! prog 0)
                       (if (not (= dr 0))
                         -42
@@ -678,12 +826,16 @@
                             ((< tk 0) -44)
                             ((not (= r1 0)) -45)
                             ((not (= r2 0)) -46)
-                            (else (lp (cdr cs) (+ rel cb) -1 0))))))
+                            (else
+                             (when pc-hook (pc-hook prog c0 cb total-pf))
+                             (lp (cdr cs) (+ rel cb) -1 0 0 0))))))
                     (begin
-                      (when hook?
+                      (when (or hook? pc-hook)
                         (let ((dr0 (drain! in-flight)))
-                          (when (not (= dr0 0)) (error "oopp-run-prefill-chunks-async!: prior ticket failed" dr0)))
+                          (when (not (= dr0 0)) (error "oopp-run-prefill-chunks-async!: prior ticket failed" dr0))
+                          (when (and pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf)))
                         (set! in-flight -1)
+                        (set! if-cb 0)
                         (set! slot 0))
                       (gpu-prog-set-stage-slot! prog slot)
                       (let ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f)))
@@ -691,8 +843,10 @@
                           (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -51)
                           (begin
                             (stage-oopp-wave-state! prog spine cb c0)
-                            (let* ((tk  (oopp-submit-prefill-wave! prog enc meta plan cb c0))
-                                   (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn))))
+                            (let* ((tk  (parameterize ((current-oopp-active-tail-cap
+                                                         (if (eq? (oopp-wave-plan-mode plan) 'flat) 0 n-tail)))
+                                          (oopp-submit-prefill-wave! prog enc meta plan cb c0)))
+                                   (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe))))
                               (if (< tk 0)
                                 (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -52)
                                 (let ((dr (drain! (if hook? tk in-flight))))
@@ -700,11 +854,19 @@
                                     (begin (unless hook? (drain! tk)) (gpu-prog-set-stage-slot! prog 0) -53)
                                     (begin
                                       (when hook? (gpu-prog-release-tickets! prog))
+                                      (when (and (not hook?) pc-hook (> if-cb 0))
+                                        (pc-hook prog if-c0 if-cb total-pf))
                                       (if py?
                                         (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan))
                                         (gpu-prog-set-pos! prog (+ c0 cb)))
-                                      (lp (cdr cs) (+ rel cb) (if hook? -1 tk) (if hook? 0 (- 1 slot)))))))))))))))
+                                      (when (and hook? pc-hook) (pc-hook prog c0 cb total-pf))
+                                      (lp (cdr cs) (+ rel cb)
+                                          (if hook? -1 tk)
+                                          (if hook? 0 c0)
+                                          (if hook? 0 cb)
+                                          (if hook? 0 (- 1 slot)))))))))))))))
               (let ((dr (drain! in-flight)))
+                (when (and (= dr 0) pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
                 (gpu-prog-set-stage-slot! prog 0)
                 (if (not (= dr 0))
                   -61
@@ -717,4 +879,6 @@
                       ((< tk 0) -63)
                       ((not (= r1 0)) -64)
                       ((not (= r2 0)) -65)
-                      (else (lp (cdr cs) (+ rel cb) -1 0))))))))))))))
+                      (else
+                       (when pc-hook (pc-hook prog c0 cb total-pf))
+                       (lp (cdr cs) (+ rel cb) -1 0 0 0))))))))))))))

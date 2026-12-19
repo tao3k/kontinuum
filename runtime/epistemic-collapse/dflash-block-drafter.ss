@@ -16,6 +16,7 @@
                  current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
@@ -26,7 +27,9 @@
                  dflash-coord-rollback-plan
                  dflash-ground-rebase-needed?
                  dflash-prefill-ground-plan
+                 dflash-chunk-ground-plan
                  dflash-tap-grid-rows
+                 dflash-effective-tap-cap
                  dflash-tap-sample-fresh?
                  dflash-frspec-q4gpu-pack-admissible?
                  dflash-effective-step-obs-ms
@@ -44,7 +47,7 @@
   dflash-engine-set-frspec-shortlist! dflash-engine-refresh-frspec!
   dflash-engine-install-tap-hook!
   dflash-engine-ground-context! dflash-engine-ground-context-span!
-  dflash-engine-ground-context-rows! dflash-engine-sync-prefill-context!
+  dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
   dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
   dflash-engine-sample-tap-hamming-dist!
   dflash-engine-propose-block! dflash-engine-propose-tree!
@@ -107,7 +110,8 @@
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
    (tap-write-epoch : :fixnum) (tap-sampled-epoch : :fixnum)
-   (last-tap-rows : :fixnum) (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum))
+   (last-tap-rows : :fixnum) (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
+   (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum))
   transparent: #t final: #t)
 
 (def (%frspec-pso-for-dtype prog (dt : :fixnum) (blk? : :boolean)) => :fixnum
@@ -181,7 +185,7 @@
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0.72 0.0 0.0 1.0 0 1 0 0
-                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 -1))))))))
+                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
 (def (%lookup-layer idx (pfx : :string) (l : :fixnum) (suffix : :string))
@@ -409,11 +413,18 @@
           (lambda (op-i op B emit-tg! mark-nd!)
             (let ((hit (hash-get op-ht op-i)))
               (when hit
-                (let* ((m-idx (car hit)) (src-b (cdr hit)) (rows (dflash-tap-grid-rows B mrows)) (gx (%cdiv (fx* rows H) 256)))
-                  (if (fx<= B mrows)
-                    (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,mrows) (5 ,M) (6 ,m-idx)) H 256 176)
+                (let* ((m-idx (car hit)) (src-b (cdr hit))
+                       (eff-mr (dflash-effective-tap-cap mrows (:- (current-oopp-active-tail-cap) :fixnum)))
+                       (rows (dflash-tap-grid-rows B eff-mr))
+                       (gx (%cdiv (fx* rows H) 256)))
+                  (if (fx= m-idx 0)
+                    (begin (set! e.tap-rows-min rows) (set! e.tap-rows-max rows))
+                    (begin (set! e.tap-rows-min (fxmin e.tap-rows-min rows))
+                           (set! e.tap-rows-max (fxmax e.tap-rows-max rows))))
+                  (if (and (fx= eff-mr mrows) (fx<= B mrows))
+                    (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx)) H 256 176)
                     (begin (mark-nd!)
-                           (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,mrows) (5 ,M) (6 ,m-idx))))))))))
+                           (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx))))))))))
         (graph-tape-invalidate-tapes! tenc))
       (using (tp e.taps :- eagle-hidden-taps)
         (when (and tp.supported? (fx>= e.p-tap 0))
@@ -542,13 +553,39 @@
     (let ((n e.pending-stash)) (set! e.pending-stash 0) (dflash-engine-ground-context-rows! e #f n +dflash-stash-base+)))
   (void))
 
+;; Per-chunk multi-chunk prefill grounding hook: grounds aligned trailing prefill chunks
+;; immediately before the next chunk overwrites `tap_mh_f16`, refusing misaligned OOPP widths.
+(def (dflash-engine-on-prefill-chunk! (eng : dflash-block-engine)
+                                      (chunk-c0 : :fixnum) (chunk-cb : :fixnum)
+                                      (total-pf : :fixnum)) => :fixnum
+  (using (e eng :- dflash-block-engine)
+    (if (not e.has-weights?) 0
+      (begin
+        (%dflash-flush-stash! e)
+        (let-values (((nb _nc row-start ground-n rebased?)
+                      (dflash-chunk-ground-plan
+                        e.base-pos e.ctx-len chunk-c0 chunk-cb total-pf
+                        e.tap-rows-min e.tap-rows-max e.block-size e.max-ctx)))
+          (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
+          (if (fx<= ground-n 0) 0
+            (begin
+              (when rebased?
+                (set! e.ctx-len 0) (set! e.base-pos nb)
+                (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
+              (when (fx> ground-n 1)
+                (set! e.consec-blocks 0) (set! e.cooldown-rem 0))
+              (if (dflash-engine-ground-context-rows! eng #f ground-n row-start) ground-n 0))))))))
+
 ;; Ground remaining prefill prompt tail (`min(gap, last-tap-rows)`) in ONE CB, restoring `base-pos + ctx-len == kvPos`.
 (def (dflash-engine-sync-prefill-context! (eng : dflash-block-engine)) => :fixnum
   (using (e eng :- dflash-block-engine)
     (if (not e.has-weights?) 0
       (begin
         (%dflash-flush-stash! e)
-        (let ((kvp (:- (gpu-prog-pos e.prog) :fixnum)) (tr (fxmax 1 e.last-tap-rows)))
+        (let ((kvp (:- (gpu-prog-pos e.prog) :fixnum))
+              (tr  (if (and (fx> e.tap-rows-min 0) (fx= e.tap-rows-min e.tap-rows-max))
+                     e.tap-rows-min
+                     (if (fx> e.tap-rows-max 0) 0 (fxmax 1 e.last-tap-rows)))))
           (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
           (if (fx<= kvp 0) 0
             (let-values (((nb _nc row-start ground-n rebased?)
@@ -776,6 +813,7 @@
   (using (e eng :- dflash-block-engine)
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0)
+    (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
     (set! e.tap-sampled-epoch e.tap-write-epoch)
     (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.last-obs-ms 0.0))

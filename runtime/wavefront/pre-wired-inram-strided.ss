@@ -228,10 +228,12 @@
 (def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) (enc : graph-tape-encoder) tag
                     (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum) (lm? : :boolean) (akb : :fixnum)
                     (fl-root : :fixnum := +ir-q16-exact+) (fl-spec : :fixnum := +ir-q16-exact+) (kmin : :fixnum := 0))
-  (let* ((comp? (let ((cf (graph-tape-encoder-oopp-compacted-fn enc))) (and cf (cf))))
+  (let* ((comp? (graph-tape-oopp-compacted? enc))
          (rev   (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                      (object-state-revision (graph-tape-encoder-tape-state enc)))))
-    (if comp?
+    ;; Allow compacted decode/verify waves (`B <= 16`) to hit `ind-cache` with exact per-layer
+    ;; OOPP KV-pos patching (`graph-tape-patch-oopp-kv-pos!`), eliminating 40-layer cache thrash.
+    (if (and comp? (fx> B 16))
       #f
       (begin
         (when (or (not (eq? enc (pre-wired-inram-strided-ctx-ind-cache-enc ctx)))
@@ -245,7 +247,7 @@
                (planb (if (and (vector? rb) (fx> (vector-length rb) 1)) (vector-ref rb 1) -1))
                (mtmp (if (and (vector? rb) (fx> (vector-length rb) 3)) (vector-ref rb 3) -1))
                (ooppb (if (and (vector? rb) (fx> (vector-length rb) 8)) (vector-ref rb 8) -1)))
-          (list tag B op-start op-end lm? akb fl-root fl-spec kmin (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
+          (list tag B op-start op-end lm? akb fl-root fl-spec kmin comp? (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
                 tokb planb mtmp ooppb))))))
@@ -271,6 +273,8 @@
                   (if ent
                     (let ((u (vector-ref ent 0)))
                       (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
+                      (when (graph-tape-oopp-compacted? enc)
+                        (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
                       (values u (vector-ref ent 1)))
                     (let* ((p-coal (pre-wired-grouped-gemm-ctx-pso-coal gg))
                            (p-gu-v (pre-wired-grouped-gemm-ctx-pso-gu-v gg))
@@ -350,9 +354,13 @@
                                 (set! c (fx+ c 4)))))
                           (reverse segs))
                         (if (and ok-t? ckey)
-                          (let ((uc (make-u8vector (fx* (fx+ c 16) +dev-disp-bytes+) 0)))
+                          (let* ((uc  (make-u8vector (fx* (fx+ c 16) +dev-disp-bytes+) 0))
+                                 (p0v (list->u32vector (reverse p0)))
+                                 (p1v (list->u32vector (reverse p1))))
                             (subu8vector-move! u 0 (fx* c +dev-disp-bytes+) uc 0)
-                            (hash-put! ht ckey (vector uc c (list->u32vector (reverse p0)) (list->u32vector (reverse p1))))
+                            (when (or (not (graph-tape-oopp-compacted? enc))
+                                      (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
+                              (hash-put! ht ckey (vector uc c p0v p1v)))
                             (values uc c))
                           (values u c)))))))
       (set! (pre-wired-grouped-gemm-ctx-waves-count gg) (fx+ (pre-wired-grouped-gemm-ctx-waves-count gg) m))
@@ -388,6 +396,8 @@
                   (if ent
                     (let ((u (vector-ref ent 0)))
                       (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
+                      (when (graph-tape-oopp-compacted? enc)
+                        (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
                       (values u (vector-ref ent 1)))
                     (let* ((p-gu-v (if sp? (expert-slab-split-ind-table-pso-gu-ind-v ts) (expert-slab-ind-table-pso-gu-ind-v tf)))
                            (p-dn-v (if sp? (expert-slab-split-ind-table-pso-dn-ind-v ts) (expert-slab-ind-table-pso-dn-ind-v tf)))
@@ -471,9 +481,13 @@
                                    (set! cur (fx+ cur 2)))))))
                           (reverse segs))
                         (if (and ok-t? ckey)
-                          (let ((uc (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0)))
+                          (let* ((uc  (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0))
+                                 (p0v (list->u32vector (reverse p0)))
+                                 (p1v (list->u32vector (reverse p1))))
                             (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
-                            (hash-put! ht ckey (vector uc cur (list->u32vector (reverse p0)) (list->u32vector (reverse p1))))
+                            (when (or (not (graph-tape-oopp-compacted? enc))
+                                      (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
+                              (hash-put! ht ckey (vector uc cur p0v p1v)))
                             (values uc cur))
                           (values u cur)))))))
       (when (fx> ext-nd 0)

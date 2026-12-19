@@ -268,6 +268,7 @@
 
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
+    (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))
     (blind-gpu-dev-close! (gpu-program-dev prog))

@@ -23,7 +23,7 @@
         graph-tape-set-range-submit-hook! graph-tape-clear-range-submit-hook! graph-tape-has-range-submit-hook?
         graph-tape-set-oopp-moe-hook! graph-tape-clear-oopp-moe-hook! graph-tape-oopp-moe-hook graph-tape-append-raw-tape!
         graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
-        graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
+        graph-tape-set-oopp-kv-hooks! graph-tape-oopp-compacted? graph-tape-patch-oopp-kv-pos! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg! graph-tape-encode-oopp-op! graph-tape-encode-oopp-rmsnorm-override! graph-tape-submit-oopp-wave!
         graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range-raw! graph-tape-submit-range!)
 (def +gpu-disp-bytes+ 256)
 (def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
@@ -363,6 +363,7 @@
               (rp `(,H ,E ,K ,flags ,f0)) (mtmp (%rt-slot enc 3))
               (has-norm? (not (fx= (bitwise-and flags 1) 0)))
               (p1 (and (<= B 2) (%pso enc 1 "mg_router_proj_b1")))
+              (pa (and (>= B 16) (= (bitwise-and H 31) 0) (%pso enc 1 "mg_router_proj_amx_b")))
               (hr-buf (if has-norm? mtmp (%h-scratch b0))))
          (set! (graph-tape-encoder-last-E enc) E)
          (set! (graph-tape-encoder-last-k enc) eff-k)
@@ -370,13 +371,19 @@
          (when has-norm?
            (%emit-gxb-tg! enc col (%pso enc 1 "mg_router_norm_b") B 256
                           `((0 ,(%h-scratch b0)) (1 ,(%h-weight w1)) (2 ,mtmp 0)) `((3 . ,rp))))
-         (let ((bp (if p1
-                     (%emit-btg! enc col p1 (%ceil-div E 2) B 64
-                                 `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
-                                 `((5 . ,rp)) 0 -1)
-                     (%emit-btg! enc col (%pso enc 1 "mg_router_proj_b") (%ceil-div E 4) (%ceil-div B 8) 128
-                                 `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
-                                 `((5 . ,rp) (6 ,B)) 196 8))))
+         (let ((bp (cond
+                     (p1
+                      (%emit-btg! enc col p1 (%ceil-div E 2) B 64
+                                  `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
+                                  `((5 . ,rp)) 0 -1))
+                     (pa
+                      (%emit-btg! enc col pa (%ceil-div E 32) (%ceil-div B 32) 128
+                                  `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
+                                  `((5 . ,rp) (6 ,B)) 196 32))
+                     (else
+                      (%emit-btg! enc col (%pso enc 1 "mg_router_proj_b") (%ceil-div E 4) (%ceil-div B 8) 128
+                                  `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
+                                  `((5 . ,rp) (6 ,B)) 196 8)))))
            (tape-patch-record-batch-align! col (fx+ bp 104) (* H 4) 256))
          (let* ((rbuf (graph-tape-encoder-moe-rho-buf-id enc))
                 (opid (and oopp-router-imms (%pso enc 1 "mg_router_sel_oopp_b")))
@@ -554,11 +561,28 @@
                               `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))) `((3 ,u0) (4 ,u1) (5 ,B)))))
          (tape-patch-record-batch-mul! col (fx+ base 12) 1) (tape-patch-record-batch-mul! col (fx+ base 184) 1)))
       ((16) ;; PLE_GATE_CONV
-       (let ((base (%emit-btg! enc col (%pso enc 1 "mg_ple_gate_and_conv_b") u1 1 256
-                               `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
-                                 (3 ,(%h-weight w0)) (4 ,(%h-weight w1)) (5 ,(%h-weight w2)) (6 ,(%h-weight w3)) (7 ,(%h-scratch b3)))
-                               `((8 ,u0) (9 ,pos0) (10 ,u1) (11 ,u2) (12 ,B) (13 ,f0) (14 ,(u32vector-ref op 20))) 192)))
-         (tape-patch-record-pos! col (fx+ base 180))))
+       (let ((p-prep (and (fx>= B 32) (%pso enc 1 "mg_ple_gate_prep_b")))
+             (p-fir  (and (fx>= B 32) (%pso enc 1 "mg_ple_conv_fir_b")))
+             (p-com  (and (fx>= B 32) (%pso enc 1 "mg_ple_conv_hist_commit_b"))))
+         (if (and p-prep p-fir p-com)
+           (begin
+             (%emit-btg! enc col p-prep u1 B 256
+                         `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
+                           (3 ,(%h-weight w0)) (4 ,(%h-weight w1)) (5 ,(%h-weight w2)))
+                         `((6 ,u0) (7 ,u1) (8 ,B) (9 ,f0)) 184 -1)
+             (let ((bfir (%emit-btg! enc col p-fir u1 B 256
+                                     `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w3)) (3 ,(%h-scratch b3)))
+                                     `((4 ,u0) (5 ,pos0) (6 ,u1) (7 ,u2) (8 ,B) (9 ,(u32vector-ref op 20))) 192 -1)))
+               (tape-patch-record-pos! col (fx+ bfir 180)))
+             (let ((bcom (%emit-btg! enc col p-com u1 1 256
+                                     `((0 ,(%h-scratch b1)) (1 ,(%h-scratch b3)))
+                                     `((2 ,u0) (3 ,pos0) (4 ,u1) (5 ,u2) (6 ,B)) 192 0)))
+               (tape-patch-record-pos! col (fx+ bcom 180))))
+           (let ((base (%emit-btg! enc col (%pso enc 1 "mg_ple_gate_and_conv_b") u1 1 256
+                                   `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
+                                     (3 ,(%h-weight w0)) (4 ,(%h-weight w1)) (5 ,(%h-weight w2)) (6 ,(%h-weight w3)) (7 ,(%h-scratch b3)))
+                                   `((8 ,u0) (9 ,pos0) (10 ,u1) (11 ,u2) (12 ,B) (13 ,f0) (14 ,(u32vector-ref op 20))) 192)))
+             (tape-patch-record-pos! col (fx+ base 180))))))
       ((17) ;; GDN_CONV_SILU (`ro-flag`: 0=write, 1=ro-linear, 3=ro-tree)
        (let* ((ro-flag (cond ((= gdn-ro-mode 2) 3) ((= gdn-ro-mode 1) 1) (else 0)))
               (base (%emit-th! enc (%pso enc 1 "mg_gdn_conv1d_silu_b") u0 1 1 256 1 1
@@ -628,14 +652,34 @@
 
 (def (%enc-oopp-compacted? enc)
   (let ((fn (graph-tape-encoder-oopp-compacted-fn enc))) (and fn (fn))))
+(def (graph-tape-oopp-compacted? (enc : graph-tape-encoder)) => :boolean
+  (and (%enc-oopp-compacted? enc) #t))
 (def (%enc-patch-oopp-kv-pos! enc u p0-offs p1-offs)
   (let* ((lkv-fn (graph-tape-encoder-oopp-kv-pos-fn enc)) (al-fn (graph-tape-encoder-oopp-attn-lidx-fn enc))
          (lkv (and lkv-fn (lkv-fn))) (alidx (and al-fn (al-fn))))
     (when (and lkv alidx)
-      (let ((n0 (fxmin (u32vector-length p0-offs) (vector-length alidx)))
-            (n1 (fxmin (u32vector-length p1-offs) (vector-length alidx))))
-        (do ((i 0 (fx+ i 1))) ((fx>= i n0)) (%put-u32! u (u32vector-ref p0-offs i) (u32vector-ref lkv (vector-ref alidx i))))
-        (do ((i 0 (fx+ i 1))) ((fx>= i n1)) (%put-u32! u (u32vector-ref p1-offs i) (fx+ (u32vector-ref lkv (vector-ref alidx i)) 1)))))))
+      (let* ((na     (vector-length alidx))
+             (np0    (u32vector-length p0-offs))
+             (np1    (u32vector-length p1-offs))
+             ;; Layer-0 PLE (`op k=16`) prepends 1 logical `pos0` patch ahead of the `na` attention `qkv_prep` ops.
+             (p0-off (if (and (fx= np0 (fx+ na 1)) (fx= np1 na)) 1 0))
+             (n0     (fxmin (fxmax 0 (fx- np0 p0-off)) na))
+             (n1     (fxmin np1 na)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i n0))
+          (%put-u32! u (u32vector-ref p0-offs (fx+ i p0-off)) (u32vector-ref lkv (vector-ref alidx i))))
+        (do ((i 0 (fx+ i 1))) ((fx>= i n1))
+          (%put-u32! u (u32vector-ref p1-offs i) (fx+ (u32vector-ref lkv (vector-ref alidx i)) 1)))))))
+(def (graph-tape-patch-oopp-kv-pos! (enc : graph-tape-encoder) (u : :u8vector)
+                                    (p0-offs : :u32vector) (p1-offs : :u32vector)) => :boolean
+  (let* ((lkv-fn (graph-tape-encoder-oopp-kv-pos-fn enc)) (al-fn (graph-tape-encoder-oopp-attn-lidx-fn enc))
+         (lkv (and lkv-fn (lkv-fn))) (alidx (and al-fn (al-fn))))
+    (if (and lkv alidx
+             (let ((na  (vector-length alidx))
+                   (np0 (u32vector-length p0-offs))
+                   (np1 (u32vector-length p1-offs)))
+               (and (fx= np1 na) (or (fx= np0 na) (fx= np0 (fx+ na 1))))))
+      (begin (%enc-patch-oopp-kv-pos! enc u p0-offs p1-offs) #t)
+      #f)))
 
 ;; Direct single-CB OOPP wave emission primitives for `oopp-wave-planner.ss`.
 (def (graph-tape-begin-oopp-wave! (enc : graph-tape-encoder))
@@ -657,7 +701,7 @@
                      op B pos0 #f 0 0 0 oopp-rope? router-imms)
     (when ph
       ((cdr ph) op-i op B
-                (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
+                (lambda (pso gx gy gz bx by bz bufs imms . _extra) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
                 (lambda () (void))))))
 (def (graph-tape-encode-oopp-rmsnorm-override! (enc : graph-tape-encoder) (op-i : :fixnum) (src-buf : :fixnum) (B : :fixnum))
   (let ((op (%get-op enc op-i)))

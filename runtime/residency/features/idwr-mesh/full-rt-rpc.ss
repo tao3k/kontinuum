@@ -61,6 +61,7 @@
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert. cert-strictness-rank)
         "worker-acceleration-telemetry.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -543,7 +544,12 @@
                      (elen-fn (and rt-pre0 (lambda (w) (length (model-session-encode-chat-tokens rt-pre0 w think-val))))))
                 (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                   (set! turns-str eff-turns)))
-              (let-values (((ntoks saved-toks) (parameterize ((current-enable-thinking? think-val)) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str))))
+              (let-values (((ntoks saved-toks)
+                            (let* ((rt0 (full-rt-worker-ctx-rt st))
+                                   (dfh (and rt0 (full-rt-wave-session-dflash-post-chunk-hook (model-session-graph rt0)))))
+                              (parameterize ((current-enable-thinking? think-val)
+                                             (current-oopp-post-chunk-hook dfh))
+                                (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
                        (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st)))
