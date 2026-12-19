@@ -1062,6 +1062,56 @@ module prefill_roofline_and_decode_velocity_spec {
     }
   }
 
+  // Action 17: Round-13 Server-Purity, Adapter-Isolation, & DFlash Monotone Softcap Cutoff Guards
+  action runRound13ServerPurityAndSoftcapCutoffGuards = {
+    nondet verdictIdx = oneOf(Set(0, 1, 2, 3)) // 0=noActive, 1=rejected, 2=coldTainted, 3=hotSafe
+    nondet kFr = oneOf(Set(8192, 16384, 32768, 65536))
+    nondet softcapM = oneOf(Set(30000, 50000))
+    nondet cCutAbsM = oneOf(Set(1000, 19000, 29980, 30000, 35000))
+    val httpStatus =
+      if (verdictIdx == 3) 200
+      else if (verdictIdx == 0) 503
+      else 422
+    val statusDomainOk = (httpStatus == 200) or (httpStatus == 422) or (httpStatus == 503)
+    val interiorSafe = (softcapM > 0) and (cCutAbsM * 10000 < softcapM * 9995)
+    val poleBlockedOk = if (cCutAbsM >= softcapM) not(interiorSafe) else true
+    val tailUlpOk = kFr <= 65536
+    val r14Bad = not (statusDomainOk and poleBlockedOk and tailUlpOk)
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r14Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
   action step = any {
     runGroupedGemmWave,
     runHcGdnMoeOoppPrefill,
@@ -1079,6 +1129,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound11AdaptiveZeroHardcodeGuards,
     runRound12InramDflashAndAdaptiveOverramGuards,
     runRound13RecurrentPrewarmPureTauAndMirrorGuards,
+    runRound13ServerPurityAndSoftcapCutoffGuards,
     resetSession,
   }
 

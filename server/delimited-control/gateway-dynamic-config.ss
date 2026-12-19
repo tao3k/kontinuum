@@ -32,6 +32,8 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamic-config-runtime)
         :tao3k/kontinuum/server/wire/route-contract
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+                 runtime-graph-admin-try-http-route!)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
@@ -379,23 +381,24 @@
           (cons "403 Forbidden"
                 (hash ("ok" #f)
                       ("error" "admin_required")))
-          (let ((rt (and (object? gw) (.has? gw dynamic-config) (.@ gw dynamic-config))))
-            (if (not (dynamic-config-runtime? rt))
-              (cons "503 Service Unavailable"
-                    (hash ("ok" #f)
-                          ("error" "dynamic_config_not_attached")))
-              (let ((dispatch (make-dynamic-config-http-dispatch rt)))
-                (call-with-values
-                  (lambda () (dispatch method path body))
-                  (lambda res
-                    (if (or (null? res) (not (car res)))
-                      (cons "404 Not Found"
-                            (hash ("ok" #f) ("error" "config_route_not_found")))
-                      (let ((code      (car res))
-                            (resp-json (caddr res)))
-                        (when (and (fixnum? code) (fx= code 200))
-                          (delimited-gateway-sync-config-snapshot! gw))
-                        (cons (%status-line-for-http-code code) resp-json)))))))))))))
+          (or (runtime-graph-admin-try-http-route! gw method path body)
+              (let ((rt (and (object? gw) (.has? gw dynamic-config) (.@ gw dynamic-config))))
+                (if (not (dynamic-config-runtime? rt))
+                  (cons "503 Service Unavailable"
+                        (hash ("ok" #f)
+                              ("error" "dynamic_config_not_attached")))
+                  (let ((dispatch (make-dynamic-config-http-dispatch rt)))
+                    (call-with-values
+                      (lambda () (dispatch method path body))
+                      (lambda res
+                        (if (or (null? res) (not (car res)))
+                          (cons "404 Not Found"
+                                (hash ("ok" #f) ("error" "config_route_not_found")))
+                          (let ((code      (car res))
+                                (resp-json (caddr res)))
+                            (when (and (fixnum? code) (fx= code 200))
+                              (delimited-gateway-sync-config-snapshot! gw))
+                            (cons (%status-line-for-http-code code) resp-json))))))))))))))
 
 ;; ---- Native `:std/actor` Supervised Dynamic-Config Control Actor ----
 ;; Owns live `/v1/admin/config/*` mutations serially through the typed

@@ -10,6 +10,7 @@
 ;;;   5. `dflash-chunk-ground-plan` multi-chunk continuity & misaligned-OOPP-tap refusal
 
 (import :std/test
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
@@ -19,6 +20,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles
@@ -42,7 +44,9 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
-        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes)
+        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -593,6 +597,10 @@
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/runtime-graph-admin/adapter.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/dynamic-config-admin/adapter.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/full-rt-rpc.ss"
                                         '(32768 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/wavefront/continuation-batch.ss"
@@ -694,4 +702,84 @@
             (bw-ov (hybrid-router-resolve-adaptive-bw-mb-s 175000 6250 4000 16384)))
         (check (fx< bw16 bw32) => #t)
         (check (fx< bw32 bw128) => #t)
-        (check bw-ov => 175000)))))
+        (check bw-ov => 175000)))
+
+    (test-case "Round-13: Server-Purity AST Gate, Runtime HTTP-Leak Elimination, Shared Feature Reuse & DFlash Softcap Cutoff (RED-NEG-PRDV-66A..69A)"
+      ;; 1. Static Source-AST HTTP Server Core Purity Gate (`RED-NEG-PRDV-66A`):
+      ;;    `server/idwr-mesh/mesh-gateway-routes.ss` MUST NOT directly import runtime-module-graph,
+      ;;    dynamic-config, std/protocols/syntax, or host-os-probe-port-capability!
+      (let* ((read-forms
+               (lambda (rel-path)
+                 (call-with-input-file rel-path
+                   (lambda (p)
+                     (let lp ((acc '()))
+                       (let ((x (read p)))
+                         (if (eof-object? x) (reverse acc) (lp (cons x acc)))))))))
+             (collect-import-syms
+               (lambda (forms)
+                 (let walk ((node forms) (acc '()))
+                   (cond
+                     ((and (pair? node) (eq? (car node) 'import))
+                      (let w2 ((n (cdr node)) (a acc))
+                        (cond
+                          ((symbol? n) (cons (symbol->string n) a))
+                          ((pair? n) (w2 (cdr n) (w2 (car n) a)))
+                          (else a))))
+                     ((pair? node) (walk (cdr node) (walk (car node) acc)))
+                     (else acc)))))
+             (gw-imps (collect-import-syms (read-forms "server/idwr-mesh/mesh-gateway-routes.ss")))
+             (any-imp-has?
+               (lambda (imps needle)
+                 (let lp ((xs imps))
+                   (cond
+                     ((null? xs) #f)
+                     ((str-find-sub (car xs) needle) #t)
+                     (else (lp (cdr xs))))))))
+        (check (any-imp-has? gw-imps "runtime-module-graph") => #f)
+        (check (any-imp-has? gw-imps "runtime/config/dynamic-config") => #f)
+        (check (any-imp-has? gw-imps "std/protocols/syntax") => #f)
+        (check (any-imp-has? gw-imps "host-os-probe-port-capability") => #f)
+        (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/adapter") => #t)
+        ;; 2. Static Source-AST Runtime Domain HTTP-Purity Gate (`RED-NEG-PRDV-67A`):
+        ;;    `runtime/residency/features/idwr-mesh/runtime-module-graph.ss` MUST NOT define/export
+        ;;    `idwr-plan->json-hash` or embed HTTP status codes `422` / `503`!
+        (let ((rmg-forms (read-forms "runtime/residency/features/idwr-mesh/runtime-module-graph.ss")))
+          (check (%sexp-contains? rmg-forms 'idwr-plan->json-hash) => #f)
+          (check (%sexp-contains? rmg-forms 422) => #f)
+          (check (%sexp-contains? rmg-forms 503) => #f)))
+      ;; 3. Pure domain `idwr-runtime-graph-hot-reload-check` returns 4 pure values, and
+      ;;    `runtime-graph-hot-reload-verdict->http` maps all 4 verdicts totally in server feature layer.
+      (let* ((specs (build-idwr-runtime-module-specs
+                      inram-strided?: #t uma-ceiling-mib: 32768 os-floor-mib: 6144
+                      spine-mib: 2600 emuu-cap-mib: 240 routed-full-mib: 16000)))
+        (let-values (((ok? plan) (eval-feature-module-graph specs)))
+          (check ok? => #t)
+          (publish-active-idwr-runtime-module-plan! plan)
+          (let-values (((v-ok g-ok p-ok t-ok) (idwr-runtime-graph-hot-reload-check specs)))
+            (check v-ok => 'hot-reload-safe)
+            (check (fx> g-ok 0) => #t)
+            (check (feature-module-plan? p-ok) => #t)
+            (check t-ok => '())
+            (let ((http-ok   (runtime-graph-hot-reload-verdict->http v-ok g-ok p-ok t-ok))
+                  (http-503  (runtime-graph-hot-reload-verdict->http 'no-active-plan 0 #f '()))
+                  (http-422r (runtime-graph-hot-reload-verdict->http 'candidate-rejected g-ok 'bad-assert '()))
+                  (http-422c (runtime-graph-hot-reload-verdict->http 'cold-option-tainted g-ok p-ok '(stratum2-regime))))
+              (check (car http-ok)   => "200 OK")
+              (check (car http-503)  => "503 Service Unavailable")
+              (check (car http-422r) => "422 Unprocessable Entity")
+              (check (car http-422c) => "422 Unprocessable Entity")))
+          ;; 4. Shared single-adapter reuse across BOTH `Server.IdwrMesh` AND `Server.DelimitedControl`!
+          (let* ((dc-st (delimited-gateway-handle-config-route! #f "GET /v1/admin/config/runtime-graph/status HTTP/1.1" "" ""))
+                 (dc-pl (delimited-gateway-handle-config-route! #f "POST /v1/admin/config/runtime-graph/plan HTTP/1.1"
+                          "{\"uma_ceiling_mib\":32768,\"os_floor_mib\":6144,\"spine_mib\":2600,\"emuu_cap_mib\":240,\"routed_full_mib\":16000}" "")))
+            (check (car dc-st) => "200 OK")
+            (check (hash-get (cdr dc-st) "has_active_plan") => #t)
+            (check (car dc-pl) => "200 OK")
+            (check (hash-get (cdr dc-pl) "stratum2_regime") => "inram-strided"))))
+      ;; 5. DFlash Exact Monotonic Softcap Inverse Cutoff AST verification (`RED-NEG-PRDV-68A..69A`):
+      ;;    `DFlashBlockTopKEntropyOp.` emits interior-guarded `lv_cut` / `c_cut` / `r_cut` before `tanh()`.
+      (let ((ast ((.@ DFlashBlockTopKEntropyOp. .emit-ast) MetalTileLowering.)))
+        (check (%sexp-contains? ast 'lv_cut) => #t)
+        (check (%sexp-contains? ast 'c_cut) => #t)
+        (check (%sexp-contains? ast 'r_cut) => #t)
+        (check (%sexp-contains? ast 0.9995) => #t)))))

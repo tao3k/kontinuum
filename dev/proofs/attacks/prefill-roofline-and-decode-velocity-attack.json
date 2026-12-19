@@ -416,6 +416,30 @@
       "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
       "theorem": "round12_concrete_witnesses_sound",
       "description": "Cloning only run-lm?=#f entries during bijective stage-slot=0->1 handle rebinding leaves the final 4K/8K prefill tail chunk (run-lm?=#t on stage-slot=1) uncached and leaks (nLayers+1) Turn-0 misses; cloning both interior and tail prefill entries achieves exact 0-miss double-buffered prefill closure."
+    },
+    {
+      "id": "RED-NEG-PRDV-66A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Embedding runtime module-graph planning, OS UMA telemetry probing, or NixOS feature-graph evaluation directly inside HTTP server core (mesh-gateway-routes.ss) conflates HTTP transport with domain integration; all integration and adapters (even thin ones) must live under server/*/features/ (runtime-graph-admin & dynamic-config-admin) and be enforced statically by the AST purity gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-67A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Returning raw HTTP status codes (200/422/503) or HTTP JSON error dictionaries from runtime/residency/features/idwr-mesh/runtime-module-graph.ss leaks server wire concerns into the pure runtime domain layer; runtime must return pure domain verdicts (no-active-plan, candidate-rejected, cold-option-tainted, hot-reload-safe) and map them to HTTP exclusively inside server/idwr-mesh/features/runtime-graph-admin/adapter.ss."
+    },
+    {
+      "id": "RED-NEG-PRDV-68A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_monotone_softcap_cutoff_exact_sound",
+      "description": "Evaluating transcendental tanh(lv / softcap) across all 262,144 logits in mg_dflash_block_topk_entropy_b Pass 2 before checking the tail cutoff wastes GPU cycles on >95% sub-ULP logits; precomputing the exact monotone inverse cutoff lv_cut = softcap * atanh((m - 30) / softcap) skips both tanh() and exp() for all lv <= lv_cut while preserving exact 0-ULP Top-2 and Shannon entropy (< 0.1 ULP tail bound for K_fr <= 65536)."
+    },
+    {
+      "id": "RED-NEG-PRDV-69A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_monotone_softcap_cutoff_exact_sound",
+      "description": "Computing atanh((m - 30) / softcap) without an interior domain guard |c_cut| < 0.9995 * softcap risks NaN/Inf at the +/-1 pole when m - 30 <= -softcap; failing back to lv_cut = -1e30 outside the interior domain guarantees pole-free lossless evaluation for every softcap > 0."
     }
   ]
 }

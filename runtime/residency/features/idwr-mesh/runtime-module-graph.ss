@@ -91,7 +91,6 @@
   idwr-plan-cbf-margin-mib
   idwr-plan-hot-reload-safe?
   idwr-plan->summary-alist
-  idwr-plan->json-hash
   IdwrRuntimeModuleGraph.)
 
 ;; Strictly dimensionless ratios & architectural constants (`constant_hardcode_always_refuted`):
@@ -302,7 +301,7 @@
        (warm-pb : :fixnum) (tail-len : :fixnum := +idwr-oopp-tail-len+)) => :boolean
   (and inram? oopp? (fx<= warm-pb tail-len)))
 
-;; Pure Lean-bound HTTP hot-reload-check decision (`live_runtime_graph_hot_reload_diff_sound`):
+;; Pure Lean-bound domain hot-reload-check decision (`live_runtime_graph_hot_reload_diff_sound`):
 ;; returns `'no-active-plan | 'candidate-rejected | 'cold-option-tainted | 'hot-reload-safe`.
 (def (idwr-runtime-graph-hot-reload-decision
        (has-active? : :boolean) (eval-ok? : :boolean) (tainted-count : :fixnum)) => :symbol
@@ -326,37 +325,20 @@
 (def (active-idwr-runtime-module-plan-gen) => :fixnum
   (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire)))
 
+;; Pure transport-agnostic hot-reload evaluator (`server_purity_and_adapter_isolation_sound`):
+;; returns `(values verdict active-gen plan-or-reason tainted-keys)` with ZERO HTTP status codes
+;; or wire-format JSON dicts inside `runtime/`.
 (def (idwr-runtime-graph-hot-reload-check (candidate-specs : :list))
   (let ((cur (active-idwr-runtime-module-plan))
         (gen (active-idwr-runtime-module-plan-gen)))
     (if (not (feature-module-plan? cur))
-      (values 'no-active-plan 503
-              (list->hash-table '(("ok" . #f) ("error" . "no_active_runtime_plan") ("hot_reload_safe" . #f))))
+      (values 'no-active-plan gen #f '())
       (let-values (((ok? cand) (eval-feature-module-graph candidate-specs)))
         (if (not ok?)
-          (values 'candidate-rejected 422
-                  (list->hash-table
-                    `(("ok" . #f)
-                      ("hot_reload_safe" . #f)
-                      ("active_gen" . ,gen)
-                      ("error" . "runtime_module_graph_rejected")
-                      ("detail" . ,(with-output-to-string
-                                     (lambda () (write (feature-module-plan-error-reason cand))))))))
+          (values 'candidate-rejected gen (feature-module-plan-error-reason cand) '())
           (let* ((tainted (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ cur cand))
                  (dec     (idwr-runtime-graph-hot-reload-decision #t #t (length tainted))))
-            (if (eq? dec 'hot-reload-safe)
-              (let ((h (idwr-plan->json-hash cand)))
-                (hash-put! h "active_gen" gen)
-                (hash-put! h "hot_reload_safe" #t)
-                (hash-put! h "cold_option_tainted" '())
-                (values dec 200 h))
-              (values dec 422
-                      (list->hash-table
-                        `(("ok" . #f)
-                          ("hot_reload_safe" . #f)
-                          ("active_gen" . ,gen)
-                          ("error" . "cold_option_tainted")
-                          ("cold_option_tainted" . ,(map symbol->string tainted))))))))))))
+            (values dec gen cand tainted)))))))
 
 ;; Build the canonical NixOS-style list of `feature-module-spec` declarations for
 ;; ANY host & model: every omitted hardware budget (`#f`) is probed live from the OS
@@ -798,30 +780,6 @@
     (stratum2-hot-core-mib . ,(idwr-plan-hot-core-mib plan))
     (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
     (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))))
-
-(def (idwr-plan->json-hash (plan : feature-module-plan))
-  (list->hash-table
-    `(("ok"                       . ,(feature-module-plan-assertions-ok? plan))
-      ("enabled_modules"          . ,(map symbol->string (feature-module-plan-enabled-ids plan)))
-      ("aux_drafter_kind"         . ,(symbol->string (idwr-plan-aux-drafter-kind plan)))
-      ("prefill_chunk_cap"        . ,(idwr-plan-prefill-chunk-cap plan))
-      ("warm_prime_batch"         . ,(idwr-plan-warm-prime-batch plan))
-      ("effective_warm_prime_batch" . ,(idwr-plan-effective-warm-prime-batch plan))
-      ("oopp_compile_only_prewarm"  . ,(idwr-plan-oopp-compile-only-prewarm? plan))
-      ("min_verify_gg_batch"        . ,(idwr-plan-min-verify-gg-batch plan))
-      ("fisher_boundary_cap"        . ,(idwr-plan-fisher-boundary-cap plan))
-      ("fisher_middle_cap"          . ,(idwr-plan-fisher-middle-cap plan))
-      ("warm_full_splitk"         . ,(idwr-plan-warm-full-splitk? plan #f))
-      ("decouple_slab_cert_bridge" . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
-      ("prewarm_oopp_compacted"   . ,(idwr-plan-prewarm-oopp-compacted? plan))
-      ("legacy_slab_reconcile"    . ,(idwr-plan-legacy-slab-reconcile? plan))
-      ("stratum2_regime"          . ,(symbol->string (idwr-plan-stratum2-regime plan)))
-      ("stratum2_hot_core_mib"    . ,(idwr-plan-hot-core-mib plan))
-      ("stratum2_staging_mib"     . ,(idwr-plan-staging-mib plan))
-      ("engram_resident_mib"      . ,(:- (feature-module-plan-option plan 'engram-resident-mib 0) :fixnum))
-      ("emuu_cap_mib"             . ,(:- (feature-module-plan-option plan 'emuu-cap-mib 240) :fixnum))
-      ("cbf_margin_mib"           . ,(idwr-plan-cbf-margin-mib plan))
-      ("cold_topology_options"    . ,(map symbol->string +idwr-cold-topology-options+)))))
 
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph

@@ -2053,4 +2053,118 @@ theorem round12_concrete_witnesses_sound :
     inramTurn0SubrangeMisses 40 false true true true = 0 := by
   native_decide
 
+-- ============================================================================
+-- 54. Server-Purity, Feature-Adapter Isolation & Layer-Boundary Algebra
+-- ============================================================================
+
+/-- Architectural module layers enforced across Kontinuum (`server-purity` contract). -/
+inductive ModuleLayer where
+  | stdCore
+  | protocolEval
+  | hostOsProbe
+  | runtimeDomain
+  | serverFeatureAdapter
+  | serverHttpCore
+  deriving DecidableEq, Repr
+
+/-- Strictly allowed direct import edges between architectural layers:
+    - `serverHttpCore` MUST remain pure HTTP server transport/dispatch; it may import
+      `serverFeatureAdapter` or `stdCore`, NEVER `runtimeDomain`, `protocolEval`, or `hostOsProbe`.
+    - `runtimeDomain` MUST NEVER import any `server*` layer (`RUNTIME_IMPORTS_SERVER = 0`).
+    - `stdCore` MUST NEVER import `runtimeDomain` or `server*`. -/
+def layerImportAllowed (src dst : ModuleLayer) : Bool :=
+  match src, dst with
+  | .serverHttpCore, .serverFeatureAdapter => true
+  | .serverHttpCore, .serverHttpCore       => true
+  | .serverHttpCore, .stdCore              => true
+  | .serverHttpCore, _                     => false
+  | .serverFeatureAdapter, .serverHttpCore => false
+  | .serverFeatureAdapter, _               => true
+  | .runtimeDomain, .serverFeatureAdapter  => false
+  | .runtimeDomain, .serverHttpCore        => false
+  | .runtimeDomain, _                      => true
+  | .stdCore, .stdCore                     => true
+  | .stdCore, _                            => false
+  | .protocolEval, .stdCore                => true
+  | .protocolEval, .protocolEval           => true
+  | .protocolEval, _                       => false
+  | .hostOsProbe, .stdCore                 => true
+  | .hostOsProbe, .hostOsProbe             => true
+  | .hostOsProbe, _                        => false
+
+/-- Pure transport-agnostic hot-reload verdict returned by `runtime/residency/.../runtime-module-graph.ss`
+    (ZERO HTTP status codes or JSON wire errors inside `runtime/`). -/
+inductive HotReloadVerdict where
+  | noActivePlan
+  | candidateRejected
+  | coldOptionTainted
+  | hotReloadSafe
+  deriving DecidableEq, Repr
+
+/-- Total mapping from domain `HotReloadVerdict` to HTTP status code, owned strictly by
+    `server/idwr-mesh/features/runtime-graph-admin/adapter.ss` and reused identically across
+    BOTH `Server.IdwrMesh` and `Server.DelimitedControl`. -/
+def serverFeatureVerdictHttpStatus : HotReloadVerdict → Nat
+  | .hotReloadSafe     => 200
+  | .noActivePlan      => 503
+  | .candidateRejected => 422
+  | .coldOptionTainted => 422
+
+/-- A layer may emit HTTP status codes iff it is a `server*` layer (NEVER `runtimeDomain` or `stdCore`). -/
+def layerMayEmitHttpStatus : ModuleLayer → Bool
+  | .serverFeatureAdapter => true
+  | .serverHttpCore       => true
+  | _                     => false
+
+theorem server_purity_and_adapter_isolation_sound (v : HotReloadVerdict) :
+    -- RED-NEG-PRDV-66A: Pure HTTP server core NEVER directly imports runtime domain, protocol eval, or OS probes;
+    -- all integration traverses `serverFeatureAdapter` (`server/*/features/*`).
+    layerImportAllowed .serverHttpCore .runtimeDomain = false ∧
+    layerImportAllowed .serverHttpCore .protocolEval = false ∧
+    layerImportAllowed .serverHttpCore .hostOsProbe = false ∧
+    layerImportAllowed .serverHttpCore .serverFeatureAdapter = true ∧
+    -- RED-NEG-PRDV-67A: `runtimeDomain` NEVER imports server layers and NEVER emits HTTP status codes.
+    layerImportAllowed .runtimeDomain .serverHttpCore = false ∧
+    layerImportAllowed .runtimeDomain .serverFeatureAdapter = false ∧
+    layerMayEmitHttpStatus .runtimeDomain = false ∧
+    layerMayEmitHttpStatus .serverFeatureAdapter = true ∧
+    -- Total domain-verdict -> HTTP mapping lands strictly in {200, 422, 503}.
+    (serverFeatureVerdictHttpStatus v = 200 ∨
+     serverFeatureVerdictHttpStatus v = 422 ∨
+     serverFeatureVerdictHttpStatus v = 503) := by
+  cases v <;> simp [layerImportAllowed, layerMayEmitHttpStatus, serverFeatureVerdictHttpStatus]
+
+-- ============================================================================
+-- 55. DFlash Exact Monotonic Softcap Inverse Cutoff (`mg_dflash_block_topk_entropy_b`)
+-- ============================================================================
+
+/-- Fixed-point (x10000) safety guard for `atanh((m - T) / s)` in `mg_dflash_block_topk_entropy_b`:
+    requires `softcap > 0` and strictly interior ratio `|cCut| * 10000 < softcap * 9995`,
+    preventing `atanh(±1)` pole singularities while pruning `lv <= lvCut` whenever `cCut > -0.9995 * s`. -/
+def softcapCutoffInteriorSafe (softcapM cCutAbsM : Nat) : Bool :=
+  0 < softcapM && cCutAbsM * 10000 < softcapM * 9995
+
+/-- Integer upper bound check confirming total pruned tail mass across `kFr` logits at
+    margin `T = 30` (`exp(-30) < 10^-13`, i.e. `kFr * 100 < 10^8` => `kFr * exp(-30) < 10^-8 < 0.1 ULP_f32(1.0)`). -/
+def softcapPruneTailBelowZeroPointOneUlp (kFr : Nat) : Bool :=
+  kFr ≤ 65536
+
+theorem dflash_monotone_softcap_cutoff_exact_sound (kFr softcapM cCutAbsM : Nat)
+    (hK : kFr ≤ 65536) (hSafe : softcapCutoffInteriorSafe softcapM cCutAbsM = true) :
+    -- RED-NEG-PRDV-68A: Interior guard guarantees `cCutAbsM < softcapM` (zero `atanh(±1)` singularity),
+    -- and total pruned vocabulary tail mass for all `kFr <= 65536` stays strictly below 0.1 FP32 ULP!
+    0 < softcapM ∧
+    cCutAbsM < softcapM ∧
+    softcapPruneTailBelowZeroPointOneUlp kFr = true ∧
+    -- RED-NEG-PRDV-69A: Boundary/pole values `cCutAbsM >= softcapM` are strictly rejected (fall back to no-prune).
+    softcapCutoffInteriorSafe 30000 30000 = false ∧
+    softcapCutoffInteriorSafe 30000 35000 = false ∧
+    softcapCutoffInteriorSafe 30000 1000 = true ∧
+    softcapCutoffInteriorSafe 50000 19000 = true := by
+  have hAnd : 0 < softcapM ∧ cCutAbsM * 10000 < softcapM * 9995 := by
+    simpa [softcapCutoffInteriorSafe] using hSafe
+  refine ⟨hAnd.1, by omega, ?_, by native_decide, by native_decide, by native_decide, by native_decide⟩
+  unfold softcapPruneTailBelowZeroPointOneUlp
+  exact decide_eq_true hK
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

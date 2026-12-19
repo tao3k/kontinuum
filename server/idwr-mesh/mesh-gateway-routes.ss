@@ -12,37 +12,15 @@
 
 (export mesh-gateway-handle-emmu-route!
         mesh-gateway-handle-dynamic-config-route!
-        coordinator-runtime-graph-status-response
         mesh-gateway-handle-chat-route!
         mesh-gateway-handle-client!
         start-mesh-gateway-http!
         stop-mesh-gateway-http!
         mesh-gateway-routes-fault-count reset-mesh-gateway-routes-fault-count!)
 
-(import (only-in :clan/poo/object .@ .has? object?)
-        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
-                 dynamic-config-runtime?
-                 make-dynamic-config-http-dispatch)
-        (only-in :tao3k/kontinuum/std/protocols/syntax
-                 eval-feature-module-graph
-                 feature-module-plan?
-                 feature-module-plan-option
-                 feature-module-plan-enabled?
-                 feature-module-plan-error-reason)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-                 host-os-detailed-memory-telemetry
-                 host-memory-telemetry-total-ram-mib
-                 host-memory-telemetry-gpu-working-set-cap-mib)
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
-                 build-idwr-runtime-module-specs
-                 adaptive-os-floor-mib
-                 adaptive-emuu-cap-mib
-                 adaptive-ratio-mib
-                 four-stratum-use-inram?
-                 active-idwr-runtime-module-plan
-                 active-idwr-runtime-module-plan-gen
-                 idwr-runtime-graph-hot-reload-check
-                 idwr-plan->json-hash)
+(import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/dynamic-config-admin/adapter
+                 dynamic-config-admin-handle-route!)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
@@ -92,151 +70,10 @@
     ((422) "422 Unprocessable Entity")
     (else  "400 Bad Request")))
 
-;; Pure Lean-bound two-process coordinator `runtime-graph/status` response builder
-;; (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
-;; serves `200 OK` from in-process active plan OR mirrored remote worker `"runtime_graph"`
-;; telemetry (zero duplicate silos, zero `runtime -> server` reverse deps), and fails
-;; closed `503 Service Unavailable` when neither is published.
-(def (coordinator-runtime-graph-status-response cur-plan (active-gen : :fixnum) remote-mirror-ht)
-  (cond
-    ((feature-module-plan? cur-plan)
-     (let ((h (idwr-plan->json-hash cur-plan)))
-       (hash-put! h "has_active_plan" #t)
-       (hash-put! h "active_gen" active-gen)
-       (hash-put! h "source" "in-process")
-       (cons "200 OK" h)))
-    ((hash-table? remote-mirror-ht)
-     (let ((h (make-hash-table)))
-       (hash-for-each (lambda (k v) (hash-put! h k v)) remote-mirror-ht)
-       (hash-put! h "ok" #t)
-       (hash-put! h "has_active_plan" #t)
-       (hash-put! h "source" "remote-worker")
-       (cons "200 OK" h)))
-    (else
-     (cons "503 Service Unavailable"
-           (list->hash-table
-             '(("ok" . #f) ("error" . "no_active_runtime_plan") ("has_active_plan" . #f)))))))
-
-;; Admin-gated `/v1/admin/config/*` route dispatcher bridged directly into `Runtime.config`.
-;; On any successful mutation (`200 OK`), immediately syncs the gateway's active model catalog.
+;; Pure HTTP server route delegation into `Server.IdwrMesh` feature `dynamic-config-admin`
+;; (zero direct runtime/protocol/OS-probe logic inside HTTP server core).
 (def (mesh-gateway-handle-dynamic-config-route! gw rl body auth)
-  (let* ((parts  (string-split rl #\space))
-         (method (if (pair? parts) (car parts) ""))
-         (path   (if (and (pair? parts) (pair? (cdr parts))) (cadr parts) "")))
-    (if (not (and (fx>= (string-length path) 16)
-                  (string=? (substring path 0 16) "/v1/admin/config")))
-      #f
-      (let ((is-admin? (and (list? auth)
-                            (let ((p (assoc 'is-admin auth)))
-                              (and p (cdr p) #t)))))
-        (if (not is-admin?)
-          (cons "403 Forbidden"
-                (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-          (cond
-            ((and (string=? method "GET")
-                  (string=? path "/v1/admin/config/runtime-graph/status"))
-             ;; Live published active Four-Stratum runtime module graph plan (`0` duplicate silos),
-             ;; mirroring remote worker `"runtime_graph"` on 0-MB-GPU two-process `idwr-sse` coordinators.
-             (let* ((cur (active-idwr-runtime-module-plan))
-                    (gen (active-idwr-runtime-module-plan-gen))
-                    (rem (and (not (feature-module-plan? cur))
-                              (object? gw)
-                              (.has? gw last-accel-telem-atomic)
-                              (let ((ac (atomic-box-ref (.@ gw last-accel-telem-atomic) (memory-order acquire))))
-                                (and (hash-table? ac) (hash-get ac "runtime_graph"))))))
-               (coordinator-runtime-graph-status-response cur gen rem)))
-            ((and (string=? method "POST")
-                  (or (string=? path "/v1/admin/config/runtime-graph/plan")
-                      (string=? path "/v1/admin/config/runtime-graph/hot-reload-check")))
-             ;; Unified NixOS-style POO Open-Recursion Four-Stratum dry-run planner &
-             ;; transitive cold-taint hot-reload diff verifier (`live_runtime_graph_hot_reload_diff_sound`).
-             (let* ((hr?      (string=? path "/v1/admin/config/runtime-graph/hot-reload-check"))
-                    (cur      (and hr? (active-idwr-runtime-module-plan)))
-                    (obj      (if (and (string? body) (fx> (string-length body) 0))
-                                (with-catch (lambda (_e) (make-hash-table)) (lambda () (http-json-parse body)))
-                                (make-hash-table)))
-                    (gfix     (lambda (k d)
-                                (let ((v (and (hash-table? obj) (hash-get obj k))))
-                                  (if (fixnum? v) (:- v :fixnum) d))))
-                    (gbool    (lambda (k d)
-                                (if (and (hash-table? obj) (hash-key? obj k))
-                                  (let ((v (hash-get obj k)))
-                                    (if (boolean? v) v d))
-                                  d)))
-                    (cur-opt  (lambda (sym d)
-                                (if (feature-module-plan? cur)
-                                  (let ((v (feature-module-plan-option cur sym d)))
-                                    (if (fixnum? v) (:- v :fixnum) d))
-                                  d)))
-                    (cur-en?  (lambda (sym d)
-                                (if (feature-module-plan? cur)
-                                  (feature-module-plan-enabled? cur sym)
-                                  d)))
-                    (tel      (host-os-detailed-memory-telemetry))
-                    (live-uma (fxmax 2048 (host-memory-telemetry-total-ram-mib tel)))
-                    (live-gc  (fxmax 0 (host-memory-telemetry-gpu-working-set-cap-mib tel)))
-                    (uma-mib  (gfix "uma_ceiling_mib" (cur-opt 'uma-ceiling-mib live-uma)))
-                    (os-fl    (gfix "os_floor_mib"    (cur-opt 'os-floor-mib (adaptive-os-floor-mib uma-mib live-gc))))
-                    (sp-mib   (gfix "spine_mib"       (cur-opt 'spine-mib (adaptive-ratio-mib uma-mib 800))))
-                    (em-mib   (gfix "emuu_cap_mib"    (cur-opt 'emuu-cap-mib (adaptive-emuu-cap-mib uma-mib))))
-                    (rt-mib   (gfix "routed_full_mib" (cur-opt 'routed-full-mib (adaptive-ratio-mib uma-mib 5000))))
-                    (en-mib   (gfix "engram_disk_mib" (cur-opt 'engram-disk-mib 0)))
-                    (n-lays   (gfix "n_layers"        40))
-                    (n-exps   (gfix "n_experts"       128))
-                    (top-k    (gfix "top_k"           8))
-                    (auto-ir? (four-stratum-use-inram? uma-mib os-fl sp-mib em-mib rt-mib))
-                    (ir?      (gbool "inram_strided" auto-ir?))
-                    (specs    (build-idwr-runtime-module-specs
-                                inram-strided?: ir?
-                                oopp-enabled?: (gbool "oopp_enabled" (cur-en? 'oopp-prefill #t))
-                                prewarm-enabled?: (gbool "prewarm_enabled" (cur-en? 'idwr-tape-prewarm #t))
-                                ics-enabled?: (gbool "ics_enabled" (cur-en? 'idwr-context-folding #t))
-                                jacobi-enabled?: (gbool "jacobi_enabled" (cur-en? 'jacobi-lookahead #t))
-                                has-nextn-mtp?: (gbool "has_nextn_mtp" (cur-en? 'native-blk40-mtp #f))
-                                has-dflash-ckpt?: (gbool "has_dflash_ckpt" (cur-en? 'dflash-speculation #f))
-                                abliterated?: (gbool "abliterated" (cur-en? 'dynamical-stability #f))
-                                uma-ceiling-mib: uma-mib
-                                os-floor-mib: os-fl
-                                spine-mib: sp-mib
-                                emuu-cap-mib: em-mib
-                                routed-full-mib: rt-mib
-                                engram-disk-mib: en-mib
-                                n-layers: n-lays
-                                n-experts: n-exps
-                                top-k: top-k)))
-               (if hr?
-                 (let-values (((_dec code h) (idwr-runtime-graph-hot-reload-check specs)))
-                   (cons (cond ((fx= code 200) "200 OK")
-                               ((fx= code 503) "503 Service Unavailable")
-                               (else "422 Unprocessable Entity"))
-                         h))
-                 (let-values (((ok? plan) (eval-feature-module-graph specs)))
-                   (if ok?
-                     (cons "200 OK" (idwr-plan->json-hash plan))
-                     (cons "422 Unprocessable Entity"
-                           (list->hash-table
-                             `(("ok" . #f)
-                               ("error" . "runtime_module_graph_rejected")
-                               ("detail" . ,(with-output-to-string
-                                              (lambda () (write (feature-module-plan-error-reason plan)))))))))))))
-            (else
-             (let* ((ctrl (and gw (.@ gw ctrl)))
-                    (rt   (and ctrl (mesh-gateway-dynamic-config ctrl))))
-               (if (not (dynamic-config-runtime? rt))
-                 (cons "503 Service Unavailable"
-                       (list->hash-table '(("ok" . #f) ("error" . "dynamic_config_not_attached"))))
-                 (let ((dispatch (make-dynamic-config-http-dispatch rt)))
-                   (call-with-values
-                     (lambda () (dispatch method path body))
-                     (lambda res
-                       (if (or (null? res) (not (car res)))
-                         #f
-                         (let ((code      (car res))
-                               (resp-json (caddr res)))
-                           (when (and (fixnum? code) (fx= code 200))
-                             (mesh-gateway-sync-dynamic-config! ctrl))
-                           (cons (%status-line-for-code code)
-                                 (http-json-parse resp-json))))))))))))))))
+  (dynamic-config-admin-handle-route! gw rl body auth))
 
 ;; Exception-safe, input-validated EMMU route dispatcher returning `(status-line . json-hash)` or `#f`.
 (def (mesh-gateway-handle-emmu-route! gw rl obj req-dom)
