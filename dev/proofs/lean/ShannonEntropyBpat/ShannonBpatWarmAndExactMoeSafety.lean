@@ -159,4 +159,148 @@ theorem sb30_exact_silicon_pareto_boundary :
     inramParetoUsesCoalescedInd true  true 4 8 39322 = false := by
   decide
 
+/-- **SB-31a (Pre-Turn Open-Breaker Refresh & Bounded Non-Ratchet Cooldown)**:
+    1. When an attached residency circuit breaker is `open` at pre-turn admission (`CB-ATOM-1`),
+       the worker MUST refresh live host OS telemetry BEFORE calling `snapshot-budget` / denying
+       the turn (`refreshedBeforeDeny = true`), otherwise a single transient trip wedges every
+       subsequent chat turn into permanent HTTP 500 because `span-stream` is never reached.
+    2. When `wasOpen = true`, polling refreshes MUST NOT exponentially ratchet cooldown past
+       `baseCooldownMs` (`nextCooldownMs <= baseCooldownMs`), preventing 16-second retry stalls. -/
+def preTurnBreakerLivenessSafe
+    (wasOpen refreshedBeforeDeny : Bool)
+    (baseCooldownMs nextCooldownMs : Nat) : Bool :=
+  (!wasOpen || refreshedBeforeDeny) &&
+  (!wasOpen || nextCooldownMs ≤ baseCooldownMs)
+
+theorem sb31a_pre_turn_open_breaker_refresh_and_no_ratchet :
+    preTurnBreakerLivenessSafe true  true  500 500   = true ∧
+    preTurnBreakerLivenessSafe false false 500 500   = true ∧
+    -- Counterexample `[RED-NEG-SB28]`: CB-ATOM-1 skips refresh when open -> permanent HTTP 500 wedge
+    preTurnBreakerLivenessSafe true  false 500 500   = false ∧
+    -- Counterexample `[RED-NEG-SB29]`: already-open refresh ratchets cooldown to 16000 ms
+    preTurnBreakerLivenessSafe true  true  500 16000 = false := by
+  decide
+
+/-- **SB-31b (Non-Clamping Resident-Model Headroom Projection)**:
+    Fixes the inverted `min(rRecover, max(effAvail, kAvail))` clamp that downgraded healthy
+    idle hosts (`16384 MiB -> 4569 MiB < rWarn = 6092`) into permanent `'degraded`/`'warn`.
+    For an already-resident model under non-critical OS pressure (`kpres < 2`, `effAvail >= 256`,
+    `kfreePct >= 15`), projects `max(effAvail, min(rRecover, kAvail))`, while strictly failing
+    closed to raw `effAvail` on kernel critical (`kpres >= 2`), `< 256 MiB`, or `< 15%` free. -/
+def residentBreakerAvail (effAvail totalRam kfreePct kpres rRecover : Nat) : Nat :=
+  if kpres < 2 && effAvail ≥ 256 && kfreePct ≥ 15 then
+    let kAvail := (totalRam * kfreePct) / 100
+    Nat.max effAvail (Nat.min rRecover kAvail)
+  else
+    effAvail
+
+theorem sb31b_resident_breaker_avail_never_clamps_down
+    (effAvail totalRam kfreePct kpres rRecover : Nat) :
+    effAvail ≤ residentBreakerAvail effAvail totalRam kfreePct kpres rRecover := by
+  unfold residentBreakerAvail
+  split
+  · exact Nat.le_max_left _ _
+  · exact Nat.le_refl _
+
+theorem sb31b_resident_breaker_avail_boundaries :
+    -- Healthy idle 32 GiB Mac (`16384 MiB`): NEVER clamped down to `4569 < rWarn (6092)`!
+    residentBreakerAvail 16384 32768 50 0 4569 = 16384 ∧
+    -- Resident 26B on 32 GiB Mac (`600 MiB` zero-swap, `40%` kernel free, `kpres = 1` WARN):
+    -- lifts to `rRecover = 4569 >= rTrip (3046)` -> `'degraded` (graceful), NOT `'open` (HTTP 500)!
+    residentBreakerAvail 600   32768 40 1 4569 = 4569 ∧
+    -- Fail-closed on kernel CRITICAL (`kpres = 2`): strictly raw `effAvail`!
+    residentBreakerAvail 1769  32768 50 2 4569 = 1769 ∧
+    -- Fail-closed on emergency `< 256 MiB` zero-swap: strictly raw `effAvail`!
+    residentBreakerAvail 128   32768 50 1 4569 = 128 ∧
+    -- Fail-closed on `< 15%` kernel free percentage: strictly raw `effAvail`!
+    residentBreakerAvail 1769  32768 10 1 4569 = 1769 := by
+  decide
+
+/-- **SB-31c (Live Telemetry Noise Filtering & Structured Breaker Denial Diagnostic)**:
+    Sub-threshold macOS background swapout (`< 8 pages/s`) under non-critical pressure and
+    `avail >= rRecover` does not block `half-open` recovery, while genuine swap thrash
+    (`>= swapTrip`) or kernel critical (`kpres >= 2`) fails closed AND emits a non-empty
+    structured diagnostic payload (`detailLen > 0`). -/
+def liveSwapoutEffective (rawSwap kpres avail rRecover : Nat) : Nat :=
+  if kpres < 2 && avail ≥ rRecover && rawSwap < 8 then 0 else rawSwap
+
+def breakerDenialDiagnosticSafe (admitted : Bool) (detailLen : Nat) : Bool :=
+  admitted || (detailLen > 0)
+
+theorem sb31c_live_swapout_filter_and_denial_diagnostic :
+    liveSwapoutEffective 3   1 4569 4569 = 0 ∧
+    liveSwapoutEffective 64  1 4569 4569 = 64 ∧
+    liveSwapoutEffective 3   2 4569 4569 = 3 ∧
+    liveSwapoutEffective 3   1 2000 4569 = 3 ∧
+    breakerDenialDiagnosticSafe true  0  = true ∧
+    breakerDenialDiagnosticSafe false 48 = true ∧
+    -- Counterexample `[RED-NEG-SB30]`: opaque denial with 0-byte detail hides root cause
+    breakerDenialDiagnosticSafe false 0  = false := by
+  decide
+
+/-- **SB-32a (Single-Char-First CJK Shortlist Full-Vocab Coverage)**:
+    On SentencePiece vocabularies where single-character 3-byte CJK ideographs sit
+    in the upper tail (`237,000..255,000`), early-exiting an ascending `0..V-1` scan
+    once multi-char compounds fill `qCjk` drops 33% of real Chinese tokens (`in_sl = false`).
+    Reserving a dedicated single-char CJK quota `qCjk1 > 0` scanned across the full
+    vocabulary guarantees `qCjk1 + qCjkN + qAsc + qByt ≤ cap` with full tail coverage. -/
+def cjkSingleCharShortlistSafe
+    (cap qByt qCjk1 qCjkN qAsc : Nat) (fullVocabScanForCjk1 : Bool) : Bool :=
+  fullVocabScanForCjk1 &&
+  (qCjk1 > 0) &&
+  (qByt + qCjk1 + qCjkN + qAsc ≤ cap)
+
+theorem sb32a_cjk_single_char_shortlist_coverage :
+    cjkSingleCharShortlistSafe 32768 640 7000 4800 19000 true  = true ∧
+    -- Counterexample `[RED-NEG-SB31]`: early-exit before 237,000+ misses all single-char CJK
+    cjkSingleCharShortlistSafe 32768 640 0    8519 22282 false = false ∧
+    cjkSingleCharShortlistSafe 32768 640 7000 4800 19000 false = false := by
+  decide
+
+/-- **SB-32b (Empirical DFlash Acceptance Calibration & Adaptive Domain Cooldown)**:
+    When empirical acceptance probability `empPmilli` (in `[0, 1000]`) is low on an
+    out-of-domain prose regime (`< 550`), uncalibrated `p0` admits net-negative `B=4`
+    waves (`22 tok/s < 45 tok/s` pure `B=1`) and burns `6.3 ms` probes every 8 waves.
+    Scaling `p0` by `min(1000, empPmilli * 1000 / 650)` and extending domain cooldown
+    (`20` waves vs `8`) eliminates parasitic CJK drag while keeping high-acceptance
+    code (`empPmilli >= 650`) at `100%` unattenuated `calScale = 1000`. -/
+def dflashCalScaleMilli (empPmilli : Nat) : Nat :=
+  if empPmilli ≥ 650 then 1000 else (empPmilli * 1000) / 650
+
+def dflashAdaptiveCooldown (empPmilli baseCd lowDomainCd : Nat) : Nat :=
+  if empPmilli < 550 then Nat.max baseCd lowDomainCd else baseCd
+
+theorem sb32b_dflash_calibration_and_adaptive_cooldown :
+    dflashCalScaleMilli 720 = 1000 ∧
+    dflashCalScaleMilli 650 = 1000 ∧
+    dflashCalScaleMilli 400 < 650 ∧
+    dflashAdaptiveCooldown 720 8 20 = 8 ∧
+    dflashAdaptiveCooldown 450 8 20 = 20 := by
+  decide
+
+/-- **SB-33 (Abliterated Uncensored Profile Resolution & Dual-Band Sentence-Loop Guard)**:
+    1. Uncensored/abliterated checkpoints MUST resolve `abliterated = true` so
+       `Runtime.DynamicalStability` auto-activates under `auto-enable-abliterated = true`.
+    2. Sentence/paragraph abliterated repetition spans periods `P in [9..96]`; a short
+       `maxPeriod = 8` detector misses every sentence loop (`P = 25 > 8`). Dual-band
+       detection (`shortMaxP = 8, longMaxP = 96, tailCap >= 2 * longMaxP`) catches both
+       token-level cycles and full sentence/paragraph limit cycles. -/
+def abliteratedStabilityGuardSafe
+    (checkpointUncensored profileAbliterated : Bool)
+    (tailCap shortMaxP longMaxP longMinSpan : Nat) : Bool :=
+  (!checkpointUncensored || profileAbliterated) &&
+  (shortMaxP ≥ 8) &&
+  (longMaxP ≥ 64) &&
+  (longMinSpan ≥ 20) &&
+  (tailCap ≥ 2 * longMaxP)
+
+theorem sb33_abliterated_profile_and_dual_band_loop_guard :
+    abliteratedStabilityGuardSafe true  true  256 8 96 24 = true ∧
+    abliteratedStabilityGuardSafe false false 256 8 96 24 = true ∧
+    -- Counterexample `[RED-NEG-SB32]`: uncensored 26B mapped to abliterated=false -> governor OFF
+    abliteratedStabilityGuardSafe true  false 256 8 96 24 = false ∧
+    -- Counterexample `[RED-NEG-SB33]`: maxPeriod=8, tailCap=64 misses all sentence loops (P=25)
+    abliteratedStabilityGuardSafe true  true  64  8 8  12 = false := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.WarmAndExactMoe

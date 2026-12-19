@@ -384,7 +384,8 @@
          Qwen4MoeUncensoredModelProfile.)
         ((deepseek-v3)                      DeepSeekV3ModelProfile.)
         ((llama4-moe)                       Llama4MoeModelProfile.)
-        ((gemma4 gemma4-moe gemma-4-26b-a4b) Gemma4Moe26BModelProfile.)
+        ((gemma4 gemma4-moe gemma-4-26b-a4b gemma-4-26b-a4b-uncensored)
+         Gemma4Moe26BQ4kmModelProfile.)
         ((gemma4-dense gemma-4-31b)         Gemma4Dense31BModelProfile.)
         (else                               #f)))))
 

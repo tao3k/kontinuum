@@ -280,6 +280,66 @@
       "violatedCondition": "Updating coal_meta[8] to (H+15)>>4 (16 rows/TG) while leaving Q5_0 or Q8_0 down kernel at 8 rows/TG",
       "firstPrinciplesConsequence": "Silently leaves upper half of H uncomputed (zeros/garbage), corrupting logits on Q5_0/Q8_0 models",
       "requiredInvariant": "Lock guGridRows = guKernelRows = 8 (2 rows/warp) and dnGridRows = dnQ8KernelRows = dnQ5KernelRows = 16 (4 rows/warp)"
+    },
+    {
+      "law": "SB-31a",
+      "id": "RED-NEG-SB-28",
+      "quintMutant": "stepM28 (m28_skipPreTurnOpenRefresh)",
+      "name": "CB-ATOM-1 Pre-Turn Admission Skips Open-Breaker Live Telemetry Refresh Causing Permanent HTTP 500 Wedge",
+      "observable": "refreshedBeforeDeny == true AND lastCooldownMs <= baseCooldownMs",
+      "violatedCondition": "full-rt-worker-handle-stream! denies on stale snapshot-budget before calling circuit-breaker-refresh-host-telemetry! (trapped 33 lines later inside span-stream.ss), and already-open refreshes ratchet cooldown to 16s",
+      "firstPrinciplesConsequence": "A single transient memory/pageout/SLO trip leaves the breaker frozen in 'open forever; every subsequent chat turn returns HTTP 500 until worker restart",
+      "requiredInvariant": "Refresh live host telemetry before CB-ATOM-1 snapshot-budget whenever breaker-open-should-refresh-host-telemetry? holds, and cap already-open polling cooldown refresh to base-cooldown-ms"
+    },
+    {
+      "law": "SB-31b",
+      "id": "RED-NEG-SB-29",
+      "quintMutant": "stepM29 (m29_invertedAvailClampDegradesIdle)",
+      "name": "Inverted fxmin Clamp in shannon-bpat-resident-breaker-avail Degrades Healthy Idle Hosts and False-Trips 32 GiB Resident Models",
+      "observable": "residentBreakerAvail >= effAvail AND (kpres < 2 && effAvail >= 256 && kfreePct >= 15 => >= min(rRecover, kAvail))",
+      "violatedCondition": "(fxmin r-recover (fxmax eff-avail k-avail)) clamped 16384 MiB down to 4569 MiB < r-warn (6092), and eff-avail < 1024 / kfree < 25 false-tripped 17 GiB resident 26B on 32 GiB macOS into 'open",
+      "firstPrinciplesConsequence": "Idle 32 GiB Macs run permanently throttled in 'degraded/'warn, while normal 26B interactive chat with 600 MiB zero-swap + 40% XNU free trips 'open (HTTP 500)",
+      "requiredInvariant": "Project max(effAvail, min(rRecover, kAvail)) when kpres < 2, effAvail >= 256, kfreePct >= 15, while strictly failing closed to raw effAvail on kpres >= 2, < 256 MiB, or < 15% free"
+    },
+    {
+      "law": "SB-31c",
+      "id": "RED-NEG-SB-30",
+      "quintMutant": "stepM30 (m30_opaqueDenialOrFailOpen)",
+      "name": "Opaque Breaker HTTP 500 Denial Hides Telemetry Root Cause and Background 1-Page Swap Blocks Half-Open Recovery",
+      "observable": "(turnAdmitted OR denyDetailLen > 0) AND (kpres >= 2 OR rawSwapout >= swapTrip => open & denied)",
+      "violatedCondition": "ecod=2 reply carries zero diagnostic payload and raw sub-threshold background macOS swapout (< 8 pages/s) prevents %cb-recovery-eligible? from ever seeing swapout == 0",
+      "firstPrinciplesConsequence": "Users receive opaque 'host memory pressure elevated' HTTP 500s with no actionable telemetry and cannot recover under minor macOS background activity",
+      "requiredInvariant": "Filter sub-threshold background swapout (< 8 pages/s) and clean file-cache pageouts under healthy XNU headroom while failing closed on real swap thrash/kpres>=2 and encoding structured UTF-8 breaker telemetry on ecod=2"
+    },
+    {
+      "law": "SB-32a",
+      "id": "RED-NEG-SB-31",
+      "quintMutant": "stepM31 (m31_earlyExitDropsCjk1)",
+      "name": "Ascending Shortlist Scan Early-Exits Before 237,000+ Dropping Single-Character CJK Ideographs",
+      "observable": "cjk1FullScan == true AND qCjk1 > 0",
+      "violatedCondition": "emmu-shortlist-build-ranked-core stops scanning once multi-char CJK tokens fill q-cjk (~tid 195k), missing all ~7,000 single-character 3-byte Chinese ideographs at tid 237,000..255,000",
+      "firstPrinciplesConsequence": "33.3% of real Chinese target tokens are absent from DFlash FR-Spec 32K, collapsing CJK shortlist hit rate to 66.7% and dragging live CJK chat down to 26-31 tok/s",
+      "requiredInvariant": "Reserve a dedicated single-char 3-byte CJK quota scanned across the full 0..V-1 vocabulary before multi-char CJK compounds, and calibrate low-domain DFlash probes via empirical acceptance EWMA"
+    },
+    {
+      "law": "SB-33a",
+      "id": "RED-NEG-SB-32",
+      "quintMutant": "stepM32 (m32_uncensoredProfileMissingAbliterated)",
+      "name": "Uncensored Gemma-4-26B Profile Resolves abliterated=#f Leaving DynamicalStability Disabled in IDWR",
+      "observable": "ckptUncensored implies profileAbliterated",
+      "violatedCondition": "profiles/inference/objects.ss maps gemma-4-26b-a4b to Gemma4Moe26BModelProfile. (abliterated=#f) instead of Gemma4Moe26BQ4kmModelProfile. (abliterated=#t)",
+      "firstPrinciplesConsequence": "active-serve-dynamical-stability-enabled-for-profile? returns #f, leaving abliterated Gemma-4-26B-Uncensored completely unprotected from repetition loops in live IDWR chat",
+      "requiredInvariant": "Resolve gemma-4-26b-a4b and uncensored aliases to Gemma4Moe26BQ4kmModelProfile. (abliterated=#t) with secondary checkpoint-name detection"
+    },
+    {
+      "law": "SB-33b",
+      "id": "RED-NEG-SB-33",
+      "quintMutant": "stepM33 (m33_shortPeriodMissesSentenceLoop)",
+      "name": "Short maxPeriod=8 Tail Detector Misses Sentence and Paragraph Abliterated Repetition Loops",
+      "observable": "longMaxP >= 64 AND tailCap >= 2 * longMaxP",
+      "violatedCondition": "wave-session-runner.ss checks only a 64-token tail with max-period=8 and bypasses DynamicalStability on non-greedy temp > 0 turns",
+      "firstPrinciplesConsequence": "Abliterated models repeating 15-80 token sentences/paragraphs never trigger detect-periodic-token-tail? and stream endless duplicate text",
+      "requiredInvariant": "Maintain a 256-token rolling tail with dual-band periodic detection (short P<=8 reps>=3 span>=12 AND long P<=96 reps>=2 span>=24) on both greedy and sampled IDWR streams"
     }
   ]
 }

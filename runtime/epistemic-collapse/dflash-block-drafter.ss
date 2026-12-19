@@ -8,51 +8,26 @@
 ;;; Strictly ZERO engine-side training, ZERO Python, ZERO C/FFI, ZERO `Any`.
 
 (import (only-in :clan/poo/object .def .@)
-        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
-                 u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
-        :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
-                 current-epistemic-collapse-think-oopp-spec)
-        :tao3k/kontinuum/runtime/wavefront/device-program
-        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le f32->u8v-le pack-gpu-dispatch-256b!)
+        :tao3k/kontinuum/std/contracts/objects :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
+        :tao3k/kontinuum/runtime/wavefront/device-program :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
-        "eagle-keg3-codec.ss"
-        "eagle-safetensors-loader.ss"
-        "dflash-tree-builder.ss"
-        "dflash-real-ckpt-loader.ss"
-        (only-in "dflash-config-and-taps.ss"
-                 DFlashDrafterPolicy.
-                 dflash-coord-rollback-plan
-                 dflash-ground-rebase-needed?
-                 dflash-prefill-ground-plan
-                 dflash-chunk-ground-plan
-                 dflash-tap-grid-rows
-                 dflash-effective-tap-cap
-                 dflash-tap-sample-fresh?
-                 dflash-frspec-q4gpu-pack-admissible?
-                 dflash-effective-step-obs-ms
-                 dflash-cooldown-next-state)
-        "features/jacobi-lookahead/types.ss"
-        "features/jacobi-lookahead/engine.ss"
+        "eagle-keg3-codec.ss" "eagle-safetensors-loader.ss" "dflash-tree-builder.ss" "dflash-real-ckpt-loader.ss"
+        (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan dflash-ground-rebase-needed?
+                 dflash-prefill-ground-plan dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
+                 dflash-tap-sample-fresh? dflash-frspec-q4gpu-pack-admissible? dflash-effective-step-obs-ms dflash-cooldown-next-state)
+        "features/jacobi-lookahead/types.ss" "features/jacobi-lookahead/engine.ss"
+        (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss" shannon-bpat-dflash-cal-scale-milli shannon-bpat-dflash-adaptive-cooldown)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
-
-(export
-  +dflash-max-ram-mb+ +dflash-default-block-size+
-  (struct-out dflash-layer-bufs) (struct-out dflash-block-engine)
-  dflash-select-entropy-gated-span dflash-build-entropy-tree!
-  dflash-build-synthetic-safetensors dflash-resolve-companion-path
-  dflash-engine-create dflash-engine-load-safetensors!
-  dflash-engine-set-frspec-shortlist! dflash-engine-refresh-frspec!
-  dflash-engine-install-tap-hook!
-  dflash-engine-ground-context! dflash-engine-ground-context-span!
-  dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
-  dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
-  dflash-engine-sample-tap-hamming-dist!
-  dflash-engine-propose-block! dflash-engine-propose-tree!
-  dflash-engine-commit-wave! dflash-engine-reset! dflash-engine-stats
-  dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
+(export +dflash-max-ram-mb+ +dflash-default-block-size+ (struct-out dflash-layer-bufs) (struct-out dflash-block-engine)
+        dflash-select-entropy-gated-span dflash-build-entropy-tree! dflash-build-synthetic-safetensors dflash-resolve-companion-path
+        dflash-engine-create dflash-engine-load-safetensors! dflash-engine-set-frspec-shortlist! dflash-engine-refresh-frspec!
+        dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
+        dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
+        dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
+        dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
@@ -734,12 +709,10 @@
             (set! ci (fx+ ci 1)))))
       (let ((tk (gpu-prog-submit-tape! e.prog tape ci)))
         (if (fx< tk 0) -1.0
-          (begin
-            (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
+          (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
             (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
             (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
-            (let ((dt-ms (flmax 0.01 (fl- (%now-ms) t0))))
-              (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms)))))))
+            (let ((dt-ms (flmax 0.01 (fl- (%now-ms) t0)))) (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms)))))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -759,45 +732,35 @@
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
-    ;; Zero-phantom-obs & buffer immutability: default `last-obs-ms` to `0.0` and
-    ;; never mutate `out-toks`/`out-pars` unless a positive-ROI tree (`vn > 1`) commits.
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
-    (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx))
-      (values 1 0 1.0)
-      (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0))
-        (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
-        (begin
-          (%dflash-flush-stash! e)
+    (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx)) (values 1 0 1.0)
+      (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0)) (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
+        (begin (%dflash-flush-stash! e)
           (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
             (if (fl< dt-ms 0.0) (values 1 0 1.0)
-              (begin
-                (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms))
+              (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
+                     (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
+                     (cal  (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0)) (cdl (shannon-bpat-dflash-adaptive-cooldown em-m 8 20)))
                 (let-values (((vn br el)
                               (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                 (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (entropy-governor-tau-for-width e.governor B))
-                                allow-branch? force-unthrottled? 0.03 e.max-obs-frac)))
+                                allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal)))
                   (set! e.last-el el)
                   (if (fx<= vn 1)
-                    (let-values (((nc ncd) (dflash-cooldown-next-state #t e.consec-blocks 3 8)))
-                      (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
-                      (set! e.consec-blocks nc)
-                      (when (fx> ncd 0) (set! e.cooldown-rem (fxmax e.cooldown-rem ncd)))
-                      (values 1 0 1.0))
-                    (let-values (((nc _ncd) (dflash-cooldown-next-state #f e.consec-blocks 3 8)))
-                      (set! e.consec-blocks nc)
-                      (set! e.last-prop-n vn)
+                    (let-values (((nc ncd) (dflash-cooldown-next-state #t e.consec-blocks 3 cdl)))
+                      (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
+                      (when (fx> ncd 0) (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))) (values 1 0 1.0))
+                    (let-values (((nc _ncd) (dflash-cooldown-next-state #f e.consec-blocks 3 cdl)))
+                      (set! e.consec-blocks nc) (set! e.last-prop-n vn)
                       (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                      (set! e.total-tree-forks (fx+ e.total-tree-forks br))
-                      (values vn br el))))))))))))
+                      (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum) (acc-nodes #f)) => :void
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
-        (let* ((el  (exact->inexact n-acc))
-               (obs (flmax 0.25 (flmin 0.95 (fl/ (fl- el 1.0) el)))))
-          (set! e.emp-p-ewma (fl+ (fl* 0.7 e.emp-p-ewma) (fl* 0.3 obs)))
-          (set! e.last-prop-n 0)))
+        (let* ((el (exact->inexact n-acc)) (obs (flmax 0.25 (flmin 0.95 (fl/ (fl- el 1.0) el)))))
+          (set! e.emp-p-ewma (fl+ (fl* 0.7 e.emp-p-ewma) (fl* 0.3 obs))) (set! e.last-prop-n 0)))
       ;; `SB-20` lazy `B=1` async blit stash + contiguous KV grounding (`base-pos + ctx-len + stash == kvPos`).
       (cond
         ((and e.real-mtap? (fx= n-acc 1)
@@ -807,17 +770,13 @@
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
            (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
         (e.real-mtap? (%dflash-flush-stash! e) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0))
-        (else (dflash-engine-ground-context-span! e 0 n-acc)))))
-  (void))
+        (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
 (def (dflash-engine-reset! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
-    (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0)
-    (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
-    (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
-    (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.last-obs-ms 0.0))
-  (void))
+    (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
+    (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
+    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?) (use-full-vocab? . ,e.use-full-vocab?)

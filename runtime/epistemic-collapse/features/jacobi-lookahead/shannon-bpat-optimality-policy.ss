@@ -50,6 +50,13 @@
   shannon-bpat-warm-path-closure-safe?
   shannon-bpat-coal-ind-reg-lean-safe?
   shannon-bpat-inram-pareto-use-coal?
+  shannon-bpat-pre-turn-breaker-liveness-safe?
+  shannon-bpat-live-swapout-effective
+  shannon-bpat-breaker-denial-diagnostic-safe?
+  shannon-bpat-cjk-shortlist-safe?
+  shannon-bpat-dflash-cal-scale-milli
+  shannon-bpat-dflash-adaptive-cooldown
+  shannon-bpat-abliterated-stability-guard-safe?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -158,23 +165,25 @@
        (sync-aux-load-on-live-turn? : :boolean)) => :boolean
   (and warm-residency-primed? (not sync-aux-load-on-live-turn?)))
 
-;; Resident-model host-telemetry breaker availability (`SB-15`): prevents false HTTP 500
-;; when a resident model dips `zero-swap` below `r-trip` under healthy XNU headroom,
-;; while failing closed on `kpres >= 2`, `eff-avail < 1024 MiB`, or `kfree-pct < 25%`.
+;; Resident-model host-telemetry breaker availability (`SB-15` + `SB-31b`):
+;; Never clamps healthy `eff-avail` down below itself (`max(eff-avail, min(r-recover, k-avail))`),
+;; keeps an already-resident model on 32 GiB macOS in `'degraded` (not `'open` HTTP 500)
+;; whenever `kpres < 2`, `eff-avail >= 256 MiB`, and `kfree-pct >= 15%`, while strictly
+;; failing closed to raw `eff-avail` on `kpres >= 2`, `< 256 MiB`, or `< 15%` kernel free.
 (def (shannon-bpat-resident-breaker-avail
        (eff-avail : :fixnum) (total-ram : :fixnum) (kfree-pct : :fixnum)
        (kpres : :fixnum) (r-recover : :fixnum)) => :fixnum
-  (if (and (fx< kpres 2) (fx>= eff-avail 1024) (fx>= kfree-pct 25))
+  (if (and (fx< kpres 2) (fx>= eff-avail 256) (fx>= kfree-pct 15))
     (let ((k-avail (fxquotient (fx* total-ram kfree-pct) 100)))
-      (fxmin r-recover (fxmax eff-avail k-avail)))
+      (fxmax eff-avail (fxmin r-recover k-avail)))
     eff-avail))
 
-;; Birth vs live swapout projection (`SB-15`): suppresses one-time cold-prime swapout burst
-;; ONLY at breaker birth under healthy XNU headroom; live refresh always preserves raw swapout.
+;; Birth vs live swapout projection (`SB-15` + `SB-31b`): suppresses one-time cold-prime swapout burst
+;; ONLY at breaker birth under non-critical XNU headroom; live refresh always preserves raw swapout.
 (def (shannon-bpat-birth-swapout-rate
        (is-birth? : :boolean) (raw-swapout : :fixnum)
        (eff-avail : :fixnum) (kfree-pct : :fixnum) (kpres : :fixnum)) => :fixnum
-  (if (and is-birth? (fx< kpres 2) (fx>= eff-avail 1024) (fx>= kfree-pct 25))
+  (if (and is-birth? (fx< kpres 2) (fx>= eff-avail 256) (fx>= kfree-pct 15))
     0
     raw-swapout))
 
@@ -301,6 +310,46 @@
        (B : :fixnum) (min-gb : :fixnum) (fl-eff : :fixnum)) => :boolean
   (and (not split-gu?) coal-ready? (fx>= B 2) (fx<= B 16)
        (or (fx< B min-gb) (fx< fl-eff 52429))))
+
+;; Pre-turn open-breaker refresh & bounded non-ratchet cooldown (`SB-31a`).
+(def (shannon-bpat-pre-turn-breaker-liveness-safe?
+       (was-open? : :boolean) (refreshed-before-deny? : :boolean)
+       (base-cooldown-ms : :fixnum) (next-cooldown-ms : :fixnum)) => :boolean
+  (and (or (not was-open?) refreshed-before-deny?)
+       (or (not was-open?) (fx<= next-cooldown-ms base-cooldown-ms))))
+
+;; Sub-threshold macOS background swapout noise filter & denial diagnostic guard (`SB-31c`).
+(def (shannon-bpat-live-swapout-effective
+       (raw-swap : :fixnum) (kpres : :fixnum) (avail : :fixnum) (r-recover : :fixnum)) => :fixnum
+  (if (and (fx< kpres 2) (fx>= avail r-recover) (fx< raw-swap 8)) 0 raw-swap))
+
+(def (shannon-bpat-breaker-denial-diagnostic-safe?
+       (admitted? : :boolean) (detail-len : :fixnum)) => :boolean
+  (or admitted? (fx> detail-len 0)))
+
+;; Single-char-first CJK shortlist full-vocab coverage guard (`SB-32a`).
+(def (shannon-bpat-cjk-shortlist-safe?
+       (cap : :fixnum) (q-byt : :fixnum) (q-cjk1 : :fixnum) (q-cjkN : :fixnum) (q-asc : :fixnum)
+       (full-vocab-scan-for-cjk1? : :boolean)) => :boolean
+  (and full-vocab-scan-for-cjk1?
+       (fx> q-cjk1 0)
+       (fx<= (fx+ (fx+ q-byt q-cjk1) (fx+ q-cjkN q-asc)) cap)))
+
+;; Empirical DFlash acceptance calibration & adaptive domain cooldown (`SB-32b`).
+(def (shannon-bpat-dflash-cal-scale-milli (emp-p-milli : :fixnum)) => :fixnum
+  (if (fx>= emp-p-milli 650) 1000 (fxquotient (fx* (fxmax 0 emp-p-milli) 1000) 650)))
+
+(def (shannon-bpat-dflash-adaptive-cooldown
+       (emp-p-milli : :fixnum) (base-cd : :fixnum) (low-domain-cd : :fixnum)) => :fixnum
+  (if (fx< emp-p-milli 550) (fxmax base-cd low-domain-cd) base-cd))
+
+;; Abliterated uncensored profile resolution & dual-band sentence-loop guard (`SB-33`).
+(def (shannon-bpat-abliterated-stability-guard-safe?
+       (ckpt-uncensored? : :boolean) (profile-abliterated? : :boolean)
+       (tail-cap : :fixnum) (short-max-p : :fixnum) (long-max-p : :fixnum) (long-min-span : :fixnum)) => :boolean
+  (and (or (not ckpt-uncensored?) profile-abliterated?)
+       (fx>= short-max-p 8) (fx>= long-max-p 64) (fx>= long-min-span 20)
+       (fx>= tail-cap (fx* 2 long-max-p))))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

@@ -35,7 +35,25 @@
                  shannon-bpat-dflash-cooldown-policy-safe?
                  shannon-bpat-prewarm-verify-closure-safe?
                  shannon-bpat-code-fence-cert-safe?
+                 shannon-bpat-warm-path-closure-safe?
+                 shannon-bpat-coal-ind-reg-lean-safe?
+                 shannon-bpat-inram-pareto-use-coal?
+                 shannon-bpat-pre-turn-breaker-liveness-safe?
+                 shannon-bpat-live-swapout-effective
+                 shannon-bpat-breaker-denial-diagnostic-safe?
+                 shannon-bpat-cjk-shortlist-safe?
+                 shannon-bpat-dflash-cal-scale-milli
+                 shannon-bpat-dflash-adaptive-cooldown
+                 shannon-bpat-abliterated-stability-guard-safe?
                  shannon-bpat-achieves-gain?)
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
+                 make-residency-circuit-breaker circuit-breaker-ingest-telemetry!
+                 circuit-breaker-snapshot-budget adaptive-breaker-budget-admit-gpu-wave?
+                 adaptive-breaker-budget-state)
+        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-abliterated?)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamical-stability-enabled-for-profile?)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects detect-periodic-token-tail?)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist emmu-shortlist-build-ranked-core)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-cold-lookup-bytes
                  gguf-mmap-store-compute-bytes))
@@ -109,16 +127,18 @@
       (check (shannon-bpat-live-turn-ttft-admissible? #t #t) => #f))
 
     (test-case "SB-15..16: Resident-model breaker safety & live IDWR DFlash wiring"
-      ;; SB-15: Healthy 32 GiB Mac with 16.5 GiB resident model enters degraded (not false 500 open)
+      ;; SB-15 + SB-31b: Healthy idle 32 GiB Mac never clamped down; resident model with >=256MiB & >=15% stays degraded (not false 500 open)
+      (check (shannon-bpat-resident-breaker-avail 16384 32768 50 0 4569) => 16384)
       (check (fx>= (shannon-bpat-resident-breaker-avail 1769 32768 50 1 4569) 3046) => #t)
-      ;; Fail-closed on critical pressure, <1 GiB floor, or <25% kernel-free headroom
+      (check (fx>= (shannon-bpat-resident-breaker-avail 600 32768 40 1 4569) 3046) => #t)
+      ;; Fail-closed on critical pressure, <256 MiB emergency floor, or <15% kernel-free headroom
       (check (shannon-bpat-resident-breaker-avail 1769 32768 50 2 4569) => 1769)
-      (check (shannon-bpat-resident-breaker-avail 800 32768 50 1 4569) => 800)
-      (check (shannon-bpat-resident-breaker-avail 1769 32768 15 1 4569) => 1769)
+      (check (shannon-bpat-resident-breaker-avail 128 32768 50 1 4569) => 128)
+      (check (shannon-bpat-resident-breaker-avail 1769 32768 10 1 4569) => 1769)
       ;; Birth cold-prime swapout burst suppressed; live refresh ALWAYS fail-closed
       (check (shannon-bpat-birth-swapout-rate #t 6017 1769 50 1) => 0)
       (check (shannon-bpat-birth-swapout-rate #f 128 1769 50 1) => 128)
-      (check (shannon-bpat-birth-swapout-rate #t 128 800 50 1) => 128)
+      (check (shannon-bpat-birth-swapout-rate #t 128 128 50 1) => 128)
       ;; SB-16: DFlash live wiring rejects naive 0..8191 shortlist, BOS-only grounding, detached gov
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #t #t 19 512 19) => #t)
       (check (shannon-bpat-dflash-live-wiring-admissible? #f #f #t 19 512 19) => #f)
@@ -202,4 +222,64 @@
       (check (shannon-bpat-inram-pareto-use-coal? #f #t 8 8 39322) => #t)
       (check (shannon-bpat-inram-pareto-use-coal? #f #t 8 8 52429) => #f)
       (check (shannon-bpat-inram-pareto-use-coal? #f #t 16 8 52429) => #f)
-      (check (shannon-bpat-inram-pareto-use-coal? #f #t 16 8 65536) => #f))))
+      (check (shannon-bpat-inram-pareto-use-coal? #f #t 16 8 65536) => #f)
+      ;; SB-31: Pre-turn open-breaker refresh, bounded non-ratchet cooldown, background swap filter & structured diagnostic
+      (check (shannon-bpat-pre-turn-breaker-liveness-safe? #t #t 500 500) => #t)
+      (check (shannon-bpat-pre-turn-breaker-liveness-safe? #t #f 500 500) => #f)
+      (check (shannon-bpat-pre-turn-breaker-liveness-safe? #t #t 500 16000) => #f)
+      (check (shannon-bpat-live-swapout-effective 3 1 4569 4569) => 0)
+      (check (shannon-bpat-live-swapout-effective 64 1 4569 4569) => 64)
+      (check (shannon-bpat-live-swapout-effective 3 2 4569 4569) => 3)
+      (check (shannon-bpat-breaker-denial-diagnostic-safe? #t 0) => #t)
+      (check (shannon-bpat-breaker-denial-diagnostic-safe? #f 48) => #t)
+      (check (shannon-bpat-breaker-denial-diagnostic-safe? #f 0) => #f)
+      ;; Live breaker test: repeated polling while `'open` must NOT ratchet cooldown to 16s!
+      (let* ((cb (make-residency-circuit-breaker 32768 unified?: #t init-avail-mib: 16384 base-cooldown-ms: 500)))
+        (check (circuit-breaker-ingest-telemetry! cb 16384 128 0 0 #f 1000000) => 'open)
+        ;; Repeated open-state refreshes do NOT ratchet cooldown past 500ms from last trip!
+        (check (circuit-breaker-ingest-telemetry! cb 16384 128 0 0 #f 1100000) => 'open)
+        (check (circuit-breaker-ingest-telemetry! cb 16384 128 0 0 #f 1200000) => 'open)
+        (check (circuit-breaker-ingest-telemetry! cb 16384 128 0 0 #f 1300000) => 'open)
+        ;; At t=1800ms (500ms after t=1300ms, NOT 16000ms!), clean refresh recovers to `'half-open`!
+        (circuit-breaker-ingest-telemetry! cb 16384 0 0 0 #f 1800000)
+        (let ((b (circuit-breaker-snapshot-budget cb #f #f #f 1800000)))
+          (check (adaptive-breaker-budget-admit-gpu-wave? b) => #t)
+          (check (adaptive-breaker-budget-state b) => 'half-open)))
+      ;; SB-32: Single-char-first CJK shortlist captures upper-tail 3-byte Hanzi + empirical DFlash calibration
+      (check (shannon-bpat-cjk-shortlist-safe? 32768 640 7000 4800 19000 #t) => #t)
+      (check (shannon-bpat-cjk-shortlist-safe? 32768 640 0 8519 22282 #f) => #f)
+      (check (shannon-bpat-dflash-cal-scale-milli 720) => 1000)
+      (check (fx< (shannon-bpat-dflash-cal-scale-milli 400) 650) => #t)
+      (check (shannon-bpat-dflash-adaptive-cooldown 720 8 20) => 8)
+      (check (shannon-bpat-dflash-adaptive-cooldown 450 8 20) => 20)
+      ;; Synthetic upper-tail single-char CJK test (tid=2000..2009 are 3-byte CJK after multi-char CJK at 10..99!)
+      (let* ((sl (emmu-shortlist-build-ranked-core
+                   2020 40
+                   (lambda (tid buf)
+                     (cond
+                       ((and (fx>= tid 10) (fx< tid 100))
+                        ;; 6-byte multi-char CJK (2 Hanzi)
+                        (u8vector-set! buf 0 #xE4) (u8vector-set! buf 1 #xB8) (u8vector-set! buf 2 #xAD)
+                        (u8vector-set! buf 3 #xE6) (u8vector-set! buf 4 #x96) (u8vector-set! buf 5 #x87) 6)
+                       ((and (fx>= tid 2000) (fx< tid 2010))
+                        ;; 3-byte single-char CJK in upper tail
+                        (u8vector-set! buf 0 #xE7) (u8vector-set! buf 1 #x9A) (u8vector-set! buf 2 #x84) 3)
+                       (else (u8vector-set! buf 0 97) (u8vector-set! buf 1 98) 2)))
+                   0.5 0.3 '()))
+             (has-tail-cjk1? (let lp ((i 0))
+                               (cond ((fx>= i (u32vector-length sl)) #f)
+                                     ((fx= (u32vector-ref sl i) 2000) #t)
+                                     (else (lp (fx+ i 1)))))))
+        (check has-tail-cjk1? => #t))
+      ;; SB-33: Uncensored Gemma-4-26B resolves abliterated=#t & dual-band detector catches P=25 sentence loops
+      (check (shannon-bpat-abliterated-stability-guard-safe? #t #t 256 8 96 24) => #t)
+      (check (shannon-bpat-abliterated-stability-guard-safe? #t #f 256 8 96 24) => #f)
+      (check (shannon-bpat-abliterated-stability-guard-safe? #t #t 64 8 8 12) => #f)
+      (check (model-profile-abliterated? (resolve-model-profile 'gemma-4-26b-a4b)) => #t)
+      (check (active-serve-dynamical-stability-enabled-for-profile? 'gemma-4-26b-a4b) => #t)
+      (let ((sent-loop (make-s32vector 50 0)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 50))
+          (s32vector-set! sent-loop i (fx+ 1000 (fxmodulo i 25))))
+        ;; Old max-period=8 misses P=25 sentence loop; new dual-band long-period=96 catches it!
+        (check (detect-periodic-token-tail? sent-loop 50 8 3 12) => #f)
+        (check (detect-periodic-token-tail? sent-loop 50 96 2 24) => #t)))))

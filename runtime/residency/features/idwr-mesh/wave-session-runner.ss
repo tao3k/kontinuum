@@ -101,6 +101,7 @@
   full-rt-wave-session-rollback-dflash!
   full-rt-wave-session-entropy-gov
   full-rt-wave-session-stability-stats
+  full-rt-make-abliterated-loop-stopper
   full-rt-wave-session-run-stream!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -171,7 +172,7 @@
                              (:- (.@ df-sp dflash-frspec-k) :fixnum)))
               (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
               (df-ids (and rt-opt (not fv?)
-                           (or (model-session-ranked-shortlist-core rt-opt df-kfr 0.26 0.68)
+                           (or (model-session-ranked-shortlist-core rt-opt df-kfr 0.36 0.58)
                                (%build-dflash-ranked-shortlist rt-opt df-kfr))))
               (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
               (egov   (and ws (epistemic-wave-session-entropy-gov ws)))
@@ -377,6 +378,31 @@
                   ecb "default" specs clear-prev?: #f))))))))
   (void))
 
+;; Lightweight 256-token dual-band sentence-loop stopper for sampled (`temp > 0`) abliterated turns (`SB-33b`).
+;; Returns `(values observe-tok! stopped?)` with zero extra GPU work when inactive.
+(def (full-rt-make-abliterated-loop-stopper (profile-id-opt #f))
+  (if (not (active-serve-dynamical-stability-enabled-for-profile? profile-id-opt))
+    (values (lambda (_tk) (void)) (lambda () #f))
+    (let ((ds   (.@ FullRtWorkerFeatures. dynamical-stability))
+          (tail (make-s32vector 256 0))
+          (tlen 0)
+          (cper 0)
+          (stop #f))
+      (values
+        (lambda (tk)
+          (unless stop
+            (if (fx< tlen 256)
+              (begin (s32vector-set! tail tlen tk) (set! tlen (fx+ tlen 1)))
+              (begin (do ((j 1 (fx+ j 1))) ((fx>= j 256)) (s32vector-set! tail (fx- j 1) (s32vector-ref tail j)))
+                     (s32vector-set! tail 255 tk)))
+            (let ((sp? ((.@ ds detect-periodic-tail?) tail tlen 8 3 12))
+                  (lp? ((.@ ds detect-periodic-tail?) tail tlen 96 2 24)))
+              (if (or sp? lp?)
+                (begin (set! cper (fx+ cper 1))
+                       (when (or (fx>= cper 2) lp?) (set! stop #t)))
+                (set! cper 0)))))
+        (lambda () stop)))))
+
 ;; Run a greedy live streaming turn through `EpistemicWaveSession` (`pb-session-step!`).
 ;; Returns `(vector emitted waves draft-proposed draft-accepted elapsed-ms)` —
 ;; matching `full-rt-rpc.ss`'s telemetry contract.
@@ -407,8 +433,10 @@
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
-         (s-tail (and stab (make-s32vector 64 0)))
+         ;; SB-33b: 256-token rolling tail supports dual-band short (P<=8) + sentence/paragraph (P<=96) loop detection.
+         (s-tail (and stab (make-s32vector 256 0)))
          (s-tlen 0)
+         (consec-long-per 0)
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
@@ -466,7 +494,10 @@
                                 (values n-acc #f)
                                 (begin
                                   (set! s-tlen (%rolling-tail-push! s-tail s-tlen acc n-acc))
-                                  (let* ((per?   ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 3 12))
+                                  (let* ((short-p? ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 3 12))
+                                         (long-p?  ((.@ ds detect-periodic-tail?) s-tail s-tlen 96 2 24))
+                                         (per?     (or short-p? long-p?))
+                                         (_clp     (set! consec-long-per (if long-p? (fx+ consec-long-per 1) 0)))
                                          (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
                                          (uniq16 (%rolling-tail-unique-count s-tail s-tlen 16))
                                          (tap-d  (if (dflash-block-engine? df)
@@ -488,7 +519,7 @@
                                                   exh?                ;; innovation-exhausted? (real sensor!)
                                                   rec?                ;; centered-recurrence?
                                                   prog?               ;; ast-cursor-advanced? (real lexical diversity!)
-                                                  (if per? 2 (if rec? 1 0)) ;; sustained-loop-periods
+                                                  (if long-p? 3 (if per? 2 (if rec? 1 0))) ;; sustained-loop-periods
                                                   emitted             ;; recurrence-origin
                                                   #t))                ;; has-matching-gdn-snap?
                                          (rcpt   ((.@ ds step-wave!)
@@ -498,7 +529,8 @@
                                                   raw-draft-len: spec0))
                                          (reg    ((.@ ds receipt-regime) rcpt))
                                          (stop?  (or (eq? reg 'clean-stop-graceful)
-                                                     (eq? reg 'clean-stop-with-closure)))
+                                                     (eq? reg 'clean-stop-with-closure)
+                                                     (fx>= consec-long-per 2)))
                                          (veto?  (or per? stop?
                                                      (eq? reg 'rollback-excise-and-ban)
                                                      (eq? reg 'forward-span-mask-and-ban)))
