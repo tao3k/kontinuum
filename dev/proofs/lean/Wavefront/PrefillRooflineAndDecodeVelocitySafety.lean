@@ -1460,4 +1460,359 @@ theorem split_ind_gu_64t_dual_warp_equivalence_sound :
     splitIndDualWarpSafe 64 8 16 true = true := by
   native_decide
 
+-- ============================================================================
+-- 44. Round-10: Declarative Expert-Tile Density Pareto Split (`min-verify-gg-batch`)
+-- ============================================================================
+
+/-- Pure declarative MoE tile-density Pareto threshold (`BM=8` AMX vs cached `64t` indirect 1-CB):
+    requires expected active-expert load factor `(B * K) / E >= 0.25`, clamped to `[baseMin, 16]`.
+    Eliminates the inverted `split-gu -> 4` hardcode that pushed sparse `E=256, K=8` `B=4`
+    MTP verify waves (load factor `0.125`, ~94% `cnt=1`) onto 4-dispatch padded `BM=8` Grouped-GEMM! -/
+def expertTileDensityMinGgBatch (nExperts topK baseMin : Nat) : Nat :=
+  let effK := if topK == 0 then 1 else topK
+  let num := nExperts * 25
+  let den := effK * 100
+  let densMin := (num + den - 1) / den
+  min 16 (max baseMin densMin)
+
+theorem expert_tile_density_min_gg_batch_sound (nExperts topK baseMin : Nat) (hBase : baseMin ≤ 16) :
+    -- RED-NEG-PRDV-49A: E=128/256 keep minGg=8 (never inverted to 4!); E=512 K=10 raises to 13
+    expertTileDensityMinGgBatch 128 8 8 = 8 ∧
+    expertTileDensityMinGgBatch 256 8 8 = 8 ∧
+    expertTileDensityMinGgBatch 512 10 8 = 13 ∧
+    baseMin ≤ expertTileDensityMinGgBatch nExperts topK baseMin ∧
+    expertTileDensityMinGgBatch nExperts topK baseMin ≤ 16 := by
+  refine ⟨by native_decide, by native_decide, by native_decide, ?_, ?_⟩
+  · unfold expertTileDensityMinGgBatch
+    dsimp only
+    have h1 : baseMin ≤ max baseMin ((nExperts * 25 + (if topK == 0 then 1 else topK) * 100 - 1) / ((if topK == 0 then 1 else topK) * 100)) :=
+      Nat.le_max_left _ _
+    omega
+  · unfold expertTileDensityMinGgBatch
+    dsimp only
+    exact Nat.min_le_left 16 _
+
+-- ============================================================================
+-- 45. Round-10: Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling
+-- ============================================================================
+
+/-- Non-uniform cross-layer Hot-Core allocator under Four-Stratum discrete CBF `h(x_t) >= 0`:
+    assigns `1.25x` (`5:4`) sensitivity weight to high-sensitivity boundary layers
+    (`0..b-1` and `L-b..L-1`) while strictly preserving `topK ≤ middleCap ≤ boundaryCap ≤ nExperts`
+    and `nBoundary * boundaryCap + nMiddle * middleCap ≤ hotCoreSlots` (`top1Dropped == 0`). -/
+def fisherBoundaryCount (nLayers boundaryLayers : Nat) : Nat :=
+  min nLayers (2 * boundaryLayers)
+
+def fisherMiddleCount (nLayers boundaryLayers : Nat) : Nat :=
+  nLayers - fisherBoundaryCount nLayers boundaryLayers
+
+def fisherBoundaryCap (nLayers nExperts topK hotCoreSlots boundaryLayers : Nat) : Nat :=
+  if nLayers == 0 || nExperts == 0 then 0
+  else if hotCoreSlots ≥ nLayers * nExperts then nExperts
+  else if hotCoreSlots < nLayers * topK then min nExperts (hotCoreSlots / nLayers)
+  else
+    let nB := fisherBoundaryCount nLayers boundaryLayers
+    let nM := fisherMiddleCount nLayers boundaryLayers
+    let extra := hotCoreSlots - nLayers * topK
+    let denom := 5 * nB + 4 * nM
+    let dB := min (nExperts - topK) ((5 * extra) / denom)
+    topK + dB
+
+def fisherMiddleCap (nLayers nExperts topK hotCoreSlots boundaryLayers : Nat) : Nat :=
+  if nLayers == 0 || nExperts == 0 then 0
+  else if hotCoreSlots ≥ nLayers * nExperts then nExperts
+  else if hotCoreSlots < nLayers * topK then min nExperts (hotCoreSlots / nLayers)
+  else
+    let nB := fisherBoundaryCount nLayers boundaryLayers
+    let nM := fisherMiddleCount nLayers boundaryLayers
+    let extra := hotCoreSlots - nLayers * topK
+    let denom := 5 * nB + 4 * nM
+    let dB := min (nExperts - topK) ((5 * extra) / denom)
+    let rem := extra - nB * dB
+    let dM := if nM = 0 then dB else min dB (min (nExperts - topK) (rem / nM))
+    topK + dM
+
+theorem four_stratum_fisher_waterfill_caps_sound
+    (nLayers nExperts topK hotCoreSlots boundaryLayers : Nat)
+    (hL : nLayers > 0) (hK : topK ≤ nExperts) (hE : nExperts > 0)
+    (hMin : nLayers * topK ≤ hotCoreSlots) :
+    -- RED-NEG-PRDV-50A: 35B Over-RAM (16G host) boosts boundary layers 117 > 95 within 4000 slots;
+    -- In-RAM (32G host) assigns 100% E=256 to every layer!
+    fisherBoundaryCap 40 256 8 4000 4 = 117 ∧
+    fisherMiddleCap 40 256 8 4000 4 = 95 ∧
+    fisherBoundaryCap 40 256 8 10240 4 = 256 ∧
+    fisherMiddleCap 40 256 8 10240 4 = 256 ∧
+    topK ≤ fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ∧
+    fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤
+      fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers ∧
+    fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤ nExperts ∧
+    fisherBoundaryCount nLayers boundaryLayers *
+      fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers +
+    fisherMiddleCount nLayers boundaryLayers *
+      fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤ hotCoreSlots := by
+  have hMain :
+      topK ≤ fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ∧
+      fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤
+        fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers ∧
+      fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤ nExperts ∧
+      fisherBoundaryCount nLayers boundaryLayers *
+        fisherBoundaryCap nLayers nExperts topK hotCoreSlots boundaryLayers +
+      fisherMiddleCount nLayers boundaryLayers *
+        fisherMiddleCap nLayers nExperts topK hotCoreSlots boundaryLayers ≤ hotCoreSlots := by
+    have hLz : (nLayers == 0) = false := by rw [beq_eq_false_iff_ne]; omega
+    have hEz : (nExperts == 0) = false := by rw [beq_eq_false_iff_ne]; omega
+    simp only [fisherBoundaryCap, fisherMiddleCap, fisherBoundaryCount, fisherMiddleCount,
+               hLz, hEz, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+    by_cases hFull : hotCoreSlots ≥ nLayers * nExperts
+    · simp only [hFull, ↓reduceIte]
+      have hBLe : min nLayers (2 * boundaryLayers) ≤ nLayers := Nat.min_le_left _ _
+      have hSum : min nLayers (2 * boundaryLayers) * nExperts +
+                  (nLayers - min nLayers (2 * boundaryLayers)) * nExperts = nLayers * nExperts := by
+        rw [← Nat.add_mul, Nat.add_sub_cancel' hBLe]
+      exact ⟨hK, Nat.le_refl _, Nat.le_refl _, by omega⟩
+    · have hNotLt : ¬ (hotCoreSlots < nLayers * topK) := by omega
+      simp only [hFull, hNotLt, ↓reduceIte]
+      let nB := min nLayers (2 * boundaryLayers)
+      let nM := nLayers - nB
+      let extra := hotCoreSlots - nLayers * topK
+      let denom := 5 * nB + 4 * nM
+      let dB := min (nExperts - topK) ((5 * extra) / denom)
+      have hBLe : nB ≤ nLayers := Nat.min_le_left _ _
+      have hSumL : nB + nM = nLayers := Nat.add_sub_cancel' hBLe
+      have hDenPos : denom > 0 := by omega
+      have h5nBLe : 5 * nB ≤ denom := by omega
+      have hProd : nB * ((5 * extra) / denom) ≤ extra := by
+        have hMul : denom * (nB * ((5 * extra) / denom)) ≤ denom * extra := by
+          calc denom * (nB * ((5 * extra) / denom))
+              = nB * (denom * ((5 * extra) / denom)) := by
+                  rw [← Nat.mul_assoc, Nat.mul_comm denom nB, Nat.mul_assoc]
+            _ ≤ nB * (5 * extra) := Nat.mul_le_mul_left nB (Nat.mul_div_le (5 * extra) denom)
+            _ = (5 * nB) * extra := by
+                  rw [← Nat.mul_assoc, Nat.mul_comm nB 5]
+            _ ≤ denom * extra := Nat.mul_le_mul_right extra h5nBLe
+        exact Nat.le_of_mul_le_mul_left hMul hDenPos
+      have hBdB : nB * dB ≤ extra :=
+        Nat.le_trans (Nat.mul_le_mul_left nB (Nat.min_le_right _ _)) hProd
+      have hdBLe : dB ≤ nExperts - topK := Nat.min_le_left _ _
+      by_cases hM0 : nM = 0
+      · have hIf : (if nM = 0 then dB else min dB (min (nExperts - topK) ((extra - nB * dB) / nM))) = dB := by
+          simp [hM0]
+        have hBaseSum : nB * (topK + dB) = nB * topK + nB * dB := Nat.mul_add _ _ _
+        have hBtop : nB * topK = nLayers * topK := by rw [← hSumL, hM0, Nat.add_zero]
+        change topK ≤ topK + (if nM = 0 then dB else min dB (min (nExperts - topK) ((extra - nB * dB) / nM))) ∧
+               topK + (if nM = 0 then dB else min dB (min (nExperts - topK) ((extra - nB * dB) / nM))) ≤ topK + dB ∧
+               topK + dB ≤ nExperts ∧
+               nB * (topK + dB) + nM * (topK + (if nM = 0 then dB else min dB (min (nExperts - topK) ((extra - nB * dB) / nM)))) ≤ hotCoreSlots
+        rw [hIf, hM0, Nat.zero_mul, Nat.add_zero, hBaseSum, hBtop]
+        omega
+      · let dM := min dB (min (nExperts - topK) ((extra - nB * dB) / nM))
+        have hIf : (if nM = 0 then dB else dM) = dM := by simp [hM0]
+        have hdMLeB : dM ≤ dB := Nat.min_le_left _ _
+        have hMdM : nM * dM ≤ extra - nB * dB := by
+          calc nM * dM
+              ≤ nM * min (nExperts - topK) ((extra - nB * dB) / nM) :=
+                Nat.mul_le_mul_left nM (Nat.min_le_right _ _)
+            _ ≤ nM * ((extra - nB * dB) / nM) :=
+                Nat.mul_le_mul_left nM (Nat.min_le_right _ _)
+            _ ≤ extra - nB * dB := Nat.mul_div_le (extra - nB * dB) nM
+        have hEq1 : nB * (topK + dB) = nB * topK + nB * dB := Nat.mul_add _ _ _
+        have hEq2 : nM * (topK + dM) = nM * topK + nM * dM := Nat.mul_add _ _ _
+        have hEq3 : nB * topK + nM * topK = nLayers * topK := by
+          rw [← Nat.add_mul, hSumL]
+        change topK ≤ topK + (if nM = 0 then dB else dM) ∧
+               topK + (if nM = 0 then dB else dM) ≤ topK + dB ∧
+               topK + dB ≤ nExperts ∧
+               nB * (topK + dB) + nM * (topK + (if nM = 0 then dB else dM)) ≤ hotCoreSlots
+        rw [hIf]
+        omega
+  exact ⟨by native_decide, by native_decide, by native_decide, by native_decide,
+         hMain.1, hMain.2.1, hMain.2.2.1, hMain.2.2.2⟩
+
+-- ============================================================================
+-- 46. Round-10: Swap-Free Open-Recursion Warm-Prime & Compile-Only OOPP Closure
+-- ============================================================================
+
+/-- Open-recursion derived `warm-prime-batch` inside `IdwrRuntimeModuleGraph.`:
+    eliminates the duplicate `inram-warm-prime-batch` override in `full-rt-rpc.ss`.
+    When UMA headroom is wide (`cbfMarginMib >= 4096 && availMib >= routedMib + 4096`),
+    primes `320 > tailLen(256)`; when UMA is tight, clamps to `minGg` (`8`, 0 swap!)
+    while requiring compile-only OOPP PSO + metadata staging (`0` weight page faults!). -/
+def derivedFourStratumWarmPrimeBatch
+    (inram oopp : Bool) (minGg cbfMarginMib availMib routedMib : Nat) : Nat :=
+  if !inram then 4
+  else if cbfMarginMib < 4096 || availMib < routedMib + 4096 then max 4 minGg
+  else if oopp then max 320 minGg
+  else max 64 minGg
+
+def ooppCompileOnlyPrewarmRequired (inram oopp : Bool) (warmPrimeBatch tailLen : Nat) : Bool :=
+  inram && oopp && (warmPrimeBatch ≤ tailLen)
+
+theorem live_four_stratum_warm_prime_and_oopp_prewarm_sound :
+    -- RED-NEG-PRDV-51A: Wide 26B gets B=320; tight 35B clamps live warm-prime to B=8 (0 swap)
+    -- AND mandates compile-only OOPP PSO prewarm so Turn-0 4K incurs 0 cold OOPP compilation!
+    derivedFourStratumWarmPrimeBatch true true 8 6000 22000 14000 = 320 ∧
+    ooppCompileOnlyPrewarmRequired true true 320 256 = false ∧
+    derivedFourStratumWarmPrimeBatch true true 8 4624 18000 19200 = 8 ∧
+    ooppCompileOnlyPrewarmRequired true true 8 256 = true ∧
+    derivedFourStratumWarmPrimeBatch false true 8 0 8192 19200 = 4 := by
+  native_decide
+
+-- ============================================================================
+-- 47. Round-10: Live Runtime-Graph Status & Transitive Cold-Taint Reload Check
+-- ============================================================================
+
+/-- Fail-closed HTTP `/v1/admin/config/runtime-graph/hot-reload-check` decision:
+    `0` = no active plan (503), `1` = candidate eval failed (422),
+    `2` = transitive cold topology option tainted (422), `3` = hot-reload safe (200). -/
+def runtimeGraphHotReloadDecision (hasActivePlan evalOk : Bool) (taintedColdCount : Nat) : Nat :=
+  if !hasActivePlan then 0
+  else if !evalOk then 1
+  else if taintedColdCount > 0 then 2
+  else 3
+
+theorem live_runtime_graph_hot_reload_diff_sound
+    (hasActive evalOk : Bool) (tainted : Nat) :
+    -- RED-NEG-PRDV-52A: hot-reload-check returns 200 (3) iff active plan exists, candidate valid, and 0 cold options tainted
+    runtimeGraphHotReloadDecision false true 0 = 0 ∧
+    runtimeGraphHotReloadDecision true false 0 = 1 ∧
+    runtimeGraphHotReloadDecision true true 1 = 2 ∧
+    runtimeGraphHotReloadDecision true true 0 = 3 ∧
+    (runtimeGraphHotReloadDecision hasActive evalOk tainted = 3 →
+      hasActive = true ∧ evalOk = true ∧ tainted = 0) := by
+  refine ⟨by native_decide, by native_decide, by native_decide, by native_decide, ?_⟩
+  intro h
+  unfold runtimeGraphHotReloadDecision at h
+  cases hasActive <;> cases evalOk <;> simp_all
+
+-- ============================================================================
+-- 48. Adaptive-Only Constitutional Constraint: Any Hardcoded Machine Constant
+--     is a Formal Counterexample (`RED-NEG-PRDV-53A`)
+-- ============================================================================
+
+/-- Formal Adaptive-Only Law for any host-memory budget rule `f : Nat → Nat` (`umaMib ↦ budgetMib`):
+    1. Strictly positive and never exceeds `50%` of UMA on ANY host `umaMib ≥ 2048` (`2 GiB .. ∞`),
+    2. Monotonically non-decreasing as host UMA grows,
+    3. Strictly non-constant across distinct host tiers (ruling out EVERY hardcoded constant `C`!). -/
+def IsAdaptiveHostBudget (f : Nat → Nat) : Prop :=
+  (∀ u, 2048 ≤ u → 0 < f u ∧ f u * 2 ≤ u) ∧
+  (∀ u1 u2, 2048 ≤ u1 → u1 ≤ u2 → f u1 ≤ f u2) ∧
+  (∃ u1 u2, 2048 ≤ u1 ∧ u1 < u2 ∧ f u1 < f u2)
+
+/-- Dimensionless basis-point scaling rule (`bps / 10000`): ZERO hardcoded machine-RAM constants. -/
+def adaptiveRatioMib (umaMib bps : Nat) : Nat :=
+  max 1 ((umaMib * bps) / 10000)
+
+/-- Universal Refutation Theorem: EVERY hardcoded machine constant `fun _ => C` (e.g. `6144`, `32768`,
+    `4096`, `24576`, `19200`) is a formal COUNTEREXAMPLE to `IsAdaptiveHostBudget`! -/
+theorem constant_hardcode_always_refuted (C : Nat) :
+    ¬ IsAdaptiveHostBudget (fun _ => C) := by
+  rintro ⟨_, _, u1, u2, _, _, hlt⟩
+  dsimp only at hlt
+  omega
+
+/-- Concrete Counterexamples (`RED-NEG-PRDV-53A`):
+    - Hardcoded `osFloor = 6144` breaches `50%` feasibility on an `8 GiB` (`8192 MiB`) host;
+    - Hardcoded `umaCeiling = 32768` over-commits a `16 GiB` host (`32768 > 16384`) and
+      under-utilizes a `128 GiB` host (`32768 < 131072`);
+    - Dimensionless `adaptiveRatioMib` (`1000 ≤ bps ≤ 3000`, e.g. `1875 bps = 18.75%`) satisfies
+      `IsAdaptiveHostBudget` universally for ALL `umaMib ≥ 2048`! -/
+theorem adaptive_ratio_satisfies_adaptive_law
+    (bps : Nat) (hLo : 1000 ≤ bps) (hHi : bps ≤ 3000) :
+    ¬ IsAdaptiveHostBudget (fun _ => 6144) ∧
+    ¬ IsAdaptiveHostBudget (fun _ => 32768) ∧
+    ¬ IsAdaptiveHostBudget (fun _ => 4096) ∧
+    IsAdaptiveHostBudget (fun u => adaptiveRatioMib u bps) := by
+  refine ⟨constant_hardcode_always_refuted 6144,
+          constant_hardcode_always_refuted 32768,
+          constant_hardcode_always_refuted 4096, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
+  · intro u hu
+    dsimp only [adaptiveRatioMib]
+    have h1 : (u * bps) / 10000 ≤ (u * 3000) / 10000 :=
+      Nat.div_le_div_right (Nat.mul_le_mul_left u hHi)
+    omega
+  · intro u1 u2 _ hle
+    dsimp only [adaptiveRatioMib]
+    have h1 : (u1 * bps) / 10000 ≤ (u2 * bps) / 10000 :=
+      Nat.div_le_div_right (Nat.mul_le_mul_right bps hle)
+    omega
+  · refine ⟨2048, 8192, by omega, by omega, ?_⟩
+    dsimp only [adaptiveRatioMib]
+    have h1 : (2048 * bps) / 10000 ≤ (2048 * 3000) / 10000 :=
+      Nat.div_le_div_right (Nat.mul_le_mul_left 2048 hHi)
+    have h2 : (8192 * 1000) / 10000 ≤ (8192 * bps) / 10000 :=
+      Nat.div_le_div_right (Nat.mul_le_mul_left 8192 hLo)
+    omega
+
+-- ============================================================================
+-- 49. Universal Scale-Invariant Adaptive Four-Stratum CBF & Physics-Derived Staging
+-- ============================================================================
+
+/-- Adaptive OS safety floor: dimensionless `osFloorBps` of host UMA, refined by live OS-reported
+    `gpuWorkingSetCapMib` when `0 < gpuCapMib < umaMib`, capped strictly at `umaMib / 2`. -/
+def adaptiveOsFloorMib (umaMib gpuCapMib osFloorBps : Nat) : Nat :=
+  let prop := adaptiveRatioMib umaMib osFloorBps
+  if 0 < gpuCapMib && gpuCapMib < umaMib then
+    min (umaMib / 2) (max prop (umaMib - gpuCapMib))
+  else
+    min (umaMib / 2) prop
+
+/-- Adaptive Stratum-3 EMUU-KV algebraic cap: dimensionless `emuuCapBps` of host UMA (`>= 16 MiB`),
+    NEVER a hardcoded `240 MiB` machine constant. -/
+def adaptiveEmuuCapMib (umaMib emuuCapBps : Nat) : Nat :=
+  max 16 ((umaMib * emuuCapBps) / 10000)
+
+/-- Physics-derived Stratum-2 Over-RAM transient staging ring (MiB):
+    computed directly from `stagingSlots * sliceBytes` (`ceilDiv` by `1 MiB`), capped by `availS2Mib`
+    — NEVER a hardcoded `128 MiB` constant! -/
+def adaptiveStageMib (availS2Mib stagingSlots sliceBytes : Nat) : Nat :=
+  min availS2Mib ((stagingSlots * sliceBytes + 1048575) / 1048576)
+
+/-- Adaptive swap-free live warm-prime batch using dimensionless `warmHeadroomBps` of host UMA
+    (NEVER a hardcoded `4096 MiB` threshold!). -/
+def adaptiveWarmPrimeBatch
+    (inram oopp : Bool)
+    (minGg cbfMarginMib availMib routedMib umaMib warmHeadroomBps : Nat) : Nat :=
+  let headroom := adaptiveRatioMib umaMib warmHeadroomBps
+  if !inram then 4
+  else if cbfMarginMib < headroom || availMib < routedMib + headroom then max 4 minGg
+  else if oopp then max 320 minGg
+  else max 64 minGg
+
+/-- Live host UMA resolution: uses explicit caller override when `> 0`, otherwise strictly uses
+    live OS-probed `probedHostRamMib` (NEVER a hardcoded `32768` fallback!). -/
+def resolveAdaptiveUmaMib (explicitOpt probedHostRamMib : Nat) : Nat :=
+  if explicitOpt > 0 then explicitOpt else probedHostRamMib
+
+theorem adaptive_four_stratum_universal_scale_invariance_sound
+    (umaMib gpuCapMib osFloorBps emuuCapBps availS2Mib stagingSlots sliceBytes : Nat)
+    (hUma : 2048 ≤ umaMib) (hEmHi : emuuCapBps ≤ 200) :
+    -- RED-NEG-PRDV-54A: Across ALL host RAMs [2 GiB .. ∞], OS floor + EMUU cap leaves > 45% UMA for weights,
+    -- physics-derived staging never exceeds availS2Mib, and omitted UMA resolves to live probed RAM!
+    adaptiveOsFloorMib umaMib gpuCapMib osFloorBps +
+      adaptiveEmuuCapMib umaMib emuuCapBps < umaMib ∧
+    adaptiveStageMib availS2Mib stagingSlots sliceBytes ≤ availS2Mib ∧
+    resolveAdaptiveUmaMib 0 8192 = 8192 ∧
+    resolveAdaptiveUmaMib 0 16384 = 16384 ∧
+    resolveAdaptiveUmaMib 0 65536 = 65536 ∧
+    resolveAdaptiveUmaMib 0 196608 = 196608 ∧
+    -- RED-NEG-PRDV-55A: Adaptive warm-prime scales across 16G / 32G / 64G hosts & preserves Turn-0 OOPP closure!
+    adaptiveWarmPrimeBatch true true 8 3000 13000 10000 16384 1250 = 320 ∧
+    adaptiveWarmPrimeBatch true true 8 1500 11000 10000 16384 1250 = 8 ∧
+    ooppCompileOnlyPrewarmRequired true true
+      (adaptiveWarmPrimeBatch true true 8 1500 11000 10000 16384 1250) 256 = true ∧
+    adaptiveWarmPrimeBatch true true 8 16000 50000 32000 65536 1250 = 320 := by
+  refine ⟨?_, ?_, by native_decide, by native_decide, by native_decide, by native_decide,
+          by native_decide, by native_decide, by native_decide, by native_decide⟩
+  · dsimp only [adaptiveOsFloorMib, adaptiveEmuuCapMib, adaptiveRatioMib]
+    have hEm : (umaMib * emuuCapBps) / 10000 ≤ (umaMib * 200) / 10000 :=
+      Nat.div_le_div_right (Nat.mul_le_mul_left umaMib hEmHi)
+    have hOs1 : min (umaMib / 2) (max (max 1 (umaMib * osFloorBps / 10000)) (umaMib - gpuCapMib)) ≤ umaMib / 2 :=
+      Nat.min_le_left _ _
+    have hOs2 : min (umaMib / 2) (max 1 (umaMib * osFloorBps / 10000)) ≤ umaMib / 2 :=
+      Nat.min_le_left _ _
+    split <;> omega
+  · unfold adaptiveStageMib
+    exact Nat.min_le_left _ _
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

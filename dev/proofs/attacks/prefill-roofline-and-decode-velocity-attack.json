@@ -314,6 +314,48 @@
       "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles.ss",
       "theorem": "split_ind_gu_64t_dual_warp_equivalence_sound",
       "description": "Running mg_moe_gu_split_ind_* with tg=(32,1,1) forces a single SIMD warp to execute Gate dot4 and Up dot4 serially, halving memory-level concurrency relative to fused 64t mg_moe_gu_ind; upgrading mg_moe_gu_split_ind_* and all 3 dispatch sites to uniform-exit 64t dual-warp parallel Gate/Up with 16B sh_g[4] SRAM doubles Gate+Up concurrency with 0-ULP equivalence."
+    },
+    {
+      "id": "RED-NEG-PRDV-49A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "expert_tile_density_min_gg_batch_sound",
+      "description": "Hardcoding split-gu min-verify-gg-batch=4 routes sparse E=256 K=8 B=4 Sidecar MTP verify waves (load factor 0.125, ~94% single-token experts) to 4-dispatch BM=8 zero-padded Grouped-GEMM with moe_tmp round-trips instead of 2-dispatch cached 64t dual-warp indirect 1-CB; deriving min-verify-gg-batch from expert-tile density (B*K/E >= 0.25, clamped to [8,16]) keeps B=1..7 on cached 64t indirect 1-CB and B>=8/Prefill on Grouped-GEMM AMX."
+    },
+    {
+      "id": "RED-NEG-PRDV-50A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "four_stratum_fisher_waterfill_caps_sound",
+      "description": "Uniform per-layer Hot-Core budgets waste scarce Stratum-2 UMA slots on redundant middle layers while starving high-sensitivity boundary layers on 16 GiB hosts or 180B Over-RAM models; Lagrangian Fisher 5:4 cross-layer waterfilling allocates strictly monotonic boundaryCap >= middleCap >= topK while mathematically guaranteeing total slots <= hotCoreSlots (CBF h(x_t)>=0, top1Dropped==0)."
+    },
+    {
+      "id": "RED-NEG-PRDV-51A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "live_four_stratum_warm_prime_and_oopp_prewarm_sound",
+      "description": "When tight UMA headroom clamps live warm-prime-batch from 320 down to 8 to avoid swap faults during /warm, Turn-0 4K prefill hits cold OOPP compaction PSO resolution and graph metadata scanning (inverting 4K TTFT > 8K TTFT); unifying warm-prime-batch as an open-recursion derived option in IdwrRuntimeModuleGraph and running zero-submit compile-only OOPP PSO + metadata staging during prewarm-tapes eliminates Turn-0 4K cold penalty with zero swap."
+    },
+    {
+      "id": "RED-NEG-PRDV-52A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "live_runtime_graph_hot_reload_diff_sound",
+      "description": "Exposing only dry-run /runtime-graph/plan without live published plan status or transitive cold-taint diffing against the active generation leaves operators blind to live Four-Stratum telemetry and cold-topology mutations; publishing the live converged plan into an atomic cell and gating /runtime-graph/hot-reload-check via eval-feature-module-graph-hot-reload enforces fail-closed 422 rejection on any direct or transitive cold-option taint."
+    },
+    {
+      "id": "RED-NEG-PRDV-53A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "constant_hardcode_always_refuted",
+      "description": "Hardcoding machine-specific RAM constants (e.g. 32768 MiB UMA ceiling, 6144 MiB OS floor, 4096 MiB warm headroom, 24576 MiB MTP threshold, 19200 MiB routed size) violates the Adaptive-Only Constitutional Principle: constant functions fail feasibility on 8 GiB hosts and under-utilize 64-512 GiB hosts; every constant host budget rule is formally refuted as a counterexample."
+    },
+    {
+      "id": "RED-NEG-PRDV-54A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "adaptive_four_stratum_universal_scale_invariance_sound",
+      "description": "Fixing Stratum-2 staging to 128 MiB or Stratum-3 EMUU cap to 240 MiB or defaulting omitted UMA to 32768 breaks cross-machine portability; deriving OS floor, EMUU cap, warm headroom, and MTP headroom from dimensionless basis-point ratios of live OS-probed host UMA and deriving Stratum-2 staging from physical stagingSlots * sliceBytes preserves CBF h(x_t)>=0 universally across all hosts >= 2 GiB."
+    },
+    {
+      "id": "RED-NEG-PRDV-55A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "adaptive_four_stratum_universal_scale_invariance_sound",
+      "description": "Defaulting eff-avail-mib to 32768 or comparing against hardcoded 4096 MiB headroom in inram-warm-prime-batch misclassifies 8-16 GiB hosts and 64-512 GiB workstations; probing live host telemetry and scaling warm headroom proportionally (12.5% of host UMA) preserves swap-free warm-prime and Turn-0 OOPP closure on every machine."
     }
   ]
 }

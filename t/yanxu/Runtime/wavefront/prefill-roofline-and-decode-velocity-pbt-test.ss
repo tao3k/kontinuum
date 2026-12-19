@@ -25,6 +25,7 @@
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/pre-wired-grouped-gemm-dispatch
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
@@ -36,7 +37,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+        :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -312,7 +314,10 @@
                         avail-ram-mib: 14000 pressure-level: 0)))
         (check (idwr-plan-aux-drafter-kind no-slice) => 'none)
         (check (feature-module-plan-enabled? no-slice 'native-blk40-mtp) => #f)
-        (check (idwr-plan-mtp-min-avail-mib no-slice) => 24576))
+        (check (idwr-plan-mtp-min-avail-mib no-slice)
+               => (adaptive-ratio-mib
+                    (feature-module-plan-option no-slice 'uma-ceiling-mib 0)
+                    +idwr-mtp-shared-headroom-bps+)))
       ;; 4. Anti-sliver OOPP tail split (`RED-NEG-PRDV-36A`): 1081 folded ICS tokens stay in 1 wave!
       (check (oopp-split-tail-chunks '(1081)) => '(1081))
       (check (oopp-split-tail-chunks '(1280)) => '(1280))
@@ -452,11 +457,11 @@
         (check (idwr-plan-hot-core-mib p35-32g)    => 19200)
         (check (>= (idwr-plan-cbf-margin-mib p35-32g) 0) => #t)
         (check (idwr-plan-stratum2-regime p35-16g) => 'overram-capsule-ring)
-        (check (idwr-plan-staging-mib p35-16g)     => 128)
-        (check (idwr-plan-hot-core-mib p35-16g)    => 9360)
+        (check (idwr-plan-staging-mib p35-16g)     => 32)
+        (check (idwr-plan-hot-core-mib p35-16g)    => 9456)
         (check (idwr-plan-cbf-margin-mib p35-16g)  => 0)
         (check (idwr-plan-stratum2-regime p180-32g) => 'overram-capsule-ring)
-        (check (idwr-plan-staging-mib p180-32g)     => 128)
+        (check (idwr-plan-staging-mib p180-32g)     => 32)
         (check (idwr-plan-cbf-margin-mib p180-32g)  => 0)
         ;; Infeasible host UMA floor fails closed via CBF assertion!
         (let-values (((ok-bad? p-bad)
@@ -477,4 +482,112 @@
       (let ((sp-ast (emit-per-expert-sliced-moe-split-ind-tiles-ast MetalTileLowering.)))
         (check (%sexp-contains? sp-ast 'sh_g) => #t)
         (check (%sexp-contains? sp-ast '(== sg (u 0))) => #t)
-        (check (%sexp-contains? sp-ast '(and (== sg (u 1)) (== lane (u 0)))) => #t)))))
+        (check (%sexp-contains? sp-ast '(and (== sg (u 1)) (== lane (u 0)))) => #t)))
+
+    (test-case "Round-10: Expert-Tile Density Pareto, Fisher Waterfilling, Swap-Free OOPP Closure & Live HTTP Hot-Reload"
+      ;; 1. Expert-Tile Density Pareto Split (`RED-NEG-PRDV-49A`):
+      ;;    E=128/256 keep min-verify-gg-batch=8 (never inverted to 4!); E=512 K=10 raises to 13.
+      (check (wavefront-inram-min-verify-gg-batch 128 8 8) => 8)
+      (check (wavefront-inram-min-verify-gg-batch 256 8 8) => 8)
+      (check (wavefront-inram-min-verify-gg-batch 512 10 8) => 13)
+      (check (idwr-expert-tile-density-min-gg-batch 256 8 8) => 8)
+      (check (idwr-expert-tile-density-min-gg-batch 512 10 8) => 13)
+      (check (wavefront-inram-strided-dispatch-mode #t 4 #t (wavefront-inram-min-verify-gg-batch 256 8 8)) => 'indirect-1cb)
+      (check (wavefront-inram-strided-dispatch-mode #t 8 #t (wavefront-inram-min-verify-gg-batch 256 8 8)) => 'grouped-gemm-1cb)
+      ;; 2. Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling (`RED-NEG-PRDV-50A`):
+      (check (four-stratum-fisher-boundary-cap 40 256 8 4000 4) => 117)
+      (check (four-stratum-fisher-middle-cap 40 256 8 4000 4)   => 95)
+      (check (four-stratum-fisher-boundary-cap 40 256 8 10240 4) => 256)
+      (check (four-stratum-fisher-middle-cap 40 256 8 10240 4)   => 256)
+      (let* ((caps (four-stratum-fisher-layer-caps 40 256 8 4000 4))
+             (sum  (let lp ((i 0) (s 0)) (if (fx>= i 40) s (lp (fx+ i 1) (fx+ s (vector-ref caps i)))))))
+        (check (vector-ref caps 0)  => 117)
+        (check (vector-ref caps 39) => 117)
+        (check (vector-ref caps 20) => 95)
+        (check (fx<= sum 4000) => #t))
+      ;; 3. Swap-Free Open-Recursion Warm-Prime & Compile-Only OOPP Closure (`RED-NEG-PRDV-51A`):
+      (let ((p26-wide (resolve-idwr-runtime-module-plan
+                        inram-strided?: #t oopp-enabled?: #t
+                        uma-ceiling-mib: 32768 os-floor-mib: 6144 spine-mib: 2560
+                        emuu-cap-mib: 240 routed-full-mib: 14000 avail-ram-mib: 22000
+                        n-layers: 30 n-experts: 128 top-k: 8))
+            (p35-tight (resolve-idwr-runtime-module-plan
+                         inram-strided?: #t oopp-enabled?: #t
+                         uma-ceiling-mib: 32768 os-floor-mib: 6144 spine-mib: 2560
+                         emuu-cap-mib: 240 routed-full-mib: 19200 avail-ram-mib: 18000
+                         n-layers: 40 n-experts: 256 top-k: 8)))
+        (check (idwr-plan-effective-warm-prime-batch p26-wide) => 320)
+        (check (idwr-plan-oopp-compile-only-prewarm? p26-wide) => #f)
+        (check (idwr-plan-effective-warm-prime-batch p35-tight) => 8)
+        (check (idwr-plan-oopp-compile-only-prewarm? p35-tight) => #t)
+        (check (idwr-plan-min-verify-gg-batch p35-tight) => 8)
+        ;; 4. Live Publication + HTTP `/runtime-graph/status` & `/runtime-graph/hot-reload-check` (`RED-NEG-PRDV-52A`):
+        (let* ((gen1 (publish-active-idwr-runtime-module-plan! p35-tight))
+               (adm  '((is-admin . #t)))
+               (st-r (mesh-gateway-handle-dynamic-config-route! #f "GET /v1/admin/config/runtime-graph/status HTTP/1.1" "" adm))
+               (ok-r (mesh-gateway-handle-dynamic-config-route! #f "POST /v1/admin/config/runtime-graph/hot-reload-check HTTP/1.1"
+                       "{\"emuu_cap_mib\":192}" adm))
+               (bd-r (mesh-gateway-handle-dynamic-config-route! #f "POST /v1/admin/config/runtime-graph/hot-reload-check HTTP/1.1"
+                       "{\"uma_ceiling_mib\":16384,\"os_floor_mib\":4096,\"routed_full_mib\":19200}" adm)))
+          (check (fx>= gen1 1) => #t)
+          (check (car st-r) => "200 OK")
+          (check (hash-get (cdr st-r) "has_active_plan") => #t)
+          (check (hash-get (cdr st-r) "active_gen") => gen1)
+          (check (car ok-r) => "200 OK")
+          (check (hash-get (cdr ok-r) "hot_reload_safe") => #t)
+          (check (car bd-r) => "422 Unprocessable Entity")
+          (check (hash-get (cdr bd-r) "error") => "cold_option_tainted")
+          (check (pair? (hash-get (cdr bd-r) "cold_option_tainted")) => #t))))
+
+    (test-case "Adaptive-Only Constitutional Law: Zero Hardcoded Machine Constants Across All Hosts (RED-NEG-PRDV-53A..55A)"
+      ;; 1. Scale-invariance across 8 host RAM tiers [8 GiB .. 512 GiB] (ZERO 32G assumptions!)
+      (for-each
+        (lambda (uma)
+          (let* ((os-fl (adaptive-os-floor-mib uma 0))
+                 (em-c  (adaptive-emuu-cap-mib uma))
+                 (hrm   (adaptive-warm-headroom-mib uma))
+                 (plan  (resolve-idwr-runtime-module-plan
+                          inram-strided?: #t oopp-enabled?: #t
+                          uma-ceiling-mib: uma avail-ram-mib: (fxquotient (fx* uma 7) 10)
+                          routed-full-mib: (fxquotient uma 2)
+                          n-layers: 32 n-experts: 128 top-k: 8)))
+            (check (and (fx> os-fl 0) (fx<= (fx* os-fl 2) uma)) => #t)
+            (check (and (fx>= em-c 16) (fx< (fx+ os-fl em-c) uma)) => #t)
+            (check (and (fx> hrm 0) (fx<= (fx* hrm 2) uma)) => #t)
+            (check (fx>= (idwr-plan-cbf-margin-mib plan) 0) => #t)))
+        '(8192 16384 24576 32768 65536 131072 196608 524288))
+      ;; Strict monotonicity & non-constancy across host tiers (`constant_hardcode_always_refuted`)
+      (check (fx< (adaptive-os-floor-mib 8192 0) (adaptive-os-floor-mib 65536 0)) => #t)
+      (check (fx< (adaptive-warm-headroom-mib 16384) (adaptive-warm-headroom-mib 131072)) => #t)
+      ;; Physics-derived staging scales with expert slice size (`512 KiB -> 8 MiB`, `8 MiB -> 128 MiB`)
+      (check (adaptive-stage-mib 4096 16 524288) => 8)
+      (check (adaptive-stage-mib 4096 16 8388608) => 128)
+      ;; Adaptive `inram-warm-prime-batch` scales headroom with explicit host RAM (16G -> 2048 MiB, 64G -> 8192 MiB)
+      (check (inram-warm-prime-batch #t 8 #t 10000 13000 16384) => 320)
+      (check (inram-warm-prime-batch #t 8 #t 10000 11000 16384) => 8)
+      (check (inram-warm-prime-batch #t 8 #t 40000 50000 65536) => 320)
+      ;; 2. Static Source-AST Anti-Hardcode Refutation Gate:
+      ;;    ANY hardcoded machine RAM/BW literal in core adaptive modules is a formal counterexample!
+      (let ((scan-file-for-forbidden
+              (lambda (rel-path forbidden)
+                (let ((forms (call-with-input-file rel-path
+                               (lambda (p)
+                                 (let lp ((acc '()))
+                                   (let ((x (read p)))
+                                     (if (eof-object? x) (reverse acc) (lp (cons x acc)))))))))
+                  (let walk ((node forms) (hits '()))
+                    (cond
+                      ((and (fixnum? node) (memv node forbidden)) (cons node hits))
+                      ((pair? node) (walk (cdr node) (walk (car node) hits)))
+                      ((vector? node)
+                       (let lp ((i 0) (h hits))
+                         (if (fx>= i (vector-length node)) h (lp (fx+ i 1) (walk (vector-ref node i) h)))))
+                      (else hits)))))))
+        (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/runtime-module-graph.ss"
+                                        '(32768 24576 19200 6144 200000)) => '())
+        (check (scan-file-for-forbidden "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss"
+                                        '(32768 24576 19200 6144 200000)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
+                                        '(32768 24576 19200 6144 200000)) => '())
+        (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/full-rt-rpc.ss"
+                                        '(32768 19200 6144 200000)) => '())))))

@@ -53,6 +53,7 @@
   (struct-out oopp-graph-meta)
   (struct-out oopp-wave-plan)
   scan-gpu-prog-oopp-meta
+  oopp-prewarm-psos!
   build-wave-protected-spine-mask!
   plan-oopp-wave
   stage-oopp-wave-state!
@@ -542,6 +543,23 @@
     (gpu-prog-write-u32! prog sbuf 16384 opos      cb)
     (gpu-prog-write-f32! prog sbuf 32768 cscr      cb)
     (gpu-prog-write-u32! prog sbuf 40960 cstk      cb)))
+
+;; Compile-only OOPP PSO + graph metadata staging (`live_four_stratum_warm_prime_and_oopp_prewarm_sound`):
+;; resolves all 4 OOPP compaction Metal PSOs and scans `oopp-graph-meta` with ZERO GPU submits,
+;; ZERO weight page faults, and ZERO swap — eliminating Turn-0 4K cold OOPP compile latency even
+;; when tight UMA clamps live `warm-prime-batch` down to `8`!
+(def (oopp-prewarm-psos! prog) => :fixnum
+  (let ((n 0))
+    (with-catch (lambda (_) #f) (lambda () (scan-gpu-prog-oopp-meta prog)))
+    (for-each
+      (lambda (nm)
+        (when (fx>= (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0) 0)
+          (set! n (fx+ n 1))))
+      '("mg_oopp_pyramid_rank_b"
+        "mg_oopp_compact_rows_b"
+        "mg_oopp_copy_rows_b"
+        "mg_oopp_scatter_add_rows_b"))
+    n))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Single-CB OOPP Wave Encoder & Submitter

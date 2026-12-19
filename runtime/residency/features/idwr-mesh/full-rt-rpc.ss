@@ -41,7 +41,9 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-pool
-                 pre-wired-expert-slab-driver-layers pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
+                 pre-wired-expert-slab-driver-layers pre-wired-expert-slab-driver-dense-bytes
+                 pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
+                 pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
                  pre-wired-expert-slab-driver-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader lineage-expert-reloader-warm-base-profile!)
@@ -66,7 +68,6 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
-        (only-in "../idwr-tape-prewarm/tape-prewarm.ss" inram-warm-prime-batch)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook oopp-prefill-enabled?)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
@@ -85,7 +86,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
                  residency-circuit-breaker? residency-breaker circuit-breaker-state circuit-breaker-refresh-host-telemetry! circuit-breaker-metrics)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry host-memory-telemetry-effective-avail-mib host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
+                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib host-memory-telemetry-gpu-working-set-cap-mib host-memory-telemetry-effective-avail-mib host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
@@ -312,14 +313,44 @@
                        (mroot (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
                        (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
                        (wplan (let-values (((swp0 prs0) (%live-swap-pressure)))
-                                (resolve-idwr-runtime-module-plan
-                                  inram-strided?: (or (not pdrv0) inram0?)
-                                  oopp-enabled?: (and (oopp-prefill-enabled?) #t)
-                                  has-nextn-mtp?: (and (model-session-mtp-draft-fn rt0) #t)
-                                  has-dflash-ckpt?: (and dfp #t)
-                                  avail-ram-mib: (%live-avail-ram-mb)
-                                  swap-used-mib: swp0
-                                  pressure-level: prs0))))
+                                (let* ((tel0  (host-os-detailed-memory-telemetry))
+                                       (tram0 (fxmax 2048 (host-memory-telemetry-total-ram-mib tel0)))
+                                       (gcap0 (host-memory-telemetry-gpu-working-set-cap-mib tel0))
+                                       (av0   (host-memory-telemetry-effective-avail-mib tel0))
+                                       (st0   (and pdrv0 (pre-wired-expert-slab-driver-stats pdrv0)))
+                                       (fm0   (let ((p (and (list? st0) (assq 'model-file-mib st0))))
+                                                (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))
+                                       (dm0   (and pdrv0
+                                                (fxmax 1 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes pdrv0) 1048575) 1048576) :fixnum))))
+                                       (rm0   (and fm0 (fxmax 1 (fx- fm0 (if dm0 (fxmin dm0 (fxquotient fm0 2)) 0)))))
+                                       (lays0 (and pdrv0 (pre-wired-expert-slab-driver-layers pdrv0)))
+                                       (nl0   (if (and (vector? lays0) (fx> (vector-length lays0) 0)) (vector-length lays0) 1))
+                                       (lay00 (and (vector? lays0) (fx> (vector-length lays0) 0) (vector-ref lays0 0)))
+                                       (ne0   (if lay00 (pre-wired-slab-layer-n-experts lay00) 1))
+                                       (tk0   (if lay00 (pre-wired-slab-layer-top-k lay00) 1))
+                                       (sb0   (if lay00
+                                                (max 1 (+ (pre-wired-slab-layer-gu-stride lay00)
+                                                          (pre-wired-slab-layer-up-stride lay00)
+                                                          (pre-wired-slab-layer-dn-stride lay00)))
+                                                2097152))
+                                       (plan  (resolve-idwr-runtime-module-plan
+                                                inram-strided?: (or (not pdrv0) inram0?)
+                                                oopp-enabled?: (and (oopp-prefill-enabled?) #t)
+                                                has-nextn-mtp?: (and (model-session-mtp-draft-fn rt0) #t)
+                                                has-dflash-ckpt?: (and dfp #t)
+                                                avail-ram-mib: av0
+                                                swap-used-mib: swp0
+                                                pressure-level: prs0
+                                                uma-ceiling-mib: tram0
+                                                gpu-cap-mib: gcap0
+                                                spine-mib: dm0
+                                                routed-full-mib: rm0
+                                                n-layers: nl0
+                                                n-experts: ne0
+                                                top-k: tk0
+                                                slice-bytes: sb0)))
+                                  (publish-active-idwr-runtime-module-plan! plan)
+                                  plan))))
                   ;; NixOS declarative aux-drafter exclusivity (`shared_mmap_native_mtp_admission_sound`):
                   ;; attaches DFlash ONLY when the converged module graph selects `'dflash-speculation`.
                   (when (and dfp (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
@@ -354,16 +385,38 @@
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
                              (%full-rt-rpc-step! "warm-prime-oopp" (lambda ()
                                (let* ((tenc-w (make-metal-tape-encoder prog))
+                                      (st-p   (pre-wired-expert-slab-driver-stats pdrv))
+                                      (f-mb   (let ((p (and (list? st-p) (assq 'model-file-mib st-p)))) (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))
+                                      (tel-p  (host-os-detailed-memory-telemetry))
+                                      (tram-p (fxmax 2048 (host-memory-telemetry-total-ram-mib tel-p)))
+                                      (gcap-p (host-memory-telemetry-gpu-working-set-cap-mib tel-p))
+                                      (av-mb  (host-memory-telemetry-effective-avail-mib tel-p))
+                                      (dm-p   (fxmax 1 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes pdrv) 1048575) 1048576) :fixnum)))
+                                      (lays-p (pre-wired-expert-slab-driver-layers pdrv))
+                                      (nl-p   (if (and (vector? lays-p) (fx> (vector-length lays-p) 0)) (vector-length lays-p) 1))
+                                      (lay-p0 (and (vector? lays-p) (fx> (vector-length lays-p) 0) (vector-ref lays-p 0)))
+                                      (ne-p   (if lay-p0 (pre-wired-slab-layer-n-experts lay-p0) 1))
+                                      (tk-p   (if lay-p0 (pre-wired-slab-layer-top-k lay-p0) 1))
+                                      (sb-p   (if lay-p0
+                                                (max 1 (+ (pre-wired-slab-layer-gu-stride lay-p0)
+                                                          (pre-wired-slab-layer-up-stride lay-p0)
+                                                          (pre-wired-slab-layer-dn-stride lay-p0)))
+                                                2097152))
                                       (pplan  (resolve-idwr-runtime-module-plan
                                                 inram-strided?: #t
                                                 oopp-enabled?: (and (oopp-prefill-enabled?) #t)
                                                 has-nextn-mtp?: (and (model-session-mtp-draft-fn rt) #t)
-                                                avail-ram-mib: (%live-avail-ram-mb)
-                                                pressure-level: prs))
-                                      (st-p   (pre-wired-expert-slab-driver-stats pdrv))
-                                      (f-mb   (let ((p (and (list? st-p) (assq 'model-file-mib st-p)))) (if (and p (fixnum? (cdr p))) (cdr p) 0)))
-                                      (av-mb  (host-memory-telemetry-effective-avail-mib (host-os-detailed-memory-telemetry)))
-                                      (pb     (fxmin (idwr-plan-warm-prime-batch pplan) (inram-warm-prime-batch #t 8 (and (oopp-prefill-enabled?) #t) f-mb av-mb)))
+                                                avail-ram-mib: av-mb
+                                                pressure-level: prs
+                                                uma-ceiling-mib: tram-p
+                                                gpu-cap-mib: gcap-p
+                                                spine-mib: dm-p
+                                                routed-full-mib: f-mb
+                                                n-layers: nl-p
+                                                n-experts: ne-p
+                                                top-k: tk-p
+                                                slice-bytes: sb-p))
+                                      (pb     (idwr-plan-effective-warm-prime-batch pplan))
                                       (ptoks  (make-s32vector pb 1)))
                                  (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                    (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))

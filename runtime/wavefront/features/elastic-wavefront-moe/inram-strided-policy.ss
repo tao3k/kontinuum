@@ -21,6 +21,7 @@
   WavefrontInRamStridedPolicy.
   wavefront-inram-strided-spec-valid?
   wavefront-inram-strided-admissible?
+  wavefront-inram-min-verify-gg-batch
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
@@ -63,6 +64,20 @@
        gg-ok?
        ind-ok?
        (<= (* total-file-mib 100) (* total-ram-mib max-file-ram-pct))))
+
+;; Pure Lean-bound Expert-Tile Density Pareto Split (`expert_tile_density_min_gg_batch_sound`):
+;; requires expected active-expert load factor `(B * K) / E >= 0.25`, clamped to `[base-min, 16]`.
+;; Eliminates the inverted `split-gu -> 4` hardcode that pushed sparse `E=256, K=8, B=4` verify
+;; waves onto 4-dispatch padded `BM=8` Grouped-GEMM instead of cached `64t` dual-warp indirect 1-CB!
+(def (wavefront-inram-min-verify-gg-batch
+       (n-experts : :fixnum)
+       (top-k : :fixnum)
+       (base-min : :fixnum := 8)) => :fixnum
+  (let* ((eff-k    (if (fx<= top-k 0) 1 top-k))
+         (num      (fx* (fxmax 0 n-experts) 25))
+         (den      (fx* eff-k 100))
+         (dens-min (fxquotient (fx+ num (fx- den 1)) den)))
+    (fxmin 16 (fxmax base-min dens-min))))
 
 ;; `AR-3` + `AR-4` + `AR-9`: Select 1-CB execution regime for In-RAM strided MoE.
 ;;   - `B >= min-ver-gg-b` (`8..512`): 1-CB GPU Bucket-Sort + `simdgroup_matrix` Grouped GEMM

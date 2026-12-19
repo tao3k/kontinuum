@@ -39,7 +39,19 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-stats)
         (only-in "../idwr-span-stream/spine-slab-ledger.ss"
-                 slot-spine-slab-ledger? slot-spine-slab-ledger-stats))
+                 slot-spine-slab-ledger? slot-spine-slab-ledger-stats)
+        (only-in :tao3k/kontinuum/std/protocols/syntax feature-module-plan?)
+        (only-in "runtime-module-graph.ss"
+                 active-idwr-runtime-module-plan
+                 active-idwr-runtime-module-plan-gen
+                 idwr-plan-stratum2-regime
+                 idwr-plan-min-verify-gg-batch
+                 idwr-plan-hot-core-mib
+                 idwr-plan-staging-mib
+                 idwr-plan-cbf-margin-mib
+                 idwr-plan-fisher-boundary-cap
+                 idwr-plan-fisher-middle-cap
+                 idwr-plan-effective-warm-prime-batch))
 
 (export
   worker-collect-acceleration-json
@@ -330,6 +342,18 @@
               ("committed_egress" (%alist-ref stab-stats-opt 'committed-egress 0))
               ("stopped"          (and (%alist-ref stab-stats-opt 'stopped? #f) #t))
               ("invariant_ok"     (and (%alist-ref stab-stats-opt 'invariant-ok? #t) #t)))))
+    (let ((rgp (active-idwr-runtime-module-plan)))
+      (when (feature-module-plan? rgp)
+        (hash-put! root "runtime_graph"
+          (hash ("gen"     (active-idwr-runtime-module-plan-gen))
+                ("regime"  (symbol->string (idwr-plan-stratum2-regime rgp)))
+                ("min_gg"  (idwr-plan-min-verify-gg-batch rgp))
+                ("warm_pb" (idwr-plan-effective-warm-prime-batch rgp))
+                ("hot_mb"  (idwr-plan-hot-core-mib rgp))
+                ("stg_mb"  (idwr-plan-staging-mib rgp))
+                ("cbf_mb"  (idwr-plan-cbf-margin-mib rgp))
+                ("fish_b"  (idwr-plan-fisher-boundary-cap rgp))
+                ("fish_m"  (idwr-plan-fisher-middle-cap rgp))))))
     (let ((bytes (json->u8vector root)))
       (if (telemetry-snapshot-admissible?
             (u8vector-length bytes) advised-mb total-mb hw-sk hw-ev hw-an)

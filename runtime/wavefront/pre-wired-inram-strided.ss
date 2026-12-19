@@ -38,6 +38,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  WavefrontInRamStridedPolicy.
                  wavefront-inram-strided-admissible?
+                 wavefront-inram-min-verify-gg-batch
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -560,6 +561,7 @@
            (sp?    (pre-wired-inram-strided-ctx-split-gu? c))
            (lay0   (vector-ref lvec 0))
            (H      (:- (lay-H-fn lay0) :fixnum))
+           (E0     (:- (lay-E-fn lay0) :fixnum))
            (K      (:- (lay-K-fn lay0) :fixnum))
            (need-b (* B K H 4))
            (ck     (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact)
@@ -577,8 +579,8 @@
            ;;   - `B in 8..16` (`B >= min-gb`): Coalesced-Ind ONLY for `BoundedKl` (`fl-eff < 52429`);
            ;;     `ArgmaxInvariant` (`52429`) and `ZeroUlpExact` (`65536`) route to `Grouped-GEMM` AMX
            ;;     (measured `-4.6..-14.6 ms/wave` faster AND 100% exact all-expert computation!).
-           (min-gb (let ((mg (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-                     (if sp? (fxmin mg 4) mg)))
+           (min-gb (wavefront-inram-min-verify-gg-batch
+                     E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
            (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16)
                              (or (fx< B min-gb) (fx< fl-eff 52429)))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
@@ -637,8 +639,8 @@
                 (H      (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
                 (E      (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)) (act (:- (lay-act-fn lay) :fixnum))
                 (need-b (* B K H 4))
-                (min-gb (let ((mg (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-                          (if sp? (fxmin mg 4) mg)))
+                (min-gb (wavefront-inram-min-verify-gg-batch
+                          E K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
                 (tmp    (pre-wired-inram-strided-ctx-tape-u8 c))
                 (cur    0))
            (when (fx= l 0)

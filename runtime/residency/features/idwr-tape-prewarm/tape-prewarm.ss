@@ -32,8 +32,12 @@
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
                  gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!
                  gpu-prog-oopp-compacted? gpu-prog-set-oopp-compacted!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-effective-avail-mib)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-                 oopp-prefill-enabled?)
+                 oopp-prefill-enabled? oopp-prewarm-psos!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  prefill-audit-exact? set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
@@ -103,16 +107,31 @@
     (fxmax legacy-cap (fxmin 1024 prefill-cap))
     legacy-cap))
 
+;; Adaptive swap-free live warm-prime batch (`adaptive_four_stratum_universal_scale_invariance_sound`):
+;; probes live host UMA when `eff-avail-mib`/`total-ram-mib` are omitted and scales swap headroom
+;; proportionally (`12.5%` of host RAM) — ZERO hardcoded `32768` or `4096` machine constants!
 (def (inram-warm-prime-batch (inram-strided? : :boolean)
                              (min-gg-batch : :fixnum := 8)
                              (oopp-enabled? : :boolean := #f)
                              (file-mib : :fixnum := 0)
-                             (eff-avail-mib : :fixnum := 32768)) => :fixnum
-  (cond
-    ((not inram-strided?) 4)
-    ((fx> (fx+ file-mib 4096) eff-avail-mib) (fxmax 4 min-gg-batch))
-    (oopp-enabled?                           (fxmax 320 min-gg-batch))
-    (else                                    (fxmax 64 min-gg-batch))))
+                             (eff-avail-opt #f)
+                             (total-ram-opt #f)) => :fixnum
+  (if (not inram-strided?)
+    4
+    (let* ((tel   (if (and (fixnum? eff-avail-opt) (fixnum? total-ram-opt))
+                    #f
+                    (host-os-detailed-memory-telemetry)))
+           (tram  (if (and (fixnum? total-ram-opt) (fx> (:- total-ram-opt :fixnum) 0))
+                    (:- total-ram-opt :fixnum)
+                    (fxmax 2048 (host-memory-telemetry-total-ram-mib tel))))
+           (eav   (if (fixnum? eff-avail-opt)
+                    (:- eff-avail-opt :fixnum)
+                    (fxmax 0 (host-memory-telemetry-effective-avail-mib tel))))
+           (hroom (fxmax 1 (:- (quotient (* tram 1250) 10000) :fixnum))))
+      (cond
+        ((and (fx> file-mib 0) (fx> (fx+ file-mib hroom) eav)) (fxmax 4 min-gg-batch))
+        (oopp-enabled?                                         (fxmax 320 min-gg-batch))
+        (else                                                  (fxmax 64 min-gg-batch))))))
 
 (def %slot-prewarm-faults (make-atomic-fxbox 0))
 (def (slot-prewarm-fault-count) => :fixnum
@@ -270,6 +289,7 @@
                   ;; prewarm across ALL `pos-h in {0, 256, 1088}` so `pos >= 1024` Split-K
                   ;; `comp? = #t` decode waves incur ZERO Turn-1 4K cold tape misses!
                   (when (oopp-prefill-enabled?)
+                    (oopp-prewarm-psos! prog)
                     (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
                       (dynamic-wind
                         (lambda () (gpu-prog-set-oopp-compacted! prog #t))
