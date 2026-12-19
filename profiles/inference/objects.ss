@@ -37,7 +37,12 @@
         model-profile-decision-head-relpath
         model-profile-expert-residency-profile
         model-profile-abliterated?
+        model-profile-dynamical-stability-policy-id
+        model-profile-dynamical-stability-features
+        model-profile-cjk-stability-enabled?
+        model-profile-shortlist-ratios
         ProfileBase.
+        UncensoredModelStabilityMixin.
         ModelProfile.
         HardwareProfile.
         KernelDispatchProfile.
@@ -359,6 +364,33 @@
   (and (object? prof)
        (.has? prof abliterated)
        (and (.@ prof abliterated) #t)))
+
+(def (model-profile-dynamical-stability-policy-id prof)
+  (and (object? prof)
+       (.has? prof dynamical-stability-policy-id)
+       (let ((pid (.@ prof dynamical-stability-policy-id)))
+         (and (symbol? pid) pid))))
+
+(def (model-profile-dynamical-stability-features prof) => :list
+  (if (and (object? prof) (.has? prof dynamical-stability-features))
+    (let ((fs (.@ prof dynamical-stability-features)))
+      (if (list? fs) fs '()))
+    '()))
+
+(def (model-profile-cjk-stability-enabled? prof) => :boolean
+  (and (object? prof)
+       (or (and (.has? prof cjk-stability-enabled?)
+                (and (.@ prof cjk-stability-enabled?) #t))
+           (and (model-profile-abliterated? prof)
+                (if (memq 'cjk-stability (model-profile-dynamical-stability-features prof)) #t #f)))))
+
+(def (model-profile-shortlist-ratios prof) => :pair
+  (let ((cjk (if (and (object? prof) (.has? prof cjk-shortlist-ratio-pct))
+               (.@ prof cjk-shortlist-ratio-pct) 36))
+        (asc (if (and (object? prof) (.has? prof ascii-shortlist-ratio-pct))
+               (.@ prof ascii-shortlist-ratio-pct) 58)))
+    (cons (/ (exact->inexact (if (fixnum? cjk) cjk 36)) 100.0)
+          (/ (exact->inexact (if (fixnum? asc) asc 58)) 100.0))))
 
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))

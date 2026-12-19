@@ -56,6 +56,7 @@
   shannon-bpat-cjk-shortlist-safe?
   shannon-bpat-dflash-cal-scale-milli
   shannon-bpat-dflash-adaptive-cooldown
+  shannon-bpat-dflash-canary-backoff-next
   shannon-bpat-abliterated-stability-guard-safe?
   shannon-bpat-achieves-gain?)
 
@@ -342,6 +343,24 @@
 (def (shannon-bpat-dflash-adaptive-cooldown
        (emp-p-milli : :fixnum) (base-cd : :fixnum) (low-domain-cd : :fixnum)) => :fixnum
   (if (fx< emp-p-milli 550) (fxmax base-cd low-domain-cd) base-cd))
+
+;; Single-canary exponential backoff (`SB-36`): initial warm domain tolerates `base-thresh`
+;; blocks before first cooldown `base-cd`; subsequent failed single canaries back off
+;; immediately (`8 -> 16 -> 32`, capped at `max-cd`), resetting to `(0, 0)` on any admit.
+(def (shannon-bpat-dflash-canary-backoff-next
+       (blocked? : :boolean) (consec-blocks : :fixnum)
+       (base-thresh : :fixnum := 3) (base-cd : :fixnum := 8) (max-cd : :fixnum := 32))
+  (if (not blocked?)
+    (values 0 0)
+    (let ((nc (fx+ (fxmax 0 consec-blocks) 1))
+          (bt (fxmax 1 base-thresh))
+          (bc (fxmax 1 base-cd))
+          (mc (fxmax 1 max-cd)))
+      (if (fx< nc bt)
+        (values nc 0)
+        (let* ((tier (fxmin 2 (fx- nc bt)))
+               (cd   (fxmin mc (fxarithmetic-shift-left bc tier))))
+          (values nc cd))))))
 
 ;; Abliterated uncensored profile resolution & dual-band sentence-loop guard (`SB-33`).
 (def (shannon-bpat-abliterated-stability-guard-safe?

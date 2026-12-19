@@ -7,7 +7,24 @@
 ;;; Counterexample Refutations (`[RED-NEG-SB-1..10]`).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .def)
+        (only-in :tao3k/kontinuum/std/cjk/objects
+                 +CJK-FLAG-IDEOGRAPH+ +CJK-FLAG-PUNCT+ +CJK-FLAG-SENTENCE-END+
+                 cjk-ideograph-codepoint? cjk-punct-codepoint? cjk-sentence-end-codepoint?
+                 cjk-classify-utf8-token cjk-utf8-token-flags cjk-plan-shortlist-quota
+                 cjk-shortlist-quota-cjk-total cjk-shortlist-quota-cjk-single-hanzi
+                 cjk-shortlist-quota-cjk-multi cjk-shortlist-quota-ascii cjk-shortlist-quota-raw-byte)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/types
+                 make-cjk-stability-policy
+                 cjk-stability-verdict-cjk-clause-periodic?
+                 cjk-stability-verdict-any-periodic?
+                 cjk-stability-verdict-hard-stop?
+                 cjk-stability-verdict-cjk-density-pct)
+        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects
+                 CjkStabilityPolicy. admissible-cjk-stability-policy?
+                 create-cjk-stability-observer cjk-stability-observer-evaluate!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
+                 full-rt-feature-enabled?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
@@ -44,13 +61,20 @@
                  shannon-bpat-cjk-shortlist-safe?
                  shannon-bpat-dflash-cal-scale-milli
                  shannon-bpat-dflash-adaptive-cooldown
+                 shannon-bpat-dflash-canary-backoff-next
                  shannon-bpat-abliterated-stability-guard-safe?
                  shannon-bpat-achieves-gain?)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
                  make-residency-circuit-breaker circuit-breaker-ingest-telemetry!
                  circuit-breaker-snapshot-budget adaptive-breaker-budget-admit-gpu-wave?
                  adaptive-breaker-budget-state)
-        (only-in :tao3k/kontinuum/profiles/inference/objects resolve-model-profile model-profile-abliterated?)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-abliterated?
+                 model-profile-dynamical-stability-features
+                 model-profile-cjk-stability-enabled?
+                 Llama4MoeModelProfile.
+                 UncensoredModelStabilityMixin.)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamical-stability-enabled-for-profile?)
         (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects detect-periodic-token-tail?)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist emmu-shortlist-build-ranked-core)
@@ -282,4 +306,87 @@
           (s32vector-set! sent-loop i (fx+ 1000 (fxmodulo i 25))))
         ;; Old max-period=8 misses P=25 sentence loop; new dual-band long-period=96 catches it!
         (check (detect-periodic-token-tail? sent-loop 50 8 3 12) => #f)
-        (check (detect-periodic-token-tail? sent-loop 50 96 2 24) => #t)))))
+        (check (detect-periodic-token-tail? sent-loop 50 96 2 24) => #t)))
+
+    (test-case "SB-34..35: Shared Std.Cjk, DynamicalStability cjk-stability feature & all-uncensored POO profiles"
+      ;; SB-34a: Shared `Std.Cjk` UTF-8 classification, punctuation/sentence-end flags, & quota conservation
+      (let ((hanzi-u8 (u8vector #xE4 #xB8 #xAD))           ;; 中 (single 3B Hanzi)
+            (punct-u8 (u8vector #xE3 #x80 #x82))           ;; 。 (CJK sentence end)
+            (multi-u8 (u8vector #xE4 #xB8 #xAD #xE6 #x96 #x87)) ;; 中文 (6B compound)
+            (q        (cjk-plan-shortlist-quota 32760 0.36 0.58 60)))
+        (check (cjk-ideograph-codepoint? #x4E2D) => #t)
+        (check (cjk-punct-codepoint? #x3002) => #t)
+        (check (cjk-sentence-end-codepoint? #x3002) => #t)
+        (check (cjk-classify-utf8-token hanzi-u8 3) => 'cjk-single)
+        (check (cjk-classify-utf8-token punct-u8 3) => 'cjk-punct)
+        (check (cjk-classify-utf8-token multi-u8 6) => 'cjk-multi)
+        (check (fx= (fxand (cjk-utf8-token-flags punct-u8 3) +CJK-FLAG-SENTENCE-END+) +CJK-FLAG-SENTENCE-END+) => #t)
+        (check (fx= (fx+ (cjk-shortlist-quota-cjk-single-hanzi q)
+                         (cjk-shortlist-quota-cjk-multi q))
+                    (cjk-shortlist-quota-cjk-total q)) => #t)
+        (check (fx> (cjk-shortlist-quota-cjk-single-hanzi q) 0) => #t)
+        (check (fx<= (fx+ (cjk-shortlist-quota-cjk-total q)
+                          (fx+ (cjk-shortlist-quota-ascii q)
+                               (cjk-shortlist-quota-raw-byte q)))
+                     32760) => #t))
+      ;; SB-34b: `Runtime.DynamicalStability` `cjk-stability` feature is wired into `FullRtWorkerFeatures.`
+      (check (full-rt-feature-enabled? 'dynamical-stability) => #t)
+      (check (full-rt-feature-enabled? 'cjk-stability) => #t)
+      ;; Inadmissible CJK policy rejected fail-closed (`RED-NEG-SB-36`)
+      (check (admissible-cjk-stability-policy?
+               (make-cjk-stability-policy #t 128 8 3 12 96 2 24 48 2 16 2 25)) => #f)
+      (check (admissible-cjk-stability-policy?
+               (make-cjk-stability-policy #t 256 8 3 12 96 2 24 48 2 6 2 25)) => #f)
+      ;; 16-token dense CJK clause loop (period=16, below 24-tok English long-band floor!) caught by CJK clause band!
+      (let* ((tok-flags (lambda (tid)
+                          (if (fx= tid 2015)
+                            (fxior +CJK-FLAG-PUNCT+ +CJK-FLAG-SENTENCE-END+)
+                            +CJK-FLAG-IDEOGRAPH+)))
+             (obs (create-cjk-stability-observer tok-flags-fn: tok-flags))
+             (buf (make-s32vector 32 0)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 32))
+          (s32vector-set! buf i (fx+ 2000 (fxmodulo i 16))))
+        (let ((v (cjk-stability-observer-evaluate! obs buf 32)))
+          (check (cjk-stability-verdict-cjk-clause-periodic? v) => #t)
+          (check (cjk-stability-verdict-any-periodic? v) => #t)
+          (check (fx>= (cjk-stability-verdict-cjk-density-pct v) 25) => #t)))
+      ;; Clean diverse CJK prose MUST NEVER false-trigger!
+      (let* ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (_t) +CJK-FLAG-IDEOGRAPH+)))
+             (buf (make-s32vector 64 0)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 64))
+          (s32vector-set! buf i (fx+ 5000 i)))
+        (let ((v (cjk-stability-observer-evaluate! obs buf 64)))
+          (check (cjk-stability-verdict-any-periodic? v) => #f)
+          (check (cjk-stability-verdict-hard-stop? v) => #f)))
+      ;; SB-35: Model-agnostic POO profile inheritance across ALL uncensored models (NOT hardcoded to 26B!)
+      (for-each
+        (lambda (pid)
+          (let ((prof (resolve-model-profile pid)))
+            (check (model-profile-abliterated? prof) => #t)
+            (check (model-profile-cjk-stability-enabled? prof) => #t)
+            (check (if (memq 'cjk-stability (model-profile-dynamical-stability-features prof)) #t #f) => #t)
+            (check (active-serve-dynamical-stability-enabled-for-profile? pid) => #t)))
+        '(gemma-4-26b-a4b gemma4-26b-a4b-moe-q4km
+          qwen4-35b-a3b-moe qwen4-35b-a3b-moe-uncensored qwen4-35b-a3b qwen4-35b-a3b-uncensored))
+      ;; Any future uncensored model inheriting `UncensoredModelStabilityMixin.` automatically gets CJK + DynamicalStability!
+      (let ()
+        (.def (AdHocLlama4Uncensored. @ [UncensoredModelStabilityMixin. Llama4MoeModelProfile.]))
+        (check (model-profile-abliterated? AdHocLlama4Uncensored.) => #t)
+        (check (model-profile-cjk-stability-enabled? AdHocLlama4Uncensored.) => #t)
+        (check (active-serve-dynamical-stability-enabled-for-profile? AdHocLlama4Uncensored.) => #t))
+      ;; Standard non-abliterated models pay strictly zero runtime overhead (`ADS-9`)!
+      (for-each
+        (lambda (pid)
+          (let ((prof (resolve-model-profile pid)))
+            (check (model-profile-abliterated? prof) => #f)
+            (check (model-profile-cjk-stability-enabled? prof) => #f)
+            (check (model-profile-dynamical-stability-features prof) => '())
+            (check (active-serve-dynamical-stability-enabled-for-profile? pid) => #f)))
+        '(gemma4-26b-a4b-moe deepseek-v3-671b-mla-moe llama4-scout-17b-16e gemma4-31b-dense))
+      ;; SB-36: DFlash single-canary exponential backoff (`8 -> 16 -> 32`, instant reset on admit)
+      (let-values (((c1 d1) (shannon-bpat-dflash-canary-backoff-next #t 0 3 8 32))
+                   ((c3 d3) (shannon-bpat-dflash-canary-backoff-next #t 2 3 8 32))
+                   ((c4 d4) (shannon-bpat-dflash-canary-backoff-next #t 3 3 8 32))
+                   ((c5 d5) (shannon-bpat-dflash-canary-backoff-next #t 4 3 8 32))
+                   ((c0 d0) (shannon-bpat-dflash-canary-backoff-next #f 5 3 8 32)))
+        (check (list c1 d1 c3 d3 c4 d4 c5 d5 c0 d0) => '(1 0 3 8 4 16 5 32 0 0))))))

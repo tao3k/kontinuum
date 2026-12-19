@@ -235,7 +235,7 @@
                (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
                (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail 8192))
-               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 '(1 2 4 8) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
+               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 '(1 2 4 8 16) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
                (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
                        (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
@@ -693,7 +693,7 @@
                                               (lambda (tok0 hist0 rem0 sd0 sfn)
                                                 (if greedy?
                                                   (full-rt-wave-session-run-stream! prog tenc tjb eos-ids tok0 hist0 rem0 emit-token! flush-wave! sfn (lambda () (atomic-box-ref broken?)) rt c4 tg (full-rt-worker-ctx-emmu-org-gql st) #f #f slot-pid cb)
-                                                  (let-values (((obs-loop! loop-stop?) (full-rt-make-abliterated-loop-stopper slot-pid)))
+                                                  (let-values (((obs-loop! loop-stop?) (full-rt-make-abliterated-loop-stopper slot-pid rt)))
                                                     (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 (lambda (tk) (obs-loop! tk) (emit-token! tk)) flush-wave! #f (lambda () (or (sfn) (loop-stop?))))))
                                                       (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t) (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t) (decode-telemetry-elapsed-ms t))))))))
                                        (try

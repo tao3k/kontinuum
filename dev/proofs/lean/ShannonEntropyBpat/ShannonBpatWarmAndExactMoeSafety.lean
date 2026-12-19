@@ -303,4 +303,138 @@ theorem sb33_abliterated_profile_and_dual_band_loop_guard :
     abliteratedStabilityGuardSafe true  true  64  8 8  12 = false := by
   decide
 
+/-- **SB-34a (Shared `Std.Cjk` Single-Source-of-Truth Quota Conservation)**:
+    The common `Std.Cjk` shortlist quota planner partitions remaining slots `rem` into
+    `(qCjk1, qCjkN, qAsc, qByt)` with `qCjk1 + qCjkN = qCjk`, total `≤ rem`, and
+    whenever `qCjk > 0` and `singlePct ∈ [1, 100]`, reserves at least 1 single-Hanzi slot. -/
+def cjkShortlistQuotaPlan (rem cjkPct ascPct singlePct : Nat) : Nat × Nat × Nat × Nat :=
+  let qCjk := Nat.min rem ((rem * cjkPct) / 100)
+  let sPct := Nat.max 1 (Nat.min 100 singlePct)
+  let qCjk1 := if qCjk > 0 then Nat.max 1 (Nat.min qCjk ((qCjk * sPct) / 100)) else 0
+  let qCjkN := qCjk - qCjk1
+  let qAsc := Nat.min (rem - qCjk) ((rem * ascPct) / 100)
+  let qByt := Nat.min 640 (rem - (qCjk + qAsc))
+  (qCjk1, qCjkN, qAsc, qByt)
+
+def cjkQuotaConservationSafe (rem cjkPct ascPct singlePct : Nat) : Bool :=
+  let (q1, qN, qA, qB) := cjkShortlistQuotaPlan rem cjkPct ascPct singlePct
+  let qCjk := Nat.min rem ((rem * cjkPct) / 100)
+  (q1 + qN == qCjk) &&
+  (q1 + qN + qA + qB ≤ rem) &&
+  (qCjk == 0 || q1 ≥ 1)
+
+theorem sb34a_shared_cjk_quota_conservation :
+    cjkQuotaConservationSafe 32760 36 58 60 = true ∧
+    cjkQuotaConservationSafe 32760 58 28 60 = true ∧
+    cjkQuotaConservationSafe 8192  36 58 60 = true ∧
+    cjkQuotaConservationSafe 100   0  90 60 = true ∧
+    cjkQuotaConservationSafe 0     36 58 60 = true := by
+  decide
+
+/-- **SB-34b (`Runtime.DynamicalStability` CJK Feature Admissibility & Clause-Cadence Band)**:
+    1. An admissible `CjkStabilityPolicy` enforces bounded tail window `[32, 512]`,
+       strict band hierarchy `1 ≤ shortMaxP < cjkClauseMaxP ≤ longMaxP`, `tailWindow ≥ 2 * longMaxP`,
+       safe minimum spans (`short ≥ 8`, `cjkClause ≥ 12`, `long ≥ 16`), and `0 < densityPct ≤ 100`.
+    2. The CJK clause-cadence band fires iff the CJK feature is enabled, `cjkDensityPct ≥ thresh`,
+       and `clauseBreaks ≥ 2`, catching 16-token CJK sentence loops below the 24-token English
+       long-span floor without false-triggering on low-density or diverse prose. -/
+def admissibleCjkStabilityPolicy
+    (tailWin shortMaxP cjkClauseMaxP longMaxP shortMinSpan cjkClauseMinSpan longMinSpan
+     cjkDensityThreshPct consecLongHalt : Nat) : Bool :=
+  (tailWin ≥ 32) && (tailWin ≤ 512) &&
+  (shortMaxP ≥ 1) && (shortMaxP < cjkClauseMaxP) && (cjkClauseMaxP ≤ longMaxP) &&
+  (tailWin ≥ 2 * longMaxP) &&
+  (shortMinSpan ≥ 8) && (cjkClauseMinSpan ≥ 12) && (longMinSpan ≥ 16) &&
+  (cjkDensityThreshPct ≥ 1) && (cjkDensityThreshPct ≤ 100) &&
+  (consecLongHalt ≥ 1) && (consecLongHalt ≤ 8)
+
+def cjkClauseBandFires
+    (cjkFeatureEnabled : Bool)
+    (cjkDensityPct cjkDensityThreshPct clauseBreaks periodicSpan cjkClauseMinSpan : Nat) : Bool :=
+  cjkFeatureEnabled &&
+  (cjkDensityPct ≥ cjkDensityThreshPct) &&
+  (clauseBreaks ≥ 2) &&
+  (periodicSpan ≥ cjkClauseMinSpan)
+
+theorem sb34b_cjk_stability_feature_admissibility_and_clause_band :
+    admissibleCjkStabilityPolicy 256 8 48 96 12 16 24 25 2 = true ∧
+    -- Counterexample `[RED-NEG-SB36]`: undersized tail or unsafe short clause min-span rejected
+    admissibleCjkStabilityPolicy 128 8 48 96 12 16 24 25 2 = false ∧
+    admissibleCjkStabilityPolicy 256 8 48 96 12 6  24 25 2 = false ∧
+    -- 16-token CJK sentence loop caught by CJK clause band (`span=16 < longMinSpan=24`)
+    cjkClauseBandFires true  60 25 2 16 16 = true ∧
+    -- Counterexample `[RED-NEG-SB35]`: disabled CJK feature misses 16-token CJK clause loop
+    cjkClauseBandFires false 60 25 2 16 16 = false ∧
+    -- Healthy diverse or English/low-density prose never false-triggers CJK clause band
+    cjkClauseBandFires true  10 25 2 16 16 = false ∧
+    cjkClauseBandFires true  60 25 1 16 16 = false := by
+  decide
+
+/-- **SB-35 (Model-Agnostic Uncensored POO Profile Closure)**:
+    Activation of `Runtime.DynamicalStability` and its `cjk-stability` feature depends ONLY
+    on the declarative POO `abliterated` / `autoEnableAbliterated` / `forceGlobal` contract —
+    NEVER on a hardcoded model family ID (e.g., Gemma-4-26B vs Qwen4-35B vs Llama4 vs DeepSeek).
+    Standard non-abliterated models (`abliterated = false`, `forceGlobal = false`) pay strictly
+    zero runtime overhead (`ADS-9`), while ALL uncensored/abliterated models activate both
+    `DynamicalStability` and `cjk-stability` uniformly. -/
+def modelAgnosticStabilityActivation
+    (profileAbliterated autoEnableAbliterated forceGlobal profileCjkEnabled : Bool) : Bool × Bool :=
+  let stabOn := forceGlobal || (autoEnableAbliterated && profileAbliterated)
+  let cjkOn  := stabOn && profileCjkEnabled
+  (stabOn, cjkOn)
+
+def multiModelUncensoredCoverageSafe
+    (gemma26bUncensoredOn qwen35bUncensoredOn genericUncensoredOn standardModelOn : Bool) : Bool :=
+  gemma26bUncensoredOn && qwen35bUncensoredOn && genericUncensoredOn && (!standardModelOn)
+
+theorem sb35_model_agnostic_uncensored_poo_profiles :
+    modelAgnosticStabilityActivation true  true  false true  = (true, true) ∧
+    modelAgnosticStabilityActivation false true  false false = (false, false) ∧
+    modelAgnosticStabilityActivation true  false true  true  = (true, true) ∧
+    multiModelUncensoredCoverageSafe true true true false = true ∧
+    -- Counterexample `[RED-NEG-SB34]`: 26B-only hardcoding leaves Qwen4-35B-Uncensored unprotected
+    multiModelUncensoredCoverageSafe true false false false = false := by
+  decide
+
+/-- **SB-36 (DFlash Single-Canary Exponential Backoff & Entropy-Blocked EWMA Decay)**:
+    Resetting `consecBlocks := 0` upon cooldown entry forces 3 consecutive blocked
+    `8.5 ms` probes (`25.5 ms`!) after every 8-wave cooldown on out-of-domain CJK prose,
+    while skipping `empP` updates on entropy-blocked probes freezes `empP = 720` forever.
+    Retaining monotonic `consecBlocks` across failed post-cooldown canaries triggers
+    a 1-probe canary with bounded exponential backoff (`8 -> 16 -> 32`, resetting to `0`
+    on any admitted block `blocked = false`) and decays `empP` on blocked probes. -/
+def dflashCanaryBackoffNext
+    (blocked : Bool) (consecBlocks baseThresh baseCd maxCd : Nat) : Nat × Nat :=
+  if !blocked then
+    (0, 0)
+  else
+    let nc := consecBlocks + 1
+    if nc < baseThresh then
+      (nc, 0)
+    else
+      let tier := Nat.min 2 (nc - baseThresh)
+      let cd := Nat.min maxCd (baseCd * (2 ^ tier))
+      (nc, cd)
+
+def dflashBlockedEwmaNext (empPmilli obsP0milli : Nat) : Nat :=
+  let clamped := Nat.max 250 (Nat.min 550 obsP0milli)
+  (7 * empPmilli + 3 * clamped) / 10
+
+theorem sb36_dflash_single_canary_backoff_and_blocked_ewma_decay :
+    -- Initial warm domain tolerates 2 transient misses, trips on 3rd into baseCd=8
+    dflashCanaryBackoffNext true 0 3 8 32 = (1, 0) ∧
+    dflashCanaryBackoffNext true 1 3 8 32 = (2, 0) ∧
+    dflashCanaryBackoffNext true 2 3 8 32 = (3, 8) ∧
+    -- Post-cooldown single failed canary IMMEDIATELY backs off (16 -> 32), NEVER 3 probes!
+    dflashCanaryBackoffNext true 3 3 8 32 = (4, 16) ∧
+    dflashCanaryBackoffNext true 4 3 8 32 = (5, 32) ∧
+    dflashCanaryBackoffNext true 9 3 8 32 = (10, 32) ∧
+    -- Any admitted block immediately restores full-speed zero-cooldown probing
+    dflashCanaryBackoffNext false 5 3 8 32 = (0, 0) ∧
+    -- Blocked probes strictly decay frozen empP=720 toward low-domain p0
+    dflashBlockedEwmaNext 720 350 < 720 ∧
+    -- Turn-boundary prefill reset restores fresh domain prior (calScale = 1000) so CJK->EN switches never stall
+    dflashCalScaleMilli 720 = 1000 := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.WarmAndExactMoe

@@ -14,7 +14,9 @@
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO I/O, ZERO mutable globals.
 
-(import (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
+(import (only-in :tao3k/kontinuum/std/cjk/objects
+                 cjk-punct-codepoint?)
+        (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core
                  c4-stable-sort)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-inverted-term-idf-weight)
@@ -64,14 +66,9 @@
         (and (fx>= b 65) (fx<= b 90))
         (and (fx>= b 97) (fx<= b 122)))))
 
-;; CJK & fullwidth punctuation / whitespace split boundaries so CJK runs never merge across clauses.
+;; CJK & fullwidth punctuation / whitespace split boundaries delegated to shared `Std.Cjk`.
 (def (%cjk-punct-code? (b : :fixnum)) => :boolean
-  (or (and (fx>= b #x3000) (fx<= b #x303F))   ;; CJK symbols & punctuation (、。〈〉《》「」『』【】\u3000)
-      (and (fx>= b #xFF01) (fx<= b #xFF0F))   ;; Fullwidth ASCII punct (！＂＃＄％＆＇（）＊＋，－．／)
-      (and (fx>= b #xFF1A) (fx<= b #xFF20))   ;; Fullwidth ：；＜＝＞？＠
-      (and (fx>= b #xFF3B) (fx<= b #xFF40))   ;; Fullwidth ［＼］＾＿｀
-      (and (fx>= b #xFF5B) (fx<= b #xFF65))   ;; Fullwidth ｛｜｝～
-      (and (fx>= b #x2000) (fx<= b #x206F)))) ;; General punctuation (“”‘’—…·)
+  (cjk-punct-codepoint? b))
 
 (def (%ident-char? (c : :char)) => :boolean
   (let ((b (char->integer c)))

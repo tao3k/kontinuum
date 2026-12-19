@@ -18,6 +18,7 @@
     (contracts)
     (protocols)
     (codec)
+    (cjk)
     (ops)
     (telemetry)
     (cache)
@@ -215,7 +216,8 @@
       +speculative-loop-veto
       +novelty-conservation
       +scoped-endorser
-      +wavefront-bridge)
+      +wavefront-bridge
+      +cjk-stability)
     (oopp-prefill)
     (residency
       +execution-residency

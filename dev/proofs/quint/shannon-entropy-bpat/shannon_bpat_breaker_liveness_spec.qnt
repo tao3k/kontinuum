@@ -238,3 +238,164 @@ module shannon_bpat_cjk_and_abliterated_spec {
   }
   action stepM33 = any { step, m33_shortPeriodMissesSentenceLoop }
 }
+
+/// SB-34..35: Shared `Std.Cjk` + `Runtime.DynamicalStability` CJK Feature + Model-Agnostic Uncensored POO Profiles
+module shannon_bpat_cjk_stability_profiles_spec {
+  var modelFamily: int           // 0 = Gemma4-26B-Uncensored, 1 = Qwen4-35B-Uncensored, 2 = Generic-Uncensored, 3 = Standard-Base
+  var abliterated: bool
+  var stabilityActive: bool
+  var cjkFeatureActive: bool
+  var tailWin: int
+  var cjkClauseMaxP: int
+  var cjkClauseMinSpan: int
+  var longMaxP: int
+  var cjkDensityPct: int
+  var clauseBreaks: int
+  var cjkClauseLoopCaught: bool
+
+  action init = all {
+    modelFamily' = 0,
+    abliterated' = true,
+    stabilityActive' = true,
+    cjkFeatureActive' = true,
+    tailWin' = 256,
+    cjkClauseMaxP' = 48,
+    cjkClauseMinSpan' = 16,
+    longMaxP' = 96,
+    cjkDensityPct' = 60,
+    clauseBreaks' = 2,
+    cjkClauseLoopCaught' = true,
+  }
+
+  action step = {
+    nondet fam = oneOf(Set(0, 1, 2, 3))
+    nondet dens = oneOf(Set(10, 60))
+    nondet brks = oneOf(Set(1, 2))
+    val ab = fam != 3
+    val stOn = ab
+    val cjkOn = stOn
+    val caught = cjkOn and (dens >= 25) and (brks >= 2)
+    all {
+      modelFamily' = fam,
+      abliterated' = ab,
+      stabilityActive' = stOn,
+      cjkFeatureActive' = cjkOn,
+      tailWin' = 256,
+      cjkClauseMaxP' = 48,
+      cjkClauseMinSpan' = 16,
+      longMaxP' = 96,
+      cjkDensityPct' = dens,
+      clauseBreaks' = brks,
+      cjkClauseLoopCaught' = caught,
+    }
+  }
+
+  val invModelAgnosticUncensored =
+    (abliterated implies (stabilityActive and cjkFeatureActive)) and
+    ((not(abliterated)) implies (not(stabilityActive) and not(cjkFeatureActive)))
+
+  val invCjkPolicyAdmissible =
+    (tailWin >= 32 and tailWin <= 512) and
+    (tailWin >= 2 * longMaxP) and
+    (cjkClauseMaxP <= longMaxP) and
+    (cjkClauseMinSpan >= 12)
+
+  val invCjkClauseBand =
+    ((abliterated and cjkDensityPct >= 25 and clauseBreaks >= 2) implies cjkClauseLoopCaught)
+
+  val invAll = invModelAgnosticUncensored and invCjkPolicyAdmissible and invCjkClauseBand
+
+  // M34 (`RED-NEG-SB-34`): Hardcoding stability only for 26B leaves Qwen4-35B-Uncensored unprotected
+  action m34_hardcoded26bSkipsQwen35b = all {
+    modelFamily' = 1,
+    abliterated' = true,
+    stabilityActive' = false,
+    cjkFeatureActive' = false,
+    tailWin' = 256,
+    cjkClauseMaxP' = 48,
+    cjkClauseMinSpan' = 16,
+    longMaxP' = 96,
+    cjkDensityPct' = 60,
+    clauseBreaks' = 2,
+    cjkClauseLoopCaught' = false,
+  }
+  action stepM34 = any { step, m34_hardcoded26bSkipsQwen35b }
+
+  // M35 (`RED-NEG-SB-35`): Disabling CJK feature misses 16-token CJK clause loop under dense CJK output
+  action m35_missingCjkFeatureMissesClauseLoop = all {
+    modelFamily' = 0,
+    abliterated' = true,
+    stabilityActive' = true,
+    cjkFeatureActive' = false,
+    tailWin' = 256,
+    cjkClauseMaxP' = 48,
+    cjkClauseMinSpan' = 16,
+    longMaxP' = 96,
+    cjkDensityPct' = 60,
+    clauseBreaks' = 2,
+    cjkClauseLoopCaught' = false,
+  }
+  action stepM35 = any { step, m35_missingCjkFeatureMissesClauseLoop }
+
+  // M36 (`RED-NEG-SB-36`): Inadmissible CJK policy (`cjkClauseMinSpan = 6 < 12` or `tailWin < 2 * longMaxP`)
+  action m36_inadmissibleCjkPolicyAdmitted = all {
+    modelFamily' = modelFamily,
+    abliterated' = abliterated,
+    stabilityActive' = stabilityActive,
+    cjkFeatureActive' = cjkFeatureActive,
+    tailWin' = 128,
+    cjkClauseMaxP' = 48,
+    cjkClauseMinSpan' = 6,
+    longMaxP' = 96,
+    cjkDensityPct' = cjkDensityPct,
+    clauseBreaks' = clauseBreaks,
+    cjkClauseLoopCaught' = cjkClauseLoopCaught,
+  }
+  action stepM36 = any { step, m36_inadmissibleCjkPolicyAdmitted }
+}
+
+/// SB-36: DFlash Single-Canary Exponential Backoff & Entropy-Blocked EWMA Decay
+module shannon_bpat_dflash_canary_backoff_spec {
+  var consecBlocks: int
+  var cooldownRem: int
+  var empPmilli: int
+  var probesPerCycle: int
+
+  action init = all {
+    consecBlocks' = 0,
+    cooldownRem' = 0,
+    empPmilli' = 720,
+    probesPerCycle' = 1,
+  }
+
+  action step = {
+    nondet blocked = oneOf(Set(false, true))
+    val nc = if (blocked) (consecBlocks + 1) else 0
+    val cd = if (not(blocked)) 0
+             else if (nc < 3) 0
+             else if (nc == 3) 8
+             else if (nc == 4) 16
+             else 32
+    val ep = if (blocked) ((7 * empPmilli + 3 * 350) / 10) else 720
+    val ppc = if (blocked and nc >= 4) 1 else 1
+    all {
+      consecBlocks' = nc,
+      cooldownRem' = cd,
+      empPmilli' = ep,
+      probesPerCycle' = ppc,
+    }
+  }
+
+  val invCanaryBackoff =
+    (cooldownRem <= 32) and
+    ((consecBlocks >= 4) implies (cooldownRem >= 16 and probesPerCycle == 1 and empPmilli < 720))
+
+  // M37 (`RED-NEG-SB-37`): Resetting consecBlocks=0 burns 3 blocked probes per 8-wave cycle and freezes empP=720
+  action m37_threeProbeStormAndFrozenEwma = all {
+    consecBlocks' = 4,
+    cooldownRem' = 8,
+    empPmilli' = 720,
+    probesPerCycle' = 3,
+  }
+  action stepM37 = any { step, m37_threeProbeStormAndFrozenEwma }
+}

@@ -340,6 +340,46 @@
       "violatedCondition": "wave-session-runner.ss checks only a 64-token tail with max-period=8 and bypasses DynamicalStability on non-greedy temp > 0 turns",
       "firstPrinciplesConsequence": "Abliterated models repeating 15-80 token sentences/paragraphs never trigger detect-periodic-token-tail? and stream endless duplicate text",
       "requiredInvariant": "Maintain a 256-token rolling tail with dual-band periodic detection (short P<=8 reps>=3 span>=12 AND long P<=96 reps>=2 span>=24) on both greedy and sampled IDWR streams"
+    },
+    {
+      "law": "SB-35",
+      "id": "RED-NEG-SB-34",
+      "quintMutant": "stepM34 (m34_hardcoded26bSkipsQwen35b)",
+      "name": "Model-Specific 26B Hardcoding Leaves Qwen4-35B-Uncensored and Other Abliterated Profiles Unprotected",
+      "observable": "abliterated implies (stabilityActive AND cjkFeatureActive) across all model families",
+      "violatedCondition": "DynamicalStability and CJK loop guards are hardcoded to Gemma-4-26B instead of inherited declaratively via ModelProfile. POO composition",
+      "firstPrinciplesConsequence": "Qwen4-35B-A3B-Uncensored and newly added uncensored profiles silently run without DynamicalStability or CJK stability protection while standard models risk accidental overhead",
+      "requiredInvariant": "Derive dynamical-stability-features (including 'cjk-stability) and activation declaratively on ModelProfile. from abliterated=#t so every uncensored model inherits it with zero overhead on standard models"
+    },
+    {
+      "law": "SB-34b",
+      "id": "RED-NEG-SB-35",
+      "quintMutant": "stepM35 (m35_missingCjkFeatureMissesClauseLoop)",
+      "name": "Missing Runtime.DynamicalStability CJK Feature Misses 16-Token Dense CJK Clause Loops",
+      "observable": "(abliterated AND cjkDensityPct >= 25 AND clauseBreaks >= 2) implies cjkClauseLoopCaught",
+      "violatedCondition": "Runtime.DynamicalStability lacks a cjk-stability Yuanxu feature using Std.Cjk clause boundaries, relying solely on the 24-token English long-band span floor",
+      "firstPrinciplesConsequence": "Dense Chinese abliterated repetition loops of 16-23 tokens (which encode full 25-40 Hanzi clauses) slip beneath the 24-token English span threshold and repeat indefinitely",
+      "requiredInvariant": "Compose Runtime.DynamicalStability's cjk-stability feature over shared Std.Cjk to activate the 16-token CJK clause-cadence band whenever CJK density >= 25% and >= 2 clause breaks occur"
+    },
+    {
+      "law": "SB-34a/b",
+      "id": "RED-NEG-SB-36",
+      "quintMutant": "stepM36 (m36_inadmissibleCjkPolicyAdmitted)",
+      "name": "Inadmissible CJK Stability Policy Admitted with Undersized Tail or False-Positive Clause Span",
+      "observable": "tailWin >= 2 * longMaxP AND cjkClauseMinSpan >= 12 AND qCjk1 + qCjkN == qCjk",
+      "violatedCondition": "CjkStabilityPolicy admits tailWin < 2 * longMaxP or cjkClauseMinSpan < 12 without fail-closed validation",
+      "firstPrinciplesConsequence": "Long periodic loops cannot fit inside the tail ring and short legal CJK punctuation/parallel phrases false-trigger premature halting",
+      "requiredInvariant": "Enforce fail-closed admissibility on both Profiles.Config DynamicalStabilityContract and Runtime.DynamicalStability CjkStabilityPolicy"
+    },
+    {
+      "law": "SB-36",
+      "id": "RED-NEG-SB-37",
+      "quintMutant": "stepM37 (m37_threeProbeStormAndFrozenEwma)",
+      "name": "DFlash Post-Cooldown 3-Probe Storm and Frozen emp-p-ewma on Entropy-Blocked CJK Prose",
+      "observable": "consecBlocks >= 4 implies (cooldownRem >= 16 AND probesPerCycle == 1 AND empPmilli < 720)",
+      "violatedCondition": "Resetting consec-blocks=0 on cooldown entry burns 3 consecutive 8.5ms blocked probes (25.5ms) every 8 waves, while skipping emp-p-ewma updates on vn<=1 freezes emp-p-ewma at 0.72",
+      "firstPrinciplesConsequence": "Adds +2.3-3.5 ms/wave parasitic DFlash drag across every open-ended CJK turn while never engaging extended domain cooldown",
+      "requiredInvariant": "Retain monotonic consec-blocks across failed post-cooldown single-canary probes with bounded exponential backoff (8->16->32), decay emp-p-ewma on blocked probes, and reset immediately on any admitted block"
     }
   ]
 }

@@ -26,6 +26,7 @@
         "types.ss")
 
 (export ProfileBase.
+        UncensoredModelStabilityMixin.
         ;; Canonical 8-Axis Self-Bound Prototypes
         ModelProfile.
         HardwareProfile.
@@ -166,6 +167,23 @@
     (.@ cfg default-prefill-chunk)
     '(tok-embed rms-final)))
 
+;; Model-agnostic POO mixin for ANY uncensored / abliterated model profile (`SB-35`):
+;; declaratively activates `Runtime.DynamicalStability` + `cjk-stability` feature
+;; across Gemma-4-26B, Qwen4-35B, Llama4, DeepSeek, or any future uncensored model
+;; without hardcoding a single model family ID.
+(.def (UncensoredModelStabilityMixin. self [])
+  abliterated: #t
+  dynamical-stability-policy-id: 'dynamical-stability-default
+  dynamical-stability-features:
+    '(budget-envelope
+      phase-governor
+      speculative-loop-veto
+      novelty-conservation
+      scoped-endorser
+      wavefront-bridge
+      cjk-stability)
+  cjk-stability-enabled?: #t)
+
 (.def (ModelProfile. self [ProfileBase.])
   .contract: ModelRuntimeConfigContract
   profile-id: 'default
@@ -181,6 +199,28 @@
   default-spec-window: 4
   default-prefill-chunk: 512
   expert-residency-profile: ExpertBaseCorePolicy.
+  abliterated: #f
+  ;; Open-recursive POO derivation (`SB-35`): ANY descendant whose JSON or POO layer
+  ;; sets `abliterated: #t` automatically receives `Runtime.DynamicalStability` +
+  ;; `cjk-stability`, while standard models remain zero-overhead (`'()` / `#f`, `ADS-9`).
+  dynamical-stability-policy-id:
+    (if (.@ self abliterated) 'dynamical-stability-default #f)
+  dynamical-stability-features:
+    (if (.@ self abliterated)
+      '(budget-envelope
+        phase-governor
+        speculative-loop-veto
+        novelty-conservation
+        scoped-endorser
+        wavefront-bridge
+        cjk-stability)
+      '())
+  cjk-stability-enabled?:
+    (if (and (.@ self abliterated)
+             (memq 'cjk-stability (.@ self dynamical-stability-features)))
+      #t #f)
+  cjk-shortlist-ratio-pct:   36
+  ascii-shortlist-ratio-pct: 58
   .lower: (lambda ()
             (.call self .validate)
             (%lower-model-runtime-config self)))

@@ -16,6 +16,7 @@
 (import (only-in :clan/poo/object .def .o .@ .+ .call)
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/std/cjk/objects
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/types)
 
@@ -150,48 +151,17 @@
     n))
 
 ;; -------------------------------------------------------------------------
-;; Model-Blind Frequency-Ranked Multilingual `static-core` Builder (ADR-0160)
+;; Model-Blind Frequency-Ranked Multilingual `static-core` Builder (ADR-0160, SB-34a)
 ;; -------------------------------------------------------------------------
-;; Classifies a token piece directly from its raw decoded UTF-8 bytes with
-;; ZERO external files and ZERO hardcoded model IDs:
-;;   'unused | 'byte | 'cjk | 'ascii | 'other
-(def (%buf-starts-with-unused? (buf : :u8vector) (len : :fixnum)) => :boolean
-  (and (fx>= len 8)
-       (fx= (u8vector-ref buf 0) 60)
-       (fx= (u8vector-ref buf 1) 117)
-       (fx= (u8vector-ref buf 2) 110)
-       (fx= (u8vector-ref buf 3) 117)
-       (fx= (u8vector-ref buf 4) 115)
-       (fx= (u8vector-ref buf 5) 101)
-       (fx= (u8vector-ref buf 6) 100)))
-
+;; Delegates raw UTF-8 token classification and single-char-first CJK quota
+;; partitioning directly to shared `Std.Cjk` (`std/cjk/objects.ss`).
 (def (emmu-shortlist-classify-utf8-bytes (buf : :u8vector) (len : :fixnum)) => :symbol
-  (cond
-    ((fx<= len 0) 'unused)
-    ((%buf-starts-with-unused? buf len) 'unused)
-    ((fx= len 1) 'byte)
-    (else
-     (let lp ((i 0) (all-ascii? #t))
-       (if (fx>= i len)
-         (if all-ascii? 'ascii 'other)
-         (let ((b0 (u8vector-ref buf i)))
-           (cond
-             ((fx< b0 #x80) (lp (fx+ i 1) all-ascii?))
-             ((and (fx<= (fx+ i 2) (fx- len 1))
-                   (let ((b1 (u8vector-ref buf (fx+ i 1)))
-                         (b2 (u8vector-ref buf (fx+ i 2))))
-                     (and (fx= (fxand b1 #xC0) #x80)
-                          (fx= (fxand b2 #xC0) #x80)
-                          (or (and (fx>= b0 #xE4) (fx<= b0 #xE9))
-                              (and (fx= b0 #xE3) (or (fx= b1 #x80) (fx>= b1 #x90)))
-                              (and (fx= b0 #xEF) (fx>= b1 #xBC) (fx<= b1 #xBF))))))
-              'cjk)
-             (else (lp (fx+ i 1) #f)))))))))
+  (cjk-classify-utf8-shortlist-bucket buf len))
 
 ;; Scan vocab `0 .. vocab-size - 1` ONCE in ascending BPE-rank order via a
 ;; backend-neutral `(decode-tok-fn tid out-u8) -> byte-len` callback, selecting
-;; up to `cap` disjoint IDs across: raw bytes, lowest-ID ASCII/code, lowest-ID
-;; CJK, and lowest-ID non-unused backfill. Early-exits when quotas are full!
+;; up to `cap` disjoint IDs across: raw bytes, single-Hanzi 3-byte CJK, lowest-ID
+;; ASCII/code, multi-char CJK, and lowest-ID non-unused backfill.
 (def (emmu-shortlist-build-ranked-core (vocab-size : :fixnum)
                                        (cap : :fixnum)
                                        decode-tok-fn
@@ -211,15 +181,11 @@
                         (lp (cdr xs) acc))))))
          (np    (length pin-l))
          (rem   (fxmax 0 (fx- lim np)))
-         (q-cjk  (fxmin rem (fxmax 0 (inexact->exact (floor (* rem (exact->inexact cjk-ratio)))))))
-         ;; SB-32a: Reserve 60% of the CJK quota for single-character 3-byte CJK ideographs
-         ;; scanned across the ENTIRE `0..V-1` vocabulary (capturing Gemma-4's `237,000+`
-         ;; common single Hanzi before multi-character compounds!).
-         (q-cjk1 (if (fx> q-cjk 0) (fxmax 1 (fxmin q-cjk (fxquotient (fx* q-cjk 60) 100))) 0))
-         (q-cjkN (fxmax 0 (fx- q-cjk q-cjk1)))
-         (q-asc  (fxmin (fx- rem q-cjk)
-                        (fxmax 0 (inexact->exact (floor (* rem (exact->inexact ascii-ratio)))))))
-         (q-byt  (fxmin 640 (fxmax 0 (fx- rem (fx+ q-cjk q-asc)))))
+         (quota  (cjk-plan-shortlist-quota rem cjk-ratio ascii-ratio 60))
+         (q-cjk1 (cjk-shortlist-quota-cjk-single-hanzi quota))
+         (q-cjkN (cjk-shortlist-quota-cjk-multi quota))
+         (q-asc  (cjk-shortlist-quota-ascii quota))
+         (q-byt  (cjk-shortlist-quota-raw-byte quota))
          (bytes-v (make-u32vector (fxmax 1 q-byt) 0))
          (asc-v   (make-u32vector (fxmax 1 q-asc) 0))
          (cjk1-v  (make-u32vector (fxmax 1 q-cjk1) 0))
@@ -237,13 +203,13 @@
         (unless (hash-get seen tid)
           (let* ((blen-raw (decode-tok-fn tid tmp))
                  (blen (if (fixnum? blen-raw) blen-raw 0))
-                 (cls  (emmu-shortlist-classify-utf8-bytes tmp blen)))
+                 (cls  (cjk-classify-utf8-token tmp blen)))
             (cond
               ((and (eq? cls 'byte) (fx< nb q-byt))
                (u32vector-set! bytes-v nb tid) (set! nb (fx+ nb 1)))
-              ((and (eq? cls 'cjk) (fx= blen 3) (fx< nc1 q-cjk1))
+              ((and (or (eq? cls 'cjk-single) (eq? cls 'cjk-punct)) (fx< nc1 q-cjk1))
                (u32vector-set! cjk1-v nc1 tid) (set! nc1 (fx+ nc1 1)))
-              ((and (eq? cls 'cjk) (fx< ncN q-cjkN))
+              ((and (cjk-token-class-is-cjk? cls) (fx< ncN q-cjkN))
                (u32vector-set! cjkN-v ncN tid) (set! ncN (fx+ ncN 1)))
               ((and (eq? cls 'ascii) (fx< na q-asc))
                (u32vector-set! asc-v na tid) (set! na (fx+ na 1)))

@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
         :tao3k/kontinuum/runtime/dynamical-stability/features/novelty-conservation/objects
         :tao3k/kontinuum/runtime/dynamical-stability/features/scoped-endorser/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects)
+        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+        :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -37,6 +38,8 @@
   novelty-conservation:        StratifiedNoveltyPolicy.
   scoped-endorser:             ScopedEpistemicEndorser.
   wavefront-bridge:            DynamicalStabilityWavefrontBridge.
+  cjk-stability:               CjkStability.
+  cjk-stability-policy:        CjkStabilityPolicy.
   admissible-budget?:          admissible-dynamic-stability-budget?
   apply-budget:                apply-dynamic-stability-budget
   validate-budget!:            validate-dynamic-stability-budget!
@@ -68,4 +71,9 @@
         (wrap-eviction :=
           (lambda (ev-proto (policy :~ object? := StratifiedNoveltyPolicy.))
             (EnableNoveltyConservation ev-proto valid-b policy)))
-        (wrap-endorser := EnableScopedEpistemicEndorser))))
+        (wrap-endorser := EnableScopedEpistemicEndorser)
+        (cjk-stability := CjkStabilityExports)
+        (create-cjk-observer :=
+          (lambda (policy: (policy (proto->cjk-stability-policy CjkStabilityPolicy.))
+                   tok-flags-fn: (tok-flags-fn #f))
+            (create-cjk-stability-observer policy: policy tok-flags-fn: tok-flags-fn))))))

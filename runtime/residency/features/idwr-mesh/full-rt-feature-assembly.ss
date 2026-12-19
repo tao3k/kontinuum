@@ -27,7 +27,9 @@
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface
                    (Feature JacobiLookaheadFeature))
         (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface
-                   (Feature DynamicalStabilityFeature)))
+                   (Feature DynamicalStabilityFeature))
+        (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/interface
+                   (Feature CjkStabilityFeature)))
 
 (export
   FullRtWorkerFeatures.
@@ -44,7 +46,8 @@
      (idwr-span-stream       IdwrSpanStreamFeature       #t)
      (think-oopp             ThinkOoppFeature            #t)
      (jacobi-lookahead       JacobiLookaheadFeature      #t)
-     (dynamical-stability    DynamicalStabilityFeature   #t)))
+     (dynamical-stability    DynamicalStabilityFeature   #t)
+     (cjk-stability          CjkStabilityFeature         #t)))
 
 (def (full-rt-enabled-features) => :list
   (feature-assembly-enabled-list FullRtWorkerFeatures.))

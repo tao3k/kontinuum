@@ -129,6 +129,7 @@
                novelty-conservation: [Object]
                scoped-endorser:  [Object]
                wavefront-bridge: [Object]
+               cjk-stability:    [Object]
                module:           [Object])
        sealed: #t))
 

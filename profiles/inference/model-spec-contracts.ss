@@ -123,8 +123,12 @@
       (list 'checkpoint-file         ProtoString  "")
       (list 'dflash-dir              ProtoString  "")
       ;; Declarative model-regime tag: `#t` on abliterated/uncensored checkpoints
-      ;; enables `Runtime.DynamicalStability` automatically under `auto-enable-abliterated: #t`.
-      (list 'abliterated             ProtoBool    #f))))
+      ;; enables `Runtime.DynamicalStability` (including `cjk-stability`) automatically
+      ;; across ALL model families via POO inheritance under `auto-enable-abliterated: #t`.
+      (list 'abliterated                   ProtoBool    #f)
+      (list 'dynamical-stability-policy-id ProtoSymbol  'dynamical-stability-default)
+      (list 'dynamical-stability-features  (ProtoList ProtoSymbol) '())
+      (list 'cjk-stability-enabled?        ProtoBool    #t))))
 
 (def SpecPolicyContract
   (ProtoRecord

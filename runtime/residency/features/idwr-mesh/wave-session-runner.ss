@@ -20,7 +20,12 @@
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO second feature system.
 
 (import :std/sync/concurrent
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ object?)
+        (only-in :tao3k/kontinuum/std/cjk/objects cjk-utf8-token-flags)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-cjk-stability-enabled?
+                 model-profile-shortlist-ratios)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
@@ -125,7 +130,7 @@
 ;; `DF-10`: Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
 ;; ASCII/punctuation including Gemma-4 `236700+` + `72%` ASCII/code + `25%` CJK + EOS)
 ;; once at DFlash load time via zero-alloc `tok-decode-piece-into-u8!` (`< 40 ms`).
-(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum))
+(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum) (cjk-r : :real := 0.36) (asc-r : :real := 0.58))
   (if (or (not (vector? rt-opt)) (fx< (vector-length rt-opt) 7) (fx<= kfr 0))
     #f
     (let ((v   (:- (model-session-vocab-size rt-opt) :fixnum))
@@ -148,12 +153,35 @@
                     (let ((n (fxmin rlen (u8vector-length buf))))
                       (subu8vector-move! raw-tmp 0 n buf 0)
                       n)))))
-            0.25 0.72 (model-session-eos-ids rt-opt)))))))
+            cjk-r asc-r (model-session-eos-ids rt-opt)))))))
+
+(def (%make-rt-cjk-tok-flags-fn rt-opt)
+  (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
+       (let ((tok (vector-ref rt-opt 3))
+             (cln (vector-ref rt-opt 6))
+             (raw (make-u8vector 64 0)))
+         (and tok
+              (lambda (tid)
+                (let ((rlen (tok-decode-piece-into-u8! tok tid raw)))
+                  (if (fx<= rlen 0)
+                    0
+                    (if (procedure? cln)
+                      (let-values (((cb cl) (cln raw rlen)))
+                        (cjk-utf8-token-flags cb cl))
+                      (cjk-utf8-token-flags raw rlen)))))))))
+
+(def (%resolve-profile-obj profile-id-opt)
+  (cond
+    ((object? profile-id-opt) profile-id-opt)
+    ((symbol? profile-id-opt) (resolve-model-profile profile-id-opt))
+    ((and (string? profile-id-opt) (fx> (string-length profile-id-opt) 0))
+     (resolve-model-profile (string->symbol profile-id-opt)))
+    (else #f)))
 
 ;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
-;; SB-16: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
-;; when `rt-opt` is supplied and sync `entropy-gov` with the live `EpistemicWaveSession`.
-(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f))
+;; SB-16/34: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
+;; parameterized by `Profiles.Inference` shortlist ratios via shared `Std.Cjk`.
+(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f))
   (let ((cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (cond
       ((dflash-block-engine? cur)
@@ -171,9 +199,10 @@
               (df-kfr (fxmax (:- (.@ pol default-frspec-k) :fixnum)
                              (:- (.@ df-sp dflash-frspec-k) :fixnum)))
               (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
+              (ratios (model-profile-shortlist-ratios (%resolve-profile-obj profile-id-opt)))
               (df-ids (and rt-opt (not fv?)
-                           (or (model-session-ranked-shortlist-core rt-opt df-kfr 0.36 0.58)
-                               (%build-dflash-ranked-shortlist rt-opt df-kfr))))
+                           (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
+                               (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
               (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
               (egov   (and ws (epistemic-wave-session-entropy-gov ws)))
               (df     (dflash-engine-create prog
@@ -315,37 +344,18 @@
         (and (real? hv) (finite? hv) (fl< (exact->inexact hv) 0.05)))
       #f)))
 
-;; Count distinct token IDs inside the last `win` slots of `tail[0..tlen)` (O(win^2), zero alloc).
-(def (%rolling-tail-unique-count (tail : :s32vector) (tlen : :fixnum) (win : :fixnum)) => :fixnum
-  (let* ((w     (fxmin (fxmax 0 tlen) (fxmax 0 win)))
-         (start (fx- tlen w)))
-    (let lp ((i start :- :fixnum) (uniq 0 :- :fixnum))
-      (if (fx>= i tlen)
-        uniq
-        (let ((tk (s32vector-ref tail i)))
-          (let dup ((j start :- :fixnum))
-            (cond
-              ((fx>= j i) (lp (fx+ i 1) (fx+ uniq 1)))
-              ((fx= (s32vector-ref tail j) tk) (lp (fx+ i 1) uniq))
-              (else (dup (fx+ j 1))))))))))
-
-;; Append `n-toks` from `acc` into fixed 64-slot rolling tail ring; return new filled len <= 64.
-(def (%rolling-tail-push! (tail : :s32vector) (tlen : :fixnum)
-                          (acc : :s32vector) (n-toks : :fixnum)) => :fixnum
-  (let ((cap (s32vector-length tail)))
-    (let lp ((i 0 :- :fixnum) (len tlen :- :fixnum))
-      (if (fx>= i n-toks)
-        len
-        (let ((tk (s32vector-ref acc i)))
-          (if (fx< len cap)
-            (begin
-              (s32vector-set! tail len tk)
-              (lp (fx+ i 1) (fx+ len 1)))
-            (begin
-              (do ((j 1 (fx+ j 1))) ((fx>= j cap))
-                (s32vector-set! tail (fx- j 1) (s32vector-ref tail j)))
-              (s32vector-set! tail (fx- cap 1) tk)
-              (lp (fx+ i 1) cap))))))))
+;; Model-agnostic CJK stability observer builder (`SB-34b` / `SB-35`):
+;; composes `FullRtWorkerFeatures. cjk-stability` with `Std.Cjk` token flags and
+;; `Profiles.Config` + `Profiles.Inference` policy across ALL uncensored models.
+(def (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)
+  (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
+         (desc (active-serve-dynamical-stability-desc))
+         (pol  ((.@ cjk config-desc->policy) desc))
+         (prof (%resolve-profile-obj profile-id-opt))
+         (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
+    ((.@ cjk create-observer)
+     policy: pol
+     tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt)))))
 
 (def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt) => :void
   (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
@@ -378,30 +388,20 @@
                   ecb "default" specs clear-prev?: #f))))))))
   (void))
 
-;; Lightweight 256-token dual-band sentence-loop stopper for sampled (`temp > 0`) abliterated turns (`SB-33b`).
-;; Returns `(values observe-tok! stopped?)` with zero extra GPU work when inactive.
-(def (full-rt-make-abliterated-loop-stopper (profile-id-opt #f))
+;; Lightweight CJK + dual-band sentence-loop stopper for sampled (`temp > 0`) turns
+;; across ALL uncensored profiles (`SB-33b`, `SB-34b`, `SB-35`), delegating cleanly to
+;; `Runtime.DynamicalStability`'s `cjk-stability` feature.
+(def (full-rt-make-abliterated-loop-stopper (profile-id-opt #f) (rt-opt #f))
   (if (not (active-serve-dynamical-stability-enabled-for-profile? profile-id-opt))
     (values (lambda (_tk) (void)) (lambda () #f))
-    (let ((ds   (.@ FullRtWorkerFeatures. dynamical-stability))
-          (tail (make-s32vector 256 0))
-          (tlen 0)
-          (cper 0)
-          (stop #f))
-      (values
-        (lambda (tk)
-          (unless stop
-            (if (fx< tlen 256)
-              (begin (s32vector-set! tail tlen tk) (set! tlen (fx+ tlen 1)))
-              (begin (do ((j 1 (fx+ j 1))) ((fx>= j 256)) (s32vector-set! tail (fx- j 1) (s32vector-ref tail j)))
-                     (s32vector-set! tail 255 tk)))
-            (let ((sp? ((.@ ds detect-periodic-tail?) tail tlen 8 3 12))
-                  (lp? ((.@ ds detect-periodic-tail?) tail tlen 96 2 24)))
-              (if (or sp? lp?)
-                (begin (set! cper (fx+ cper 1))
-                       (when (or (fx>= cper 2) lp?) (set! stop #t)))
-                (set! cper 0)))))
-        (lambda () stop)))))
+    (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
+           (desc (active-serve-dynamical-stability-desc))
+           (pol  ((.@ cjk config-desc->policy) desc))
+           (prof (%resolve-profile-obj profile-id-opt))
+           (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
+      ((.@ cjk create-token-stopper)
+       policy: pol
+       tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt))))))
 
 ;; Run a greedy live streaming turn through `EpistemicWaveSession` (`pb-session-step!`).
 ;; Returns `(vector emitted waves draft-proposed draft-accepted elapsed-ms)` —
@@ -425,18 +425,16 @@
        (profile-id-opt #f)
        (cb-opt #f))
   (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
-         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt))
          (egov  (epistemic-wave-session-entropy-gov ws))
          (sens  (and (c4-rewriter-stack? c4-opt)
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
          (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
          (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
+         (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
-         ;; SB-33b: 256-token rolling tail supports dual-band short (P<=8) + sentence/paragraph (P<=96) loop detection.
-         (s-tail (and stab (make-s32vector 256 0)))
-         (s-tlen 0)
-         (consec-long-per 0)
+         (cobs  (and stab (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)))
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
@@ -492,62 +490,60 @@
                 (let-values (((eff-n stop-by-stability?)
                               (if (not stab)
                                 (values n-acc #f)
-                                (begin
-                                  (set! s-tlen (%rolling-tail-push! s-tail s-tlen acc n-acc))
-                                  (let* ((short-p? ((.@ ds detect-periodic-tail?) s-tail s-tlen 8 3 12))
-                                         (long-p?  ((.@ ds detect-periodic-tail?) s-tail s-tlen 96 2 24))
-                                         (per?     (or short-p? long-p?))
-                                         (_clp     (set! consec-long-per (if long-p? (fx+ consec-long-per 1) 0)))
-                                         (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
-                                         (uniq16 (%rolling-tail-unique-count s-tail s-tlen 16))
-                                         (tap-d  (if (dflash-block-engine? df)
-                                                   (dflash-engine-sample-tap-hamming-dist! df per?)
-                                                   -1))
-                                         (fresh? (fx>= tap-d 0))
-                                         (d-obs  (cond (fresh? tap-d)
-                                                       (per? 0)
-                                                       (else 64)))
-                                         ;; `ADS-DF-4b` + `ADS-SPEC-1`: Healthy diverse code/prose
-                                         ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
-                                         (rec?   (stability-loop-evidence-sound?
-                                                   per? fresh? exh? d-obs 6 uniq16 6))
-                                         (prog?  (and (not per?) (or (fx< s-tlen 16) (fx>= uniq16 6))))
-                                         (spec0  (fxmax 0 (fx- n-acc 1)))
-                                         (ev     ((.@ ds make-evidence)
-                                                  #f                  ;; legal-close?
-                                                  #f                  ;; eos-hazard-active?
-                                                  exh?                ;; innovation-exhausted? (real sensor!)
-                                                  rec?                ;; centered-recurrence?
-                                                  prog?               ;; ast-cursor-advanced? (real lexical diversity!)
-                                                  (if long-p? 3 (if per? 2 (if rec? 1 0))) ;; sustained-loop-periods
-                                                  emitted             ;; recurrence-origin
-                                                  #t))                ;; has-matching-gdn-snap?
-                                         (rcpt   ((.@ ds step-wave!)
-                                                  stab ev
-                                                  d-obs: d-obs
-                                                  periodic-draft-span?: per?
-                                                  raw-draft-len: spec0))
-                                         (reg    ((.@ ds receipt-regime) rcpt))
-                                         (stop?  (or (eq? reg 'clean-stop-graceful)
-                                                     (eq? reg 'clean-stop-with-closure)
-                                                     (fx>= consec-long-per 2)))
-                                         (veto?  (or per? stop?
-                                                     (eq? reg 'rollback-excise-and-ban)
-                                                     (eq? reg 'forward-span-mask-and-ban)))
-                                         (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
-                                    (when (fx> cap-n 1)
-                                      ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
-                                    (when veto?
-                                      (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
-                                             (drop  (fx- n-acc cap-n))
-                                             (tgt-p (if (and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
-                                                      (let ((np (fxmax 0 (fx- cur-p drop))))
-                                                        (gpu-prog-set-pos! prog np)
-                                                        np)
-                                                      cur-p)))
-                                        (when (dflash-block-engine? df)
-                                          (dflash-engine-veto-periodic-loop! df tgt-p))))
-                                    (values cap-n stop?))))))
+                                (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
+                                       (per?   ((.@ cjkf verdict-any-periodic?) verd))
+                                       (hard?  ((.@ cjkf verdict-hard-stop?) verd))
+                                       (uniq16 ((.@ cjkf verdict-uniq16) verd))
+                                       (sper0  ((.@ cjkf verdict-sustained-periods) verd))
+                                       (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
+                                       (tap-d  (if (dflash-block-engine? df)
+                                                 (dflash-engine-sample-tap-hamming-dist! df per?)
+                                                 -1))
+                                       (fresh? (fx>= tap-d 0))
+                                       (d-obs  (cond (fresh? tap-d)
+                                                     (per? 0)
+                                                     (else 64)))
+                                       ;; `ADS-DF-4b` + `ADS-SPEC-1` + `SB-34b`: Healthy diverse CJK/EN prose
+                                       ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
+                                       (rec?   (stability-loop-evidence-sound?
+                                                 per? fresh? exh? d-obs 6 uniq16 6))
+                                       (prog?  (and (not per?) (or (fx< emitted 16) (fx>= uniq16 6))))
+                                       (spec0  (fxmax 0 (fx- n-acc 1)))
+                                       (ev     ((.@ ds make-evidence)
+                                                #f                  ;; legal-close?
+                                                #f                  ;; eos-hazard-active?
+                                                exh?                ;; innovation-exhausted? (real sensor!)
+                                                rec?                ;; centered-recurrence?
+                                                prog?               ;; ast-cursor-advanced? (real lexical diversity!)
+                                                (if (fx> sper0 0) sper0 (if rec? 1 0)) ;; sustained-loop-periods
+                                                emitted             ;; recurrence-origin
+                                                #t))                ;; has-matching-gdn-snap?
+                                       (rcpt   ((.@ ds step-wave!)
+                                                stab ev
+                                                d-obs: d-obs
+                                                periodic-draft-span?: per?
+                                                raw-draft-len: spec0))
+                                       (reg    ((.@ ds receipt-regime) rcpt))
+                                       (stop?  (or (eq? reg 'clean-stop-graceful)
+                                                   (eq? reg 'clean-stop-with-closure)
+                                                   hard?))
+                                       (veto?  (or per? stop?
+                                                   (eq? reg 'rollback-excise-and-ban)
+                                                   (eq? reg 'forward-span-mask-and-ban)))
+                                       (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
+                                  (when (fx> cap-n 1)
+                                    ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
+                                  (when veto?
+                                    (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
+                                           (drop  (fx- n-acc cap-n))
+                                           (tgt-p (if (and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
+                                                    (let ((np (fxmax 0 (fx- cur-p drop))))
+                                                      (gpu-prog-set-pos! prog np)
+                                                      np)
+                                                    cur-p)))
+                                      (when (dflash-block-engine? df)
+                                        (dflash-engine-veto-periodic-loop! df tgt-p))))
+                                  (values cap-n stop?)))))
                   (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
                          (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))
                          (next-da (fx+ d-acc spec-n)))

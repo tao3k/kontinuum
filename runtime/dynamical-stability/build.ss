@@ -27,5 +27,8 @@
         "features/wavefront-bridge/types"
         "features/wavefront-bridge/objects"
         "features/wavefront-bridge/interface"
+        "features/cjk-stability/types"
+        "features/cjk-stability/objects"
+        "features/cjk-stability/interface"
         "objects"
         "interface")))
