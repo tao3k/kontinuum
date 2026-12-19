@@ -379,10 +379,10 @@
 
 (def (model-profile-cjk-stability-enabled? prof) => :boolean
   (and (object? prof)
-       (or (and (.has? prof cjk-stability-enabled?)
+       (or (model-profile-abliterated? prof)
+           (and (.has? prof cjk-stability-enabled?)
                 (and (.@ prof cjk-stability-enabled?) #t))
-           (and (model-profile-abliterated? prof)
-                (if (memq 'cjk-stability (model-profile-dynamical-stability-features prof)) #t #f)))))
+           (if (memq 'cjk-stability (model-profile-dynamical-stability-features prof)) #t #f))))
 
 (def (model-profile-shortlist-ratios prof) => :pair
   (let ((cjk (if (and (object? prof) (.has? prof cjk-shortlist-ratio-pct))

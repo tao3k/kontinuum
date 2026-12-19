@@ -412,16 +412,17 @@
              (st        d.kv-tree)
              (t0        (%now-us))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
-             ;; `SB-3` ROI-gated `ExactBitplaneLmHeadPruner.` admission:
-             ;; probes 1 native `B=1` wave (`state 0`) and 1 pruner `B=1` wave (`state 1`),
-             ;; then latches `pruner-roi-ok?` strictly via `shannon-bpat-pruner-roi-admissible?`
-             ;; so native `mg_lmhead_q6k_nr2` / batched AMX LM-Head NEVER suffers negative-ROI regression!
+             ;; `SB-3` + `SB-42a` Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
+             ;; state 0 = native `B=1` baseline; state 1 = 1-wave cold pruner warmup (populates
+             ;; `ind-cache` & Metal PSOs, NOT judged so cold compile never permanently disables
+             ;; pruner!); state 2 = warm steady-state pruner probe; state 3 = latched ROI decision.
              (prn-elig? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                              (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
              (use-prn?  (and prn-elig?
                              (or (fx= d.pruner-roi-state 1)
-                                 (and (fx>= d.pruner-roi-state 2) d.pruner-roi-ok?)))))
+                                 (fx= d.pruner-roi-state 2)
+                                 (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?)))))
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)
@@ -516,9 +517,14 @@
                                (set! d.pruner-native-us w-i)
                                (set! d.pruner-roi-state 1))
                               ((and (fx= d.pruner-roi-state 1) use-prn?)
+                               ;; `SB-42a`: Discard cold Wave #1 pruner PSO/tape warmup latency!
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt)
+                               (set! d.pruner-roi-state 2))
+                              ((and (fx= d.pruner-roi-state 2) use-prn?)
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt)
                                (set! d.pruner-roi-ok?
                                  (shannon-bpat-pruner-roi-admissible? d.pruner-native-us w-i))
-                               (set! d.pruner-roi-state 2))
+                               (set! d.pruner-roi-state 3))
                               (use-prn?
                                (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
                       ;; 1. Harvest exact committed token trajectory into rolling bigram pool!

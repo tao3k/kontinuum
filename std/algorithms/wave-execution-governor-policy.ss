@@ -122,7 +122,7 @@
        (fx<= mono-cap 512)
        (fx>= min-tape-entries 256)
        (fx>= entries-per-layer 32)
-       (fx<= entries-per-layer 128)
+       (fx<= entries-per-layer 256)
        (fx>= probe-max-tokens 16)
        (fx<= probe-max-tokens 256)
        (fx>= corouted-max-batch 8)

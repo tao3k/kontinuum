@@ -75,6 +75,10 @@
                   (fx>= tn (fx* 2 sn))))
        'trace-jit
        'suffix))
+    ((eq? tj-tier 'cjk2)
+     (if (and (fx= sb 0) (fx>= tn (fx* 2 sn)))
+       'trace-jit
+       'suffix))
     (else 'suffix)))
 
 (without-observation

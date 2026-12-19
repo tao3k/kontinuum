@@ -258,6 +258,34 @@
               ((fx= (s32vector-ref tail j) tk) (lp (fx+ i 1) uniq))
               (else (dup (fx+ j 1))))))))))
 
+;; SB-40: Ultra-short CJK ideograph word-loop detector (`提示词×4+` or 2..4-tok CJK phrase×3+):
+;; catches zero-punctuation abliterated CJK repetition with zero false positives on 3-char
+;; reduplication (`哈哈哈`) or ASCII punctuation/indentation (`----`, `    `).
+(def (%detect-cjk-short-ideograph-loop? (tail : :s32vector) (flags : :u8vector) (tlen : :fixnum)) => :boolean
+  (let ((has-ideo? (lambda (base p)
+                     (let ck ((i 0))
+                       (cond ((fx>= i p) #f)
+                             ((not (fx= (fxand (u8vector-ref flags (fx+ base i)) +CJK-FLAG-IDEOGRAPH+) 0)) #t)
+                             (else (ck (fx+ i 1))))))))
+    (let try-p ((p 1))
+      (if (fx> p 4)
+        #f
+        (let* ((need-reps (if (fx= p 1) 4 3))
+               (total     (fx* p need-reps)))
+          (if (fx> total tlen)
+            (try-p (fx+ p 1))
+            (let ((base (fx- tlen total))
+                  (span (fx* p (fx- need-reps 1))))
+              (if (and (has-ideo? base p)
+                       (let cmp ((i 0))
+                         (cond ((fx>= i span) #t)
+                               ((fx= (s32vector-ref tail (fx+ base i))
+                                     (s32vector-ref tail (fx+ base (fx+ i p))))
+                                (cmp (fx+ i 1)))
+                               (else #f))))
+                #t
+                (try-p (fx+ p 1))))))))))
+
 ;; Evaluate one wave's accepted tokens (`acc[0..n-toks)`) in single pass (`extraForwardWaves == 0`).
 (def (cjk-stability-observer-evaluate!
        (obs : cjk-stability-observer)
@@ -266,15 +294,19 @@
   (cjk-stability-observer-push! obs acc n-toks)
   (let* ((p      obs.policy)
          (tail   obs.tail)
+         (fvec   obs.flags)
          (tlen   obs.len)
          (uniq16 (%tail-unique-count tail tlen 16))
          (dens   (cjk-stability-observer-cjk-density-pct obs))
          (brks   obs.clause-breaks)
-         (sp?    (detect-periodic-token-tail?
-                   tail tlen
-                   (cjk-stability-policy-short-max-period p)
-                   (cjk-stability-policy-short-min-repeats p)
-                   (cjk-stability-policy-short-min-span p)))
+         (cjk-sh? (and (cjk-stability-policy-enabled? p)
+                       (%detect-cjk-short-ideograph-loop? tail fvec tlen)))
+         (sp?    (or cjk-sh?
+                     (detect-periodic-token-tail?
+                       tail tlen
+                       (cjk-stability-policy-short-max-period p)
+                       (cjk-stability-policy-short-min-repeats p)
+                       (cjk-stability-policy-short-min-span p))))
          (lp?    (detect-periodic-token-tail?
                    tail tlen
                    (cjk-stability-policy-long-max-period p)
@@ -295,8 +327,11 @@
          (long-or-clause? (or lp? cp?)))
     (set! obs.consec-long-per (if long-or-clause? (fx+ obs.consec-long-per 1) 0))
     (set! obs.consec-short-per (if sp? (fx+ obs.consec-short-per 1) 0))
-    (let* ((hard? (fx>= obs.consec-long-per (cjk-stability-policy-consec-long-halt-threshold p)))
-           (sper  (cond (long-or-clause? 3)
+    (let* ((hthr  (cjk-stability-policy-consec-long-halt-threshold p))
+           (hard? (or cjk-sh?
+                      (fx>= obs.consec-long-per hthr)
+                      (fx>= obs.consec-short-per hthr)))
+           (sper  (cond ((or long-or-clause? cjk-sh?) 3)
                         (sp? 2)
                         (else 0))))
       (make-cjk-stability-verdict

@@ -207,7 +207,7 @@
             (let ((gb (gpu-prog-alloc-raw-buf! prog (fx* E 8) 0))
                   (ub (gpu-prog-alloc-raw-buf! prog (fx* E 8) 0))
                   (db (gpu-prog-alloc-raw-buf! prog (fx* E 8) 0))
-                  (wb (gpu-prog-alloc-raw-buf! prog (fx* (fxmax 8 K) 4) 0)))
+                  (wb (gpu-prog-alloc-raw-buf! prog (fx* 2048 (fx* (fxmax 8 K) 4)) 0)))
               (if (and (fx>= gb 0) (fx>= ub 0) (fx>= db 0) (fx>= wb 0))
                 (begin
                   (gpu-prog-write-u8! prog gb 0 z64 (fx* E 8))

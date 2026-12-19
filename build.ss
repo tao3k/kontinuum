@@ -151,19 +151,23 @@
                   (with-catch void (lambda () (delete-file ssi))))))))))
     spec))
 
-;; Harmonize macOS deployment target with host Darwin major version (e.g. `26.0`) when
-;; invoked directly outside `just`, preventing Homebrew `clang` from defaulting to `14.0`
-;; and flooding `ld: warning: object file (...) was built for newer macOS version`.
+;; Harmonize macOS deployment target with host Darwin major version (e.g. `26.0`) for
+;; BOTH `MACOSX_DEPLOYMENT_TARGET` and Nix/cc-wrapper `MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin`,
+;; eliminating `ld: warning: object file (...) was built for newer macOS version (26.0) than being linked (14.0)`.
 (def (%harmonize-darwin-deployment-target!)
-  (when (and (not (getenv "MACOSX_DEPLOYMENT_TARGET" #f))
-             (file-exists? "/usr/bin/sw_vers"))
+  (when (file-exists? "/usr/bin/sw_vers")
     (with-catch void
       (lambda ()
-        (let* ((ver   (string-trim-eol (run-process '("/usr/bin/sw_vers" "-productVersion"))))
-               (parts (string-split ver #\.)))
-          (when (and (pair? parts) (> (string-length (car parts)) 0))
-            (let ((tgt (string-append (car parts) ".0")))
-              (setenv "MACOSX_DEPLOYMENT_TARGET" tgt)
+        (let* ((cur (getenv "MACOSX_DEPLOYMENT_TARGET" #f))
+               (tgt (or (and (string? cur) (> (string-length cur) 0) cur)
+                        (let* ((ver   (string-trim-eol (run-process '("/usr/bin/sw_vers" "-productVersion"))))
+                               (parts (string-split ver #\.)))
+                          (and (pair? parts) (> (string-length (car parts)) 0)
+                               (string-append (car parts) ".0"))))))
+          (when tgt
+            (unless (and (string? cur) (> (string-length cur) 0))
+              (setenv "MACOSX_DEPLOYMENT_TARGET" tgt))
+            (unless (getenv "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin" #f)
               (setenv "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin" tgt))))))))
 
 (def (main . args)

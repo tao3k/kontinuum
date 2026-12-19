@@ -519,6 +519,18 @@
       (gpu-prog-submit-tape! prog tape (fx+ base-nd ext-nd)
         (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog))))))
 
+(def (%gg-layer-ready? (gg : pre-wired-grouped-gemm-ctx) (li : :fixnum)) => :boolean
+  (and (fx>= li 0) (fx< li (pre-wired-grouped-gemm-ctx-n-layers gg))
+       (fx>= (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-gu-v gg) li) 0)
+       (fx>= (s32vector-ref (pre-wired-grouped-gemm-ctx-pso-dn-v gg) li) 0)))
+
+(def (%gg-all-layers-ready? (gg : pre-wired-grouped-gemm-ctx) (lvec : :vector) (lay-idx-fn : :procedure)) => :boolean
+  (let ((m (vector-length lvec)))
+    (let lp ((k 0))
+      (or (fx>= k m)
+          (and (%gg-layer-ready? gg (:- (lay-idx-fn (vector-ref lvec k)) :fixnum))
+               (lp (fx+ k 1)))))))
+
 ;; Unified 1-CB entry point for ALL `B >= 1` on In-RAM Zero-Copy Strided MoE (`SB-17` cert-aware!).
 (def (pre-wired-inram-strided-submit-1cb!
        ctx prog (enc : graph-tape-encoder) stg gg-ctx (lvec : :vector)
@@ -565,9 +577,10 @@
         (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
       (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)
                            (>= (gpu-program-moe-tmp-bytes prog) need-b)))
+             (gg-ok?  (and tmp-ok? (%gg-all-layers-ready? gg lvec lay-idx-fn)))
              (mode    (if use-coal-b?
                         'indirect-1cb
-                        (wavefront-inram-strided-dispatch-mode #t B tmp-ok? min-gb))))
+                        (wavefront-inram-strided-dispatch-mode #t B gg-ok? min-gb))))
         (cond
           ((eq? mode 'grouped-gemm-1cb)
            (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))
@@ -633,7 +646,7 @@
                   (h-e2g (%h-dev (s32vector-ref (if sp? (expert-slab-split-ind-table-e2addr-g-bufs ts) (expert-slab-ind-table-e2addr-gu-bufs tf)) l)))
                   (h-e2u (if sp? (%h-dev (s32vector-ref (expert-slab-split-ind-table-e2addr-u-bufs ts) l)) 0))
                   (h-e2d (%h-dev (s32vector-ref (if sp? (expert-slab-split-ind-table-e2addr-d-bufs ts) (expert-slab-ind-table-e2addr-dn-bufs tf)) l))))
-             (if (and (fx>= B min-gb) tmp-ok?)
+             (if (and (fx>= B min-gb) tmp-ok? (%gg-layer-ready? gg l))
                (let* ((_bk (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))) (h-bks (%h-dev (get-bk-buf)))
                       (h-bkt (%h-dev (gpu-program-moe-buckets-buf prog))) (h-ymp (%h-dev (gpu-program-moe-tmp-buf prog)))
                       (h-wsrc (%h-dev (pre-wired-grouped-gemm-ctx-wave-src-buf gg))) (wsrc-o (fx* l (fx* +ir-wgg-max-exp+ 4)))

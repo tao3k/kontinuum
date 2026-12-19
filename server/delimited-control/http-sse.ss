@@ -473,8 +473,9 @@
                                       (unless (atomic-box-ref disconn?)
                                         (with-catch %http-sse-record-fault!
                                           (lambda ()
-                                            (http-send-sse-json! conn
-                                              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os)))))
+                                            (let ((emsg (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
+                                              (http-send-sse-json! conn
+                                                (hash ("error" (hash ("message" emsg) ("type" "server_error"))))))
                                             (http-send-sse-done! conn))))
                                       (atomic-box-try-set-once! disconn? #t)
                                       #f)))

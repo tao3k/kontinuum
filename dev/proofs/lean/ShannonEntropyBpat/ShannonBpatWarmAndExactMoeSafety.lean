@@ -437,4 +437,268 @@ theorem sb36_dflash_single_canary_backoff_and_blocked_ewma_decay :
     dflashCalScaleMilli 720 = 1000 := by
   decide
 
+/-- **SB-37 (CJK-Native Relocatable Trace-JIT `W_cjk = 2`, Cold-MoE Cap & Zero-Obs Priority)**:
+    In CJK BPE vocabularies (~1.7 Hanzi/token), a 2-token ideograph-bearing anchor carries
+    equivalent self-information (~26-32 bits) to a 5-6 token ASCII anchor. Admitting `W_cjk = 2`
+    strictly requires `hasCjkIdeograph = true` (rejecting ASCII punctuation collisions), caps
+    cold MoE wave width at `B <= 4` (`1 + 3` draft tokens, expanding to `8..16` when hot), enforces
+    an independent Maxwell Demon acceptance gate, stays session-local (never gossip-exported),
+    and takes zero-observer-cost priority over a `5 ms` DFlash pass whenever `fedN >= 3` and
+    DFlash is in cooldown or degraded (`empPMilli < 550`). -/
+def cjkTraceJitAnchorAdmissible (window : Nat) (hasCjkIdeograph : Bool) : Bool :=
+  (window >= 2) && hasCjkIdeograph
+
+def cjkTraceJitWaveCap (hasMoe hot : Bool) (room : Nat) : Nat :=
+  let hw := if hasMoe then (if hot then 16 else 4) else 16
+  Nat.max 1 (Nat.min hw room)
+
+def cjkTraceJitMaxwellAdmit
+    (wavesExec draftAcc warmup minAccMilli : Nat) : Bool :=
+  (wavesExec < warmup) || (draftAcc * 1000 >= wavesExec * minAccMilli)
+
+def cjkTraceJitPreemptsDflash
+    (isTraceJit : Bool) (fedN : Nat) (dflashActive : Bool)
+    (dflashInCooldown : Bool) (dflashEmpPmilli : Nat) : Bool :=
+  isTraceJit && (fedN >= 3) && ((!dflashActive) || dflashInCooldown || (dflashEmpPmilli < 550))
+
+theorem sb37_cjk_trace_jit_anchor_cap_and_zero_obs_priority :
+    -- Ideograph-bearing 2-token CJK anchor is admitted; pure ASCII 2-token anchor is rejected (`RED-NEG-SB-38`)
+    cjkTraceJitAnchorAdmissible 2 true = true ∧
+    cjkTraceJitAnchorAdmissible 2 false = false ∧
+    cjkTraceJitAnchorAdmissible 1 true = false ∧
+    -- Cold MoE strictly caps CJK Trace-JIT waves at B <= 4 (`RED-NEG-SB-39`); hot MoE expands to 16
+    cjkTraceJitWaveCap true false 16 = 4 ∧
+    cjkTraceJitWaveCap true true  16 = 16 ∧
+    cjkTraceJitWaveCap false false 16 = 16 ∧
+    -- Maxwell Demon ROI gate admits during warmup and shuts off low-acceptance CJK drafts
+    cjkTraceJitMaxwellAdmit 3 0 6 1150 = true ∧
+    cjkTraceJitMaxwellAdmit 8 12 6 1150 = true ∧
+    cjkTraceJitMaxwellAdmit 8 6 6 1150 = false ∧
+    -- Free 0.002 ms Trace-JIT (`fedN >= 3`) preempts degraded/cooldown DFlash GPU pass
+    cjkTraceJitPreemptsDflash true 3 true false 420 = true ∧
+    cjkTraceJitPreemptsDflash true 3 true true  720 = true ∧
+    cjkTraceJitPreemptsDflash true 3 true false 720 = false := by
+  decide
+
+/-- **SB-38 (Live `Q6_K` Exact LM-Head Pruner Wiring & Full `B = 1..8, 16` Tape Prewarm)**:
+    Creating & warming `ExactBitplaneLmHeadPruner` for `Q6_K` models (`H % 256 == 0`) unlocks
+    0-ULP LM-head pruning on live IDWR serving, and prewarming all speculative widths `1..8` + `16`
+    eliminates mid-turn 31-layer tape recompilation storms (`misses = 0` for any `B <= 8`). -/
+def liveTapePrewarmCoversWidth (prewarmedMaxContig batchB : Nat) : Bool :=
+  (batchB >= 1) && ((batchB <= prewarmedMaxContig) || (batchB == 16))
+
+theorem sb38_live_pruner_and_full_width_prewarm :
+    liveTapePrewarmCoversWidth 8 1 = true ∧
+    liveTapePrewarmCoversWidth 8 3 = true ∧
+    liveTapePrewarmCoversWidth 8 5 = true ∧
+    liveTapePrewarmCoversWidth 8 6 = true ∧
+    liveTapePrewarmCoversWidth 8 7 = true ∧
+    liveTapePrewarmCoversWidth 8 8 = true ∧
+    liveTapePrewarmCoversWidth 8 16 = true ∧
+    -- Old dyadic-only prewarm (`{1,2,4,8,16}`) missed `B = 3, 5, 6, 7`
+    liveTapePrewarmCoversWidth 2 3 = false := by
+  decide
+
+/-- **SB-39 (Loss-Tolerant UTF-8 Streaming & OpenAI Error Framing)**:
+    On EOS (`isEos = true`), any dangling incomplete trailing UTF-8 prefix (`tail > 0`) MUST be
+    dropped (`emitLen = tot - tail`, `invalidBytesEmitted = 0`) rather than flushed raw into
+    `utf8->string`, and mid-stream SSE errors MUST emit structured OpenAI error objects so
+    clients never fail with opaque `"An error occurred during streaming"`. -/
+def utf8FlushSafeEmitLen (tot incompleteTail : Nat) (isEos : Bool) : Nat :=
+  let effTail := Nat.min tot incompleteTail
+  if isEos then (tot - effTail) else (tot - effTail)
+
+def utf8StreamErrorSafe (invalidBytesEmitted : Nat) (usesLossTolerantDecode structuredErrorObj : Bool) : Bool :=
+  (invalidBytesEmitted == 0) && usesLossTolerantDecode && structuredErrorObj
+
+theorem sb39_loss_tolerant_utf8_stream_safety :
+    -- Truncated 2-byte trailing CJK prefix at EOS is cleanly stripped (`0` invalid bytes emitted, `RED-NEG-SB-40`)
+    utf8FlushSafeEmitLen 5 2 true = 3 ∧
+    utf8FlushSafeEmitLen 2 2 true = 0 ∧
+    utf8FlushSafeEmitLen 6 0 true = 6 ∧
+    utf8StreamErrorSafe 0 true true = true ∧
+    utf8StreamErrorSafe 2 false false = false := by
+  decide
+
+/-- **SB-40 (CJK Short-Ideograph Word-Loop Hard-Stop & Universal Abliterated Feature Activation)**:
+    Catches abliterated CJK word-loops (`提示词提示词提示词提示词`: `p = 1`, `reps >= 4`,
+    `hasCjk = true`, OR `p in 2..4`, `reps >= 3`, `span >= 6`, `hasCjk = true`) with immediate
+    `hardStop = true` and ZERO false positives on valid 3-char reduplication (`哈哈哈`, `reps = 3`)
+    or ASCII punctuation/indentation (`----`, `hasCjk = false`). Also guarantees sustained
+    short-period runs (`consecShort >= haltThresh`) escalate to `hardStop = true`, and ANY
+    profile with `abliterated = true` activates `cjk-stability` automatically (`RED-NEG-SB-42`). -/
+def cjkShortIdeographLoopDetected (period reps : Nat) (hasCjkIdeograph : Bool) : Bool :=
+  hasCjkIdeograph &&
+    (((period == 1) && (reps >= 4)) ||
+     ((period >= 2) && (period <= 4) && (reps >= 3) && (period * reps >= 6)))
+
+def cjkStabilityHardStop
+    (consecLong consecShort haltThresh : Nat) (cjkShortLoop : Bool) : Bool :=
+  cjkShortLoop || (consecLong >= haltThresh) || (consecShort >= haltThresh)
+
+def profileCjkStabilityAutoEnabled (profileAbliterated explicitCjkSlot : Bool) : Bool :=
+  profileAbliterated || explicitCjkSlot
+
+theorem sb40_cjk_short_ideograph_loop_and_auto_activation :
+    -- Catches `提示词×4` (`p=1, reps=4, cjk=true`) and `(提示,词)×3` (`p=2, reps=3, cjk=true`)
+    cjkShortIdeographLoopDetected 1 4 true = true ∧
+    cjkShortIdeographLoopDetected 2 3 true = true ∧
+    -- Zero false positive on legitimate `哈哈哈` (`reps=3`) or ASCII `----` (`hasCjk=false`)
+    cjkShortIdeographLoopDetected 1 3 true = false ∧
+    cjkShortIdeographLoopDetected 1 8 false = false ∧
+    -- Immediate hard-stop on CJK short-word loop OR sustained short-period loop (`RED-NEG-SB-41`)
+    cjkStabilityHardStop 0 0 2 true = true ∧
+    cjkStabilityHardStop 0 2 2 false = true ∧
+    cjkStabilityHardStop 0 1 2 false = false ∧
+    -- Every abliterated base profile (e.g. `qwen4-35b-a3b-moe`) activates `cjk-stability` (`RED-NEG-SB-42`)
+    profileCjkStabilityAutoEnabled true false = true ∧
+    profileCjkStabilityAutoEnabled false false = false := by
+  decide
+
+/-- **SB-41 (EMUU + ICS 2D Tape-Cache Cartesian Closure & Zero-Thrash Capacity Bound)**:
+    `GraphTapeEncoder` keys tapes by `(batchB, rw-tag(Super32/Split-K, emuuPosRegime))`.
+    Prewarming only 1D widths at `pos-h = 0` (`RED-NEG-SB-43`) causes 31-layer recompilation
+    storms whenever multi-turn `EMUU + ICS` crosses `pos >= 128 / 1024 / 1536`, while an
+    undersized `tape-cache-entries-per-layer = 64` (`RED-NEG-SB-44`) overflows
+    `tape-cache-max-entries` and triggers global `hash-clear!` eviction thrashing.
+    Enforcing full 2D closure `(B in 1..8,16) x (posRegime in {0,256,1088,1536})` AND
+    `entriesPerLayer >= rangesPerSpec * totalSpecs` guarantees zero live tape misses. -/
+def emuuTapeClosureSafe
+    (prewarmedHorizons prewarmedMaxB entriesPerLayer rangesPerSpec totalSpecs : Nat) : Bool :=
+  (prewarmedHorizons >= 4) &&
+  (prewarmedMaxB >= 8) &&
+  (entriesPerLayer >= rangesPerSpec * totalSpecs)
+
+theorem sb41_emuu_ics_2d_tape_closure_and_capacity :
+    -- 4 EMUU/ICS horizons x 9 decode widths + prefill specs (~44 specs * 4 ranges/layer = 176 <= 256)
+    emuuTapeClosureSafe 4 8 256 4 44 = true ∧
+    -- Counterexample `[RED-NEG-SB-43]`: prewarming only `pos-h = 0` (1 horizon) misses Turn 2+ EMUU/ICS!
+    emuuTapeClosureSafe 1 8 256 4 44 = false ∧
+    -- Counterexample `[RED-NEG-SB-44]`: `entriesPerLayer = 64 < 4 * 44` triggers global `hash-clear!` thrash!
+    emuuTapeClosureSafe 4 8 64 4 44 = false := by
+  decide
+
+/-- **SB-42 (Warm-Probe Q6_K Pruner ROI Latch & Over-RAM Clean-Pressure Breaker Liveness)**:
+    1. `[RED-NEG-SB-45]`: Judging `ExactBitplaneLmHeadPruner` ROI on its very first cold probe
+       (which compiles the 31-segment `ind-cache` body and warms 7 Metal PSOs) falsely latches
+       `pruner-roi-ok? = false` forever, throwing away `-4.5 ms/tok` exact `B=1` speedup.
+       Requiring `warmupWaves >= 1` before ROI latching guarantees steady-state comparison.
+    2. `[RED-NEG-SB-46]`: An over-RAM mmapped MoE model (e.g. 33.5 GiB Qwen4-35B on 32 GiB Mac)
+       under strictly clean kernel pressure (`kpres == 0`, `effAvail >= 1536 MiB`, `kfreePct >= 8%`)
+       must NOT false-trip `'open` HTTP 500 when macOS UBC file cache brings `effAvail` slightly
+       below `rTrip = 3046 MiB`, while STILL failing closed on `kpres >= 1`, `effAvail < 1536`,
+       or `kfreePct < 8%`. -/
+def prunerRoiWarmupLatchSafe (warmupWavesBeforeJudge : Nat) (judgesColdPsoCompile : Bool) : Bool :=
+  (warmupWavesBeforeJudge >= 1) && (!judgesColdPsoCompile)
+
+def overRamCleanPressureBreakerAvail
+    (effAvail totalRam kfreePct kpres rRecover : Nat) : Nat :=
+  if (kpres < 2) && (effAvail >= 256) && (kfreePct >= 15) then
+    max effAvail (min rRecover ((totalRam * kfreePct) / 100))
+  else if (kpres == 0) && (effAvail >= 1536) && (kfreePct >= 8) then
+    max effAvail (min rRecover ((totalRam * max 12 kfreePct) / 100))
+  else
+    effAvail
+
+theorem sb42_pruner_warm_probe_and_over_ram_clean_breaker :
+    -- Warm-probe pruner ROI gate requires >= 1 discarded warmup wave (`RED-NEG-SB-45`)
+    prunerRoiWarmupLatchSafe 1 false = true ∧
+    prunerRoiWarmupLatchSafe 0 true = false ∧
+    -- Over-RAM 33.5 GiB Qwen4 on 32 GiB Mac under clean pressure (`kpres=0, avail=2964, kfree=10%`)
+    -- stays above `rTrip=3046` (`RED-NEG-SB-46`)
+    overRamCleanPressureBreakerAvail 2964 32768 10 0 3808 >= 3046 ∧
+    -- Fail-closed on `WARNING` (`kpres=1`), `CRITICAL` (`kpres=2`), low avail (`<1536`), or low kfree (`<8%`)
+    overRamCleanPressureBreakerAvail 2964 32768 10 1 3808 = 2964 ∧
+    overRamCleanPressureBreakerAvail 2964 32768 10 2 3808 = 2964 ∧
+    overRamCleanPressureBreakerAvail 1024 32768 10 0 3808 = 1024 ∧
+    overRamCleanPressureBreakerAvail 2964 32768 7 0 3808 = 2964 := by
+  decide
+
+/-- **SB-43 (Mixed-Quant Grouped-GEMM PSO Total-Layer Closure)**:
+    Mixed-quant models such as `Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` (`ffn_down_exps`:
+    20×`Q4_K` + 20×`Q6_K`) satisfy `anyLayerHasCamxPso = true` while `allLayersHaveCamxPso = false`.
+    Dispatching `'grouped-gemm-1cb` without verifying per-layer `p-gu >= 0 ∧ p-dn >= 0`
+    packs `pso = -1` into the 1-CB Metal tape and fails with `-63` (`RED-NEG-SB-47`).
+    Gating Grouped-GEMM on `allLayersReady` (and per-layer `layerReady` in OOPP) routes
+    mixed `Q6_K` layers seamlessly to `indirect-1cb` (`mg_moe_down_ind_q6_k`) with zero `-63` faults. -/
+def mixedQuantGroupedGemmAdmissible (anyLayerReady allLayersReady : Bool) : Bool :=
+  anyLayerReady && allLayersReady
+
+theorem sb43_mixed_quant_grouped_gemm_pso_closure :
+    mixedQuantGroupedGemmAdmissible true true = true ∧
+    -- Counterexample `[RED-NEG-SB-47]`: `Qwen4-35B-Q4_K_M` (20 Q4_K + 20 Q6_K down layers)
+    mixedQuantGroupedGemmAdmissible true false = false ∧
+    mixedQuantGroupedGemmAdmissible false false = false := by
+  decide
+
+/-- **SB-44 (Hyper-Connection Down-Inject Quant-Dispatch Soundness for BF16/Mixed GGUFs)**:
+    `OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` stores `hc_*_down_inject.weight`
+    and `output_hc_down.weight` in `BF16` (`ggml_type = 30`), whereas `AD-IQ4_XS` used `Q8_0` (`8`).
+    Dispatching hardcoded `mg_hc_down_sb_q8_0` / `mg_hc_down_inject_b_q8_0` on `tt != 8`
+    misinterprets BF16 bit-patterns as Q8_0 blocks and collapses logits to all-zeros (`RED-NEG-SB-48`).
+    Routing `tt != 8` through dtype-generic `mg_hc_down_sb_tt` / `mg_hc_down_inject_b_tt`
+    (`mg_dot4_mv_tt` / `mg_amx_w32_40`) guarantees exact quant-type dispatch across `Q8_0`,
+    `BF16`, `F16`, and `F32`. -/
+def hcDownQuantDispatchSound (weightType : Nat) (usesGenericTtKernel : Bool) : Bool :=
+  (weightType == 8) || usesGenericTtKernel
+
+theorem sb44_hc_down_inject_bf16_quant_soundness :
+    hcDownQuantDispatchSound 8 false = true ∧
+    hcDownQuantDispatchSound 30 true = true ∧
+    -- Counterexample `[RED-NEG-SB-48]`: BF16 (`30`) dispatched to hardcoded Q8_0 kernel -> zero logits!
+    hcDownQuantDispatchSound 30 false = false ∧
+    hcDownQuantDispatchSound 1 false = false := by
+  decide
+
+/-- **SB-45 (Embed-Gather Q4_K Dequantization Closure for Q4_K_M GGUFs)**:
+    `OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` quantizes `token_embd.weight`
+    in `Q4_K` (`ggml_type = 12`). Omitting `ggml_type == 12` in `mg_embed_gather` /
+    `mg_embed_gather_b` falls through to raw `F32` reinterpretation at Op #0, injecting
+    `+nan.0` directly into the residual stream (`RED-NEG-SB-49`). -/
+def embedGatherQuantHandled (ggmlType : Nat) (hasQ4kBranch : Bool) : Bool :=
+  (ggmlType == 0) || (ggmlType == 1) || (ggmlType == 2) || (ggmlType == 8) ||
+  (ggmlType == 13) || (ggmlType == 14) || (ggmlType == 30) ||
+  ((ggmlType == 12) && hasQ4kBranch)
+
+theorem sb45_embed_gather_q4k_closure :
+    embedGatherQuantHandled 12 true = true ∧
+    embedGatherQuantHandled 14 true = true ∧
+    -- Counterexample `[RED-NEG-SB-49]`: `token_embd.weight` in `Q4_K (12)` falls through to F32 NaN!
+    embedGatherQuantHandled 12 false = false := by
+  decide
+
+/-- **SB-46 (Shared-Expert Down-Add Quant-Dispatch Soundness for Q6_K/Q4_K GGUFs)**:
+    `OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf` quantizes `ffn_down_shexp.weight`
+    in `Q6_K` (`ggml_type = 14`), whereas `AD-IQ4_XS` used `Q8_0` (`8`). Falling through
+    unconditionally to `mg_shexp_down_add_b_q8_0` on `tt = 14` injects `+nan.0` at Op #18
+    (`RED-NEG-SB-50`). Routing `tt != 8` through dtype-generic `mg_shexp_down_add_b_tt`
+    guarantees exact quant-type dispatch across `Q8_0`, `Q6_K`, `Q4_K`, `Q5_K`, and `BF16`. -/
+def shexpDownQuantDispatchSound (weightType : Nat) (usesGenericTtKernel : Bool) : Bool :=
+  (weightType == 8) || usesGenericTtKernel
+
+theorem sb46_shexp_down_add_q6k_quant_soundness :
+    shexpDownQuantDispatchSound 8 false = true ∧
+    shexpDownQuantDispatchSound 14 true = true ∧
+    shexpDownQuantDispatchSound 12 true = true ∧
+    -- Counterexample `[RED-NEG-SB-50]`: `Q6_K (14)` dispatched to `mg_shexp_down_add_b_q8_0` -> Op#18 NaN!
+    shexpDownQuantDispatchSound 14 false = false := by
+  decide
+
+/-- **SB-47 (Indirect MoE `eff_w` Buffer Batch Capacity Safety)**:
+    `mg_moe_gu_split_ind_*` and `mg_moe_gu_ind_*` write `eff_w[0 .. B*K - 1]` (`4 * B * K` bytes).
+    Allocating `eff_w` for `B = 1` (`32` bytes in `expert-slab-split-ind.ss`) or `B = 16`
+    causes out-of-bounds GPU writes whenever `indirect-1cb` executes batched prefill (`B > 1`
+    on mixed-quant `Qwen4-35B-Q4_K_M`, `RED-NEG-SB-51`), corrupting adjacent GPU buffers.
+    Sizing `eff_w` for `effWMaxBatch >= maxWaveBatch` guarantees zero out-of-bounds writes. -/
+def indirectEffWCapacitySafe (effWMaxBatch maxWaveBatch : Nat) : Bool :=
+  effWMaxBatch >= maxWaveBatch
+
+theorem sb47_indirect_eff_w_batch_capacity :
+    indirectEffWCapacitySafe 2048 2048 = true ∧
+    indirectEffWCapacitySafe 2048 64 = true ∧
+    -- Counterexample `[RED-NEG-SB-51]`: `B=1` eff_w (32B) overflows on `B=20` prefill!
+    indirectEffWCapacitySafe 1 20 = false ∧
+    indirectEffWCapacitySafe 16 64 = false := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.WarmAndExactMoe

@@ -380,6 +380,146 @@
       "violatedCondition": "Resetting consec-blocks=0 on cooldown entry burns 3 consecutive 8.5ms blocked probes (25.5ms) every 8 waves, while skipping emp-p-ewma updates on vn<=1 freezes emp-p-ewma at 0.72",
       "firstPrinciplesConsequence": "Adds +2.3-3.5 ms/wave parasitic DFlash drag across every open-ended CJK turn while never engaging extended domain cooldown",
       "requiredInvariant": "Retain monotonic consec-blocks across failed post-cooldown single-canary probes with bounded exponential backoff (8->16->32), decay emp-p-ewma on blocked probes, and reset immediately on any admitted block"
+    },
+    {
+      "law": "SB-37a",
+      "id": "RED-NEG-SB-38",
+      "quintMutant": "stepM38 (m38_asciiAnchorAdmittedToCjkJit)",
+      "name": "Pure ASCII 2-Token Anchor Admitted into CJK Trace-JIT Tier",
+      "observable": "cjkAnchorAdmitted implies (cjkAnchorWin >= 2 AND cjkAnchorHasIdeo)",
+      "violatedCondition": "W_cjk = 2 relocatable Trace-JIT tier admits non-CJK ASCII punctuation pairs without checking Std.Cjk ideograph flag",
+      "firstPrinciplesConsequence": "High-frequency ASCII pairs like ': ' or ', ' collide across unrelated prose, degrading acceptance and wasting speculative GPU waves",
+      "requiredInvariant": "Gate W_cjk = 2 Trace-JIT harvesting and lookup strictly on Std.Cjk ideograph presence while keeping W_cjk session-local and 0-ULP GPU-verified"
+    },
+    {
+      "law": "SB-37b",
+      "id": "RED-NEG-SB-39",
+      "quintMutant": "stepM39 (m39_coldMoeUnthrottledCjkWave)",
+      "name": "Cold MoE Launches Unthrottled B=16 CJK Trace-JIT Wave",
+      "observable": "(isMoe AND not(isHot)) implies cjkWaveCap <= 4",
+      "violatedCondition": "W_cjk Trace-JIT tier proposes up to 15 draft tokens on cold MoE steps without cold-MoE wave cap",
+      "firstPrinciplesConsequence": "Triggers MoE Coupon-Collector expert blowup on cold single-miss waves instead of staying inside the B<=4 sweet spot",
+      "requiredInvariant": "Cap cold MoE W_cjk Trace-JIT waves to B <= 4 (1 + 3 draft tokens), expanding to B <= 8..16 only when hot and Maxwell ROI gate passes"
+    },
+    {
+      "law": "SB-39",
+      "id": "RED-NEG-SB-40",
+      "quintMutant": "stepM40 (m40_eosFlushesRawTruncatedUtf8)",
+      "name": "Truncated Multi-Byte CJK UTF-8 Stream Byte Crashes utf8->string Mid-Stream",
+      "observable": "eosInvalidUtf8Emitted == 0 AND loss-tolerant UTF-8 decoding + structured OpenAI error object",
+      "violatedCondition": "EOS flush emits raw incomplete trailing UTF-8 bytes or full-rt-rpc calls strict utf8->string on byte-level BPE CJK pieces",
+      "firstPrinciplesConsequence": "Raises uncaught UTF8Error mid-stream in Qwen4 Chinese chat, manifesting as opaque '[error: An error occurred during streaming]'",
+      "requiredInvariant": "Strip incomplete trailing UTF-8 bytes on EOS, use Std.Ops utf8-decode-slice across worker/client boundaries, and emit OpenAI-compliant error JSON objects"
+    },
+    {
+      "law": "SB-40",
+      "id": "RED-NEG-SB-41",
+      "quintMutant": "stepM41 (m41_cjkShortWordLoopEscapesHardStop)",
+      "name": "CJK Short-Word Repetition Loop (提示词x4+) Escapes Hard-Stop in Greedy B=1 Decode",
+      "observable": "(cjkWordLoopHasIdeo AND cjkWordLoopReps >= 4) implies hardStopTriggered",
+      "violatedCondition": "cjk-stability requires short-min-span=12 and only escalates consec-long-per to hard-stop, letting p=1..2 CJK word loops stream indefinitely",
+      "firstPrinciplesConsequence": "Abliterated Qwen4/Gemma4 models emit runaway '提示词提示词提示词...' loops on Chinese prompts without halting",
+      "requiredInvariant": "Detect p=1 (>=4 repeats) and p=2..4 (>=3 repeats, span>=6) CJK ideograph loops and escalate sustained short-period loops to immediate hard-stop with zero false positives on 3-char reduplication or ASCII"
+    },
+    {
+      "law": "SB-40",
+      "id": "RED-NEG-SB-42",
+      "quintMutant": "stepM42 (m42_abliteratedBaseProfileDropsCjkStability)",
+      "name": "Abliterated Base Profile Silently Drops cjk-stability Feature",
+      "observable": "profileAbliterated implies cjkStabilityEnabled",
+      "violatedCondition": "ModelProfile. leaves dynamical-stability-features empty even when JSON spec sets abliterated=true (e.g. qwen4-35b-a3b-moe)",
+      "firstPrinciplesConsequence": "model-profile-cjk-stability-enabled? returns #f on qwen4-35b-a3b-moe, disabling Std.Cjk token classification for Qwen4 loop guards",
+      "requiredInvariant": "Automatically derive cjk-stability activation from abliterated=#t on ModelProfile. across all model families with zero overhead on non-abliterated models"
+    },
+    {
+      "law": "SB-41",
+      "id": "RED-NEG-SB-43",
+      "quintMutant": "stepM43 (m43_posZeroOnlyPrewarmMissesEmuuHorizon)",
+      "name": "1D pos-h=0 Prewarm Misses EMUU/ICS Super32 & Split-K Horizon Transitions (pos>=128/1024/1536)",
+      "observable": "prewarmedHorizons >= 4 AND liveTapeMisses == 0 across posRegime in {0, 1, 2, 3}",
+      "violatedCondition": "idwr-tape-prewarm prewarms PreWiredExpertSlabDriver only at pos-h=0, omitting EMUU/ICS Super32/Split-K rw-tag horizons {256, 1088, 1536}",
+      "firstPrinciplesConsequence": "Crossing pos>=128 on multi-turn chat triggers 310+ live 31-layer tape cache misses, adding 3-6 ms/tok CPU recompilation drag",
+      "requiredInvariant": "Prewarm the full 2D Cartesian product (B in {1..8, 16}) x (EMUU/ICS pos-h in {0, 256, 1088, 1536}) with zero GPU waves"
+    },
+    {
+      "law": "SB-41",
+      "id": "RED-NEG-SB-44",
+      "quintMutant": "stepM44 (m44_undersizedTapeCacheThrashWipe)",
+      "name": "Undersized tape-cache-entries-per-layer=64 Triggers Global hash-clear! Eviction Thrash",
+      "observable": "entriesPerLayer >= requiredPerLayer AND cacheWipes == 0",
+      "violatedCondition": "wave-execution-governor sets tape-cache-entries-per-layer=64 while 2D EMUU/ICS prewarm produces ~176 entries/layer",
+      "firstPrinciplesConsequence": "graph-dispatch-encoder triggers hash-clear! mid-turn, wiping all prewarmed tapes and causing continuous recompilation storms",
+      "requiredInvariant": "Size tape-cache-entries-per-layer >= 256 (>= rangesPerSpec * total2DSpecs) so prewarm and multi-turn EMUU/ICS transitions incur zero cache wipes"
+    },
+    {
+      "law": "SB-42",
+      "id": "RED-NEG-SB-45",
+      "quintMutant": "stepM45 (m45_coldProbePrunerFalseDisable)",
+      "name": "One-Shot Cold Probe Permanently Latches ExactBitplaneLmHeadPruner Off",
+      "observable": "prunerWarmupWaves >= 1 AND prunerLatchedOk == true on steady-state Q6_K B=1",
+      "violatedCondition": "device-driver.ss measures pruner ROI on its very first cold probe (which includes 31-segment ind-cache compile + 7 cold Metal PSO warms), permanently latching pruner-roi-ok?=#f",
+      "firstPrinciplesConsequence": "Live Gemma-4-26B loses -4.5 ms/tok (40 -> 48 tok/s) exact 0-ULP B=1 speedup for the entire lifetime of the server process",
+      "requiredInvariant": "Discard >= 1 cold pruner warmup wave before judging steady-state pruner ROI against native B=1"
+    },
+    {
+      "law": "SB-42",
+      "id": "RED-NEG-SB-46",
+      "quintMutant": "stepM46 (m46_overRamCleanPressureFalseTrip)",
+      "name": "Over-RAM Clean-Pressure Mmapped MoE (33.5 GiB Qwen4 on 32 GiB Mac) False-Trips Breaker HTTP 500",
+      "observable": "(kpres == 0 AND effAvail >= 1536 AND kfreePct >= 8) implies breakerAvail >= rTrip",
+      "violatedCondition": "shannon-bpat-resident-breaker-avail requires kfreePct >= 15% even when kpres == 0 (NORMAL), sw == 0, and effAvail == 2964 MiB",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (33.53 GiB) false-trips residency circuit breaker HTTP 500 on Turn 1 despite ~3 GiB free and zero swap",
+      "requiredInvariant": "Hold clean-pressure (kpres == 0, effAvail >= 1536 MiB, kfreePct >= 8%) resident over-RAM models above rTrip while strictly failing closed on kpres >= 1, effAvail < 1536, or kfreePct < 8%"
+    },
+    {
+      "law": "SB-43",
+      "id": "RED-NEG-SB-47",
+      "quintMutant": "stepM47 (m47_mixedQuantPacksInvalidPso)",
+      "name": "Mixed-Quant Q4_K_M (Q4_K + Q6_K Down Experts) Packs Invalid pso=-1 into 1-CB Grouped-GEMM Tape (-63 Fault)",
+      "observable": "(dispatchedGroupedGemm implies allLayersHaveCamxPso) AND not(invalidPsoPacked)",
+      "violatedCondition": "pre-wired-grouped-gemm-create! succeeds whenever any single layer has a camx_wave PSO, and pre-wired-inram-strided-submit-1cb! / emit-oopp-op! pack s32vector-ref p-dn-v=-1 for Q6_K down layers without checking >= 0",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (20 Q4_K + 20 Q6_K down layers) fails warm-prime4 and every prefill wave with Metal GPU wave error -63",
+      "requiredInvariant": "Require per-layer p-gu >= 0 and p-dn >= 0 before emitting camx_wave Grouped-GEMM; route mixed-quant layers cleanly to indirect-1cb (mg_moe_down_ind_q6_k)"
+    },
+    {
+      "law": "SB-44",
+      "id": "RED-NEG-SB-48",
+      "quintMutant": "stepM48 (m48_bf16HcDownDispatchedToQ8Kernel)",
+      "name": "BF16 Hyper-Connection Down Weights (ggml_type=30) Dispatched to Hardcoded Q8_0 Kernel Collapses Logits to Zero",
+      "observable": "(weightType != 8) implies usesGenericTtKernel AND not(invalidPsoPacked)",
+      "violatedCondition": "graph-dispatch-encoder.ss op 13 (HC_DOWN_INJECT) falls back unconditionally to mg_hc_down_sb_q8_0 / mg_hc_down_inject_b_q8_0 regardless of tensor dtype tt",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (BF16 hc_*_down_inject & output_hc_down) outputs all-zero logits (tok=0 / tokens=0) across every turn",
+      "requiredInvariant": "Seal dtype-generic mg_hc_down_sb_tt and mg_hc_down_inject_b_tt into Metal batch library and dispatch all tt != 8 HC_DOWN_INJECT ops through them"
+    },
+    {
+      "law": "SB-45",
+      "id": "RED-NEG-SB-49",
+      "quintMutant": "stepM49 (m49_q4kTokenEmbdF32FallthroughNan)",
+      "name": "Missing Q4_K (ggml_type=12) Branch in mg_embed_gather / mg_embed_gather_b Injects Op #0 NaN",
+      "observable": "embedGatherQuantHandled(12, hasQ4kBranch) == true AND not(op0ResidualHasNan)",
+      "violatedCondition": "mg_embed_gather and mg_embed_gather_b handle Q6_K/Q5_K/Q4_0/Q8_0/F16/BF16/F32 but omit Q4_K (12), falling through to raw F32 reinterpret on Q4_K token_embd.weight",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf injects +nan.0 at Op #0 into the residual stream, producing all-zero argmax (tok=0 / tokens=0)",
+      "requiredInvariant": "Support exact 144-byte Q4_K (ggml_type=12) block dequantization in both mg_embed_gather and mg_embed_gather_b"
+    },
+    {
+      "law": "SB-46",
+      "id": "RED-NEG-SB-50",
+      "quintMutant": "stepM50 (m50_q6kShexpDownDispatchedToQ8Kernel)",
+      "name": "Q6_K Shared-Expert Down Weight (ggml_type=14) Dispatched to Hardcoded Q8_0 Kernel Injects Op #18 NaN",
+      "observable": "(weightType != 8) implies usesGenericTtKernel AND not(op18ShexpHasNan)",
+      "violatedCondition": "graph-dispatch-encoder.ss op 11 (SHEXP_DOWN_ADD) falls through unconditionally to mg_shexp_down_add_b_q8_0 on Q6_K ffn_down_shexp.weight",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf injects +nan.0 into b_y at Op #18 of Layer 0, collapsing output to tok=0 / tokens=0",
+      "requiredInvariant": "Seal dtype-generic mg_shexp_down_add_b_tt into Metal batch library and dispatch all tt != 8 SHEXP_DOWN_ADD ops through it"
+    },
+    {
+      "law": "SB-47",
+      "id": "RED-NEG-SB-51",
+      "quintMutant": "stepM51 (m51_effWBufferOverflowOnBatchedIndirect)",
+      "name": "32-Byte B=1 eff_w Buffer Overflows Adjacent GPU Memory on B>1 Indirect-1CB Prefill",
+      "observable": "effWMaxBatch >= maxWaveBatch AND zero GPU OOB writes on B in 1..2048",
+      "violatedCondition": "expert-slab-split-ind.ss allocates eff_w for max(8, K)*4 bytes (B=1 only = 32B) while pre-wired-inram-strided dispatches B>1 prefill/verify waves to mg_moe_gu_split_ind_*",
+      "firstPrinciplesConsequence": "Batched prefill (B=20) on mixed-quant Qwen4-35B-Q4_K_M writes past the 32B eff_w buffer, corrupting adjacent GPU tensors and turning fluent Chinese into garbled loops",
+      "requiredInvariant": "Allocate eff_w buffers in both expert-slab-split-ind.ss and expert-slab-hot-reload.ss for maxWaveBatch=2048 (64 KiB/layer)"
     }
   ]
 }

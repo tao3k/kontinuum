@@ -20,7 +20,7 @@
         :std/sync/concurrent
         (only-in :clan/poo/object .call)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
-                 hex-decode-byte utf8-trailing-incomplete-bytes)
+                 hex-decode-byte utf8-trailing-incomplete-bytes utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/contracts/decision-head-session-capability
                  make-decision-head-model-session-capability register-decision-head-model-session-capability!)
         (only-in :tao3k/kontinuum/std/lease/host-uma-process-lease
@@ -127,11 +127,12 @@
   (let* ((pl (fxmin 7 (u32vector-ref plen 0))) (tot (fx+ pl rlen)) (cap (u8vector-length out)) (tmp (make-u8vector tot 0)))
     (let c1 ((i 0)) (when (fx< i pl) (u8vector-set! tmp i (u8vector-ref pend i)) (c1 (fx+ i 1))))
     (let c2 ((i 0)) (when (fx< i rlen) (u8vector-set! tmp (fx+ pl i) (u8vector-ref raw i)) (c2 (fx+ i 1))))
-    (let* ((tail (if (or (not (fx= is-eos 0)) (fx= tot 0)) 0 (utf8-trailing-incomplete-bytes tmp tot)))
-           (emit (fxmin cap (fx- tot tail))))
+    (let* ((tail (if (fx= tot 0) 0 (utf8-trailing-incomplete-bytes tmp tot)))
+           (emit (fxmin cap (fx- tot tail)))
+           (keep (if (fx= is-eos 0) tail 0)))
       (let ce ((i 0)) (when (fx< i emit) (u8vector-set! out i (u8vector-ref tmp i)) (ce (fx+ i 1))))
-      (let cp ((i 0)) (when (fx< i tail) (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail) i))) (cp (fx+ i 1))))
-      (u32vector-set! plen 0 tail)
+      (let cp ((i 0)) (when (fx< i keep) (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail) i))) (cp (fx+ i 1))))
+      (u32vector-set! plen 0 keep)
       emit)))
 
 (def (mg-tok-encode-list tok text)
@@ -411,7 +412,7 @@
               (let* ((c (car cs)) (n (u8vector-length c)))
                 (subu8vector-move! c 0 n all off)
                 (cp (cdr cs) (+ off n)))))
-          (with-catch %mtl-graph-dsl-record-fault-empty-str! (lambda () (utf8->string all))))
+          (utf8-decode-slice all 0 tot))
         (let ((n (dec (car xs) buf)))
           (if (<= n 0)
             (lp (cdr xs) chunks tot)

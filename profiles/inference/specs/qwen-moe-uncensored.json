@@ -1,8 +1,8 @@
 {
   "profile-id": "qwen4-35b-a3b-moe-uncensored",
-  "weight-dtype": "iq4_xs",
-  "hf-repo-id": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+  "weight-dtype": "q4_k",
+  "hf-repo-id": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
   "checkpoint-dir": "Qwen4-35B-A3B-Uncensored-GGUF",
-  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
   "abliterated": true
 }

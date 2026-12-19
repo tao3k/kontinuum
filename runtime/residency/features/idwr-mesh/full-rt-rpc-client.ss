@@ -15,6 +15,7 @@
         :std/encoding/json
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
@@ -260,7 +261,7 @@
                  (plen  (%get-u32 frm 6))
                  (rss   (%get-u32 frm 7))
                  (pbuf  (if (> plen 0) (%read-exact-bytes conn plen) (make-u8vector 0)))
-                 (piece (if pbuf (utf8->string pbuf) "")))
+                 (piece (if pbuf (utf8-decode-slice pbuf 0 (u8vector-length pbuf)) "")))
             (vector-set! h 4 (+ emitted 1))
             (vector-set! h 5 rss)
             (list 'token step tid piece)))

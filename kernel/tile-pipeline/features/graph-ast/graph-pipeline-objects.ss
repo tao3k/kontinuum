@@ -164,7 +164,10 @@
     "mg_dflash_bidir_attn_sw_amx_f16_b"
     "mg_dflash_bidir_attn_sw_amx_sk_f16_b"
     "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"
-    "mg_gdn_recurrence_c16_b"))
+    "mg_gdn_recurrence_c16_b"
+    "mg_hc_down_sb_tt"
+    "mg_hc_down_inject_b_tt"
+    "mg_shexp_down_add_b_tt"))
 
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
 

@@ -294,14 +294,20 @@
                                          (graph-tape-compile-or-patch-range! tenc (pre-wired-slab-layer-merge-lo lay) (fx- nops 1) 1 0 #f 0)
                                          (set! ncmp (fx+ ncmp 1))))))))))
                       (if cs32
-                        (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw 0 body)
+                        (begin
+                          (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw 0 body)
+                          ;; `SB-41`: Full 2D `(batchB x EMUU/ICS posRegime)` closure across Split-K & Super32 horizons!
+                          (when (and lm-last? (or (fx<= bw 8) (fx= bw 16)))
+                            (for-each
+                              (lambda (ph) (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw ph body))
+                              '(256 1088 1536))))
                         (body))))
-                  '((1 #f #t) (1 #t #t) (4 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (64 #f #f)))))
+                  '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (64 #f #f)))))
             (lambda ()
               (set! (gpu-program-last-plan-linear? prog) old-lin))))
         ncmp))))
 
-(def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 4 8))
+(def (slot-prewarm-zero-recompile-tapes! prog tenc (c4-opt #f) (widths '(1 2 3 4 5 6 7 8 16))
                                          full-splitk?: (full-splitk? : :boolean := #t)
                                          pruner-enabled?: (pruner-enabled? : :boolean := #f)
                                          gdn-pool-opt: (gdn-pool-opt #f)

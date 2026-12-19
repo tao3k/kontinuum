@@ -17,6 +17,7 @@
         "canonical-quotient-verifier.ss"
         :tao3k/kontinuum/runtime/wavefront/device-program
         "epistemic-trace-jit.ss"
+        "cjk-trace-jit-tier.ss"
         "holographic-scoped-trace-cache.ss")
 
 (export
@@ -34,6 +35,7 @@
   create-trace-jit-wave-bridge
   trace-jit-bridge-set-quotient!
   trace-jit-bridge-set-eos-ids!
+  trace-jit-bridge-set-cjk-flags-fn!
   trace-jit-bridge-set-context-scope!
   trace-jit-bridge-effective-wave-cap
   trace-jit-bridge-tier-window
@@ -221,7 +223,8 @@
    (quotient-spans-harvest : :fixnum)
    (spans-harvested        : :fixnum)
    (spans-promoted         : :fixnum)
-   (scoped-store           : hc-scoped-trace-store))
+   (scoped-store           : hc-scoped-trace-store)
+   (cjk-tier               : cjk-trace-jit-tier))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#trace-jit-wave-bridge)
@@ -341,7 +344,8 @@
                  (make-u32vector (fxmax 1 lo-w) 0)
                  (make-u32vector slen 0)
                  0 0 0 0 0 0 0 0 0 0 0
-                 (hc-scoped-trace-store-create))))
+                 (hc-scoped-trace-store-create)
+                 (cjk-trace-jit-tier-create mfp))))
     (when q-on? (%bridge-ensure-quotient-tables! b))
     b))
 
@@ -397,9 +401,11 @@
   (void))
 
 (def (trace-jit-bridge-set-eos-ids! (bridge : trace-jit-wave-bridge) (eos-ids : :list)) => :void
-  (using (b bridge :- trace-jit-wave-bridge)
-    (set! b.eos-ids eos-ids))
-  (void))
+  (using (b bridge :- trace-jit-wave-bridge) (set! b.eos-ids eos-ids)) (void))
+
+;; `SB-37`: Attach model-agnostic `Std.Cjk` token-flag classifier for CJK `W_cjk = 2` Trace-JIT.
+(def (trace-jit-bridge-set-cjk-flags-fn! (bridge : trace-jit-wave-bridge) flags-fn) => :void
+  (cjk-trace-jit-tier-set-flags-fn! (trace-jit-wave-bridge-cjk-tier bridge) flags-fn))
 
 ;; Law 38 (`HC-1b`): Bind structural `(corpus-epoch, cut-digest, query-digest)` scope!
 (def (trace-jit-bridge-set-context-scope!
@@ -421,6 +427,7 @@
     (cond
       ((or (eq? tier 'hi6) (eq? tier 'scoped-w16)) b.anchor-window)
       ((eq? tier 'lo4) b.lo-window)
+      ((eq? tier 'cjk2) +cjk-jit-anchor-window+)
       (else 0))))
 
 (def (trace-jit-bridge-trim-ring! (bridge : trace-jit-wave-bridge) (n-extra : :fixnum)) => :void
@@ -488,11 +495,9 @@
                          (begin (s32vector-set! v i (:- (car xs) :fixnum))
                                 (lp (cdr xs) (fx+ i 1)))))))
                   (else '#s32())))
-           (n    (s32vector-length s32))
-           (keep (fxmin +trace-jit-bridge-ring-cap+ n))
-           (off  (fx- n keep)))
-      (do ((i 0 (fx+ i 1))) ((fx>= i keep))
-        (%bridge-push-tok! b (s32vector-ref s32 (fx+ off i))))
+           (n    (s32vector-length s32)) (keep (fxmin +trace-jit-bridge-ring-cap+ n)) (off (fx- n keep)))
+      (do ((i 0 (fx+ i 1))) ((fx>= i keep)) (%bridge-push-tok! b (s32vector-ref s32 (fx+ off i))))
+      (when (and b.auto-learn? (fx> n 0)) (cjk-trace-jit-tier-seed-prompt! b.cjk-tier s32 b.session-seq))
       keep)))
 
 ;; Query the relocatable L2 Trace-JIT cascade (`W_hi = 6` -> Maxwell-gated `W_lo = 4`,
@@ -526,34 +531,38 @@
                             0))
                  (cap     (fxmin (trace-jit-linear-wave-cap has-rec? has-moe? hot? room) buf-cap))
                  (max-len (fx- cap 1)))
-            (if (or (fx<= max-len 0)
-                    (and (fx= hi-cnt 0) (fx= lo-cnt 0))
-                    (and (fx< b.ring-len aw) (or (fx<= lo-w 0) (fx< b.ring-len lo-w))))
-              (values 1 #f 'miss max-len)
-              (let* ((_p   (set! b.live-proposals (fx+ b.live-proposals 1)))
-                     (hi-d (if (and (fx> hi-cnt 0) (fx>= b.ring-len aw))
-                             (let ((st (fx- b.ring-len aw)) (anc b.anchor-scratch))
-                               (do ((i 0 (fx+ i 1))) ((fx>= i aw))
-                                 (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
-                               (trace-jit-propose-macro-draft hi-jit anc max-len: max-len))
-                             #f))
-                     (allow-lo? (and (not hi-d) (fx> lo-cnt 0) (epistemic-trace-jit? lo-jit)
-                                     (fx> lo-w 0) (fx>= b.ring-len lo-w)
-                                     (%bridge-admit-lo? b has-moe? hot?)))
-                     (lo-d (if allow-lo?
-                             (let ((st (fx- b.ring-len lo-w)) (anc b.lo-scratch))
-                               (do ((i 0 (fx+ i 1))) ((fx>= i lo-w))
-                                 (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
-                               (trace-jit-propose-macro-draft (:- lo-jit epistemic-trace-jit) anc max-len: max-len))
-                             #f)))
-                (let-values (((draft tier)
-                              (%bridge-select-proposal b hi-d lo-d allow-lo?)))
-                  (if (not (u32vector? draft))
-                    (values 1 #f 'miss max-len)
-                    (let ((dn (fxmin max-len (u32vector-length (:- draft :u32vector)))))
+            (let-values (((draft tier)
+                          (if (or (fx<= max-len 0)
+                                  (and (fx= hi-cnt 0) (fx= lo-cnt 0))
+                                  (and (fx< b.ring-len aw) (or (fx<= lo-w 0) (fx< b.ring-len lo-w))))
+                            (values #f 'miss)
+                            (let* ((_p   (set! b.live-proposals (fx+ b.live-proposals 1)))
+                                   (hi-d (if (and (fx> hi-cnt 0) (fx>= b.ring-len aw))
+                                           (let ((st (fx- b.ring-len aw)) (anc b.anchor-scratch))
+                                             (do ((i 0 (fx+ i 1))) ((fx>= i aw))
+                                               (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
+                                             (trace-jit-propose-macro-draft hi-jit anc max-len: max-len))
+                                           #f))
+                                   (allow-lo? (and (not hi-d) (fx> lo-cnt 0) (epistemic-trace-jit? lo-jit)
+                                                   (fx> lo-w 0) (fx>= b.ring-len lo-w) (%bridge-admit-lo? b has-moe? hot?)))
+                                   (lo-d (if allow-lo?
+                                           (let ((st (fx- b.ring-len lo-w)) (anc b.lo-scratch))
+                                             (do ((i 0 (fx+ i 1))) ((fx>= i lo-w))
+                                               (u32vector-set! anc i (%bridge-norm-tok b (s32vector-ref b.ring (fx+ st i)))))
+                                             (trace-jit-propose-macro-draft (:- lo-jit epistemic-trace-jit) anc max-len: max-len))
+                                           #f)))
+                              (%bridge-select-proposal b hi-d lo-d allow-lo?)))))
+              (if (u32vector? draft)
+                (let ((dn (fxmin max-len (u32vector-length (:- draft :u32vector)))))
+                  (if (fx<= dn 0) (values 1 #f 'miss max-len) (values (fx+ 1 dn) draft tier max-len)))
+                ;; `SB-37`: CJK-Native `W_cjk = 2` Ideograph-Gated Trace-JIT fallback (`B <= 4` cold MoE).
+                (let-values (((cd cmax) (cjk-trace-jit-tier-peek b.cjk-tier b.ring b.ring-len has-moe? hot? room buf-cap)))
+                  (if (u32vector? cd)
+                    (let ((dn (fxmin cmax (u32vector-length (:- cd :u32vector)))))
                       (if (fx<= dn 0)
-                        (values 1 #f 'miss max-len)
-                        (values (fx+ 1 dn) draft tier max-len)))))))))))))
+                        (values 1 #f 'miss cmax)
+                        (begin (set! b.live-proposals (fx+ b.live-proposals 1)) (values (fx+ 1 dn) cd 'cjk2 cmax))))
+                    (values 1 #f 'miss max-len)))))))))))
 
 ;; Record a committed Trace-JIT proposal hit for callers that graft `peek-chain!`
 ;; results directly into a multi-branch tree or linear draft chain.
@@ -562,7 +571,8 @@
     (set! b.last-hit-tier tier)
     (set! b.live-hits (fx+ b.live-hits 1))
     (when b.canonical-active? (set! b.quotient-hits (fx+ b.quotient-hits 1)))
-    (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1))))
+    (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1)))
+    (when (eq? tier 'cjk2) (set! (cjk-trace-jit-tier-cjk-hits b.cjk-tier) (fx+ (cjk-trace-jit-tier-cjk-hits b.cjk-tier) 1))))
   (void))
 
 ;; Commit a winning Trace-JIT proposal returned by `trace-jit-bridge-peek-chain!`
@@ -603,6 +613,7 @@
             (set! b.live-hits (fx+ b.live-hits 1))
             (when b.canonical-active? (set! b.quotient-hits (fx+ b.quotient-hits 1)))
             (when (eq? tier 'lo4) (set! b.lo-hits (fx+ b.lo-hits 1)))
+            (when (eq? tier 'cjk2) (set! (cjk-trace-jit-tier-cjk-hits b.cjk-tier) (fx+ (cjk-trace-jit-tier-cjk-hits b.cjk-tier) 1)))
             (values (fx+ 1 dn) #t)))))))
 
 ;; Query & immediately stage a linear macro-draft chain bounded by hardware wave caps.
@@ -636,15 +647,15 @@
             (let ((d-acc (fxmax 0 (fx- n-acc 1))))
               (set! b.live-waves-exec (fx+ b.live-waves-exec 1))
               (set! b.live-draft-acc (fx+ b.live-draft-acc d-acc))
-              (if (and (eq? b.last-hit-tier 'lo4) (epistemic-trace-jit? lo-jit))
-                (begin
-                  (set! b.lo-waves-exec (fx+ b.lo-waves-exec 1))
-                  (set! b.lo-draft-acc (fx+ b.lo-draft-acc d-acc))
-                  (epistemic-trace-jit-accepted-tokens-set!
-                    (:- lo-jit epistemic-trace-jit)
-                    (fx+ (epistemic-trace-jit-accepted-tokens (:- lo-jit epistemic-trace-jit)) d-acc)))
-                (epistemic-trace-jit-accepted-tokens-set!
-                  hi-jit (fx+ (epistemic-trace-jit-accepted-tokens hi-jit) d-acc)))))
+              (cond
+                ((eq? b.last-hit-tier 'cjk2) (cjk-trace-jit-tier-observe-hit! b.cjk-tier d-acc))
+                ((and (eq? b.last-hit-tier 'lo4) (epistemic-trace-jit? lo-jit))
+                 (set! b.lo-waves-exec (fx+ b.lo-waves-exec 1)) (set! b.lo-draft-acc (fx+ b.lo-draft-acc d-acc))
+                 (epistemic-trace-jit-accepted-tokens-set!
+                   (:- lo-jit epistemic-trace-jit)
+                   (fx+ (epistemic-trace-jit-accepted-tokens (:- lo-jit epistemic-trace-jit)) d-acc)))
+                (else (epistemic-trace-jit-accepted-tokens-set!
+                        hi-jit (fx+ (epistemic-trace-jit-accepted-tokens hi-jit) d-acc))))))
           (let* ((aw    b.anchor-window)
                  (lo-w  b.lo-window)
                  (slen  b.learn-span-len)
@@ -665,6 +676,7 @@
               (let ((tk (s32vector-ref out-accepted i)))
                 (%bridge-push-tok! b tk)
                 (set! b.gen-in-turn (fx+ b.gen-in-turn 1))
+                (when b.auto-learn? (cjk-trace-jit-tier-harvest-ring! b.cjk-tier b.ring b.ring-len b.gen-in-turn b.session-seq))
                 (when (and b.auto-learn?
                            (fx>= b.gen-in-turn slen)
                            (fx= (fxmodulo (fx- b.gen-in-turn slen) strd) 0))
@@ -738,35 +750,25 @@
   (using (b bridge :- trace-jit-wave-bridge)
     (let-values (((q-on? hi-jit lo-jit) (%bridge-active-tiers b)))
       (let* ((jst  (trace-jit-stats hi-jit))
-             (jlo  (and (epistemic-trace-jit? lo-jit)
-                        (trace-jit-stats (:- lo-jit epistemic-trace-jit))))
+             (jlo  (and (epistemic-trace-jit? lo-jit) (trace-jit-stats (:- lo-jit epistemic-trace-jit))))
              (lo-a (if jlo (hash-ref jlo 'active-cartridges 0) 0))
              (lo-g (if jlo (hash-ref jlo 'gossip-admitted 0) 0))
              (lo-r (if jlo (hash-ref jlo 'gossip-rejected 0) 0)))
-        `((model-fingerprint      . ,(epistemic-trace-jit-model-fingerprint hi-jit))
-          (canonical-mode?        . ,q-on?)
-          (anchor-window          . ,b.anchor-window)
-          (lo-anchor-window       . ,b.lo-window)
-          (learn-span-len         . ,b.learn-span-len)
-          (session-seq            . ,b.session-seq)
-          (active-cartridges      . ,(fx+ (hash-ref jst 'active-cartridges 0) lo-a))
-          (active-hi-cartridges   . ,(hash-ref jst 'active-cartridges 0))
-          (active-lo-cartridges   . ,lo-a)
-          (staged-candidates      . ,(hash-ref jst 'staged-candidates 0))
-          (live-proposals         . ,b.live-proposals)
-          (live-hits              . ,b.live-hits)
-          (live-waves-exec        . ,b.live-waves-exec)
-          (live-draft-acc         . ,b.live-draft-acc)
-          (lo-hits                . ,b.lo-hits)
-          (lo-waves-exec          . ,b.lo-waves-exec)
-          (lo-draft-acc           . ,b.lo-draft-acc)
-          (quotient-hits          . ,b.quotient-hits)
-          (quotient-spans-harvest . ,b.quotient-spans-harvest)
-          (lo-maxwell-admitted?   . ,(%bridge-admit-lo? b #f #f))
-          (spans-harvested        . ,b.spans-harvested)
-          (spans-promoted         . ,b.spans-promoted)
-          (gossip-admitted        . ,(fx+ (hash-ref jst 'gossip-admitted 0) lo-g))
-          (gossip-rejected        . ,(fx+ (hash-ref jst 'gossip-rejected 0) lo-r)))))))
+        `((model-fingerprint . ,(epistemic-trace-jit-model-fingerprint hi-jit)) (canonical-mode? . ,q-on?)
+          (anchor-window . ,b.anchor-window) (lo-anchor-window . ,b.lo-window)
+          (learn-span-len . ,b.learn-span-len) (session-seq . ,b.session-seq)
+          (active-cartridges . ,(fx+ (hash-ref jst 'active-cartridges 0) lo-a))
+          (active-hi-cartridges . ,(hash-ref jst 'active-cartridges 0)) (active-lo-cartridges . ,lo-a)
+          (staged-candidates . ,(hash-ref jst 'staged-candidates 0))
+          (live-proposals . ,b.live-proposals) (live-hits . ,b.live-hits)
+          (live-waves-exec . ,b.live-waves-exec) (live-draft-acc . ,b.live-draft-acc)
+          (lo-hits . ,b.lo-hits) (lo-waves-exec . ,b.lo-waves-exec) (lo-draft-acc . ,b.lo-draft-acc)
+          (quotient-hits . ,b.quotient-hits) (quotient-spans-harvest . ,b.quotient-spans-harvest)
+          (lo-maxwell-admitted? . ,(%bridge-admit-lo? b #f #f))
+          (spans-harvested . ,b.spans-harvested) (spans-promoted . ,b.spans-promoted)
+          (gossip-admitted . ,(fx+ (hash-ref jst 'gossip-admitted 0) lo-g))
+          (gossip-rejected . ,(fx+ (hash-ref jst 'gossip-rejected 0) lo-r))
+          (cjk-tier . ,(cjk-trace-jit-tier-stats b.cjk-tier)))))))
 
 (.def (TraceJitWaveBridge. self [AlgorithmEngineBase. TraceJitCascadePolicy.])
   feature-name:        'decode-live-gpu-trace-jit-wave-bridge

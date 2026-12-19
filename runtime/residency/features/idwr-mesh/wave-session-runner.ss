@@ -53,8 +53,6 @@
                  model-session-mtp-draft-fn model-session-mtp-advance!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
-        (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
-                 exact-lmhead-pruner-for-prog exact-lmhead-pruner-unregister-prog!)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-super32-bank
                  c4-rewriter-stack-active-logit-entropy-sensor)
@@ -66,8 +64,6 @@
                  entropy-governor-observe-silicon-entropy!)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
-                 shannon-bpat-greedy-sensor-poll-rows)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-serve-dynamical-stability-desc
                  active-serve-dynamical-stability-enabled?
@@ -78,21 +74,6 @@
                  super32-layer-bank-prepare-wave!)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
                  epistemic-session-mtp-roi-admissible?)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
-                 create-epistemic-context-wave-bridge
-                 epistemic-context-wave-bridge?
-                 epistemic-context-bridge-begin-turn!
-                 epistemic-context-bridge-set-thought-delimiters!
-                 epistemic-context-bridge-seed-prompt!
-                 epistemic-context-bridge-seed-grounded-nodes!
-                 epistemic-context-bridge-seed-focal-facts!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
-                 trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
-                 trace-jit-bridge-flush-tail!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
-                 epistemic-wave-session-epistemic-ctx-opt
-                 epistemic-wave-session-entropy-gov
-                 pb-session-attach-dflash!)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
         "./full-rt-feature-assembly.ss")
@@ -126,7 +107,7 @@
     (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
     (concurrent-table-delete! +full-rt-dflash-cache+ prog)
     (concurrent-table-delete! +full-rt-stability-bridge-cache+ prog)
-    (exact-lmhead-pruner-unregister-prog! prog))
+    ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) unregister-pruner!) prog))
   (void))
 
 ;; `DF-10`: Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
@@ -184,13 +165,14 @@
 ;; SB-16/34: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
 ;; parameterized by `Profiles.Inference` shortlist ratios via shared `Std.Cjk`.
 (def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f))
-  (let ((cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+  (let ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+        (cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (cond
       ((dflash-block-engine? cur)
        (let ((ws (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
          (when ws
-           (dflash-block-engine-governor-set! cur (epistemic-wave-session-entropy-gov ws))
-           (pb-session-attach-dflash! ws cur)))
+           (dflash-block-engine-governor-set! cur ((.@ jl pb-entropy-gov) ws))
+           ((.@ jl pb-attach-dflash!) ws cur)))
        cur)
       ((eq? cur 'unavailable) #f)
       ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
@@ -206,7 +188,7 @@
                            (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
                                (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
               (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
-              (egov   (and ws (epistemic-wave-session-entropy-gov ws)))
+              (egov   (and ws ((.@ jl pb-entropy-gov) ws)))
               (df     (dflash-engine-create prog
                         governor: egov
                         block-size: df-blk
@@ -218,7 +200,7 @@
            (begin
              (when tenc (dflash-engine-install-tap-hook! df tenc))
              (concurrent-table-set! +full-rt-dflash-cache+ prog df)
-             (when ws (pb-session-attach-dflash! ws df))
+             (when ws ((.@ jl pb-attach-dflash!) ws df))
              df)
            (begin
              (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
@@ -279,27 +261,29 @@
           (lambda () (void))))))
 
 (def (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids (rt-opt #f))
-  (let ((hit (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
+  (let ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+        (hit (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
     (if hit
       (begin
-        (when (trace-jit-wave-bridge? tjb-opt)
-          (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
+        (when ((.@ jl trace-jit?) tjb-opt)
+          ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
+          (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
         hit)
-      (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
-             (prn  (exact-lmhead-pruner-for-prog prog))
+      (let* ((prn  ((.@ jl ensure-q6k-pruner!) prog))
              (mtp  (%make-live-mtp-slot rt-opt prog))
              (jdrv ((.@ jl create-device-driver)
                     prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
-             (ecb  (create-epistemic-context-wave-bridge prog pruner-opt: prn))
+             (ecb  ((.@ jl create-context-bridge) prog pruner-opt: prn))
              (ws   ((.@ jl create-epistemic-session)
                     jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
-        (when (trace-jit-wave-bridge? tjb-opt)
-          (trace-jit-bridge-set-eos-ids! tjb-opt eos-ids))
+        (when ((.@ jl trace-jit?) tjb-opt)
+          ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
+          (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
         (let ((df (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
           (when (dflash-block-engine? df)
             ;; `DF-8a`: Always bind DFlash to `ws`'s live `entropy-tree-governor` (never an orphan 16.7ms default!).
-            (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))
-            (pb-session-attach-dflash! ws df)))
+            (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+            ((.@ jl pb-attach-dflash!) ws df)))
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
 
@@ -309,7 +293,7 @@
 
 (def (full-rt-wave-session-entropy-gov prog)
   (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
-    (and ws (epistemic-wave-session-entropy-gov ws))))
+    (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-entropy-gov) ws))))
 
 (def (full-rt-wave-session-stability-stats prog)
   (let ((br (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f))))
@@ -360,19 +344,20 @@
      tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt)))))
 
 (def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt (hist-ids '()) (seed-fn #f)) => :void
-  (let ((ecb (epistemic-wave-session-epistemic-ctx-opt ws)))
-    (when (epistemic-context-wave-bridge? ecb)
-      (epistemic-context-bridge-begin-turn! ecb)
+  (let* ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (ecb ((.@ jl pb-epistemic-ctx) ws)))
+    (when ((.@ jl context-bridge?) ecb)
+      ((.@ jl context-bridge-begin-turn!) ecb)
       ;; Propagate model-blind `</think>` close delimiter from `think-oopp` into fact-skeleton drafter.
       (when tg-opt
         (let ((ctoks ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
           (when (pair? ctoks)
-            (epistemic-context-bridge-set-thought-delimiters! ecb -1 (:- (car ctoks) :fixnum)))))
+            ((.@ jl context-bridge-set-thought-delimiters!) ecb -1 (:- (car ctoks) :fixnum)))))
       ;; Zero-re-encode grounding (`ics_utf8_cap_skip_sound`): feed already-tokenized `hist-ids`
       ;; directly into `EpistemicContextDrafter` + `ExactBitplaneLmHeadPruner` (eliminates
       ;; `53-71 ms` duplicate `model-session-encode-text` on live TTFT!).
       (when (pair? hist-ids)
-        (epistemic-context-bridge-seed-prompt! ecb hist-ids clear-prev?: #f))
+        ((.@ jl context-bridge-seed-prompt!) ecb hist-ids clear-prev?: #f))
       ;; Seed bounded ICS salient archive snippets (`<= 3` snippets, `<= 2048` chars total) into
       ;; `FactSkeletonDrafter` (`active-facts > 0`) & pre-tail `SuffixWindowTreeDrafter` so
       ;; verbatim symbols archived by ICS draft at `0.00 ms` observer cost!
@@ -391,7 +376,7 @@
           (when (pair? snips)
             (let* ((enc-fn (lambda (s) (model-session-encode-text rt-opt s)))
                    (fspecs (map (lambda (txt) (vector "default" #t #f #f txt)) snips)))
-              (epistemic-context-bridge-seed-focal-facts! ecb "default" fspecs enc-fn clear-prev?: #f)
+              ((.@ jl context-bridge-seed-focal-facts!) ecb "default" fspecs enc-fn clear-prev?: #f)
               ;; Also seed archived snippet tokens into suffix-tree BEFORE `hist-ids` so rolling
               ;; suffix ring tail remains strictly aligned to the live prompt tail!
               (when (and (pair? asnips) (procedure? seed-fn))
@@ -399,7 +384,7 @@
                   (lambda (txt)
                     (let ((toks (model-session-encode-text rt-opt txt)))
                       (when (pair? toks)
-                        (epistemic-context-bridge-seed-grounded-nodes!
+                        ((.@ jl context-bridge-seed-grounded-nodes!)
                           ecb "default" (list (vector "default" #f #f toks)) clear-prev?: #f)
                         (seed-fn ws toks))))
                   asnips))))))))
@@ -441,13 +426,13 @@
        (stab-br-opt #f)
        (profile-id-opt #f)
        (cb-opt #f))
-  (let* ((ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
+  (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
          (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt))
-         (egov  (epistemic-wave-session-entropy-gov ws))
+         (egov  ((.@ jl pb-entropy-gov) ws))
          (sens  (and (c4-rewriter-stack? c4-opt)
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
          (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
-         (jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
@@ -465,8 +450,8 @@
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (dflash-block-engine-governor-set! df (epistemic-wave-session-entropy-gov ws))
-      (pb-session-attach-dflash! ws df)
+      (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+      ((.@ jl pb-attach-dflash!) ws df)
       (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
       (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
       ;; Ground any remaining prompt tail (`min(gap, last-tap-rows)`) in ONE CB.
@@ -485,8 +470,8 @@
                 (not (exec-residency-current-decode-wave-admit?)))
           (begin
             (fls! ws)
-            (when (trace-jit-wave-bridge? tjb-opt)
-              (trace-jit-bridge-flush-tail! tjb-opt))
+            (when ((.@ jl trace-jit?) tjb-opt)
+              ((.@ jl trace-jit-flush-tail!) tjb-opt))
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
             (when (and s32b (fx>= pos 1024)
@@ -496,8 +481,8 @@
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (begin
                   (fls! ws)
-                  (when (trace-jit-wave-bridge? tjb-opt)
-                    (trace-jit-bridge-flush-tail! tjb-opt))
+                  (when ((.@ jl trace-jit?) tjb-opt)
+                    ((.@ jl trace-jit-flush-tail!) tjb-opt))
                   (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
                 ;; `ADS-DF-1` + `ADS-DF-2` + `ADS-DF-3` + `ADS-DF-4` (Pre-Egress Stability Ordering):
                 ;; Evaluate `Runtime.DynamicalStability` + zero-sync shared residual tap observer
@@ -574,7 +559,7 @@
                           (when (and (logit-entropy-sensor? sens) (or cb egov))
                             (let-values (((fresh? _mx sh mm)
                                           (logit-entropy-sensor-poll-wave!
-                                            sens (shannon-bpat-greedy-sensor-poll-rows eff-n n-acc))))
+                                            sens ((.@ jl greedy-sensor-poll-rows) eff-n n-acc))))
                               (if fresh?
                                 (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
                                       (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
@@ -586,8 +571,8 @@
                           (if stop-by-stability?
                             (begin
                               (fls! ws)
-                              (when (trace-jit-wave-bridge? tjb-opt)
-                                (trace-jit-bridge-flush-tail! tjb-opt))
+                              (when ((.@ jl trace-jit?) tjb-opt)
+                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
                               (vector em (fx+ waves 1) next-dp next-da
                                       (flmax 0.01 (fl- (%now-ms) t0))))
                             (lp (s32vector-ref acc (fx- eff-n 1))
@@ -599,8 +584,8 @@
                               (when stab
                                 ((.@ ds advance-egress!) stab em))
                               (fls! ws)
-                              (when (trace-jit-wave-bridge? tjb-opt)
-                                (trace-jit-bridge-flush-tail! tjb-opt))
+                              (when ((.@ jl trace-jit?) tjb-opt)
+                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
                               (vector em (fx+ waves 1) next-dp next-da
                                       (flmax 0.01 (fl- (%now-ms) t0))))
                             (begin

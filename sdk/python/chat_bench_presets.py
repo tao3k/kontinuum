@@ -90,7 +90,7 @@ DEFAULT_ENABLE_THINKING: bool = _resolve_default_enable_thinking()
 DEFAULT_CONFIG_DIR: Path = Path(os.environ.get("KONTINUUM_CONFIG_DIR") or str(REPO_ROOT / ".data" / "config"))
 QWEN4_GGUF = _resolve_profile_gguf_from_specs(
     "qwen4-35b",
-    ".cache/models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+    ".cache/models/Qwen4-35B-A3B-Uncensored-GGUF/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
 )
 GEMMA4_GGUF = _resolve_profile_gguf_from_specs(
     "gemma4-26b",

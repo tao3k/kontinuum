@@ -86,6 +86,7 @@
         "features/structural-grammar/thought-graph-byzantine-capsule-mesh"
         "features/structural-grammar/thought-graph-cxl-rdma-ring"
         "holographic-scoped-trace-cache"
+        "cjk-trace-jit-tier"
         "mid-layer-compactor"
         "speculative-draft-engine"
         "features/speculative-draft/objects"

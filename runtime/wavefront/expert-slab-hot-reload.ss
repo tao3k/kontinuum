@@ -377,7 +377,7 @@
           (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l nl)))
             (let ((gb (gpu-prog-alloc-raw-buf! prog (fx* E 8) 0))
                   (db (gpu-prog-alloc-raw-buf! prog (fx* E 8) 0))
-                  (wb (gpu-prog-alloc-raw-buf! prog (fx* +single-cb-max-batch+ (fx* (fxmax 8 K) 4)) 0)))
+                  (wb (gpu-prog-alloc-raw-buf! prog (fx* (fxmax 2048 +single-cb-max-batch+) (fx* (fxmax 8 K) 4)) 0)))
               (if (and (fx>= gb 0) (fx>= db 0) (fx>= wb 0))
                 (begin (gpu-prog-write-u8! prog gb 0 z64 (fx* E 8)) (gpu-prog-write-u8! prog db 0 z64 (fx* E 8))
                        (s32vector-set! gbufs l gb) (s32vector-set! dbufs l db) (s32vector-set! wbufs l wb)

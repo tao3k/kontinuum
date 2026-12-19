@@ -41,6 +41,7 @@
         "device-driver.ss"
         "draft-federation-arbiter.ss"
         "suffix-tree-drafter.ss"
+        (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-cjk-trace-jit-preempts-dflash?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
 
@@ -357,39 +358,23 @@
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
         ins))))
 
-(def (%pb-record-emitted! (s : epistemic-wave-session)
-                          (cur-tok : :fixnum)
-                          (out-accepted : :s32vector)
-                          (n-acc : :fixnum)
-                          (grammar-adv-from : :fixnum := 0)
-                          (tj-hit? : :boolean := #f)) => :void
+(def (%pb-record-emitted! (s : epistemic-wave-session) (cur-tok : :fixnum) (out-accepted : :s32vector) (n-acc : :fixnum)
+                          (grammar-adv-from : :fixnum := 0) (tj-hit? : :boolean := #f)) => :void
   (when (fx> n-acc 0)
     (set! s.turn-tokens-emitted (fx+ s.turn-tokens-emitted n-acc))
     (when s.trace-jit-opt
-      (trace-jit-bridge-observe-committed!
-        s.trace-jit-opt cur-tok out-accepted n-acc tj-hit?
-        (and (jacobi-device-driver-quotient-opt s.jdrv) #t)))
-    (when (fx= (multi-branch-draft-pool-ring-len s.mb-pool) 0)
-      (mb-pool-observe-token! s.mb-pool cur-tok))
-    (when (fx= (suffix-window-drafter-len s.suffix-drv) 0)
-      (suffix-drafter-observe-token! s.suffix-drv cur-tok))
+      (trace-jit-bridge-observe-committed! s.trace-jit-opt cur-tok out-accepted n-acc tj-hit? (and (jacobi-device-driver-quotient-opt s.jdrv) #t)))
+    (when (fx= (multi-branch-draft-pool-ring-len s.mb-pool) 0) (mb-pool-observe-token! s.mb-pool cur-tok))
+    (when (fx= (suffix-window-drafter-len s.suffix-drv) 0) (suffix-drafter-observe-token! s.suffix-drv cur-tok))
     (let ((old-p1 s.prev1-tok))
       (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
         (let ((tk (s32vector-ref out-accepted i)))
-          (mb-pool-observe-token! s.mb-pool tk)
-          (suffix-drafter-observe-token! s.suffix-drv tk)
-          (when (and s.grammar-opt (fx>= i grammar-adv-from))
-            (StructuralGrammarOracleIface-advance-token! s.grammar-opt tk))))
+          (mb-pool-observe-token! s.mb-pool tk) (suffix-drafter-observe-token! s.suffix-drv tk)
+          (when (and s.grammar-opt (fx>= i grammar-adv-from)) (StructuralGrammarOracleIface-advance-token! s.grammar-opt tk))))
       (cond
-        ((fx= n-acc 1)
-         (set! s.prev2-tok old-p1)
-         (set! s.prev1-tok cur-tok))
-        ((fx= n-acc 2)
-         (set! s.prev2-tok cur-tok)
-         (set! s.prev1-tok (s32vector-ref out-accepted 0)))
-        (else
-         (set! s.prev2-tok (s32vector-ref out-accepted (fx- n-acc 3)))
-         (set! s.prev1-tok (s32vector-ref out-accepted (fx- n-acc 2)))))))
+        ((fx= n-acc 1) (set! s.prev2-tok old-p1) (set! s.prev1-tok cur-tok))
+        ((fx= n-acc 2) (set! s.prev2-tok cur-tok) (set! s.prev1-tok (s32vector-ref out-accepted 0)))
+        (else (set! s.prev2-tok (s32vector-ref out-accepted (fx- n-acc 3))) (set! s.prev1-tok (s32vector-ref out-accepted (fx- n-acc 2)))))))
   (void))
 
 (def (%pb-upload-r1-shortlist! (s : epistemic-wave-session) prog (n-cl : :fixnum)) => :void
@@ -654,10 +639,13 @@
                      (df-smin (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum))
                      (df-vcap (:- (.@ df-sp dflash-verify-cap) :fixnum))
                      (df-br?  (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t))
-                     (df-hw   (if has-r? 8 16)))
+                     (df-hw   (if has-r? 8 16))
+                     (df-cd?  (and df-on? (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)))
+                     (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
+                     (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em)))
               (let-values (((v-n br-cnt g-nodes df-used?)
                             (cond ((and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))) (values ec-n ec-br 0 #f))
-                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin))) (values fed-n fed-br 0 #f))
+                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin) tj-pre?)) (values fed-n fed-br 0 #f))
                                   ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                    (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
                                      (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 #f)))
@@ -794,35 +782,22 @@
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list
   (using (s sess :- epistemic-wave-session)
-    `((total-waves         . ,s.total-waves)
-      (total-tokens        . ,s.total-tokens)
-      (tok-per-wave        . ,(fl/ (exact->inexact s.total-tokens)
-                                   (exact->inexact (fxmax 1 s.total-waves))))
+    `((total-waves . ,s.total-waves) (total-tokens . ,s.total-tokens)
+      (tok-per-wave . ,(fl/ (exact->inexact s.total-tokens) (exact->inexact (fxmax 1 s.total-waves))))
       (r1-hard-waves . ,s.r1-hard-waves) (r1-forced-tokens . ,s.r1-forced-tokens) (r1-fused-waves . ,s.r1-fused-waves)
       (r1-fused-spec-bonus . ,s.r1-fused-spec-bonus) (r1-closed-masked-steps . ,s.r1-closed-masked-steps)
       (r0-cst-waves . ,s.r0-cst-waves) (r0-cst-tokens . ,s.r0-cst-tokens) (tree-branch-waves . ,s.tree-branch-waves)
       (tree-branch-wins . ,s.tree-branch-wins) (grammar-tree-nodes . ,s.grammar-tree-nodes) (trace-jit-waves . ,s.trace-jit-waves)
       (moe-sparse-b1-steps . ,s.moe-sparse-b1-steps) (cegar-b1-steps . ,s.cegar-b1-steps) (g5-tail-flushes . ,s.g5-tail-flushes)
-      (suffix              . ,(suffix-drafter-stats s.suffix-drv))
-      (pool                . ,(mb-pool-stats s.mb-pool))
-      (jacobi              . ,(jacobi-device-driver-stats s.jdrv))
-      (trace-jit           . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
-      (epistemic-ctx       . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
-      (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
-      (cegar               . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
+      (suffix . ,(suffix-drafter-stats s.suffix-drv)) (pool . ,(mb-pool-stats s.mb-pool)) (jacobi . ,(jacobi-device-driver-stats s.jdrv))
+      (trace-jit . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
+      (epistemic-ctx . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
+      (moe-sparse . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt))) (cegar . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
       (eagle . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt))) (dflash . ,(and s.dflash-opt (dflash-engine-stats s.dflash-opt)))
-      (entropy             . ,(entropy-governor-stats s.entropy-gov)))))
+      (entropy . ,(entropy-governor-stats s.entropy-gov)))))
 
 (.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])
-  feature-name:        'decode-epistemic-tree-grammar-cegar-moe-driver
-  implementation-name: 'unified-r1-forced-multibranch-tree-cegar-sparse-moe-engine
-  zero-ulp-exact?:     #t
-  create-pool:         create-multi-branch-draft-pool
-  build-tree-v!:       jacobi-build-multibranch-tree-v!
-  create-session:      create-epistemic-wave-session
-  seed-tokens!:        pb-session-seed-tokens!
-  attach-grammar!:     pb-session-attach-grammar!
-  try-r0-cst-reuse!:   pb-session-try-r0-cst-reuse!
-  step!:               pb-session-step!
-  flush!:              pb-session-flush!
-  stats:               pb-session-stats)
+  feature-name: 'decode-epistemic-tree-grammar-cegar-moe-driver implementation-name: 'unified-r1-forced-multibranch-tree-cegar-sparse-moe-engine zero-ulp-exact?: #t
+  create-pool: create-multi-branch-draft-pool build-tree-v!: jacobi-build-multibranch-tree-v! create-session: create-epistemic-wave-session
+  seed-tokens!: pb-session-seed-tokens! attach-grammar!: pb-session-attach-grammar! try-r0-cst-reuse!: pb-session-try-r0-cst-reuse!
+  step!: pb-session-step! flush!: pb-session-flush! stats: pb-session-stats)

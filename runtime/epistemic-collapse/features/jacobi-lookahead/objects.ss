@@ -9,6 +9,20 @@
 ;;; lookahead slots so serving layers invoke DecodeEngine strictly as leaf callers.
 
 (import (only-in :clan/poo/object .o object?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+                 exact-lmhead-pruner-for-prog exact-lmhead-pruner-create
+                 exact-lmhead-pruner-warmup-psos! exact-lmhead-pruner-unregister-prog!)
+        (only-in "../../trace-jit-wave-bridge.ss"
+                 trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
+                 trace-jit-bridge-set-cjk-flags-fn! trace-jit-bridge-flush-tail!)
+        (only-in "../../epistemic-context-wave-bridge.ss"
+                 create-epistemic-context-wave-bridge epistemic-context-wave-bridge?
+                 epistemic-context-bridge-begin-turn!
+                 epistemic-context-bridge-set-thought-delimiters!
+                 epistemic-context-bridge-seed-prompt!
+                 epistemic-context-bridge-seed-grounded-nodes!
+                 epistemic-context-bridge-seed-focal-facts!)
+        (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
         "engine.ss"
         "device-driver.ss"
@@ -65,7 +79,29 @@
       (pb-stats := pb-session-stats)
       (suffix-window-drafter := SuffixWindowTreeDrafter.)
       (create-suffix-drafter := create-suffix-window-drafter)
-      (build-fused-r1-tree! := build-fused-r1-suffix-tree!)))
+      (build-fused-r1-tree! := build-fused-r1-suffix-tree!)
+      (ensure-q6k-pruner! :=
+        (lambda (prog)
+          (or (exact-lmhead-pruner-for-prog prog)
+              (let ((np (exact-lmhead-pruner-create prog #t)))
+                (when np (exact-lmhead-pruner-warmup-psos! np))
+                np))))
+      (unregister-pruner! := exact-lmhead-pruner-unregister-prog!)
+      (trace-jit? := trace-jit-wave-bridge?)
+      (trace-jit-set-eos-ids! := trace-jit-bridge-set-eos-ids!)
+      (trace-jit-set-cjk-flags-fn! := trace-jit-bridge-set-cjk-flags-fn!)
+      (trace-jit-flush-tail! := trace-jit-bridge-flush-tail!)
+      (create-context-bridge := create-epistemic-context-wave-bridge)
+      (context-bridge? := epistemic-context-wave-bridge?)
+      (context-bridge-begin-turn! := epistemic-context-bridge-begin-turn!)
+      (context-bridge-set-thought-delimiters! := epistemic-context-bridge-set-thought-delimiters!)
+      (context-bridge-seed-prompt! := epistemic-context-bridge-seed-prompt!)
+      (context-bridge-seed-grounded-nodes! := epistemic-context-bridge-seed-grounded-nodes!)
+      (context-bridge-seed-focal-facts! := epistemic-context-bridge-seed-focal-facts!)
+      (pb-epistemic-ctx := epistemic-wave-session-epistemic-ctx-opt)
+      (pb-entropy-gov := epistemic-wave-session-entropy-gov)
+      (pb-attach-dflash! := pb-session-attach-dflash!)
+      (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
   (.o (:: self inherited)

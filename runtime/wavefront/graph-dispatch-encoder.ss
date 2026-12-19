@@ -521,8 +521,8 @@
            ((and (= B 1) (memv tt '(8 13)))
             (%emit-tg! enc (%pso enc 0 (if (= tt 13) "mg_shexp_down_add_q5_k" "mg_shexp_down_add_q8_0"))
                        (%ceil-div u0 16) 1 1 128 1 1 bufs `((4 ,u0) (5 ,u1))))
-           (else (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_b_q8_0") (%ceil-div u0 64) (%ceil-div B 32) 128
-                             bufs `((4 ,u0) (5 ,u1) (6 ,B)) 184 32)))))
+           ((= tt 8) (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_b_q8_0") (%ceil-div u0 64) (%ceil-div B 32) 128 bufs `((4 ,u0) (5 ,u1) (6 ,B)) 184 32))
+           (else (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_b_tt") (%ceil-div u0 64) (%ceil-div B 32) 128 bufs `((4 ,u0) (5 ,u1) (6 ,B) (7 ,tt)) 184 32)))))
       ((12) ;; HC_GROUP_RMSNORM
        (%emit-btg! enc col (%pso enc 1 "mg_hc_group_rmsnorm_b") u1 B 256
                    `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
@@ -538,11 +538,12 @@
                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,f0))))
            (sp-p (%emit-btg! enc col sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
                              bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)) 188 (plan-tm sp)))
-           ((and (<= B mv4-max) (%pso enc 1 "mg_hc_down_sb_q8_0"))
-            (%emit-btg! enc col (%pso enc 1 "mg_hc_down_sb_q8_0") (%ceil-div N 16) 1 128
-                        bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)) 188))
-           (else (%emit-btg! enc col (%pso enc 1 "mg_hc_down_inject_b_q8_0") (%ceil-div N 16) (%ceil-div B 16) 128
-                             bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)) 188 16)))))
+           ((and (<= B mv4-max) (= tt 8) (%pso enc 1 "mg_hc_down_sb_q8_0"))
+            (%emit-btg! enc col (%pso enc 1 "mg_hc_down_sb_q8_0") (%ceil-div N 16) 1 128 bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)) 188))
+           ((and (<= B mv4-max) (%pso enc 1 "mg_hc_down_sb_tt"))
+            (%emit-btg! enc col (%pso enc 1 "mg_hc_down_sb_tt") (%ceil-div N 16) 1 128 bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0) (9 ,tt)) 188))
+           ((= tt 8) (%emit-btg! enc col (%pso enc 1 "mg_hc_down_inject_b_q8_0") (%ceil-div N 16) (%ceil-div B 16) 128 bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0)) 188 16))
+           (else (%emit-btg! enc col (%pso enc 1 "mg_hc_down_inject_b_tt") (%ceil-div N 16) (%ceil-div B 16) 128 bufs `((4 ,N) (5 ,CH) (6 ,LR) (7 ,B) (8 ,f0) (9 ,tt)) 188 16)))))
       ((14) ;; HC_UP_MIX
        (let* ((H u0) (LR u1) (ns u2) (tt (if (%has-w? w0) t0 14))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))))

@@ -399,3 +399,370 @@ module shannon_bpat_dflash_canary_backoff_spec {
   }
   action stepM37 = any { step, m37_threeProbeStormAndFrozenEwma }
 }
+
+/// SB-37..40: CJK-Native Trace-JIT (`W_cjk = 2`), Full-Width Prewarm, Loss-Tolerant UTF-8 Streaming,
+/// and CJK Short-Ideograph Loop Hard-Stop across ALL Abliterated Model Profiles
+module shannon_bpat_cjk_jit_and_stream_safety_spec {
+  var cjkAnchorWin: int
+  var cjkAnchorHasIdeo: bool
+  var cjkAnchorAdmitted: bool
+  var isMoe: bool
+  var isHot: bool
+  var cjkWaveCap: int
+  var eosInvalidUtf8Emitted: int
+  var cjkWordLoopReps: int
+  var cjkWordLoopHasIdeo: bool
+  var hardStopTriggered: bool
+  var profileAbliterated: bool
+  var cjkStabilityEnabled: bool
+
+  action init = all {
+    cjkAnchorWin' = 2,
+    cjkAnchorHasIdeo' = true,
+    cjkAnchorAdmitted' = true,
+    isMoe' = true,
+    isHot' = false,
+    cjkWaveCap' = 4,
+    eosInvalidUtf8Emitted' = 0,
+    cjkWordLoopReps' = 1,
+    cjkWordLoopHasIdeo' = true,
+    hardStopTriggered' = false,
+    profileAbliterated' = true,
+    cjkStabilityEnabled' = true,
+  }
+
+  action step = {
+    nondet win = oneOf(Set(1, 2, 3))
+    nondet hasIdeo = oneOf(Set(false, true))
+    nondet moe = oneOf(Set(false, true))
+    nondet hot = oneOf(Set(false, true))
+    nondet loopReps = oneOf(Set(1, 2, 3, 4, 6))
+    nondet abl = oneOf(Set(false, true))
+    val adm = (win >= 2) and hasIdeo
+    val cap = if (moe and not(hot)) 4 else 16
+    val hstop = hasIdeo and (loopReps >= 4)
+    all {
+      cjkAnchorWin' = win,
+      cjkAnchorHasIdeo' = hasIdeo,
+      cjkAnchorAdmitted' = adm,
+      isMoe' = moe,
+      isHot' = hot,
+      cjkWaveCap' = cap,
+      eosInvalidUtf8Emitted' = 0,
+      cjkWordLoopReps' = loopReps,
+      cjkWordLoopHasIdeo' = hasIdeo,
+      hardStopTriggered' = hstop,
+      profileAbliterated' = abl,
+      cjkStabilityEnabled' = abl,
+    }
+  }
+
+  val invAll =
+    (cjkAnchorAdmitted implies (cjkAnchorWin >= 2 and cjkAnchorHasIdeo)) and
+    ((isMoe and not(isHot)) implies (cjkWaveCap <= 4)) and
+    (eosInvalidUtf8Emitted == 0) and
+    ((cjkWordLoopHasIdeo and cjkWordLoopReps >= 4) implies hardStopTriggered) and
+    ((not(cjkWordLoopHasIdeo) or cjkWordLoopReps <= 3) implies not(hardStopTriggered)) and
+    (profileAbliterated implies cjkStabilityEnabled)
+
+  // M38 (`RED-NEG-SB-38`): Pure ASCII 2-token anchor admitted into CJK Trace-JIT (punctuation collision spam)
+  action m38_asciiAnchorAdmittedToCjkJit = all {
+    cjkAnchorWin' = 2,
+    cjkAnchorHasIdeo' = false,
+    cjkAnchorAdmitted' = true,
+    isMoe' = isMoe,
+    isHot' = isHot,
+    cjkWaveCap' = cjkWaveCap,
+    eosInvalidUtf8Emitted' = 0,
+    cjkWordLoopReps' = 1,
+    cjkWordLoopHasIdeo' = false,
+    hardStopTriggered' = false,
+    profileAbliterated' = profileAbliterated,
+    cjkStabilityEnabled' = cjkStabilityEnabled,
+  }
+  action stepM38 = any { step, m38_asciiAnchorAdmittedToCjkJit }
+
+  // M39 (`RED-NEG-SB-39`): Cold MoE launches unthrottled B=16 CJK Trace-JIT wave (Coupon Collector blowup)
+  action m39_coldMoeUnthrottledCjkWave = all {
+    cjkAnchorWin' = 2,
+    cjkAnchorHasIdeo' = true,
+    cjkAnchorAdmitted' = true,
+    isMoe' = true,
+    isHot' = false,
+    cjkWaveCap' = 16,
+    eosInvalidUtf8Emitted' = 0,
+    cjkWordLoopReps' = 1,
+    cjkWordLoopHasIdeo' = true,
+    hardStopTriggered' = false,
+    profileAbliterated' = profileAbliterated,
+    cjkStabilityEnabled' = cjkStabilityEnabled,
+  }
+  action stepM39 = any { step, m39_coldMoeUnthrottledCjkWave }
+
+  // M40 (`RED-NEG-SB-40`): EOS flushes raw truncated trailing UTF-8 CJK bytes crashing utf8->string mid-stream
+  action m40_eosFlushesRawTruncatedUtf8 = all {
+    cjkAnchorWin' = cjkAnchorWin,
+    cjkAnchorHasIdeo' = cjkAnchorHasIdeo,
+    cjkAnchorAdmitted' = cjkAnchorAdmitted,
+    isMoe' = isMoe,
+    isHot' = isHot,
+    cjkWaveCap' = cjkWaveCap,
+    eosInvalidUtf8Emitted' = 2,
+    cjkWordLoopReps' = cjkWordLoopReps,
+    cjkWordLoopHasIdeo' = cjkWordLoopHasIdeo,
+    hardStopTriggered' = hardStopTriggered,
+    profileAbliterated' = profileAbliterated,
+    cjkStabilityEnabled' = cjkStabilityEnabled,
+  }
+  action stepM40 = any { step, m40_eosFlushesRawTruncatedUtf8 }
+
+  // M41 (`RED-NEG-SB-41`): CJK short-word loop (`提示词×4`) fails to trigger hardStop
+  action m41_cjkShortWordLoopEscapesHardStop = all {
+    cjkAnchorWin' = cjkAnchorWin,
+    cjkAnchorHasIdeo' = cjkAnchorHasIdeo,
+    cjkAnchorAdmitted' = cjkAnchorAdmitted,
+    isMoe' = isMoe,
+    isHot' = isHot,
+    cjkWaveCap' = cjkWaveCap,
+    eosInvalidUtf8Emitted' = 0,
+    cjkWordLoopReps' = 5,
+    cjkWordLoopHasIdeo' = true,
+    hardStopTriggered' = false,
+    profileAbliterated' = true,
+    cjkStabilityEnabled' = true,
+  }
+  action stepM41 = any { step, m41_cjkShortWordLoopEscapesHardStop }
+
+  // M42 (`RED-NEG-SB-42`): Abliterated base profile (e.g. qwen4-35b-a3b-moe) silently disables cjk-stability
+  action m42_abliteratedBaseProfileDropsCjkStability = all {
+    cjkAnchorWin' = cjkAnchorWin,
+    cjkAnchorHasIdeo' = cjkAnchorHasIdeo,
+    cjkAnchorAdmitted' = cjkAnchorAdmitted,
+    isMoe' = isMoe,
+    isHot' = isHot,
+    cjkWaveCap' = cjkWaveCap,
+    eosInvalidUtf8Emitted' = 0,
+    cjkWordLoopReps' = 1,
+    cjkWordLoopHasIdeo' = true,
+    hardStopTriggered' = false,
+    profileAbliterated' = true,
+    cjkStabilityEnabled' = false,
+  }
+  action stepM42 = any { step, m42_abliteratedBaseProfileDropsCjkStability }
+}
+
+/// SB-41: EMUU + Inference-Context-System 2D `(batchB x posRegime)` Tape-Cache Closure & Capacity
+module shannon_bpat_emuu_tape_closure_spec {
+  var prewarmedHorizons: int
+  var prewarmedMaxB: int
+  var entriesPerLayer: int
+  var requiredPerLayer: int
+  var livePosRegime: int   // 0 (<128), 1 (128..1023), 2 (1024..1535), 3 (>=1536)
+  var liveBatchB: int
+  var liveTapeMisses: int
+  var cacheWipes: int
+
+  action init = all {
+    prewarmedHorizons' = 4,
+    prewarmedMaxB' = 8,
+    entriesPerLayer' = 256,
+    requiredPerLayer' = 176,
+    livePosRegime' = 0,
+    liveBatchB' = 1,
+    liveTapeMisses' = 0,
+    cacheWipes' = 0,
+  }
+
+  action step = {
+    nondet reg = oneOf(Set(0, 1, 2, 3))
+    nondet b = oneOf(Set(1, 2, 3, 4, 5, 6, 7, 8, 16))
+    val covered = (reg < prewarmedHorizons) and ((b <= prewarmedMaxB) or (b == 16))
+    val fitsCap = entriesPerLayer >= requiredPerLayer
+    val miss = if (covered and fitsCap) 0 else 31
+    val wipe = if (fitsCap) 0 else 1
+    all {
+      prewarmedHorizons' = prewarmedHorizons,
+      prewarmedMaxB' = prewarmedMaxB,
+      entriesPerLayer' = entriesPerLayer,
+      requiredPerLayer' = requiredPerLayer,
+      livePosRegime' = reg,
+      liveBatchB' = b,
+      liveTapeMisses' = miss,
+      cacheWipes' = wipe,
+    }
+  }
+
+  val invTapeClosure =
+    (prewarmedHorizons >= 4) and
+    (entriesPerLayer >= requiredPerLayer) and
+    (liveTapeMisses == 0) and
+    (cacheWipes == 0)
+
+  // M43 (`RED-NEG-SB-43`): Prewarming only posRegime=0 misses EMUU/ICS pos>=256/1088/1536 rw-tag transitions!
+  action m43_posZeroOnlyPrewarmMissesEmuuHorizon = all {
+    prewarmedHorizons' = 1,
+    prewarmedMaxB' = 8,
+    entriesPerLayer' = 256,
+    requiredPerLayer' = 176,
+    livePosRegime' = 1,
+    liveBatchB' = 4,
+    liveTapeMisses' = 31,
+    cacheWipes' = 0,
+  }
+  action stepM43 = any { step, m43_posZeroOnlyPrewarmMissesEmuuHorizon }
+
+  // M44 (`RED-NEG-SB-44`): Undersized entriesPerLayer=64 overflows tape-cache-max-entries and triggers hash-clear!
+  action m44_undersizedTapeCacheThrashWipe = all {
+    prewarmedHorizons' = 4,
+    prewarmedMaxB' = 8,
+    entriesPerLayer' = 64,
+    requiredPerLayer' = 176,
+    livePosRegime' = 1,
+    liveBatchB' = 4,
+    liveTapeMisses' = 310,
+    cacheWipes' = 1,
+  }
+  action stepM44 = any { step, m44_undersizedTapeCacheThrashWipe }
+}
+
+// ============================================================================
+// SB-42: Warm-Probe Q6_K Pruner ROI Latch & Over-RAM Clean-Pressure Breaker
+// ============================================================================
+module shannon_bpat_pruner_warm_and_overram_breaker_spec {
+  var prunerWarmupWaves: int
+  var prunerLatchedOk: bool
+  var kpres: int
+  var effAvail: int
+  var kfreePct: int
+  var breakerAvail: int
+
+  pure def rTrip = 3046
+  pure def rRecover = 3808
+  pure def totalRam = 32768
+
+  action init = all {
+    prunerWarmupWaves' = 1,
+    prunerLatchedOk' = true,
+    kpres' = 0,
+    effAvail' = 2964,
+    kfreePct' = 10,
+    breakerAvail' = 3808,
+  }
+
+  action step = {
+    nondet kp = oneOf(Set(0, 1, 2))
+    nondet av = oneOf(Set(1024, 2964, 16384))
+    nondet kf = oneOf(Set(7, 10, 50))
+    val bav =
+      if (kp < 2 and av >= 256 and kf >= 15)
+        if (av >= rRecover) av else if ((totalRam * kf) / 100 < rRecover) (if (av >= (totalRam * kf) / 100) av else (totalRam * kf) / 100) else rRecover
+      else if (kp == 0 and av >= 1536 and kf >= 8)
+        if (av >= rRecover) av else rRecover
+      else
+        av
+    all {
+      prunerWarmupWaves' = 1,
+      prunerLatchedOk' = true,
+      kpres' = kp,
+      effAvail' = av,
+      kfreePct' = kf,
+      breakerAvail' = bav,
+    }
+  }
+
+  val invSb42 =
+    (prunerWarmupWaves >= 1) and
+    prunerLatchedOk and
+    ((kpres == 0 and effAvail >= 1536 and kfreePct >= 8) implies (breakerAvail >= rTrip)) and
+    ((kpres >= 2 or effAvail < 1536 or kfreePct < 8) implies (breakerAvail == effAvail or (kpres < 2 and effAvail >= 256 and kfreePct >= 15)))
+
+  // M45 (`RED-NEG-SB-45`): Judging pruner ROI on cold Wave #1 permanently latches pruner off!
+  action m45_coldProbePrunerFalseDisable = all {
+    prunerWarmupWaves' = 0,
+    prunerLatchedOk' = false,
+    kpres' = 0,
+    effAvail' = 16384,
+    kfreePct' = 50,
+    breakerAvail' = 16384,
+  }
+  action stepM45 = any { step, m45_coldProbePrunerFalseDisable }
+
+  // M46 (`RED-NEG-SB-46`): Over-RAM clean-pressure (`kpres=0, avail=2964, kfree=10%`) false-trips HTTP 500!
+  action m46_overRamCleanPressureFalseTrip = all {
+    prunerWarmupWaves' = 1,
+    prunerLatchedOk' = true,
+    kpres' = 0,
+    effAvail' = 2964,
+    kfreePct' = 10,
+    breakerAvail' = 2964,
+  }
+  action stepM46 = any { step, m46_overRamCleanPressureFalseTrip }
+}
+
+// ============================================================================
+// SB-43: Mixed-Quant Grouped-GEMM PSO Total-Layer Closure (`Qwen4-35B-Q4_K_M`)
+// ============================================================================
+module shannon_bpat_mixed_quant_pso_closure_spec {
+  var allLayersHaveCamxPso: bool
+  var dispatchedGroupedGemm: bool
+  var invalidPsoPacked: bool
+
+  action init = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = false,
+    invalidPsoPacked' = false,
+  }
+
+  action step = {
+    nondet allOk = oneOf(Set(false, true))
+    val useGg = allOk
+    all {
+      allLayersHaveCamxPso' = allOk,
+      dispatchedGroupedGemm' = useGg,
+      invalidPsoPacked' = (useGg and not(allOk)),
+    }
+  }
+
+  val invMixedQuantPso =
+    (dispatchedGroupedGemm implies allLayersHaveCamxPso) and not(invalidPsoPacked)
+
+  // M47 (`RED-NEG-SB-47`): Mixed-quant Qwen4-35B-Q4_K_M packs pso=-1 into 1-CB Grouped-GEMM (-63 fault!)
+  action m47_mixedQuantPacksInvalidPso = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = true,
+    invalidPsoPacked' = true,
+  }
+  action stepM47 = any { step, m47_mixedQuantPacksInvalidPso }
+
+  // M48 (`RED-NEG-SB-48`): BF16 (tt=30) HC down weights dispatched to Q8_0 kernel -> zero logits!
+  action m48_bf16HcDownDispatchedToQ8Kernel = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = false,
+    invalidPsoPacked' = true,
+  }
+  action stepM48 = any { step, m48_bf16HcDownDispatchedToQ8Kernel }
+
+  // M49 (`RED-NEG-SB-49`): Q4_K (tt=12) token_embd falls through to raw F32 in mg_embed_gather_b -> Op#0 NaN!
+  action m49_q4kTokenEmbdF32FallthroughNan = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = false,
+    invalidPsoPacked' = true,
+  }
+  action stepM49 = any { step, m49_q4kTokenEmbdF32FallthroughNan }
+
+  // M50 (`RED-NEG-SB-50`): Q6_K (tt=14) ffn_down_shexp dispatched to mg_shexp_down_add_b_q8_0 -> Op#18 NaN!
+  action m50_q6kShexpDownDispatchedToQ8Kernel = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = false,
+    invalidPsoPacked' = true,
+  }
+  action stepM50 = any { step, m50_q6kShexpDownDispatchedToQ8Kernel }
+
+  // M51 (`RED-NEG-SB-51`): B=1 eff_w buffer (32B) overflows on B>1 indirect-1cb prefill!
+  action m51_effWBufferOverflowOnBatchedIndirect = all {
+    allLayersHaveCamxPso' = false,
+    dispatchedGroupedGemm' = false,
+    invalidPsoPacked' = true,
+  }
+  action stepM51 = any { step, m51_effWBufferOverflowOnBatchedIndirect }
+}

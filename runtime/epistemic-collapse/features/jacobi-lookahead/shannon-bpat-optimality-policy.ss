@@ -58,6 +58,10 @@
   shannon-bpat-dflash-adaptive-cooldown
   shannon-bpat-dflash-canary-backoff-next
   shannon-bpat-abliterated-stability-guard-safe?
+  shannon-bpat-cjk-trace-jit-preempts-dflash?
+  shannon-bpat-live-tape-prewarm-covers?
+  shannon-bpat-utf8-flush-safe-emit-len
+  shannon-bpat-cjk-short-ideograph-loop?
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -166,18 +170,25 @@
        (sync-aux-load-on-live-turn? : :boolean)) => :boolean
   (and warm-residency-primed? (not sync-aux-load-on-live-turn?)))
 
-;; Resident-model host-telemetry breaker availability (`SB-15` + `SB-31b`):
+;; Resident-model host-telemetry breaker availability (`SB-15` + `SB-31b` + `SB-42b`):
 ;; Never clamps healthy `eff-avail` down below itself (`max(eff-avail, min(r-recover, k-avail))`),
 ;; keeps an already-resident model on 32 GiB macOS in `'degraded` (not `'open` HTTP 500)
-;; whenever `kpres < 2`, `eff-avail >= 256 MiB`, and `kfree-pct >= 15%`, while strictly
-;; failing closed to raw `eff-avail` on `kpres >= 2`, `< 256 MiB`, or `< 15%` kernel free.
+;; whenever `kpres < 2`, `eff-avail >= 256 MiB`, and `kfree-pct >= 15%`, OR under strictly
+;; clean kernel pressure (`kpres == 0`) with `eff-avail >= 1536 MiB` and `kfree-pct >= 8%`
+;; (over-RAM mmapped MoE such as 33.5 GiB Qwen4-35B on 32 GiB Mac where clean UBC file cache
+;; is immediately reclaimable without swap). Strictly fails closed on `kpres >= 2`,
+;; `kpres == 1` with `kfree-pct < 15%`, `eff-avail < 1536 MiB` (`kfree-pct < 15%`), or `kfree-pct < 8%`.
 (def (shannon-bpat-resident-breaker-avail
        (eff-avail : :fixnum) (total-ram : :fixnum) (kfree-pct : :fixnum)
        (kpres : :fixnum) (r-recover : :fixnum)) => :fixnum
-  (if (and (fx< kpres 2) (fx>= eff-avail 256) (fx>= kfree-pct 15))
-    (let ((k-avail (fxquotient (fx* total-ram kfree-pct) 100)))
-      (fxmax eff-avail (fxmin r-recover k-avail)))
-    eff-avail))
+  (cond
+    ((and (fx< kpres 2) (fx>= eff-avail 256) (fx>= kfree-pct 15))
+     (let ((k-avail (fxquotient (fx* total-ram kfree-pct) 100)))
+       (fxmax eff-avail (fxmin r-recover k-avail))))
+    ((and (fx= kpres 0) (fx>= eff-avail 1536) (fx>= kfree-pct 8))
+     (let ((k-avail (fxquotient (fx* total-ram (fxmax 12 kfree-pct)) 100)))
+       (fxmax eff-avail (fxmin r-recover k-avail))))
+    (else eff-avail)))
 
 ;; Birth vs live swapout projection (`SB-15` + `SB-31b`): suppresses one-time cold-prime swapout burst
 ;; ONLY at breaker birth under non-critical XNU headroom; live refresh always preserves raw swapout.
@@ -369,6 +380,31 @@
   (and (or (not ckpt-uncensored?) profile-abliterated?)
        (fx>= short-max-p 8) (fx>= long-max-p 64) (fx>= long-min-span 20)
        (fx>= tail-cap (fx* 2 long-max-p))))
+
+;; `SB-37c`: Free `0.002 ms` Trace-JIT (`fed-n >= 3`) preempts a `5 ms` DFlash GPU pass when
+;; DFlash is inactive, in cooldown, or empirically degraded (`emp-p-milli < 550`).
+(def (shannon-bpat-cjk-trace-jit-preempts-dflash?
+       (is-trace-jit? : :boolean) (fed-n : :fixnum)
+       (dflash-active? : :boolean) (dflash-in-cooldown? : :boolean)
+       (dflash-emp-p-milli : :fixnum)) => :boolean
+  (and is-trace-jit?
+       (fx>= fed-n 3)
+       (or (not dflash-active?) dflash-in-cooldown? (fx< dflash-emp-p-milli 550))))
+
+;; `SB-38`: Contiguous speculative prewarm covers `1..prewarmed-max` plus `16`.
+(def (shannon-bpat-live-tape-prewarm-covers? (prewarmed-max : :fixnum) (batch-b : :fixnum)) => :boolean
+  (and (fx>= batch-b 1) (or (fx<= batch-b prewarmed-max) (fx= batch-b 16))))
+
+;; `SB-39`: Safe UTF-8 flush emit length (never emits trailing incomplete bytes even on EOS).
+(def (shannon-bpat-utf8-flush-safe-emit-len (tot : :fixnum) (incomplete-tail : :fixnum)) => :fixnum
+  (fxmax 0 (fx- (fxmax 0 tot) (fxmin (fxmax 0 tot) (fxmax 0 incomplete-tail)))))
+
+;; `SB-40`: CJK short-ideograph word-loop predicate (`p=1` reps>=4 or `p in 2..4` reps>=3 span>=6).
+(def (shannon-bpat-cjk-short-ideograph-loop?
+       (period : :fixnum) (reps : :fixnum) (has-cjk-ideograph? : :boolean)) => :boolean
+  (and has-cjk-ideograph?
+       (or (and (fx= period 1) (fx>= reps 4))
+           (and (fx>= period 2) (fx<= period 4) (fx>= reps 3) (fx>= (fx* period reps) 6)))))
 
 ;; Universal dimensionless Beyond-Bandwidth BPAT gain check (`SB-1`, `SB-9`, `SB-12`).
 (def (shannon-bpat-achieves-gain?

@@ -6,7 +6,7 @@
   "ssm-slot-bytes": 11534336,
   "kv-block-bytes": 131072,
   "n-layers": 40,
-  "weight-dtype": "q4_0",
+  "weight-dtype": "q4_k",
   "prefix-publish-policy": "exact-boundary",
   "tier3-cartridge-mode": "kslab-plus-kssm",
   "default-spec-window": 6,
@@ -40,8 +40,8 @@
   "attention-kind": "hybrid-deltanet",
   "ffn-kind": "sparse-moe",
   "qsa-every": 4,
-  "hf-repo-id": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+  "hf-repo-id": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
   "checkpoint-dir": "Qwen4-35B-A3B-Uncensored-GGUF",
-  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
   "abliterated": true
 }

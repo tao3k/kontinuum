@@ -25,6 +25,16 @@
                  create-cjk-stability-observer cjk-stability-observer-evaluate!)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
                  full-rt-feature-enabled?)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/cjk-trace-jit-tier
+                 cjk-trace-jit-anchor-admissible? cjk-trace-jit-wave-cap
+                 cjk-trace-jit-maxwell-admit? cjk-trace-jit-tier-create
+                 cjk-trace-jit-tier-set-flags-fn! cjk-trace-jit-tier-seed-prompt!
+                 cjk-trace-jit-tier-harvest-ring! cjk-trace-jit-tier-peek)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
+                 create-trace-jit-wave-bridge trace-jit-bridge-set-cjk-flags-fn!
+                 trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
+                 trace-jit-bridge-observe-committed!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
@@ -63,6 +73,10 @@
                  shannon-bpat-dflash-adaptive-cooldown
                  shannon-bpat-dflash-canary-backoff-next
                  shannon-bpat-abliterated-stability-guard-safe?
+                 shannon-bpat-cjk-trace-jit-preempts-dflash?
+                 shannon-bpat-live-tape-prewarm-covers?
+                 shannon-bpat-utf8-flush-safe-emit-len
+                 shannon-bpat-cjk-short-ideograph-loop?
                  shannon-bpat-achieves-gain?)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
                  make-residency-circuit-breaker circuit-breaker-ingest-telemetry!
@@ -389,4 +403,49 @@
                    ((c4 d4) (shannon-bpat-dflash-canary-backoff-next #t 3 3 8 32))
                    ((c5 d5) (shannon-bpat-dflash-canary-backoff-next #t 4 3 8 32))
                    ((c0 d0) (shannon-bpat-dflash-canary-backoff-next #f 5 3 8 32)))
-        (check (list c1 d1 c3 d3 c4 d4 c5 d5 c0 d0) => '(1 0 3 8 4 16 5 32 0 0))))))
+        (check (list c1 d1 c3 d3 c4 d4 c5 d5 c0 d0) => '(1 0 3 8 4 16 5 32 0 0)))
+      ;; SB-37: CJK-Native `W_cjk = 2` Trace-JIT ideograph gate, cold-MoE B<=4 cap, prompt/ring harvest & zero-obs priority
+      (check (cjk-trace-jit-anchor-admissible? 2 #t) => #t)
+      (check (cjk-trace-jit-anchor-admissible? 2 #f) => #f)
+      (check (cjk-trace-jit-wave-cap #t #f 16) => 4)
+      (check (cjk-trace-jit-wave-cap #t #t 16) => 16)
+      (check (cjk-trace-jit-maxwell-admit? 3 0 6 1150) => #t)
+      (check (cjk-trace-jit-maxwell-admit? 8 6 6 1150) => #f)
+      (check (shannon-bpat-cjk-trace-jit-preempts-dflash? #t 3 #t #f 420) => #t)
+      (check (shannon-bpat-cjk-trace-jit-preempts-dflash? #t 3 #t #t 720) => #t)
+      (check (shannon-bpat-cjk-trace-jit-preempts-dflash? #t 3 #t #f 720) => #f)
+      (let* ((br (create-trace-jit-wave-bridge promote-hits: 1))
+             (cjk-fn (lambda (tid) (if (fx>= tid 1000) +CJK-FLAG-IDEOGRAPH+ 0))))
+        (trace-jit-bridge-set-cjk-flags-fn! br cjk-fn)
+        ;; Seed CJK prompt span `[1001, 1002] -> [1003, 1004, 1005, 1006, 1007]` + pure ASCII span `[10, 11] -> [12..16]`
+        (trace-jit-bridge-seed-tokens! br '#s32(10 11 12 13 14 15 16 1001 1002 1003 1004 1005 1006 1007) #t)
+        ;; Pure ASCII 2-tok anchor MUST NOT fire `'cjk2` (`RED-NEG-SB-38`)
+        (trace-jit-bridge-seed-tokens! br '#s32(10 11) #t)
+        (let-values (((wn0 _d0 t0 _m0) (trace-jit-bridge-peek-chain! br 11 16 #f #t #f 16)))
+          (check t0 => 'miss) (check wn0 => 1))
+        ;; CJK ideograph 2-tok anchor fires `'cjk2` with cold MoE cap `B <= 4` (`RED-NEG-SB-39`)!
+        (trace-jit-bridge-seed-tokens! br '#s32(1001 1002) #t)
+        (let-values (((wn1 _d1 t1 _m1) (trace-jit-bridge-peek-chain! br 1002 16 #f #t #f 16)))
+          (check t1 => 'cjk2) (check (fx<= wn1 4) => #t) (check (fx>= wn1 3) => #t)))
+      ;; SB-38 + SB-39: Full-width prewarm coverage & loss-tolerant UTF-8 decoding
+      (for-each (lambda (b) (check (shannon-bpat-live-tape-prewarm-covers? 8 b) => #t)) '(1 2 3 4 5 6 7 8 16))
+      (check (shannon-bpat-utf8-flush-safe-emit-len 5 2) => 3)
+      (check (string? (utf8-decode-slice '#u8(#xE4 #xB8 #xAD #xE4 #xB8) 0 5)) => #t)
+      ;; SB-40: CJK short-ideograph word-loop (`提示词×4`) immediate hard-stop + zero false positives (`哈哈哈`, `----`)
+      (check (shannon-bpat-cjk-short-ideograph-loop? 1 4 #t) => #t)
+      (check (shannon-bpat-cjk-short-ideograph-loop? 1 3 #t) => #f)
+      (check (shannon-bpat-cjk-short-ideograph-loop? 1 8 #f) => #f)
+      (let* ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0))))
+             (v3  (cjk-stability-observer-evaluate! obs '#s32(2001 2001 2001) 3))
+             (v4  (cjk-stability-observer-evaluate! obs '#s32(2001) 1)))
+        (check (cjk-stability-verdict-hard-stop? v3) => #f)
+        (check (cjk-stability-verdict-hard-stop? v4) => #t))
+      (let* ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (_t) 0)))
+             (va  (cjk-stability-observer-evaluate! obs '#s32(45 45 45 45 45 45) 6)))
+        (check (cjk-stability-verdict-hard-stop? va) => #f))
+      ;; SB-42b: Over-RAM clean-pressure (`kpres=0, avail>=1536, kfree>=8%`) stays above rTrip, fails closed on kpres>=1 / low avail / low kfree
+      (check (fx>= (shannon-bpat-resident-breaker-avail 2964 32768 10 0 3808) 3046) => #t)
+      (check (shannon-bpat-resident-breaker-avail 2964 32768 10 1 3808) => 2964)
+      (check (shannon-bpat-resident-breaker-avail 2964 32768 10 2 3808) => 2964)
+      (check (shannon-bpat-resident-breaker-avail 1024 32768 10 0 3808) => 1024)
+      (check (shannon-bpat-resident-breaker-avail 2964 32768 7 0 3808) => 2964))))

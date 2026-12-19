@@ -27,7 +27,7 @@
     (%assert-eq! "spec-pw-cap"  (.@ sp prewarm-max-batch-prewired) 64)
     (%assert-eq! "spec-mn-cap"  (.@ sp prewarm-max-batch-monolithic) 512)
     (%assert-eq! "spec-min-tc"  (.@ sp tape-cache-min-entries) 256)
-    (%assert-eq! "spec-per-l"   (.@ sp tape-cache-entries-per-layer) 64)
+    (%assert-eq! "spec-per-l"   (.@ sp tape-cache-entries-per-layer) 256)
     (%assert-eq! "spec-probe"   (.@ sp stream-fork-probe-max-tokens) 96)
     (%assert-eq! "spec-cor-b"   (.@ sp prefill-corouted-max-batch) 16)
     (%assert-eq! "spec-min-dl"  (.@ sp moe-no-mtp-min-draft-len) 4)

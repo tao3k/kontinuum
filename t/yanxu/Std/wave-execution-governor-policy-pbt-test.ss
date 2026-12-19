@@ -18,7 +18,7 @@
       (let ((sp (validate-wave-execution-governor-spec! WaveExecutionGovernorSpec.)))
         (check (.@ sp policy-id) => 'wave-execution-governor)
         (check (.@ sp prewarm-max-batch-prewired) => 64)
-        (check (.@ sp tape-cache-entries-per-layer) => 64)
+        (check (.@ sp tape-cache-entries-per-layer) => 256)
         (check (.@ sp stream-fork-probe-max-tokens) => 96)
         (check (.@ sp moe-no-mtp-min-draft-len) => 4)
         (check (.@ sp moe-no-mtp-max-tau-milli) => 2200)

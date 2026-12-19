@@ -17,6 +17,7 @@
         (only-in :clan/poo/object .o .@ .call) "full-rt-feature-assembly.ss"
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-prefill-cert-rank wave-gov-decode-caller-floor-rank wave-gov-residency-invariant-collapse-cert-rank
                  wave-gov-warm-hotcore-calibration-admissible? wave-gov-quiescent-promote-admissible?)
@@ -238,7 +239,7 @@
                (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
                (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail 8192))
-               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 '(1 2 4 8 16) full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
+               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
                (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
                        (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
@@ -370,7 +371,7 @@
                                                      (tgt  (fxmax 8 (fx- (fxquotient (fx+ (fx* E0 40) 99) 100) (fxquotient cap0 2)))))
                                                 (fxmin tgt (ect-moe-premount-target-fill-cap raw-q cap0 nl E0 sb)))
                                               raw-q)))
-                                 (when (and (fx> qcap 0) (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                 (when (and (fx> qcap 0) (>= (%live-avail-ram-mb) 4608) (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                    (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap)))
                                (unless (host-storage-file-exists? sed-p)
                                  (dynamic-wind void
@@ -644,7 +645,7 @@
                                 (unless (atomic-box-ref broken?)
                                   (let ((plen (model-session-decode-token->utf8! rt tok-id #f out-u8)))
                                     (when (> plen 0)
-                                      (let* ((piece (utf8->string (subu8vector out-u8 0 plen)))
+                                      (let* ((piece (utf8-decode-slice out-u8 0 plen))
                                              (nxt-tr (stream-span-tracker-advance (atomic-box-ref span-tr-box) piece))
                                              (cb-cur (atomic-box-ref cb-box)))
                                         (atomic-box-set! span-tr-box nxt-tr)
