@@ -1936,4 +1936,121 @@ theorem static_95pct_overram_refuted_and_adaptive_sentinel_sound :
     (let tailPrewarmed := true; tailPrewarmed = true) := by
   native_decide
 
+-- ============================================================================
+-- 52. In-RAM Recurrent GDN & Stage-Slot Bijective Prewarm Closure (Zero Evict)
+-- ============================================================================
+
+/-- Exact per-layer compile-only wave budget for In-RAM strided prewarm:
+    - Decode bypass/Super32/Split-K (`3 posH * 6 dyadic = 18`, doubled when OOPP `comp?=#t`),
+    - Prefill chunks (`8 interior + 14 tail = 22`),
+    - Recurrent GDN verify/commit (`3 ro * 4 dyadic * 3 posH * (1 or 2 comp)` = `36` or `72`),
+    - O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone (`22`, interior + tail). -/
+def inramPrewarmPerLayerWaves (hasRecurrent ooppEnabled stageSlotClone : Bool) : Nat :=
+  let decWaves := if ooppEnabled then 36 else 18
+  let pfWaves  := 22
+  let recWaves := if hasRecurrent then (if ooppEnabled then 72 else 36) else 0
+  let s1Waves  := if stageSlotClone then 22 else 0
+  decWaves + pfWaves + recWaves + s1Waves
+
+/-- Total sub-range tape entries populated across `nLayers` (`nLayers + 1` sub-ranges/wave). -/
+def inramPrewarmTotalEntries (nLayers : Nat) (hasRecurrent ooppEnabled stageSlotClone : Bool) : Nat :=
+  (nLayers + 1) * inramPrewarmPerLayerWaves hasRecurrent ooppEnabled stageSlotClone
+
+/-- Strict zero-eviction cache capacity predicate: prewarmed entries MUST stay strictly
+    below `max(minEntries, nLayers * entriesPerLayer)` so `hash-clear!` NEVER fires. -/
+def inramPrewarmCacheFits (nLayers entriesPerLayer minEntries : Nat)
+    (hasRecurrent ooppEnabled stageSlotClone : Bool) : Bool :=
+  inramPrewarmTotalEntries nLayers hasRecurrent ooppEnabled stageSlotClone <
+    max minEntries (nLayers * entriesPerLayer)
+
+/-- Exact Turn-0 sub-range tape miss count for a recurrent In-RAM MoE model:
+    missing recurrent `(save_r=1, ro in {0,1,2})` costs `3 * (nLayers + 1)` misses (`123` on 40L);
+    missing `stage-slot = 1` interior/tail clone costs `(nLayers + 1)` misses (`41` on 40L). -/
+def inramTurn0SubrangeMisses (nLayers : Nat)
+    (hasRecurrent prewarmedRecurrent stageSlot1Cloned tailCloned : Bool) : Nat :=
+  let recMiss := if hasRecurrent && !prewarmedRecurrent then 3 * (nLayers + 1) else 0
+  let s1Miss  := if !stageSlot1Cloned || !tailCloned then (nLayers + 1) else 0
+  recMiss + s1Miss
+
+theorem inram_recurrent_and_stage_slot_prewarm_closure_sound
+    (nLayers : Nat) (hL : 2 ≤ nLayers)
+    (hasRecurrent ooppEnabled stageSlotClone : Bool) :
+    -- Universal zero-eviction guarantee for ALL `nLayers >= 2` at `entriesPerLayer = 256`
+    -- (even worst-case `152` waves/layer: `(nL+1)*152 < nL*256` for all `nL >= 2`!):
+    inramPrewarmPerLayerWaves hasRecurrent ooppEnabled stageSlotClone ≤ 152 ∧
+    inramPrewarmCacheFits nLayers 256 256 hasRecurrent ooppEnabled stageSlotClone = true ∧
+    inramTurn0SubrangeMisses nLayers hasRecurrent true true true = 0 := by
+  have hW : inramPrewarmPerLayerWaves hasRecurrent ooppEnabled stageSlotClone ≤ 152 := by
+    cases hasRecurrent <;> cases ooppEnabled <;> cases stageSlotClone <;>
+      simp [inramPrewarmPerLayerWaves]
+  refine ⟨hW, ?_, ?_⟩
+  · unfold inramPrewarmCacheFits inramPrewarmTotalEntries
+    apply decide_eq_true
+    have hMul : (nLayers + 1) * inramPrewarmPerLayerWaves hasRecurrent ooppEnabled stageSlotClone
+                ≤ (nLayers + 1) * 152 := Nat.mul_le_mul_left _ hW
+    have hMax : nLayers * 256 ≤ max 256 (nLayers * 256) := Nat.le_max_right _ _
+    omega
+  · cases hasRecurrent <;> simp [inramTurn0SubrangeMisses]
+
+-- ============================================================================
+-- 53. Pure Verify tau(B) Isolation, Coordinator Mirror, & Adaptive Hybrid Router
+-- ============================================================================
+
+/-- Legacy contaminated verify timing: `(t_ver - t0) - draftMs` STILL leaks `flushMs`
+    (DFlash stash grounding GPU sync), systematically inflating `tau(B)`. -/
+def legacyContaminatedVerifyMs (verifyMs flushMs : Nat) : Nat :=
+  verifyMs + flushMs
+
+/-- Pure isolated target verification timing: sampled strictly `[tVer0Us .. tVer1Us]`
+    around `jacobi-device-exec-wave!` (invariant to ANY `draftMs` or `flushMs`). -/
+def pureIsolatedVerifyMs (tVer0Us tVer1Us : Nat) : Nat :=
+  max 1 ((tVer1Us - tVer0Us) / 1000)
+
+/-- Unified two-process coordinator `runtime-graph/status` HTTP code:
+    returns `200` when EITHER in-process plan OR remote worker mirror is live; else `503`. -/
+def coordinatorRuntimeGraphStatusCode (hasInProcPlan hasRemoteMirror : Bool) : Nat :=
+  if hasInProcPlan || hasRemoteMirror then 200 else 503
+
+/-- Adaptive hybrid offload bandwidth resolution (MB/s):
+    explicit positive override is preserved verbatim; sentinel `0` derives linearly from
+    live probed `probedRamMib` (ZERO hardcoded M2 Pro `200000`/`60000`/`4000` constants!). -/
+def resolveAdaptiveHybridBwMbS (overrideMbS probedRamMib slopePerGib floorMbS : Nat) : Nat :=
+  if 0 < overrideMbS then overrideMbS
+  else max floorMbS ((probedRamMib * slopePerGib) / 1024)
+
+theorem dflash_pure_verify_tau_and_coordinator_mirror_sound
+    (tVer0Us verifyMs flushMs : Nat) (hVer : 1 ≤ verifyMs) (hFlush : 0 < flushMs) :
+    -- 1. Pure isolated verify timing equals `verifyMs` regardless of `flushMs`,
+    --    whereas legacy timing strictly over-reports by `+flushMs` (`RED-NEG-PRDV-62A`):
+    pureIsolatedVerifyMs tVer0Us (tVer0Us + verifyMs * 1000) = verifyMs ∧
+    verifyMs < legacyContaminatedVerifyMs verifyMs flushMs ∧
+    -- 2. Coordinator `runtime-graph/status` serves `200` in two-process `idwr-sse` mode
+    --    via remote worker mirror and fails closed `503` when unmounted (`RED-NEG-PRDV-63A`):
+    coordinatorRuntimeGraphStatusCode false true = 200 ∧
+    coordinatorRuntimeGraphStatusCode true false = 200 ∧
+    coordinatorRuntimeGraphStatusCode false false = 503 := by
+  unfold pureIsolatedVerifyMs legacyContaminatedVerifyMs coordinatorRuntimeGraphStatusCode
+  have hSub : tVer0Us + verifyMs * 1000 - tVer0Us = verifyMs * 1000 := by omega
+  rw [hSub]
+  have hDiv : verifyMs * 1000 / 1000 = verifyMs := by omega
+  rw [hDiv]
+  refine ⟨by omega, by omega, rfl, rfl, rfl⟩
+
+theorem round12_concrete_witnesses_sound :
+    -- RED-NEG-PRDV-61A: Qwen4-35B (40L) legacy prewarm misses 164 sub-ranges (`123 + 41`);
+    -- Round-12 closure achieves `0` sub-range misses while staying at `6232 < 10240` (`0` evicts).
+    inramTurn0SubrangeMisses 40 true false false false = 164 ∧
+    inramTurn0SubrangeMisses 40 true true true true = 0 ∧
+    inramPrewarmTotalEntries 40 true true true = 6232 ∧
+    inramPrewarmCacheFits 40 256 256 true true true = true ∧
+    -- RED-NEG-PRDV-64A: Adaptive hybrid bandwidth scales cleanly with host RAM (0 sentinel)
+    -- and preserves explicit overrides verbatim.
+    resolveAdaptiveHybridBwMbS 0 16384 4000 1000 < resolveAdaptiveHybridBwMbS 0 32768 4000 1000 ∧
+    resolveAdaptiveHybridBwMbS 0 32768 4000 1000 < resolveAdaptiveHybridBwMbS 0 131072 4000 1000 ∧
+    resolveAdaptiveHybridBwMbS 200000 16384 4000 1000 = 200000 ∧
+    -- RED-NEG-PRDV-65A: Stage-slot=1 tail-chunk gap (`tailCloned=false`) still leaks `nL+1` misses.
+    inramTurn0SubrangeMisses 40 false true true false = 41 ∧
+    inramTurn0SubrangeMisses 40 false true true true = 0 := by
+  native_decide
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

@@ -1001,6 +1001,67 @@ module prefill_roofline_and_decode_velocity_spec {
     }
   }
 
+  // Action 16: Round-12 In-RAM recurrent+stage-slot prewarm closure (0 evict),
+  // pure isolated verify tau(B) timing, coordinator runtime-graph mirror, and adaptive hybrid BW.
+  action runRound13RecurrentPrewarmPureTauAndMirrorGuards = {
+    nondet nLayers = oneOf(Set(2, 30, 40, 60))
+    nondet hasRec = oneOf(Set(false, true))
+    nondet ooppEn = oneOf(Set(false, true))
+    nondet verMs = oneOf(Set(12, 22, 38))
+    nondet flushMs = oneOf(Set(1, 5, 14))
+    nondet hostRam = oneOf(Set(8192, 16384, 32768, 65536, 131072))
+    nondet inProc = oneOf(Set(false, true))
+    nondet remMir = oneOf(Set(false, true))
+    val decW = if (ooppEn) 36 else 18
+    val recW = if (hasRec) (if (ooppEn) 72 else 36) else 0
+    val perLayerW = decW + 22 + recW + 22
+    val totEntries = (nLayers + 1) * perLayerW
+    val cacheCap = if (256 > nLayers * 256) 256 else nLayers * 256
+    val cacheFitsOk = (perLayerW <= 152) and (totEntries < cacheCap)
+    val t0Us = 1000000
+    val pureVerMs = (t0Us + verMs * 1000 - t0Us) / 1000
+    val legacyContamMs = verMs + flushMs
+    val pureIsoOk = (pureVerMs == verMs) and (legacyContamMs > verMs)
+    val coordCode = if (inProc or remMir) 200 else 503
+    val coordOk = if (inProc or remMir) (coordCode == 200) else (coordCode == 503)
+    val adaptGpuBw = (hostRam * 4000) / 1024
+    val adaptBwOk = adaptGpuBw > 0
+    val r13Bad = not (cacheFitsOk and pureIsoOk and coordOk and adaptBwOk)
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r13Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
   action step = any {
     runGroupedGemmWave,
     runHcGdnMoeOoppPrefill,
@@ -1017,6 +1078,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound10CrossComponentDecouplingGuards,
     runRound11AdaptiveZeroHardcodeGuards,
     runRound12InramDflashAndAdaptiveOverramGuards,
+    runRound13RecurrentPrewarmPureTauAndMirrorGuards,
     resetSession,
   }
 

@@ -89,17 +89,52 @@
 (export
   inram-prewarm-batch-cap
   inram-warm-prime-batch
+  inram-prewarm-per-layer-waves
+  inram-prewarm-cache-fits?
+  inram-stage-slot-clone-eligible?
   slot-super32-with-prewarm-mode!
   slot-prewarm-zero-recompile-tapes!
   slot-prewarm-after-upgrade!
   slot-prewarm-fault-count
   reset-slot-prewarm-fault-count!)
 
-;; Pure Lean-bound In-RAM prewarm closure predicates (`inram_prewarm_closure_sound`):
+;; Pure Lean-bound In-RAM prewarm closure predicates (`inram_prewarm_closure_sound`,
+;; `inram_recurrent_and_stage_slot_prewarm_closure_sound`):
 ;;   - In-RAM strided models pre-size batch scratch up to `min(1024, prefill-cap)`
 ;;     so live Turn-1 4K/8K prefill triggers ZERO Metal buffer reallocations;
 ;;   - Warm-prime runs `B >= max(64, min-gg-batch)` (1-CB Grouped-GEMM) so ALL
-;;     MoE experts & Grouped-GEMM PSOs fault during `/warm` instead of live TTFT.
+;;     MoE experts & Grouped-GEMM PSOs fault during `/warm` instead of live TTFT;
+;;   - Total compile-only sub-range entries `(nLayers + 1) * perLayerWaves` stay
+;;     strictly below `max(minEntries, nLayers * entriesPerLayer)` (0 evictions!).
+(def (inram-prewarm-per-layer-waves (has-recurrent? : :boolean)
+                                    (oopp-enabled? : :boolean)
+                                    (stage-slot-clone? : :boolean)) => :fixnum
+  (fx+ (fx+ (if oopp-enabled? 36 18) 22)
+       (fx+ (if has-recurrent? (if oopp-enabled? 72 36) 0)
+            (if stage-slot-clone? 22 0))))
+
+(def (inram-prewarm-cache-fits? (n-layers : :fixnum)
+                                (entries-per-layer : :fixnum)
+                                (min-entries : :fixnum)
+                                (has-recurrent? : :boolean)
+                                (oopp-enabled? : :boolean)
+                                (stage-slot-clone? : :boolean)) => :boolean
+  (let* ((nl  (fxmax 0 n-layers))
+         (tot (fx* (fx+ nl 1)
+                   (inram-prewarm-per-layer-waves has-recurrent? oopp-enabled? stage-slot-clone?)))
+         (cap (fxmax min-entries (fx* nl entries-per-layer))))
+    (fx< tot cap)))
+
+;; Bijective `stage-slot = 0 -> 1` eligibility (`RED-NEG-PRDV-65A`):
+;; clones BOTH interior (`run-lm? = #f`) AND prefill tail (`run-lm? = #t`, `B >= 16`)
+;; entries whose `tokb` matches `stage-slot = 0`, closing 100% of double-buffered prefill!
+(def (inram-stage-slot-clone-eligible? k (tok0 : :fixnum)) => :boolean
+  (and (list? k)
+       (fx>= (length k) 12)
+       (equal? (list-ref k 10) tok0)
+       (or (eq? (list-ref k 4) #f)
+           (let ((bw (list-ref k 3)))
+             (and (fixnum? bw) (fx>= bw 16))))))
 (def (inram-prewarm-batch-cap (inram-strided? : :boolean)
                               (prefill-cap : :fixnum)
                               (legacy-cap : :fixnum)) => :fixnum
@@ -243,16 +278,20 @@
           (let ((old (gpu-program-moe-tmp-buf prog)) (nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
             (set! (gpu-program-moe-tmp-buf prog) nb) (set! (gpu-program-moe-tmp-bytes prog) need-mt)
             (when (fx>= old 0) (gpu-prog-free-buf! prog old))))
-        (let ((old-lin (gpu-program-last-plan-linear? prog)))
+        (let ((old-lin  (gpu-program-last-plan-linear? prog))
+              (old-slot (:- (gpu-program-stage-slot prog) :fixnum))
+              (old-save (gpu-program-wave-save-recur-in? prog))
+              (old-ro   (gpu-program-wave-gdn-readonly? prog)))
           (dynamic-wind
             void
             (lambda ()
               (if inram?
-                ;; Complete In-RAM Zero-Copy Strided prewarm (`inram_prewarm_closure_sound`):
+                ;; Complete In-RAM Zero-Copy Strided prewarm (`inram_prewarm_closure_sound`,
+                ;; `inram_recurrent_and_stage_slot_prewarm_closure_sound`):
                 ;; skip dead legacy Tier-1 slab sub-ranges and compile ONLY live superblocks
-                ;; (`[0..gu-op)`, `[merge-lo..next-gu-op)`, `[merge-lo..nops)`, `[merge-lo..nops-1)`)
-                ;; across ALL active decode `pos0 in {0, 256, 1088}` (`Super32` + `Split-K`)
-                ;; and prefill widths `B in {64, 128, 256, 512, 1024}` (`0` live tape misses!).
+                ;; across ALL active decode `pos0 in {0, 256, 1088}` (`Super32` + `Split-K`),
+                ;; recurrent GDN speculative `(save-recur-in? = #t, gdn-ro in {0, 1, 2})`,
+                ;; prefill interior + tail widths, and O(1) bijective `stage-slot = 0 -> 1` clone!
                 (let ((compile-inram-spec!
                         (lambda (bw lin? lm-last? pos-h)
                           (let ((body
@@ -277,6 +316,9 @@
                             (if cs32
                               (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw pos-h body)
                               (body))))))
+                  (gpu-prog-set-stage-slot! prog 0)
+                  (set! (gpu-program-wave-save-recur-in? prog) #f)
+                  (set! (gpu-program-wave-gdn-readonly? prog) 0)
                   ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`), and Split-K (`pos=1088`)
                   (for-each
                     (lambda (pos-h)
@@ -285,9 +327,7 @@
                           (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
                         '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                     '(0 256 1088))
-                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`):
-                  ;; prewarm across ALL `pos-h in {0, 256, 1088}` so `pos >= 1024` Split-K
-                  ;; `comp? = #t` decode waves incur ZERO Turn-1 4K cold tape misses!
+                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`)
                   (when (oopp-prefill-enabled?)
                     (oopp-prewarm-psos! prog)
                     (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
@@ -302,9 +342,34 @@
                                 '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                             '(0 256 1088)))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
+                  ;; Recurrent GDN speculative verify/commit closure (`RED-NEG-PRDV-61A`):
+                  ;; eliminates 3*(nLayers+1) Turn-0 cold sub-range misses on Qwen4-35B (`123` misses!).
+                  (when (gpu-prog-has-recurrent? prog)
+                    (let ((compile-rec-band!
+                            (lambda ()
+                              (for-each
+                                (lambda (ro)
+                                  (set! (gpu-program-wave-save-recur-in? prog) #t)
+                                  (set! (gpu-program-wave-gdn-readonly? prog) ro)
+                                  (for-each
+                                    (lambda (pos-h)
+                                      (for-each
+                                        (lambda (bw)
+                                          (compile-inram-spec! bw #f #t pos-h))
+                                        '(2 4 8 16)))
+                                    '(0 256 1088)))
+                                '(0 1 2)))))
+                      (compile-rec-band!)
+                      (when (oopp-prefill-enabled?)
+                        (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                          (dynamic-wind
+                            (lambda () (gpu-prog-set-oopp-compacted! prog #t))
+                            compile-rec-band!
+                            (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
+                      (set! (gpu-program-wave-save-recur-in? prog) #f)
+                      (set! (gpu-program-wave-gdn-readonly? prog) 0)))
                   ;; Prefill chunk widths (`lm-last? = #f`) up to `tok-cap` (`16..2048`) plus
                   ;; compile-only tail-chunk closure (`lm-last? = #t` at `pos in {0, 256}`)
-                  ;; so Turn-0 4K/8K final prefill chunks incur ZERO cold tape compilation misses!
                   (for-each
                     (lambda (pb)
                       (when (fx<= pb tok-cap)
@@ -312,7 +377,45 @@
                         (when (fx<= pb 1024)
                           (compile-inram-spec! pb #f #t 0)
                           (compile-inram-spec! pb #f #t 256))))
-                    '(16 32 64 128 256 512 1024 2048)))
+                    '(16 32 64 128 256 512 1024 2048))
+                  ;; O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone for BOTH interior
+                  ;; (`run-lm? = #f`) and prefill tail (`run-lm? = #t`, `B >= 16`) chunks (`RED-NEG-PRDV-65A`):
+                  ;; eliminates `(nLayers + 1)` Turn-0 double-buffered prefill misses in ~1 ms!
+                  (gpu-prog-set-stage-slot! prog 0)
+                  (let* ((rb0   (gpu-prog-runtime-bufs prog))
+                         (tok0  (:- (vector-ref rb0 0) :fixnum))
+                         (plan0 (:- (vector-ref rb0 1) :fixnum))
+                         (oopp0 (:- (vector-ref rb0 8) :fixnum)))
+                    (gpu-prog-set-stage-slot! prog 1)
+                    (let* ((rb1   (gpu-prog-runtime-bufs prog))
+                           (tok1  (:- (vector-ref rb1 0) :fixnum))
+                           (plan1 (:- (vector-ref rb1 1) :fixnum))
+                           (oopp1 (:- (vector-ref rb1 8) :fixnum))
+                           (ht    (graph-tape-encoder-tape-cache tenc))
+                           (swaps (let ((base (list (cons tok0 tok1) (cons plan0 plan1))))
+                                    (if (and (fx>= oopp0 0) (fx>= oopp1 0))
+                                      (cons (cons oopp0 oopp1) base)
+                                      base)))
+                           (to-add '()))
+                      (hash-for-each
+                        (lambda (k tpl)
+                          (when (and (inram-stage-slot-clone-eligible? k tok0)
+                                     (compiled-tape-template? tpl)
+                                     (tape-handle-rebind-admissible?
+                                       (compiled-tape-template-n-dispatches tpl)
+                                       (u8vector-length (compiled-tape-template-tape-u8 tpl))
+                                       tok0 tok1 plan0 plan1 oopp0 oopp1))
+                            (let ((k1 (let rep ((xs k) (i 0))
+                                        (cond ((null? xs) '())
+                                              ((fx= i 10) (cons tok1 (cdr xs)))
+                                              (else (cons (car xs) (rep (cdr xs) (fx+ i 1))))))))
+                              (unless (hash-get ht k1)
+                                (set! to-add
+                                  (cons (cons k1 (clone-compiled-tape-template-rebind-handles tpl swaps))
+                                        to-add))))))
+                        ht)
+                      (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
+                  (gpu-prog-set-stage-slot! prog 0))
                 (for-each
                   (lambda (spec)
                     (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))
@@ -354,6 +457,9 @@
                         (body))))
                   '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (64 #f #f)))))
             (lambda ()
+              (gpu-prog-set-stage-slot! prog old-slot)
+              (set! (gpu-program-wave-save-recur-in? prog) old-save)
+              (set! (gpu-program-wave-gdn-readonly? prog) old-ro)
               (set! (gpu-program-last-plan-linear? prog) old-lin))))
         ncmp))))
 

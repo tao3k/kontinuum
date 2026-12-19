@@ -38,8 +38,15 @@
         dflash-init-tau-b8
         dflash-effective-cert-rank
         dflash-init-tau-for-cert
+        dflash-pure-verify-wave-ms
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
+
+;; Pure Lean-bound isolated target-verify wave timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
+;; sampled strictly `[t-ver0-us .. t-ver1-us]` around `jacobi-device-exec-wave!` so `tau(B)`
+;; is provably invariant to DFlash draft and stash-flush GPU sync durations.
+(def (dflash-pure-verify-wave-ms (t-ver0-us : :flonum) (t-ver1-us : :flonum)) => :flonum
+  (flmax 1.0 (fl/ (flmax 0.0 (fl- t-ver1-us t-ver0-us)) 1000.0)))
 
 ;; Pure Lean-bound Split-K DFlash warm-prime context length (`inram_prewarm_closure_sound`):
 ;; primes `p-bidir-sw-amx-sk` + `p-bidir-sw-sk-red` (`ctx >= 64`) during load/warm
@@ -149,7 +156,7 @@
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
    (tau-inram-regime? : :boolean)
-   (last-draft-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
+   (last-draft-ms : :flonum) (last-flush-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
    (tap-write-epoch : :fixnum) (tap-sampled-epoch : :fixnum)
@@ -240,7 +247,7 @@
                 (let ((ir? (%dflash-inram-strided? prog)))
                   (f64vector (dflash-init-tau-for-cert ir? 0 8) (dflash-init-tau-for-cert ir? 1 8) (dflash-init-tau-for-cert ir? 2 8)))
                 (%dflash-inram-strided? prog)
-                0.0 0.0 1.0 0 1 0 0
+                0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1
                 (make-hash-table)))))))))
 
@@ -873,12 +880,16 @@
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
+    (set! e.last-flush-ms 0.0)
     (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx)) (values 1 0 1.0)
       (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0)) (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
         (let* ((lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
                (lh-mb (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
           (if (not (dflash-pre-draft-entropy-admissible? lh-ok? lh-mb 1850 force-unthrottled?)) (values 1 0 1.0)
-            (begin (%dflash-flush-stash! e)
+            (begin
+              (let ((tf0 (%now-ms)))
+                (%dflash-flush-stash! e)
+                (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
               (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
                 (if (fl< dt-ms 0.0) (values 1 0 1.0)
                   (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
@@ -936,14 +947,20 @@
           (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
           (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
-    (set! e.last-obs-ms 0.0)) (void))
+    (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
-    `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?) (use-full-vocab? . ,e.use-full-vocab?)
+    `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
+      (fr-q4gpu? . ,(fx>= e.fr-q4gpu-bid 0)) (k-fr . ,e.K-fr) (use-full-vocab? . ,e.use-full-vocab?)
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)
-      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (last-draft-ms . ,e.last-draft-ms) (last-el . ,e.last-el))))
+      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked)
+      (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
+      (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)
+      (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))
+      (tau-b4 . ,(f64vector-ref e.tau-b4-by-cert 0))
+      (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0)))))
 
 (def (dflash-engine->sub-ms-draft-slot (eng : dflash-block-engine))
   (make-closure-sub-ms-draft-slot-iface

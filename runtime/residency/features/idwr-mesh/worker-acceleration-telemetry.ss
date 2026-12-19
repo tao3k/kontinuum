@@ -319,6 +319,8 @@
       (hash-put! root "dflash"
         (hash ("has_weights" (and (%alist-ref dflash-stats-opt 'has-weights? #f) #t))
               ("packed_q4gpu" (and (%alist-ref dflash-stats-opt 'packed-q4gpu? #f) #t))
+              ("fr_q4gpu" (and (%alist-ref dflash-stats-opt 'fr-q4gpu? #f) #t))
+              ("k_fr" (%alist-ref dflash-stats-opt 'k-fr 0))
               ("n_layers" (%alist-ref dflash-stats-opt 'n-layers 0))
               ("block_size" (%alist-ref dflash-stats-opt 'block-size 0))
               ("ram_mb" (%alist-ref dflash-stats-opt 'ram-mb 0))
@@ -330,7 +332,12 @@
               ("total_proposed" (%alist-ref dflash-stats-opt 'total-proposed 0))
               ("entropy_blocked" (%alist-ref dflash-stats-opt 'entropy-blocked 0))
               ("last_draft_ms" (%round2 (%alist-ref dflash-stats-opt 'last-draft-ms 0.0)))
-              ("last_el" (%round2 (%alist-ref dflash-stats-opt 'last-el 0.0))))))
+              ("last_flush_ms" (%round2 (%alist-ref dflash-stats-opt 'last-flush-ms 0.0)))
+              ("last_el" (%round2 (%alist-ref dflash-stats-opt 'last-el 0.0)))
+              ("emp_p_ewma" (%round2 (%alist-ref dflash-stats-opt 'emp-p-ewma 0.0)))
+              ("tau_b2" (%round2 (%alist-ref dflash-stats-opt 'tau-b2 0.0)))
+              ("tau_b4" (%round2 (%alist-ref dflash-stats-opt 'tau-b4 0.0)))
+              ("tau_b8" (%round2 (%alist-ref dflash-stats-opt 'tau-b8 0.0))))))
     (when (and (pair? stab-stats-opt) (pair? (car stab-stats-opt)))
       (hash-put! root "dynamical_stability"
         (hash ("policy_id"        (symbol->string (%alist-ref stab-stats-opt 'policy-id 'dynamical-stability-default)))

@@ -723,15 +723,20 @@
                                        ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
                                        (else wave-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
-                            (tm0     (graph-tape-encoder-cache-misses tenc)))
+                            (tm0     (graph-tape-encoder-cache-misses tenc))
+                            (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
                                    (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
                        (if (or (fx<= n-acc 0) (fx> nanf 0))
                          (values 0 1 'wave-error)
                          (begin
-                           ;; Measure pure target verification latency BEFORE DFlash context-ground CB
-                           ;; so `tau(B)` is never inflated by drafter KV grounding (`UnbiasedWaveLatencyAccounting`).
-                           (let* ((t-ver-us   (flmax 1.0 (fl- (%now-us) t0)))
+                           ;; Pure isolated target verification timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
+                           ;; sampled strictly `[t-ver0 .. t-ver1]` around `jacobi-device-exec-wave!` so `tau(B)`
+                           ;; is provably invariant to DFlash draft, stash-flush, and post-wave grounding latency!
+                           (let* ((t-ver1     (%now-us))
+                                  (t-ver-us   (flmax 1.0 (fl- t-ver1 t-ver0)))
+                                  (w-ms       (dflash-pure-verify-wave-ms t-ver0 t-ver1))
+                                  (flush-ms   (if s.dflash-opt (dflash-block-engine-last-flush-ms s.dflash-opt) 0.0))
                                   (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
                               (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us cold-tape?))
                              (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
@@ -747,19 +752,18 @@
                                  (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
                                  ;; Exact dense/GDN hardware weight sweep & cold-tape-compile isolation:
                                  ;; never poison steady-state GPU `tau(B)` EWMA with one-time CPU tape compilation (`tm1 > tm0`)!
-                                 (let ((w-ms (flmax 1.0 (fl- (fl/ t-ver-us 1000.0) s.last-eagle-obs))))
-                                   (when s.dflash-opt
-                                     (dflash-engine-observe-cert-tau!
-                                       s.dflash-opt eff-vn w-ms
-                                       (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
-                                       cold-tape?))
-                                   (entropy-governor-observe-wave!
-                                     s.entropy-gov eff-vn n-acc w-ms
-                                     (fl+ s.last-eagle-obs gr-ms)
-                                     (cond (cold-tape? 0.0)
-                                           (has-m? -1.0)
-                                           (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
-                                     0.0 s.last-eagle-el)))))
+                                 (when s.dflash-opt
+                                   (dflash-engine-observe-cert-tau!
+                                     s.dflash-opt eff-vn w-ms
+                                     (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
+                                     cold-tape?))
+                                 (entropy-governor-observe-wave!
+                                   s.entropy-gov eff-vn n-acc w-ms
+                                   (fl+ s.last-eagle-obs (fl+ flush-ms gr-ms))
+                                   (cond (cold-tape? 0.0)
+                                         (has-m? -1.0)
+                                         (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
+                                   0.0 s.last-eagle-el))))
                            (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (when (fx> jn 0)
                              (let* ((st (jacobi-device-driver-kv-tree d))

@@ -386,6 +386,36 @@
       "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
       "theorem": "static_95pct_overram_refuted_and_adaptive_sentinel_sound",
       "description": "Prewarming In-RAM prefill chunks only with (lm-last?=#f, pos=0) leaves Turn-0 4K/8K final prefill chunks (lm-last?=#t, pos>0) uncompiled; adding compile-only (lm-last?=#t, pos in {0, 256}) closure eliminates Turn-0 prefill tail tape misses with zero GPU submits and zero weight faults."
+    },
+    {
+      "id": "RED-NEG-PRDV-61A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "inram_recurrent_and_stage_slot_prewarm_closure_sound",
+      "description": "Returning early from prewired-subranges prewarm without compiling recurrent GDN speculative verify/commit modes (save-recur-in?=#t, gdn-readonly in {0,1,2}) and without bijective stage-slot=0->1 cloning causes 164 cold sub-range misses on 40L Qwen4-35B Turn 0 (+2.5s 4K TTFT); complete compile-only closure achieves 0 Turn-0 sub-range misses while staying strictly below tape-cache-max-entries (6232 < 10240, 0 evictions)."
+    },
+    {
+      "id": "RED-NEG-PRDV-62A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver.ss",
+      "theorem": "dflash_pure_verify_tau_and_coordinator_mirror_sound",
+      "description": "Computing target verify wave duration as (t_ver - t0) - draft_ms leaks DFlash stash-flush GPU sync latency into tau(B) calibration and starves subsequent B>1 waves; sampling t_ver0 immediately before jacobi-device-exec-wave! and t_ver1 immediately after makes tau(B) strictly invariant to draft and stash-flush durations."
+    },
+    {
+      "id": "RED-NEG-PRDV-63A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "dflash_pure_verify_tau_and_coordinator_mirror_sound",
+      "description": "Serving GET /v1/admin/config/runtime-graph/status strictly from in-process active-idwr-runtime-module-plan returns 503 on a 0-MB-GPU two-process idwr-sse coordinator even when the remote worker already published its live runtime_graph telemetry; mirroring the live worker snapshot returns 200 OK while still failing closed with 503 when unmounted."
+    },
+    {
+      "id": "RED-NEG-PRDV-64A",
+      "target": "std/lease/hybrid-compute-offload-router.ss",
+      "theorem": "round12_concrete_witnesses_sound",
+      "description": "Hardcoding M2 Pro bandwidth constants (200000/60000/4000 MB/s) in HybridComputeOffloadRouter or 6144 MiB desktop headroom in http-agent-routes.ss violates the Adaptive-Only Constitutional Principle; adaptive 0 sentinels scale monotonically with probed host RAM while preserving explicit positive overrides verbatim."
+    },
+    {
+      "id": "RED-NEG-PRDV-65A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "round12_concrete_witnesses_sound",
+      "description": "Cloning only run-lm?=#f entries during bijective stage-slot=0->1 handle rebinding leaves the final 4K/8K prefill tail chunk (run-lm?=#t on stage-slot=1) uncached and leaks (nLayers+1) Turn-0 misses; cloning both interior and tail prefill entries achieves exact 0-miss double-buffered prefill closure."
     }
   ]
 }

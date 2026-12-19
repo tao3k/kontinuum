@@ -30,9 +30,13 @@
         (only-in :tao3k/kontinuum/std/contracts/substrate-residency-port-capability
                  make-hybrid-offload-router-port-capability
                  register-hybrid-offload-router-port-capability!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export HybridComputeOffloadRouter.
+        hybrid-router-resolve-adaptive-bw-mb-s
         make-hybrid-compute-offload-router
         hybrid-router-cpu-compute-us
         hybrid-router-gpu-pagein-us
@@ -48,7 +52,23 @@
         hybrid-router-bitplane-state
         hybrid-router-telemetry)
 
-;;; ── Exact Integer Microsecond Cost Model (Mirrors Lean 4 Unbounded Spec) ─
+;;; ── Adaptive Bandwidth Resolution & Exact Integer Microsecond Cost Model ─
+
+;; Pure Lean-bound adaptive bandwidth resolution (`resolveAdaptiveHybridBwMbS`):
+;; explicit positive override is preserved verbatim; sentinel `0` scales linearly from
+;; live probed host UMA (`total-ram-mib`) — ZERO hardcoded M2 Pro `200000`/`60000`/`4000` constants!
+(def (hybrid-router-resolve-adaptive-bw-mb-s (override-mb-s : :fixnum)
+                                             (slope-per-gib : :fixnum)
+                                             (floor-mb-s : :fixnum)
+                                             (probed-ram-mib-opt #f)) => :fixnum
+  (if (fx> override-mb-s 0)
+    override-mb-s
+    (let* ((ram (if (and (fixnum? probed-ram-mib-opt) (fx> (:- probed-ram-mib-opt :fixnum) 0))
+                  (:- probed-ram-mib-opt :fixnum)
+                  (fxmax 2048 (host-memory-telemetry-total-ram-mib
+                                (host-os-detailed-memory-telemetry)))))
+           (est (:- (quotient (* ram (fxmax 1 slope-per-gib)) 1024) :fixnum)))
+      (fxmax (fxmax 1 floor-mb-s) est))))
 
 ;; Estimate CPU-NEON/AMX in-place execution latency in integer microseconds:
 ;;   cpu_us(n) = cpu_dispatch_us + ceil(expert_bytes / cpu_mb_s) + n * per_tok_cpu_us
@@ -56,13 +76,13 @@
 ;; grows linearly with `n_tokens`, guaranteeing a unique finite crossover threshold `n*`.
 (def (hybrid-router-cpu-compute-us (expert-bytes : :integer)
                                    (n-tokens : :fixnum)
-                                   (cpu-mb-s : :fixnum := 60000)
+                                   (cpu-mb-s : :fixnum := 0)
                                    (cpu-dispatch-us : :fixnum := 15)
                                    (per-tok-cpu-us : :fixnum := 120))
   => :integer
   (let* ((eb   (max 0 expert-bytes))
          (nt   (max 1 n-tokens))
-         (bw   (max 1 cpu-mb-s))
+         (bw   (hybrid-router-resolve-adaptive-bw-mb-s cpu-mb-s 1875 1000))
          (disp (max 0 cpu-dispatch-us))
          (pt   (max 1 per-tok-cpu-us))
          ;; bytes / (MB/s) == bytes / (1e6 B/s) * 1e6 us/s == bytes / mb_s (approx us)
@@ -75,8 +95,8 @@
 (def (hybrid-router-gpu-pagein-us (expert-bytes : :integer)
                                   (n-tokens : :fixnum)
                                   (reuse-hits : :fixnum := 1)
-                                  (io-mb-s : :fixnum := 4000)
-                                  (gpu-mb-s : :fixnum := 200000)
+                                  (io-mb-s : :fixnum := 0)
+                                  (gpu-mb-s : :fixnum := 0)
                                   (evict-penalty-us : :fixnum := 80)
                                   (gpu-dispatch-us : :fixnum := 25)
                                   (per-tok-gpu-us : :fixnum := 8))
@@ -84,8 +104,8 @@
   (let* ((eb   (max 0 expert-bytes))
          (nt   (max 1 n-tokens))
          (rh   (max 1 reuse-hits))
-         (iobw (max 1 io-mb-s))
-         (gbw  (max 1 gpu-mb-s))
+         (iobw (hybrid-router-resolve-adaptive-bw-mb-s io-mb-s 125 500))
+         (gbw  (hybrid-router-resolve-adaptive-bw-mb-s gpu-mb-s 6250 4000))
          (evp  (max 0 evict-penalty-us))
          (disp (max 0 gpu-dispatch-us))
          (pt   (max 1 per-tok-gpu-us))
@@ -100,9 +120,9 @@
 (def (hybrid-router-crossover-tokens (expert-bytes : :integer)
                                      (reuse-hits : :fixnum := 1)
                                      (max-cpu-batch : :fixnum := 8)
-                                     (cpu-mb-s : :fixnum := 60000)
-                                     (io-mb-s : :fixnum := 4000)
-                                     (gpu-mb-s : :fixnum := 200000)
+                                     (cpu-mb-s : :fixnum := 0)
+                                     (io-mb-s : :fixnum := 0)
+                                     (gpu-mb-s : :fixnum := 0)
                                      (evict-penalty-us : :fixnum := 80)
                                      (cpu-dispatch-us : :fixnum := 15)
                                      (gpu-dispatch-us : :fixnum := 25)
@@ -133,9 +153,9 @@
   floor-budget-bytes: 65536
   cpu-lane-cap: 4
   max-cpu-batch: 8
-  cpu-mb-s: 60000
-  io-mb-s: 4000
-  gpu-mb-s: 200000
+  cpu-mb-s: 0
+  io-mb-s: 0
+  gpu-mb-s: 0
   evict-penalty-us: 80
   cpu-dispatch-us: 15
   gpu-dispatch-us: 25
@@ -163,9 +183,9 @@
                                          (budget-b : :integer)
                                          cpu-lane-cap: (lane-cap 4)
                                          max-cpu-batch: (max-cb 8)
-                                         cpu-mb-s: (cmbs 60000)
-                                         io-mb-s: (imbs 4000)
-                                         gpu-mb-s: (gmbs 200000)
+                                         cpu-mb-s: (cmbs 0)
+                                         io-mb-s: (imbs 0)
+                                         gpu-mb-s: (gmbs 0)
                                          evict-penalty-us: (evp 80)
                                          cpu-dispatch-us: (cdisp 15)
                                          gpu-dispatch-us: (gdisp 25)
@@ -186,9 +206,9 @@
         floor-budget-bytes:     v-bud
         cpu-lane-cap:           v-lcap
         max-cpu-batch:          v-mcb
-        cpu-mb-s:               (fxmax 1 cmbs)
-        io-mb-s:                (fxmax 1 imbs)
-        gpu-mb-s:               (fxmax 1 gmbs)
+        cpu-mb-s:               (hybrid-router-resolve-adaptive-bw-mb-s cmbs 1875 1000)
+        io-mb-s:                (hybrid-router-resolve-adaptive-bw-mb-s imbs 125 500)
+        gpu-mb-s:               (hybrid-router-resolve-adaptive-bw-mb-s gmbs 6250 4000)
         evict-penalty-us:       (fxmax 0 evp)
         cpu-dispatch-us:        (fxmax 0 cdisp)
         gpu-dispatch-us:        (fxmax 0 gdisp)

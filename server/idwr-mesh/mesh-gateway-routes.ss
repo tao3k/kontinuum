@@ -12,13 +12,14 @@
 
 (export mesh-gateway-handle-emmu-route!
         mesh-gateway-handle-dynamic-config-route!
+        coordinator-runtime-graph-status-response
         mesh-gateway-handle-chat-route!
         mesh-gateway-handle-client!
         start-mesh-gateway-http!
         stop-mesh-gateway-http!
         mesh-gateway-routes-fault-count reset-mesh-gateway-routes-fault-count!)
 
-(import (only-in :clan/poo/object .@)
+(import (only-in :clan/poo/object .@ .has? object?)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?
                  make-dynamic-config-http-dispatch)
@@ -91,6 +92,31 @@
     ((422) "422 Unprocessable Entity")
     (else  "400 Bad Request")))
 
+;; Pure Lean-bound two-process coordinator `runtime-graph/status` response builder
+;; (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
+;; serves `200 OK` from in-process active plan OR mirrored remote worker `"runtime_graph"`
+;; telemetry (zero duplicate silos, zero `runtime -> server` reverse deps), and fails
+;; closed `503 Service Unavailable` when neither is published.
+(def (coordinator-runtime-graph-status-response cur-plan (active-gen : :fixnum) remote-mirror-ht)
+  (cond
+    ((feature-module-plan? cur-plan)
+     (let ((h (idwr-plan->json-hash cur-plan)))
+       (hash-put! h "has_active_plan" #t)
+       (hash-put! h "active_gen" active-gen)
+       (hash-put! h "source" "in-process")
+       (cons "200 OK" h)))
+    ((hash-table? remote-mirror-ht)
+     (let ((h (make-hash-table)))
+       (hash-for-each (lambda (k v) (hash-put! h k v)) remote-mirror-ht)
+       (hash-put! h "ok" #t)
+       (hash-put! h "has_active_plan" #t)
+       (hash-put! h "source" "remote-worker")
+       (cons "200 OK" h)))
+    (else
+     (cons "503 Service Unavailable"
+           (list->hash-table
+             '(("ok" . #f) ("error" . "no_active_runtime_plan") ("has_active_plan" . #f)))))))
+
 ;; Admin-gated `/v1/admin/config/*` route dispatcher bridged directly into `Runtime.config`.
 ;; On any successful mutation (`200 OK`), immediately syncs the gateway's active model catalog.
 (def (mesh-gateway-handle-dynamic-config-route! gw rl body auth)
@@ -109,17 +135,16 @@
           (cond
             ((and (string=? method "GET")
                   (string=? path "/v1/admin/config/runtime-graph/status"))
-             ;; Live published active Four-Stratum runtime module graph plan (`0` duplicate silos).
-             (let ((cur (active-idwr-runtime-module-plan))
-                   (gen (active-idwr-runtime-module-plan-gen)))
-               (if (not (feature-module-plan? cur))
-                 (cons "503 Service Unavailable"
-                       (list->hash-table
-                         '(("ok" . #f) ("error" . "no_active_runtime_plan") ("has_active_plan" . #f))))
-                 (let ((h (idwr-plan->json-hash cur)))
-                   (hash-put! h "has_active_plan" #t)
-                   (hash-put! h "active_gen" gen)
-                   (cons "200 OK" h)))))
+             ;; Live published active Four-Stratum runtime module graph plan (`0` duplicate silos),
+             ;; mirroring remote worker `"runtime_graph"` on 0-MB-GPU two-process `idwr-sse` coordinators.
+             (let* ((cur (active-idwr-runtime-module-plan))
+                    (gen (active-idwr-runtime-module-plan-gen))
+                    (rem (and (not (feature-module-plan? cur))
+                              (object? gw)
+                              (.has? gw last-accel-telem-atomic)
+                              (let ((ac (atomic-box-ref (.@ gw last-accel-telem-atomic) (memory-order acquire))))
+                                (and (hash-table? ac) (hash-get ac "runtime_graph"))))))
+               (coordinator-runtime-graph-status-response cur gen rem)))
             ((and (string=? method "POST")
                   (or (string=? path "/v1/admin/config/runtime-graph/plan")
                       (string=? path "/v1/admin/config/runtime-graph/hot-reload-check")))

@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/std/lease/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
@@ -604,6 +605,10 @@
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/http-agent-routes.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "std/lease/hybrid-compute-offload-router.ss"
+                                        '(32768 24576 19200 6144 200000 60000 4608)) => '())
         ;; JSON specs must ALSO contain zero hardcoded 32768/200000 machine literals!
         (let ((json-contains?
                 (lambda (rel-path needle)
@@ -646,4 +651,47 @@
         '(8192 16384 24576 32768 65536 131072 196608 524288))
       ;; 3. Adaptive desktop headroom helper resolves dynamically from live OS (no hardcoded 6144!)
       (check (fx> (adaptive-desktop-headroom-mib 0) 0) => #t)
-      (check (adaptive-desktop-headroom-mib 3072) => 3072))))
+      (check (adaptive-desktop-headroom-mib 3072) => 3072))
+
+    (test-case "Round-12: Recurrent + Stage-Slot Prewarm Closure, Pure Verify tau(B) Isolation, Coordinator Mirror & Adaptive Hybrid Router (RED-NEG-PRDV-61A..65A)"
+      ;; 1. Zero-eviction In-RAM recurrent + stage-slot=1 prewarm capacity proof across all layer counts >= 2
+      (check (inram-prewarm-per-layer-waves #t #t #t) => 152)
+      (check (inram-prewarm-per-layer-waves #f #t #t) => 80)
+      (for-each
+        (lambda (nl)
+          (check (inram-prewarm-cache-fits? nl 256 256 #t #t #t) => #t)
+          (check (inram-prewarm-cache-fits? nl 256 256 #f #t #t) => #t))
+        '(2 16 30 40 60 80))
+      ;; 2. Stage-slot=0->1 bijective clone covers BOTH interior (lm=#f) AND tail prefill (lm=#t, B>=16),
+      ;;    while excluding decode waves (lm=#t, B<16) and mismatched tok0!
+      (let ((k-int   '(dyadic 0 50 512 #f 0 -1 0 0 0 7 9 0 -1 #f #f #f #f 0))
+            (k-tail  '(dyadic 0 50 512 #t 0 -1 0 0 0 7 9 0 -1 #f #f #f #f 511))
+            (k-dec   '(dyadic 0 50 4   #t 0 -1 0 0 0 7 9 0 -1 #f #f #f #f 3))
+            (k-other '(dyadic 0 50 512 #f 0 -1 0 0 0 8 9 0 -1 #f #f #f #f 0)))
+        (check (inram-stage-slot-clone-eligible? k-int 7) => #t)
+        (check (inram-stage-slot-clone-eligible? k-tail 7) => #t)
+        (check (inram-stage-slot-clone-eligible? k-dec 7) => #f)
+        (check (inram-stage-slot-clone-eligible? k-other 7) => #f))
+      ;; 3. Pure isolated target verify wave timing is invariant to draft/flush durations
+      (check (dflash-pure-verify-wave-ms 1000000.0 1022000.0) => 22.0)
+      (check (dflash-pure-verify-wave-ms 1000000.0 1000200.0) => 1.0)
+      ;; 4. Coordinator `runtime-graph/status` mirrors remote worker in two-process `idwr-sse` mode (200 OK)
+      ;;    and fails closed (503) when unmounted
+      (let* ((rem-ht (hash ("gen" 3) ("regime" "inram-strided") ("hot_mb" 12000)))
+             (r-rem  (coordinator-runtime-graph-status-response #f 0 rem-ht))
+             (r-none (coordinator-runtime-graph-status-response #f 0 #f)))
+        (check (car r-rem) => "200 OK")
+        (check (hash-get (cdr r-rem) "has_active_plan") => #t)
+        (check (hash-get (cdr r-rem) "source") => "remote-worker")
+        (check (hash-get (cdr r-rem) "regime") => "inram-strided")
+        (check (car r-none) => "503 Service Unavailable")
+        (check (hash-get (cdr r-none) "has_active_plan") => #f))
+      ;; 5. Adaptive hybrid-router bandwidth scales monotonically with host RAM (0 sentinel)
+      ;;    and preserves explicit positive overrides verbatim
+      (let ((bw16  (hybrid-router-resolve-adaptive-bw-mb-s 0 6250 4000 16384))
+            (bw32  (hybrid-router-resolve-adaptive-bw-mb-s 0 6250 4000 32768))
+            (bw128 (hybrid-router-resolve-adaptive-bw-mb-s 0 6250 4000 131072))
+            (bw-ov (hybrid-router-resolve-adaptive-bw-mb-s 175000 6250 4000 16384)))
+        (check (fx< bw16 bw32) => #t)
+        (check (fx< bw32 bw128) => #t)
+        (check bw-ov => 175000)))))

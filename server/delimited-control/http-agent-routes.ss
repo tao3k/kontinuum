@@ -202,7 +202,7 @@
          (eng   (.@ gw search-eng))
          (sess  (.@ gw session))
          (hib?  (not (not (%gw-read-hibernated gw))))
-         (vm    (darwin-vm-pressure-probe 6144))
+         (vm    (darwin-vm-pressure-probe (adaptive-desktop-headroom-mib)))
          (avail (cdr (assq 'avail-ram-mb vm))))
     (http-send-json! conn "200 OK"
       (hash ("status" "ok")
@@ -245,7 +245,7 @@
                            (with-epistemic-fork-scope plane
                              (lambda ()
                                (let ((slot (idwr-eff-fork-epistemic! plane '(1 2))))
-                                 (idwr-eff-decode! plane body slot max-toks 6144)))))))
+                                 (idwr-eff-decode! plane body slot max-toks (adaptive-desktop-headroom-mib))))))))
                      (g-res  (cdr (assq 1 branches)))
                      (q-res  (cdr (assq 2 branches)))
                      (g-toks (cdr (assq 'total-tokens g-res)))
@@ -282,7 +282,7 @@
                            (with-hibernating-continuation ckptr sess
                              (lambda ()
                                (let* ((pre (with-idwr-control-plane plane
-                                             (lambda () (idwr-eff-decode! plane body slot pre-toks 6144))))
+                                             (lambda () (idwr-eff-decode! plane body slot pre-toks (adaptive-desktop-headroom-mib)))))
                                       (cur (cdr (assq 'last-token-id pre)))
                                       (ple (cdr (assq 'total-ple-lookups pre))))
                                  (idwr-eff-hibernate-at-cut!
@@ -319,7 +319,7 @@
                 (session-open-worker! sess (car (host-process-command-line)) new-port)
                 (let* ((new-pid (session-worker-pid sess))
                        (post    (with-idwr-control-plane plane
-                                  (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks 6144 0 cursor))))
+                                  (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks (adaptive-desktop-headroom-mib) 0 cursor))))
                        (ptoks   (cdr (assq 'total-tokens post)))
                        (max-ab  (atomic-box-ref (.@ plane max-active-big-box))))
                   (%gw-write-hibernated! gw #f)
@@ -379,7 +379,7 @@
                             (lambda () (http-send-sse-delta! conn "chatcmpl-kont-agent" piece model-id)))))
                       (lambda (_step _tid _piece) (atomic-box-ref disconn?))
                       (lambda ()
-                        (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 6144)))))
+                        (idwr-eff-stream-decode! plane strm tok prompt-text slot ntoks 2 (adaptive-desktop-headroom-mib))))))
                 (with-catch
                   (lambda (_e) (%http-agent-routes-record-fault! _e) (atomic-box-set! disconn? #t))
                   (lambda () (http-begin-sse! conn)))
@@ -394,7 +394,7 @@
                             (let ((tool-obs
                                     (idwr-eff-tool-suspend! plane
                                       (lambda ()
-                                        (let* ((vm      (darwin-vm-pressure-probe 6144))
+                                        (let* ((vm      (darwin-vm-pressure-probe (adaptive-desktop-headroom-mib)))
                                                (avail   (cdr (assq 'avail-ram-mb vm)))
                                                (park-ab (atomic-box-ref (.@ plane tool-park-active-box)))
                                                (recl-mb (atomic-box-ref (.@ plane tool-park-reclaim-box)))
@@ -457,14 +457,14 @@
                                           (prune? (list-ref cand 3)))
                                      (if prune?
                                        (begin
-                                         (idwr-eff-resilient-decode! eng body slot probe-n 6144)
+                                         (idwr-eff-resilient-decode! eng body slot probe-n (adaptive-desktop-headroom-mib))
                                          (send-sse!
                                            (hash ("object" "search.branch_pruned")
                                                  ("branch" (symbol->string bname))
                                                  ("probe_tokens" probe-n)
                                                  ("saved_tokens" prune-sv)))
                                          (idwr-eff-prune-branch! eng prune-sv 'low-entropy-confidence))
-                                       (let ((res (idwr-eff-resilient-decode! eng body slot ntoks 6144)))
+                                       (let ((res (idwr-eff-resilient-decode! eng body slot ntoks (adaptive-desktop-headroom-mib))))
                                          (send-sse!
                                            (hash ("object" "search.branch_complete")
                                                  ("branch" (symbol->string bname))
