@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/reasoning-parser
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
@@ -297,31 +298,34 @@
                (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
                (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))))
     (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
-    (let ((sres
+    (let* ((rparser (create-streaming-reasoning-parser
+                      (resolve-reasoning-parser-proto (chat-session-plan-model-id plan) (and think? #t))))
+           (sres
             (with-catch
               (lambda (e) (on-error! e) #f)
               (lambda ()
                 (with-idwr-commit-barrier
                   (lambda ()
-                    (parameterize ((current-reasoning-piece-handler
-                                     (lambda (step _tid piece)
-                                       (unless (is-disconnected?)
-                                         (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
-                                         (unless (on-reasoning! piece)
-                                           (record-disconn! step)))
-                                       (is-disconnected?))))
-                      (with-token-stream-handler
-                        strm
-                        (lambda (step _tid piece)
-                          (unless (is-disconnected?)
+                    (with-delimited-reasoning-stream!
+                      strm
+                      rparser
+                      (lambda (_step _tid piece)
+                        (if (is-disconnected?)
+                          #f
+                          (begin
+                            (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
+                            (on-reasoning! piece))))
+                      (lambda (_step _tid piece)
+                        (if (is-disconnected?)
+                          #f
+                          (begin
                             (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
                             (atomic-box-update! pieces-rev (lambda (cur) (cons piece cur)))
-                            (unless (on-content! piece)
-                              (record-disconn! step))))
-                        (lambda (_step _tid _piece) (is-disconnected?))
-                        (lambda ()
-                          (idwr-eff-full-chat-stream!
-                            plane strm slot turns-w max-toks temp 42 strategy think? effort-w))))))))))
+                            (on-content! piece))))
+                      (lambda (step) (record-disconn! step))
+                      (lambda ()
+                        (idwr-eff-full-chat-stream!
+                          plane strm slot turns-w max-toks temp 42 strategy think? effort-w)))))))))
       (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
              (acc (and (list? val) (let ((p (assq 'acceleration val))) (and p (cdr p)))))
              (ptk (and (list? val) (let ((p (assq 'prompt-tokens-encoded val))) (and p (cdr p)))))

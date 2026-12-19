@@ -789,6 +789,73 @@ class _ThinkingStreamRenderer:
         sys.stdout.flush()
 
 
+def _append_live_stability_log(
+    log_path: Optional[str],
+    base_url: Optional[str],
+    event: str,
+    turn_idx: int,
+    model: str,
+    chunks: List[str],
+    r_chunks: List[str],
+    non_empty_chunks: int,
+    t0: float,
+    first_tok_t: Optional[float],
+    prompt_toks: int = 0,
+    comp_toks: int = 0,
+    finish_reason: Optional[str] = None,
+    err_name: str = "",
+) -> Tuple[bool, str]:
+    """Append a strictly text-free JSONL stability telemetry record and fsync/flush immediately."""
+    if not log_path:
+        return False, "ok"
+    try:
+        from bench_abliterated_stability import analyze_repetition as _analyze_rep
+        ans_clean = "".join(chunks)
+        think_clean = "".join(r_chunks)
+        loop_det, loop_reason, d3, d5, mrep = _analyze_rep(ans_clean if ans_clean else think_clean)
+        now = time.perf_counter()
+        elapsed_s = max(1e-6, now - t0)
+        ttft_ms = round(((first_tok_t - t0) * 1000.0) if first_tok_t is not None else (elapsed_s * 1000.0), 1)
+        accel: Dict[str, Any] = {}
+        if base_url:
+            root = base_url[:-3] if base_url.endswith("/v1") else base_url.rstrip("/")
+            telem = _fetch_json(f"{root}/v1/telemetry", timeout=1.5) or {}
+            if isinstance(telem, dict):
+                a = telem.get("acceleration")
+                if isinstance(a, dict):
+                    accel = a
+        rec: Dict[str, Any] = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "event": event,
+            "turn": turn_idx,
+            "model": model,
+            "prompt_tokens": prompt_toks,
+            "completion_tokens": comp_toks if comp_toks > 0 else non_empty_chunks,
+            "chunks_seen": non_empty_chunks,
+            "think_chars": len(think_clean),
+            "answer_chars": len(ans_clean),
+            "ttft_ms": ttft_ms,
+            "total_s": round(elapsed_s, 3),
+            "finish_reason": finish_reason or event,
+            "loop_detected": loop_det,
+            "loop_reason": loop_reason,
+            "distinct_3gram": d3,
+            "distinct_5gram": d5,
+            "max_repeat_run": mrep,
+            "acceleration": accel,
+        }
+        if err_name:
+            rec["error"] = err_name
+        dbg_p = Path(log_path)
+        dbg_p.parent.mkdir(parents=True, exist_ok=True)
+        with dbg_p.open("a", encoding="utf-8") as dfh:
+            dfh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            dfh.flush()
+        return loop_det, loop_reason
+    except Exception:
+        return False, "ok"
+
+
 def run_turn(
     client: OpenAI,
     model: str,
@@ -802,16 +869,28 @@ def run_turn(
     enable_thinking: bool = DEFAULT_ENABLE_THINKING,
     wait_prefix: str = "Assistant> ",
     wait_label_override: Optional[str] = None,
+    stability_log_path: Optional[str] = None,
+    stability_base_url: Optional[str] = None,
+    stability_turn: int = 1,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
     first_tok_t: Optional[float] = None
     chunks: List[str] = []
+    r_chunks: List[str] = []
     non_empty_chunks = 0
     prompt_toks = 0
     comp_toks = 0
     exact_usage = False
     finish_reason: Optional[str] = None
+    last_hb_t = t0
+    last_hb_chunks = 0
+    hb_loop_logged = False
+    if stability_log_path:
+        _append_live_stability_log(
+            stability_log_path, stability_base_url, "start", stability_turn, model,
+            chunks, r_chunks, 0, t0, None,
+        )
     extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
     eb: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": enable_thinking}}
     if decode_strategy:
@@ -894,10 +973,23 @@ def run_turn(
                             wait_ind.clear()
                         non_empty_chunks += 1
                         if r_chunk:
+                            r_chunks.append(r_chunk)
                             renderer.emit_reasoning(r_chunk)
                         if c_chunk:
                             chunks.append(c_chunk)
                             renderer.emit_content(c_chunk)
+                        if stability_log_path:
+                            _now_hb = time.perf_counter()
+                            if (non_empty_chunks - last_hb_chunks) >= 48 or (_now_hb - last_hb_t) >= 3.0:
+                                _ld, _lr = _append_live_stability_log(
+                                    stability_log_path, stability_base_url, "heartbeat", stability_turn,
+                                    model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
+                                    prompt_toks, comp_toks, finish_reason,
+                                )
+                                last_hb_t = _now_hb
+                                last_hb_chunks = non_empty_chunks
+                                if _ld and not hb_loop_logged:
+                                    hb_loop_logged = True
                 pt, ct, ok = _extract_usage(ev)
                 if ok:
                     prompt_toks, comp_toks, exact_usage = pt, ct, True
@@ -926,6 +1018,12 @@ def run_turn(
             renderer.finish()
             prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
     except KeyboardInterrupt:
+        if stability_log_path:
+            _append_live_stability_log(
+                stability_log_path, stability_base_url, "interrupted", stability_turn,
+                model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
+                prompt_toks, comp_toks, "interrupted",
+            )
         if active_resp is not None:
             close_fn = getattr(active_resp, "close", None)
             if callable(close_fn):
@@ -935,6 +1033,14 @@ def run_turn(
                     pass
         wait_ind.clear()
         renderer.abort()
+        raise
+    except Exception as _exc:
+        if stability_log_path:
+            _append_live_stability_log(
+                stability_log_path, stability_base_url, "error", stability_turn,
+                model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
+                prompt_toks, comp_toks, "error", err_name=type(_exc).__name__,
+            )
         raise
     finally:
         wait_ind.clear()
@@ -1306,6 +1412,9 @@ def run_chat_session(
                 decode_strategy=strategy,
                 enable_thinking=enable_thinking,
                 wait_label_override=("warming model -> thinking/prefill" if (is_idwr and not warm_done_ev.is_set()) else None),
+                stability_log_path=getattr(args, "debug_stability_log", None),
+                stability_base_url=base_url,
+                stability_turn=tot_turns + 1,
             )
         except KeyboardInterrupt:
             print("\n[interrupted — generation aborted]\n")
@@ -1330,40 +1439,12 @@ def run_chat_session(
         tot_wall_s += total_s
         tot_ttft_s += ttft_s
         if getattr(args, "debug_stability_log", None):
-            try:
-                from bench_abliterated_stability import analyze_repetition as _analyze_rep
-                _ans_clean = reply
-                _loop, _lreason, _d3, _d5, _mrep = _analyze_rep(_ans_clean)
-                _root = base_url[:-3] if base_url.endswith("/v1") else base_url
-                _telem = _fetch_json(f"{_root}/v1/telemetry") or {}
-                _dbg_p = Path(args.debug_stability_log)
-                _dbg_p.parent.mkdir(parents=True, exist_ok=True)
-                with _dbg_p.open("a", encoding="utf-8") as _dfh:
-                    _dfh.write(
-                        json.dumps(
-                            {
-                                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                "turn": tot_turns,
-                                "model": model,
-                                "prompt_tokens": pt,
-                                "completion_tokens": ct,
-                                "answer_chars": len(_ans_clean),
-                                "ttft_ms": round(ttft_s * 1000.0, 1),
-                                "total_s": round(total_s, 3),
-                                "finish_reason": fin_reason,
-                                "loop_detected": _loop,
-                                "loop_reason": _lreason,
-                                "distinct_3gram": _d3,
-                                "distinct_5gram": _d5,
-                                "max_repeat_run": _mrep,
-                                "acceleration": _telem.get("acceleration") if isinstance(_telem, dict) else {},
-                            },
-                            ensure_ascii=False,
-                        )
-                        + "\n"
-                    )
-            except Exception:
-                pass
+            _append_live_stability_log(
+                args.debug_stability_log, base_url, "complete", tot_turns, model,
+                [reply], [], ct, time.perf_counter() - total_s,
+                time.perf_counter() - max(0.0, total_s - ttft_s),
+                pt, ct, fin_reason or "stop",
+            )
 
     return 0
 

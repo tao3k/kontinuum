@@ -14,13 +14,13 @@
                  cjk-classify-utf8-token cjk-utf8-token-flags cjk-plan-shortlist-quota
                  cjk-shortlist-quota-cjk-total cjk-shortlist-quota-cjk-single-hanzi
                  cjk-shortlist-quota-cjk-multi cjk-shortlist-quota-ascii cjk-shortlist-quota-raw-byte)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/types
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/types
                  make-cjk-stability-policy
                  cjk-stability-verdict-cjk-clause-periodic?
                  cjk-stability-verdict-any-periodic?
                  cjk-stability-verdict-hard-stop?
                  cjk-stability-verdict-cjk-density-pct)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/objects
                  CjkStabilityPolicy. admissible-cjk-stability-policy?
                  create-cjk-stability-observer cjk-stability-observer-evaluate!
                  cjk-stability-observer-rollback! cjk-stability-observer-tail-len
@@ -115,7 +115,7 @@
                  Llama4MoeModelProfile.
                  UncensoredModelStabilityMixin.)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamical-stability-enabled-for-profile?)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects detect-periodic-token-tail?)
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects detect-periodic-token-tail?)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist emmu-shortlist-build-ranked-core)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-cold-lookup-bytes

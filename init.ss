@@ -210,14 +210,6 @@
     (evolution
       +probationary-distiller)
     (epistemic-attention)
-    (dynamical-stability
-      +budget-envelope
-      +phase-governor
-      +speculative-loop-veto
-      +novelty-conservation
-      +scoped-endorser
-      +wavefront-bridge
-      +cjk-stability)
     (oopp-prefill)
     (residency
       +execution-residency
@@ -324,7 +316,16 @@
     (lineage)
     (temporal-causality)
     (evolution
-      +reasoning-sync-governor)
+      +reasoning-sync-governor
+      +causal-anti-collapse)
+    (causal-stability
+      +budget-envelope
+      +phase-governor
+      +speculative-loop-veto
+      +novelty-conservation
+      +scoped-endorser
+      +wavefront-bridge
+      +cjk-stability)
 
   ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"

@@ -56,10 +56,16 @@
 (export
   worker-collect-acceleration-json
   worker-decode-acceleration-json
+  worker-set-live-causal-stats!
   worker-accel-telemetry-fault-count
   reset-worker-accel-telemetry-fault-count!)
 
 (def %worker-accel-telem-faults (make-atomic-fxbox 0))
+(def %worker-live-causal-stats  (make-atomic-box #f))
+
+(def (worker-set-live-causal-stats! stats-alist) => :void
+  (atomic-box-set! %worker-live-causal-stats stats-alist (memory-order release))
+  (void))
 (def (worker-accel-telemetry-fault-count) => :fixnum
   (atomic-fxbox-ref %worker-accel-telem-faults (memory-order acquire)))
 (def (reset-worker-accel-telemetry-fault-count!) => :void
@@ -349,6 +355,17 @@
               ("committed_egress" (%alist-ref stab-stats-opt 'committed-egress 0))
               ("stopped"          (and (%alist-ref stab-stats-opt 'stopped? #f) #t))
               ("invariant_ok"     (and (%alist-ref stab-stats-opt 'invariant-ok? #t) #t)))))
+    (let ((cs (atomic-box-ref %worker-live-causal-stats (memory-order acquire))))
+      (when (and (pair? cs) (pair? (car cs)))
+        (hash-put! root "causal_anti_collapse"
+          (hash ("d3_bp"   (%alist-ref cs 'rolling-d3-bp 10000))
+                ("debt"    (%alist-ref cs 'collapse-debt 0))
+                ("fuzzy"   (%alist-ref cs 'fuzzy-loops 0))
+                ("skel"    (%alist-ref cs 'skeleton-loops 0))
+                ("sub_esc" (%alist-ref cs 'subspace-escapes 0))
+                ("stalls"  (%alist-ref cs 'consec-stalls 0))
+                ("risk_m"  (%alist-ref cs 'risk-milli 0))
+                ("nov"     (%alist-ref cs 'novel-clauses 0))))))
     (let ((rgp (active-idwr-runtime-module-plan)))
       (when (feature-module-plan? rgp)
         (hash-put! root "runtime_graph"

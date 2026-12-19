@@ -50,6 +50,8 @@
   jacobi-device-set-escape-directive!
   jacobi-device-set-soft-ban-toks!
   jacobi-device-set-post-close-ban-toks!
+  jacobi-device-set-eos-exclude-toks!
+  jacobi-device-set-in-think-eos-redirect!
   jacobi-device-escape-ood-exhausted?
   jacobi-device-escape-active?
   jacobi-device-mtp-roi-admit?
@@ -122,13 +124,17 @@
    (pruner-roi-state : :fixnum)
    (pruner-native-us : :fixnum)
    (pruner-roi-ok?   : :boolean)
-   ;; `SB-51..52` + `SB-54a` + `SB-56b/c` Support-Preserving Escape & Post-Close `<think>` Ban:
-   (escape-ban-toks  : :t)
-   (soft-ban-toks    : :t)
-   (post-close-ban-toks : :t)
-   (escape-ban-ttl   : :fixnum)
-   (escape-force-tok : :fixnum)
-   (escape-count     : :fixnum)
+   ;; Continuous bounded logit-space causal damping & non-EOS escape support:
+   (escape-ban-toks       : :t)
+   (soft-ban-toks         : :t)
+   (post-close-ban-toks   : :t)
+   (escape-eos-exclude-toks : :t)
+   (in-think-eos-redirect-tok : :fixnum)
+   (escape-damping-delta  : :flonum)
+   (soft-damping-delta    : :flonum)
+   (escape-ban-ttl        : :fixnum)
+   (escape-force-tok      : :fixnum)
+   (escape-count          : :fixnum)
    (escape-ood-exhausted? : :boolean)
    ;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate (`<= 1/17` worst-case canary overhead):
    (b1-cal?          : :boolean)
@@ -164,7 +170,7 @@
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() 0 -1 0 #f
+      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f 0.0 0 #f 0 0)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
@@ -206,31 +212,49 @@
           (lp (cdr xs) acc n)
           (lp (cdr xs) (cons tk acc) (fx+ n 1)))))))
 
-;; Arm minimal-perturbation single-step bifurcation (capped at <= 2 tokens, default ttl = 1).
+;; Arm minimal-perturbation continuous repulsion (capped at <= 2 tokens, bounded delta in [0, 14.0]).
 (def (jacobi-device-set-escape-directive! (drv : jacobi-device-driver)
                                           (ban-toks : :list)
                                           (ttl : :fixnum := 1)
-                                          (force-tok : :fixnum := -1)) => :void
+                                          (force-tok : :fixnum := -1)
+                                          (delta : :flonum := 14.0)) => :void
   (using (d drv :- jacobi-device-driver)
     (let ((merged (if (pair? ban-toks)
                     (%merge-ban-toks ban-toks (if (fx> d.escape-ban-ttl 0) d.escape-ban-toks '()) 2)
                     '())))
       (set! d.escape-ban-toks merged)
+      (set! d.escape-damping-delta (flmax 0.0 (flmin 14.0 (exact->inexact delta))))
       (set! d.escape-ban-ttl (if (or (pair? merged) (fx>= force-tok 0)) (fxmax 1 (fxmin 2 ttl)) 0))
       (set! d.escape-force-tok force-tok)
       (set! d.escape-ood-exhausted? #f)))
   (void))
 
-;; `SB-54a`: 1-wave proactive 4-gram induction-head follower soft-ban (`0-ULP` untouched unless greedy hits).
+;; Single-wave soft induction-head / decaying causal repulsion with configurable bounded delta.
 (def (jacobi-device-set-soft-ban-toks! (drv : jacobi-device-driver)
-                                       (ban-toks : :list)) => :void
-  (set! (jacobi-device-driver-soft-ban-toks drv) (if (pair? ban-toks) ban-toks '()))
+                                       (ban-toks : :list)
+                                       (delta : :flonum := 3.0)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (set! d.soft-ban-toks (if (pair? ban-toks) ban-toks '()))
+    (set! d.soft-damping-delta (flmax 0.0 (flmin 14.0 (exact->inexact delta)))))
   (void))
 
-;; `SB-56c` (`RED-NEG-SB-70`): Persistent post-close `<think>`/`</think>` ban for the rest of the turn.
+;; Persistent post-close `<think>`/`</think>` structural barrier for the rest of the turn.
 (def (jacobi-device-set-post-close-ban-toks! (drv : jacobi-device-driver)
                                              (ban-toks : :list)) => :void
   (set! (jacobi-device-driver-post-close-ban-toks drv) (if (pair? ban-toks) ban-toks '()))
+  (void))
+
+;; Register model stop/EOS token IDs excluded from winning an escape substitution when
+;; the original greedy token is not itself an EOS token (prevents premature 1-line truncation).
+(def (jacobi-device-set-eos-exclude-toks! (drv : jacobi-device-driver)
+                                          (eos-toks : :list)) => :void
+  (set! (jacobi-device-driver-escape-eos-exclude-toks drv) (if (pair? eos-toks) eos-toks '()))
+  (void))
+
+;; While inside `<think>`, redirect premature `<eos>` to `close-think-tok` (`-1` in Answer phase).
+(def (jacobi-device-set-in-think-eos-redirect! (drv : jacobi-device-driver)
+                                               (close-tok : :fixnum)) => :void
+  (set! (jacobi-device-driver-in-think-eos-redirect-tok drv) close-tok)
   (void))
 
 (def (jacobi-device-escape-ood-exhausted? (drv : jacobi-device-driver)) => :boolean
@@ -297,7 +321,8 @@
 ;; with margin >= delta still wins cleanly without mid-sentence truncation).
 (def (%damp-lm-block-tok prog (tenc : graph-tape-encoder) (nops : :fixnum)
                          (damp-toks : :list) (fallback-tok : :fixnum)
-                         (delta : :flonum := 5.5)) => :fixnum
+                         (delta : :flonum := 14.0)
+                         (eos-exclude-toks : :list := '())) => :fixnum
   (if (or (fx<= nops 0) (null? damp-toks) (fl<= delta 0.0))
     fallback-tok
     (let ((meta (make-u32vector 40 0)))
@@ -313,7 +338,11 @@
                  (last-nb (graph-tape-encoder-last-lm-nb tenc))
                  (nb      (fxmin cap-nb (fxmax 1 (if (fx> last-nb 0) last-nb (fxquotient (fx+ V 15) 16)))))
                  (vals    (make-f32vector nb 0.0))
-                 (idxs    (make-u32vector nb 0)))
+                 (idxs    (make-u32vector nb 0))
+                 ;; Exclude stop/EOS tokens from hijacking escape substitution whenever
+                 ;; the original greedy token is not itself an EOS token.
+                 (excl?   (and (pair? eos-exclude-toks)
+                               (not (memv fallback-tok eos-exclude-toks)))))
             (gpu-prog-read-f32! prog b2 0 vals nb)
             (gpu-prog-read-u32! prog b3 0 idxs nb)
             (let lp ((i 0 :- :fixnum) (best-t fallback-tok :- :fixnum) (best-s -1.0e30 :- :flonum))
@@ -321,11 +350,12 @@
                 best-t
                 (let* ((tk   (u32vector-ref idxs i))
                        (vv   (f32vector-ref vals i))
-                       (fin? (and (fx>= tk 0) (fx< tk V) (flfinite? vv)))
-                       (sc   (if fin?
+                       (ok?  (and (fx>= tk 0) (fx< tk V) (flfinite? vv)
+                                  (not (and excl? (memv tk eos-exclude-toks)))))
+                       (sc   (if ok?
                                (if (memv tk damp-toks) (fl- vv delta) vv)
                                -1.0e30)))
-                  (if (and fin? (fl> sc best-s))
+                  (if (and ok? (fl> sc best-s))
                     (lp (fx+ i 1) tk sc)
                     (lp (fx+ i 1) best-t best-s)))))))))))
 
@@ -347,6 +377,10 @@
     (set! d.escape-ban-toks '())
     (set! d.soft-ban-toks '())
     (set! d.post-close-ban-toks '())
+    (set! d.escape-eos-exclude-toks '())
+    (set! d.in-think-eos-redirect-tok -1)
+    (set! d.escape-damping-delta 14.0)
+    (set! d.soft-damping-delta 3.0)
     (set! d.escape-ban-ttl 0)
     (set! d.escape-force-tok -1)
     (set! d.escape-count 0)
@@ -552,8 +586,14 @@
            (pos0     (gpu-prog-pos prog))
            (max-seq  (gpu-prog-max-seq prog))
            (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
+           (eos-bar? (and (pair? d.post-close-ban-toks)
+                          (pair? d.escape-eos-exclude-toks)
+                          (let lp-eb ((xs d.escape-eos-exclude-toks))
+                            (and (pair? xs)
+                                 (or (memv (car xs) d.post-close-ban-toks)
+                                     (lp-eb (cdr xs)))))))
            (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks)))
-           (v-clamped (if (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks))
+           (v-clamped (if (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) eos-bar?)
                         1 (fxmax 1 (fxmin v-n seq-cap))))
            (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
            (t-s32    d.toks-scratch)
@@ -646,6 +686,18 @@
                     (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
                     (values 0 1 0 0))
                   (begin
+                    ;; Redirect premature `<eos>` inside `<think>` cleanly to `</think>` across ALL
+                    ;; speculative rows `0..eff-vc-1` (preserves multi-token speed & guarantees zero empty answers).
+                    (when (and (fx>= d.in-think-eos-redirect-tok 0)
+                               (pair? d.escape-eos-exclude-toks))
+                      (let lp-eos ((k 0 :- :fixnum))
+                        (when (and (fx< k eff-vc) (fx>= d.in-think-eos-redirect-tok 0))
+                          (if (memv (s32vector-ref preds k) d.escape-eos-exclude-toks)
+                            (begin
+                              (s32vector-set! preds k d.in-think-eos-redirect-tok)
+                              (set! d.in-think-eos-redirect-tok -1)
+                              (set! d.escape-count (fx+ d.escape-count 1)))
+                            (lp-eos (fx+ k 1))))))
                     ;; Continuous bounded logit-space causal damping & structural tag barrier.
                     (when esc-act?
                       (let* ((orig    (s32vector-ref preds 0))
@@ -658,15 +710,23 @@
                            (set! d.escape-force-tok -1)
                            (set! d.escape-count (fx+ d.escape-count 1)))
                           (pc-hit?
-                           ;; Structural barrier for post-close reasoning tags and empty-answer post-forced-close EOS.
-                           (let ((rep (%damp-lm-block-tok prog tenc nops eff-ban orig 12.0)))
+                           ;; Structural barrier for post-close reasoning tags and empty-answer post-close EOS.
+                           ;; When orig is EOS at ans-emitted == 0, apply 24.0-nat barrier across ALL EOS IDs
+                           ;; so Answer token 0 is guaranteed to be a fluent non-EOS continuation.
+                           (let* ((eos-hit? (and (pair? d.escape-eos-exclude-toks)
+                                                 (memv orig d.escape-eos-exclude-toks)))
+                                  (pc-ban   (if eos-hit? (append eff-ban d.escape-eos-exclude-toks) eff-ban))
+                                  (pc-del   (if eos-hit? 24.0 12.0))
+                                  (rep      (%damp-lm-block-tok prog tenc nops pc-ban orig pc-del
+                                                                (if eos-hit? '() d.escape-eos-exclude-toks))))
                              (when (and (fx>= rep 0) (not (fx= rep orig)))
                                (s32vector-set! preds 0 rep))))
                           ((and (pair? eff-ban) (memv orig eff-ban))
-                           ;; Continuous bounded damping: 5.5 nats on confirmed periodic attractor,
-                           ;; 2.5 nats on soft induction-head match (unconditionally OOD-free and grammar-safe).
-                           (let* ((delta (if hard-e? 5.5 2.5))
-                                  (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta)))
+                           ;; Continuous bounded basin-depth damping modulated by top-level Reasoning
+                           ;; governor, strictly excluding stop/EOS tokens from hijacking escape.
+                           (let* ((delta (if hard-e? d.escape-damping-delta d.soft-damping-delta))
+                                  (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta
+                                                             d.escape-eos-exclude-toks)))
                              (if (and (fx>= rep 0) (not (fx= rep orig)))
                                (begin
                                  (s32vector-set! preds 0 rep)

@@ -779,7 +779,9 @@
                                                (cb-cur (atomic-box-ref cb-box)))
                                           (atomic-box-set! span-tr-box nxt-tr)
                                           (when cb-cur (entropy-certificate-bridge-set-protected-span! cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
-                                          (%feat idwr-natural-fork observe-b1-token! (atomic-box-ref tb-box) tok-id piece)))
+                                          (when (and (or (string=? strat-nm "natural-fork") (string=? strat-nm "mimo-fork"))
+                                                     (atomic-box-ref tb-box))
+                                            (%feat idwr-natural-fork observe-b1-token! (atomic-box-ref tb-box) tok-id piece))))
                                       (unless (eq? phase 'drop)
                                         (let ((st-c (if (eq? phase 'reasoning) +stream-status-reasoning+ +stream-status-token+)))
                                           (if (string=? eff-p piece)
@@ -803,8 +805,11 @@
                                            (inexact->exact (round (* (epistemic-decode-telemetry-nsr ep-tel) 100.0))) (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
                                  (let* ((tenc (make-metal-tape-encoder prog)) (c4 (full-rt-worker-ctx-c4-stack st))
-                                        (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
-                                        (nf-a (%feat idwr-natural-fork try-trigger-a! rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool c4 emit-text-str!)))
+                                        ;; Standard OpenAI chat streaming runs as ONE uninterrupted vLLM/SGLang-style
+                                        ;; pass; mid-stream `idwr-natural-fork` is strictly opt-in via strategy name.
+                                        (allow-nf? (or (string=? strat-nm "natural-fork") (string=? strat-nm "mimo-fork")))
+                                        (pool (if allow-nf? (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)) (full-rt-worker-ctx-mimo-gdn-pool st)))
+                                        (nf-a (and allow-nf? (%feat idwr-natural-fork try-trigger-a! rt prog tenc turns-str first-in-tok max-toks temp think-val strat-nm pool c4 emit-text-str!))))
                                    (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
                                    (if (vector? nf-a)
                                      (begin (atomic-box-set! nf-box nf-a) (unless (vector-ref nf-a 11) (emit-text-str! (vector-ref nf-a 0))) (%feat idwr-natural-fork summary-vec nf-a 0 0 0.0 0 0 #f #f))
@@ -851,8 +856,18 @@
                                                     (let ((t (decode-engine-run! eng tok0 hist0 rem0 temp sd0 (lambda (tk) (obs-loop! tk) (emit-token! tk)) flush-wave! #f (lambda () (or (sfn) (loop-stop?))))))
                                                       (vector (decode-telemetry-tokens-emitted t) (decode-telemetry-waves t) (decode-telemetry-draft-proposed t) (decode-telemetry-draft-accepted t) (decode-telemetry-elapsed-ms t))))))))
                                        (try
-                                         (let* ((v0  (run-pass! first-in-tok hist-ids max-toks seed
-                                                                (lambda () (or (%feat idwr-natural-fork trigger-b-ready? (atomic-box-ref tb-box)) (%feat think-oopp force-close-ready? tg)))))
+                                         (let* ((can-trigger-b?
+                                                  (lambda ()
+                                                    (and allow-nf?
+                                                         (not (%feat think-oopp in-think-phase? tg))
+                                                         (%feat idwr-natural-fork trigger-b-ready? (atomic-box-ref tb-box))
+                                                         (let* ((st (full-rt-wave-session-stability-stats prog))
+                                                                (lv (and (list? st)
+                                                                         (or (fx> (cond ((assq 'escapes-used st) => cdr) (else 0)) 0)
+                                                                             (fx> (cond ((assq 'vetoed-drafts-count st) => cdr) (else 0)) 0)))))
+                                                           (fx> (shannon-bpat-safe-collapse-width (and st #t) lv 4) 1)))))
+                                                (v0  (run-pass! first-in-tok hist-ids max-toks seed
+                                                                (lambda () (or (can-trigger-b?) (%feat think-oopp force-close-ready? tg)))))
                                                 (em0 (vector-ref v0 0)) (w0 (vector-ref v0 1)) (dp0 (vector-ref v0 2)) (da0 (vector-ref v0 3)) (ms0 (vector-ref v0 4))
                                                 (tel2 (if (and (%feat think-oopp force-close-ready? tg) (not (atomic-box-ref broken?)) (fx> (fx- max-toks em0) 2))
                                                         (let-values (((cl-tok cl-n) (%feat think-oopp force-close! tg tenc emit-token!)))
@@ -861,7 +876,7 @@
                                                             (let* ((rem2 (fxmax 1 (fx- max-toks (fx+ em0 cl-n))))
                                                                    (_arm (atomic-box-set! tb-box (%feat idwr-natural-fork make-trigger-b-state prog turns-str rem2 temp #f strat-nm)))
                                                                    (v2   (run-pass! cl-tok (reverse (atomic-box-ref emitted-rev)) rem2 (+ seed 1000)
-                                                                                    (lambda () (%feat idwr-natural-fork trigger-b-ready? (atomic-box-ref tb-box))))))
+                                                                                    (lambda () (can-trigger-b?)))))
                                                               (vector (fx+ em0 (fx+ cl-n (vector-ref v2 0))) (fx+ w0 (fx+ 1 (vector-ref v2 1)))
                                                                       (fx+ dp0 (vector-ref v2 2)) (fx+ da0 (vector-ref v2 3)) (fl+ ms0 (vector-ref v2 4))))
                                                             #f))
@@ -873,7 +888,8 @@
                                                 (stab (full-rt-wave-session-stability-stats prog))
                                                 (lv?  (and (list? stab) (or (fx> (cond ((assq 'escapes-used stab) => cdr) (else 0)) 0) (fx> (cond ((assq 'vetoed-drafts-count stab) => cdr) (else 0)) 0))))
                                                 (tb-f (atomic-box-ref tb-box))
-                                                (nf-b (and (fx> (shannon-bpat-safe-collapse-width (and stab #t) lv? 4) 1)
+                                                (nf-b (and allow-nf?
+                                                           (fx> (shannon-bpat-safe-collapse-width (and stab #t) lv? 4) 1)
                                                            (%feat idwr-natural-fork trigger-b-ready? tb-f)
                                                            (%feat idwr-natural-fork exec-trigger-b! rt prog tenc tb-f (max 0 (- max-toks em-f)) pool c4 emit-text-str!))))
                                            (if (vector? nf-b)

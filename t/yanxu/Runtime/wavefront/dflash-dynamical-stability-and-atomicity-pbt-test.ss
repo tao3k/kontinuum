@@ -38,7 +38,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
                  dflash-rejected-draft-commits-buffer?
                  dflash-build-entropy-tree!)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
                  detect-periodic-token-tail?)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
                  worker-collect-acceleration-json

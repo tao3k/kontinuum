@@ -22,12 +22,13 @@
         (rename-in "./features/wavefront-bridge/interface.ss" (Feature WavefrontBridgeFeature))
         (rename-in "./features/cjk-stability/interface.ss" (Feature CjkStabilityFeature)))
 
-(export DynamicalStability)
+(export CausalStability DynamicalStability)
 
-(.def DynamicalStability
-  identity: 'dynamical-stability
+(.def CausalStability
+  identity: 'causal-stability
   tags: '(kontinuum
-          kontinuum.layer.runtime
+          kontinuum.layer.reasoning
+          kontinuum.cap.causal-stability
           kontinuum.cap.dynamical-stability
           kontinuum.cap.ads-anti-attractor)
   core:
@@ -59,3 +60,5 @@
                 scoped-endorser:       ScopedEndorserFeature
                 wavefront-bridge:      WavefrontBridgeFeature
                 cjk-stability:         CjkStabilityFeature))
+
+(def DynamicalStability CausalStability)

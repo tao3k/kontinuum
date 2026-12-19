@@ -90,13 +90,66 @@
 ;; Model-blind extraction of exact `</think>` closing tokens from the template
 ;; probe pair `(think-suffix . no-think-suffix)`. Returns `'()` if no distinct
 ;; closing delimiter exists (fail-closed -> `RED-NEG-ECT-3`).
-(def (ect-extract-close-think-tokens (think-suffix : :list) (no-think-suffix : :list)) => :list
-  (let lp ((a think-suffix) (b no-think-suffix))
+;; Model-blind extraction of close-think delimiter tokens from `(think-suffix, no-think-suffix)`.
+;; Handles BOTH prefix-identical templates (Qwen/DeepSeek: `no-think = think ++ close`) AND
+;; system-header-flagged templates (Gemma-4: `<|think|>` inserted in system turn, while both
+;; prompts still end with `<|channel>thought\n` vs `<|channel>thought\n<channel|>`).
+(def (%list-prefix-match? (needle : :list) (hay : :list)) => :boolean
+  (let lp ((n needle) (h hay))
     (cond
-      ((null? b) '())
-      ((and (pair? a) (fx= (:- (car a) :fixnum) (:- (car b) :fixnum)))
-       (lp (cdr a) (cdr b)))
-      (else b))))
+      ((null? n) #t)
+      ((null? h) #f)
+      ((fx= (:- (car n) :fixnum) (:- (car h) :fixnum)) (lp (cdr n) (cdr h)))
+      (else #f))))
+
+(def (%drop-n (xs : :list) (n : :fixnum)) => :list
+  (let lp ((cur xs) (k n))
+    (if (or (null? cur) (fx<= k 0)) cur (lp (cdr cur) (fx- k 1)))))
+
+(def (%take-n (xs : :list) (n : :fixnum)) => :list
+  (let lp ((cur xs) (k n) (acc '()))
+    (if (or (null? cur) (fx<= k 0))
+      (reverse acc)
+      (lp (cdr cur) (fx- k 1) (cons (car cur) acc)))))
+
+(def (%tail-after-rightmost-anchor (anchor : :list) (seq : :list)) => :list
+  (let ((alen (length anchor)))
+    (if (fx<= alen 0)
+      '()
+      (let lp ((cur seq) (best #f))
+        (if (null? cur)
+          (if best best '())
+          (lp (cdr cur)
+              (if (%list-prefix-match? anchor cur)
+                (%drop-n cur alen)
+                best)))))))
+
+(def (ect-extract-close-think-tokens (think-suffix : :list) (no-think-suffix : :list)) => :list
+  (let lp ((a think-suffix) (b no-think-suffix) (plen 0))
+    (cond
+      ((null? a) b)
+      ((and (pair? b) (fx= (:- (car a) :fixnum) (:- (car b) :fixnum)))
+       (lp (cdr a) (cdr b) (fx+ plen 1)))
+      ;; Trailing BPE whitespace merge (e.g. `<think>\n` vs `<think>\n\n</think>\n\n`):
+      ;; shared prefix already aligned through the open delimiter; `b` is the exact close tail.
+      ((and (fx> plen 0) (fx<= (length a) 2) (pair? b) (fx<= (length b) 8))
+       b)
+      (else
+       ;; System-header divergence fallback: align on the rightmost suffix anchor
+       ;; (ending at `tlen` or `tlen - 1` for trailing newline merges) inside `no-think-suffix`.
+       (let ((tlen (length think-suffix)))
+         (let try-end ((end-off 0))
+           (if (or (fx> end-off 1) (fx<= (fx- tlen end-off) 0))
+             '()
+             (let ((eff-len (fx- tlen end-off)))
+               (let try-k ((k (fxmin 3 eff-len)))
+                 (if (fx<= k 0)
+                   (try-end (fx+ end-off 1))
+                   (let* ((anchor (%drop-n (%take-n think-suffix eff-len) (fx- eff-len k)))
+                          (tail   (%tail-after-rightmost-anchor anchor no-think-suffix)))
+                     (if (and (pair? tail) (fx<= (length tail) 8))
+                       tail
+                       (try-k (fx- k 1))))))))))))))
 
 ;; Synchronize `PreWiredExpertSlabDriver.` to the formally proven phase-stratified
 ;; certificate rank (`ECT-1`), returning the applied rank (`0 | 1 | 2`).

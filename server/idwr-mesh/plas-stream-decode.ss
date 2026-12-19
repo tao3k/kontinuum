@@ -49,11 +49,11 @@
         :tao3k/kontinuum/runtime/wavefront/features/wavefront-runtime/runtime
         :tao3k/kontinuum/runtime/wavefront/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/types
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/types
                  make-stability-step-evidence)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
                  detect-periodic-token-tail?)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects
                  stability-wavefront-bridge?
                  stability-bridge-step-wave!
                  stability-bridge-commit-partial-wave!

@@ -22,6 +22,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
         :tao3k/kontinuum/server/delimited-control/control-plane
+        :tao3k/kontinuum/server/delimited-control/reasoning-parser
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!))
 
 (export
@@ -33,7 +34,9 @@
   delimited-token-streamer-sealed?
   make-delimited-token-streamer
   with-token-stream-handler
+  with-delimited-reasoning-stream!
   idwr-eff-emit-piece!
+  idwr-eff-emit-typed-piece!
   idwr-eff-emit-chunk-pieces!
   idwr-eff-stream-decode-with!
   idwr-eff-stream-decode!
@@ -64,15 +67,29 @@
     #t #f))
 
 (.def (DelimitedTokenStreamer. self [EpistemicEngine.])
-  engine-id:   'delimited-token-streamer
-  role:        'algebraic-token-stream-emitter
-  stream-tag:  #f
-  emit-cb-box: #f)
+  engine-id:        'delimited-token-streamer
+  role:             'algebraic-token-stream-emitter
+  stream-tag:       #f
+  emit-cb-box:      #f
+  typed-cb-box:     #f)
 
 (def (make-delimited-token-streamer)
   (.o (:: @ DelimitedTokenStreamer.)
-    stream-tag:  (make-continuation-prompt-tag 'idwr-token-stream)
-    emit-cb-box: (make-atomic-box #f)))
+    stream-tag:   (make-continuation-prompt-tag 'idwr-token-stream)
+    emit-cb-box:  (make-atomic-box #f)
+    typed-cb-box: (make-atomic-box #f)))
+
+;; Fiber-local SRFI-226 dynamic stream sink (strictly per-fiber / per-tenant isolated;
+;; ZERO shared mutable callback slot across concurrent multi-tenant fibers!).
+(def current-delimited-typed-sink (make-parameter #f))
+
+;; Unified SRFI-226 typed piece emitter (`kind`: `'reasoning | 'content`):
+;; dispatches strictly to the calling fiber's isolated SRFI-226 delimited prompt!
+(def (idwr-eff-emit-typed-piece! streamer kind step-idx tok-id piece-str)
+  (let ((tcb (current-delimited-typed-sink)))
+    (if (procedure? tcb)
+      (tcb kind step-idx tok-id piece-str)
+      (idwr-eff-emit-piece! streamer step-idx tok-id piece-str))))
 
 ;; Tail-resumptive + abort-only delimited-continuation effect (`idwr-eff-emit-piece!`):
 ;;   - Normal token resume executes inline in O(1) (~100 ns, ZERO stack capture!).
@@ -131,6 +148,73 @@
               (value           . ,res))))
         (finally
           (atomic-box-set! cb-box prev-cb))))))
+
+;; Multi-Tenant Per-Fiber SRFI-226 Delimited-Control + Single-Word 60-Bit SRFI-230
+;; Wait-Free Atomic Reasoning Stream Handler:
+;;   - Allocates a FRESH per-stream SRFI-226 continuation prompt tag (`stag`) and binds
+;;     `current-delimited-typed-sink` strictly fiber-locally (`0` shared mutable boxes,
+;;     `0` cross-tenant interference under concurrent Actor / distributed multiplexing!).
+;;   - Drives Kontinuum's compiled `:gerbil-parser` `streaming-reasoning-parser` in O(1).
+;;   - On client disconnect, sets SRFI-230 60-bit cancel bit via hardware CAS and fires
+;;     `abort-current-continuation` on this stream's isolated `stag`, unwinding ONLY this
+;;     stream into `(finally close!)` with ZERO collateral impact on sibling tenants!
+(def (with-delimited-reasoning-stream!
+       _streamer
+       (parser : streaming-reasoning-parser)
+       on-reasoning!
+       on-content!
+       on-disconnect!
+       thunk)
+  (let* ((stag     (make-continuation-prompt-tag 'idwr-tenant-reasoning-stream))
+         (emitted  0)
+         (nonempty 0)
+         (stopped? #f)
+         (pieces-rev '()))
+    (let ((abort-now!
+            (lambda (step)
+              (reasoning-parser-cancel! parser)
+              (set! stopped? #t)
+              (on-disconnect! step)
+              (abort-current-continuation
+                stag
+                `((stopped-early   . #t)
+                  (pieces-emitted  . ,emitted)
+                  (nonempty-pieces . ,nonempty)
+                  (pieces          . ,(reverse pieces-rev)))))))
+      (let ((typed-cb
+              (lambda (kind step tid piece)
+                (when (reasoning-parser-cancelled? parser)
+                  (abort-now! step))
+                (set! emitted (fx+ emitted 1))
+                (let-values (((r-del c-del) (reasoning-parser-feed-piece! parser kind piece)))
+                  (when (fx> (string-length r-del) 0)
+                    (set! nonempty (fx+ nonempty 1))
+                    (unless (on-reasoning! step tid r-del)
+                      (abort-now! step)))
+                  (when (fx> (string-length c-del) 0)
+                    (set! nonempty (fx+ nonempty 1))
+                    (set! pieces-rev (cons c-del pieces-rev))
+                    (unless (on-content! step tid c-del)
+                      (abort-now! step)))))))
+        (parameterize ((current-delimited-typed-sink typed-cb))
+          (let ((res (call-with-continuation-prompt
+                       thunk
+                       stag
+                       (lambda (aborted) aborted))))
+            (if stopped?
+              res
+              (begin
+                (let-values (((r-fin c-fin) (reasoning-parser-finalize! parser)))
+                  (when (fx> (string-length r-fin) 0)
+                    (on-reasoning! emitted 0 r-fin))
+                  (when (fx> (string-length c-fin) 0)
+                    (set! pieces-rev (cons c-fin pieces-rev))
+                    (on-content! emitted 0 c-fin)))
+                `((stopped-early   . #f)
+                  (pieces-emitted  . ,emitted)
+                  (nonempty-pieces . ,nonempty)
+                  (pieces          . ,(reverse pieces-rev))
+                  (value           . ,res))))))))))
 
 ;; O(1)-space last element helper (avoids allocating a full reversed prompt-ids list).
 (def (%list-last-or xs fallback)
@@ -214,17 +298,26 @@
          (rh     (current-reasoning-piece-handler)))
     (atomic-box-update! (.@ plane max-active-big-box) (lambda (cur) (max cur 1)))
     (try
-      (let lp ()
-        (let ((ev (remote-moe-full-stream-next! h)))
-          (cond
-            ((eq? (car ev) 'token)
-             (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev))
-             (lp))
-            ((eq? (car ev) 'reasoning)
-             (if (procedure? rh)
-               (unless (rh (cadr ev) (caddr ev) (cadddr ev)) (lp))
-               (begin (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev)) (lp))))
-            (else (cdr ev)))))
+      (let ((use-typed? (procedure? (current-delimited-typed-sink))))
+        (let lp ()
+          (let ((ev (remote-moe-full-stream-next! h)))
+            (cond
+              ((eq? (car ev) 'token)
+               (if use-typed?
+                 (idwr-eff-emit-typed-piece! streamer 'content (cadr ev) (caddr ev) (cadddr ev))
+                 (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev)))
+               (lp))
+              ((eq? (car ev) 'reasoning)
+               (cond
+                 (use-typed?
+                  (idwr-eff-emit-typed-piece! streamer 'reasoning (cadr ev) (caddr ev) (cadddr ev))
+                  (lp))
+                 ((procedure? rh)
+                  (unless (rh (cadr ev) (caddr ev) (cadddr ev)) (lp)))
+                 (else
+                  (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev))
+                  (lp))))
+              (else (cdr ev))))))
       (finally
         (remote-moe-full-stream-close! h)))))
 

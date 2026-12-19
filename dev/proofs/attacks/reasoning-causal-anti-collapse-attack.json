@@ -1,0 +1,91 @@
+{
+  "suite": "reasoning-causal-anti-collapse-safety",
+  "lean_proof": "dev/proofs/lean/ReasoningCausalAntiCollapseSafety.lean",
+  "quint_spec": "dev/proofs/quint/reasoning-causal-anti-collapse/reasoning_causal_anti_collapse_spec.qnt",
+  "attacks": [
+    {
+      "name": "template-increment-skeleton-loop-high-uniq16",
+      "category": "temporal-causality-skeleton-novelty",
+      "scenario": "Abliterated model emits L1-s29-s30-s31 or ### 4 -> ### 5 -> ### 6 with uniq16 >= 6 so token-only repetition detectors see zero exact duplicate IDs.",
+      "expected_refutation": "Structural digit-stripped skeleton digest flags causal stagnation immediately without relying on exact token-ID match."
+    },
+    {
+      "name": "healthy-novel-causal-clause-false-stagnation",
+      "category": "temporal-causality-skeleton-novelty",
+      "scenario": "Distinct technical prose clauses with novel exact and skeleton digests.",
+      "expected_refutation": "clauseCausallyStagnant returns false and advances known causal knowledge |K_r|."
+    },
+    {
+      "name": "conformal-provenance-60bit-fixnum-overflow",
+      "category": "think-risk-semiring",
+      "scenario": "Maximal epoch=4095, cutPos=65535, risk=2^32-1 packed into provenance word.",
+      "expected_refutation": "Packed provenance strictly stays below 2^60 (unboxed 64-bit Gambit fixnum, zero bignum heap allocation) with lossless unpack."
+    },
+    {
+      "name": "tropical-risk-otimes-wraparound",
+      "category": "think-risk-semiring",
+      "scenario": "Accumulating risk near 2^32-1 attempts integer wraparound to low risk.",
+      "expected_refutation": "Saturating tropical addition clamps cleanly at riskTop32 and preserves monotonicity."
+    },
+    {
+      "name": "lyapunov-false-excision-on-creative-discovery",
+      "category": "lineage-knowledge-lyapunov",
+      "scenario": "Model discovers a genuinely new causal clause (|K_r| increases) while temporary surface hardness rises.",
+      "expected_refutation": "Knowledge-stratified lexicographic potential strictly decreases in coordinate 1 (kMax - |K_r|), admitting creative leaps with zero false damping."
+    },
+    {
+      "name": "lyapunov-permits-zero-knowledge-plateau",
+      "category": "lineage-knowledge-lyapunov",
+      "scenario": "Repeated paraphrasing keeps |K_r| constant while stall hardness and loop core fail to shrink.",
+      "expected_refutation": "Lexicographic Lyapunov rejects the step as stalled and escalates continuous damping."
+    },
+    {
+      "name": "stale-think-ban-poisons-answer-phase",
+      "category": "lineage-axiom-ban-rehabilitation",
+      "scenario": "A token damped inside <think> stays banned after </think> closes and corrupts Answer CJK syntax.",
+      "expected_refutation": "Phase transition calls axiom-store-retract-premise! incrementing premise version so stale think-phase bans rehabilitate to inactive immediately."
+    },
+    {
+      "name": "healthy-stream-nonzero-logit-perturbation",
+      "category": "evidence-confidence-gradient",
+      "scenario": "Active wave has zero open defeaters and non-negative causal confidence gradient.",
+      "expected_refutation": "Governor outputs exact 0.0 damping delta, preserving 100% unmodified model distribution on healthy prose."
+    },
+    {
+      "name": "sustained-skeleton-loop-under-damped",
+      "category": "evidence-confidence-gradient",
+      "scenario": "Template-incrementing skeleton loop persists past conformal risk escalation threshold.",
+      "expected_refutation": "Governor escalates bounded continuous damping to 7.5 nats while keeping OOD tokens unconditionally rejected."
+    },
+    {
+      "name": "adjacent-wave-regime-flapping",
+      "category": "evolution-anti-oscillation-hysteresis",
+      "scenario": "Escape controller attempts to flip damping regime on consecutive waves (deltaWave = 1 < cooldown = 2).",
+      "expected_refutation": "Lineage hysteresis gate blocks adjacent-wave flapping, keeping entropy EWMA smooth."
+    },
+    {
+      "name": "sub-margin-micro-jitter-escalation",
+      "category": "evolution-anti-oscillation-hysteresis",
+      "scenario": "Sub-margin risk delta (50 < 200 milli-nats) attempts premature regime transition.",
+      "expected_refutation": "Hysteresis margin guard rejects sub-margin noise."
+    },
+    {
+      "name": "reasoning-governor-adds-gpu-wave-or-runtime-cycle",
+      "category": "architectural-layer-conservation",
+      "scenario": "Anti-collapse reasoning hook attempts an extra forward GPU pass or imports runtime/* inside reasoning/*.",
+      "expected_refutation": "Zero extra GPU waves and strict cycle-free reasoning -> runtime dependency DAG."
+    },
+    {
+      "name": "abliterated-8nat-attractor-traps-5500-damping-or-eos-hijacks-escape",
+      "category": "adaptive-abliterated-basin-escape",
+      "scenario": "Abliterated model on sensitive prompt produces an 8.04-nat induction-head spike with <eos> as runner-up; legacy 5.5-nat damping fails or selects <eos>, truncating response at 9-19 chars.",
+      "expected_refutation": "Adaptive 14.0-nat confirmed-attractor repulsion lifts cleanly to fluent non-EOS runner-up while strictly excluding stop/EOS tokens from escape substitution."
+    },
+    {
+      "name": "single-wave-ttl-snapback-and-lifetime-max-escapes-guillotine",
+      "category": "decaying-repulsion-and-rehabilitation",
+      "scenario": "1-wave ttl lets induction head snap back on wave t+1, burning lifetime max_escapes=8 in 26 waves and truncating answer at 39-60 chars.",
+      "expected_refutation": "Axiom-conditioned decaying repulsion (14->7->4.5->2.5->0) breaks snap-back while causal clause novelty rehabilitates stale penalties and resets consecutive stall counters."
+    }
+  ]
+}

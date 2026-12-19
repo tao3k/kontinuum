@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yuanxu Feature Types & Scope Contract for `(dynamical-stability +cjk-stability)`
-;;; (`runtime/dynamical-stability/features/cjk-stability/types.ss`, `SB-34b`).
+;;; (`reasoning/causal-stability/features/cjk-stability/types.ss`, `SB-34b`).
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `Any`.
 

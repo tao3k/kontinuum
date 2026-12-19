@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: CJK-Aware Dual-Band & Clause-Cadence Stability Observer
-;;; (`runtime/dynamical-stability/features/cjk-stability/objects.ss`, `SB-34b`).
+;;; (`reasoning/causal-stability/features/cjk-stability/objects.ss`, `SB-34b`).
 ;;;
 ;;; Composes cleanly over shared `Std.Cjk` (`std/cjk/objects.ss`) and
 ;;; `Runtime.DynamicalStability` (`speculative-loop-veto`) with ZERO model-specific
@@ -28,7 +28,7 @@
                  dynamical-stability-desc-cjk-clause-max-period
                  dynamical-stability-desc-cjk-clause-min-span
                  dynamical-stability-desc-cjk-density-threshold-pct)
-        :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
         "types.ss")
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -660,7 +660,7 @@
 (def CjkStabilityExports
   (.o (feature := 'dynamical-stability-cjk-stability)
       (implementation := 'poo-cjk-clause-and-dual-band-stability-feature)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/interface)
       (cjk-stability-prototype := CjkStability.)
       (policy-prototype := CjkStabilityPolicy.)
       (cjk-codec := CjkTextCodec.)

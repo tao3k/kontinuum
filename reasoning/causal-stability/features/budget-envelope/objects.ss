@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: Fail-Closed Dimensionless Budget Envelope & GDN/Post-Norm Hygiene
-;;; (`runtime/dynamical-stability/features/budget-envelope/objects.ss`, `ADS-1` & `ADS-8`).
+;;; (`reasoning/causal-stability/features/budget-envelope/objects.ss`, `ADS-1` & `ADS-8`).
 ;;;
 ;;; Bound 1-to-1 with Lean 4 `AbliteratedDynamicalStabilityAndDampingSafety.lean`:
 ;;;   - `ADS-1a..1d`: Strict two-sided GDN spectral contraction band (`0 < rhoMin <= rho <= rhoMax < 1024`)
@@ -29,7 +29,7 @@
                  dynamical-stability-desc-max-loop-periods
                  dynamical-stability-desc-max-total-steps
                  dynamical-stability-desc-d-base-healthy-floor)
-        :tao3k/kontinuum/runtime/dynamical-stability/types)
+        :tao3k/kontinuum/reasoning/causal-stability/types)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -214,7 +214,7 @@
 (def BudgetEnvelopeExports
   (.o (feature := 'dynamical-stability-budget-envelope)
       (implementation := 'fail-closed-dimensionless-ads8-budget-lattice)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/interface)
       (budget-prototype := DynamicStabilityBudget.)
       (proto->budget := proto->dynamic-stability-budget)
       (admissible? := admissible-dynamic-stability-budget?)

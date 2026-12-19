@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Top-Level POO Module & C4 Mixin Assembler for `Runtime.DynamicalStability`
-;;; (`runtime/dynamical-stability/objects.ss`, `ADS-1..ADS-9`).
+;;; (`reasoning/causal-stability/objects.ss`, `ADS-1..ADS-9`).
 ;;;
 ;;; Zero-Overhead Opt-In Design (`ADS-9`):
 ;;;   - Standard models NEVER mix `EnableDynamicalStability` and pay `0` runtime overhead.
@@ -13,14 +13,14 @@
 ;;;     all 5 orthogonal stability capabilities.
 
 (import (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/phase-governor/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/novelty-conservation/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/scoped-endorser/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/phase-governor/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/scoped-endorser/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))
 

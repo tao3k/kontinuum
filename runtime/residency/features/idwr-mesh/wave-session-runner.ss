@@ -20,6 +20,7 @@
 ;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO second feature system.
 
 (import :std/sync/concurrent
+        (only-in :std/string/utf8 utf8->string)
         (only-in :clan/poo/object .@ object?)
         (only-in :tao3k/kontinuum/std/cjk/objects cjk-utf8-token-flags)
         (only-in :tao3k/kontinuum/profiles/inference/objects
@@ -77,7 +78,9 @@
                  epistemic-session-mtp-roi-admissible?)
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-decode-wave-admit?)
-        "./full-rt-feature-assembly.ss")
+        "./full-rt-feature-assembly.ss"
+        (only-in "./worker-acceleration-telemetry.ss"
+                 worker-set-live-causal-stats!))
 
 (export
   full-rt-wave-session-ensure!
@@ -155,6 +158,39 @@
                       (let-values (((cb cl) (cln raw rlen)))
                         (cjk-utf8-token-flags cb cl))
                       (cjk-utf8-token-flags raw rlen)))))))))
+
+;; Stateful UTF-8 byte-reassembling piece decoder for live `Reasoning` clause observation.
+;; Handles split multi-byte CJK BPE pieces cleanly with zero extra GPU work.
+(def (%make-rt-tok-piece-str-fn rt-opt)
+  (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
+       (let ((tok (vector-ref rt-opt 3))
+             (cln (vector-ref rt-opt 6))
+             (raw (make-u8vector 128 0))
+             (acc (make-u8vector 128 0))
+             (alen 0))
+         (and tok
+              (lambda (tid)
+                (let ((rlen (tok-decode-piece-into-u8! tok tid raw)))
+                  (if (fx<= rlen 0)
+                    ""
+                    (let-values (((src slen)
+                                  (if (procedure? cln)
+                                    (cln raw rlen)
+                                    (values raw rlen))))
+                      (let ((n (fxmin slen (fx- 128 alen))))
+                        (when (fx> n 0)
+                          (subu8vector-move! src 0 n acc alen)
+                          (set! alen (fx+ alen n)))
+                        (if (fx<= alen 0)
+                          ""
+                          (with-catch
+                            (lambda (_e)
+                              (when (fx>= alen 64) (set! alen 0))
+                              "")
+                            (lambda ()
+                              (let ((s (utf8->string acc 0 alen)))
+                                (set! alen 0)
+                                s)))))))))))))
 
 (def (%resolve-profile-obj profile-id-opt)
   (cond
@@ -436,6 +472,19 @@
 
 ;; Run a greedy live streaming turn through `EpistemicWaveSession` (`pb-session-step!`).
 ;; Returns `(vector emitted waves draft-proposed draft-accepted elapsed-ms)` —
+(def (%str-has-nonws? s)
+  (if (not (string? s))
+    #f
+    (let ((n (string-length s)))
+      (let lp ((i 0))
+        (if (fx>= i n)
+          #f
+          (let ((c (string-ref s i)))
+            (if (or (char=? c #\space) (char=? c #\newline)
+                    (char=? c #\return) (char=? c #\tab))
+              (lp (fx+ i 1))
+              #t)))))))
+
 ;; matching `full-rt-rpc.ss`'s telemetry contract.
 (def (full-rt-wave-session-run-stream!
        prog tenc tjb-opt
@@ -464,6 +513,7 @@
          (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
          (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
          (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
+         (cac   (.@ FullRtWorkerFeatures. causal-anti-collapse))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
          (cobs  (and stab (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)))
          (hring (and stab (%full-rt-ensure-horizon-ring! prog)))
@@ -483,14 +533,19 @@
                   -1))
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
+         (cgov  (and stab ((.@ cac create-session) in-think?)))
+         (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
-         (forced-closed? #f)
-         (ans-emitted    0)
+         (forced-closed?    #f)
+         (ans-emitted       0)
+         (ans-nonws-emitted 0)
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
-    ((.@ jl pb-set-escape-directive!) ws '() 0 -1)
+    ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
     ((.@ jl pb-set-post-close-ban-toks!) ws (if in-think? '() pc-bans))
+    ((.@ jl pb-set-eos-exclude-toks!) ws eos-ids)
+    ((.@ jl pb-set-in-think-eos-redirect!) ws (if in-think? close-think-tok -1))
     (beg! ws)
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
@@ -559,68 +614,122 @@
                                        (rec?   (or sad?
                                                    (stability-loop-evidence-sound?
                                                      per? fresh? exh? d-obs 6 uniq16 6)))
-                                       (prog?  (and (not per?) (or (fx< emitted 16) (fx>= uniq16 6))))
+                                       ;; Step top-level 4-stratum Reasoning Causal Anti-Collapse Governor
+                                       ;; (temporal-causality + evidence + lineage + evolution, 0 extra GPU waves).
+                                       (att-tk (if (pair? sad-tk) (car sad-tk)
+                                                 (if (fx> n-acc 0) (s32vector-ref acc 0) -1)))
+                                       ;; Feed live silicon `LogitEntropySensor` margin into Two-Tier POO adaptive delta.
+                                       (sil-mm (if (logit-entropy-sensor? sens)
+                                                 (let* ((st (logit-entropy-sensor-stats sens))
+                                                        (p  (and (pair? st) (assq 'last-wave-min-margin st))))
+                                                   (if (and p (real? (cdr p))) (exact->inexact (cdr p)) -1.0))
+                                                 -1.0))
+                                       (cverd  (and cgov ((.@ cac step-wave!) cgov (or per? rec?) hard? uniq16 att-tk
+                                                          silicon-min-margin: sil-mm)))
+                                       (c-stag?  (and cverd ((.@ cac verdict-stagnant?) cverd)))
+                                       (c-skel?  (and cverd ((.@ cac verdict-skeleton-loop?) cverd)))
+                                       (c-close? (and cverd ((.@ cac verdict-close-think?) cverd)))
+                                       (c-hstop? (and cverd ((.@ cac verdict-unrecoverable-stop?) cverd)))
+                                       (c-delta  (if cverd ((.@ cac verdict-damping-delta) cverd) 14.0))
+                                       (c-dtoks  (if cverd ((.@ cac verdict-active-damped-toks) cverd) '()))
+                                       (c-sub    (if cverd ((.@ cac verdict-subspace-ban-toks) cverd) '()))
+                                       (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
+                                       (_pub-cs  (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
+                                       (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
                                        (spec0  (fxmax 0 (fx- n-acc 1)))
-                                       ;; `SB-51..52`: Feed early saddle onset (`sper = 1`) into Tier-1 escape
-                                       ;; (`forward-span-mask-and-ban`) BEFORE escalating to Tier-2 hard-stop!
                                        (esc-n0 esc-used)
-                                       (sper-ev (if (and hard? (fx>= esc-n0 2)) (fxmax 3 sper0) (if rec? 1 0)))
+                                       ;; Feed phase-governor only on sustained un-rehabilitated stalls so
+                                       ;; transient abliterated-well escapes never burn lifetime max_escapes=8
+                                       ;; and truncate healthy multi-paragraph responses at 1-2 lines.
+                                       (sustained-rec? (or hard? c-hstop? (and (or rec? c-skel?) (fx>= c-stalls 2))))
+                                       ;; Inside `<think>`, sustained loops transition to Answer via `close-think-tok`
+                                       ;; rather than tripping turn-level stability halt (`stab.stopped?`).
+                                       (sper-ev (if (or c-hstop? (and hard? (not in-think?) (fx>= c-stalls 3)))
+                                                  (fxmax 3 sper0)
+                                                  (if sustained-rec? 1 0)))
                                        (ev     ((.@ ds make-evidence)
                                                 #f                  ;; legal-close?
                                                 #f                  ;; eos-hazard-active?
-                                                exh?                ;; innovation-exhausted? (real sensor!)
-                                                rec?                ;; centered-recurrence?
-                                                prog?               ;; ast-cursor-advanced? (real lexical diversity!)
+                                                exh?                ;; innovation-exhausted?
+                                                sustained-rec?      ;; centered-recurrence?
+                                                prog?               ;; ast-cursor-advanced?
                                                 sper-ev             ;; sustained-loop-periods
                                                 emitted             ;; recurrence-origin
                                                 #t))                ;; has-matching-gdn-snap?
                                        (rcpt   ((.@ ds step-wave!)
                                                 stab ev
                                                 d-obs: d-obs
-                                                periodic-draft-span?: per?
+                                                periodic-draft-span?: (or per? c-skel?)
                                                 raw-draft-len: spec0))
                                        (reg    ((.@ ds receipt-regime) rcpt))
-                                       (esc?   (or (eq? reg 'rollback-excise-and-ban)
+                                       (esc?   (or per? rec? c-skel? c-stag?
+                                                   (eq? reg 'rollback-excise-and-ban)
                                                    (eq? reg 'forward-span-mask-and-ban)))
-                                       (ood-exh? ((.@ jl pb-escape-ood-exhausted?) ws))
-                                       ;; Only halt on OOD exhaustion when a confirmed hard/periodic loop cannot escape.
-                                       (stop?  (or (eq? reg 'clean-stop-graceful)
-                                                   (eq? reg 'clean-stop-with-closure)
-                                                   (and ood-exh? (not in-think?)
-                                                        (or hard? per? (fx>= esc-n0 2)))
-                                                   (and hard? (not esc?))))
-                                       (veto?  (or per? stop? esc? ood-exh?))
+                                       ;; Halt ONLY on verified unrecoverable causal collapse (zero novel clauses
+                                       ;; across >= 5 consecutive hard stalls + high conformal risk), never on
+                                       ;; single-wave OOD/margin spikes or recoverable transient escapes.
+                                       (stop?  (if cgov
+                                                 c-hstop?
+                                                 (or (eq? reg 'clean-stop-graceful)
+                                                     (eq? reg 'clean-stop-with-closure)
+                                                     (and hard? (not esc?)))))
+                                       (veto?  (or per? c-skel? stop? esc?))
                                        (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
                                   (when (and veto? (fx> (fx- n-acc cap-n) 0))
                                     ;; Rewind observer in lockstep with KV/DFlash so dropped tokens never cascade.
                                     ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
-                                  (if (or esc? (and ood-exh? in-think? (fx>= close-think-tok 0)))
-                                    (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
-                                           ;; Inside thinking, let continuous damping escape first; only force
-                                           ;; closing delimiter if loop persists (`esc-n0 >= 2`) or OOD-exhausted.
-                                           (ftok  (if (and in-think?
-                                                           (or ood-exh? (fx>= esc-n0 2))
-                                                           (fx>= close-think-tok 0)
-                                                           (not (memv close-think-tok ban-l)))
-                                                    close-think-tok
-                                                    -1)))
+                                  (if (or esc? (pair? c-sub))
+                                    (let* ((base-ban (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
+                                           (ng-esc   ((.@ cjkf ngram-breaker-tokens) cobs))
+                                           (b1       (if (pair? ng-esc) (append base-ban ng-esc) base-ban))
+                                           (b2       (if (pair? c-dtoks) (append b1 c-dtoks) b1))
+                                           ;; Merge multi-token subspace attractor core (strictly excluding EOS & close-think).
+                                           (b3       (if (pair? c-sub)
+                                                       (let filt ((xs c-sub) (acc-b b2))
+                                                         (if (null? xs)
+                                                           acc-b
+                                                           (let ((tk (car xs)))
+                                                             (if (or (memv tk eos-ids)
+                                                                     (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
+                                                                     (memv tk acc-b))
+                                                               (filt (cdr xs) acc-b)
+                                                               (filt (cdr xs) (cons tk acc-b))))))
+                                                       b2))
+                                           (ban-l    b3)
+                                           (eff-ttl  (if (pair? c-sub)
+                                                       ((.@ cac policy-subspace-ttl))
+                                                       1))
+                                           (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
+                                           ;; Inside thinking, let adaptive basin repulsion escape first; only force
+                                           ;; closing delimiter when Reasoning conformal risk confirms sustained think loop.
+                                           (ftok     (if (and in-think?
+                                                              (or c-close? (fx>= c-stalls 3))
+                                                              (fx>= close-think-tok 0)
+                                                              (not (memv close-think-tok ban-l)))
+                                                       close-think-tok
+                                                       -1)))
                                       (set! esc-used (fx+ esc-n0 1))
                                       (when (fx>= ftok 0)
                                         (set! forced-closed? #t))
-                                      ;; Minimal-perturbation single-step bifurcation (`|ban| = 1, ttl = 1`).
-                                      ((.@ jl pb-set-escape-directive!) ws ban-l 1 ftok))
-                                    ;; `SB-54a` + `SB-55a`: Proactive zero-extra-wave 4-gram induction-head follower breaker
-                                    ;; combining intra-turn 256-tok window + session-persistent O(1) 2048-slot horizon ring
-                                    ;; (catches shifting-prefix, p>256 long-paragraph, AND 100/1000-turn Groundhog-Day loops!).
+                                      ;; Adaptive basin-depth continuous repulsion (`delta` up to 14.0 nats, non-EOS safe).
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l eff-ttl ftok eff-d))
+                                    ;; Proactive 4-gram induction-head + horizon ring + axiom-conditioned decaying
+                                    ;; repulsion (`7.5` nats for confirmed repeating 4-grams/horizon hits so
+                                    ;; multi-token `4.5..7.0`-nat attractors break before turning into period loops;
+                                    ;; strictly `0.0` on healthy non-repeating prose).
                                     (begin
                                       (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
                                       (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
                                              (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
-                                             (all-sb (cond ((null? hr-ban) ng-ban)
+                                             (s0     (cond ((null? hr-ban) ng-ban)
                                                            ((null? ng-ban) hr-ban)
-                                                           (else (append ng-ban hr-ban)))))
-                                        (when (pair? all-sb)
-                                          ((.@ jl pb-set-soft-ban-toks!) ws all-sb)))))
+                                                           (else (append ng-ban hr-ban))))
+                                             (all-sb (if (pair? c-dtoks) (append c-dtoks s0) s0))
+                                             (s-del  (if (pair? s0)
+                                                       (flmax 7.5 c-delta)
+                                                       c-delta)))
+                                        (when (and (pair? all-sb) (fl> s-del 0.0))
+                                          ((.@ jl pb-set-soft-ban-toks!) ws all-sb s-del)))))
                                   (when (fx> cap-n 1)
                                     ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
                                   (when veto?
@@ -657,38 +766,79 @@
                           (when stab
                             ((.@ ds advance-egress!) stab em))
                           (if stop-by-stability?
-                            (begin
-                              (fls! ws)
-                              (when ((.@ jl trace-jit?) tjb-opt)
-                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
-                              (vector em (fx+ waves 1) next-dp next-da
-                                      (flmax 0.01 (fl- (%now-ms) t0))))
+                            (if (and in-think? (fx>= close-think-tok 0) (fx< (fx+ em 2) max-tokens))
+                              (begin
+                                (set! in-think? #f)
+                                (set! forced-closed? #t)
+                                ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                                (when cgov ((.@ cac on-phase-exit!) cgov))
+                                (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
+                                  (when (pair? eff-pc)
+                                    ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc)))
+                                (emit-token! close-think-tok)
+                                (flush-wave!)
+                                (when stab ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                (lp close-think-tok (fx+ em 1) (fx+ waves 1) next-dp next-da))
+                              (begin
+                                (fls! ws)
+                                (when ((.@ jl trace-jit?) tjb-opt)
+                                  ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (vector em (fx+ waves 1) next-dp next-da
+                                        (flmax 0.01 (fl- (%now-ms) t0)))))
                             (lp (s32vector-ref acc (fx- eff-n 1))
                                 em (fx+ waves 1) next-dp next-da)))
                         (let ((tk (s32vector-ref acc i)))
                           (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
                             (set! in-think? #f)
-                            (let ((eff-pc (if (and forced-closed? (fx= ans-emitted 0) (pair? eos-ids))
+                            ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                            ;; Surgically rehabilitate all stale think-phase bans across phase boundary.
+                            (when cgov ((.@ cac on-phase-exit!) cgov))
+                            ;; Arm structural empty-answer EOS barrier until >= 8 non-whitespace Answer
+                            ;; tokens are emitted so `\n\n<eos>` right after `</think>` / `<channel|>` never
+                            ;; collapses the turn to an empty answer.
+                            (let ((eff-pc (if (and (fx< ans-nonws-emitted 8) (pair? eos-ids))
                                             (append pc-bans eos-ids)
                                             pc-bans)))
                               (when (pair? eff-pc)
                                 ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc))))
                           (if (memv tk eos-ids)
+                            (if (and in-think? (fx>= close-think-tok 0) (fx< (fx+ em 2) max-tokens))
+                              ;; Never terminate with `closed=False, hanzi=0` on premature `<eos>` inside `<think>`:
+                              ;; close `<think>` cleanly, rehabilitate think-phase bans, and continue into Answer!
+                              (begin
+                                (set! in-think? #f)
+                                (set! forced-closed? #t)
+                                ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                                (when cgov ((.@ cac on-phase-exit!) cgov))
+                                (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
+                                  (when (pair? eff-pc)
+                                    ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc)))
+                                (emit-token! close-think-tok)
+                                (flush-wave!)
+                                (when stab ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                (lp close-think-tok (fx+ em 1) (fx+ waves 1) next-dp next-da))
+                              (begin
+                                (flush-wave!)
+                                (when stab
+                                  ((.@ ds advance-egress!) stab em))
+                                (fls! ws)
+                                (when ((.@ jl trace-jit?) tjb-opt)
+                                  ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (vector em (fx+ waves 1) next-dp next-da
+                                        (flmax 0.01 (fl- (%now-ms) t0)))))
                             (begin
-                              (flush-wave!)
-                              (when stab
-                                ((.@ ds advance-egress!) stab em))
-                              (fls! ws)
-                              (when ((.@ jl trace-jit?) tjb-opt)
-                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
-                              (vector em (fx+ waves 1) next-dp next-da
-                                      (flmax 0.01 (fl- (%now-ms) t0))))
-                            (begin
-                              (when (and (not in-think?)
-                                         (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
-                                (when (and forced-closed? (fx= ans-emitted 0))
-                                  ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans))
-                                (set! ans-emitted (fx+ ans-emitted 1)))
+                              ;; Feed emitted token ID + decoded clause piece into Reasoning Causal Anti-Collapse Governor.
+                              (when cgov ((.@ cac observe-token!) cgov tk))
+                              (let ((pc (if tok-piece-fn (tok-piece-fn tk) "")))
+                                (when (and (not in-think?)
+                                           (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
+                                  (set! ans-emitted (fx+ ans-emitted 1))
+                                  (when (or (not tok-piece-fn) (%str-has-nonws? pc))
+                                    (set! ans-nonws-emitted (fx+ ans-nonws-emitted 1))
+                                    (when (fx= ans-nonws-emitted 8)
+                                      ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans))))
+                                (when (and cgov (fx> (string-length pc) 0))
+                                  ((.@ cac observe-piece!) cgov pc)))
                               (emit-token! tk)
                               (if (or (broken-fn) (stop-check-fn))
                                 (begin

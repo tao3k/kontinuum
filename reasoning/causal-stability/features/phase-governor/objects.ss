@@ -16,8 +16,8 @@
 ;;;               hard breaker + zero-extra-wave deterministic delimiter closure trailer).
 
 (import (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -288,7 +288,7 @@
 (def PhaseGovernorExports
   (.o (feature := 'dynamical-stability-phase-governor)
       (implementation := 'centered-recurrence-two-tier-well-founded-governor)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/phase-governor/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/phase-governor/interface)
       (governor-prototype := PhaseGovernor.)
       (make-ring := create-centered-spectral-ring)
       (observe-ring! := centered-spectral-ring-observe!)

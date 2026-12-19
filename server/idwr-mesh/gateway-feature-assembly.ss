@@ -25,7 +25,7 @@
                    (Feature ProtocolRegistryFeature))
         (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/interface
                    (Feature AscentGovernanceFeature))
-        (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface
+        (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/interface
                    (Feature DynamicalStabilityFeature)))
 
 (export

@@ -14,15 +14,15 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-ser
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/interface
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/phase-governor/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/novelty-conservation/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/scoped-endorser/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/objects
+        :tao3k/kontinuum/reasoning/causal-stability/interface
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/phase-governor/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/scoped-endorser/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects)
 
 (export dynamical-stability-test)
 

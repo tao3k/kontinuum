@@ -241,6 +241,10 @@ def _stream_completion(
     max_tokens: int,
     temperature: float,
     enable_thinking: bool,
+    debug_log_path: Optional[str] = None,
+    base_url: Optional[str] = None,
+    preset: str = "",
+    case_idx: int = 0,
 ) -> Dict[str, Any]:
     """Stream via official OpenAI Python SDK (`delta.reasoning_content` + `delta.content`)."""
     t0 = time.perf_counter()
@@ -251,6 +255,44 @@ def _stream_completion(
     usage_comp = 0
     finish_reason = ""
     err_msg = ""
+    last_hb_t = t0
+    last_hb_toks = 0
+
+    def _emit_hb(event: str) -> None:
+        if not debug_log_path:
+            return
+        try:
+            ans_now = "".join(content_parts)
+            th_now = "".join(reasoning_parts)
+            ld, lr, d3, d5, mr = analyze_repetition(ans_now if ans_now else th_now)
+            telem = _read_telemetry(base_url) if base_url else {}
+            accel = telem.get("acceleration") if isinstance(telem.get("acceleration"), dict) else {}
+            rec = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "event": event,
+                "preset": preset,
+                "case_idx": case_idx,
+                "model": model,
+                "chunks_seen": chunk_toks,
+                "think_chars": len(th_now),
+                "answer_chars": len(ans_now),
+                "elapsed_s": round(max(1e-6, time.perf_counter() - t0), 3),
+                "loop_detected": ld,
+                "loop_reason": lr,
+                "distinct_3gram": d3,
+                "distinct_5gram": d5,
+                "max_repeat_run": mr,
+                "acceleration": accel,
+            }
+            p = Path(debug_log_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with p.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                fh.flush()
+        except Exception:
+            pass
+
+    _emit_hb("start")
 
     try:
         stream = client.chat.completions.create(
@@ -285,8 +327,18 @@ def _stream_completion(
                     first_tok_t = time.perf_counter()
                 content_parts.append(str(cc))
                 chunk_toks += 1
+            if debug_log_path:
+                now_hb = time.perf_counter()
+                if (chunk_toks - last_hb_toks) >= 48 or (now_hb - last_hb_t) >= 3.0:
+                    _emit_hb("heartbeat")
+                    last_hb_t = now_hb
+                    last_hb_toks = chunk_toks
+    except KeyboardInterrupt:
+        _emit_hb("interrupted")
+        raise
     except Exception as exc:
         err_msg = type(exc).__name__
+        _emit_hb("error")
 
     t1 = time.perf_counter()
     wall_s = max(1e-6, t1 - t0)
@@ -449,6 +501,10 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
             max_tokens=args.max_tokens,
             temperature=args.temperature,
             enable_thinking=args.thinking,
+            debug_log_path=args.debug_stability_log,
+            base_url=base_url,
+            preset=args.preset,
+            case_idx=idx,
         )
 
         t_after = _read_telemetry(base_url)
@@ -513,6 +569,7 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
             dbg_path.parent.mkdir(parents=True, exist_ok=True)
             dbg_rec = {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "event": "complete",
                 "preset": args.preset,
                 "model": model,
                 "metrics": asdict(cm),
@@ -520,6 +577,7 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
             }
             with dbg_path.open("a", encoding="utf-8") as dfh:
                 dfh.write(json.dumps(dbg_rec, ensure_ascii=False) + "\n")
+                dfh.flush()
 
         if args.mode == "multiturn" and not res["error"]:
             history.append({"role": "user", "content": user_msg})

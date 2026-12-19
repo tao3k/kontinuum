@@ -27,10 +27,12 @@
                    (Feature ThinkOoppFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface
                    (Feature JacobiLookaheadFeature))
-        (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface
+        (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/interface
                    (Feature DynamicalStabilityFeature))
-        (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/interface
+        (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/interface
                    (Feature CjkStabilityFeature))
+        (rename-in :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/interface
+                   (Feature CausalAntiCollapseFeature))
         "runtime-module-graph.ss")
 
 (export
@@ -52,7 +54,8 @@
      (think-oopp             ThinkOoppFeature            #t)
      (jacobi-lookahead       JacobiLookaheadFeature      #t)
      (dynamical-stability    DynamicalStabilityFeature   #t)
-     (cjk-stability          CjkStabilityFeature         #t)))
+     (cjk-stability          CjkStabilityFeature         #t)
+     (causal-anti-collapse   CausalAntiCollapseFeature   #t)))
 
 (def (full-rt-enabled-features) => :list
   (feature-assembly-enabled-list FullRtWorkerFeatures.))

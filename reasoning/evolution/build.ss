@@ -26,6 +26,8 @@
         "workload-feedback-mutator"
         "features/event-driven-wire-guard/types"
         "features/reasoning-sync-governor/types"
+        "features/causal-anti-collapse/types"
+        "features/causal-anti-collapse/policy-spec"
         "types"
         "features/event-driven-wire-guard/objects"
         "features/event-driven-wire-guard/interface"
@@ -39,6 +41,8 @@
         "speculative-mesh"
         "federation-meta-governance"
         "features/reasoning-sync-governor/objects"
+        "features/causal-anti-collapse/objects"
         "objects"
         "features/reasoning-sync-governor/interface"
+        "features/causal-anti-collapse/interface"
         "interface")))

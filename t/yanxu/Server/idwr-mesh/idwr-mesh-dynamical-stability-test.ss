@@ -34,8 +34,8 @@
                  model-profile-abliterated?)
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/worker-acceleration-telemetry
         :tao3k/kontinuum/server/idwr-mesh/features/dynamical-stability/types

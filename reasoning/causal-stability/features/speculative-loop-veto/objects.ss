@@ -3,12 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: Anti-Loop Speculative Acceptance Gate & `B > 1` Partial-Wave Causal Truncation
-;;; (`runtime/dynamical-stability/features/speculative-loop-veto/objects.ss`, `ADS-7`).
+;;; (`reasoning/causal-stability/features/speculative-loop-veto/objects.ss`, `ADS-7`).
 ;;;
 ;;; Architectural Highlights (`ADS-7` × `ADS-9`):
 ;;;   - ZERO modifications to `std/algorithms/suffix-automaton.ss`!
 ;;;   - Uses native POO `(:: self inherited)` C4 composition (`EnableAntiLoopSpeculativeVeto`)
-;;;     to decorate `SuffixTreeDrafter.` cleanly inside `runtime/dynamical-stability/`.
+;;;     to decorate `SuffixTreeDrafter.` cleanly inside `reasoning/causal-stability/`.
 ;;;   - Prevents `RED-NEG-ADS-11` (Suffix-Automaton Death-Loop Turbocharger) by vetoing
 ;;;     speculative drafts (`admittedDraftLen = 0`) whenever a periodic generated tail is active.
 ;;;   - Enforces `ADS-7b` partial-wave causal truncation (`committedEgress <= basePos + haltOffset <= basePos + waveBatch`,
@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ object?)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/runtime/dynamical-stability/types)
+        :tao3k/kontinuum/reasoning/causal-stability/types)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -135,7 +135,7 @@
 (def SpeculativeLoopVetoExports
   (.o (feature := 'dynamical-stability-speculative-loop-veto)
       (implementation := 'poo-decorated-antiloop-suffix-drafter-and-causal-truncation)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/interface)
       (veto-prototype := SpeculativeLoopVeto.)
       (antiloop-drafter := AntiLoopSuffixDrafter.)
       (decorate-drafter := EnableAntiLoopSpeculativeVeto)

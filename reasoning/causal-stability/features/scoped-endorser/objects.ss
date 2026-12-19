@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: Domain-Scoped Epistemic Separation (`proposer != endorser`)
-;;; (`runtime/dynamical-stability/features/scoped-endorser/objects.ss`, `ADS-6`).
+;;; (`reasoning/causal-stability/features/scoped-endorser/objects.ss`, `ADS-6`).
 ;;;
 ;;; Bound 1-to-1 with Lean 4 `AbliteratedDynamicalStabilityAndDampingSafety.lean`:
 ;;;   - `ADS-6`:
@@ -55,7 +55,7 @@
 (def ScopedEndorserExports
   (.o (feature := 'dynamical-stability-scoped-endorser)
       (implementation := 'domain-scoped-proposer-neq-endorser-separation)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/scoped-endorser/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/scoped-endorser/interface)
       (endorser-prototype := ScopedEpistemicEndorser.)
       (decorate-endorser := EnableScopedEpistemicEndorser)
       (admit-claim? := scoped-epistemic-admit?)))

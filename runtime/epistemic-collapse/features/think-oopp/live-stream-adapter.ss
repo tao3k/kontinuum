@@ -80,20 +80,17 @@
              #t)
             (else #f)))))))
 
-;; Model-blind extraction of `(open-think-tok . close-toks)` from `(th-ids . nt-ids)`.
-(def (%extract-open-think-tok (th-ids : :list) (nt-ids : :list) decode-fn) => :fixnum
-  (let lp ((a th-ids) (b nt-ids) (shared-rev '()))
-    (if (and (pair? a) (pair? b) (fx= (:- (car a) :fixnum) (:- (car b) :fixnum)))
-      (lp (cdr a) (cdr b) (cons (:- (car a) :fixnum) shared-rev))
-      ;; Scan back up to 4 tokens in shared prefix for an opening tag token (`<think>`, `<|channel>`, etc.)
-      (let sc ((xs shared-rev) (k 4))
-        (if (or (null? xs) (fx<= k 0))
-          -1
-          (let* ((tk (:- (car xs) :fixnum))
-                 (s  (if (procedure? decode-fn) (decode-fn (list tk)) "")))
-            (if (and (string? s) (fx> (string-length s) 0) (char=? (string-ref s 0) #\<))
-              tk
-              (sc (cdr xs) (fx- k 1)))))))))
+;; Model-blind extraction of opening think tag from the trailing suffix of `th-ids`
+;; (handles both prefix-identical templates like Qwen and system-flagged templates like Gemma-4).
+(def (%extract-open-think-tok (th-ids : :list) (_nt-ids : :list) decode-fn) => :fixnum
+  (let sc ((xs (reverse th-ids)) (k 4))
+    (if (or (null? xs) (fx<= k 0))
+      -1
+      (let* ((tk (:- (car xs) :fixnum))
+             (s  (if (procedure? decode-fn) (decode-fn (list tk)) "")))
+        (if (and (string? s) (fx> (string-length s) 0) (char=? (string-ref s 0) #\<))
+          tk
+          (sc (cdr xs) (fx- k 1)))))))
 
 (def (%resolve-think-delims prog probe-chat-ids-fn decode-fn)
   (let ((hit (concurrent-table-ref +ect-close-delim-cache+ prog #f)))

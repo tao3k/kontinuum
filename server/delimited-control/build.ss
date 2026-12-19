@@ -11,6 +11,7 @@
       '("control-plane"
         "resilient-search"
         "checkpoint"
+        "reasoning-parser"
         "streaming"
         "session-timeline-dag"
         "session-timeline-persistence"

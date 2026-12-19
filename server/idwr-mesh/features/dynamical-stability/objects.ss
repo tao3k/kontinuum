@@ -8,10 +8,10 @@
 ;;; Zero duplicated algorithms; zero `std/` domain leakage.
 
 (import (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/novelty-conservation/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects)
 
 (export FeatureExports EnableFeature)
 

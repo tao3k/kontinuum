@@ -5,7 +5,7 @@
 ;;; Core Unboxed Types & Sealed POO Scope Contracts for `Runtime.DynamicalStability`
 ;;; (`ADS-1..ADS-9` — Abliterated / Hybrid-GDN Dynamical Stability Governance).
 ;;;
-;;; Strictly self-contained under `runtime/dynamical-stability/` (`ADS-9`):
+;;; Strictly self-contained under `reasoning/causal-stability/` (`ADS-9`):
 ;;;   - ZERO `std/` domain leakage
 ;;;   - ZERO hardcoded model/chip/magic thresholds (all dimensionless budgets via `ADS-8`)
 ;;;   - ZERO C/FFI imports, ZERO raw OS mutexes, ZERO `Any`.

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: Open-World Stratified `EMUU-KV` Novelty Conservation (`ADS-3`)
-;;; (`runtime/dynamical-stability/features/novelty-conservation/objects.ss`).
+;;; (`reasoning/causal-stability/features/novelty-conservation/objects.ss`).
 ;;;
 ;;; Open-World POO Extensibility Design (ZERO hardcoded 2-zone namespace):
 ;;;   - Rather than hardcoding a binary `Zone-0 / Zone-1` split in the namespace,
@@ -20,8 +20,8 @@
 ;;;     `(:: self inherited)` with zero `std/` pollution (`ADS-9`).
 
 (import (only-in :clan/poo/object .def .o .@ object?)
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -183,7 +183,7 @@
 (def NoveltyConservationExports
   (.o (feature := 'dynamical-stability-novelty-conservation)
       (implementation := 'open-world-stratified-poo-novelty-conservation)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/novelty-conservation/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/novelty-conservation/interface)
       (novelty-prototype := StratifiedNoveltyPolicy.)
       (base-stratum-policy := StratumNoveltyPolicy.)
       (immutable-stratum := ImmutableStratumNovelty.)

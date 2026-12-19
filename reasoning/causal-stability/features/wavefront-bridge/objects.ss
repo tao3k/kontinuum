@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature: Zero-Extra-Wave, Zero-Kernel-Fork Wavefront Stability Bridge
-;;; (`runtime/dynamical-stability/features/wavefront-bridge/objects.ss`).
+;;; (`reasoning/causal-stability/features/wavefront-bridge/objects.ss`).
 ;;;
 ;;; Integrates all 5 `ADS-1..ADS-8` feature capabilities behind thin port callbacks:
 ;;;   - Single-pass observer inputs (`extraForwardWaves == 0`, `cpuLayerSyncs == 0`)
@@ -15,10 +15,10 @@
 ;;;   - `ADS-8` fail-closed atomic runtime budget hot-reload.
 
 (import (only-in :clan/poo/object .def .o object?)
-        :tao3k/kontinuum/runtime/dynamical-stability/types
-        :tao3k/kontinuum/runtime/dynamical-stability/features/budget-envelope/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/phase-governor/objects
-        :tao3k/kontinuum/runtime/dynamical-stability/features/speculative-loop-veto/objects)
+        :tao3k/kontinuum/reasoning/causal-stability/types
+        :tao3k/kontinuum/reasoning/causal-stability/features/budget-envelope/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/phase-governor/objects
+        :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -221,7 +221,7 @@
 (def WavefrontBridgeExports
   (.o (feature := 'dynamical-stability-wavefront-bridge)
       (implementation := 'single-pass-zero-fork-wavefront-stability-bridge)
-      (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface)
+      (library := 'tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/interface)
       (bridge-prototype := DynamicalStabilityWavefrontBridge.)
       (bridge? := stability-wavefront-bridge?)
       (create := create-stability-wavefront-bridge)
