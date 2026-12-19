@@ -21,6 +21,8 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
+                 emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
                  create-kont-fiber-scheduler actor-exec-run-fiber! actor-exec-fiber-scheduler-suspended-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
@@ -290,4 +292,35 @@
       (check (oopp-split-tail-chunks '(2048 1663)) => '(2048 1024 639))
       (check (oopp-split-tail-chunks '(2048 2048)) => '(2048 1024 1024))
       (check (oopp-split-tail-chunks '(2048 1280)) => '(2048 1280))
-      (check (oopp-split-tail-chunks '(1081)) => '(1081)))))
+      (check (oopp-split-tail-chunks '(1081)) => '(1081)))
+
+    (test-case "Section 10: Q4_0 coalesced indirect MoE, coalesced-aware tile density, async DFlash FIFO ground & pure server boundary"
+      ;; 1. Coalesced Q4_0 kernels emitted in AST (6 kernels total including Q4_0 GU + Down)
+      (let* ((ast   (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast))
+             (names (map (lambda (n) (and (pair? n) (pair? (cdr n)) (cadr n))) ast)))
+        (check (length ast) => 6)
+        (check (and (memq 'mg_moe_gu_ind_coal_q4_0 names) #t) => #t)
+        (check (and (memq 'mg_moe_down_ind_coal_q4_0 names) #t) => #t))
+      ;; 2. Certificate-gated Wave-Union expert-tile density boundary
+      (check (wavefront-inram-coal-aware-min-verify-gg-batch #t #f 128 8 8) => 8)
+      (check (wavefront-inram-coal-aware-min-verify-gg-batch #t #t 128 8 8) => 16)
+      (check (wavefront-inram-coal-aware-min-verify-gg-batch #t #t 256 8 8) => 32)
+      (check (wavefront-inram-coal-aware-min-verify-gg-batch #t #t 64 8 8) => 16)
+      ;; 3. Async DFlash FIFO grounding hazard guard forbids undrained acc-idx write
+      (check (dflash-async-ground-write-safe? #t #t #f) => #f)
+      (check (dflash-async-ground-write-safe? #t #t #t) => #t)
+      (check (dflash-async-ground-write-safe? #t #f #f) => #t)
+      (check (dflash-async-ground-write-safe? #f #t #f) => #t)
+      ;; 4. Live BpatWaveSolver telemetry flows into runtime-graph-admin status
+      (idwr-bpat-wave-solver-observe-wave! 0 0 0 0 0 0 3500 64)
+      (let* ((plan (resolve-idwr-runtime-module-plan
+                     inram-strided?: #t uma-ceiling-mib: 32768 os-floor-mib: 6144
+                     avail-ram-mib: 16384 spine-mib: 2048 emuu-cap-mib: 240 routed-full-mib: 16000))
+             (resp (coordinator-runtime-graph-status-response plan 1 #f))
+             (body (cdr resp))
+             (bs   (hash-get body "bpat_solver"))
+             (tel  (and (hash-table? bs) (hash-get bs "telemetry"))))
+        (check (car resp) => "200 OK")
+        (check (hash-table? bs) => #t)
+        (check (hash-table? tel) => #t)
+        (check (fx>= (hash-get tel "waves") 1) => #t)))))

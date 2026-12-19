@@ -80,7 +80,8 @@
                  idwr-plan-staging-mib
                  idwr-plan-cbf-margin-mib
                  idwr-plan-bpat-wave-solver?
-                 idwr-plan-bpat-max-observer-bps)
+                 idwr-plan-bpat-max-observer-bps
+                 idwr-bpat-wave-solver-stats)
         (only-in :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
                  http-json-parse))
 
@@ -245,12 +246,37 @@
               ("active_gen" . ,active-gen)
               ("error" . "no_rollback_history"))))))
 
+(def (%alist-key->wire-str k)
+  (let* ((raw (cond ((symbol? k) (symbol->string k))
+                    ((string? k) k)
+                    (else (object->string k))))
+         (len (string-length raw))
+         (trim (if (and (fx> len 0) (char=? (string-ref raw (fx- len 1)) #\?))
+                 (substring raw 0 (fx- len 1))
+                 raw)))
+    (string-map (lambda (c) (if (char=? c #\-) #\_ c)) trim)))
+
+(def (%alist->wire-hash al)
+  (let ((h (make-hash-table)))
+    (for-each
+      (lambda (kv)
+        (when (pair? kv)
+          (let ((k (%alist-key->wire-str (car kv)))
+                (v (cdr kv)))
+            (hash-put! h k (if (and (pair? v) (pair? (car v))) (%alist->wire-hash v) v)))))
+      al)
+    h))
+
+(def (%bpat-solver-stats->wire-hash)
+  (%alist->wire-hash (idwr-bpat-wave-solver-stats)))
+
 (def (coordinator-runtime-graph-status-response cur-plan (active-gen : :fixnum) remote-mirror-ht)
   (cond
     ((feature-module-plan? cur-plan)
      (let ((h (runtime-graph-plan->wire-hash cur-plan)))
        (hash-put! h "has_active_plan" #t)
        (hash-put! h "active_gen" active-gen)
+       (hash-put! h "bpat_solver" (%bpat-solver-stats->wire-hash))
        (hash-put! h "source" "in-process")
        (cons "200 OK" h)))
     ((hash-table? remote-mirror-ht)

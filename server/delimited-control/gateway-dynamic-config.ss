@@ -29,12 +29,16 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .o .@ .has? object?)
         :tao3k/kontinuum/profiles/config/objects
-        :tao3k/kontinuum/runtime/config/dynamic-config
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamic-config-runtime)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/wire/route-contract
         (only-in :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
                  runtime-graph-admin-try-http-route!)
-        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
+        (only-in "./features/adaptive-actor-pool/objects.ss"
+                 adaptive-actor-pool-start-into-box!
+                 adaptive-actor-pool-stop-in-box!
+                 adaptive-actor-pool-summary-from-box
+                 adaptive-actor-pool-dispatch-from-box!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
@@ -155,47 +159,52 @@
 
 ;; Build an immutable `delimited-gateway-config-snapshot` by projecting the
 ;; active `Runtime.config` `models` and `serving` domains (zero hardcoded IDs).
+(def (%cfg-feature) (.@ IdwrMeshGatewayFeatures. governed-reload))
+
 (def (build-delimited-gateway-config-snapshot rt)
-  (if (not (dynamic-config-runtime? rt))
-    (build-delimited-gateway-config-snapshot
-      (make-dynamic-config-runtime DefaultConfigInterface.))
-    (let* ((domains   (dynamic-config-domain-ids rt))
-           (has-m?    (and (memq 'models domains) #t))
-           (has-s?    (and (memq 'serving domains) #t))
-           (gen       (if has-m? (dynamic-config-active-gen rt 'models) 1))
-           (cat       (and has-m? (dynamic-config-active-model-catalog-hash rt)))
-           (raw-def   (and has-m? (dynamic-config-default-model-id rt)))
-           (def-id    (%sym-or-str->str raw-def))
-           (entries   (%extract-catalog-profile-entries cat))
-           (entry-ids (let lp ((xs entries) (acc '()))
-                        (if (null? xs)
-                          (reverse acc)
-                          (let ((pid (%entry-model-id (car xs))))
-                            (lp (cdr xs) (if pid (cons pid acc) acc))))))
-           (active    (%dedup-default-first def-id entry-ids))
-           (eff-def   (cond
-                       ((%str-nonempty? def-id) def-id)
-                       ((pair? active)          (car active))
-                       (else "")))
-           (doc       (dynamic-config-doctor-hash rt))
-           (doc-ok    (and (hash-table? doc) (eq? (hash-get doc "ok") #t)))
-           (digest    (dynamic-config-bundle-digest rt))
-           (s-desc    (and has-s? (dynamic-config-active-desc rt 'serving)))
-           (max-toks  (if (host-symbiotic-serving-desc? s-desc)
-                        (max 1 (host-symbiotic-serving-desc-max-gen-tokens s-desc))
-                        256))
-           (think-def (if (host-symbiotic-serving-desc? s-desc)
-                        (host-symbiotic-serving-desc-enable-thinking s-desc)
-                        #t)))
-      (delimited-gateway-config-snapshot
-        gen eff-def active entries doc-ok digest max-toks think-def))))
+  (let ((cfg (%cfg-feature)))
+    (if (not ((.@ cfg dynamic-config-runtime?) rt))
+      (build-delimited-gateway-config-snapshot
+        ((.@ cfg make-runtime) DefaultConfigInterface.))
+      (let* ((domains   ((.@ cfg dynamic-config-domain-ids) rt))
+             (has-m?    (and (memq 'models domains) #t))
+             (has-s?    (and (memq 'serving domains) #t))
+             (gen       (if has-m? ((.@ cfg dynamic-config-active-gen) rt 'models) 1))
+             (cat       (and has-m? ((.@ cfg active-model-catalog-hash) rt)))
+             (raw-def   (and has-m? ((.@ cfg runtime-default-model-id) rt)))
+             (def-id    (%sym-or-str->str raw-def))
+             (entries   (%extract-catalog-profile-entries cat))
+             (entry-ids (let lp ((xs entries) (acc '()))
+                          (if (null? xs)
+                            (reverse acc)
+                            (let ((pid (%entry-model-id (car xs))))
+                              (lp (cdr xs) (if pid (cons pid acc) acc))))))
+             (active    (%dedup-default-first def-id entry-ids))
+             (eff-def   (cond
+                         ((%str-nonempty? def-id) def-id)
+                         ((pair? active)          (car active))
+                         (else "")))
+             (doc       ((.@ cfg doctor-hash) rt))
+             (doc-ok    (and (hash-table? doc) (eq? (hash-get doc "ok") #t)))
+             (digest    ((.@ cfg bundle-digest) rt))
+             (s-desc    (and has-s? ((.@ cfg dynamic-config-active-desc) rt 'serving)))
+             (max-toks  (if (host-symbiotic-serving-desc? s-desc)
+                          (max 1 (host-symbiotic-serving-desc-max-gen-tokens s-desc))
+                          256))
+             (think-def (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-enable-thinking s-desc)
+                          #t)))
+        (delimited-gateway-config-snapshot
+          gen eff-def active entries doc-ok digest max-toks think-def)))))
 
 (def (make-delimited-gateway-config-runtime (rt-override #f))
-  (cond
-    ((dynamic-config-runtime? rt-override) rt-override)
-    ((dynamic-config-runtime? (active-serve-dynamic-config-runtime))
-     (active-serve-dynamic-config-runtime))
-    (else (make-dynamic-config-runtime DefaultConfigInterface.))))
+  (let* ((cfg (%cfg-feature))
+         (rt? (.@ cfg dynamic-config-runtime?))
+         (srv ((.@ cfg active-serve-runtime))))
+    (cond
+      ((rt? rt-override) rt-override)
+      ((rt? srv) srv)
+      (else ((.@ cfg make-runtime) DefaultConfigInterface.)))))
 
 ;; Wait-free acquire read of the gateway's published immutable config snapshot.
 ;; Strictly fail-closed: requires a gateway carrying `config-snap-atomic`.
@@ -384,12 +393,13 @@
                 (hash ("ok" #f)
                       ("error" "admin_required")))
           (or (runtime-graph-admin-try-http-route! gw method path body)
-              (let ((rt (and (object? gw) (.has? gw dynamic-config) (.@ gw dynamic-config))))
-                (if (not (dynamic-config-runtime? rt))
+              (let ((rt  (and (object? gw) (.has? gw dynamic-config) (.@ gw dynamic-config)))
+                    (cfg (%cfg-feature)))
+                (if (not ((.@ cfg dynamic-config-runtime?) rt))
                   (cons "503 Service Unavailable"
                         (hash ("ok" #f)
                               ("error" "dynamic_config_not_attached")))
-                  (let ((dispatch (make-dynamic-config-http-dispatch rt)))
+                  (let ((dispatch ((.@ cfg make-http-dispatch) rt)))
                     (call-with-values
                       (lambda () (dispatch method path body))
                       (lambda res
@@ -546,70 +556,13 @@
 ;;   - active `adaptive-actor-supervisor`: dispatches via bounded pool
 ;;   - `'closed`: stopped sentinel — rejects post-close dispatches fail-closed (`#f`)
 (def (start-delimited-gateway-adaptive-pool! gw)
-  (let ((ab (%gw-adaptive-pool-box gw)))
-    (if (not ab)
-      #f
-      (let ((cur (atomic-box-ref ab (memory-order acquire))))
-        (if (and (adaptive-actor-supervisor? cur) (not (adaptive-actor-supervisor-closed? cur)))
-          cur
-          (let* ((pool (start-adaptive-actor-supervisor!))
-                 (prev (atomic-box-compare-and-swap! ab cur pool (memory-order acquire-release))))
-            (if (eq? prev cur)
-              pool
-              (begin
-                (stop-adaptive-actor-supervisor! pool)
-                (if (and (adaptive-actor-supervisor? prev)
-                         (not (adaptive-actor-supervisor-closed? prev)))
-                  prev
-                  (atomic-box-ref ab (memory-order acquire)))))))))))
+  (adaptive-actor-pool-start-into-box! (%gw-adaptive-pool-box gw)))
 
 (def (stop-delimited-gateway-adaptive-pool! gw)
-  (let ((ab (%gw-adaptive-pool-box gw)))
-    (when ab
-      (let ((cur (atomic-box-swap! ab 'closed (memory-order acquire-release))))
-        (when (adaptive-actor-supervisor? cur)
-          (stop-adaptive-actor-supervisor! cur))))))
+  (adaptive-actor-pool-stop-in-box! (%gw-adaptive-pool-box gw)))
 
 (def (delimited-gateway-adaptive-pool-summary gw)
-  (let* ((ab   (%gw-adaptive-pool-box gw))
-         (pool (and ab (atomic-box-ref ab (memory-order acquire)))))
-    (if (adaptive-actor-supervisor? pool)
-      (let ((pl (adaptive-actor-supervisor-plan pool)))
-        (hash ("active" (not (adaptive-actor-supervisor-closed? pool)))
-              ("escalated" (adaptive-actor-supervisor-escalated? pool))
-              ("protocol" proto:/kontinuum-adaptive-actor-pool)
-              ("strategy" (symbol->string (adaptive-actor-supervisor-strategy pool)))
-              ("plan_gen" (adaptive-actor-plan-gen pl))
-              ("pcores" (adaptive-actor-plan-pcores pl))
-              ("ecores" (adaptive-actor-plan-ecores pl))
-              ("avail_mib" (adaptive-actor-plan-avail-mib pl))
-              ("pressure_level" (adaptive-actor-plan-pressure-level pl))
-              ("shard_count" (adaptive-actor-plan-shard-count pl))
-              ("mailbox_capacity" (adaptive-actor-plan-mailbox-capacity pl))
-              ("max_inflight" (adaptive-actor-plan-max-inflight pl))
-              ("reduction_quantum" (adaptive-actor-plan-reduction-quantum pl))
-              ("inflight" (adaptive-actor-supervisor-inflight pool))
-              ("restarts_total" (adaptive-actor-supervisor-restarts-total pool))
-              ("shed_total" (adaptive-actor-supervisor-shed-total pool))))
-      (hash ("active" #f)
-            ("closed" (eq? pool 'closed))
-            ("protocol" proto:/kontinuum-adaptive-actor-pool)))))
+  (adaptive-actor-pool-summary-from-box (%gw-adaptive-pool-box gw)))
 
 (def (delimited-gateway-dispatch-client-actor! gw thunk)
-  (let* ((ab   (%gw-adaptive-pool-box gw))
-         (pool (and ab (atomic-box-ref ab (memory-order acquire)))))
-    (cond
-     ((and (adaptive-actor-supervisor? pool) (not (adaptive-actor-supervisor-closed? pool)))
-      (adaptive-actor-dispatch-cast! pool thunk))
-     ((or (eq? pool 'closed) (adaptive-actor-supervisor? pool))
-      ;; Fail-closed after pool stop: zero post-close rogue HTTP client threads!
-      #f)
-     (else
-      (spawn-actor
-        (lambda ()
-          (actor-local-state)
-          (thunk))
-        '()
-        'kont-http-client-actor
-        (make-detached-thread-group 'kont-http-client-actor))
-      #t))))
+  (adaptive-actor-pool-dispatch-from-box! (%gw-adaptive-pool-box gw) thunk))

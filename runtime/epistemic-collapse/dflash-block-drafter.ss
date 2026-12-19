@@ -46,6 +46,7 @@
         dflash-engine-observe-cert-tau!
         dflash-engine-clear-telemetry!
         dflash-fifo-pipeline-safe?
+        dflash-async-ground-write-safe?
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
 ;; Pure Lean-bound serial FIFO GPU queue stash-flush pipelining predicate
@@ -59,6 +60,18 @@
        (fx> stash-n 0)
        (fx< flush-seq bar-seq)
        (fx= host-waits 1)))
+
+;; Pure Lean-bound async DFlash context-grounding `acc-idx` hazard-freedom guard
+;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+;; forbids overwriting `acc-idx` on the host while an unwaited async ground ticket is live
+;; unless the ticket is drained first.
+(def (dflash-async-ground-write-safe?
+       (pending-tk-valid? : :boolean)
+       (needs-acc-idx-write? : :boolean)
+       (drained-before-write? : :boolean)) => :boolean
+  (or (not needs-acc-idx-write?)
+      (not pending-tk-valid?)
+      drained-before-write?))
 
 ;; Pure Lean-bound isolated target-verify wave timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
 ;; sampled strictly `[t-ver0-us .. t-ver1-us]` around `jacobi-device-exec-wave!` so `tau(B)`
@@ -210,8 +223,17 @@
    (tap-write-epoch : :fixnum) (tap-sampled-epoch : :fixnum)
    (last-tap-rows : :fixnum) (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
+   (pending-ground-tk : :fixnum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
+
+(def (%dflash-drain-pending-ground! (e : dflash-block-engine)) => :void
+  (when (fx>= e.pending-ground-tk 0)
+    (let ((tk e.pending-ground-tk))
+      (set! e.pending-ground-tk -1)
+      (gpu-prog-wait-ticket! e.prog tk)
+      (gpu-prog-release-tickets! e.prog)))
+  (void))
 
 (def (%frspec-pso-for-dtype prog (dt : :fixnum) (blk? : :boolean)) => :fixnum
   (if blk?
@@ -300,7 +322,7 @@
                   (f64vector (dflash-init-tau-for-cert ir? 0 8) (dflash-init-tau-for-cert ir? 1 8) (dflash-init-tau-for-cert ir? 2 8)))
                 (%dflash-inram-strided? prog)
                 0.0 0.0 0.0 1.0 0 1 0 0
-                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1
+                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1
                 (make-hash-table)))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -612,6 +634,7 @@
                          (is-s32? (and (not is-u32?) (s32vector? acc-nodes) (fx>= (s32vector-length acc-nodes) (fx+ off g))))
                          (use-i? (or is-u32? is-s32?)) (ci 0))
                     (when use-i?
+                      (%dflash-drain-pending-ground! e)
                       (do ((r 0 (fx+ r 1))) ((fx>= r g))
                         (let ((idx (if is-u32? (u32vector-ref acc-nodes (fx+ off r)) (s32vector-ref acc-nodes (fx+ off r)))))
                           (u32vector-set! e.host-acc-idx r (fxmax 0 (fxmin (fx- e.tap-max-rows 1) idx)))))
@@ -640,9 +663,12 @@
                     (let ((tk (gpu-prog-submit-tape! e.prog tape ci)))
                       (if (fx< tk 0) #f
                         (begin
-                          (when (or wait? (fx< (fx+ off g) tot))
-                            (gpu-prog-wait-ticket! e.prog tk)
-                            (gpu-prog-release-tickets! e.prog))
+                          (if (or wait? (fx< (fx+ off g) tot))
+                            (begin
+                              (gpu-prog-wait-ticket! e.prog tk)
+                              (gpu-prog-release-tickets! e.prog)
+                              (set! e.pending-ground-tk -1))
+                            (set! e.pending-ground-tk tk))
                           (set! e.ctx-len (fx+ e.ctx-len g))
                           (lp (fx+ off g)))))))))))))))
 
@@ -707,6 +733,7 @@
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.
 (def (dflash-engine-rollback-ctx! (eng : dflash-block-engine) (target-pos : :fixnum)) => :void
   (using (e eng :- dflash-block-engine)
+    (%dflash-drain-pending-ground! e)
     (let* ((tp (fxmax 0 target-pos)) (tot (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
       (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
       (set! e.consec-blocks 0)
@@ -732,8 +759,11 @@
 ;; Zero-extra-wave, zero-CPU-sync 64-dim centered residual phase-space recurrence observer (`ADS-DF-4b`).
 (def (dflash-engine-sample-tap-hamming-dist! (eng : dflash-block-engine) (freeze-ema? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
+    (when (and freeze-ema? (fx>= e.pending-ground-tk 0))
+      (%dflash-drain-pending-ground! e))
     (let ((bid (cond ((and e.real-mtap? (fx>= e.ctx-h-bid 0)) e.ctx-h-bid) ((fx>= e.tap-hi-bid 0) e.tap-hi-bid) (else -1))))
       (if (or (not e.has-weights?) (not e.tap-valid?) (fx< bid 0) (fx< e.H 64)
+              (fx>= e.pending-ground-tk 0)
               (not (dflash-tap-sample-fresh? e.tap-write-epoch e.tap-sampled-epoch)))
         -1
         (let ((d (begin (set! e.tap-sampled-epoch e.tap-write-epoch)
@@ -905,6 +935,7 @@
         (let ((tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
           (if (fx< tk 0) -1.0
             (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
+              (set! e.pending-ground-tk -1)
               (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
               (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
               (let ((dt-ms (flmax 0.01 (fl- (%now-ms) t0)))) (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
@@ -1029,7 +1060,10 @@
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
            (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
-        (e.real-mtap? (%dflash-flush-stash! e async?: #t) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0))
+        ;; Serial FIFO pipelined async context grounding (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+        ;; submits grounding with `wait?: #f` right onto Metal's serial FIFO queue, cutting the
+        ;; redundant 3rd GPU wait bubble while `pending-ground-tk` guards any subsequent `acc-idx` write.
+        (e.real-mtap? (%dflash-flush-stash! e async?: #t) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f))
         (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
 (def (dflash-engine-clear-telemetry! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
@@ -1048,6 +1082,7 @@
 
 (def (dflash-engine-reset! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
+    (%dflash-drain-pending-ground! e)
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)

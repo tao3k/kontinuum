@@ -34,6 +34,8 @@
                  stability-loop-evidence-sound?)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
+        (only-in "./runtime-module-graph.ss"
+                 idwr-bpat-wave-solver-observe-wave!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
@@ -572,6 +574,9 @@
             (fls! ws)
             (when ((.@ jl trace-jit?) tjb-opt)
               ((.@ jl trace-jit-flush-tail!) tjb-opt))
+            (when (fx> waves 0)
+              (idwr-bpat-wave-solver-observe-wave!
+                0 0 0 0 0 0 (fxquotient (fx* (fxmax 1 emitted) 1000) (fxmax 1 waves)) 64))
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
             (when (and s32b (fx>= pos 1024)

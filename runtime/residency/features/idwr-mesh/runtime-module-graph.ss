@@ -35,6 +35,10 @@
                  host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-gpu-working-set-cap-mib)
+        (only-in "../bpat-wave-solver/solver.ss"
+                 create-bpat-wave-solver
+                 bpat-wave-record-telemetry!
+                 bpat-wave-solver-stats)
         :tao3k/kontinuum/std/protocols/syntax)
 
 (export
@@ -110,6 +114,9 @@
   idwr-plan-cbf-margin-mib
   idwr-plan-bpat-wave-solver?
   idwr-plan-bpat-max-observer-bps
+  active-idwr-bpat-wave-solver
+  idwr-bpat-wave-solver-observe-wave!
+  idwr-bpat-wave-solver-stats
   idwr-plan-hot-reload-safe?
   idwr-plan->summary-alist
   IdwrRuntimeModuleGraph.)
@@ -974,6 +981,24 @@
 
 (def (idwr-plan-bpat-max-observer-bps (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'bpat-solver-max-observer-bps 900) :fixnum))
+
+;; Process-scoped SRFI-230 BpatWaveSolver telemetry hub (zero-lock relaxed wave counters).
+(def *active-idwr-bpat-wave-solver* (create-bpat-wave-solver))
+
+(def (active-idwr-bpat-wave-solver)
+  *active-idwr-bpat-wave-solver*)
+
+(def (idwr-bpat-wave-solver-observe-wave!
+       (cold-misses : :fixnum) (dma-experts : :fixnum)
+       (simd-experts : :fixnum) (simd-toks : :fixnum)
+       (simd-us : :fixnum) (dma-us : :fixnum)
+       (acc-mtok : :fixnum) (obs-bytes : :fixnum := 64)) => :void
+  (bpat-wave-record-telemetry!
+    *active-idwr-bpat-wave-solver*
+    cold-misses dma-experts simd-experts simd-toks simd-us dma-us acc-mtok obs-bytes))
+
+(def (idwr-bpat-wave-solver-stats) => :list
+  (bpat-wave-solver-stats *active-idwr-bpat-wave-solver*))
 
 (def (idwr-plan-hot-reload-safe?
        (old-plan : feature-module-plan)

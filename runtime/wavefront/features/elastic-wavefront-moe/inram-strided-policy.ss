@@ -22,6 +22,7 @@
   wavefront-inram-strided-spec-valid?
   wavefront-inram-strided-admissible?
   wavefront-inram-min-verify-gg-batch
+  wavefront-inram-coal-aware-min-verify-gg-batch
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
@@ -80,6 +81,27 @@
          (den      (fx* eff-k 100))
          (dens-min (fxquotient (fx+ num (fx- den 1)) den)))
     (fxmin 16 (fxmax base-min dens-min))))
+
+;; Pure Lean-bound Certificate-Gated Wave-Union Expert-Tile Density Boundary
+;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+;; When cross-token coalesced indirect (`coal-ready? = #t`) AND Shannon Wave-Union
+;; (`wave-union? = #t`, `fl-eff < 52429`) are both active, require full unit density
+;; `B * K >= E` (`min 32 (max 16 (ceil (E / K)))`) so `B = 2..15` stays on coalesced
+;; indirect (`B=8`: `62.0 ms` vs `83.3 ms`, `-25.6%`). Under `ZeroUlpExact` (`wave-union? = #f`),
+;; preserve `wavefront-inram-min-verify-gg-batch` to keep 2-dispatch SRAM-reduced indirect (`B<8`)
+;; and Grouped-GEMM (`B>=8`) optimal with zero singleton overhead.
+(def (wavefront-inram-coal-aware-min-verify-gg-batch
+       (coal-ready? : :boolean)
+       (wave-union? : :boolean)
+       (n-experts : :fixnum)
+       (top-k : :fixnum)
+       (base-min : :fixnum := 8)) => :fixnum
+  (if (not (and coal-ready? wave-union?))
+    (wavefront-inram-min-verify-gg-batch n-experts top-k base-min)
+    (let* ((eff-k    (if (fx<= top-k 0) 1 top-k))
+           (e-nonneg (fxmax 0 n-experts))
+           (unit-min (fxquotient (fx+ e-nonneg (fx- eff-k 1)) eff-k)))
+      (fxmin 32 (fxmax 16 unit-min)))))
 
 ;; `AR-3` + `AR-4` + `AR-9`: Select 1-CB execution regime for In-RAM strided MoE.
 ;;   - `B >= min-ver-gg-b` (`8..512`): 1-CB GPU Bucket-Sort + `simdgroup_matrix` Grouped GEMM

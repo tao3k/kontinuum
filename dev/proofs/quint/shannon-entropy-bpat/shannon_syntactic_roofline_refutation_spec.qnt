@@ -22,6 +22,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var superwavePipelineViolations: int
   var bpatSolverViolations: int
   var swaHorizonViolations: int
+  var coalAsyncViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -33,6 +34,7 @@ module shannon_syntactic_roofline_refutation_spec {
     superwavePipelineViolations' = 0,
     bpatSolverViolations' = 0,
     swaHorizonViolations' = 0,
+    coalAsyncViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -76,6 +78,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -104,6 +107,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -128,6 +132,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -161,6 +166,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -198,6 +204,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -230,6 +237,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -267,6 +275,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = if (bad) superwavePipelineViolations + 1 else superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -313,6 +322,7 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = if (bad) bpatSolverViolations + 1 else bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
     }
   }
 
@@ -342,6 +352,49 @@ module shannon_syntactic_roofline_refutation_spec {
       superwavePipelineViolations' = superwavePipelineViolations,
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = if (bad) swaHorizonViolations + 1 else swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+    }
+  }
+
+  // Action 10: Q4_0 Coalesced Indirect MoE, Coalesced-Aware Tile-Density Boundary,
+  // & Serial FIFO Async DFlash Grounding Safety.
+  action checkQ40CoalescedIndAndAsyncDflashGround = {
+    nondet B = oneOf(Set(2, 4, 6, 8, 12, 16))
+    nondet K = oneOf(Set(2, 4, 8))
+    nondet E = oneOf(Set(64, 128, 256))
+    nondet shared = oneOf(Set(0, 1, 4, 12))
+    nondet expBytes = oneOf(Set(1800, 3600))
+    nondet waveUnion = oneOf(Set(false, true))
+    nondet pend = oneOf(Set(false, true))
+    nondet needW = oneOf(Set(false, true))
+    nondet drained = oneOf(Set(false, true))
+    val activeSlots = B * K
+    val nGroups = if (shared < activeSlots) activeSlots - shared else 1
+    val coalBytes = nGroups * expBytes
+    val uncoalBytes = activeSlots * expBytes
+    val unitMin = (E + K - 1) / K
+    val rawCoalMin = if (unitMin > 16) unitMin else 16
+    val coalMinGg = if (waveUnion) (if (rawCoalMin < 32) rawCoalMin else 32) else 8
+    val writeSafe = not(needW) or not(pend) or drained
+    val bad =
+      (coalBytes > uncoalBytes) or
+      ((nGroups < activeSlots) and (coalBytes >= uncoalBytes)) or
+      (waveUnion and ((coalMinGg < 16) or (coalMinGg > 32))) or
+      (not(waveUnion) and (coalMinGg != 8)) or
+      (waveUnion and (E == 128) and (K == 8) and (coalMinGg != 16)) or
+      (pend and needW and not(drained) and writeSafe) or
+      (pend and needW and drained and not(writeSafe))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = if (bad) coalAsyncViolations + 1 else coalAsyncViolations,
     }
   }
 
@@ -355,6 +408,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkAdaptiveSuperwaveAndFifoPipeline,
     checkBpatWaveSolverSrfi230Srfi226,
     checkOoppSwaHorizonAndDyadicTail,
+    checkQ40CoalescedIndAndAsyncDflashGround,
   }
 
   val invAll =
@@ -366,5 +420,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (dflashLivenessViolations == 0) and
     (superwavePipelineViolations == 0) and
     (bpatSolverViolations == 0) and
-    (swaHorizonViolations == 0)
+    (swaHorizonViolations == 0) and
+    (coalAsyncViolations == 0)
 }

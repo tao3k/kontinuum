@@ -123,6 +123,24 @@
       "category": "oopp-dyadic-interior-tail-split",
       "theorem": "oopp_swa_rope_horizon_reset_and_dyadic_tail_sound",
       "description": "Splitting an oversized final chunk lastC > 1280 into (lastC - 1024, 1024) places a non-power-of-two remainder in the interior bulk position, triggering 40+ cold Metal tape compilations; emitting dyadic interior-first (1024, lastC - 1024) keeps all interior chunks power-of-two while bounding the trailing wave in [257, 1024]."
+    },
+    {
+      "id": "SHANNON-Q40-COALESCED-IND-21",
+      "category": "q40-cross-token-coalesced-indirect",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Omitting Q4_0 from cross-token expert-coalesced indirect B=2..16 MoE kernels forces every token-slot pair to re-read shared Q4_0 expert weights independently over DRAM (2.45x..3.24x verify tau); register-lean half4 Q4_0 coalesced indirect loads each shared expert once for up to 4 tokens and strictly reduces BPAT DRAM bytes."
+    },
+    {
+      "id": "SHANNON-COAL-TILE-DENSITY-CLIFF-22",
+      "category": "coalesced-aware-tile-density-boundary",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Switching sparse B=8, K=8, E=128 verify waves (mean load 0.50 experts) onto padded BM=8 Grouped-GEMM MMA when cross-token coalesced indirect is active causes a 4.20x latency cliff (83.3 ms vs 19.8 ms B=1); coalesced-aware density raises minVerifyGgBatch to [16, 32] so B=2..15 verify waves stay on zero-padding coalesced indirect."
+    },
+    {
+      "id": "SHANNON-DFLASH-ASYNC-GROUND-FIFO-23",
+      "category": "dflash-async-ground-fifo-hazard-guard",
+      "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
+      "description": "Synchronously waiting on DFlash context grounding in dflash-engine-commit-wave! adds a redundant 3rd GPU wait bubble (+2.0 ms/wave) on Metal's serial FIFO queue, while blindly making it async without draining pendingGroundTk before subsequent acc_idx host writes causes a host-write/GPU-read race; tracking pendingGroundTk with drain-before-acc-idx-write eliminates both the sync bubble and the race."
     }
   ]
 }

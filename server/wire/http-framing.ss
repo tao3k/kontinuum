@@ -23,7 +23,7 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .o force-object)
         :tao3k/kontinuum/std/ops/atomic-cell-ops
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr)

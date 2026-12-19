@@ -39,6 +39,7 @@
                  WavefrontInRamStridedPolicy.
                  wavefront-inram-strided-admissible?
                  wavefront-inram-min-verify-gg-batch
+                 wavefront-inram-coal-aware-min-verify-gg-batch
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -403,7 +404,8 @@
        (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
-       (lay-K-fn : :procedure) (lay-act-fn : :procedure)) => :fixnum
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)
+       (allow-coal? : :boolean := #t)) => :fixnum
   (let* ((m      (vector-length lvec))
          (sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
          (su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
@@ -412,7 +414,7 @@
          (tb     (and (fx= B 1) (current-fused-lmhead-tail-tape)))
          (tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
          (ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
-         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc 'ind B op-start op-end lm? akb fl-root fl-spec kmin)))
+         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind) B op-start op-end lm? akb fl-root fl-spec kmin)))
          (ht     (pre-wired-inram-strided-ctx-ind-cache ctx))
          (ent    (and ckey (hash-get ht ckey))))
     (let-values (((tape base-nd)
@@ -436,8 +438,8 @@
                            (wbufs  (if sp? (expert-slab-split-ind-table-eff-w-bufs ts) (expert-slab-ind-table-eff-w-bufs tf)))
                            (h-mf   (%h-dev (if sp? (expert-slab-split-ind-table-miss-flag-buf ts) (expert-slab-ind-table-miss-flag-buf tf))))
                            (lay0   (vector-ref lvec 0))
-                           (coal   (and (not sp?) (expert-slab-ind-table-coal-st tf)))
-                           (coal?  (and (not sp?) (fx>= B 2)
+                           (coal   (and allow-coal? (not sp?) (expert-slab-ind-table-coal-st tf)))
+                           (coal?  (and allow-coal? (not sp?) (fx>= B 2)
                                         (expert-slab-coal-ind-admissible?
                                           coal B (:- (lay-H-fn lay0) :fixnum) (:- (lay-K-fn lay0) :fixnum))))
                            (mnd    (if coal? 4 2))
@@ -575,15 +577,16 @@
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
                         (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-           ;; `SB-17` + `SB-30` Exact Silicon Pareto Boundary:
-           ;;   - `B in 2..7` (`B < min-gb`): `SB-29v2` Coalesced-Ind for ALL certs (eliminates uncoalesced B=4 exact DRAM!)
-           ;;   - `B in 8..16` (`B >= min-gb`): Coalesced-Ind ONLY for `BoundedKl` (`fl-eff < 52429`);
-           ;;     `ArgmaxInvariant` (`52429`) and `ZeroUlpExact` (`65536`) route to `Grouped-GEMM` AMX
-           ;;     (measured `-4.6..-14.6 ms/wave` faster AND 100% exact all-expert computation!).
-           (min-gb (wavefront-inram-min-verify-gg-batch
-                     E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-           (use-coal-b? (and (not sp?) coal? (fx>= B 2) (fx<= B 16)
-                             (or (fx< B min-gb) (fx< fl-eff 52429)))))
+           ;; Certificate-gated Wave-Union expert-tile density Pareto boundary
+           ;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+           ;;   - `BoundedKl` (`wave-union? = fl-eff < 52429`): route `B = 2..16` to coalesced
+           ;;     indirect (`mg_moe_ind_coalesce_b` + `zshift` Q4_0/Q4_K, `-25.6%` at `B=8`!).
+           ;;   - `ZeroUlpExact` / `ArgmaxInvariant` (`fl-eff >= 52429`): preserve 2-dispatch SRAM
+           ;;     indirect (`B < min-gb`) and Grouped-GEMM (`B >= min-gb`) with zero singleton tax.
+           (wu?    (fx< fl-eff 52429))
+           (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
+                     coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
+           (use-coal-b? (and (not sp?) coal? wu? (fx>= B 2) (fx<= B 16))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
         (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
       (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)
@@ -603,7 +606,8 @@
            (%submit-indirect-1cb!
              c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
              lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
+             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+             use-coal-b?))
           (else #f))))))
 
 ;; Single-CB OOPP prefill inline MoE emitter (`AR-3`, `AR-9`):
