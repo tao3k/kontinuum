@@ -155,7 +155,13 @@
     "mg_hc_up_camx_m32_q8_0"
     "mg_ple_gate_prep_b"
     "mg_ple_conv_fir_b"
-    "mg_ple_conv_hist_commit_b"))
+    "mg_ple_conv_hist_commit_b"
+    "mg_qmm_zshift_q6_k_m1"
+    "mg_lmhead_zshift_q6_k_m1"
+    "mg_dflash_bidir_attn_sw_amx_f16_b"
+    "mg_dflash_bidir_attn_sw_amx_sk_f16_b"
+    "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"
+    "mg_gdn_recurrence_c16_b"))
 
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
 

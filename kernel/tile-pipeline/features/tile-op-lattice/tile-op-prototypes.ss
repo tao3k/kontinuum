@@ -528,7 +528,10 @@
     (if (null? xs)
       (reverse acc)
       (let* ((bm-v (caar xs)) (bn-v (cdar xs)) (lo-v (fx+ prev 1))
-             (ws-v (if (and (eq? (.@ q dtype-sym) 'q4_0) (fx>= bm-v 4) (fx>= bn-v 8)) 4 2))
+             (ws-v (cond
+                     ((and (eq? (.@ q dtype-sym) 'q4_0) (fx>= bm-v 4) (fx>= bn-v 8)) 4)
+                     ((and (eq? (.@ q dtype-sym) 'q6_k) (memq kind '(linear lm-head))) 4)
+                     (else 2)))
              (nm-v (string-append pso-pfx (.@ q qname) "_m" (number->string bm-v)))
              (op   (.cc (.mix Fp32ZeroUlp. q HoistedGemv1Schedule. ep ZeroShiftHoistedGemvOp.)
                      op-kind: kind bm: bm-v bn: bn-v warps: ws-v
@@ -541,6 +544,8 @@
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_0. '((1 . 4) (2 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_K. '((1 . 4)))
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_K. '((1 . 4)))
+    (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ6_K. '((1 . 4)))
+    (%mix-zshift-catalog WarpArgmaxEpilogue.  'lm-head              "mg_lmhead_zshift_"  QuantQ6_K. '((1 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-down "mg_hc_down_zshift_" QuantQ8_0. '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-up   "mg_hc_up_zshift_"   QuantQ6_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 2)))
     (%mix-zshift-catalog WarpArgmaxEpilogue.  'lm-head              "mg_lmhead_zshift_"  QuantQ4_0. '((1 . 8) (2 . 8) (4 . 8)))))

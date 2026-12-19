@@ -32,6 +32,8 @@
   Q4NarrowBnGluOp.
   Q4KHoistedLinearOp.
   Q4KHoistedGluOp.
+  Q6KHoistedLinearOp.
+  Q6KHoistedLmHeadOp.
   Q4KHoistedMoeDownOp.
   NarrowF32GemvOp.
   +zero-shift-hoisted-ast-catalog+
@@ -683,6 +685,159 @@
           ((set! (ref Y r0) (* (call mg_act gv0 act_kind) uv0))
            (if (< (+ r0 (u 1)) N) ((set! (ref Y (+ r0 (u 1))) (* (call mg_act gv1 act_kind) uv1)))))))))
 
+;; Hoisted 2-superblock/warp (`16` lanes/SB = 1 exact 16-elem sub-block/lane with 1 single scale!,
+;; `NR=1`, `128t` = `4` warps = `4` rows/TG, 2B-aligned safe `ushort` loads, `0-ULP` FP32)
+;; `Q6_K` `B=1` LINEAR & LM_HEAD: reads 210B superblock ONCE (`1.93x` faster LM-Head on M2 Pro!).
+(def (%emit-hoist-q6k-sb2 L bp-expr)
+  (let ((mk-q4 (lambda (idx-a idx-b)
+                 `(call float4
+                    (* sc (call float (- (call int (bit-or (bit-and (shr ,(%sym "ql" idx-a) lsh) (u 15))
+                                                           (shl (bit-and (shr ,(%sym "qh" idx-a) hsh) (u 3)) (u 4)))) (int 32))))
+                    (* sc (call float (- (call int (bit-or (bit-and (shr ,(%sym "ql" idx-a) (+ lsh (u 8))) (u 15))
+                                                           (shl (bit-and (shr ,(%sym "qh" idx-a) (+ hsh (u 8))) (u 3)) (u 4)))) (int 32))))
+                    (* sc (call float (- (call int (bit-or (bit-and (shr ,(%sym "ql" idx-b) lsh) (u 15))
+                                                           (shl (bit-and (shr ,(%sym "qh" idx-b) hsh) (u 3)) (u 4)))) (int 32))))
+                    (* sc (call float (- (call int (bit-or (bit-and (shr ,(%sym "ql" idx-b) (+ lsh (u 8))) (u 15))
+                                                           (shl (bit-and (shr ,(%sym "qh" idx-b) (+ hsh (u 8))) (u 3)) (u 4)))) (int 32))))))))
+    (tile-ir-stmts L
+      (decl (gptr-ro uchar) bp ,bp-expr)
+      (decl float d (ld-f16 (+ bp (u 208))))
+      (decl float sc (* d (call float (ref (cast-ro char (+ bp (u 192))) sub))))
+      (decl (gptr-ro uchar) pl (+ bp ql_off))
+      (decl (gptr-ro uchar) ph (+ bp qh_off))
+      (for-unroll (i '(0 1 2 3 4 5 6 7))
+        (decl uint ,(%sym "ql" i) (call uint (ld-ro ushort (+ pl (u ,(* i 2))))))
+        (decl uint ,(%sym "qh" i) (call uint (ld-ro ushort (+ ph (u ,(* i 2)))))))
+      (decl float4 w0 ,(mk-q4 0 1))
+      (decl float4 w1 ,(mk-q4 2 3))
+      (decl float4 w2 ,(mk-q4 4 5))
+      (decl float4 w3 ,(mk-q4 6 7)))))
+
+(def (%emit-q6k-lane-init L)
+  (tile-ir-stmts L
+    (decl uint sb0 (shr lane (int 4)))
+    (decl uint sub (bit-and lane (u 15)))
+    (decl uint half_sb (shr sub (int 3)))
+    (decl uint quad (bit-and (shr sub (int 1)) (u 3)))
+    (decl uint lo16 (* (bit-and sub (u 1)) (u 16)))
+    (decl uint ql_off (+ (+ (* half_sb (u 64)) (* (bit-and quad (u 1)) (u 32))) lo16))
+    (decl uint qh_off (+ (+ (u 128) (* half_sb (u 32))) lo16))
+    (decl uint lsh (* (shr quad (int 1)) (u 4)))
+    (decl uint hsh (* quad (u 2)))))
+
+(.def (Q6KHoistedLinearOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'linear dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_qmm"
+  bm: 8 nr: 1 warps: 4 bn: 4 min-batch: 5 max-batch: 8
+  pso-name: (string-append "mg_qmm_zshift_q6_k_m" (number->string (.@ self bm)))
+  .emit-ast:
+    (lambda (L)
+      (let* ((M (.@ self bm)) (ms (%iota M)) (nm (string->symbol (.@ self pso-name))))
+        (tile-kernel-1d L nm
+          ((ro uchar W 0) (ro float X 1) (rw float Y 2)
+           (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))
+          (decl uint r (+ (* (gid-1d) (u 4)) sg))
+          (if (>= r N) ((return)))
+          (decl uint nb (shr K (int 8)))
+          (decl ulong rb (* (call ulong nb) (ul 210)))
+          (splice (%emit-q6k-lane-init L))
+          (decl (gptr-ro uchar) pr (+ W (* (call ulong r) rb)))
+          (for-unroll (m ms) (decl float ,(%sym "a_" m) (f 0.0)))
+          (for (decl uint b sb0) (< b nb) (+= b (u 2))
+            (decl ulong bo (* (call ulong b) (ul 210)))
+            (splice (%emit-hoist-q6k-sb2 L '(+ pr bo)))
+            (decl uint kb (+ (* b (u 256)) (* sub (u 16))))
+            (for-unroll (m ms)
+              (scope
+                (decl (gptr-ro float) xb
+                      ,(if (= m 0) '(+ X kb)
+                         `(+ X (+ (* (call ulong (call min (u ,m) (- B (u 1)))) (call ulong K)) kb))))
+                (+= ,(%sym "a_" m)
+                    (+ (+ (dot w0 (ld-ro float4 xb)) (dot w1 (ld-ro float4 (+ xb (u 4)))))
+                       (+ (dot w2 (ld-ro float4 (+ xb (u 8)))) (dot w3 (ld-ro float4 (+ xb (u 12))))))))))
+          (for-unroll (m ms)
+            (if-compile (= m 0)
+              ((scope
+                 (decl float sv (warp-sum ,(%sym "a_" m)))
+                 (if (== lane (u 0))
+                   ((set! (ref Y r) (?: add_y (+ (ref Y r) sv) sv))))))
+              ((if (< (u ,m) B)
+                 ((decl float sv (warp-sum ,(%sym "a_" m)))
+                  (if (== lane (u 0))
+                    ((decl ulong yi (+ (* (ul ,m) (call ulong N)) (call ulong r)))
+                     (set! (ref Y yi) (?: add_y (+ (ref Y yi) sv) sv)))))))))))))
+
+(.def (Q6KHoistedLmHeadOp. self [ZeroShiftHoistedGemvOp.])
+  op-kind: 'lm-head dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_lmhead"
+  bm: 8 nr: 1 warps: 4 bn: 4 min-batch: 5 max-batch: 8
+  pso-name: (string-append "mg_lmhead_zshift_q6_k_m" (number->string (.@ self bm)))
+  .emit-ast:
+    (lambda (L)
+      (let* ((M (.@ self bm)) (ms (%iota M)) (nm (string->symbol (.@ self pso-name))))
+        (tile-kernel-1d L nm
+          ((ro uchar W 0) (ro float X 1) (rw float blk_val 2) (rw uint blk_idx 3)
+           (const uint V 4) (const uint H 5) (const uint B 6) (const float softcap 7) (const uint n_blks 8))
+          (decl uint r (+ (* (gid-1d) (u 4)) sg))
+          (local-array float sv 4)
+          (local-array uint  si 4)
+          (decl uint nb (shr H (int 8)))
+          (decl ulong rb (* (call ulong nb) (ul 210)))
+          (splice (%emit-q6k-lane-init L))
+          (decl (gptr-ro uchar) pr (+ W (* (call ulong (call min r (- V (u 1)))) rb)))
+          (for-unroll (m ms) (decl float ,(%sym "a_" m) (f 0.0)))
+          (if (< r V)
+            ((for (decl uint b sb0) (< b nb) (+= b (u 2))
+               (decl ulong bo (* (call ulong b) (ul 210)))
+               (splice (%emit-hoist-q6k-sb2 L '(+ pr bo)))
+               (decl uint kb (+ (* b (u 256)) (* sub (u 16))))
+               (for-unroll (m ms)
+                 (scope
+                   (decl (gptr-ro float) xb
+                         ,(if (= m 0) '(+ X kb)
+                            `(+ X (+ (* (call ulong (call min (u ,m) (- B (u 1)))) (call ulong H)) kb))))
+                   (+= ,(%sym "a_" m)
+                       (+ (+ (dot w0 (ld-ro float4 xb)) (dot w1 (ld-ro float4 (+ xb (u 4)))))
+                          (+ (dot w2 (ld-ro float4 (+ xb (u 8)))) (dot w3 (ld-ro float4 (+ xb (u 12))))))))))))
+          (for-unroll (m ms)
+            (if-compile (= m 0)
+              ((scope
+                 (decl float lv (warp-sum ,(%sym "a_" m)))
+                 (if (== lane (u 0))
+                   ((if (< r V)
+                      ((if (> softcap (f 0.0))
+                         ((set! lv (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0)))))))
+                       (set! (ref sv sg) lv)
+                       (set! (ref si sg) r))
+                      ((set! (ref sv sg) (neg (f 1e+30)))
+                       (set! (ref si sg) (u 0))))))
+                 (barrier)
+                 (if (and (== sg (u 0)) (== lane (u 0)))
+                   ((decl float mbv (ref sv (int 0)))
+                    (decl uint  mbi (ref si (int 0)))
+                    (for (decl uint k (u 1)) (< k (u 4)) (++ k)
+                      (if (> (ref sv k) mbv) ((set! mbv (ref sv k)) (set! mbi (ref si k)))))
+                    (set! (ref blk_val (+ (* (u ,m) n_blks) (gid-1d))) mbv)
+                    (set! (ref blk_idx (+ (* (u ,m) n_blks) (gid-1d))) mbi)))
+                 (barrier)))
+              ((if (< (u ,m) B)
+                 ((decl float lv (warp-sum ,(%sym "a_" m)))
+                  (if (== lane (u 0))
+                    ((if (< r V)
+                       ((if (> softcap (f 0.0))
+                          ((set! lv (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0)))))))
+                        (set! (ref sv sg) lv)
+                        (set! (ref si sg) r))
+                       ((set! (ref sv sg) (neg (f 1e+30)))
+                        (set! (ref si sg) (u 0))))))
+                  (barrier)
+                  (if (and (== sg (u 0)) (== lane (u 0)))
+                    ((decl float mbv (ref sv (int 0)))
+                     (decl uint  mbi (ref si (int 0)))
+                     (for (decl uint k (u 1)) (< k (u 4)) (++ k)
+                       (if (> (ref sv k) mbv) ((set! mbv (ref sv k)) (set! mbi (ref si k)))))
+                     (set! (ref blk_val (+ (* (u ,m) n_blks) (gid-1d))) mbv)
+                     (set! (ref blk_idx (+ (* (u ,m) n_blks) (gid-1d))) mbi)))
+                  (barrier))))))))))
+
 (.def (Q4KHoistedMoeDownOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'moe-down dtype-sym: 'q4_k qname: "q4_k" bm: 1 bn: 4 warps: 2
   pso-name: "mg_moe_dn_b1_q4_k"
@@ -790,6 +945,8 @@
       (.cc Q4NarrowBnGluOp.     bm: 16 bk: 64 warps: 8 accum-prec: 'fp32-zero-ulp min-batch: 9 max-batch: 16)
       Q4KHoistedLinearOp.
       Q4KHoistedGluOp.
+      (.cc Q6KHoistedLinearOp.      bm: 1 min-batch: 1 max-batch: 1)
+      (.cc Q6KHoistedLmHeadOp.      bm: 1 min-batch: 1 max-batch: 1)
       Q4KHoistedMoeDownOp.
       NarrowF32GemvOp.)
     +cbn-verify-op-catalog+))

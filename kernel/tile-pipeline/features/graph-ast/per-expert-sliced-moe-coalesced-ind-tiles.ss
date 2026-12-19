@@ -170,8 +170,20 @@
               (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
               (if (!= is_r (u 0))
                 ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
-         (decl uint fl_admit (?: (>= fl (u 52429)) fl (?: (>= fl (u 42598)) (?: (== b (u 0)) (u 39322) (shr fl (int 1))) (?: (== b (u 0)) (u 32768) (shr fl (int 1))))))
-         (decl uint k_admit  (?: (>= fl (u 52429)) k_min (?: (== b (u 0)) (?: (> k_min (u 1)) (- k_min (u 1)) (u 1)) (u 1))))
+         ;; ExactCert (`fl >= 65536`): bit-exact 0-ULP for ALL `b = 0..B-1`.
+         ;; ArgmaxCert (`52429 <= fl < 65536`): root `b = 0` keeps full `fl` + `top1_res`
+         ;; (`0` change to emitted root token!), while speculative draft rows `b >= 1`
+         ;; coalesce with `b = 0` at `3/4 * fl` (`~60%` mass + Free-Ride recovery).
+         (decl uint fl_admit (?: (>= fl (u 65536)) fl
+                                 (?: (>= fl (u 52429))
+                                     (?: (== b (u 0)) fl (shr (* fl (u 3)) (int 2)))
+                                     (?: (>= fl (u 42598))
+                                         (?: (== b (u 0)) (u 39322) (shr fl (int 1)))
+                                         (?: (== b (u 0)) (u 32768) (shr fl (int 1)))))))
+         (decl uint k_admit  (?: (>= fl (u 65536)) k_min
+                                 (?: (>= fl (u 52429))
+                                     (?: (== b (u 0)) k_min (?: (> k_min (u 1)) (- k_min (u 1)) (u 1)))
+                                     (?: (== b (u 0)) (?: (> k_min (u 1)) (- k_min (u 1)) (u 1)) (u 1)))))
          (decl uint t1_ok    (?: (== b (u 0)) top1_res (u 1)))
          (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_min) (> tot_w (f 0.0))
                                       (>= (* res_w (f 65536.0)) (* tot_w (call float fl)))) (u 1) (u 0)))
@@ -214,7 +226,7 @@
               (decl uint kt (ref tg_k_tgt b))
               (decl uint flb (ref tg_fl b))
               (decl float tgt_w64 (* (ref tg_tot_w b) (call float (ref tg_fl_tgt b))))
-              (decl uint use_u (?: (and (> b (u 0)) (< flb (u 52429))) (u 1) (u 0)))
+              (decl uint use_u (?: (and (> b (u 0)) (< flb (u 65536))) (u 1) (u 0)))
               (for (decl uint step (u 0)) (< step K) (++ step)
                 (if (not (and (>= kk kt) (>= (* kw (f 65536.0)) tgt_w64)))
                   ((decl uint best_j K) (decl float best_sc (f -1.0)) (decl float best_w (f 0.0))
