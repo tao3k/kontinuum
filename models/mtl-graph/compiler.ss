@@ -23,12 +23,15 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-effective-avail-mib)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-storage-file-exists?)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/chat-templates
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/runtime/wavefront/device-program
-        (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store gguf-mmap-store-tensor-span)
+        (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
+                 gguf-mmap-store-open gguf-mmap-store-close! gguf-mmap-store-tensor-span)
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -42,6 +45,8 @@
   *mtp-force-compile-on-tight-uma*
   *mtp-shared-mmap-min-avail-mib*
   mtp-uma-compile-admissible?
+  resolve-decoupled-mtp-sidecar-path
+  resolve-mtp-source-kind
   compile-model-proto->builder
   compile-model-sparse-residency-controller
   register-model-proto!
@@ -58,6 +63,29 @@
                                   (eff-avail-mib : :fixnum)
                                   (min-avail-mib : :fixnum := +mtp-tight-uma-min-avail-mib+)) => :boolean
   (or (not pre-wired?) force? (fx>= eff-avail-mib min-avail-mib)))
+
+;; Pure decoupled sidecar MTP path resolution (`decoupled_sidecar_mtp_mmap_and_quant_sound`):
+;; given `dir/Model.gguf`, returns `dir/mtp-Model.gguf` (model-blind, zero hardcodes).
+(def (resolve-decoupled-mtp-sidecar-path (primary-path : :string))
+  (let ((len (string-length primary-path)))
+    (if (fx< len 5)
+      #f
+      (let* ((slash (let lp ((i (fx- len 1)))
+                      (cond ((fx< i 0) -1)
+                            ((char=? (string-ref primary-path i) #\/) i)
+                            (else (lp (fx- i 1))))))
+             (dir   (if (fx>= slash 0) (substring primary-path 0 (fx+ slash 1)) ""))
+             (base  (if (fx>= slash 0) (substring primary-path (fx+ slash 1) len) primary-path))
+             (blen  (string-length base)))
+        (if (and (fx>= blen 5)
+                 (string=? (substring base (fx- blen 5) blen) ".gguf")
+                 (not (and (fx>= blen 4) (string=? (substring base 0 4) "mtp-"))))
+          (string-append dir "mtp-" base)
+          #f)))))
+
+;; 1-to-1 with Lean `resolveMtpSourceKind`: 2=embedded, 1=independent sidecar, 0=none.
+(def (resolve-mtp-source-kind (main-has-nextn? : :boolean) (sidecar-exists? : :boolean)) => :fixnum
+  (cond (main-has-nextn? 2) (sidecar-exists? 1) (else 0)))
 (def *mtp-draft-topk* (make-parameter 4))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
 
@@ -101,17 +129,21 @@
       (gpu-prog-record-weight-dtype! prog (gpu-prog-bind-file-slice! prog path off nb) gt))))
 
 ;; Compile a zero-whole-file-wiring 1-layer native HC+FullAttn+MoE MTP predictor (e.g. Qwen4 `blk.40`)
-;; sharing the main session's mmapped `store` via `bit-62` per-tensor slices and compiled Metal PSOs.
+;; from either the main `store` (`own-store? = #f`) or an independent decoupled sidecar `mtp-*.gguf`
+;; MMap store (`own-store? = #t`), binding strictly its active tensors via `bit-62` per-tensor slices.
 (def (%compile-hc-mtp-graph! store main-g main-b-h4 mtp-layer max-seq-len
                              H ns hc-lr n-q n-kv hd rot-dim rope-base eps
-                             n-experts top-k moe-ffn sh-ffn vocab-size eos-ids)
+                             n-experts top-k moe-ffn sh-ffn vocab-size eos-ids
+                             (own-store? : :boolean := #f))
   (let* ((pfx (string-append "blk." (number->string mtp-layer) "."))
-         (t   (lambda (suf) (string-append pfx suf))))
-    (when (and (mg-has-tensor? store (t "nextn.eh_proj.weight"))
-               (mg-has-tensor? store (t "nextn.enorm.weight"))
-               (mg-has-tensor? store (t "nextn.hnorm.weight"))
-               (mg-has-tensor? store (t "nextn.hc_head_norm.weight"))
-               (mg-has-tensor? store (t "attn_q.weight")))
+         (t   (lambda (suf) (string-append pfx suf)))
+         (has-all? (and (mg-has-tensor? store (t "nextn.eh_proj.weight"))
+                        (mg-has-tensor? store (t "nextn.enorm.weight"))
+                        (mg-has-tensor? store (t "nextn.hnorm.weight"))
+                        (mg-has-tensor? store (t "nextn.hc_head_norm.weight"))
+                        (mg-has-tensor? store (t "attn_q.weight")))))
+    (if (not has-all?)
+      (when own-store? (gguf-mmap-store-close! store))
       (parameterize ((current-gpu-prog-bind-weight-hook %mtp-slice-isolated-bind-hook))
       (let* ((mg         (gpu-prog-create store max-seq-len))
              (_          (when mg (.call (active-graph-pipeline-profile) .stage-libraries! mg)))
@@ -149,7 +181,9 @@
              (b-blk-idx  (mg-alloc-decode-scratch! mg (* n-lm-blks 4)))
              (b-out-tok  (mg-alloc-scratch! mg 16))
              (b-out-val  (mg-alloc-scratch! mg 16)))
-        (when mg
+        (if (not mg)
+          (when own-store? (gguf-mmap-store-close! store))
+          (begin
           ;; 1. Embed candidate token + normalize (e, h4_in) + broadcast concat + 4-stream eh_proj
           (mg-emit! mg +mg-op-embed+ (list b-e) (list (mg-bind-w! mg "token_embd.weight")) (list H 1) (list 1.0))
           (mg-emit! mg +mg-op-rmsnorm+ (list b-e b-en) (list (mg-bind-w! mg (t "nextn.enorm.weight"))) (list H) (list eps))
@@ -306,9 +340,10 @@
                   (when (and (pair? rest) (pair? (car rest)))
                     (emmu-mtp-lineage-prefill! sl-st 0 (car rest))
                     (sync-sl! (car rest)))))
-              ;; 3. close-fn
+              ;; 3. close-fn (owns & closes independent sidecar `mtp-store` when `own-store? = #t`)
               (lambda ()
-                (gpu-prog-close! mg))
+                (gpu-prog-close! mg)
+                (when own-store? (gguf-mmap-store-close! store)))
               ;; 4. seed-tok-fn: (decode-tok-fn) -> build model-blind frequency-ranked CJK+ASCII+byte+EOS static-core ONCE!
               (lambda (decode-tok-fn)
                 (when (and sl-st decode-tok-fn)
@@ -337,7 +372,7 @@
                                   (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
                         (lp (+ off 1))))))
                 (when (>= final-lslot 0)
-                  (atomic-box-set! last-slot-box final-lslot)))))))))))
+                  (atomic-box-set! last-slot-box final-lslot))))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))
@@ -505,13 +540,21 @@
     (mg-emit! g +mg-op-lm-head-argmax+ (list b-x b-logits b-blk-val b-blk-idx b-out-tok b-out-val)
               (list w-output) (list vocab-size H) (list 0.0))
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
-    (let ((all-eos (cons eos-id (.@ proto eos-ids))))
-      (when (and (> nextn 0)
+    (let* ((all-eos     (cons eos-id (.@ proto eos-ids)))
+           (main-has?   (and (> nextn 0)
+                             (mg-has-tensor? store (string-append "blk." (number->string n-layers) ".nextn.eh_proj.weight"))))
+           (sidecar-p   (and (not main-has?)
+                             (let-values (((p _o _g _n) (gguf-mmap-store-tensor-span store "token_embd.weight")))
+                               (and (string? p) (resolve-decoupled-mtp-sidecar-path p)))))
+           (sidecar-ok? (and (string? sidecar-p) (host-storage-file-exists? sidecar-p)))
+           (src-kind    (resolve-mtp-source-kind main-has? sidecar-ok?)))
+      (when (and (fx> src-kind 0)
                  (let* ((pw?     (and (current-gpu-prog-bind-weight-hook) #t))
                         (ov-mb   (*mtp-shared-mmap-min-avail-mib*))
-                        (min-mb  (if (and (fixnum? ov-mb) (fx>= ov-mb 256))
-                                   ov-mb
-                                   (active-headroom-mtp-min-avail-mib))))
+                        (min-mb  (cond
+                                   ((and (fixnum? ov-mb) (fx>= ov-mb 256)) ov-mb)
+                                   ((fx= src-kind 1) 256)
+                                   (else (active-headroom-mtp-min-avail-mib)))))
                    (mtp-uma-compile-admissible?
                      pw?
                      (*mtp-force-compile-on-tight-uma*)
@@ -519,9 +562,12 @@
                        (host-memory-telemetry-effective-avail-mib (host-os-detailed-memory-telemetry))
                        min-mb)
                      min-mb)))
-        (%compile-hc-mtp-graph! store g b-h4 n-layers max-seq-len
-                                H ns hc-lr n-q n-kv hd rot-dim rope-base eps
-                                n-experts top-k moe-ffn sh-ffn vocab-size all-eos))
+        (let* ((own?  (fx= src-kind 1))
+               (mstor (if own? (gguf-mmap-store-open sidecar-p) store)))
+          (when mstor
+            (%compile-hc-mtp-graph! mstor g b-h4 n-layers max-seq-len
+                                    H ns hc-lr n-q n-kv hd rot-dim rope-base eps
+                                    n-experts top-k moe-ffn sh-ffn vocab-size all-eos own?))))
       (values (mtl-graph-make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) 0)
               all-eos
               (and (.@ proto spm-clean) mg-clean-spm-bytes)))))

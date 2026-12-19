@@ -242,6 +242,30 @@
       "target": "runtime/wavefront/oopp-wave-planner.ss",
       "theorem": "silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound",
       "description": "Splitting tail chunks > 1024 (such as 1081 folded ICS tokens) into (57, 1024) wastes an entire extra 30-layer GPU forward pass (~600-800 ms) on a 57-token sliver, while prewarming comp?=#t only at pos0=0 leaves pos0=1088 Split-K decode tapes cold (201 misses on Turn-1 4K); raising tail split threshold to 1280 and prewarming comp?=#t across pos0 in {0, 256, 1088} eliminates both bottlenecks."
+    },
+    {
+      "id": "RED-NEG-PRDV-37A",
+      "target": "models/mtl-graph/compiler.ss",
+      "theorem": "decoupled_sidecar_mtp_mmap_and_quant_sound",
+      "description": "Gating native MTP strictly on main-GGUF nextn_predict_layers > 0 silently disables MTP on models whose blk.N predictor is decoupled into a sibling mtp-<model>.gguf sidecar (e.g., 1.3 GiB mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf alongside 34 GiB main GGUF with nextn=0); resolving the sidecar via an independent gguf-mmap-store bound strictly with bit-62 per-tensor slices and closed on teardown unlocks zero-whole-file-wiring decoupled MTP."
+    },
+    {
+      "id": "RED-NEG-PRDV-38A",
+      "target": "kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops.ss",
+      "theorem": "decoupled_sidecar_mtp_mmap_and_quant_sound",
+      "description": "Missing monolithic B=1 split-MoE Q4_K (tt=12) gate/up and Q6_K (tt=14) down kernels in base-reduce-and-mtp-ops.ss and graph-dispatch-encoder.ss causes blk.40 mixed-quant Q4_K_M MTP execution to miss its fast B=1 dispatch path; adding mg_moe_gu_split_q4_k and mg_moe_down_q6_k completes 0-ULP mixed-quant MTP coverage."
+    },
+    {
+      "id": "RED-NEG-PRDV-39A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_cached_tape_patch_exact_sound",
+      "description": "Rebuilding all ~55 DFlash block-diffusion GPU dispatches via fresh Scheme lists and u32s->u8v-le allocations on every draft step wastes CPU/GC latency (~5.8 ms/block) and risks aliasing if cached without attention regime bucketing; caching the compiled tape keyed by (bd, attnRegimeBucket, lmMode) and patching only ctx-len in-place eliminates per-wave allocation while preventing stale nsp=2/4 aliasing across ctx=64 and ctx=128."
+    },
+    {
+      "id": "RED-NEG-PRDV-40A",
+      "target": "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
+      "theorem": "inram_warm_full_splitk_and_hook_order_closure_sound",
+      "description": "Coupling slot-prewarm-zero-recompile-tapes! full-splitk? to dense allow-sync-pack? (#f on MoE) and lazily attaching ExactBitplaneLmHeadPruner after /warm leaves pos0=1088 Split-K and shortlist-tagged decode tapes cold on Turn-1 4K (135 misses, +680 ms); decoupling full-splitk? for In-RAM MoE and ensuring hooks/pruner attach before final tape prewarm closes the Turn-1 4K gap."
     }
   ]
 }

@@ -250,7 +250,10 @@
                (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
                (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail 8192))
-               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 full-splitk?: allow-sync-pack? gdn-pool-opt: pool pruner-enabled?: _prn))
+               (inram-b? (let ((pd (pre-wired-expert-slab-driver-for-prog prog)))
+                           (and pd (pre-wired-expert-slab-driver-inram-strided? pd))))
+               (full-sk? (or inram-b? allow-sync-pack?))
+               (_pw  (%feat idwr-tape-prewarm prewarm-tapes! prog tenc c4 full-splitk?: full-sk? gdn-pool-opt: pool pruner-enabled?: _prn))
                (b    (make-actuator-decode-backend act (model-session-eos-ids rt) (model-session-mtp-draft-fn rt) #f
                        (lambda (na lslot . rest) (apply model-session-mtp-advance! rt na lslot rest)) #f #f use-span?)))
           (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
@@ -323,7 +326,17 @@
                     (%full-rt-rpc-step! "warm-dflash" (lambda ()
                       (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname))))
                   (%ensure-slot-backend-locked! st strat #f
-                    (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))))
+                    (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0)))
+                  ;; Pre-initialize live wave session (binds ExactBitplaneLmHeadPruner + DFlash governor)
+                  ;; BEFORE `warm-prime-oopp` so Turn-1 4K inherits 100% matching tape keys (`RED-NEG-PRDV-40A`).
+                  (when inram0?
+                    (%full-rt-rpc-step! "warm-wave-session" (lambda ()
+                      (let ((tenc0 (make-metal-tape-encoder prog0)))
+                        (full-rt-wave-session-ensure! prog0 tenc0 #f (model-session-eos-ids rt0) rt0)
+                        (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
+                               full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
+                               gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
+                               pruner-enabled?: #t))))))
                 (let-values (((swp prs) (%live-swap-pressure)))
                   (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs)
                   (unless was-warm? (set! prefetch-gguf gguf))

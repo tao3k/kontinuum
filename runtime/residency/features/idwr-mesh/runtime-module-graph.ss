@@ -43,6 +43,8 @@
   idwr-plan-aux-drafter-kind
   idwr-plan-decode-cert-floor-rank
   idwr-plan-legacy-slab-reconcile?
+  idwr-plan-warm-full-splitk?
+  idwr-plan->summary-alist
   IdwrRuntimeModuleGraph.)
 
 (def +idwr-shared-mmap-mtp-min-avail-mib+ 4096)
@@ -96,7 +98,8 @@
           (prefill-chunk-cap      ,+feature-opt-prio-default+ 1024)
           (prewarm-moe-tmp-batch  ,+feature-opt-prio-derived+ ,moe-tmp-b)
           (prewarm-token-cap      ,+feature-opt-prio-default+ 1024)
-          (warm-prime-batch       ,+feature-opt-prio-default+ ,(fxmax 64 min-gg)))
+          (warm-prime-batch       ,+feature-opt-prio-default+ ,(fxmax 64 min-gg))
+          (warm-full-splitk       ,+feature-opt-prio-derived+ #t))
         `((inram-no-legacy-slab
             ,(lambda (p) (not (feature-module-plan-option p 'legacy-slab-reconcile #f)))
             "inram-strided forbids legacy Over-RAM slab reconciliation")))
@@ -254,6 +257,21 @@
 (def (idwr-plan-legacy-slab-reconcile? (plan : feature-module-plan)) => :boolean
   (and (feature-module-plan-option plan 'legacy-slab-reconcile #t) #t))
 
+;; Pure Lean-bound In-RAM Split-K prewarm decoupling (`inram_warm_full_splitk_and_hook_order_closure_sound`):
+;; returns `#t` whenever `inram-strided` is enabled OR `allow-sync-pack?` is `#t`.
+(def (idwr-plan-warm-full-splitk? (plan : feature-module-plan) (allow-sync-pack? : :boolean := #f)) => :boolean
+  (or allow-sync-pack?
+      (and (feature-module-plan-option plan 'warm-full-splitk #f) #t)))
+
+(def (idwr-plan->summary-alist (plan : feature-module-plan)) => :list
+  `((enabled-modules . ,(feature-module-plan-enabled-ids plan))
+    (aux-drafter-kind . ,(idwr-plan-aux-drafter-kind plan))
+    (prefill-chunk-cap . ,(idwr-plan-prefill-chunk-cap plan))
+    (warm-prime-batch . ,(idwr-plan-warm-prime-batch plan))
+    (warm-full-splitk? . ,(idwr-plan-warm-full-splitk? plan #f))
+    (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
+    (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))))
+
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph
   build-specs:            build-idwr-runtime-module-specs
@@ -266,4 +284,6 @@
   mtp-min-avail-mib:      idwr-plan-mtp-min-avail-mib
   aux-drafter-kind:       idwr-plan-aux-drafter-kind
   decode-cert-floor-rank: idwr-plan-decode-cert-floor-rank
-  legacy-slab-reconcile?: idwr-plan-legacy-slab-reconcile?)
+  legacy-slab-reconcile?: idwr-plan-legacy-slab-reconcile?
+  warm-full-splitk?:      idwr-plan-warm-full-splitk?
+  plan->summary-alist:    idwr-plan->summary-alist)

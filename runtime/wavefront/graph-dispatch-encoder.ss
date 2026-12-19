@@ -421,8 +421,8 @@
                 (%emit-tg! enc (%pso enc 0 "mg_moe_gu_fused_q4_0") (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))) `((4 ,H) (5 ,ff-e) (6 ,act))))))
            ((and (not conf?) (<= B 3) (= expert-budget 0) split? (= tt 23) (%pso enc 1 "mg_moe_gu_b1_iq4xs"))
             => (lambda (fi) (%emit-btg! enc col fi (%ceil-div ff-e 4) (* B eff-k) 64 `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2))) `((5 ,H) (6 ,ff-e) (7 ,act) (8 ,eff-k)) 0 -1 eff-k)))
-           ((and (= B 1) (= expert-budget 0) split? (memv tt '(8 13 23)))
-            (%emit-tg! enc (%pso enc 0 (case tt ((8) "mg_moe_gu_split_q8_0") ((13) "mg_moe_gu_split_q5_k") (else "mg_moe_gu_split_iq4xs"))) (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2))) `((5 ,H) (6 ,ff-e) (7 ,act))))
+           ((and (= B 1) (= expert-budget 0) split? (memv tt '(8 12 13 23)))
+            (%emit-tg! enc (%pso enc 0 (case tt ((8) "mg_moe_gu_split_q8_0") ((12) "mg_moe_gu_split_q4_k") ((13) "mg_moe_gu_split_q5_k") (else "mg_moe_gu_split_iq4xs"))) (%ceil-div ff-e 16) eff-k 1 128 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2))) `((5 ,H) (6 ,ff-e) (7 ,act))))
            (else
             (let* ((bkt (%rt-slot enc 2)) (pln (%rt-slot enc 1)) (twb (%h-scratch (graph-tape-encoder-last-tw-buf enc)))
                    (cm1-nm (and spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
@@ -477,8 +477,8 @@
             => (lambda (fq4k) (%emit-btg! enc col fq4k (%ceil-div H 4) B 64 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3))) `((5 ,H) (6 ,ff-e) (7 ,eff-k)) 0 -1)))
            ((and (= B 1) (= expert-budget 0) (= tt 2) (fx<= eff-k 8) (%pso enc 1 "mg_moe_down_b1_q4_0"))
             => (lambda (fd) (%emit-tg! enc fd (%ceil-div H 4) 1 1 256 1 1 `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3))) `((5 ,H) (6 ,ff-e) (7 ,eff-k)))))
-           ((and (= B 1) (= expert-budget 0) (memv tt '(2 8 12 13)))
-            (%emit-tg! enc (%pso enc 0 (case tt ((8) "mg_moe_down_q8_0") ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") (else "mg_moe_down_q4_0")))
+           ((and (= B 1) (= expert-budget 0) (memv tt '(2 8 12 13 14)))
+            (%emit-tg! enc (%pso enc 0 (case tt ((8) "mg_moe_down_q8_0") ((12) "mg_moe_down_q4_k") ((13) "mg_moe_down_q5_k") ((14) "mg_moe_down_q6_k") (else "mg_moe_down_q4_0")))
                        (%ceil-div H 16) 1 1 128 1 1
                        `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
                        `((5 ,H) (6 ,ff-e) (7 ,eff-k))))

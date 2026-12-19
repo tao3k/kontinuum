@@ -18,6 +18,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
+        :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
@@ -317,4 +319,43 @@
       (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512 #t) => 2048)
       (check (shannon-bpat-inram-prefill-chunk-cap #t 1 512 #t) => 2048)
       (check (shannon-bpat-inram-prefill-chunk-cap #t 2 512 #t) => 64)
-      (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512 #f) => 1024))))
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512 #f) => 1024))
+
+    (test-case "Round-7 decoupled sidecar MTP, mixed-quant blk.40 kernels, cached DFlash tape regime, and warm Split-K closure"
+      ;; 1. Decoupled sidecar MMap MTP resolution (`RED-NEG-PRDV-37A`)
+      (check (resolve-decoupled-mtp-sidecar-path "/models/Qwen4-35B-Q4_K_M.gguf")
+             => "/models/mtp-Qwen4-35B-Q4_K_M.gguf")
+      (check (resolve-decoupled-mtp-sidecar-path "Qwen4.gguf") => "mtp-Qwen4.gguf")
+      (check (resolve-decoupled-mtp-sidecar-path "/models/mtp-Qwen4.gguf") => #f)
+      (check (resolve-decoupled-mtp-sidecar-path "/models/model.safetensors") => #f)
+      (check (resolve-mtp-source-kind #t #t) => 2)
+      (check (resolve-mtp-source-kind #f #t) => 1)
+      (check (resolve-mtp-source-kind #f #f) => 0)
+      ;; 2. Mixed-quant blk.40 split-MoE kernels (`RED-NEG-PRDV-38A`)
+      (let ((sexp (emit-base-reduce-and-mtp-ops-ast)))
+        (check (%sexp-contains? sexp 'mg_moe_gu_split_q4_k) => #t)
+        (check (%sexp-contains? sexp 'mg_moe_down_q6_k) => #t))
+      ;; 3. Cached DFlash diffusion tape attention regime bucketing & patch bounds (`RED-NEG-PRDV-39A`)
+      (check (dflash-attn-regime-bucket #t #t 0)   => 0)
+      (check (dflash-attn-regime-bucket #t #t 63)  => 0)
+      (check (dflash-attn-regime-bucket #t #t 64)  => 1)
+      (check (dflash-attn-regime-bucket #t #t 127) => 1)
+      (check (dflash-attn-regime-bucket #t #t 128) => 2)
+      (check (dflash-attn-regime-bucket #t #t 512) => 2)
+      (check (dflash-attn-regime-bucket #f #t 256) => 0)
+      (check (dflash-tape-patch-safe? 256 188) => #t)
+      (check (dflash-tape-patch-safe? 256 252) => #t)
+      (check (dflash-tape-patch-safe? 256 253) => #f)
+      (check (dflash-tape-patch-safe? 256 -4)  => #f)
+      ;; 4. In-RAM `/warm` Split-K decoupling & declarative summary (`RED-NEG-PRDV-40A`)
+      (let* ((p-inram (resolve-idwr-runtime-module-plan
+                        inram-strided?: #t oopp-enabled?: #t has-nextn-mtp?: #t avail-ram-mib: 4096))
+             (p-leg   (resolve-idwr-runtime-module-plan
+                        inram-strided?: #f oopp-enabled?: #f avail-ram-mib: 4096))
+             (sum     (idwr-plan->summary-alist p-inram)))
+        (check (idwr-plan-warm-full-splitk? p-inram #f) => #t)
+        (check (idwr-plan-warm-full-splitk? p-leg #f)   => #f)
+        (check (idwr-plan-warm-full-splitk? p-leg #t)   => #t)
+        (check (cdr (assq 'aux-drafter-kind sum)) => 'native-blk40-mtp)
+        (check (cdr (assq 'prefill-chunk-cap sum)) => 2048)
+        (check (cdr (assq 'warm-full-splitk? sum)) => #t)))))

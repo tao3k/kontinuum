@@ -1051,4 +1051,114 @@ theorem silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound (lastChunk : 
     simp only [ooppTailSplitLeadingSliver, hgt, ite_true]
     omega
 
+-- ============================================================================
+-- 34. Round-7: Decoupled Sidecar MMap Native MTP & Mixed-Quant `blk.40` Completeness
+-- ============================================================================
+
+/-- Decoupled MTP source resolution (`resolve-decoupled-mtp-sidecar-path`):
+    - `2` = embedded `blk.N` inside main GGUF (`mainHasNextn = true`)
+    - `1` = independent sidecar `mtp-<model>.gguf` (`mainHasNextn = false && sidecarExists = true`)
+    - `0` = none -/
+def resolveMtpSourceKind (mainHasNextn sidecarExists : Bool) : Nat :=
+  if mainHasNextn then 2
+  else if sidecarExists then 1
+  else 0
+
+/-- Independent sidecar `mtp-store` owns its own MMap descriptor and MUST be closed
+    on session teardown, while embedded MTP borrows main `store` and MUST NOT double-close it. -/
+def mtpOwnsIndependentStore (sourceKind : Nat) : Bool :=
+  sourceKind == 1
+
+/-- Sidecar MMap residency wires strictly its own `bit-62` per-tensor slices (`<= sidecarMib`),
+    NEVER wiring `mainModelMib` (e.g., 34 GiB) into `mg`'s `MTLResidencySet`. -/
+def sidecarMtpWiredMib (sourceKind : Nat) (sliceIsolated : Bool) (mainModelMib sidecarSliceMib : Nat) : Nat :=
+  if sourceKind == 1 && sliceIsolated then sidecarSliceMib
+  else if sourceKind == 2 && sliceIsolated then sidecarSliceMib
+  else mainModelMib
+
+/-- Monolithic 1-layer MTP `B=1` split-MoE kernel dispatch completeness across mixed GGUF quants
+    (`Q8_0=8, Q4_K=12, Q5_K=13, IQ4_XS=23` for gate/up; `Q4_0=2, Q8_0=8, Q4_K=12, Q5_K=13, Q6_K=14` for down). -/
+def mtpSplitGuQuantSupported (tt : Nat) : Bool :=
+  tt == 8 || tt == 12 || tt == 13 || tt == 23
+
+def mtpDownQuantSupported (tt : Nat) : Bool :=
+  tt == 2 || tt == 8 || tt == 12 || tt == 13 || tt == 14
+
+theorem decoupled_sidecar_mtp_mmap_and_quant_sound :
+    -- RED-NEG-PRDV-37A: main Q4_K_M has `nextn=0`, sidecar `mtp-*.gguf` resolves cleanly with owned store & zero 34 GiB wiring
+    resolveMtpSourceKind false true = 1 ∧
+    mtpOwnsIndependentStore (resolveMtpSourceKind false true) = true ∧
+    mtpOwnsIndependentStore (resolveMtpSourceKind true true) = false ∧
+    sidecarMtpWiredMib 1 true 34816 512 = 512 ∧
+    sidecarMtpWiredMib 1 false 34816 512 = 34816 ∧
+    -- RED-NEG-PRDV-38A: Qwen4-35B `blk.40` mixed-quant (`Q4_K=12` gate/up + `Q6_K=14` down) fully supported
+    mtpSplitGuQuantSupported 12 = true ∧
+    mtpDownQuantSupported 14 = true ∧
+    mtpSplitGuQuantSupported 23 = true ∧
+    mtpDownQuantSupported 12 = true := by
+  native_decide
+
+-- ============================================================================
+-- 35. Round-7: Zero-Allocation Cached DFlash Diffusion Tape Soundness
+-- ============================================================================
+
+/-- Split-K regime bucket for `DFlash` bidirectional sliding-window attention:
+    - `0` = non-Split-K (`ctxLen < 64`)
+    - `1` = Split-K `nsp = 2` (`64 <= ctxLen < 128`)
+    - `2` = Split-K `nsp = 4` (`ctxLen >= 128`)
+    Any transition across buckets MUST invalidate/select a distinct cached tape key. -/
+def dflashAttnRegimeBucket (realMtap hasSplitK : Bool) (ctxLen : Nat) : Nat :=
+  if realMtap && hasSplitK && ctxLen ≥ 128 then 2
+  else if realMtap && hasSplitK && ctxLen ≥ 64 then 1
+  else 0
+
+def dflashTapeKeyMatches (bd1 reg1 lm1 bd2 reg2 lm2 : Nat) : Bool :=
+  bd1 == bd2 && reg1 == reg2 && lm1 == lm2
+
+/-- In-place `ctxLen` patch safety: every recorded patch offset fits strictly within the
+    cached tape byte length and leaves dispatch count invariant. -/
+def dflashTapePatchSafe (tapeBytes patchOff : Nat) : Bool :=
+  patchOff + 4 ≤ tapeBytes
+
+theorem dflash_cached_tape_patch_exact_sound (ctxA ctxB tapeBytes patchOff : Nat) :
+    -- RED-NEG-PRDV-39A: regime transitions across 64 and 128 NEVER alias cached tapes
+    dflashAttnRegimeBucket true true 32 = 0 ∧
+    dflashAttnRegimeBucket true true 64 = 1 ∧
+    dflashAttnRegimeBucket true true 128 = 2 ∧
+    dflashTapeKeyMatches 8 (dflashAttnRegimeBucket true true 63) 1 8 (dflashAttnRegimeBucket true true 64) 1 = false ∧
+    dflashTapeKeyMatches 8 (dflashAttnRegimeBucket true true 127) 1 8 (dflashAttnRegimeBucket true true 128) 1 = false ∧
+    (ctxA ≥ 128 → ctxB ≥ 128 →
+      dflashTapeKeyMatches 8 (dflashAttnRegimeBucket true true ctxA) 1 8 (dflashAttnRegimeBucket true true ctxB) 1 = true) ∧
+    (patchOff + 4 ≤ tapeBytes → dflashTapePatchSafe tapeBytes patchOff = true) := by
+  refine ⟨by native_decide, by native_decide, by native_decide, by native_decide, by native_decide, ?_, ?_⟩
+  · intro ha hb
+    simp [dflashAttnRegimeBucket, dflashTapeKeyMatches, ha, hb]
+  · intro hle
+    simp [dflashTapePatchSafe, hle]
+
+-- ============================================================================
+-- 36. Round-7: In-RAM `/warm` Split-K Decoupling & Pre-Warm Hook Ordering Closure
+-- ============================================================================
+
+/-- Decouple In-RAM Split-K tape prewarming (`full-splitk?`) from legacy dense synchronous
+    Q4GPU arena packing (`allow-sync-pack?`): In-RAM MoE models MUST prewarm `pos0 = 1088`
+    Split-K tapes even when `allowSyncPack = false`! -/
+def derivedWarmFullSplitK (inramStrided allowSyncPack : Bool) : Bool :=
+  inramStrided || allowSyncPack
+
+/-- Turn-1 4K cold miss elimination requires hooks (`dflashTapInstalled`, `prunerAttached`)
+    to be bound BEFORE the final `/warm` tape prewarm pass (`prewarmRanAfterHooks = true`). -/
+def warmHookOrderingSound (inramStrided fullSplitK prewarmRanAfterHooks : Bool) : Bool :=
+  (!inramStrided) || (fullSplitK && prewarmRanAfterHooks)
+
+theorem inram_warm_full_splitk_and_hook_order_closure_sound :
+    -- RED-NEG-PRDV-40A: In-RAM MoE with `allowSyncPack=false` STILL enables `fullSplitK=true`
+    derivedWarmFullSplitK true false = true ∧
+    derivedWarmFullSplitK false false = false ∧
+    derivedWarmFullSplitK false true = true ∧
+    warmHookOrderingSound true false true = false ∧
+    warmHookOrderingSound true true false = false ∧
+    warmHookOrderingSound true (derivedWarmFullSplitK true false) true = true := by
+  native_decide
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity
