@@ -20,7 +20,7 @@
   (test-suite "ADR-0151 Scheme Fiber & SRFI-226 Continuation Batch Runtime"
 
     (test-case "3-in-1 json-proto policy + incremental POO inheritance"
-      (check (.@ DefaultBatchContinuationPolicyJson uma-budget-mb) => 32768)
+      (check (.@ DefaultBatchContinuationPolicyJson uma-budget-mb) => 0)
       (check (.@ DefaultBatchContinuationPolicyJson resident-ngram-cap-mb) => 256)
       (check (.@ DefaultBatchContinuationPolicyJson disk-query-no-cache?) => #t)
       (check (.@ BatchContinuationScheduler. layers-per-cb) => 0)
@@ -169,13 +169,15 @@
           (check bidx => 1)
           (check tok => 0))))
 
-    (test-case "32 GiB UMA zero-page-fault memory admission guard (Lean Theorem 13)"
-      (let ((g4-ok (check-uma-zero-pagefault-budget
-                     DefaultBatchContinuationPolicyJson 14336 4096 1126 256 #t))
-            (q4-mmap-bad (check-uma-zero-pagefault-budget
-                           DefaultBatchContinuationPolicyJson 31744 0 0 4096 #t))
-            (q4-nocache-bad (check-uma-zero-pagefault-budget
-                              DefaultBatchContinuationPolicyJson 14336 4096 0 128 #f)))
+    (test-case "Adaptive host-probed UMA zero-page-fault memory admission guard (Lean Theorem 13)"
+      (let* ((g4-ok (check-uma-zero-pagefault-budget
+                      DefaultBatchContinuationPolicyJson 2048 512 256 128 #t))
+             (live-bud (uma-budget-report-budget-mb g4-ok))
+             (q4-mmap-bad (check-uma-zero-pagefault-budget
+                            DefaultBatchContinuationPolicyJson (+ live-bud 2048) 0 0 256 #t))
+             (q4-nocache-bad (check-uma-zero-pagefault-budget
+                               DefaultBatchContinuationPolicyJson 2048 512 0 128 #f)))
+        (check (>= live-bud 2048) => #t)
         (check (uma-budget-report-admitted? g4-ok) => #t)
         (check (uma-budget-report-admitted? q4-mmap-bad) => #f)
         (check (uma-budget-report-reason q4-mmap-bad) => 'uma-budget-exceeded)

@@ -13,7 +13,8 @@
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
-                 host-memory-telemetry-total-ram-mib)
+                 host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-gpu-working-set-cap-mib)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
@@ -21,6 +22,7 @@
                  current-wavefront-strict-fastpath?
                  wavefront-fastpath-contract-verdict
                  wavefront-over-ram-regime?
+                 wavefront-adaptive-over-ram-regime?
                  wavefront-over-ram-prefill-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
                  wavefront-over-ram-ssd-read-mib
@@ -160,8 +162,8 @@
              (fmib     (:- (quotient (+ tot-b 1048575) 1048576) :fixnum))
              (tel      (host-os-detailed-memory-telemetry))
              (ram-mib  (host-memory-telemetry-total-ram-mib tel))
-             (over?    (wavefront-over-ram-regime?
-                         fmib ram-mib (:- (.@ pol over-ram-trigger-pct) :fixnum)))
+             (gcap-mib (host-memory-telemetry-gpu-working-set-cap-mib tel))
+             (over?    (wavefront-adaptive-over-ram-regime? fmib ram-mib gcap-mib))
              (sc       (pre-wired-transient-staging-stage-cap stg))
              (pf-cap   (wavefront-over-ram-prefill-cold-cap
                          over? sc 0 E

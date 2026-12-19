@@ -356,6 +356,36 @@
       "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
       "theorem": "adaptive_four_stratum_universal_scale_invariance_sound",
       "description": "Defaulting eff-avail-mib to 32768 or comparing against hardcoded 4096 MiB headroom in inram-warm-prime-batch misclassifies 8-16 GiB hosts and 64-512 GiB workstations; probing live host telemetry and scaling warm headroom proportionally (12.5% of host UMA) preserves swap-free warm-prime and Turn-0 OOPP closure on every machine."
+    },
+    {
+      "id": "RED-NEG-PRDV-56A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_inram_cert_invariant_tau_and_reset_persistence_sound",
+      "description": "Initializing In-RAM Strided DFlash tau-b4/b8 for argmax-invariant/zero-ulp-exact cert ranks to pessimistic Over-RAM staging constants (2.35/2.55 and 3.15/3.45) locks Gemma4-26B into a permanent cold-start exploration deadlock (61% eblk, el=1.0) because In-RAM Strided runs identical exact GPU kernels across all cert ranks; collapsing effective cert rank to lane 0 when inram-strided?=#t breaks the deadlock while keeping Over-RAM cert-rank isolation strict."
+    },
+    {
+      "id": "RED-NEG-PRDV-57A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_inram_cert_invariant_tau_and_reset_persistence_sound",
+      "description": "Wiping learned online hardware tau-b{2,4,8}-by-cert back to cold-start priors inside dflash-engine-reset! on every new chat turn destroys hardware calibration; preserving calibrated tau across turn resets whenever the In-RAM residency regime is unchanged keeps live silicon velocity across turns."
+    },
+    {
+      "id": "RED-NEG-PRDV-58A",
+      "target": "runtime/wavefront/pre-wired-overram-and-fastpath.ss",
+      "theorem": "adaptive_four_stratum_overram_classification_sound",
+      "description": "Classifying Over-RAM via static 95% host RAM falsely admits 14.5 GiB models as In-RAM on 16 GiB Macs (swap storm) and 110 GiB models on 128 GiB Macs with 98 GiB Metal working-set caps; unifying pre-wired-finalize-fastpath-and-overram! with the adaptive Four-Stratum Belady-Safe ceiling guarantees zero-swap classification across all hosts >= 2 GiB."
+    },
+    {
+      "id": "RED-NEG-PRDV-59A",
+      "target": "runtime/wavefront/continuation-batch.ss",
+      "theorem": "static_95pct_overram_refuted_and_adaptive_sentinel_sound",
+      "description": "Hardcoding machine-specific constants (32768 uma-budget-mb, 6144 desktop headroom, 200000 MB/s M2 Pro bandwidth, 4608/8192 MiB thresholds) across runtime and server violates the Adaptive-Only Constitutional Principle; replacing them with adaptive 0 sentinels and live OS-probed host telemetry eliminates machine hardcodes and is statically enforced by the AST anti-hardcode PBT gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-60A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "static_95pct_overram_refuted_and_adaptive_sentinel_sound",
+      "description": "Prewarming In-RAM prefill chunks only with (lm-last?=#f, pos=0) leaves Turn-0 4K/8K final prefill chunks (lm-last?=#t, pos>0) uncompiled; adding compile-only (lm-last?=#t, pos in {0, 256}) closure eliminates Turn-0 prefill tail tape misses with zero GPU submits and zero weight faults."
     }
   ]
 }

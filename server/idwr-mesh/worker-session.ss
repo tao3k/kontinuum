@@ -148,17 +148,18 @@
     (atomic-box-set! (.@ sess proc-box) proc)
     (atomic-box-set! (.@ sess client-box) (make-remote-moe-worker-client port (host-default-loopback-address)))
     (atomic-box-set! (.@ sess closed-box) #f)
-    (remote-moe-vm-telemetry (atomic-box-ref (.@ sess client-box)) 6144)))
+    (remote-moe-vm-telemetry (atomic-box-ref (.@ sess client-box)) 0)))
 
 (def (session-open-worker! sess (gxi-bin (car (host-process-command-line))) (port-override #f))
   (session-await-worker! sess (session-spawn-worker-async! sess gxi-bin port-override)))
 
 (def (session-run-prompt! sess prompt-str task-kind target-tokens
-                          (headroom-mb 6144) (mid-headroom-mb 0))
+                          (headroom-mb 0) (mid-headroom-mb 0))
   (let* ((client (atomic-box-ref (.@ sess client-box)))
          (_ (unless client (error "WorkerSessionController: worker not open")))
+         (eff-hr (adaptive-desktop-headroom-mib headroom-mb))
          (seed-tok (prompt->seed-token prompt-str))
-         (packed-hr (+ (bitwise-and headroom-mb #xFFFF)
+         (packed-hr (+ (bitwise-and eff-hr #xFFFF)
                        (arithmetic-shift (bitwise-and mid-headroom-mb #xFFFF) 16)))
          ;; Epoch 1: Initial high-speed full-1cb burst (with live Darwin mid-burst guard)
          (e1 (remote-moe-decode-burst! client seed-tok task-kind target-tokens 'auto-kernel packed-hr))
@@ -172,7 +173,7 @@
          (e1-ms (cdr (assq 'burst-total-ms e1)))
          ;; Epoch 2 (only when preempted mid-burst): Lossless continuation handoff!
          (rem (max 0 (- target-tokens e1-toks)))
-         (resume-hr (if (>= mid-headroom-mb 4096) mid-headroom-mb headroom-mb))
+         (resume-hr (if (> mid-headroom-mb 0) mid-headroom-mb eff-hr))
          (e2 (if (and e1-early (> rem 0))
                (remote-moe-decode-burst! client e1-cursor task-kind rem 'auto-kernel resume-hr)
                #f))

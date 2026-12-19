@@ -9,6 +9,6 @@
   "over-ram-prefill-cold-boot-live-pct": 25,
   "over-ram-prefill-min-mass-floor-q16": 39322,
   "over-ram-require-cold-madvise-dontneed": true,
-  "over-ram-ssd-bw-mib-s": 4000,
-  "over-ram-ram-bw-mib-s": 200000
+  "over-ram-ssd-bw-mib-s": 0,
+  "over-ram-ram-bw-mib-s": 0
 }

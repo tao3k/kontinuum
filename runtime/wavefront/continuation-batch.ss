@@ -30,6 +30,9 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
                  exec-residency-current-ticket-wait-continue?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib)
         :tao3k/kontinuum/profiles/platforms/platform-profile
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!) :std/sync/atomic)
 
@@ -82,7 +85,8 @@
         overlap-aux-fiber?:         [Bool    default: #t]
         enable-stochastic-spec?:    [Bool    default: #t]
         prob-scale:                 [Integer default: 1000000]
-        uma-budget-mb:              [Integer default: 32768]
+        ;; Adaptive `0` sentinel: resolve UMA ceiling from live OS hardware telemetry (ZERO hardcoded machine RAM!).
+        uma-budget-mb:              [Integer default: 0]
         resident-ngram-cap-mb:      [Integer default: 256]
         ngram-deadline-us:          [Integer default: 500]
         disk-query-no-cache?:       [Bool    default: #t]
@@ -307,7 +311,11 @@
 
 (def (check-uma-zero-pagefault-budget policy-proto model-mb runtime-mb draft-mb resident-ngram-mb
                                       (disk-no-cache? #t))
-  (let* ((budget    (.@ policy-proto uma-budget-mb))
+  (let* ((raw-bud   (.@ policy-proto uma-budget-mb))
+         (budget    (if (> raw-bud 0)
+                      raw-bud
+                      (max 2048 (host-memory-telemetry-total-ram-mib
+                                  (host-os-detailed-memory-telemetry)))))
          (ngram-cap (.@ policy-proto resident-ngram-cap-mb))
          (req-nc?   (.@ policy-proto disk-query-no-cache?))
          (total     (+ model-mb runtime-mb draft-mb resident-ngram-mb))

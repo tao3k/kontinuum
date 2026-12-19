@@ -938,6 +938,69 @@ module prefill_roofline_and_decode_velocity_spec {
     }
   }
 
+  // Action 15 (Round 11): In-RAM cert-invariant DFlash tau, turn-reset calibration persistence,
+  // and adaptive Four-Stratum Over-RAM classification across heterogeneous host RAM tiers!
+  action runRound12InramDflashAndAdaptiveOverramGuards = {
+    nondet inram = oneOf(Set(true, false))
+    nondet certRank = oneOf(Set(0, 1, 2))
+    nondet regimeSame = oneOf(Set(true, false))
+    nondet curCal = oneOf(Set(1120, 1280, 1450))
+    nondet umaMib = oneOf(Set(8192, 16384, 32768, 65536, 131072, 262144))
+    nondet modelMib = oneOf(Set(4096, 14848, 16000, 20480, 40960, 112640))
+    val effRk = if (inram) 0 else certRank
+    val tauB4 = if (inram) 1700 else (if (effRk == 0) 2050 else (if (effRk == 1) 2350 else 2550))
+    val nextTau = if (regimeSame) curCal else tauB4
+    val gpuCap = (umaMib * 3) / 4
+    val osRaw = (umaMib * 1875) / 10000
+    val osGap = umaMib - gpuCap
+    val osUnclamped = if (osRaw > osGap) osRaw else osGap
+    val osFl = if (osUnclamped > umaMib / 2) umaMib / 2 else osUnclamped
+    val emRaw = (umaMib * 75) / 10000
+    val emuu = if (emRaw < 16) 16 else emRaw
+    val ramUsable = umaMib - osFl
+    val hardCap = if (gpuCap < ramUsable) gpuCap else ramUsable
+    val safeCeil = if (hardCap > emuu) hardCap - emuu else 0
+    val overRam = modelMib > safeCeil
+    val dflashBad = (inram and (effRk != 0 or tauB4 >= 2550)) or
+                    (not(inram) and certRank == 2 and effRk == 0) or
+                    (regimeSame and nextTau != curCal)
+    val overRamBad = (not(overRam) and (modelMib + osFl + emuu > umaMib or modelMib + emuu > gpuCap))
+    val r12Bad = dflashBad or overRamBad
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r12Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
   action step = any {
     runGroupedGemmWave,
     runHcGdnMoeOoppPrefill,
@@ -953,6 +1016,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound9FourStratumFixpointAndAmxGuards,
     runRound10CrossComponentDecouplingGuards,
     runRound11AdaptiveZeroHardcodeGuards,
+    runRound12InramDflashAndAdaptiveOverramGuards,
     resetSession,
   }
 

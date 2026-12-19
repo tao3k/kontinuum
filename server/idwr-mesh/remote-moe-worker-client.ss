@@ -17,6 +17,10 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epoch-burst-decoder
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-gpu-working-set-cap-mib)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
                  host-default-loopback-address host-port-close!
@@ -38,6 +42,7 @@
   idwr-kernel-pressure-governor-admitted?
   idwr-unified-e2e-pipeline-admitted?
   idwr-epoch-burst-decode-admitted?
+  adaptive-desktop-headroom-mib
   darwin-vm-pressure-probe
   KernelPressureGovernor.
   make-kernel-pressure-governor
@@ -103,9 +108,25 @@
          active-big coord-gpu openjev-ok ple-req ple-ok ple-bytes
          moe-layers moe-nan gov-ok rss-mb budget-mb)))
 
-(def (darwin-vm-pressure-probe (min-desktop-headroom-mb 6144))
-  (let ((u5 (make-u32vector 5 0)))
-    (unless (= 1 (c-kont-idwr-darwin-vm-pressure-probe min-desktop-headroom-mb u5))
+;; Adaptive OS desktop headroom (MiB): resolves dynamically from live OS hardware
+;; telemetry (`18.75%` of host RAM refined by `gpu-working-set-cap-mib`, capped at `50%`).
+;; Explicit positive override is honored; `0` / omitted probes live host (ZERO hardcoded RAM!).
+(def (adaptive-desktop-headroom-mib (explicit-mib 0))
+  (if (and (number? explicit-mib) (> explicit-mib 0))
+    (inexact->exact explicit-mib)
+    (let* ((tel  (host-os-detailed-memory-telemetry))
+           (ram  (max 2048 (host-memory-telemetry-total-ram-mib tel)))
+           (gcap (host-memory-telemetry-gpu-working-set-cap-mib tel))
+           (prop (max 1 (quotient (* ram 1875) 10000)))
+           (half (quotient ram 2)))
+      (if (and (> gcap 0) (< gcap ram))
+        (min half (max prop (- ram gcap)))
+        (min half prop)))))
+
+(def (darwin-vm-pressure-probe (min-desktop-headroom-mb 0))
+  (let ((hr (adaptive-desktop-headroom-mib min-desktop-headroom-mb))
+        (u5 (make-u32vector 5 0)))
+    (unless (= 1 (c-kont-idwr-darwin-vm-pressure-probe hr u5))
       (error "kont_idwr_darwin_vm_pressure_probe failed"))
     `((total-ram-mb    . ,(u32vector-ref u5 0))
       (avail-ram-mb    . ,(u32vector-ref u5 1))
@@ -116,10 +137,10 @@
 (.def (KernelPressureGovernor. self [EpistemicEngine.])
   engine-id:              'darwin-kernel-pressure-governor
   role:                   'pressure-governor
-  min-desktop-headroom-mb: 6144
+  min-desktop-headroom-mb: 0
   probe!:                 (lambda () (darwin-vm-pressure-probe (.@ self min-desktop-headroom-mb))))
 
-(def (make-kernel-pressure-governor (p-headroom-mb 6144))
+(def (make-kernel-pressure-governor (p-headroom-mb 0))
   (.o (:: @ KernelPressureGovernor.)
     min-desktop-headroom-mb: p-headroom-mb))
 
@@ -193,7 +214,7 @@
       (swap-count    . ,(%get-u32-le rep 11))
       (req24-ok      . ,(idwr-remote-moe-hotswap-admitted?
                           0 (%get-u32-le rep 5) (%get-u32-le rep 6)
-                          +op-idwr-moe-swap+ 1 1 (%get-u32-le rep 10) 6144 0)))))
+                          +op-idwr-moe-swap+ 1 1 (%get-u32-le rep 10) (adaptive-desktop-headroom-mib) 0)))))
 
 (def (remote-moe-step! client (mode 'full-1cb) (win-override 0) (seed 0))
   (let* ((mi (if (eq? mode 'full-1cb) 1 0))
@@ -209,7 +230,7 @@
       (req23-ok     . ,(= 1 (%get-u32-le rep 12)))
       (req24-ok     . ,(idwr-remote-moe-hotswap-admitted?
                          0 1 1 +op-idwr-moe-step+ 1 1
-                         (%get-u32-le rep 11) 6144 (%get-u32-le rep 10))))))
+                         (%get-u32-le rep 11) (adaptive-desktop-headroom-mib) (%get-u32-le rep 10))))))
 
 (def (remote-moe-route-step! client task-kind (pressure-mode #f) (seed 0) (min-reclaim-mb 0))
   (let* ((ph (cond ((eq? pressure-mode 'auto-kernel) 2) (pressure-mode 1) (else 0)))
@@ -227,10 +248,11 @@
       (req25-ok      . ,(idwr-vm-reclaim-adaptive-route-admitted?
                           1 rss-b rss-u min-reclaim-mb eff-ph c-mode c-slab 1 0 nan-i)))))
 
-(def (remote-moe-e2e-turn! client token-id task-kind (pressure-mode 'auto-kernel) (headroom-mb 6144))
-  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258) ((eq? pressure-mode 'auto-kernel) 2)
+(def (remote-moe-e2e-turn! client token-id task-kind (pressure-mode 'auto-kernel) (headroom-mb 0))
+  (let* ((hr (adaptive-desktop-headroom-mib headroom-mb))
+         (pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258) ((eq? pressure-mode 'auto-kernel) 2)
                    (pressure-mode 1) (else 0)))
-         (rep (%rpc-call client +op-idwr-moe-e2e-turn+ (list token-id task-kind pa headroom-mb)))
+         (rep (%rpc-call client +op-idwr-moe-e2e-turn+ (list token-id task-kind pa hr)))
          (ple-bits (%get-u32-le rep 10)) (ple-ok (bitwise-and ple-bits 1))
          (ple-req (arithmetic-shift ple-bits -1)) (layers (%get-u32-le rep 11))
          (rss-mb (%get-u32-le rep 14)) (nf-gov (%get-u32-le rep 15))
@@ -244,14 +266,15 @@
       (rss-mb        . ,rss-mb) (nan-inf . ,nan-i) (gov-ok . ,(= 1 gov-ok))
       (req27-ok      . ,(idwr-unified-e2e-pipeline-admitted?
                           1 0 1 ple-req ple-ok (if (= 1 ple-req) 256 0)
-                          layers nan-i gov-ok rss-mb 6144)))))
+                          layers nan-i gov-ok rss-mb hr)))))
 
 (def (remote-moe-decode-burst! client seed-token task-kind epoch-tokens
-                               (pressure-mode 'auto-kernel) (headroom-mb 6144))
-  (let* ((pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258) ((eq? pressure-mode 'auto-kernel) 2)
+                               (pressure-mode 'auto-kernel) (headroom-mb 0))
+  (let* ((hr (adaptive-desktop-headroom-mib headroom-mb))
+         (pa (cond ((eq? pressure-mode 'auto-kernel-pinned) 258) ((eq? pressure-mode 'auto-kernel) 2)
                    (pressure-mode 1) (else 0)))
          (rep (%rpc-call client +op-idwr-moe-decode-burst+
-                (list seed-token task-kind epoch-tokens pa headroom-mb)))
+                (list seed-token task-kind epoch-tokens pa hr)))
          (flags (%get-u32-le rep 7))
          (swapped (= 1 (bitwise-and flags 1)))
          (early-stop (= 1 (bitwise-and (arithmetic-shift flags -1) 1)))
@@ -282,10 +305,11 @@
       (last-token-id    . ,last-tk)
       (req28-ok         . ,(idwr-epoch-burst-decode-admitted?
                              epoch-tokens toks-gen oj-calls 1 0
-                             ple-req ple-lk ple-ok gov-chk nan-i peak-rss 6144)))))
+                             ple-req ple-lk ple-ok gov-chk nan-i peak-rss hr)))))
 
-(def (remote-moe-vm-telemetry client (min-headroom-mb 6144))
-  (let ((rep (%rpc-call client +op-idwr-moe-vm-telemetry+ (list min-headroom-mb))))
+(def (remote-moe-vm-telemetry client (min-headroom-mb 0))
+  (let ((rep (%rpc-call client +op-idwr-moe-vm-telemetry+
+               (list (adaptive-desktop-headroom-mib min-headroom-mb)))))
     `((total-ram-mb    . ,(%get-u32-le rep 4))
       (avail-ram-mb    . ,(%get-u32-le rep 5))
       (kernel-pressure . ,(%get-u32-le rep 6))

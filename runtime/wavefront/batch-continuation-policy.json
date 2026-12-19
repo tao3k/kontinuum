@@ -9,7 +9,7 @@
   "overlap-aux-fiber?": true,
   "enable-stochastic-spec?": true,
   "prob-scale": 1000000,
-  "uma-budget-mb": 32768,
+  "uma-budget-mb": 0,
   "resident-ngram-cap-mb": 256,
   "ngram-deadline-us": 500,
   "disk-query-no-cache?": true,

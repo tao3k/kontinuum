@@ -203,12 +203,12 @@
 (def (moe-host-route-and-step! host task-kind pressure-arg seed)
   ;; 29 Closed-Loop OpenJev-4B + Real Darwin Kernel Pressure Governor:
   ;;   - pressure-arg == 2 ('auto-kernel): reads live Darwin Mach/sysctl telemetry;
-  ;;     uses `seed` as headroom threshold when >= 4096, else 6144 MiB.
+  ;;     uses `seed` as headroom threshold when > 0, else live adaptive OS floor.
   ;;   - pressure-arg == 1: forced high pressure; 0: low pressure.
   (let-values (((oj-slot oj-conf-m)
                 (let ((fn (.@ host openjev-fn)))
                   (if fn (fn task-kind) (values (.@ host openjev-slot) 950)))))
-    (let* ((headroom (if (and (= pressure-arg 2) (>= seed 4096)) seed 6144))
+    (let* ((headroom (adaptive-desktop-headroom-mib (if (= pressure-arg 2) seed 0)))
            (vm-probe (if (= pressure-arg 2) (darwin-vm-pressure-probe headroom) #f))
            (reg (.@ host profile-registry))
            (n-prof (length reg))
@@ -262,7 +262,7 @@
   ;;   3. Instant mmap/munmap hot-swap (if needed) -> 4. F_NOCACHE 256B Cold PLE row lookup
   ;;   (when profile has cold PLE shard) -> 5. Full-Depth 30L/40L zero-copy Metal 3 AMX!
   (let* ((t0 (%now-us))
-         (hr (if (>= headroom-mb 4096) headroom-mb 6144))
+         (hr (adaptive-desktop-headroom-mib headroom-mb))
          (vm (darwin-vm-pressure-probe hr))
          (tot-ram (cdr (assq 'total-ram-mb vm)))
          (av-ram  (cdr (assq 'avail-ram-mb vm)))
@@ -420,7 +420,7 @@
                        (cdr (assq 'nan-inf r))
                        (cdr (assq 'openjev-conf r))))))
             ((= op +op-idwr-moe-vm-telemetry+)
-             (let* ((hr (let ((v (%get-u32-le req 4))) (if (>= v 4096) v 6144)))
+             (let* ((hr (adaptive-desktop-headroom-mib (%get-u32-le req 4)))
                     (vm (darwin-vm-pressure-probe hr)))
                (%encode-frame op seq 1
                  (list (cdr (assq 'total-ram-mb vm))

@@ -10,6 +10,7 @@
 ;;;   5. `dflash-chunk-ground-plan` multi-chunk continuity & misaligned-OOPP-tap refusal
 
 (import :std/test
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
@@ -26,6 +27,7 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         :tao3k/kontinuum/runtime/wavefront/pre-wired-grouped-gemm-dispatch
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
@@ -38,6 +40,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
@@ -584,10 +587,63 @@
                          (if (fx>= i (vector-length node)) h (lp (fx+ i 1) (walk (vector-ref node i) h)))))
                       (else hits)))))))
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/runtime-module-graph.ss"
-                                        '(32768 24576 19200 6144 200000)) => '())
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss"
-                                        '(32768 24576 19200 6144 200000)) => '())
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
-                                        '(32768 24576 19200 6144 200000)) => '())
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/full-rt-rpc.ss"
-                                        '(32768 19200 6144 200000)) => '())))))
+                                        '(32768 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "runtime/wavefront/continuation-batch.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker-client.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/worker-session.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        ;; JSON specs must ALSO contain zero hardcoded 32768/200000 machine literals!
+        (let ((json-contains?
+                (lambda (rel-path needle)
+                  (let ((txt (call-with-input-file rel-path
+                               (lambda (p)
+                                 (let lp ((acc '()))
+                                   (let ((ln (read-line p)))
+                                     (if (eof-object? ln) (apply string-append (reverse acc)) (lp (cons ln acc)))))))))
+                    (and (str-find-sub txt needle) #t)))))
+          (check (json-contains? "runtime/wavefront/batch-continuation-policy.json" "32768") => #f)
+          (check (json-contains? "runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json" "200000") => #f))))
+
+    (test-case "Round-11: In-RAM Cert-Invariant DFlash Tau & Adaptive Four-Stratum Over-RAM Regime (RED-NEG-PRDV-56A..60A)"
+      ;; 1. In-RAM Strided collapses ALL cert ranks (0/1/2) to shared lane 0 (`1.70 < 2.55`),
+      ;;    breaking the `zero-ulp-exact` exploration deadlock while preserving Over-RAM isolation!
+      (check (dflash-effective-cert-rank #t 0) => 0)
+      (check (dflash-effective-cert-rank #t 1) => 0)
+      (check (dflash-effective-cert-rank #t 2) => 0)
+      (check (dflash-effective-cert-rank #f 0) => 0)
+      (check (dflash-effective-cert-rank #f 1) => 1)
+      (check (dflash-effective-cert-rank #f 2) => 2)
+      (check (dflash-init-tau-for-cert #t 2 4) => 1.70)
+      (check (dflash-init-tau-for-cert #t 2 8) => 2.40)
+      (check (fl< (dflash-init-tau-for-cert #t 2 4) (dflash-init-tau-for-cert #f 2 4)) => #t)
+      (check (dflash-init-tau-for-cert #f 2 4) => 2.55)
+      ;; 2. Adaptive Four-Stratum Over-RAM catches 14.5 GiB on 16 GiB Mac & 110 GiB on 128 GiB Mac
+      ;;    (98 GiB Metal cap) while admitting 16 GiB Gemma4-26B on 32 GiB Mac!
+      (check (wavefront-adaptive-over-ram-regime? 14848 16384 10922) => #t)
+      (check (wavefront-adaptive-over-ram-regime? 112640 131072 98304) => #t)
+      (check (wavefront-adaptive-over-ram-regime? 16000 32768 21845) => #f)
+      ;; Universal Belady-Safe inequality across 8 host RAM tiers:
+      (for-each
+        (lambda (uma)
+          (let* ((gcap (fxquotient (fx* uma 3) 4))
+                 (ceil (wavefront-adaptive-inram-ceiling-mib uma gcap)))
+            (check (fx> ceil 0) => #t)
+            (check (wavefront-adaptive-over-ram-regime? ceil uma gcap) => #f)
+            (check (wavefront-adaptive-over-ram-regime? (fx+ ceil 1) uma gcap) => #t)
+            (check (fx<= (fx+ ceil (adaptive-os-floor-mib uma gcap) (adaptive-emuu-cap-mib uma)) uma) => #t)))
+        '(8192 16384 24576 32768 65536 131072 196608 524288))
+      ;; 3. Adaptive desktop headroom helper resolves dynamically from live OS (no hardcoded 6144!)
+      (check (fx> (adaptive-desktop-headroom-mib 0) 0) => #t)
+      (check (adaptive-desktop-headroom-mib 3072) => 3072))))

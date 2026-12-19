@@ -86,7 +86,7 @@
 
     (test-case "Runtime pre-wired-overram-prefill-compact! enforces nw=1, spine exactness & zero-ulp guard"
       (let* ((ctx (make-pre-wired-fastpath-overram-ctx
-                    #t 'certified #t #t #t '() #t 33778 32768 32 0 0))
+                    #t 'certified #t #t #t '() #t 33778 32768 32 0 0 #f))
              (B 64) (K 8) (E 256) (sc 48)
              (e2s (make-s32vector E -1))
              (ids (make-u32vector (* B K) 0))

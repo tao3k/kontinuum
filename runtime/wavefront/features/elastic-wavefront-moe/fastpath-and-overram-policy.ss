@@ -28,6 +28,8 @@
   wavefront-kmsl-cache-admissible?
   wavefront-fastpath-contract-verdict
   wavefront-over-ram-regime?
+  wavefront-adaptive-inram-ceiling-mib
+  wavefront-adaptive-over-ram-regime?
   wavefront-over-ram-prefill-cold-cap
   wavefront-over-ram-prefill-compact-safe?
   wavefront-over-ram-ssd-read-mib
@@ -48,8 +50,10 @@
       (list 'over-ram-prefill-cold-boot-live-pct    ProtoInteger 25)
       (list 'over-ram-prefill-min-mass-floor-q16    ProtoInteger 39322)
       (list 'over-ram-require-cold-madvise-dontneed ProtoBool    #t)
-      (list 'over-ram-ssd-bw-mib-s                  ProtoInteger 4000)
-      (list 'over-ram-ram-bw-mib-s                  ProtoInteger 200000))))
+      ;; Adaptive `0` sentinel: probe/calibrate live host SSD & UMA bandwidth dynamically
+      ;; (ZERO hardcoded machine-specific bandwidth literals!).
+      (list 'over-ram-ssd-bw-mib-s                  ProtoInteger 0)
+      (list 'over-ram-ram-bw-mib-s                  ProtoInteger 0))))
 
 ;; Runtime fail-closed parameter (`AR-10` / `FI-3`): defaults to `#t` so missing certified
 ;; fast-path PSOs (`split-ind`, `fused-ind`, `gated-rec`, `grouped-gemm`) raise immediately
@@ -98,6 +102,38 @@
        (fx>= trigger-pct 75)
        (fx<= trigger-pct 100)
        (>= (* model-file-mib 100) (* host-ram-mib trigger-pct))))
+
+;; Bit-identical to Lean 4 `adaptiveInRamCeilingMib` & `adaptiveOverRamRegime`:
+;; Scale-invariant Four-Stratum Belady-Safe classification across ALL hosts (`>= 2 GiB`)
+;; respecting both proportional OS floor (`18.75%`, refined by live `gpu-cap-mib`, capped at `50%`)
+;; and proportional EMUU-KV cap (`0.75%`, floor `16 MiB`). ZERO hardcoded machine constants!
+(def (wavefront-adaptive-inram-ceiling-mib
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (os-floor-bps : :fixnum := 1875)
+       (emuu-cap-bps : :fixnum := 75)) => :fixnum
+  (if (fx<= host-ram-mib 0)
+    0
+    (let* ((prop  (fxmax 1 (:- (quotient (* host-ram-mib (fxmax 1 os-floor-bps)) 10000) :fixnum)))
+           (half  (fxquotient host-ram-mib 2))
+           (os-fl (if (and (fx> gpu-cap-mib 0) (fx< gpu-cap-mib host-ram-mib))
+                    (fxmin half (fxmax prop (fx- host-ram-mib gpu-cap-mib)))
+                    (fxmin half prop)))
+           (emuu  (fxmax 16 (:- (quotient (* host-ram-mib (fxmax 1 emuu-cap-bps)) 10000) :fixnum)))
+           (ram-u (fxmax 0 (fx- host-ram-mib os-fl)))
+           (hcap  (if (fx> gpu-cap-mib 0) (fxmin ram-u gpu-cap-mib) ram-u)))
+      (fxmax 0 (fx- hcap emuu)))))
+
+(def (wavefront-adaptive-over-ram-regime?
+       (model-file-mib : :fixnum)
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (os-floor-bps : :fixnum := 1875)
+       (emuu-cap-bps : :fixnum := 75)) => :boolean
+  (and (fx> host-ram-mib 0)
+       (fx> model-file-mib 0)
+       (fx> model-file-mib
+            (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib os-floor-bps emuu-cap-bps))))
 
 ;; Bit-identical to Lean 4 `overRamPrefillColdCap` (`OR-2`):
 ;; Strictly caps per-layer prefill cold-expert union `<= stage-cap` so `nw = 1`
@@ -176,8 +212,8 @@
               (fx>= cblive 10) (fx<= cblive 50)
               (fx>= flr 39322) (fx<= flr 65535)
               (boolean? ev?) ev?
-              (fx> ssdbw 0)
-              (fx> rambw ssdbw)))))
+              (or (and (fx= ssdbw 0) (fx= rambw 0))
+                  (and (fx> ssdbw 0) (fx> rambw ssdbw)))))))
 
 (def (validate-wavefront-fastpath-overram-spec! spec)
   (unless (wavefront-fastpath-overram-spec-valid? spec)
@@ -201,6 +237,8 @@
   kmsl-cache-admissible?:          wavefront-kmsl-cache-admissible?
   fastpath-contract-verdict:       wavefront-fastpath-contract-verdict
   over-ram-regime?:                wavefront-over-ram-regime?
+  adaptive-inram-ceiling-mib:      wavefront-adaptive-inram-ceiling-mib
+  adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
   over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib

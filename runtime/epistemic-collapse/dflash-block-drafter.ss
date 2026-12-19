@@ -36,6 +36,8 @@
         dflash-init-tau-b2
         dflash-init-tau-b4
         dflash-init-tau-b8
+        dflash-effective-cert-rank
+        dflash-init-tau-for-cert
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
@@ -45,12 +47,32 @@
 (def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
   (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
 
-;; Pure Lean-bound In-RAM Strided vs Over-RAM `BoundedKl` `DFlash` initial `tau(B)` priors
-;; (`inram_decoupled_slab_bridge_and_dflash_tau_priors_sound`): eliminates Turn-1 cold-start
-;; `eblk` starvation on In-RAM Strided + `SB-29v2` Coalesced-Ind models.
+;; Pure Lean-bound In-RAM Strided vs Over-RAM `DFlash` initial `tau(B)` priors & cert-rank invariance
+;; (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`):
+;; On In-RAM Strided (`stage_copies == 0`), all certificate ranks execute identical exact GPU kernels,
+;; so `tau(B)` collapses onto shared lane `0` (breaking the `rk=2` `2.55/3.45` exploration deadlock!);
+;; on Over-RAM staging (`inram-strided? = #f`), strict cert-rank isolation (`0/1/2`) is preserved.
 (def (dflash-init-tau-b2 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.25 1.55))
 (def (dflash-init-tau-b4 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.70 2.05))
 (def (dflash-init-tau-b8 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.40 2.70))
+
+(def (dflash-effective-cert-rank (inram-strided? : :boolean) (cert-rank : :fixnum)) => :fixnum
+  (if inram-strided?
+    0
+    (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+
+(def (dflash-init-tau-for-cert (inram-strided? : :boolean) (cert-rank : :fixnum) (width-bucket : :fixnum)) => :flonum
+  (let ((eff (dflash-effective-cert-rank inram-strided? cert-rank)))
+    (cond
+      ((fx<= width-bucket 2)
+       (if inram-strided? (dflash-init-tau-b2 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b2 #f)) ((fx= eff 1) 1.75) (else 1.60))))
+      ((fx<= width-bucket 4)
+       (if inram-strided? (dflash-init-tau-b4 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b4 #f)) ((fx= eff 1) 2.35) (else 2.55))))
+      (else
+       (if inram-strided? (dflash-init-tau-b8 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b8 #f)) ((fx= eff 1) 3.15) (else 3.45)))))))
 
 (def (%dflash-inram-strided? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
@@ -126,6 +148,7 @@
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
+   (tau-inram-regime? : :boolean)
    (last-draft-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
@@ -211,11 +234,12 @@
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0.72 78643
                 (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-b2 ir?) 1.75 1.60))
+                  (f64vector (dflash-init-tau-for-cert ir? 0 2) (dflash-init-tau-for-cert ir? 1 2) (dflash-init-tau-for-cert ir? 2 2)))
                 (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-b4 ir?) 2.35 2.55))
+                  (f64vector (dflash-init-tau-for-cert ir? 0 4) (dflash-init-tau-for-cert ir? 1 4) (dflash-init-tau-for-cert ir? 2 4)))
                 (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-b8 ir?) 3.15 3.45))
+                  (f64vector (dflash-init-tau-for-cert ir? 0 8) (dflash-init-tau-for-cert ir? 1 8) (dflash-init-tau-for-cert ir? 2 8)))
+                (%dflash-inram-strided? prog)
                 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1
                 (make-hash-table)))))))))
@@ -820,9 +844,10 @@
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
       (entropy-governor-tau-for-width e.governor B)
-      (let ((t2 (dflash-cert-stratified-tau-select e.tau-b2-by-cert rk))
-            (t4 (dflash-cert-stratified-tau-select e.tau-b4-by-cert rk))
-            (t8 (dflash-cert-stratified-tau-select e.tau-b8-by-cert rk)))
+      (let* ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
+             (t2  (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff))
+             (t4  (dflash-cert-stratified-tau-select e.tau-b4-by-cert eff))
+             (t8  (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff)))
         (cond
           ((fx<= B 1) 1.0)
           ((fx= B 2)  t2)
@@ -837,11 +862,12 @@
     (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
       (let ((rk (%dflash-active-cert-rank e.prog)))
         (when (fx>= rk 0)
-          (let ((r (fl/ wave-ms (flmax 1.0 t1-ms))))
+          (let ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
+                (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
             (cond
-              ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert rk r))
-              ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert rk r))
-              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert rk r))))))))
+              ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
+              ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
+              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))))))))
   (void))
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
@@ -901,10 +927,15 @@
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
     (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
+    ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
+    ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))
-      (f64vector-set! e.tau-b2-by-cert 0 (dflash-init-tau-b2 ir?)) (f64vector-set! e.tau-b2-by-cert 1 1.75) (f64vector-set! e.tau-b2-by-cert 2 1.60)
-      (f64vector-set! e.tau-b4-by-cert 0 (dflash-init-tau-b4 ir?)) (f64vector-set! e.tau-b4-by-cert 1 2.35) (f64vector-set! e.tau-b4-by-cert 2 2.55)
-      (f64vector-set! e.tau-b8-by-cert 0 (dflash-init-tau-b8 ir?)) (f64vector-set! e.tau-b8-by-cert 1 3.15) (f64vector-set! e.tau-b8-by-cert 2 3.45))
+      (unless (eq? ir? e.tau-inram-regime?)
+        (set! e.tau-inram-regime? ir?)
+        (do ((k 0 (fx+ k 1))) ((fx>= k 3))
+          (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
+          (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
+          (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
     (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)

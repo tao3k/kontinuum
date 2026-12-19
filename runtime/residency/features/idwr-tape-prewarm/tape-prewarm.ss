@@ -302,11 +302,16 @@
                                 '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                             '(0 256 1088)))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
-                  ;; Prefill chunk widths (`lm-last? = #f`) up to `tok-cap` (`16..2048`)
+                  ;; Prefill chunk widths (`lm-last? = #f`) up to `tok-cap` (`16..2048`) plus
+                  ;; compile-only tail-chunk closure (`lm-last? = #t` at `pos in {0, 256}`)
+                  ;; so Turn-0 4K/8K final prefill chunks incur ZERO cold tape compilation misses!
                   (for-each
                     (lambda (pb)
                       (when (fx<= pb tok-cap)
-                        (compile-inram-spec! pb #f #f 0)))
+                        (compile-inram-spec! pb #f #f 0)
+                        (when (fx<= pb 1024)
+                          (compile-inram-spec! pb #f #t 0)
+                          (compile-inram-spec! pb #f #t 256))))
                     '(16 32 64 128 256 512 1024 2048)))
                 (for-each
                   (lambda (spec)
