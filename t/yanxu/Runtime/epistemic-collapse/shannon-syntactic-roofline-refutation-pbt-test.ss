@@ -19,6 +19,13 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+        (only-in :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter mimo-flash-select-splits)
+        (only-in :tao3k/kontinuum/std/cjk/objects +CJK-FLAG-IDEOGRAPH+)
+        (only-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/objects
+                 cjk-early-saddle-min-repeats
+                 create-cjk-stability-observer
+                 cjk-stability-observer-evaluate!
+                 cjk-stability-observer-early-saddle-tokens)
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
@@ -367,4 +374,48 @@
       ;; 5. Canonical Yuanxu Feature `(wire +token-codec)` lifted out of pure `http-json.ss`
       (check (procedure? encode-to-vector) => #t)
       (check (procedure? decode-token-list) => #t)
-      (check (procedure? gen-ids-hit-stop-tail?) => #t))))
+      (check (procedure? gen-ids-hit-stop-tail?) => #t))
+
+    (test-case "Section 12: Syntax-safe early-saddle, deadlock-free veto & Shannon wakeup, L2 Split-K floor, & clean-file-cache UMA"
+      ;; 1. Syntax-safe CJK-aware early-saddle period-1/2 thresholds
+      (check (cjk-early-saddle-min-repeats 1 #f) => 6)
+      (check (cjk-early-saddle-min-repeats 1 #t) => 4)
+      (check (cjk-early-saddle-min-repeats 2 #f) => 4)
+      (check (cjk-early-saddle-min-repeats 2 #t) => 3)
+      (let ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))
+        ;; Python docstring `"""` (3 repeats of ASCII p=1) MUST NOT trigger early-saddle veto!
+        (cjk-stability-observer-evaluate! obs '#s32(10 34 34 34) 4)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        ;; 3 repeats of ASCII p=2 pair MUST NOT trigger early-saddle veto!
+        (cjk-stability-observer-evaluate! obs '#s32(41 44 41 44 41 44) 6)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        ;; 6 repeats of ASCII p=1 stuttering loop MUST trigger single-token bifurcation!
+        (cjk-stability-observer-evaluate! obs '#s32(34 34 34 34 34 34) 6)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(34))
+        ;; 3 repeats of CJK p=1 (`哈哈哈`) MUST NOT trigger, while 4 repeats MUST trigger!
+        (cjk-stability-observer-evaluate! obs '#s32(2001 2001 2001) 3)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        (cjk-stability-observer-evaluate! obs '#s32(2001) 1)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(2001)))
+      ;; 2. Deadlock-free loop-veto calibration & Shannon low-entropy phase-transition wakeup
+      (check (dflash-veto-next-emp-p 0.85 #f) => 0.85)
+      (check (dflash-veto-next-emp-p 0.85 #t) => 0.65)
+      (check (shannon-bpat-dflash-cal-scale-milli 650) => 1000)
+      (check (dflash-canary-cooldown-cap #t) => 8)
+      (check (dflash-canary-cooldown-cap #f) => 32)
+      (check (dflash-entropy-drop-wakeup? #t 0 8 #t 400 1200) => #t)
+      (check (dflash-entropy-drop-wakeup? #t 0 8 #t 650 900) => #t)
+      (check (dflash-entropy-drop-wakeup? #t 0 8 #t 30 30) => #f)
+      (check (dflash-entropy-drop-wakeup? #t 2 8 #t 400 1200) => #f)
+      (check (dflash-entropy-drop-wakeup? #f 0 8 #t 400 1200) => #f)
+      (check (dflash-entropy-drop-wakeup? #t 0 8 #t 1200 1800) => #f)
+      (check (dflash-entropy-drop-wakeup? #t 0 0 #t 400 1200) => #f)
+      ;; 3. L2-resident short-context Split-K floor (`seq-len <= 512` stays P=1)
+      (check (mimo-flash-select-splits 257 4 4 1 16 16) => 1)
+      (check (mimo-flash-select-splits 512 4 4 1 16 16) => 1)
+      (check (fx>= (mimo-flash-select-splits 513 4 4 1 16 16) 2) => #t)
+      (check (mimo-flash-select-splits 4096 4 4 8 16 16) => 8)
+      ;; 4. Clean-file-cache-only macOS UMA availability (excludes peer inactive anonymous pages)
+      (check (macos-clean-available-bytes 1000 500 12000 0 0) => 1500)
+      (check (macos-clean-available-bytes 1000 500 12000 500 4000) => 5500)
+      (check (macos-clean-available-bytes 1000 500 1000 500 4000) => 3000))))

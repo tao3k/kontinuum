@@ -774,7 +774,7 @@
                                                       np)
                                                     cur-p)))
                                       (when (dflash-block-engine? df)
-                                        (dflash-engine-veto-periodic-loop! df tgt-p))))
+                                        (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
                                   (values cap-n stop?)))))
                   (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
                          (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))

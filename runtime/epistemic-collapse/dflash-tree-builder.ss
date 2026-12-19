@@ -33,6 +33,9 @@
   dflash-next-emp-p-ewma
   dflash-right-censored-emp-p
   dflash-marginal-obs-ms
+  dflash-veto-next-emp-p
+  dflash-canary-cooldown-cap
+  dflash-entropy-drop-wakeup?
   dflash-linear-cal-el
   dflash-width-admissible?
   dflash-calibrated-diffusion-el
@@ -158,6 +161,38 @@
     (if (and had-pending-async-ground? (fl> clean-diff-ms 0.01))
       (flmin w clean-diff-ms)
       w)))
+
+;; Deadlock-free loop-veto `emp-p-ewma` update (`dflashVetoNextEmpPMilli` in Section 12):
+;; preserves `prev-emp-p` on non-speculative `B=1` waves (`had-spec-drop? = #f`) and caps
+;; at the neutral `0.65` calibration floor (`calScale = 1.0`) when speculative tokens are
+;; dropped, preventing both upward inflation and the `< 0.65` permanent calibration deadlock.
+(def (dflash-veto-next-emp-p (prev-emp-p : :flonum) (had-spec-drop? : :boolean)) => :flonum
+  (if had-spec-drop?
+    (flmin prev-emp-p 0.65)
+    prev-emp-p))
+
+;; Residency-adaptive canary backoff ceiling (`dflashCanaryCooldownCap` in Section 12):
+;; In-RAM Strided caps canary sleep at `8` waves (`base=4, max=8`); Over-RAM preserves `32`.
+(def (dflash-canary-cooldown-cap (inram-strided? : :boolean)) => :fixnum
+  (if inram-strided? 8 32))
+
+;; Edge-triggered Shannon low-entropy phase-transition wakeup (`dflashEntropyDropWakeup` in Section 12):
+;; wakes an In-RAM Strided canary sleeper ONLY when live `LogitEntropySensor` transitions
+;; from higher entropy into a low-entropy regime (`live-h-mbits <= 650` AND dropped by
+;; `>= 250` mbits vs `backoff-h-mbits`), preventing level-triggered re-wake `eblk` storms on
+;; already-low-entropy plateaus while strictly respecting active loop-veto cooldown.
+(def (dflash-entropy-drop-wakeup? (inram-strided? : :boolean)
+                                  (veto-cd-rem : :fixnum)
+                                  (canary-cd-rem : :fixnum)
+                                  (live-h-valid? : :boolean)
+                                  (live-h-mbits : :fixnum)
+                                  (backoff-h-mbits : :fixnum)) => :boolean
+  (and inram-strided?
+       (fx= veto-cd-rem 0)
+       (fx> canary-cd-rem 0)
+       live-h-valid?
+       (fx<= live-h-mbits 650)
+       (fx<= (fx+ live-h-mbits 250) backoff-h-mbits)))
 
 ;; Linear net-gain calibration (`dflashLinearCalElQ16`): scales marginal speculative
 ;; gain `(raw-el - 1.0)` ONCE instead of compounding `cal-scale^r` across depth `r`.

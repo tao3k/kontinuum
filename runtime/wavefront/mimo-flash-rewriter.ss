@@ -76,7 +76,10 @@
          (n-qgrp   (%ceil-div (fx* gsize (fxmax 1 B)) q-per-tg))
          (base-tgs (fxmax 1 (fx* n-kv n-qgrp))))
     (cond
-      ((fx<= seq-len 256) 1)
+      ;; L2-resident short-context floor (`mimoFlashNoSplitShortCtx` in Section 12):
+      ;; `seq-len <= 512` fits inside Apple Silicon L2 cache (`P = 1`, zero `mimo_reduce`
+      ;; overhead and zero mid-turn 31-segment tape invalidation at `seq-len = 257`).
+      ((fx<= seq-len 512) 1)
       ((fx<= seq-len 1024)
        (let ((want (cond ((fx>= (fx* base-tgs 2) 32) 2)
                          ((fx>= (fx* base-tgs 4) 32) 4)

@@ -42,11 +42,15 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
+        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update! atomic-box-update/old!))
+
+(def (%drain-default-model-id (fallback : :string)) => :string
+  (let ((gr (.@ IdwrMeshGatewayFeatures. governed-reload)))
+    (if gr ((.@ gr active-default-model-id) fallback) fallback)))
 
 (def *cluster-membership-drain-fault-count* (make-atomic-fxbox 0))
 (def (cluster-membership-drain-fault-count) (atomic-fxbox-ref *cluster-membership-drain-fault-count* (memory-order acquire)))
@@ -321,7 +325,7 @@
          (hproto  (atomic-box-ref (.@ r handoff-proto-box)))
          (mproto  (atomic-box-ref (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
-         (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
+         (probes  (probe-fn r policy (%drain-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
          (src-pr  (%find-backend-by-target r probes target-url target-nid)))
     (update-snap-fn r probes)
     (if (not src-pr)
@@ -415,7 +419,7 @@
                                          (atomic-box-update! (.@ r evacuations-box) (lambda (cur) (+ cur ev-ok)))
                                          (atomic-fxbox-fetch-add! (.@ r state-migrations-atomic) ev-ok 'acquire-release)
                                          nv)))))
-                      (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
+                      (update-snap-fn r (probe-fn r policy (%drain-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
                       `((ok . #t) (status . 200) (node-state . "drained")
                         (source-node-id . ,src-nid) (source-url . ,src-url)
                         (evacuated-count . ,ev-ok) (target-nodes . ,(reverse targets))
@@ -425,7 +429,7 @@
   (let* ((policy  (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)))
          (mproto  (atomic-box-ref (.@ r membership-proto-box)))
          (adm-tok (.@ r admin-token))
-         (probes  (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
+         (probes  (probe-fn r policy (%drain-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
          (src-pr  (%find-backend-by-target r probes target-url target-nid)))
     (if (not src-pr)
       '((ok . #f) (status . 404) (error . "target_node_not_found"))
@@ -456,7 +460,7 @@
                           (let ((nv (atomic-box-update! (.@ r pool-version-box) (lambda (c) (+ c 1)))))
                             (atomic-box-update! (.@ r deregistrations-box) (lambda (cur) (+ cur 1)))
                             nv)))))
-            (update-snap-fn r (probe-fn r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
+            (update-snap-fn r (probe-fn r policy (%drain-default-model-id "qwen4-35b-a3b") "" "" adm-tok))
             `((ok . #t) (status . 200) (deregistered-url . ,src-url)
               (deregistered-node-id . ,src-nid) (pool-version . ,pver)
               (node-count . ,(length (cluster-router-backends r)))))))))))

@@ -213,7 +213,7 @@
    (tape-u8 : :u8vector) (host-tok1 : :u32vector) (host-acc-idx : :u32vector)
    (host-toks : :u32vector) (host-meta : :f32vector) (host-probs : :f32vector)
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
-   (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
+   (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (veto-cooldown-rem : :fixnum) (backoff-h-mbits : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
    (tau-inram-regime? : :boolean)
@@ -314,7 +314,7 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0 0.72 78643
+                0 0 0 0 0 0 0 0 0 0 0.72 78643
                 (let ((ir? (%dflash-inram-strided? prog)))
                   (f64vector (dflash-init-tau-for-cert ir? 0 2) (dflash-init-tau-for-cert ir? 1 2) (dflash-init-tau-for-cert ir? 2 2)))
                 (let ((ir? (%dflash-inram-strided? prog)))
@@ -749,12 +749,19 @@
                 (unless keep-tap? (set! e.tap-valid? #f)))))))))
   (void))
 
-;; Veto periodic limit-cycle speculative amplification, prevent `emp-p-ewma` poisoning, engage cooldown, align KV coords.
-(def (dflash-engine-veto-periodic-loop! (eng : dflash-block-engine) (target-pos : :fixnum)) => :void
+;; Veto periodic limit-cycle speculative amplification without `< 0.65` calibration deadlock
+;; (`shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound` in Section 12).
+(def (dflash-engine-veto-periodic-loop! (eng : dflash-block-engine) (target-pos : :fixnum)
+                                        (had-spec-drop? : :boolean := #t)) => :void
   (using (e eng :- dflash-block-engine)
-    (set! e.loop-vetoes (fx+ e.loop-vetoes 1)) (set! e.cooldown-rem (fxmax e.cooldown-rem 4))
-    (set! e.emp-p-ewma (flmin e.emp-p-ewma 0.50)) (set! e.last-prop-n 0)
-    (dflash-engine-rollback-ctx! eng target-pos))
+    (let ((vcd (if had-spec-drop? 4 2)))
+      (when had-spec-drop?
+        (set! e.loop-vetoes (fx+ e.loop-vetoes 1)))
+      (set! e.veto-cooldown-rem (fxmax e.veto-cooldown-rem vcd))
+      (set! e.cooldown-rem (fxmax e.cooldown-rem vcd))
+      (set! e.emp-p-ewma (dflash-veto-next-emp-p e.emp-p-ewma had-spec-drop?))
+      (set! e.last-prop-n 0)
+      (dflash-engine-rollback-ctx! eng target-pos)))
   (void))
 
 ;; Zero-extra-wave, zero-CPU-sync 64-dim centered residual phase-space recurrence observer (`ADS-DF-4b`).
@@ -1011,48 +1018,63 @@
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
     (set! e.last-flush-ms 0.0)
     (if (or (not e.has-weights?) (fx<= cap 1) (fx> (+ e.ctx-len e.pending-stash e.block-size) e.max-ctx)) (values 1 0 1.0)
-      (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0)) (begin (set! e.cooldown-rem (fx- e.cooldown-rem 1)) (values 1 0 1.0))
-        (let* ((ir?    (%dflash-inram-strided? e.prog))
-               (canary (if ir? 4 8))
-               (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
-               (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
-          (if (not (shannon-dflash-adaptive-pre-draft-admissible? ir? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?))
-            (begin
-              (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1))
-              (values 1 0 1.0))
-            (begin
-              (set! e.pre-draft-skips 0)
-              (let ((tf0 (%now-ms)))
-                ;; Serial FIFO queue pipelining (`dflashFifoPipelineSafe`):
-                ;; submit stash-flush asynchronously right before the waited block-diffusion CB!
-                (%dflash-flush-stash! e async?: #t)
-                (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
-              (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
-                (if (fl< dt-ms 0.0) (values 1 0 1.0)
-                  (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
-                         (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
-                         (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0))
-                         (cold-fn (if (or force-unthrottled? (%dflash-inram-strided? e.prog))
-                                    #f
-                                    (lambda (depth is-fork? prob)
-                                      (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
-                    (let-values (((vn br el)
-                                  (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
-                                    (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16 cold-fn)))
-                      (set! e.last-el el)
-                      (if (fx<= vn 1)
-                        ;; `dflash_unverified_block_no_emp_poisoning`: NEVER decay `emp-p-ewma`
-                        ;; on unverified blocked waves (kills the `emp-p -> cal-scale -> block` death spiral!).
-                        (begin
-                          (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
-                          (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 8 32)))
-                            (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
-                            (when (fx> ncd 0) (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))) (values 1 0 1.0)))
-                        (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 8 32)))
-                          (set! e.consec-blocks nc) (set! e.last-prop-n vn)
-                          (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
+      (let* ((ir?    (%dflash-inram-strided? e.prog))
+             (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
+             (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
+        (when (and (not force-unthrottled?)
+                   (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem e.cooldown-rem lh-ok? lh-mb e.backoff-h-mbits))
+          (set! e.cooldown-rem 0)
+          (set! e.backoff-h-mbits 0)
+          (set! e.consec-blocks 0))
+        (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0))
+          (begin
+            (set! e.cooldown-rem (fx- e.cooldown-rem 1))
+            (when (fx> e.veto-cooldown-rem 0)
+              (set! e.veto-cooldown-rem (fx- e.veto-cooldown-rem 1)))
+            (values 1 0 1.0))
+          (let ((canary (if ir? 4 8)))
+            (if (not (shannon-dflash-adaptive-pre-draft-admissible? ir? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?))
+              (begin
+                (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1))
+                (values 1 0 1.0))
+              (begin
+                (set! e.pre-draft-skips 0)
+                (let ((tf0 (%now-ms)))
+                  ;; Serial FIFO queue pipelining (`dflashFifoPipelineSafe`):
+                  ;; submit stash-flush asynchronously right before the waited block-diffusion CB!
+                  (%dflash-flush-stash! e async?: #t)
+                  (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
+                (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
+                  (if (fl< dt-ms 0.0) (values 1 0 1.0)
+                    (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
+                           (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
+                           (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0))
+                           (cold-fn (if (or force-unthrottled? ir?)
+                                      #f
+                                      (lambda (depth is-fork? prob)
+                                        (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
+                      (let-values (((vn br el)
+                                    (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
+                                      (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
+                                      allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16 cold-fn)))
+                        (set! e.last-el el)
+                        (if (fx<= vn 1)
+                          ;; `dflash_unverified_block_no_emp_poisoning` + `dflashCanaryCooldownCap`:
+                          ;; NEVER decay `emp-p-ewma` on unverified blocked waves, and bound In-RAM
+                          ;; canary sleep to `4..8` waves (`8..32` on Over-RAM).
+                          (let ((b-cd (if ir? 4 8))
+                                (m-cd (dflash-canary-cooldown-cap ir?)))
+                            (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
+                            (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 b-cd m-cd)))
+                              (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
+                              (when (fx> ncd 0)
+                                (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))
+                                (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))
+                              (values 1 0 1.0)))
+                          (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                            (set! e.consec-blocks nc) (set! e.last-prop-n vn)
+                            (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
+                            (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el)))))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum) (acc-nodes #f)) => :void
   (using (e eng :- dflash-block-engine)
@@ -1096,7 +1118,7 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
+    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))

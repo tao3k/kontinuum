@@ -478,7 +478,7 @@
                               (lambda (ph) (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw ph body))
                               '(256 1088 1536))))
                         (body))))
-                  '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (64 #f #f)))))
+                  '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t) (16 #f #f) (32 #f #f) (32 #f #t) (64 #f #f) (64 #f #t)))))
             (lambda ()
               (gpu-prog-set-stage-slot! prog old-slot)
               (set! (gpu-program-wave-save-recur-in? prog) old-save)

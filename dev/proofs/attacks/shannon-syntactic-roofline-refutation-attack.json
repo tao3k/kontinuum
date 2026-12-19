@@ -165,6 +165,30 @@
       "category": "inram-dflash-zero-ulp-tap-integrity-and-lossless-coalesced-ind",
       "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
       "description": "Running BoundedKl expert pruning on 100% In-RAM Strided models with an active DFlash drafter perturbs target residual taps and halves DFlash acceptance (57 -> 29 tokens) while risking code syntax drift; preserving ZeroUlpExact target taps paired with lossless B>=6 Q4_0 zero-shift coalesced indirect eliminates the 93 ms B=8 Grouped-GEMM cliff at 0-ULP exactness."
+    },
+    {
+      "id": "SHANNON-SYNTAX-SAFE-EARLY-SADDLE-28",
+      "category": "syntax-safe-early-saddle-period-thresholds",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Treating 3 repeats of any period 1..2 token as a periodic loop triggers false loop vetoes (lv=3) on clean Python docstrings (\"\"\"), Markdown code fences (```), horizontal rules (---), and 12-space indentation; CJK-aware period-1/2 thresholds (CJK 4/3, ASCII 6/4) eliminate syntax false positives while catching degenerate stuttering loops."
+    },
+    {
+      "id": "SHANNON-DFLASH-VETO-DEADLOCK-AND-ENTROPY-WAKEUP-29",
+      "category": "dflash-veto-calibration-deadlock-and-entropy-wakeup",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Clamping emp_p_ewma to 0.50 (< 0.65 calScale threshold) on periodic-loop vetoes and even B=1 non-speculative waves induces a permanent calibration deadlock (cal=0.769 -> entropy-blocked -> commit-wave never updates emp_p -> 32-wave canary sleep across 209/233 waves); deadlock-free veto calibration (preserve on drop=0, cap at 0.65 on drop>0), In-RAM canary cap 8, and Shannon low-entropy (H <= 0.65 bits) phase-transition wakeup restore full DFlash liveness on prose-to-code transitions."
+    },
+    {
+      "id": "SHANNON-MIMO-L2-NO-SPLIT-AND-PREWARM-CLOSURE-30",
+      "category": "mimo-flash-l2-short-ctx-floor-and-final-prefill-prewarm",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Switching MIMO Flash-Decoding Split-K from P=1 to P=2 at seq_len=257 (well inside Apple Silicon L2 cache) invalidates all 31 per-layer tape segments mid-turn and adds redundant mimo_reduce dispatches, while omitting (32 #f #t)/(64 #f #t) from tape prewarm triggers 32 misses on Turn-1 final-chunk prefill; raising the L2 single-partition floor to 512 and prewarming final prefill chunks eliminate mid-turn tape thrashing."
+    },
+    {
+      "id": "SHANNON-STRATA-CLEAN-UMA-AVAIL-AND-SERVER-PURITY-31",
+      "category": "clean-file-cache-uma-budget-and-server-core-purity",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Counting inactive anonymous pages of peer processes in macOS UMA availability causes expert arenas to overshoot into compressor/swap cliffs, and keeping direct runtime/config imports inside cluster-health-rebalance/cluster-membership-drain violates HTTP server core purity; clean-file-cache-only UMA accounting (free + purgeable + min(inactive + speculative, file_backed)) and IdwrMeshGatewayFeatures routing enforce both invariants."
     }
   ]
 }

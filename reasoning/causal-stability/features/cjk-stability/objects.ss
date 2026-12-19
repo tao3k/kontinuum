@@ -50,6 +50,7 @@
   cjk-stability-observer-cjk-density-pct
   cjk-stability-observer-clause-breaks
   cjk-stability-observer-evaluate!
+  cjk-early-saddle-min-repeats
   cjk-stability-observer-early-saddle-tokens
   cjk-stability-observer-paragraph-loop-tokens
   cjk-stability-observer-ngram-breaker-tokens
@@ -379,6 +380,16 @@
           (lp (fx+ i 1) acc n)
           (lp (fx+ i 1) (cons tk acc) (fx+ n 1)))))))
 
+;; Syntax-safe CJK-aware early-saddle minimum repeat threshold (`earlySaddleMinReps` in Lean 4):
+;; eliminates false loop vetoes on Python `"""`, Markdown triple backticks, `---`, `...`,
+;; 3..5x indentation, and 3-repeat ASCII syntax pairs while catching all degenerate loops.
+(def (cjk-early-saddle-min-repeats (period : :fixnum) (is-cjk? : :boolean)) => :fixnum
+  (cond
+    ((fx<= period 1) (if is-cjk? 4 6))
+    ((fx= period 2)  (if is-cjk? 3 4))
+    ((fx<= period 8) (if is-cjk? 2 4))
+    (else 2)))
+
 (def (cjk-stability-observer-early-saddle-tokens (obs : cjk-stability-observer)) => :list
   (let* ((tail obs.tail)
          (fvec obs.flags)
@@ -406,18 +417,12 @@
                                                     (s32vector-ref tail (fx+ base (fx+ i p))))
                                                (cmp (fx+ i 1)))
                                               (else #f))))))))
-               ;; Early-saddle recurrence thresholds:
-               ;;  - `p <= 2`: require 3 repeats (`>= 3..6` toks) so natural CJK ABAB / short examples never false-trigger
-               ;;  - `p in 3..8`: 2 repeats if `>= 50%` CJK ideographs, OR 4 repeats for ASCII
-               ;;  - `p in 9..long-max-period`: 2 repeats exact clause/paragraph
-               (hit? (cond
-                       ((fx<= p 2) (same-span? 3))
-                       ((fx>= p 9) (same-span? 2))
-                       (else
-                        (or (and (fx<= (fx* p 2) tlen)
-                                 (mostly-ideo? (fx- tlen (fx* p 2)) p)
-                                 (same-span? 2))
-                            (same-span? 4))))))
+               (cjk-reps (cjk-early-saddle-min-repeats p #t))
+               (asc-reps (cjk-early-saddle-min-repeats p #f))
+               (hit? (or (and (fx<= (fx* p cjk-reps) tlen)
+                              (or (fx>= p 9) (mostly-ideo? (fx- tlen (fx* p cjk-reps)) p))
+                              (same-span? cjk-reps))
+                         (same-span? asc-reps))))
           (if hit?
             ;; Minimal-perturbation single-token bifurcation: return only the next predicted cycle token.
             (list (s32vector-ref tail (fx- tlen p)))
@@ -647,7 +652,8 @@
   reset-observer!:        cjk-stability-observer-reset!
   rollback-observer!:     cjk-stability-observer-rollback!
   evaluate-wave!:         cjk-stability-observer-evaluate!
-  early-saddle-tokens:    cjk-stability-observer-early-saddle-tokens
+  early-saddle-tokens:    cjk-early-saddle-min-repeats
+  cjk-stability-observer-early-saddle-tokens
   paragraph-loop-tokens:  cjk-stability-observer-paragraph-loop-tokens
   ngram-breaker-tokens:   cjk-stability-observer-ngram-breaker-tokens
   create-horizon-ring:    create-cjk-horizon-ngram-ring

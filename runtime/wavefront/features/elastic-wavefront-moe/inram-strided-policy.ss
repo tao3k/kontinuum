@@ -30,7 +30,8 @@
   wavefront-inram-zero-deficit-authorities
   wavefront-dflash-net-gain-admissible?
   shannon-adaptive-gg-scratch-mib
-  shannon-adaptive-gg-batch-cap)
+  shannon-adaptive-gg-batch-cap
+  macos-clean-available-bytes)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -185,6 +186,22 @@
       ((>= raw 256)  256)
       ((>= raw 128)  128)
       (else          64))))
+
+;; Clean-file-cache-only macOS UMA available memory (`macOsCleanAvailableBytes` in Section 12):
+;; strictly excludes inactive anonymous pages of peer processes (`free + purgeable +
+;; min(inactive + speculative, file_backed)`) so expert arenas never trigger compressor/swap cliffs.
+(def (macos-clean-available-bytes
+       (free-b : :integer)
+       (purgeable-b : :integer)
+       (inactive-b : :integer)
+       (speculative-b : :integer)
+       (file-backed-b : :integer)) => :integer
+  (let ((fb (max 0 free-b))
+        (pb (max 0 purgeable-b))
+        (ib (max 0 inactive-b))
+        (sb (max 0 speculative-b))
+        (cb (max 0 file-backed-b)))
+    (+ fb pb (min (+ ib sb) cb))))
 
 (def WavefrontInRamStridedContract
   (ProtoRecord
