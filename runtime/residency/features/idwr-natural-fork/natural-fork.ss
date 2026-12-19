@@ -145,7 +145,8 @@
   slot-natural-fork-trigger-b-ready?
   slot-natural-fork-exec-trigger-b!
   slot-natural-fork-emit-text!
-  slot-natural-fork-summary-vec)
+  slot-natural-fork-summary-vec
+  mcone-moe-coupon-collector-roi-admissible?)
 
 (def %slot-nf-faults (make-atomic-fxbox 0))
 (def (slot-natural-fork-fault-count) => :fixnum
@@ -322,6 +323,16 @@
            any-em?)))
       (values on-event! finish!))))
 
+;; Pure M-Cone Sparse-MoE Coupon-Collector ROI Admissibility (`mcone_moe_coupon_collector_roi_sound`):
+;; Dense models win at `W >= 2`; Sparse MoE requires `W >= 3` (`W = 2` doubles expert DRAM reads
+;; -> `< 1.0x` BPAT ROI); hybrid recurrent GDN-MoE requires `W >= 4` (`W <= 3` hits `0.54–0.70x` ROI).
+(def (mcone-moe-coupon-collector-roi-admissible?
+       (has-moe? : :boolean) (has-rec? : :boolean) (eff-w : :fixnum)) => :boolean
+  (cond
+    ((not has-moe?) (fx>= eff-w 2))
+    (has-rec?       (fx>= eff-w 4))
+    (else           (fx>= eff-w 3))))
+
 ;; Shared zero-re-prefill live-root `M-Cone` cone execution over `headings`.
 ;; Returns `#f` on fail-closed decline, or a 12-slot vector:
 ;; `#(text gen-toks waves eff-lanes bpat-gb bpat-x reused? repref-toks root-pos elapsed-ms trigger-sym streamed?)`
@@ -337,7 +348,7 @@
     (if (not (.@ dag valid?))
       #f
       (let-values (((fb? eff-w) (cone-route-lanes compiler (length headings) has-rec? 0)))
-        (if (or fb? (fx< eff-w 2))
+        (if (or fb? (not (mcone-moe-coupon-collector-roi-admissible? has-moe? has-rec? eff-w)))
           #f
           (let* ((fields   (.@ dag fields))
                  (enc-fn   (lambda (s) (model-session-encode-text rt s)))

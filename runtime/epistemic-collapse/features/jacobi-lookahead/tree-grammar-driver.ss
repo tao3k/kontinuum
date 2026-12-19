@@ -761,14 +761,19 @@
                                  (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
                                  ;; Exact dense/GDN hardware weight sweep & cold-tape-compile isolation:
                                  ;; never poison steady-state GPU `tau(B)` EWMA with one-time CPU tape compilation (`tm1 > tm0`)!
-                                 (entropy-governor-observe-wave!
-                                   s.entropy-gov eff-vn n-acc
-                                   (flmax 1.0 (fl- (fl/ t-ver-us 1000.0) s.last-eagle-obs))
-                                   (fl+ s.last-eagle-obs gr-ms)
-                                   (cond (cold-tape? 0.0)
-                                         (has-m? -1.0)
-                                         (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
-                                   0.0 s.last-eagle-el))))
+                                 (let ((w-ms (flmax 1.0 (fl- (fl/ t-ver-us 1000.0) s.last-eagle-obs))))
+                                   (when s.dflash-opt
+                                     (dflash-engine-observe-cert-tau!
+                                       s.dflash-opt eff-vn w-ms
+                                       (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
+                                       cold-tape?))
+                                   (entropy-governor-observe-wave!
+                                     s.entropy-gov eff-vn n-acc w-ms
+                                     (fl+ s.last-eagle-obs gr-ms)
+                                     (cond (cold-tape? 0.0)
+                                           (has-m? -1.0)
+                                           (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
+                                     0.0 s.last-eagle-el)))))
                            (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
                            (when (fx> jn 0)
                              (let* ((st (jacobi-device-driver-kv-tree d))

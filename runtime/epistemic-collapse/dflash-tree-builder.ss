@@ -29,6 +29,9 @@
   dflash-pre-draft-entropy-admissible?
   dflash-calibrated-diffusion-el
   dflash-update-diffusion-cal-q16
+  dflash-cert-stratified-tau-select
+  dflash-cert-stratified-tau-update!
+  dflash-cert-stratified-tau-update
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-build-synthetic-safetensors
@@ -121,6 +124,26 @@
          (oc  (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-cal-q16-max+ obs)))
          (nxt (fxquotient (fx+ (fx* 3 pq) oc) 4)))
     (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ nxt))))
+
+;; Pure Certificate-Stratified `tau(certRank, B)` (`dflash_cert_stratified_tau_isolated`):
+;; Keeps `BoundedKl (0)`, `ArgmaxInvariant (1)`, and `ZeroUlpExact (2)` latency ratios
+;; strictly isolated so an expensive `ZeroUlp` wave never poisons `BoundedKl` DFlash admission.
+(def (dflash-cert-stratified-tau-select (v : :f64vector) (cert-rank : :fixnum)) => :flonum
+  (let ((idx (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+    (f64vector-ref v idx)))
+
+(def (dflash-cert-stratified-tau-update! (v : :f64vector) (cert-rank : :fixnum) (obs-tau : :flonum)) => :flonum
+  (let* ((idx (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))
+         (cl  (flmax 0.85 (flmin 6.0 obs-tau)))
+         (nxt (fl+ (fl* 0.80 (f64vector-ref v idx)) (fl* 0.20 cl))))
+    (f64vector-set! v idx nxt)
+    nxt))
+
+;; Functional pure variant for PBT verification (1-to-1 with Lean `certStratifiedTauUpdate`).
+(def (dflash-cert-stratified-tau-update (v : :f64vector) (cert-rank : :fixnum) (obs-tau : :flonum)) => :f64vector
+  (let ((cp (f64vector-copy v)))
+    (dflash-cert-stratified-tau-update! cp cert-rank obs-tau)
+    cp))
 
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)

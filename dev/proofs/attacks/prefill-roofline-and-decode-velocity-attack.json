@@ -140,6 +140,36 @@
       "target": "kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy.ss",
       "theorem": "gdn_c16_sram_and_dead_alias_safe",
       "description": "Storing K_ch/Q_ch as FP32 (24.4 KiB SRAM > 16 KiB) limits GDN c16 to 1 TG/core and runs 8,704 scalar simd_sum loops; half K_ch/Q_ch + 6-warp AMX A_qk/A_kk + AMX A_qk@P0_sh + verified dead-buffer aliasing fits in 14528 B <= 16384 B (2 TGs/core) while keeping recurrent state S strictly FP32."
+    },
+    {
+      "id": "RED-NEG-PRDV-20A",
+      "target": "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss",
+      "theorem": "narrow_verify_8_w4_amx_tile_sound",
+      "description": "Running BN=64 8-warp (256t) AMX verify kernels on N=2048..4096 dense linear projections launches only 32..64 TGs across 19 GPU cores (32-68% tail-wave idle) at 1 TG/core SRAM; NarrowVerify8W4Schedule (BM=8, BN=32, BK=64, 4 warps=128t, 5440 B <= 8192 B SRAM -> 3 TGs/core) doubles threadgroup occupancy while forbidding dual-weight SwiGLU misuse."
+    },
+    {
+      "id": "RED-NEG-PRDV-21A",
+      "target": "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss",
+      "theorem": "kquant_scalar_zshift_b1_only",
+      "description": "M2 Pro silicon proved scalar register multi-row zshift GEMV for Q4_K/Q6_K/Q8_0 regresses 1.9x-2.2x vs AMX at B>=2 due to uncoalesced activation loads and register pressure; confining K-quant/Q8_0 scalar zshift strictly to B==1 prevents future decode verify regressions."
+    },
+    {
+      "id": "RED-NEG-PRDV-22A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "inram_indcache_cold_miss_isolated",
+      "description": "An ind-cache miss on a newly encountered certificate regime compiles a full 30-layer tape (~170 ms) without incrementing graph-tape-encoder cache-misses when sub-ranges were prewarmed, causing tree-grammar-driver cold-tape? to read false and poison tau(B) EWMA; propagating ind-cache misses to tenc.cache-misses isolates cold compiles from steady-state tau(B)."
+    },
+    {
+      "id": "RED-NEG-PRDV-23A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_cert_stratified_tau_isolated",
+      "description": "Sharing one flat tau(B) EWMA across ZeroUlpExact, ArgmaxInvariant, and BoundedKl lets expensive ZeroUlp B=8 waves (tau~3.5) poison BoundedKl B=8 admission (tau~2.2) and block profitable DFlash waves; certificate-stratified tau[certRank] enforces strict cross-regime isolation."
+    },
+    {
+      "id": "RED-NEG-PRDV-24A",
+      "target": "runtime/residency/features/idwr-natural-fork/natural-fork.ss",
+      "theorem": "mcone_moe_coupon_collector_roi_sound",
+      "description": "Launching W=2 independent M-Cone branches on Sparse MoE (or W<=3 on hybrid GDN-MoE) suffers Coupon-Collector 2x expert DRAM inflation and yields negative 0.54x-0.70x BPAT ROI; gating MoE M-Cone to W>=3 (and W>=4 for recurrent GDN-MoE) blocks negative-ROI forks while preserving dense W>=2 speedups."
     }
   ]
 }

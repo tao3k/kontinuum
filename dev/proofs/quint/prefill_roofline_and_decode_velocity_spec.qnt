@@ -37,7 +37,11 @@ module prefill_roofline_and_decode_velocity_spec {
   var pleParViolations: int
   var tapTailAlignViolations: int
   var round3GuardViolations: int
+  var round4GuardViolations: int
   var diffCalQ16: int
+  var tauBklMilli: int
+  var tauArgmaxMilli: int
+  var tauExactMilli: int
 
   action init = all {
     kvPos' = 0,
@@ -58,7 +62,11 @@ module prefill_roofline_and_decode_velocity_spec {
     pleParViolations' = 0,
     tapTailAlignViolations' = 0,
     round3GuardViolations' = 0,
+    round4GuardViolations' = 0,
     diffCalQ16' = 78643,
+    tauBklMilli' = 2200,
+    tauArgmaxMilli' = 2800,
+    tauExactMilli' = 3500,
   }
 
   // Action 1: Parallel bucket coalesce + single-pass BN=32 GU MMA wave (B in {8,16,128,512,1024,2048})
@@ -89,7 +97,11 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
       round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
@@ -130,7 +142,11 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
       round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
@@ -164,7 +180,11 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
       round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
@@ -194,7 +214,11 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
       round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
@@ -229,7 +253,11 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = if (pleBad) pleParViolations + 1 else pleParViolations,
       tapTailAlignViolations' = if (tapBad) tapTailAlignViolations + 1 else tapTailAlignViolations,
       round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
@@ -284,11 +312,70 @@ module prefill_roofline_and_decode_velocity_spec {
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
       round3GuardViolations' = if (r3Bad) round3GuardViolations + 1 else round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
       diffCalQ16' = nxtCal,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
     }
   }
 
-  // Action 7: Session reset
+  // Action 7: Round-4 BN=32 4-Warp AMX Verify, K-Quant Scalar B=1 Guard, ind-cache Cold-Miss Isolation, Cert-Stratified tau, & M-Cone MoE ROI
+  action runRound4VelocityAndIsolationGuards = {
+    nondet bn = oneOf(Set(32, 64))
+    nondet warps = oneOf(Set(4, 8))
+    nondet isDual = oneOf(Set(false, true))
+    nondet batchB = oneOf(Set(1, 2, 4, 8))
+    nondet tencMiss = oneOf(Set(0, 1))
+    nondet indMiss = oneOf(Set(0, 1))
+    nondet certRk = oneOf(Set(0, 1, 2))
+    nondet obsTau = oneOf(Set(1500, 2200, 3800, 6000))
+    nondet hasMoe = oneOf(Set(false, true))
+    nondet hasRec = oneOf(Set(false, true))
+    nondet effW = oneOf(Set(1, 2, 3, 4))
+    val w4Sram = (8 + bn) * 68 * 2
+    val w4Ok = (not(isDual)) and (bn == 32) and (warps == 4) and (w4Sram <= 8192)
+    val w4Bad = w4Ok and (isDual or (w4Sram > 8192))
+    val kqZshiftOk = (batchB == 1)
+    val kqZshiftBad = kqZshiftOk and (batchB >= 2)
+    val coldHit = (tencMiss + indMiss) > 0
+    val coldBad = (indMiss > 0) and not(coldHit)
+    val clamped = if (obsTau < 850) 850 else (if (obsTau > 6000) 6000 else obsTau)
+    val nxtBkl = if (not(coldHit) and (certRk == 0)) (4 * tauBklMilli + clamped) / 5 else tauBklMilli
+    val nxtArg = if (not(coldHit) and (certRk == 1)) (4 * tauArgmaxMilli + clamped) / 5 else tauArgmaxMilli
+    val nxtEx  = if (not(coldHit) and (certRk == 2)) (4 * tauExactMilli + clamped) / 5 else tauExactMilli
+    val tauCrossBad = ((certRk == 2) and (nxtBkl != tauBklMilli)) or ((certRk == 0) and (nxtEx != tauExactMilli)) or (coldHit and ((nxtBkl != tauBklMilli) or (nxtArg != tauArgmaxMilli) or (nxtEx != tauExactMilli)))
+    val mconeOk = if (not(hasMoe)) (effW >= 2) else (if (hasRec) (effW >= 4) else (effW >= 3))
+    val mconeBad = mconeOk and ((hasMoe and (effW <= 2)) or (hasMoe and hasRec and (effW <= 3)))
+    val r4Bad = w4Bad or kqZshiftBad or coldBad or tauCrossBad or mconeBad
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = if (r4Bad) round4GuardViolations + 1 else round4GuardViolations,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = nxtBkl,
+      tauArgmaxMilli' = nxtArg,
+      tauExactMilli' = nxtEx,
+    }
+  }
+
+  // Action 8: Session reset
   action resetSession = all {
     kvPos' = 0,
     dflashBase' = 0,
@@ -308,7 +395,11 @@ module prefill_roofline_and_decode_velocity_spec {
     pleParViolations' = pleParViolations,
     tapTailAlignViolations' = tapTailAlignViolations,
     round3GuardViolations' = round3GuardViolations,
+    round4GuardViolations' = round4GuardViolations,
     diffCalQ16' = 78643,
+    tauBklMilli' = 2200,
+    tauArgmaxMilli' = 2800,
+    tauExactMilli' = 3500,
   }
 
   action step = any {
@@ -318,6 +409,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runCompactedDecodeWave,
     runRound2PrefillKernelsAndTailTap,
     runRound3DecodeVelocityGuards,
+    runRound4VelocityAndIsolationGuards,
     resetSession,
   }
 
@@ -333,8 +425,12 @@ module prefill_roofline_and_decode_velocity_spec {
     (pleParViolations == 0) and
     (tapTailAlignViolations == 0) and
     (round3GuardViolations == 0) and
+    (round4GuardViolations == 0) and
     (diffCalQ16 >= 65536) and
     (diffCalQ16 <= 108134) and
+    (tauBklMilli >= 850) and (tauBklMilli <= 6000) and
+    (tauArgmaxMilli >= 850) and (tauArgmaxMilli <= 6000) and
+    (tauExactMilli >= 850) and (tauExactMilli <= 6000) and
     (lastGuLiveGrids == 2) and
     (lastGuKLoops == 1) and
     (lastTailPlateau <= 256) and

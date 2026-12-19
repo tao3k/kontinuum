@@ -22,7 +22,8 @@
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
-        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder)
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
+        :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -170,4 +171,36 @@
       (check (dflash-pre-draft-entropy-admissible? #t 2200 1850 #f) => #f)
       (check (dflash-pre-draft-entropy-admissible? #t 1850 1850 #f) => #t)
       (check (dflash-pre-draft-entropy-admissible? #f 2500 1850 #f) => #t)
-      (check (dflash-pre-draft-entropy-admissible? #t 2500 1850 #t) => #t))))
+      (check (dflash-pre-draft-entropy-admissible? #t 2500 1850 #t) => #t))
+
+    (test-case "AST + PBT: Round-4 BN=32 4-warp AMX verify, cert-stratified tau isolation, and M-Cone MoE ROI guard"
+      ;; 1. High-occupancy BN=32 4-warp AMX tiles selected for Gemma4/Qwen4 dense B=4..8,
+      ;;    while B=1 stays on hoisted zshift and B=16 stays on pk_v16 AMX!
+      (let ((p-o4  (spec-qmm-plan 12 4 #t 2816 4096))
+            (p-o8  (spec-qmm-plan 12 8 #t 2816 4096))
+            (p-q84 (spec-qmm-plan 8  4 #t 2816 2112))
+            (p-q88 (spec-qmm-plan 8  8 #t 2816 2112))
+            (p-v4  (spec-qmm-plan 14 4 #t 2048 2816))
+            (p-p16 (spec-qmm-plan 12 16 #t 2816 4096)))
+        (check (and p-o4  (string=? (car p-o4)  "mg_qmm_pk_v8_f16_q4_k_w4")) => #t)
+        (check (and p-o8  (string=? (car p-o8)  "mg_qmm_pk_v8_f16_q4_k_w4")) => #t)
+        (check (and p-q84 (string=? (car p-q84) "mg_qmm_pk_v8_f16_q8_0_w4")) => #t)
+        (check (and p-q88 (string=? (car p-q88) "mg_qmm_pk_v8_f16_q8_0_w4")) => #t)
+        (check (and p-v4  (string=? (car p-v4)  "mg_qmm_pk_v8_f16_q6_k_w4")) => #t)
+        (check (and p-p16 (string=? (car p-p16) "mg_qmm_pk_v16_f16_q4_k")) => #t))
+      ;; 2. Certificate-stratified tau(certRank, B) enforces strict cross-regime isolation (`RED-NEG-PRDV-23A`)
+      (let* ((t0 (f64vector 2.10 2.80 3.50))
+             (t1 (dflash-cert-stratified-tau-update t0 2 6.0))
+             (t2 (dflash-cert-stratified-tau-update t0 0 1.5)))
+        (check (fl< (flabs (fl- (dflash-cert-stratified-tau-select t1 0) 2.10)) 1e-9) => #t)
+        (check (fl< (flabs (fl- (dflash-cert-stratified-tau-select t1 1) 2.80)) 1e-9) => #t)
+        (check (fl> (dflash-cert-stratified-tau-select t1 2) 3.50) => #t)
+        (check (fl< (flabs (fl- (dflash-cert-stratified-tau-select t2 2) 3.50)) 1e-9) => #t)
+        (check (fl< (dflash-cert-stratified-tau-select t2 0) 2.10) => #t))
+      ;; 3. M-Cone Sparse-MoE Coupon-Collector ROI guard (`RED-NEG-PRDV-24A`)
+      (check (mcone-moe-coupon-collector-roi-admissible? #f #f 2) => #t)
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #f 2) => #f)
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #f 3) => #t)
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #t 2) => #f)
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #t 3) => #f)
+      (check (mcone-moe-coupon-collector-roi-admissible? #t #t 4) => #t))))

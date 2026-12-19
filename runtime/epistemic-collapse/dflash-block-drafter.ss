@@ -14,6 +14,8 @@
         :tao3k/kontinuum/runtime/wavefront/device-program :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-cert-kind)
         "eagle-keg3-codec.ss" "eagle-safetensors-loader.ss" "dflash-tree-builder.ss" "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan dflash-ground-rebase-needed?
                  dflash-prefill-ground-plan dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
@@ -27,6 +29,7 @@
         dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
         dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
+        dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
@@ -85,6 +88,7 @@
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (consec-blocks : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
+   (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
    (last-draft-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
@@ -167,7 +171,7 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0.72 78643 0.0 0.0 1.0 0 1 0 0
+                0 0 0 0 0 0 0 0.72 78643 (f64vector 1.65 2.05 2.75) (f64vector 2.15 2.75 3.45) 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -722,6 +726,40 @@
                 (begin (do ((s 0 (fx+ s 1))) ((fx>= s k-star)) (s32vector-set! out-toks s (u32vector-ref e.host-toks (fx* (fx+ s 1) 2))))
                        (set! e.total-proposed (fx+ e.total-proposed k-star)) k-star)))))))))
 
+(def (%dflash-active-cert-rank prog) => :fixnum
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (if (not (pre-wired-expert-slab-driver? pdrv))
+      -1
+      (case (pre-wired-expert-slab-driver-cert-kind pdrv)
+        ((bounded-kl) 0)
+        ((argmax-invariant) 1)
+        (else 2)))))
+
+(def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
+  (let ((rk (%dflash-active-cert-rank e.prog)))
+    (if (fx< rk 0)
+      (entropy-governor-tau-for-width e.governor B)
+      (let ((t4 (dflash-cert-stratified-tau-select e.tau-b4-by-cert rk))
+            (t8 (dflash-cert-stratified-tau-select e.tau-b8-by-cert rk)))
+        (cond
+          ((fx<= B 1) 1.0)
+          ((fx<= B 4) (fl+ 1.0 (fl* (fl/ (exact->inexact (fx- B 1)) 3.0) (fl- t4 1.0))))
+          ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
+          (else (fl+ t8 (fl* 0.25 (exact->inexact (fx- B 8))))))))))
+
+(def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
+                                      (wave-ms : :flonum) (t1-ms : :flonum)
+                                      (cold-tape? : :boolean)) => :void
+  (using (e eng :- dflash-block-engine)
+    (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
+      (let ((rk (%dflash-active-cert-rank e.prog)))
+        (when (fx>= rk 0)
+          (let ((r (fl/ wave-ms (flmax 1.0 t1-ms))))
+            (cond
+              ((fx<= B 4) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert rk r))
+              ((fx<= B 8) (dflash-cert-stratified-tau-update! e.tau-b8-by-cert rk r))))))))
+  (void))
+
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
@@ -738,7 +776,7 @@
                          (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0)))
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
-                                    (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (entropy-governor-tau-for-width e.governor B))
+                                    (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
                                     allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
@@ -776,7 +814,10 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.last-obs-ms 0.0)) (void))
+    (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
+    (f64vector-set! e.tau-b4-by-cert 0 1.65) (f64vector-set! e.tau-b4-by-cert 1 2.05) (f64vector-set! e.tau-b4-by-cert 2 2.75)
+    (f64vector-set! e.tau-b8-by-cert 0 2.15) (f64vector-set! e.tau-b8-by-cert 1 2.75) (f64vector-set! e.tau-b8-by-cert 2 3.45)
+    (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?) (use-full-vocab? . ,e.use-full-vocab?)

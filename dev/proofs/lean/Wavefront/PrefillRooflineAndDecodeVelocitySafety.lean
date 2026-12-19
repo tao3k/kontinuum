@@ -604,4 +604,129 @@ theorem red_neg_prdv_round3_refuted :
     moeCoalesceEffectiveFloorQ16 52429 3 = 39321 := by
   native_decide
 
+-- ============================================================================
+-- 19. Round-4: High-Occupancy `BN=32, 4-Warp` AMX Verify Tiles (`B in 2..8`)
+-- ============================================================================
+
+/-- `NarrowVerify8W4Schedule.` (`BM=8, BN=32, BK=64, bankPad=4, warps=4 = 128t`)
+    AMX linear verify tile: `sA = 8*68*2 = 1088 B`, `sB = 32*68*2 = 4352 B`
+    (`total = 5440 B <= 8192 B` -> 3 TGs/core!), `1` MMA accumulator/warp, `2x` TG count! -/
+def narrowVerify8W4SramBytes (bm bn bk bankPad : Nat) : Nat :=
+  (bm + bn) * (bk + bankPad) * 2
+
+def narrowVerify8W4AmxTileSafe (bm bn bk bankPad warps : Nat) (isDual : Bool) : Bool :=
+  (!isDual) && (bm == 8) && (bn == 32) && (bk == 64) && (warps == 4) &&
+  (narrowVerify8W4SramBytes bm bn bk bankPad ≤ 8192)
+
+theorem narrow_verify_8_w4_amx_tile_sound :
+    narrowVerify8W4SramBytes 8 32 64 4 = 5440 ∧
+    narrowVerify8W4AmxTileSafe 8 32 64 4 4 false = true ∧
+    narrowVerify8W4AmxTileSafe 8 32 64 4 4 true = false ∧
+    narrowVerify8W4AmxTileSafe 8 64 64 4 8 false = false := by
+  native_decide
+
+-- ============================================================================
+-- 20. Round-4: Silicon-Verified Rejection of Scalar Multi-Row K-Quant GEMV (`B >= 2`)
+-- ============================================================================
+
+/-- M2 Pro silicon proved scalar register multi-row `zshift` for `Q4_K`/`Q6_K`/`Q8_0`
+    regresses `1.9x-2.2x` vs AMX at `B >= 2` (uncoalesced `X` rows + GPR pressure);
+    restrict scalar `zshift` for K-quant/`Q8_0` strictly to `B == 1`. -/
+def kquantScalarZshiftAdmissible (batchB : Nat) : Bool :=
+  batchB == 1
+
+theorem kquant_scalar_zshift_b1_only (batchB : Nat) :
+    (batchB ≥ 2 → kquantScalarZshiftAdmissible batchB = false) ∧
+    kquantScalarZshiftAdmissible 1 = true := by
+  refine ⟨?_, by native_decide⟩
+  intro hB; simp [kquantScalarZshiftAdmissible]; omega
+
+-- ============================================================================
+-- 21. Round-4: In-RAM `ind-cache` Cold-Miss Isolation From `tau(B)` EWMA
+-- ============================================================================
+
+def coldTapeMissDetected (tencMissDelta indCacheMissDelta : Nat) : Bool :=
+  (tencMissDelta + indCacheMissDelta) > 0
+
+theorem inram_indcache_cold_miss_isolated (tencMissDelta indCacheMissDelta : Nat) :
+    (indCacheMissDelta > 0 → coldTapeMissDetected tencMissDelta indCacheMissDelta = true) ∧
+    (tencMissDelta = 0 → indCacheMissDelta = 0 →
+      coldTapeMissDetected tencMissDelta indCacheMissDelta = false) := by
+  refine ⟨?_, ?_⟩
+  · intro hI; simp [coldTapeMissDetected]; omega
+  · intro hT hI; simp [coldTapeMissDetected, hT, hI]
+
+-- ============================================================================
+-- 22. Round-4: Certificate-Stratified `tau(certRank, B)` Cross-Isolation
+-- ============================================================================
+
+structure CertStratifiedTau where
+  tauBkl    : Nat  -- certRank = 0 (`BoundedKl`)
+  tauArgmax : Nat  -- certRank = 1 (`ArgmaxInvariant`)
+  tauExact  : Nat  -- certRank = 2 (`ZeroUlpExact`)
+  deriving Repr, DecidableEq
+
+def certStratifiedTauSelect (st : CertStratifiedTau) (certRank : Nat) : Nat :=
+  if certRank == 0 then st.tauBkl
+  else if certRank == 1 then st.tauArgmax
+  else st.tauExact
+
+def certStratifiedTauUpdate (st : CertStratifiedTau) (certRank obsMilli : Nat) : CertStratifiedTau :=
+  let clamped := max 850 (min 6000 obsMilli)
+  if certRank == 0 then
+    { st with tauBkl := (4 * st.tauBkl + clamped) / 5 }
+  else if certRank == 1 then
+    { st with tauArgmax := (4 * st.tauArgmax + clamped) / 5 }
+  else
+    { st with tauExact := (4 * st.tauExact + clamped) / 5 }
+
+theorem dflash_cert_stratified_tau_isolated (st : CertStratifiedTau) (obsMilli : Nat) :
+    certStratifiedTauSelect (certStratifiedTauUpdate st 2 obsMilli) 0 = st.tauBkl ∧
+    certStratifiedTauSelect (certStratifiedTauUpdate st 2 obsMilli) 1 = st.tauArgmax ∧
+    certStratifiedTauSelect (certStratifiedTauUpdate st 0 obsMilli) 2 = st.tauExact ∧
+    certStratifiedTauSelect (certStratifiedTauUpdate st 1 obsMilli) 0 = st.tauBkl := by
+  simp [certStratifiedTauSelect, certStratifiedTauUpdate]
+
+-- ============================================================================
+-- 23. Round-4: M-Cone Sparse-MoE Coupon-Collector ROI Admissibility
+-- ============================================================================
+
+def mconeMoeCouponCollectorRoiAdmissible (hasMoe hasRec : Bool) (effW : Nat) : Bool :=
+  if !hasMoe then effW ≥ 2
+  else if hasRec then effW ≥ 4
+  else effW ≥ 3
+
+theorem mcone_moe_coupon_collector_roi_sound (effW : Nat) :
+    (effW ≥ 2 → mconeMoeCouponCollectorRoiAdmissible false false effW = true) ∧
+    mconeMoeCouponCollectorRoiAdmissible true false 2 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible true false 3 = true ∧
+    mconeMoeCouponCollectorRoiAdmissible true true 2 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible true true 3 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible true true 4 = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro hW; simp [mconeMoeCouponCollectorRoiAdmissible, hW]
+  · native_decide
+  · native_decide
+  · native_decide
+  · native_decide
+  · native_decide
+
+/-- `[RED-NEG-PRDV-20A..24A]`: Concrete Round-4 adversarial counterexamples refuted. -/
+theorem red_neg_prdv_round4_refuted :
+    narrowVerify8W4SramBytes 8 32 64 4 = 5440 ∧
+    narrowVerify8W4AmxTileSafe 8 32 64 4 4 false = true ∧
+    narrowVerify8W4AmxTileSafe 8 32 64 4 4 true = false ∧
+    kquantScalarZshiftAdmissible 1 = true ∧
+    kquantScalarZshiftAdmissible 4 = false ∧
+    kquantScalarZshiftAdmissible 8 = false ∧
+    coldTapeMissDetected 0 1 = true ∧
+    coldTapeMissDetected 0 0 = false ∧
+    certStratifiedTauSelect (certStratifiedTauUpdate ⟨2100, 2800, 3500⟩ 2 6000) 0 = 2100 ∧
+    certStratifiedTauSelect (certStratifiedTauUpdate ⟨2100, 2800, 3500⟩ 0 1500) 2 = 3500 ∧
+    mconeMoeCouponCollectorRoiAdmissible true true 2 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible true true 3 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible true false 2 = false ∧
+    mconeMoeCouponCollectorRoiAdmissible false false 2 = true := by
+  native_decide
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity
