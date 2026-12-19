@@ -26,6 +26,9 @@
 
 (export
   dflash-rejected-draft-commits-buffer?
+  dflash-pre-draft-entropy-admissible?
+  dflash-calibrated-diffusion-el
+  dflash-update-diffusion-cal-q16
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-build-synthetic-safetensors
@@ -72,6 +75,53 @@
 (def (dflash-rejected-draft-commits-buffer? (selected-width : :fixnum)) => :boolean
   (fx> selected-width 1))
 
+;; Pure Maxwell's Demon Pre-Draft Live-Entropy Gate (`dflashPreDraftEntropyAdmissible`):
+;; When live target `LogitEntropySensor.` is fresh and `live-h-mbits > h-gate-mbits`
+;; (default `1850` mbits = `1.85` bits), skip launching the GPU block-diffusion forward pass
+;; at `0.00 ms` cost instead of paying `obs_ms` only to entropy-block (`eblk`) it!
+(def +dflash-pre-draft-h-gate-mbits+ 1850)
+
+(def (dflash-pre-draft-entropy-admissible? (live-h-valid? : :boolean)
+                                           (live-h-mbits : :fixnum)
+                                           (h-gate-mbits : :fixnum := +dflash-pre-draft-h-gate-mbits+)
+                                           (force-unthrottled? : :boolean := #f)) => :boolean
+  (or force-unthrottled?
+      (not live-h-valid?)
+      (fx<= live-h-mbits h-gate-mbits)))
+
+;; Pure Parallel-Block-Diffusion Marginal->Conditional Calibration (bound 1-to-1 with
+;; `dflashCalibratedDiffusionEl` & `dflashUpdateDiffusionCalQ16` in Lean 4):
+;; In non-autoregressive block diffusion, marginal `p0[r] = P(X_r | ctx, [MASK])` underestimates
+;; conditional survival `P(X_r | ctx, X_{<r})` by Conditioning Reduces Entropy (DPI).
+;;   1. Noise-floor guard: `p1 < 0.30` forces `cal_eff = 1.0` (ZERO inflation of OOD/noisy drafts).
+;;   2. Bounded calibration: `cal_q16 in [65536, 108134]` (`[1.00x, 1.65x]`), capped at `k`.
+;;   3. Monotonic auto-retreat: `obs <= raw_el` strictly decays `cal_q16` back toward `65536`.
+(def +dflash-cal-q16-min+     65536)  ;; 1.00x
+(def +dflash-cal-q16-init+    78643)  ;; 1.20x
+(def +dflash-cal-q16-max+    108134)  ;; 1.65x
+(def +dflash-cal-obs-floor+   55705)  ;; 0.85x (allows clean decay when over-confident)
+(def +dflash-cal-p1-floor+    0.30)
+
+(def (dflash-calibrated-diffusion-el (raw-el : :flonum) (p1 : :flonum)
+                                     (width : :fixnum) (cal-q16 : :fixnum)) => :flonum
+  (let* ((w   (exact->inexact (fxmax 1 width)))
+         (rel (flmax 1.0 (flmin w raw-el)))
+         (cq  (if (fl< p1 +dflash-cal-p1-floor+)
+                +dflash-cal-q16-min+
+                (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ cal-q16))))
+         (cf  (fl/ (exact->inexact cq) 65536.0)))
+    (flmin w (fl+ 1.0 (fl* (fl- rel 1.0) cf)))))
+
+(def (dflash-update-diffusion-cal-q16 (prev-q16 : :fixnum) (real-acc : :fixnum)
+                                      (raw-el : :flonum)) => :fixnum
+  (let* ((pq  (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ prev-q16)))
+         (den (flmax 1.0 raw-el))
+         (num (exact->inexact (fxmax 1 real-acc)))
+         (obs (inexact->exact (round (fl* (fl/ num den) 65536.0))))
+         (oc  (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-cal-q16-max+ obs)))
+         (nxt (fxquotient (fx+ (fx* 3 pq) oc) 4)))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ nxt))))
+
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)
 ;; from parallel diffusion Top-2 readback `host-toks[2*r + {0,1}]` and `host-meta[4*r + {0,1}]`.
@@ -92,7 +142,8 @@
                                  (force-unthrottled? : :boolean := #f)
                                  (eps : :flonum := 0.03)
                                  (max-obs-frac : :flonum := 0.25)
-                                 (cal-scale : :flonum := 1.0))
+                                 (cal-scale : :flonum := 1.0)
+                                 (diff-cal-q16 : :fixnum := 65536))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -184,14 +235,17 @@
                               (let ((k (:- (car ks) :fixnum)))
                                 (if (or (fx<= k 1) (fx> k added))
                                   (lp (cdr ks) best-k best-g best-el best-br)
-                                  (let* ((el-k  (f64vector-ref node-el (fx- k 1)))
-                                         (br-k  (s32vector-ref node-br (fx- k 1)))
-                                         (tau-b (flmax 1.0 (:- (tau-fn k) :flonum)))
-                                         (gain  (fl/ el-k (fl+ tau-b c-obs))))
+                                  (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
+                                         (cs     (flmax 0.1 (flmin 1.0 cal-scale)))
+                                         (p1-m   (fl* cs (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4)))))
+                                         (el-k   (dflash-calibrated-diffusion-el el-raw p1-m k diff-cal-q16))
+                                         (br-k   (s32vector-ref node-br (fx- k 1)))
+                                         (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
+                                         (gain   (fl/ el-k (fl+ tau-b c-obs))))
                                     ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
-                                    ;; `E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (never double-penalizes positive-ROI drafts).
+                                    ;; `cal_E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (noise-floor guarded).
                                     (if (and (fl<= c-obs max-obs-frac) (fl> el-k 1.0) (fl> gain best-g))
-                                      (lp (cdr ks) k gain el-k br-k)
+                                      (lp (cdr ks) k gain el-raw br-k)
                                       (lp (cdr ks) best-k best-g best-el best-br))))))))))
             ;; Atomic commit: only write `out-toks`/`out-pars` when `res-n > 1` so rejected
             ;; proposals leave any winning fallback tree (`suffix`/`trace-jit`/`epistemic-ctx`) intact!

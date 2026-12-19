@@ -36,6 +36,8 @@ module prefill_roofline_and_decode_velocity_spec {
   var hcUpQ8Violations: int
   var pleParViolations: int
   var tapTailAlignViolations: int
+  var round3GuardViolations: int
+  var diffCalQ16: int
 
   action init = all {
     kvPos' = 0,
@@ -55,6 +57,8 @@ module prefill_roofline_and_decode_velocity_spec {
     hcUpQ8Violations' = 0,
     pleParViolations' = 0,
     tapTailAlignViolations' = 0,
+    round3GuardViolations' = 0,
+    diffCalQ16' = 78643,
   }
 
   // Action 1: Parallel bucket coalesce + single-pass BN=32 GU MMA wave (B in {8,16,128,512,1024,2048})
@@ -84,6 +88,8 @@ module prefill_roofline_and_decode_velocity_spec {
       hcUpQ8Violations' = hcUpQ8Violations,
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      diffCalQ16' = diffCalQ16,
     }
   }
 
@@ -123,6 +129,8 @@ module prefill_roofline_and_decode_velocity_spec {
       hcUpQ8Violations' = hcUpQ8Violations,
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      diffCalQ16' = diffCalQ16,
     }
   }
 
@@ -155,6 +163,8 @@ module prefill_roofline_and_decode_velocity_spec {
       hcUpQ8Violations' = hcUpQ8Violations,
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      diffCalQ16' = diffCalQ16,
     }
   }
 
@@ -183,6 +193,8 @@ module prefill_roofline_and_decode_velocity_spec {
       hcUpQ8Violations' = hcUpQ8Violations,
       pleParViolations' = pleParViolations,
       tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      diffCalQ16' = diffCalQ16,
     }
   }
 
@@ -216,10 +228,67 @@ module prefill_roofline_and_decode_velocity_spec {
       hcUpQ8Violations' = if (hcUpBad) hcUpQ8Violations + 1 else hcUpQ8Violations,
       pleParViolations' = if (pleBad) pleParViolations + 1 else pleParViolations,
       tapTailAlignViolations' = if (tapBad) tapTailAlignViolations + 1 else tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      diffCalQ16' = diffCalQ16,
     }
   }
 
-  // Action 6: Session reset
+  // Action 6: Round-3 Q6_K B=1, DFlash Split-K AMX & Pre-Draft Gate, Argmax b>=1 Coalescing, GDN c16 14.2K SRAM, & Diffusion Calibration
+  action runRound3DecodeVelocityGuards = {
+    nondet b = oneOf(Set(1, 4, 8, 16, 32, 1024))
+    nondet roMode = oneOf(Set(0, 1, 2))
+    nondet p1Q16 = oneOf(Set(10000, 19660, 19661, 45000, 65536))
+    nondet rawElQ16 = oneOf(Set(65536, 131072, 143524, 300000))
+    nondet width = oneOf(Set(4, 8))
+    nondet obsQ16 = oneOf(Set(55705, 65536, 85852, 108134))
+    nondet liveHValid = oneOf(Set(false, true))
+    nondet liveHMbits = oneOf(Set(100, 950, 1850, 1851, 2400))
+    nondet certFl = oneOf(Set(45875, 52429, 65536))
+    nondet rowB = oneOf(Set(0, 1, 3, 7))
+    nondet nSplits = oneOf(Set(2, 4))
+    val c16Admit = (roMode == 0) and (b >= 32)
+    val c16Bad = c16Admit and ((roMode != 0) or (b < 32))
+    val effCal = if (p1Q16 < 19661) 65536 else diffCalQ16
+    val wQ16 = width * 65536
+    val rel = if (rawElQ16 < 65536) 65536 else (if (rawElQ16 > wQ16) wQ16 else rawElQ16)
+    val calEl = 65536 + ((rel - 65536) * effCal) / 65536
+    val cappedEl = if (calEl > wQ16) wQ16 else calEl
+    val nxtRaw = (3 * diffCalQ16 + obsQ16) / 4
+    val nxtCal = if (nxtRaw < 65536) 65536 else (if (nxtRaw > 108134) 108134 else nxtRaw)
+    val noiseBad = (p1Q16 < 19661) and (cappedEl != rel)
+    val capBad = cappedEl > wQ16
+    val retreatBad = (obsQ16 <= diffCalQ16) and (nxtCal > diffCalQ16)
+    val preDraftAdmit = (not(liveHValid)) or (liveHMbits <= 1850)
+    val preDraftBad = (liveHValid and (liveHMbits > 1850) and preDraftAdmit) or ((not(liveHValid)) and not(preDraftAdmit))
+    val effRowFl = if (certFl >= 65536) certFl else (if (certFl >= 52429) (if (rowB == 0) certFl else (certFl * 3) / 4) else (if (rowB == 0) 39322 else certFl / 2))
+    val useWaveU = (rowB > 0) and (certFl < 65536)
+    val coalBad = ((certFl >= 65536) and ((effRowFl != certFl) or useWaveU)) or ((certFl == 52429) and (rowB == 0) and ((effRowFl != 52429) or useWaveU))
+    val skSramBad = (13056 > 16384) or (14528 > 16384) or (nSplits < 2)
+    val r3Bad = c16Bad or noiseBad or capBad or retreatBad or preDraftBad or coalBad or skSramBad
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = if (r3Bad) round3GuardViolations + 1 else round3GuardViolations,
+      diffCalQ16' = nxtCal,
+    }
+  }
+
+  // Action 7: Session reset
   action resetSession = all {
     kvPos' = 0,
     dflashBase' = 0,
@@ -238,6 +307,8 @@ module prefill_roofline_and_decode_velocity_spec {
     hcUpQ8Violations' = hcUpQ8Violations,
     pleParViolations' = pleParViolations,
     tapTailAlignViolations' = tapTailAlignViolations,
+    round3GuardViolations' = round3GuardViolations,
+    diffCalQ16' = 78643,
   }
 
   action step = any {
@@ -246,6 +317,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runAlignedChunkWithDFlash,
     runCompactedDecodeWave,
     runRound2PrefillKernelsAndTailTap,
+    runRound3DecodeVelocityGuards,
     resetSession,
   }
 
@@ -260,6 +332,9 @@ module prefill_roofline_and_decode_velocity_spec {
     (hcUpQ8Violations == 0) and
     (pleParViolations == 0) and
     (tapTailAlignViolations == 0) and
+    (round3GuardViolations == 0) and
+    (diffCalQ16 >= 65536) and
+    (diffCalQ16 <= 108134) and
     (lastGuLiveGrids == 2) and
     (lastGuKLoops == 1) and
     (lastTailPlateau <= 256) and

@@ -15,11 +15,14 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-router-select
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps)
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -130,4 +133,41 @@
       (check (dflash-tail-aligned-tap-source-row 1024 448 0) => 576)
       (check (dflash-tail-aligned-tap-source-row 1024 448 447) => 1023)
       (check (dflash-tail-aligned-tap-source-row 448 256 0) => 192)
-      (check (dflash-tail-aligned-tap-source-row 256 256 0) => 0))))
+      (check (dflash-tail-aligned-tap-source-row 256 256 0) => 0))
+
+    (test-case "AST + PBT: Round-3 Q6_K B=1 hoisted LM-head, DFlash AMX bidir, GDN c16, and diffusion calibration"
+      ;; 1. Hoisted Q6_K B=1 LM-head exists and tile solver picks it at B=1 while staying AMX at B=8!
+      (let* ((zast (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.))
+             (q6lm (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_lmhead_zshift_q6_k_m1))) zast))
+             (p1   (spec-lmhead-q6k-plan 14 1 #t 262144 2816))
+             (p8   (spec-lmhead-q6k-plan 14 8 #t 262144 2816)))
+        (check (and q6lm #t) => #t)
+        (check (and p1 (string=? (car p1) "mg_lmhead_zshift_q6_k_m1")) => #t)
+        (check (and p8 (string=? (car p8) "mg_lmhead_pk_v8_f16_q6_k")) => #t))
+      ;; 2. Portable DFlash Q-tiled AMX & Split-K hd=128 AMX bidirectional attention exist
+      (let* ((dast (emit-dflash-real-ckpt-tiles-ast MetalTileLowering.))
+             (amxk (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_dflash_bidir_attn_sw_amx_f16_b))) dast))
+             (skk  (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_dflash_bidir_attn_sw_amx_sk_f16_b))) dast))
+             (redk (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_dflash_bidir_attn_sw_sk_reduce_f16_b))) dast)))
+        (check (and amxk #t) => #t)
+        (check (and skk #t) => #t)
+        (check (and redk #t) => #t))
+      ;; 3. Upgraded 14.19 KiB SRAM parallel-WY GDN c16 kernel uses half K_ch/Q_ch + AMX A_qk/A_kk + AMX y_out
+      (let* ((gast (emit-hc-ssm-gdn-wy-ast))
+             (c16k (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_gdn_recurrence_c16_b))) gast)))
+        (check (and c16k #t) => #t)
+        (check (%sexp-contains? c16k 'exp_G) => #t)
+        (check (%sexp-contains? c16k 'simdgroup_half8x8) => #t)
+        (check (%sexp-contains? c16k 'Tmp_v) => #t))
+      ;; 4. Parallel-block-diffusion calibration + Maxwell's Demon pre-draft live-entropy gate
+      (check (fl< (flabs (fl- (dflash-calibrated-diffusion-el 2.19 0.20 8 108134) 2.19)) 1e-6) => #t)
+      (check (fl> (dflash-calibrated-diffusion-el 2.19 0.68 8 85852) 2.50) => #t)
+      (check (fl<= (dflash-calibrated-diffusion-el 9.0 0.99 4 108134) 4.0) => #t)
+      (check (fx< (dflash-update-diffusion-cal-q16 90000 1 2.5) 90000) => #t)
+      (check (fx> (dflash-update-diffusion-cal-q16 78643 4 2.2) 78643) => #t)
+      (check (fx>= (dflash-update-diffusion-cal-q16 65536 1 5.0) 65536) => #t)
+      (check (fx<= (dflash-update-diffusion-cal-q16 108134 12 1.5) 108134) => #t)
+      (check (dflash-pre-draft-entropy-admissible? #t 2200 1850 #f) => #f)
+      (check (dflash-pre-draft-entropy-admissible? #t 1850 1850 #f) => #t)
+      (check (dflash-pre-draft-entropy-admissible? #f 2500 1850 #f) => #t)
+      (check (dflash-pre-draft-entropy-admissible? #t 2500 1850 #t) => #t))))

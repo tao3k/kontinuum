@@ -600,12 +600,18 @@
               (b1-pid   (and (= B 1) (= gdn-ro-mode 0) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_b1")))
               (nlin-pid (and (fp-gdn-narrow-linear-admissible? B gdn-ro-mode dk) (%pso enc 1 "mg_gdn_recurrence_narrow_b")))
               (ntre-pid (and (> B 1) (<= B 8) (= gdn-ro-mode 2) ro-ok? (%pso enc 1 "mg_gdn_recurrence_tree_narrow_b")))
+              (c16-pid  (and wide? (= gdn-ro-mode 0) (>= B 32) (%pso enc 1 "mg_gdn_recurrence_c16_b")))
               (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w0)) (3 ,(%h-weight w1))
                       (4 ,(%h-weight w2)) (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))
          (cond
            (b1-pid   (%emit-tg! enc b1-pid nv 1 1 512 1 1 bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0))))
            (nlin-pid (%emit-btg! enc col nlin-pid nv 1 512 bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188))
            (ntre-pid (%emit-btg! enc col ntre-pid nv 1 512 (append bufs `((13 ,(%rt-slot enc 1)))) `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188))
+           (c16-pid
+             (%emit-btg! enc col c16-pid nv 4 256
+                         (append bufs `((13 ,(%rt-slot enc 1)))) `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188)
+             (%emit-btg! enc col (%pso enc 1 "mg_gdn_rmsnorm_gate_b") nv B 128
+                         `((0 ,(%h-scratch b0)) (1 ,(%h-weight w2)) (2 ,(%h-scratch b3))) `((3 ,nk) (4 ,nv) (5 ,ga) (6 ,f0)) 0 -1))
            (else
              (%emit-btg! enc col (%pso enc 1 "mg_gdn_recurrence_b") nv (if wide? 2 1) (if wide? 512 128)
                          (append bufs `((13 ,(%rt-slot enc 1)))) `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188)

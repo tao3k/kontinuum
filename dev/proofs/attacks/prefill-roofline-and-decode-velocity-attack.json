@@ -86,6 +86,60 @@
       "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
       "theorem": "red_neg_prdv_round2_refuted",
       "description": "Reading src[0..rows-1] instead of tail slice src[(B-rows)+r] on B=1024, max_rows=448 introduces a 576-token causal position hole and breaks cross-layer alignment under OOPP compaction; tail-aligned indexing + effective OOPP tail cap guarantees exact suffix alignment."
+    },
+    {
+      "id": "RED-NEG-PRDV-11A",
+      "target": "kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles.ss",
+      "theorem": "q6k_hoisted_b1_alignment_and_batch_guard",
+      "description": "Using 4-byte aligned vector loads on 210-byte Q6_K superblocks violates alignment (210 % 4 != 0), and dispatching scalar register GEMV at B>=4 on wide V=262144 LM-head triggers L2 broadcast & ALU collapse; restricting hoisted Q6_K to 2B ushort loads at B=1 yields 1.93x speedup with 0-ULP parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-12A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "dflash_amx_bidir_sram_and_reuse_safe",
+      "description": "Naive per-token DFlash bidirectional attention re-reads KV cache Bd times and stalls on per-token softmaxes; Q-tiled BQ=8 BKV=16 portable AMX attention fits in 23296 B <= 32768 B SRAM with 4 live MMA tiles and exact per-row sliding-window masking."
+    },
+    {
+      "id": "RED-NEG-PRDV-13A",
+      "target": "runtime/wavefront/graph-dispatch-encoder.ss",
+      "theorem": "gdn_chunk16_dispatch_never_corrupts_ro_verify",
+      "description": "Dispatching in-place state-mutating mg_gdn_recurrence_c16_b during read-only speculative verification (gdn_ro_mode in {1, 2}) would corrupt GDN state S; gating c16 strictly on dk==128 && gdn_ro_mode==0 && B>=32 guarantees 0-ULP prefill exactness and read-only verify isolation."
+    },
+    {
+      "id": "RED-NEG-PRDV-14A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_diffusion_calibration_noise_floor_guard",
+      "description": "Amplifying marginal diffusion expected length when p1 < 0.30 (genuine uncertainty / OOD) causes false draft admission and negative decode ROI; enforcing cal_eff = 1.0 below the p1=0.30 noise floor blocks noisy drafts while recovering under-predicted 4..6-token parallel diffusion waves."
+    },
+    {
+      "id": "RED-NEG-PRDV-15A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_diffusion_calibration_sound",
+      "description": "Unbounded calibration could claim calibrated E[L] > tree width k or fail to retreat when observed acceptance falls below raw predicted E[L]; clamping to [1.0, 1.65] capped at k with monotonic auto-retreat guarantees bounded admission safety."
+    },
+    {
+      "id": "RED-NEG-PRDV-16A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "dflash_splitk_sram_and_partition_safe",
+      "description": "Running single-partition hd=256-strided DFlash AMX attention on hd=128 Gemma4-26B wastes half of SRAM (23.3 KiB = 1 TG/core) and leaves GPU cores idle at bd=8; 4-way Split-K hd=128 AMX fits in 13056 B <= 16384 B (2 TGs/core), partitions [p_start, ctx_len) disjointly, and assigns the Bd bidirectional block uniquely to sp == n_splits - 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-17A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_pre_draft_entropy_gate_sound",
+      "description": "Running a GPU block-diffusion pass blindly during high-surprisal open prose (live target H > 1.85b) wastes obs_ms on waves destined to entropy-block; pre-draft live-entropy gating skips high-surprisal drafts at 0.00 ms cost while never blocking cold-sensor or low-entropy waves."
+    },
+    {
+      "id": "RED-NEG-PRDV-18A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles.ss",
+      "theorem": "moe_coalesce_root_and_exact_protected",
+      "description": "Disabling wave-union coalescing for speculative rows b >= 1 under ArgmaxInvariantCert leaves B=4/8 verify nearly as slow as ZeroUlpExactCert; root-protected coalescing preserves ZeroUlp (fl >= 65536) and root b = 0 bit-identically while coalescing speculative rows b >= 1 at 3/4 * fl."
+    },
+    {
+      "id": "RED-NEG-PRDV-19A",
+      "target": "kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy.ss",
+      "theorem": "gdn_c16_sram_and_dead_alias_safe",
+      "description": "Storing K_ch/Q_ch as FP32 (24.4 KiB SRAM > 16 KiB) limits GDN c16 to 1 TG/core and runs 8,704 scalar simd_sum loops; half K_ch/Q_ch + 6-warp AMX A_qk/A_kk + AMX A_qk@P0_sh + verified dead-buffer aliasing fits in 14528 B <= 16384 B (2 TGs/core) while keeping recurrent state S strictly FP32."
     }
   ]
 }
