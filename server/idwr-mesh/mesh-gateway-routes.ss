@@ -19,9 +19,9 @@
         mesh-gateway-routes-fault-count reset-mesh-gateway-routes-fault-count!)
 
 (import (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/features/dynamic-config-admin/adapter
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/dynamic-config-admin/objects
                  dynamic-config-admin-handle-route!)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/features/emmu-admin/adapter
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/emmu-admin/objects
                  emmu-admin-handle-route!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
         :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor

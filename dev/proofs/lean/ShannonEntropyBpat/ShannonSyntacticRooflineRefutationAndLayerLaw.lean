@@ -403,11 +403,11 @@ def shannonDflashAdaptivePreDraftAdmissible
   (decide (0 < canaryInterval) && decide (canaryInterval ≤ preDraftSkips)) ||
   decide (liveHMbits ≤ shannonDflashAdaptivePreDraftGateMbits inramStrided)
 
-/-- Over-RAM `/warm` legacy quiescent slab promote guard: MUST be suppressed whenever
-    `elastic-overram-vmm-pool` disables `legacySlabReconcile`. -/
+/-- Over-RAM `/warm` capsule-ring quiescent promote guard: MUST be suppressed whenever
+    `elastic-overram-vmm-pool` or `inram-strided` is active (`capsuleRingPromote = false`). -/
 def warmQuiescentPromoteAdmissible
-    (legacySlabReconcile : Bool) (qcap availRamMib osFloorMib : Nat) : Bool :=
-  legacySlabReconcile && decide (0 < qcap) && decide (osFloorMib ≤ availRamMib)
+    (capsuleRingPromote : Bool) (qcap availRamMib osFloorMib : Nat) : Bool :=
+  capsuleRingPromote && decide (0 < qcap) && decide (osFloorMib ≤ availRamMib)
 
 /-- Counterexample refutation: Split-K-only warm-prime leaves short-context Turn 0 unprimed,
     and a fixed `1850`-mbits gate without canary escape permanently starves large-vocab
@@ -525,5 +525,221 @@ theorem shannon_adaptive_gg_superwave_and_fifo_pipeline_sound
     simp [hPos, hOv]
   · unfold dflashFifoPipelineSafe
     simp [hStashPos, hSeqOrd]
+
+-- ============================================================================
+-- 8. SRFI-230 + SRFI-226 Joint Concurrency-Peak & Minimax Cold-Tail BPAT Solver
+--    (Atomic 60-bit Plan Word, Scale-Invariant Minimax Crossover, Anti-Livelock
+--     CAS Fiber Parking, Tri-Domain QSBR Page Lending & Maxwell Observer Gate)
+-- ============================================================================
+
+/-- Single-word 60-bit unboxed Gambit fixnum layout for tear-free SRFI-230 plan publication:
+    `kStar[0..9] | coldCutoff[10..19] | obsDegraded[20] | lentSlots[21..35] | epoch[36..59]`.
+    Refutes unsynchronized multi-field `still` slab mutation where concurrent wave fibers
+    observe torn cross-epoch `(kStar, coldCutoff)` pairs. -/
+def bpatPlanPack60 (kStar coldCutoff obsDegraded lentSlots epoch : Nat) : Nat :=
+  (kStar % 1024)
+  + (coldCutoff % 1024) * 1024
+  + (obsDegraded % 2) * 1048576
+  + (lentSlots % 32768) * 2097152
+  + (epoch % 16777216) * 68719476736
+
+def bpatPlanUnpackKStar (w : Nat) : Nat := w % 1024
+def bpatPlanUnpackColdCutoff (w : Nat) : Nat := (w / 1024) % 1024
+def bpatPlanUnpackObsDegraded (w : Nat) : Nat := (w / 1048576) % 2
+def bpatPlanUnpackLentSlots (w : Nat) : Nat := (w / 2097152) % 32768
+def bpatPlanUnpackEpoch (w : Nat) : Nat := (w / 68719476736) % 16777216
+
+/-- Scale-invariant closed-form minimax cold-tail Host SIMD vs Lane-B DMA crossover:
+    a cold expert with token load `n` beats Lane-B DMA on Host SIMD iff
+    `n * tSimdPerTokUs <= tDmaExpertUs`. Refutes hardcoded `1/2/4` staircase cutoffs. -/
+def bpatMinimaxColdCutoff (tDmaExpertUs tSimdPerTokUs maxCutoff : Nat) : Nat :=
+  min maxCutoff (tDmaExpertUs / max 1 tSimdPerTokUs)
+
+/-- Exact discrete Shannon BPAT hot capacity, cold miss count, wave bytes numerator,
+    and expected committed tokens denominator (`k * E[L_acc(k)]` in milli-tokens). -/
+def bpatHotCap (wiredCap spineB k xBar : Nat) : Nat :=
+  wiredCap - (spineB + k * xBar)
+
+def bpatColdMisses (uniqueDemand hotCap : Nat) : Nat :=
+  uniqueDemand - hotCap
+
+def bpatWaveBytesNum (spineB dmaMisses expertB obsB : Nat) : Nat :=
+  spineB + dmaMisses * expertB + obsB
+
+def bpatWaveTokensDen (k expAcceptMtok : Nat) : Nat :=
+  max 1 (k * expAcceptMtok)
+
+/-- Anti-thundering-herd atomic CAS fiber parking guard:
+    a wave fiber may park via SRFI-226 shift ONLY when no commit barrier is active
+    AND `activeK > max(1, kStar)`, ensuring atomic CAS decrement leaves `activeK' >= 1`
+    (zero livelock / zero duplicate SSE emission). -/
+def bpatFiberParkAdmissible (activeK kStar : Nat) (commitBarrierActive : Bool) : Bool :=
+  (!commitBarrierActive) && decide (max 1 kStar < activeK)
+
+/-- Tri-Domain QSBR safe KV-to-expert page lending gate:
+    pages hibernated at `hibEpoch` may be lent to Tier-2 expert slots ONLY once
+    ALL three domains (CPU, GPU ticket ring, and minimum parked fiber epoch)
+    strictly advance past `hibEpoch`. -/
+def bpatQsbrLendSafe (hibEpoch cpuEpoch gpuEpoch minParkedEpoch : Nat) : Bool :=
+  decide (hibEpoch < min cpuEpoch (min gpuEpoch minParkedEpoch))
+
+/-- Maxwell's Demon observer overhead gate (`<= 900 bps` of actual wave bytes
+    `spineBytes + coldDmaBytes`, refuting biased spine-only denominators). -/
+def bpatObserverWithinBudget (obsBytes spineBytes coldDmaBytes : Nat) : Bool :=
+  decide (0 < spineBytes + coldDmaBytes) &&
+  decide (obsBytes * 10000 ≤ 900 * (spineBytes + coldDmaBytes))
+
+theorem bpat_wave_solver_srfi230_srfi226_sound
+    (kStar coldCutoff obsDegraded lentSlots epoch : Nat)
+    (hk : kStar < 1024) (hc : coldCutoff < 1024) (hd : obsDegraded < 2)
+    (hl : lentSlots < 32768) (he : epoch < 16777216)
+    (tDma tSimd maxC scale n : Nat)
+    (hSimdPos : 0 < tSimd) (hScalePos : 0 < scale)
+    (wiredCap spineB k xBarLo xBarHi uniqueDemand dmaMisses offloaded expertB obsB : Nat)
+    (hXFold : xBarLo ≤ xBarHi)
+    (hOffPos : 0 < offloaded) (hOffLe : offloaded ≤ dmaMisses) (hExpPos : 0 < expertB)
+    (activeK hibEp cpuEp gpuEp parkEp : Nat) (barrier : Bool) :
+    -- 1. Single-word 60-bit SRFI-230 atomic plan word fits unboxed Gambit fixnum (< 2^60)
+    --    and round-trips every field with ZERO cross-epoch torn reads.
+    bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch < 1152921504606846976 ∧
+    bpatPlanUnpackKStar (bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch) = kStar ∧
+    bpatPlanUnpackColdCutoff (bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch) = coldCutoff ∧
+    bpatPlanUnpackObsDegraded (bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch) = obsDegraded ∧
+    bpatPlanUnpackLentSlots (bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch) = lentSlots ∧
+    bpatPlanUnpackEpoch (bpatPlanPack60 kStar coldCutoff obsDegraded lentSlots epoch) = epoch ∧
+    -- 2. Minimax cold-tail SIMD cutoff is strictly scale-invariant across hardware speeds
+    --    and guarantees Host SIMD beats or ties Lane-B DMA for all loads `n <= cutoff`.
+    bpatMinimaxColdCutoff (scale * tDma) (scale * tSimd) maxC = bpatMinimaxColdCutoff tDma tSimd maxC ∧
+    (n ≤ bpatMinimaxColdCutoff tDma tSimd maxC → n * tSimd ≤ tDma) ∧
+    -- 3. EMUU-KV folding monotonically expands hot expert capacity & reduces cold misses;
+    --    offloading sparse cold-tail misses strictly lowers BPAT numerator bytes.
+    bpatHotCap wiredCap spineB k xBarHi ≤ bpatHotCap wiredCap spineB k xBarLo ∧
+    bpatColdMisses uniqueDemand (bpatHotCap wiredCap spineB k xBarLo) ≤
+      bpatColdMisses uniqueDemand (bpatHotCap wiredCap spineB k xBarHi) ∧
+    bpatWaveBytesNum spineB (dmaMisses - offloaded) expertB obsB <
+      bpatWaveBytesNum spineB dmaMisses expertB obsB ∧
+    -- 4. Anti-thundering-herd CAS fiber parking forbids parking under active commit barriers
+    --    and guarantees `activeK - 1 >= 1` (zero livelock).
+    (bpatFiberParkAdmissible activeK kStar barrier = true → barrier = false ∧ 1 ≤ activeK - 1) ∧
+    -- 5. Tri-Domain QSBR blocks KV-to-expert page lending whenever ANY domain lags `hibEp`.
+    ((cpuEp ≤ hibEp ∨ gpuEp ≤ hibEp ∨ parkEp ≤ hibEp) → bpatQsbrLendSafe hibEp cpuEp gpuEp parkEp = false) ∧
+    -- 6. Maxwell's Demon observer gate rejects over-budget telemetry (> 900 bps of actual wave bytes).
+    (900 * (spineB + dmaMisses * expertB) < obsB * 10000 →
+      bpatObserverWithinBudget obsB spineB (dmaMisses * expertB) = false) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold bpatPlanPack60; omega
+  · unfold bpatPlanPack60 bpatPlanUnpackKStar; omega
+  · unfold bpatPlanPack60 bpatPlanUnpackColdCutoff; omega
+  · unfold bpatPlanPack60 bpatPlanUnpackObsDegraded; omega
+  · unfold bpatPlanPack60 bpatPlanUnpackLentSlots; omega
+  · unfold bpatPlanPack60 bpatPlanUnpackEpoch; omega
+  · unfold bpatMinimaxColdCutoff
+    have hMax1 : max 1 tSimd = tSimd := by omega
+    have hMaxS : max 1 (scale * tSimd) = scale * tSimd := by
+      have hMulPos : 0 < scale * tSimd := Nat.mul_pos hScalePos hSimdPos
+      omega
+    rw [hMax1, hMaxS, Nat.mul_div_mul_left tDma tSimd hScalePos]
+  · intro hn
+    unfold bpatMinimaxColdCutoff at hn
+    have hMax1 : max 1 tSimd = tSimd := by omega
+    rw [hMax1] at hn
+    have hLeDiv : n ≤ tDma / tSimd := Nat.le_trans hn (Nat.min_le_right _ _)
+    have hMul := Nat.mul_le_mul_right tSimd hLeDiv
+    exact Nat.le_trans hMul (Nat.div_mul_le_self tDma tSimd)
+  · unfold bpatHotCap
+    have hMul : k * xBarLo ≤ k * xBarHi := Nat.mul_le_mul_left k hXFold
+    omega
+  · unfold bpatColdMisses bpatHotCap
+    have hMul : k * xBarLo ≤ k * xBarHi := Nat.mul_le_mul_left k hXFold
+    omega
+  · unfold bpatWaveBytesNum
+    have hSub : (dmaMisses - offloaded) * expertB < dmaMisses * expertB := by
+      have hLt : dmaMisses - offloaded < dmaMisses := by omega
+      exact Nat.mul_lt_mul_of_pos_right hLt hExpPos
+    omega
+  · intro hAd
+    unfold bpatFiberParkAdmissible at hAd
+    cases barrier
+    · simp only [Bool.not_false, Bool.true_and, decide_eq_true_eq] at hAd
+      exact ⟨rfl, by omega⟩
+    · simp at hAd
+  · intro hLag
+    unfold bpatQsbrLendSafe
+    have hNot : ¬(hibEp < min cpuEp (min gpuEp parkEp)) := by omega
+    simp [hNot]
+  · intro hOver
+    unfold bpatObserverWithinBudget
+    have hNot : ¬(obsB * 10000 ≤ 900 * (spineB + dmaMisses * expertB)) := by omega
+    simp [hNot]
+
+-- ============================================================================
+-- 9. OOPP SWA RoPE-Horizon KV Reset & Dyadic Interior-First Tail Chunk Split
+--    (Eliminating 4K/8K SWA Out-of-Window RoPE Phase Collapse & Interior Tape Misses)
+-- ============================================================================
+
+/-- Exact predicate deciding when a compacted OOPP chunk `[c0 .. c0 + cb)` must reset
+    an attention layer's compacted KV cursor `lkv[l] := 0`:
+    - Global layers (`swaWin = 0`): NEVER reset (preserve full long-range global KV).
+    - SWA layers (`swaWin > 0`): reset iff `c0 + cb + swaWin <= totalPf`, meaning every
+      token `t < c0 + cb` lies strictly outside the trailing decode SWA window
+      `[totalPf - swaWin .. totalPf)` (`totalPf - t > swaWin`).
+    Refutes the 4K/8K OOPP bug where compacted `lkv[l] < swaWin` caused SWA layers
+    to attend to Chunk-0 tokens at `Δpos = totalPf >> swaWin` (5x out-of-distribution RoPE!). -/
+def ooppSwaRopeHorizonResetRequired (swaWin c0 cb totalPf : Nat) : Bool :=
+  decide (0 < swaWin) && decide (c0 + cb + swaWin ≤ totalPf)
+
+/-- Physical-slot SWA window lower bound when unreset: if `compactedLkv < swaWin`,
+    slot `0` (with `origPos = 0`) remains visible to decode at `pos = totalPf`,
+    violating the SWA RoPE horizon whenever `totalPf > swaWin`. -/
+def ooppUnresetSwaLeaksStaleRope (compactedLkv swaWin totalPf : Nat) : Bool :=
+  decide (0 < swaWin) && decide (compactedLkv < swaWin) && decide (swaWin < totalPf)
+
+/-- Dyadic interior-first split for a final chunk `lastC` (`1280 < lastC <= 2048`):
+    emits `(1024, lastC - 1024)` so the interior chunk is strictly power-of-two `1024`
+    (100% prewarmed Metal tape hit) and the trailing chunk stays non-sliver in `[257, 1024]`. -/
+def ooppDyadicInteriorChunk (lastC : Nat) : Nat :=
+  if 1280 < lastC then 1024 else 0
+
+def ooppDyadicTailChunk (lastC : Nat) : Nat :=
+  if 1280 < lastC then lastC - 1024 else lastC
+
+theorem oopp_swa_rope_horizon_reset_and_dyadic_tail_sound
+    (swaWin c0 cb totalPf t lastC : Nat)
+    (hSwaPos : 0 < swaWin)
+    (hLastHi : lastC ≤ 2048) :
+    -- 1. Counterexample witness: compacted `lkv = 808 < 1024` at `totalPf = 5368` leaks
+    --    stale Chunk-0 tokens (`Δpos = 5368 >> 1024`, 5.2x SWA RoPE horizon collapse!).
+    ooppUnresetSwaLeaksStaleRope 808 1024 5368 = true ∧
+    -- 2. Global attention layers (`swaWin = 0`) NEVER reset KV cursors.
+    ooppSwaRopeHorizonResetRequired 0 c0 cb totalPf = false ∧
+    -- 3. Early bulk chunk strictly before trailing SWA window resets SWA KV, and every
+    --    token `t < c0 + cb` in that chunk is strictly unreachable by exact decode SWA.
+    (c0 + cb + swaWin ≤ totalPf →
+      ooppSwaRopeHorizonResetRequired swaWin c0 cb totalPf = true ∧
+      (t < c0 + cb → swaWin < totalPf - t)) ∧
+    -- 4. Trailing chunks overlapping `[totalPf - swaWin .. totalPf)` NEVER reset SWA KV.
+    (totalPf < c0 + cb + swaWin →
+      ooppSwaRopeHorizonResetRequired swaWin c0 cb totalPf = false) ∧
+    -- 5. Dyadic interior-first split conserves tokens, guarantees interior `1024`, and
+    --    keeps trailing wave strictly non-sliver in `[257, 1024]` for `1280 < lastC <= 2048`.
+    ooppDyadicInteriorChunk lastC + ooppDyadicTailChunk lastC = lastC ∧
+    (1280 < lastC →
+      ooppDyadicInteriorChunk lastC = 1024 ∧
+      257 ≤ ooppDyadicTailChunk lastC ∧
+      ooppDyadicTailChunk lastC ≤ 1024) := by
+  refine ⟨by decide, by simp [ooppSwaRopeHorizonResetRequired], ?_, ?_, ?_, ?_⟩
+  · intro hEarly
+    refine ⟨?_, ?_⟩
+    · unfold ooppSwaRopeHorizonResetRequired; simp [hSwaPos, hEarly]
+    · intro ht; omega
+  · intro hTail
+    unfold ooppSwaRopeHorizonResetRequired
+    have hNot : ¬(c0 + cb + swaWin ≤ totalPf) := by omega
+    simp [hNot]
+  · unfold ooppDyadicInteriorChunk ooppDyadicTailChunk
+    split <;> omega
+  · intro hGt
+    unfold ooppDyadicInteriorChunk ooppDyadicTailChunk
+    simp [hGt]; omega
 
 end Kontinuum.ShannonEntropyBpat.SyntacticRooflineRefutation

@@ -20,6 +20,8 @@ module shannon_syntactic_roofline_refutation_spec {
   var elasticApplyViolations: int
   var dflashLivenessViolations: int
   var superwavePipelineViolations: int
+  var bpatSolverViolations: int
+  var swaHorizonViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -29,6 +31,8 @@ module shannon_syntactic_roofline_refutation_spec {
     elasticApplyViolations' = 0,
     dflashLivenessViolations' = 0,
     superwavePipelineViolations' = 0,
+    bpatSolverViolations' = 0,
+    swaHorizonViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -70,6 +74,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -96,6 +102,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -118,6 +126,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -149,6 +159,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -184,6 +196,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = if (bad) elasticApplyViolations + 1 else elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -195,17 +209,17 @@ module shannon_syntactic_roofline_refutation_spec {
     nondet liveH = oneOf(Set(400, 1850, 2400, 3540, 4500, 6200, 16000))
     nondet skips = oneOf(Set(0, 1, 3, 4, 7, 8, 12))
     nondet canary = oneOf(Set(4, 8))
-    nondet legacyRec = oneOf(Set(false, true))
+    nondet capsuleRingProm = oneOf(Set(false, true))
     val gate = if (inram) 4500 else 1850
     val admit = (skips >= canary) or (liveH <= gate)
     val warmClosure = shortPrimed and splitKPrimed
-    val warmProm = legacyRec and true
+    val warmProm = capsuleRingProm and true
     val bad =
       ((skips >= canary) and not(admit)) or
       (inram and (liveH == 3540) and not(admit)) or
       ((not(inram)) and (liveH > 1850) and (skips < canary) and admit) or
       ((not(shortPrimed)) and warmClosure) or
-      ((not(legacyRec)) and warmProm)
+      ((not(capsuleRingProm)) and warmProm)
     all {
       rooflineRefutationViolations' = rooflineRefutationViolations,
       layerPurityViolations' = layerPurityViolations,
@@ -214,6 +228,8 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = if (bad) dflashLivenessViolations + 1 else dflashLivenessViolations,
       superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
     }
   }
 
@@ -249,6 +265,83 @@ module shannon_syntactic_roofline_refutation_spec {
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
       superwavePipelineViolations' = if (bad) superwavePipelineViolations + 1 else superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+    }
+  }
+
+  // Action 8: SRFI-230 + SRFI-226 Joint Concurrency-Peak & Minimax Cold-Tail BPAT Solver.
+  action checkBpatWaveSolverSrfi230Srfi226 = {
+    nondet kStar = oneOf(Set(1, 2, 4, 8, 32, 64))
+    nondet cutoff = oneOf(Set(0, 1, 2, 4, 16))
+    nondet obsDeg = oneOf(Set(0, 1))
+    nondet lent = oneOf(Set(0, 4, 64, 512))
+    nondet ep = oneOf(Set(1, 7, 1024))
+    nondet tDma = oneOf(Set(300, 1200, 2400))
+    nondet tSimd = oneOf(Set(200, 400, 600))
+    nondet scale = oneOf(Set(1, 2, 4))
+    nondet activeK = oneOf(Set(1, 2, 4, 8))
+    nondet barrier = oneOf(Set(false, true))
+    nondet hibEp = oneOf(Set(5, 10))
+    nondet cpuEp = oneOf(Set(4, 11))
+    nondet gpuEp = oneOf(Set(5, 12))
+    nondet parkEp = oneOf(Set(6, 13))
+    val w = kStar + cutoff * 1024 + obsDeg * 1048576 + lent * 2097152 + ep * 68719476736
+    val uK = w % 1024
+    val uCut = (w / 1024) % 1024
+    val uDeg = (w / 1048576) % 2
+    val uLent = (w / 2097152) % 32768
+    val uEp = (w / 68719476736) % 16777216
+    val c1 = tDma / tSimd
+    val cS = (scale * tDma) / (scale * tSimd)
+    val effK = if (kStar > 1) kStar else 1
+    val parkOk = (not(barrier)) and (activeK > effK)
+    val minDom = if (cpuEp <= gpuEp and cpuEp <= parkEp) cpuEp else if (gpuEp <= parkEp) gpuEp else parkEp
+    val qsbrOk = hibEp < minDom
+    val bad =
+      (uK != kStar) or (uCut != cutoff) or (uDeg != obsDeg) or (uLent != lent) or (uEp != ep) or
+      (c1 != cS) or (c1 * tSimd > tDma) or
+      (parkOk and (barrier or (activeK - 1 < 1))) or
+      (((cpuEp <= hibEp) or (gpuEp <= hibEp) or (parkEp <= hibEp)) and qsbrOk)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = if (bad) bpatSolverViolations + 1 else bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+    }
+  }
+
+  // Action 9: OOPP SWA RoPE-Horizon KV Reset & Dyadic Interior-First Tail Split.
+  action checkOoppSwaHorizonAndDyadicTail = {
+    nondet swaW = oneOf(Set(0, 1024))
+    nondet c0 = oneOf(Set(0, 2048, 4096))
+    nondet cb = oneOf(Set(1024, 1272, 2048))
+    nondet totPf = oneOf(Set(2302, 4096, 5368, 8192))
+    nondet lastC = oneOf(Set(640, 1280, 1281, 1663, 2048))
+    val rst = (swaW > 0) and (c0 + cb + swaW <= totPf)
+    val inter = if (lastC > 1280) 1024 else 0
+    val tailC = if (lastC > 1280) lastC - 1024 else lastC
+    val bad =
+      ((swaW == 0) and rst) or
+      ((swaW > 0) and (c0 + cb + swaW <= totPf) and not(rst)) or
+      ((totPf < c0 + cb + swaW) and rst) or
+      (inter + tailC != lastC) or
+      ((lastC > 1280) and ((inter != 1024) or (tailC < 257) or (tailC > 1024)))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = if (bad) swaHorizonViolations + 1 else swaHorizonViolations,
     }
   }
 
@@ -260,6 +353,8 @@ module shannon_syntactic_roofline_refutation_spec {
     checkElasticVmmAutoCbfCasApplyAndGammaLending,
     checkDflashWarmPrimeAndCanaryLiveness,
     checkAdaptiveSuperwaveAndFifoPipeline,
+    checkBpatWaveSolverSrfi230Srfi226,
+    checkOoppSwaHorizonAndDyadicTail,
   }
 
   val invAll =
@@ -269,5 +364,7 @@ module shannon_syntactic_roofline_refutation_spec {
     (quiescentParityViolations == 0) and
     (elasticApplyViolations == 0) and
     (dflashLivenessViolations == 0) and
-    (superwavePipelineViolations == 0)
+    (superwavePipelineViolations == 0) and
+    (bpatSolverViolations == 0) and
+    (swaHorizonViolations == 0)
 }

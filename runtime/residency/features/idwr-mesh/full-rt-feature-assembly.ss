@@ -22,6 +22,7 @@
         (rename-in "../idwr-natural-fork/interface.ss"      (Feature IdwrNaturalForkFeature))
         (rename-in "../idwr-nodecode-collapse/interface.ss" (Feature IdwrNodecodeCollapseFeature))
         (rename-in "../idwr-span-stream/interface.ss"       (Feature IdwrSpanStreamFeature))
+        (rename-in "../bpat-wave-solver/interface.ss"       (Feature BpatWaveSolverFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/interface
                    (Feature ThinkOoppFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface
@@ -47,6 +48,7 @@
      (idwr-natural-fork      IdwrNaturalForkFeature      #t)
      (idwr-nodecode-collapse IdwrNodecodeCollapseFeature #t)
      (idwr-span-stream       IdwrSpanStreamFeature       #t)
+     (bpat-wave-solver       BpatWaveSolverFeature       #t)
      (think-oopp             ThinkOoppFeature            #t)
      (jacobi-lookahead       JacobiLookaheadFeature      #t)
      (dynamical-stability    DynamicalStabilityFeature   #t)

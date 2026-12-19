@@ -37,6 +37,7 @@
       (dynamic-config-domain-ids := dynamic-config-domain-ids)
       (dynamic-config-active-gen := dynamic-config-active-gen)
       (dynamic-config-active-desc := dynamic-config-active-desc)
+      (make-http-dispatch := make-dynamic-config-http-dispatch)
       (confine-path! := config-confine-path!)
       (atomic-write-string! := config-atomic-write-string!)
       (safe-identifier-symbol? := config-safe-identifier-symbol?)

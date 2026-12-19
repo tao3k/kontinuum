@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamic-config-runtime)
         :tao3k/kontinuum/server/wire/route-contract
-        (only-in :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
                  runtime-graph-admin-try-http-route!)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))

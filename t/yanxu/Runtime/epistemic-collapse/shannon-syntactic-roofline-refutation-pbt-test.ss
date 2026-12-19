@@ -19,9 +19,14 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
+        :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+                 create-kont-fiber-scheduler actor-exec-run-fiber! actor-exec-fiber-scheduler-suspended-count)
+        (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
         (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
         :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
@@ -110,7 +115,7 @@
                         uma-ceiling-mib: 32768 os-floor-mib: 6144
                         spine-mib: 2800 emuu-cap-mib: 240 routed-full-mib: 24000)))
         (check (idwr-plan-stratum2-regime p35-auto) => 'elastic-overram-vmm-pool)
-        (check (idwr-plan-legacy-slab-reconcile? p35-auto) => #f)
+        (check (idwr-plan-stratum2-regime p35-auto) => 'elastic-overram-vmm-pool)
         (check (idwr-plan-stratum2-regime p35-swap) => 'overram-capsule-ring)
         (check (idwr-plan-elastic-vmm-pool? p35-swap) => #f)
         ;; 2. Gamma miss-law & EMUU-KV lending monotonicity
@@ -192,4 +197,97 @@
       (check (dflash-fifo-pipeline-safe? #t 10 11 4 1) => #t)
       (check (dflash-fifo-pipeline-safe? #f 10 11 4 1) => #f)
       (check (dflash-fifo-pipeline-safe? #t 11 10 4 1) => #f)
-      (check (dflash-fifo-pipeline-safe? #t 10 11 0 1) => #f))))
+      (check (dflash-fifo-pipeline-safe? #t 10 11 0 1) => #f))
+
+    (test-case "Section 8: SRFI-230 + SRFI-226 BpatWaveSolver tear-free 60-bit plan, scale-invariant minimax, anti-livelock CAS & tri-domain QSBR"
+      ;; 1. Single-word 60-bit SRFI-230 atomic plan word exact round-trip (zero cross-epoch torn reads)
+      (let ((w (bpat-plan-pack-60 29 7 #t 1234 98765)))
+        (check (fixnum? w) => #t)
+        (check (bpat-plan-unpack-k-star w) => 29)
+        (check (bpat-plan-unpack-cold-cutoff w) => 7)
+        (check (bpat-plan-unpack-obs-degraded? w) => #t)
+        (check (bpat-plan-unpack-lent-slots w) => 1234)
+        (check (bpat-plan-unpack-epoch w) => 98765))
+      ;; 2. Scale-invariant closed-form minimax cutoff (hardware speed ratio invariance)
+      (check (bpat-minimax-cold-cutoff 1200 400 64) => 3)
+      (check (bpat-minimax-cold-cutoff 2400 800 64) => 3)
+      (check (bpat-minimax-cold-cutoff 3600 1200 64) => 3)
+      (check (bpat-minimax-cold-cutoff 200 400 64) => 0)
+      ;; 3. Exact discrete Shannon BPAT concurrency peak + cold-tail zeroing + EMUU-KV folding
+      (let* ((k-opt (bpat-solve-optimal-k-star
+                      10000 2000 500 200 64 16 5000
+                      (lambda (k) (* k 8))
+                      (lambda (k) (if (<= k 4) 3000 2000)))))
+        (check (and (>= k-opt 1) (<= k-opt 16)) => #t))
+      (check (< (bpat-wave-bytes-num 2000 3 200 64) (bpat-wave-bytes-num 2000 8 200 64)) => #t)
+      (check (>= (bpat-hot-cap 10000 2000 4 200) (bpat-hot-cap 10000 2000 4 500)) => #t)
+      ;; 4. Anti-thundering-herd CAS fiber parking + commit-barrier refusal + zero livelock
+      (check (bpat-fiber-park-admissible? 1 1 #f) => #f)
+      (check (bpat-fiber-park-admissible? 4 2 #t) => #f)
+      (check (bpat-fiber-park-admissible? 4 2 #f) => #t)
+      (let* ((slv   (create-bpat-wave-solver 2 3 32 32))
+             (sched (create-kont-fiber-scheduler 'bpat-test-prompt 32)))
+        (bpat-wave-solver-enter-wave! slv)
+        (bpat-wave-solver-enter-wave! slv)
+        (bpat-wave-solver-enter-wave! slv)
+        ;; Inside commit barrier: MUST NOT park (zero duplicate SSE token emission)
+        (let-values (((st1 res1)
+                      (actor-exec-run-fiber! sched 0
+                        (lambda ()
+                          (with-commit-barrier 'sse-flushed
+                            (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-barrier")))))))
+          (check st1 => 'done)
+          (check res1 => 'admitted)
+          (check (bpat-wave-solver-active-k slv) => 3))
+        ;; Outside commit barrier with active-k=3 > k*=2: parks ONCE via SRFI-226 shift, active-k -> 2!
+        (let-values (((st2 _fb)
+                      (actor-exec-run-fiber! sched 0
+                        (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-park")))))
+          (check st2 => 'suspended)
+          (check (bpat-wave-solver-active-k slv) => 2)
+          (check (actor-exec-fiber-scheduler-suspended-count sched) => 1))
+        ;; Now active-k == k* == 2: next fiber MUST be admitted (anti-thundering-herd, zero livelock!)
+        (check (bpat-wave-admit-or-park-fiber! slv #f "req-stay") => 'admitted)
+        (check (bpat-wave-solver-active-k slv) => 2)
+        ;; 5. Tri-Domain QSBR safe KV-to-expert page lending
+        (check (bpat-wave-try-lend-hibernated-slots! slv 10 11 10 12 8) => #f)
+        (check (bpat-wave-solver-lent-slots slv) => 0)
+        (check (bpat-wave-try-lend-hibernated-slots! slv 10 11 12 13 8) => #t)
+        (check (bpat-wave-solver-lent-slots slv) => 8)
+        ;; 6. Maxwell's Demon observer gate (actual wave bytes denominator)
+        (check (bpat-observer-within-budget? 90 1000 0) => #t)
+        (check (bpat-observer-within-budget? 91 1000 0) => #f)
+        (check (bpat-observer-within-budget? 91 1000 1000) => #t)
+        ;; 7. Hybrid cold-expert dispatcher: sparse tail -> SIMD, dense head -> coalesced exact-once DMA
+        (let ((simd-ids '()) (dma-ids '()))
+          (let-values (((ns nd comps)
+                        (bpat-wave-dispatch-cold-experts!
+                          slv '((1 . 1) (2 . 3) (3 . 4) (3 . 5) (4 . 8))
+                          (lambda (eid _ld) (set! simd-ids (cons eid simd-ids)))
+                          (lambda (eid _ld) (set! dma-ids (cons eid dma-ids)) eid))))
+            (check ns => 2) ;; experts 1 (load 1) & 2 (load 3) <= cutoff 3
+            (check nd => 2) ;; expert 3 coalesced ONCE + expert 4
+            (check (length comps) => 2)))
+        ;; 8. Wired into IdwrRuntimeModuleGraph & FullRtWorkerFeatures
+        (check (full-rt-feature-enabled? 'bpat-wave-solver) => #t)
+        (let ((plan (resolve-idwr-runtime-module-plan
+                      inram-strided?: #t uma-ceiling-mib: 32768 os-floor-mib: 6144
+                      avail-ram-mib: 16384 spine-mib: 2048 emuu-cap-mib: 240 routed-full-mib: 16000)))
+          (check (idwr-plan-bpat-wave-solver? plan) => #t)
+          (check (idwr-plan-bpat-max-observer-bps plan) => 900))))
+
+    (test-case "Section 9: OOPP SWA RoPE-horizon KV reset & dyadic interior-first tail split"
+      ;; Global layers (`swa-win = 0`) NEVER reset KV cursors.
+      (check (oopp-swa-rope-horizon-reset-required? 0 0 2048 5368) => #f)
+      (check (oopp-swa-rope-horizon-reset-required? 0 2048 2048 5368) => #f)
+      ;; SWA layers (`swa-win = 1024`) reset after bulk chunks strictly before `[total-pf - 1024 .. total-pf)`.
+      (check (oopp-swa-rope-horizon-reset-required? 1024 0 2048 5368) => #t)
+      (check (oopp-swa-rope-horizon-reset-required? 1024 2048 2048 5368) => #t)
+      ;; Active SWA tail overlapping `[total-pf - 1024 .. total-pf)` NEVER resets.
+      (check (oopp-swa-rope-horizon-reset-required? 1024 4096 1272 5368) => #f)
+      (check (oopp-swa-rope-horizon-reset-required? 1024 1278 1024 2302) => #f)
+      ;; Dyadic interior-first tail split: interior is strictly 1024, tail in [257, 1024].
+      (check (oopp-split-tail-chunks '(2048 1663)) => '(2048 1024 639))
+      (check (oopp-split-tail-chunks '(2048 2048)) => '(2048 1024 1024))
+      (check (oopp-split-tail-chunks '(2048 1280)) => '(2048 1280))
+      (check (oopp-split-tail-chunks '(1081)) => '(1081)))))

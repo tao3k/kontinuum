@@ -96,7 +96,6 @@
   idwr-plan-mtp-min-avail-mib
   idwr-plan-aux-drafter-kind
   idwr-plan-decode-cert-floor-rank
-  idwr-plan-legacy-slab-reconcile?
   idwr-plan-warm-full-splitk?
   idwr-plan-decouple-slab-cert-bridge?
   idwr-plan-stratum2-regime
@@ -109,6 +108,8 @@
   idwr-plan-hot-core-mib
   idwr-plan-staging-mib
   idwr-plan-cbf-margin-mib
+  idwr-plan-bpat-wave-solver?
+  idwr-plan-bpat-max-observer-bps
   idwr-plan-hot-reload-safe?
   idwr-plan->summary-alist
   IdwrRuntimeModuleGraph.)
@@ -544,7 +545,7 @@
                           ((eq? elastic-pool? 'auto)
                            (elastic-vmm-auto-admissible? inram? ics? delta-swaps avail-mib eff-cbf-os))
                           (else (and (not inram?) (and elastic-pool? #t)))))
-           (legacy-on?  (and (not inram?) (not elastic-on?)))
+           (capsule-on? (and (not inram?) (not elastic-on?)))
            (eff-ct-load (if (fx> cold-tail-max 0)
                           cold-tail-max
                           (fxmax 1 (fxmin 8 (fxquotient (fxmax 1 (:- (quotient (+ sbytes 524287) 524288) :fixnum)) 1)))))
@@ -563,26 +564,22 @@
       (list
       ;; 1. Core In-RAM Zero-Copy Contiguous Strided 1-CB MoE
       (make-feature-module-spec
-        'inram-strided inram? '() '(elastic-overram-vmm-pool legacy-overram-slab)
-        `((legacy-slab-reconcile  ,+feature-opt-prio-derived+ #f)
-          (decode-cert-floor-rank ,+feature-opt-prio-derived+ 0)
+        'inram-strided inram? '() '(elastic-overram-vmm-pool overram-capsule-ring)
+        `((decode-cert-floor-rank ,+feature-opt-prio-derived+ 0)
           (prefill-chunk-cap      ,+feature-opt-prio-default+ 1024)
           (prewarm-moe-tmp-batch  ,+feature-opt-prio-derived+ ,moe-tmp-b)
           (prewarm-token-cap      ,+feature-opt-prio-default+ 1024)
           (warm-prime-batch       ,+feature-opt-prio-default+ ,(fxmax 64 min-gg))
           (warm-full-splitk       ,+feature-opt-prio-derived+ #t)
           (decouple-slab-cert-bridge ,+feature-opt-prio-derived+ #t))
-        `((inram-no-legacy-slab
-            ,(lambda (p) (not (feature-module-plan-option p 'legacy-slab-reconcile #f)))
-            "inram-strided forbids legacy Over-RAM slab reconciliation")))
+        '())
 
-      ;; 1b. Elastic Over-RAM VMM Expert Pool (3-state Stratum-2 continuum, BigRabbit + EMUU-KV lending +
-      ;;     0-ULP cold-byte BPAT tree pruning + Apex/AdaOffload adaptive cold-tail Host SIMD split;
+      ;; 1b. Elastic Over-RAM VMM Expert Pool (Four-Stratum continuum, EMUU-KV lending +
+      ;;     0-ULP cold-byte BPAT tree pruning + adaptive cold-tail Host SIMD split;
       ;;     strictly adaptive OS headroom & `delta-swapouts == 0`, ZERO hardcoded 4096!).
       (make-feature-module-spec
-        'elastic-overram-vmm-pool elastic-on? '(idwr-context-folding) '(inram-strided legacy-overram-slab)
-        `((legacy-slab-reconcile        ,+feature-opt-prio-derived+ #f)
-          (vmm-lend-free-kv-to-experts  ,+feature-opt-prio-derived+ #t)
+        'elastic-overram-vmm-pool elastic-on? '(idwr-context-folding) '(inram-strided overram-capsule-ring)
+        `((vmm-lend-free-kv-to-experts  ,+feature-opt-prio-derived+ #t)
           (expert-capsule-coalesce-kb   ,+feature-opt-prio-default+ 16)
           (bpat-cold-miss-prune-tree    ,+feature-opt-prio-derived+ #t)
           (cold-tail-host-simd-max-load ,(if (fx> cold-tail-max 0) +feature-opt-prio-explicit+ +feature-opt-prio-derived+)
@@ -606,11 +603,10 @@
             ,(lambda (p) (feature-module-plan-enabled? p 'idwr-context-folding))
             "elastic-overram-vmm-pool requires idwr-context-folding to bound per-request state")))
 
-      ;; 2. Legacy Over-RAM Two-Tier Slab Driver (mutually exclusive with inram-strided & elastic-overram-vmm-pool)
+      ;; 2. Bounded Over-RAM Capsule Ring (CBF-degraded fallback when host swap/folding disallows elastic pool)
       (make-feature-module-spec
-        'legacy-overram-slab legacy-on? '() '(inram-strided elastic-overram-vmm-pool)
-        `((legacy-slab-reconcile  ,+feature-opt-prio-default+ #t)
-          (decode-cert-floor-rank ,+feature-opt-prio-default+ 1)
+        'overram-capsule-ring capsule-on? '() '(inram-strided elastic-overram-vmm-pool)
+        `((decode-cert-floor-rank ,+feature-opt-prio-default+ 1)
           (prefill-chunk-cap      ,+feature-opt-prio-default+ ,pf-cap)
           (prewarm-moe-tmp-batch  ,+feature-opt-prio-default+ 64)
           (prewarm-token-cap      ,+feature-opt-prio-default+ 64)
@@ -801,7 +797,20 @@
                              (feature-module-plan-enabled? p 'oopp-prefill)))
                    (fx> (:- (feature-module-plan-option p 'effective-warm-prime-batch 4) :fixnum) +idwr-oopp-tail-len+)
                    (and (feature-module-plan-option p 'oopp-compile-only-prewarm #f) #t)))
-            "inram-strided + oopp-prefill must either live-prime > 256 or run compile-only OOPP PSO prewarm")))))))
+            "inram-strided + oopp-prefill must either live-prime > 256 or run compile-only OOPP PSO prewarm")))
+
+      ;; 12. SRFI-230 + SRFI-226 Joint Concurrency-Peak & Minimax Cold-Tail BPAT Wave Solver
+      (make-feature-module-spec
+        'bpat-wave-solver #t '(four-stratum-ledger) '()
+        `((bpat-solver-plan-word-bits   ,+feature-opt-prio-force+   60)
+          (bpat-solver-max-observer-bps ,+feature-opt-prio-derived+ 900)
+          (bpat-solver-qsbr-tri-domain  ,+feature-opt-prio-force+   #t))
+        `((bpat-solver-atomic-and-observer-law
+            ,(lambda (p)
+               (and (fx= (:- (feature-module-plan-option p 'bpat-solver-plan-word-bits 0) :fixnum) 60)
+                    (fx<= (:- (feature-module-plan-option p 'bpat-solver-max-observer-bps 10000) :fixnum) 900)
+                    (and (feature-module-plan-option p 'bpat-solver-qsbr-tri-domain #f) #t)))
+            "bpat-wave-solver requires 60-bit tear-free atomic plan word, <= 900 bps observer budget, and tri-domain QSBR")))))))
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
@@ -911,9 +920,6 @@
 (def (idwr-plan-decode-cert-floor-rank (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'decode-cert-floor-rank 1) :fixnum))
 
-(def (idwr-plan-legacy-slab-reconcile? (plan : feature-module-plan)) => :boolean
-  (and (feature-module-plan-option plan 'legacy-slab-reconcile #t) #t))
-
 ;; Pure Lean-bound In-RAM Split-K prewarm decoupling (`inram_warm_full_splitk_and_hook_order_closure_sound`):
 ;; returns `#t` whenever `inram-strided` is enabled OR `allow-sync-pack?` is `#t`.
 (def (idwr-plan-warm-full-splitk? (plan : feature-module-plan) (allow-sync-pack? : :boolean := #f)) => :boolean
@@ -963,6 +969,12 @@
 (def (idwr-plan-cbf-margin-mib (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'cbf-margin-mib 0) :fixnum))
 
+(def (idwr-plan-bpat-wave-solver? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'bpat-wave-solver))
+
+(def (idwr-plan-bpat-max-observer-bps (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'bpat-solver-max-observer-bps 900) :fixnum))
+
 (def (idwr-plan-hot-reload-safe?
        (old-plan : feature-module-plan)
        (new-plan : feature-module-plan)) => :boolean
@@ -981,7 +993,6 @@
     (warm-full-splitk? . ,(idwr-plan-warm-full-splitk? plan #f))
     (decouple-slab-cert-bridge? . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
     (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
-    (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))
     (stratum2-regime . ,(idwr-plan-stratum2-regime plan))
     (elastic-vmm-pool? . ,(idwr-plan-elastic-vmm-pool? plan))
     (vmm-lend-free-kv? . ,(idwr-plan-vmm-lend-free-kv? plan))
@@ -991,7 +1002,9 @@
     (cbf-min-os-headroom-mib . ,(idwr-plan-cbf-min-os-headroom-mib plan))
     (stratum2-hot-core-mib . ,(idwr-plan-hot-core-mib plan))
     (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
-    (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))))
+    (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))
+    (bpat-wave-solver? . ,(idwr-plan-bpat-wave-solver? plan))
+    (bpat-max-observer-bps . ,(idwr-plan-bpat-max-observer-bps plan))))
 
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph
@@ -1015,12 +1028,13 @@
   mtp-min-avail-mib:      idwr-plan-mtp-min-avail-mib
   aux-drafter-kind:       idwr-plan-aux-drafter-kind
   decode-cert-floor-rank: idwr-plan-decode-cert-floor-rank
-  legacy-slab-reconcile?: idwr-plan-legacy-slab-reconcile?
   warm-full-splitk?:      idwr-plan-warm-full-splitk?
   decouple-slab-cert-bridge?: idwr-plan-decouple-slab-cert-bridge?
   stratum2-regime:        idwr-plan-stratum2-regime
   hot-core-mib:           idwr-plan-hot-core-mib
   staging-mib:            idwr-plan-staging-mib
   cbf-margin-mib:         idwr-plan-cbf-margin-mib
+  bpat-wave-solver?:      idwr-plan-bpat-wave-solver?
+  bpat-max-observer-bps:  idwr-plan-bpat-max-observer-bps
   hot-reload-safe?:       idwr-plan-hot-reload-safe?
   plan->summary-alist:    idwr-plan->summary-alist)

@@ -44,7 +44,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
-        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+        :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/objects
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
 
@@ -301,7 +301,7 @@
         (check (idwr-plan-prewarm-oopp-compacted? gemma-plan) => #t)
         (check (idwr-plan-prefill-chunk-cap gemma-plan) => 2048)
         (check (idwr-plan-prewarm-moe-tmp-batch gemma-plan) => 1024)
-        (check (idwr-plan-legacy-slab-reconcile? gemma-plan) => #f)
+        (check (idwr-plan-stratum2-regime gemma-plan) => 'inram-strided)
         (check (idwr-plan-decode-cert-floor-rank gemma-plan) => 0)
         (check (idwr-plan-aux-drafter-kind gemma-plan) => 'dflash-speculation)
         (check (feature-module-plan-enabled? gemma-plan 'dynamical-stability) => #t))
@@ -329,7 +329,7 @@
       ;; 4. Anti-sliver OOPP tail split (`RED-NEG-PRDV-36A`): 1081 folded ICS tokens stay in 1 wave!
       (check (oopp-split-tail-chunks '(1081)) => '(1081))
       (check (oopp-split-tail-chunks '(1280)) => '(1280))
-      (check (oopp-split-tail-chunks '(1536)) => '(512 1024))
+      (check (oopp-split-tail-chunks '(1536)) => '(1024 512))
       ;; 5. Pure helper parity: `inram-warm-prime-batch` and `shannon-bpat-inram-prefill-chunk-cap`
       (check (inram-warm-prime-batch #t 8 #t) => 320)
       (check (inram-warm-prime-batch #t 8 #f) => 64)
@@ -597,11 +597,11 @@
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/runtime-graph-admin/adapter.ss"
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/runtime-graph-admin/objects.ss"
                                         '(32768 24576 19200 6144 4096 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/dynamic-config-admin/adapter.ss"
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/dynamic-config-admin/objects.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "server/idwr-mesh/features/emmu-admin/adapter.ss"
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/emmu-admin/objects.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/worker-process.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
@@ -763,8 +763,8 @@
         (check (any-imp-has? gw-imps "tao3k/kontinuum/runtime/") => #f)
         (check (any-imp-has? gw-imps "std/protocols/syntax") => #f)
         (check (any-imp-has? gw-imps "host-os-probe-port-capability") => #f)
-        (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/adapter") => #t)
-        (check (any-imp-has? gw-imps "server/idwr-mesh/features/emmu-admin/adapter") => #t)
+        (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/objects") => #t)
+        (check (any-imp-has? gw-imps "server/idwr-mesh/features/emmu-admin/objects") => #t)
         ;; 1b. Total 5-File HTTP Server Core Purity AST Gate (`RED-NEG-PRDV-79A`):
         ;;     ALL FOUR `Server.DelimitedControl` HTTP core files MUST also have ZERO `:tao3k/kontinuum/runtime/` imports!
         (for-each
@@ -881,7 +881,7 @@
           (check (idwr-plan-elastic-vmm-pool? plan-el) => #t)
           (check (idwr-plan-vmm-lend-free-kv? plan-el) => #t)
           (check (idwr-plan-bpat-cold-miss-prune? plan-el) => #t)
-          (check (idwr-plan-legacy-slab-reconcile? plan-el) => #f)
+          (check (idwr-plan-stratum2-regime plan-el) => 'elastic-overram-vmm-pool)
           (check (idwr-plan-cbf-min-os-headroom-mib plan-el) => 3072)
           (check (fx> (idwr-plan-cold-tail-simd-max-load plan-el) 0) => #t)
           ;; Checked `defprotocol-snapshot` + wire hash round-trip (`RED-NEG-PRDV-78A`)

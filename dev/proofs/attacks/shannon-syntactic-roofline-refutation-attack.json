@@ -44,7 +44,7 @@
       "id": "SHANNON-ELASTIC-35B-07",
       "category": "elastic-overram-cbf",
       "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
-      "description": "Defaulting elastic-vmm-pool to #f left 35B Over-RAM trapped in legacy-overram-slab reconcile thrashing; auto-admitting elastic-overram-vmm-pool under delta_swapouts == 0 and adaptive CBF OS floor suppresses legacy slab stutters while failing closed on any active swapout burst."
+      "description": "Defaulting elastic-vmm-pool to #f left 35B Over-RAM trapped in static overram-capsule-ring thrashing; auto-admitting elastic-overram-vmm-pool under delta_swapouts == 0 and adaptive CBF OS floor suppresses startup stutters while failing closed on any active swapout burst."
     },
     {
       "id": "SHANNON-ELASTIC-35B-08",
@@ -74,7 +74,7 @@
       "id": "SHANNON-ELASTIC-WARM-12",
       "category": "elastic-overram-warm-suppression",
       "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
-      "description": "Unconditionally running legacy quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool non-reconcile policy and triggers 35B startup memory stuttering; gating warm promote on resolved legacy-slab-reconcile? suppresses thrashing cleanly."
+      "description": "Unconditionally running quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool policy and triggers 35B startup memory stuttering; gating warm promote strictly on overram-capsule-ring regime suppresses thrashing cleanly."
     },
     {
       "id": "SHANNON-ADAPTIVE-SUPERWAVE-13",
@@ -93,6 +93,36 @@
       "category": "fifo-stash-flush-pipelining",
       "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
       "description": "Synchronously waiting on a stash-flush GPU command buffer immediately before submitting block-diffusion or context-grounding on the exact same serial FIFO GPU command queue inserts an unnecessary host-GPU sync bubble; pipelining stash-flush asynchronously cuts host sync waits from 2 to 1 while preserving strict FIFO causal ordering."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-TEARFREE-16",
+      "category": "srfi230-atomic-plan-word",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Updating kStar, coldCutoff, lentSlots, observerStatus, and epoch as five separate mutations on a shared slab allows concurrent wave fibers to observe torn cross-epoch pairs; packing all five fields into a single 60-bit unboxed Gambit fixnum published via SRFI-230 release/acquire guarantees tear-free atomic visibility."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-MINIMAX-17",
+      "category": "scale-invariant-minimax-cutoff",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Hardcoding cold-tail SIMD cutoffs (1/2/4) or omitting speculative commit E[L_acc(k)] from the concurrency peak breaks hardware scale invariance and misprices BPAT; closed-form minimax cutoff t_dma/t_simd_per_tok and exact cross-multiplied Shannon BPAT search over k preserve hardware invariance and strictly lower cold DMA bytes."
+    },
+    {
+      "id": "SHANNON-BPAT-SOLVER-LIVELOCK-QSBR-18",
+      "category": "srfi226-cas-livelock-and-tri-domain-qsbr",
+      "theorem": "bpat_wave_solver_srfi230_srfi226_sound",
+      "description": "Unsynchronized activeK > kStar checks allow thundering-herd over-parking to zero active fibers, and lending hibernated KV pages before CPU, GPU ticket, and min-parked-fiber epochs all advance causes live GPU KV corruption; CAS admission (activeK' >= 1), commit-barrier checks, and tri-domain QSBR prevent livelock, duplicate SSE emission, and premature page reuse."
+    },
+    {
+      "id": "SHANNON-OOPP-SWA-HORIZON-19",
+      "category": "oopp-swa-rope-horizon-reset",
+      "theorem": "oopp_swa_rope_horizon_reset_and_dyadic_tail_sound",
+      "description": "Under 4K/8K OOPP pyramidal compaction, SWA layers with compacted lkv[l] < swaWin compute q_swa_lo = max(0, lkv[l] - swaWin) = 0 in physical-slot space, leaking stale Chunk-0 tokens at Δpos = 5368 >> 1024 (5.2x out-of-distribution SWA RoPE phase collapse and subword gibberish); resetting lkv[l] := 0 strictly on SWA layers (swaWin > 0) after bulk chunks with c0 + cb + swaWin <= totalPf while preserving Global layers restores 100% clean output with full N=2 async overlap."
+    },
+    {
+      "id": "SHANNON-OOPP-DYADIC-INTERIOR-20",
+      "category": "oopp-dyadic-interior-tail-split",
+      "theorem": "oopp_swa_rope_horizon_reset_and_dyadic_tail_sound",
+      "description": "Splitting an oversized final chunk lastC > 1280 into (lastC - 1024, 1024) places a non-power-of-two remainder in the interior bulk position, triggering 40+ cold Metal tape compilations; emitting dyadic interior-first (1024, lastC - 1024) keeps all interior chunks power-of-two while bounding the trailing wave in [257, 1024]."
     }
   ]
 }

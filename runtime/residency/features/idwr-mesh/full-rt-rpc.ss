@@ -476,7 +476,7 @@
                                         (qram   (fxmax 2048 (host-memory-telemetry-total-ram-mib qtel)))
                                         (qgcap  (host-memory-telemetry-gpu-working-set-cap-mib qtel))
                                         (qfloor (adaptive-os-floor-mib qram qgcap)))
-                                   (when (and (idwr-plan-legacy-slab-reconcile? wplan)
+                                   (when (and (eq? (idwr-plan-stratum2-regime wplan) 'overram-capsule-ring)
                                               (fx> qcap 0)
                                               (>= (%live-avail-ram-mb) qfloor)
                                               (wave-gov-quiescent-promote-admissible? #t 0 prs))
@@ -930,7 +930,7 @@
                                         (ap     (active-idwr-runtime-module-plan)))
                                     (when (and pdrv-q
                                                (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
-                                               (or (not ap) (idwr-plan-legacy-slab-reconcile? ap))
+                                               (and ap (eq? (idwr-plan-stratum2-regime ap) 'overram-capsule-ring))
                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                       (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
                                   (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
