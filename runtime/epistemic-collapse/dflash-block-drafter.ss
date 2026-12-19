@@ -45,7 +45,20 @@
         dflash-tree-node-cold-byte-admissible?
         dflash-engine-observe-cert-tau!
         dflash-engine-clear-telemetry!
+        dflash-fifo-pipeline-safe?
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
+
+;; Pure Lean-bound serial FIFO GPU queue stash-flush pipelining predicate
+;; (`shannon_adaptive_gg_superwave_and_fifo_pipeline_sound`):
+;; pipelining stash-flush asynchronously right before a waited barrier CB on the
+;; exact same FIFO command queue cuts host waits `2 -> 1` while preserving causal order.
+(def (dflash-fifo-pipeline-safe?
+       (same-fifo-queue? : :boolean) (flush-seq : :fixnum)
+       (bar-seq : :fixnum) (stash-n : :fixnum) (host-waits : :fixnum)) => :boolean
+  (and same-fifo-queue?
+       (fx> stash-n 0)
+       (fx< flush-seq bar-seq)
+       (fx= host-waits 1)))
 
 ;; Pure Lean-bound isolated target-verify wave timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
 ;; sampled strictly `[t-ver0-us .. t-ver1-us]` around `jacobi-device-exec-wave!` so `tau(B)`
@@ -575,7 +588,10 @@
   (fx+ ci 1))
 
 ;; Ground `n-rows` target hidden states into per-layer FP16 `ctx_k/v` (real-ckpt) or shared FP32 `ctx_k/v` (legacy), with RoPE rebase.
-(def (dflash-engine-ground-context-rows! (eng : dflash-block-engine) (acc-nodes #f) (n-rows : :fixnum := 1) (row-start : :fixnum := 0)) => :boolean
+;; When `wait? = #f` and the entire ground fits in a single chunk (`tot <= +dflash-ground-chunk-rows+`),
+;; submits asynchronously onto the serial FIFO Metal command queue without stalling the host
+;; (caller immediately follows with a waited barrier CB on the exact same queue!).
+(def (dflash-engine-ground-context-rows! (eng : dflash-block-engine) (acc-nodes #f) (n-rows : :fixnum := 1) (row-start : :fixnum := 0) wait?: (wait? : :boolean := #t)) => :boolean
   (using (e eng :- dflash-block-engine)
     (if (not e.real-mtap?) (dflash-engine-ground-context-span! eng row-start n-rows)
       (let* ((buf-lim (if acc-nodes e.tap-max-rows +dflash-tap-buf-rows+))
@@ -623,8 +639,12 @@
                         (set! ci (fx+ ci 1))))
                     (let ((tk (gpu-prog-submit-tape! e.prog tape ci)))
                       (if (fx< tk 0) #f
-                        (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
-                               (set! e.ctx-len (fx+ e.ctx-len g)) (lp (fx+ off g)))))))))))))))
+                        (begin
+                          (when (or wait? (fx< (fx+ off g) tot))
+                            (gpu-prog-wait-ticket! e.prog tk)
+                            (gpu-prog-release-tickets! e.prog))
+                          (set! e.ctx-len (fx+ e.ctx-len g))
+                          (lp (fx+ off g)))))))))))))))
 
 ;; Legacy 3-tap span grounding with RoPE-coherent sliding epoch rebase.
 (def (dflash-engine-ground-context-span! (eng : dflash-block-engine) (row-start : :fixnum := 0) (n-rows : :fixnum := 1)) => :boolean
@@ -647,9 +667,11 @@
 (def (dflash-engine-ground-context! (eng : dflash-block-engine) (row-idx : :fixnum := 0)) => :boolean
   (dflash-engine-ground-context-span! eng row-idx 1))
 
-(def (%dflash-flush-stash! (e : dflash-block-engine)) => :void
+(def (%dflash-flush-stash! (e : dflash-block-engine) async?: (async? : :boolean := #f)) => :void
   (when (and e.real-mtap? (fx> e.pending-stash 0))
-    (let ((n e.pending-stash)) (set! e.pending-stash 0) (dflash-engine-ground-context-rows! e #f n +dflash-stash-base+)))
+    (let ((n e.pending-stash))
+      (set! e.pending-stash 0)
+      (dflash-engine-ground-context-rows! e #f n +dflash-stash-base+ wait?: (not async?))))
   (void))
 
 ;; Per-chunk multi-chunk prefill grounding hook: grounds aligned trailing prefill chunks
@@ -959,7 +981,9 @@
             (begin
               (set! e.pre-draft-skips 0)
               (let ((tf0 (%now-ms)))
-                (%dflash-flush-stash! e)
+                ;; Serial FIFO queue pipelining (`dflashFifoPipelineSafe`):
+                ;; submit stash-flush asynchronously right before the waited block-diffusion CB!
+                (%dflash-flush-stash! e async?: #t)
                 (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
               (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
                 (if (fl< dt-ms 0.0) (values 1 0 1.0)
@@ -1005,7 +1029,7 @@
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
            (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
-        (e.real-mtap? (%dflash-flush-stash! e) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0))
+        (e.real-mtap? (%dflash-flush-stash! e async?: #t) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0))
         (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
 (def (dflash-engine-clear-telemetry! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)

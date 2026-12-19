@@ -40,8 +40,8 @@
   cluster-traffic-governance-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance)
 
@@ -257,7 +257,7 @@
                  (traffic-governance-endpoint-safe? fep)
                  (traffic-governance-endpoint-safe? lep))
       (error "cluster-traffic-governance: unsafe admin endpoint path in governance proto"))
-    (let ((ev (ascent-verify-traffic-admission "standard" #t 0 smi rpm bst w #t)))
+    (let ((ev ((.@ (.@ IdwrMeshGatewayFeatures. ascent-governance) verify-traffic-admission) "standard" #t 0 smi rpm bst w #t)))
       (unless (traffic-governance-alist-ref ev 'admitted #f)
         (error "cluster-traffic-governance: Ascent governance bounds rejected" ev)))
     p))
@@ -317,4 +317,4 @@
                       sse-deltas sse-done canary-fb canary-res fairness-200 ta-429 tb-200
                       shed-503 crit-200 xt-404 metrics-ok rec-sys
                       distinct-models reloads peak-phys peak-mtl headroom nan-inf)))
-    (= (c-kont-idwr-cluster-traffic-governance-admitted v) 1)))
+    ((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) cluster-traffic-governance-admitted?) v)))

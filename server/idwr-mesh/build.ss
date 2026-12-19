@@ -8,11 +8,11 @@
   (.o spec:
       '("depth-width-wavefront"
         "mesh-http-router"
+        "gateway-feature-assembly"
         "controlplane-protocol-base"
         "cluster-router-policy"
         "cluster-router-epp-scoring"
         "mesh-emmu-escape"
-        "features/gateway-state-bridge/adapter"
         "mesh-gateway-codec"
         "mesh-gateway-state"
         "multitenant-paged-stress"

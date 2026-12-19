@@ -39,8 +39,9 @@
         state-handoff-router-interface-json
         state-handoff-unified-proto-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .ref .+ .call)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+(import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
@@ -312,4 +313,4 @@
                       exp-sleep-200 sha-ok secret-free tamper-409 mig-sync-200 mig-sse-200
                       mig-xm-bridge mig-sse-deltas mig-sse-done xt-slp-404 xt-zero-mig
                       metrics-mig-ok rec-sys distinct-models reloads peak-phys peak-mtl headroom nan-inf)))
-    (= (c-kont-idwr-state-handoff-unified-proto-admitted v) 1)))
+    ((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) state-handoff-proto-admitted?) v)))

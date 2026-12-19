@@ -441,4 +441,89 @@ theorem shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound
     have hNotLe : ¬(liveHMbits ≤ 1850) := by omega
     simp [hNotSk, hNotLe]
 
+-- ============================================================================
+-- 7. Scale-Invariant Adaptive Scratch Super-Wave Cap, Async Prefill Ticket-Ring
+--    Window Isolation, and Serial FIFO Queue DFlash Stash-Flush Pipelining
+-- ============================================================================
+
+/-- Adaptive Grouped-GEMM scratch budget in MiB, derived purely as a scale-invariant
+    fraction of live host RAM (`ramMib / 128` clamped to `[64, 256]` for In-RAM strided;
+    `ramMib / 512` clamped to `[32, 64]` for Over-RAM swap safety). Refutes the hardcoded
+    64 MiB scratch ceiling that fragmented In-RAM 2048-token OOPP super-waves into 512-token chunks. -/
+def shannonAdaptiveGgScratchMib (inramStrided : Bool) (hostRamMib : Nat) : Nat :=
+  if inramStrided then
+    min 256 (max 64 (hostRamMib / 128))
+  else
+    min 64 (max 32 (hostRamMib / 512))
+
+/-- Largest power-of-two batch cap in `[64, 2048]` whose scratch footprint
+    `B * rowBytes <= scratchMib * 1048576`. -/
+def shannonAdaptiveGgBatchCap (inramStrided : Bool) (hostRamMib rowBytes : Nat) : Nat :=
+  let budgetBytes := shannonAdaptiveGgScratchMib inramStrided hostRamMib * 1048576
+  let raw := budgetBytes / max 1 rowBytes
+  if 2048 ≤ raw then 2048
+  else if 1024 ≤ raw then 1024
+  else if 512 ≤ raw then 512
+  else if 256 ≤ raw then 256
+  else if 128 ≤ raw then 128
+  else 64
+
+/-- Async double-buffered `N=2` prefill ticket ring window isolation:
+    synchronous post-chunk drain is ONLY required when the previous chunk `[ifC0 .. ifC0 + ifCb)`
+    overlaps the trailing auxiliary context window `[totalPf - windowSpan .. totalPf)`.
+    Early bulk chunks strictly before the trailing window preserve full `N=2` GPU/CPU overlap. -/
+def ooppPostChunkSyncRequired
+    (hasPostChunkHook : Bool) (ifC0 ifCb totalPf windowSpan : Nat) : Bool :=
+  hasPostChunkHook && decide (0 < ifCb) && decide (totalPf < ifC0 + ifCb + windowSpan)
+
+/-- Serial FIFO GPU command queue pipelining for DFlash stash-flush + barrier CB (`diffusion` or
+    `ground-rows`): submitting stash-flush asynchronously right before a waited barrier CB on the
+    exact same FIFO command queue preserves causal completion (`flushSeq < barSeq`) and exact
+    context accounting (`ctxLen + stashN`) while cutting host sync waits from `2` to `1`. -/
+def dflashFifoPipelineSafe
+    (sameFifoQueue : Bool) (flushSeq barSeq stashN hostWaits : Nat) : Bool :=
+  sameFifoQueue && decide (0 < stashN) && decide (flushSeq < barSeq) && (hostWaits == 1)
+
+theorem shannon_adaptive_gg_superwave_and_fifo_pipeline_sound
+    (hostRamLo hostRamHi rowBytes ifC0 ifCb totalPf windowSpan flushSeq barSeq stashN : Nat)
+    (hRamMono : hostRamLo ≤ hostRamHi)
+    (hSeqOrd : flushSeq < barSeq)
+    (hStashPos : 0 < stashN) :
+    -- 1. Counterexample refutation: hardcoded 64 MiB (`hostRam = 8192`) crushes `rowBytes = 90112`
+    --    (H=2816, K=8, f32) to `512` (4x fragmentation!), whereas adaptive In-RAM unlocks `2048`!
+    shannonAdaptiveGgBatchCap true 8192 90112 = 512 ∧
+    shannonAdaptiveGgBatchCap true 16384 90112 = 1024 ∧
+    shannonAdaptiveGgBatchCap true 32768 90112 = 2048 ∧
+    -- 2. Scale-invariant monotonicity in host RAM + strict Over-RAM swap-safe scratch ceiling (`<= 64 MiB`).
+    shannonAdaptiveGgScratchMib true hostRamLo ≤ shannonAdaptiveGgScratchMib true hostRamHi ∧
+    shannonAdaptiveGgScratchMib false hostRamHi ≤ 64 ∧
+    -- 3. `shannonAdaptiveGgBatchCap` is always within `[64, 2048]`.
+    64 ≤ shannonAdaptiveGgBatchCap true hostRamHi rowBytes ∧
+    shannonAdaptiveGgBatchCap true hostRamHi rowBytes ≤ 2048 ∧
+    -- 4. Async prefill ticket ring: early bulk chunk strictly before trailing window needs NO sync drain;
+    --    trailing chunk overlapping window strictly drains synchronously before next chunk overwrites tap.
+    (ifC0 + ifCb + windowSpan ≤ totalPf →
+      ooppPostChunkSyncRequired true ifC0 ifCb totalPf windowSpan = false) ∧
+    (0 < ifCb → totalPf < ifC0 + ifCb + windowSpan →
+      ooppPostChunkSyncRequired true ifC0 ifCb totalPf windowSpan = true) ∧
+    -- 5. Serial FIFO queue pipelining cuts host waits `2 -> 1` while preserving causal order.
+    dflashFifoPipelineSafe true flushSeq barSeq stashN 1 = true ∧
+    dflashFifoPipelineSafe false flushSeq barSeq stashN 1 = false := by
+  refine ⟨by decide, by decide, by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by simp [dflashFifoPipelineSafe]⟩
+  · simp only [shannonAdaptiveGgScratchMib, ite_true]
+    have hDiv : hostRamLo / 128 ≤ hostRamHi / 128 := Nat.div_le_div_right hRamMono
+    omega
+  · simp only [shannonAdaptiveGgScratchMib, Bool.false_eq_true, ite_false]; omega
+  · unfold shannonAdaptiveGgBatchCap; dsimp only; repeat (split <;> try omega)
+  · unfold shannonAdaptiveGgBatchCap; dsimp only; repeat (split <;> try omega)
+  · intro hEarly
+    unfold ooppPostChunkSyncRequired
+    have hNot : ¬(totalPf < ifC0 + ifCb + windowSpan) := by omega
+    simp [hNot]
+  · intro hPos hOv
+    unfold ooppPostChunkSyncRequired
+    simp [hPos, hOv]
+  · unfold dflashFifoPipelineSafe
+    simp [hStashPos, hSeqOrd]
+
 end Kontinuum.ShannonEntropyBpat.SyntacticRooflineRefutation

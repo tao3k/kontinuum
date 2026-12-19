@@ -35,7 +35,7 @@
   cluster-traffic-governance-stats-alist)
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .ref)
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec

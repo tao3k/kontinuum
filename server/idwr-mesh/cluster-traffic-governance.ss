@@ -29,12 +29,13 @@
   ClusterTrafficDispatchStage.
   ClusterTrafficGovernancePipeline.)
 
-(import (only-in :clan/poo/object .def)
+(import (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes)
@@ -53,8 +54,8 @@
                   (traffic-governance-endpoint-safe? ep)
                   (traffic-governance-body-within-limit? body)
                   (integer? w) (exact? w) (>= w 0) (<= w +traffic-governance-canary-weight-max+)
-                  (or (= w 0) (and (string? tgt) (> (string-length tgt) 0) (traffic-safe-target-string? tgt)))
-                  (or (not (string? tgt)) (= (string-length tgt) 0) (traffic-safe-target-string? tgt))
+                  (or (= w 0) (and (string? tgt) (> (string-length tgt) 0) ((.@ (.@ IdwrMeshGatewayFeatures. ascent-governance) safe-target-string?) tgt)))
+                  (or (not (string? tgt)) (= (string-length tgt) 0) ((.@ (.@ IdwrMeshGatewayFeatures. ascent-governance) safe-target-string?) tgt))
                   (or (not path) (traffic-governance-admin-path-safe? path)))))
     #t
     #f))

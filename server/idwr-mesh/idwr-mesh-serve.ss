@@ -26,7 +26,8 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-exit!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
-        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-timeout!)
@@ -36,7 +37,6 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-file-info-type host-storage-directory-files host-storage-file-exists? host-storage-file-info host-storage-path-expand host-transport-open-tcp-client)
@@ -225,7 +225,7 @@
 
 (def (%maybe-checkpoint-on-exit! gw cfg)
   (when (.@ cfg checkpoint-on-exit?)
-    (let ((ck (mesh-with-owned-lock (.@ gw gpu-mutex)
+    (let ((ck ((.@ (.@ IdwrMeshGatewayFeatures. mesh-serving-sync-governor) with-owned-lock) (.@ gw gpu-mutex)
                 (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: (.@ cfg manifest-path))))))
       (host-console-displayln "IDWR-MESH-EXIT-CHECKPOINT | ok=" (cdr (assoc 'ok ck))
                  " | clusters=" (cdr (assoc 'checkpointed-clusters ck))
@@ -284,7 +284,7 @@
         (when (.@ cfg node-id)
           (gateway-set-node-id! gw (.@ cfg node-id)))
         (when (.@ cfg protocol-spec-file)
-          (let ((pr (protocol-registry-load-json-file! (gateway-protocol-registry gw) (.@ cfg protocol-spec-file))))
+          (let ((pr ((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) protocol-registry-load-json-file!) (gateway-protocol-registry gw) (.@ cfg protocol-spec-file))))
             (unless (cdr (assoc 'ok pr))
               (host-console-displayln "IDWR-MESH-PROTO-ERROR | path=" (.@ cfg protocol-spec-file) " | error=" (cdr (assoc 'error pr)))
               (close-mesh-gateway! gw)

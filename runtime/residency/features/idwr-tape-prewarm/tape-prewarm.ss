@@ -267,9 +267,10 @@
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-prewired) :fixnum)
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-monolithic) :fixnum)))
              (pre-cap (inram-prewarm-batch-cap inram? 1024 leg-cap))
-             ;; Cap `/warm` `moe-tmp-buf` allocation by `gg-batch-cap` (`<= 64 MiB`).
-             (mt-cap  (if inram? (fxmin pre-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)) pre-cap))
              (tok-cap (if (and inram? (oopp-prefill-enabled?)) (fxmax 2048 pre-cap) pre-cap))
+             ;; Size `/warm` `moe-tmp-buf` once to the exact adaptive `gg-batch-cap` so all
+             ;; prewarmed `B in 1..2048` tapes share one stable handle (0 mid-prewarm reallocs!).
+             (mt-cap  (if inram? (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)) pre-cap))
              (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
              (need-mt (fx* mt-cap 8 mh 4))
              (lay0    (:- (vector-ref lays 0) pre-wired-slab-layer))

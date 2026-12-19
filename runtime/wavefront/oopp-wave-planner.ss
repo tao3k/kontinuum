@@ -44,7 +44,9 @@
   current-oopp-capturing-emmu-slab?
   current-oopp-org-spine-spans
   current-oopp-post-chunk-hook
+  current-oopp-post-chunk-tail-window
   current-oopp-active-tail-cap
+  oopp-post-chunk-sync-required?
   with-six-law-oopp-context
   oopp-hc-gdn-moe-pyramid-admissible?
   oopp-mode0-token-bin
@@ -81,8 +83,20 @@
 (def current-oopp-verify-track         (make-parameter +six-law-track-star-causal-routed-top-m+))
 (def current-oopp-capturing-emmu-slab? (make-parameter #f))
 (def current-oopp-org-spine-spans      (make-parameter '()))
-(def current-oopp-post-chunk-hook      (make-parameter #f))
-(def current-oopp-active-tail-cap      (make-parameter 0))
+(def current-oopp-post-chunk-hook        (make-parameter #f))
+(def current-oopp-post-chunk-tail-window (make-parameter 0))
+(def current-oopp-active-tail-cap        (make-parameter 0))
+
+;; Pure Lean-bound `N=2` async ticket ring window isolation (`ooppPostChunkSyncRequired`):
+;; synchronous post-chunk drain is ONLY required when the prior chunk overlaps the trailing
+;; auxiliary context window (`if-c0 + if-cb + win-span > total-pf`, or `win-span <= 0`).
+(def (oopp-post-chunk-sync-required?
+       (has-hook? : :boolean) (if-c0 : :fixnum) (if-cb : :fixnum)
+       (total-pf : :fixnum) (win-span : :fixnum)) => :boolean
+  (and has-hook?
+       (fx> if-cb 0)
+       (or (fx<= win-span 0)
+           (fx> (fx+ (fx+ if-c0 if-cb) win-span) total-pf))))
 
 ;; Lean-bound predicate: 4-stream HC + GDN + MoE OOPP pyramidal compaction is admissible iff
 ;; `ns in [2, 8]`, `(ns * H) % 64 == 0`, `nl >= 4`, `warmup > first-full-attn-layer`, and `omh-ready?`.
@@ -822,6 +836,7 @@
            (cout     (make-s32vector max-cb -1))
            (st4      (make-u32vector 4 0))
            (pc-hook  (current-oopp-post-chunk-hook))
+           (pc-win   (:- (current-oopp-post-chunk-tail-window) :fixnum))
            (drain!   (lambda (tk)
                        (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) 0))))
       (gpu-prog-ensure-batch-capacity! prog max-cb)
@@ -864,7 +879,8 @@
                              (when pc-hook (pc-hook prog c0 cb total-pf))
                              (lp (cdr cs) (+ rel cb) -1 0 0 0))))))
                     (begin
-                      (when (or hook? pc-hook)
+                      (when (or hook?
+                                (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
                         (let ((dr0 (drain! in-flight)))
                           (when (not (= dr0 0)) (error "oopp-run-prefill-chunks-async!: prior ticket failed" dr0))
                           (when (and pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf)))
@@ -888,7 +904,8 @@
                                     (begin (unless hook? (drain! tk)) (gpu-prog-set-stage-slot! prog 0) -53)
                                     (begin
                                       (when hook? (gpu-prog-release-tickets! prog))
-                                      (when (and (not hook?) pc-hook (> if-cb 0))
+                                      (when (and (not hook?)
+                                                 (oopp-post-chunk-sync-required? (and pc-hook #t) if-c0 if-cb total-pf pc-win))
                                         (pc-hook prog if-c0 if-cb total-pf))
                                       (if py?
                                         (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan))

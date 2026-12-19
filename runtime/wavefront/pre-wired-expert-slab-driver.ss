@@ -21,6 +21,8 @@
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss"
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
@@ -764,12 +766,14 @@
   (let* ((lays (and (pre-wired-expert-slab-driver? drv) (pre-wired-expert-slab-driver-layers (:- drv pre-wired-expert-slab-driver))))
          (lay0 (and (vector? lays) (fx> (vector-length lays) 0) (vector-ref lays 0))))
     (if (not (pre-wired-slab-layer? lay0)) 1024
-      (let* ((l0 (:- lay0 pre-wired-slab-layer))
-             (row (fx* (fxmax 1 (pre-wired-slab-layer-top-k l0)) (fx* (fxmax 1 (pre-wired-slab-layer-H l0)) 4)))
-             (raw (fxquotient 67108864 row)))
-        (let ((p 64))
-          (while (and (fx< p 2048) (fx<= (fx* p 2) raw)) (set! p (fx* p 2)))
-          p)))))
+      (let* ((l0      (:- lay0 pre-wired-slab-layer))
+             (row     (fx* (fxmax 1 (pre-wired-slab-layer-top-k l0)) (fx* (fxmax 1 (pre-wired-slab-layer-H l0)) 4)))
+             (tel     (host-os-detailed-memory-telemetry))
+             (ram-mib (host-memory-telemetry-total-ram-mib tel)))
+        (shannon-adaptive-gg-batch-cap
+          (pre-wired-expert-slab-driver-inram-strided? drv)
+          ram-mib
+          row)))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))

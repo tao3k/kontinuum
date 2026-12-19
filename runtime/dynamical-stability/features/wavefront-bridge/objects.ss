@@ -223,6 +223,7 @@
       (implementation := 'single-pass-zero-fork-wavefront-stability-bridge)
       (library := 'tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface)
       (bridge-prototype := DynamicalStabilityWavefrontBridge.)
+      (bridge? := stability-wavefront-bridge?)
       (create := create-stability-wavefront-bridge)
       (reset! := stability-bridge-reset!)
       (reload-budget! := stability-bridge-reload-budget!)

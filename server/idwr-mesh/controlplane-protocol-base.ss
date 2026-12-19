@@ -24,7 +24,8 @@
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.))
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -165,7 +166,7 @@
 
   ;; Router owned-mutex guard shared by all control-plane modules.
   with-lock: (lambda (r thunk)
-               (mesh-with-owned-lock (.@ r mtx) thunk))
+               ((.@ (.@ IdwrMeshGatewayFeatures. mesh-serving-sync-governor) with-owned-lock) (.@ r mtx) thunk))
 
   ;; Standard HTTP status-line helper (O(1) immutable fixnum LUT).
   status-line: controlplane-status-line

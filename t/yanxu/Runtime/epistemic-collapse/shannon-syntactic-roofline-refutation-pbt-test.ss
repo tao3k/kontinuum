@@ -14,17 +14,30 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+        :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/idwr-mesh/features/runtime-graph-admin/adapter
+        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+        :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes
+        :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec
+        :tao3k/kontinuum/server/idwr-mesh/state-handoff-state
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-routes
-        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes
+        :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args))
 
 (export shannon-syntactic-roofline-refutation-pbt-test)
 
@@ -141,4 +154,42 @@
       (check (mesh-gateway-id-safe? "") => #f)
       (check (mesh-gateway-id-safe? "bad id\n") => #f)
       (check (fx>= (standard-serving-routes-fault-count) 0) => #t)
-      (check (fx>= (cluster-traffic-governance-routes-fault-count) 0) => #t))))
+      (check (fx>= (cluster-traffic-governance-routes-fault-count) 0) => #t)
+      (check (controlplane-status-code-known? 200) => #t)
+      (check (controlplane-reload-path-safe? "../etc/passwd") => #f)
+      (check (cluster-traffic-governance-spec-admissible?
+               '((header-name . "X-Router-Traffic-Lane")
+                 (endpoint . "/admin/cluster/traffic/canary")
+                 (canary-target . "lane-b")
+                 (canary-weight . 25)
+                 (body . "{}")))
+             => #t)
+      (check (procedure? parse-idwr-mesh-serve-args) => #t)
+      (check (idwr-mesh-gateway-feature-enabled? 'protocol-registry) => #t)
+      (check (idwr-mesh-gateway-feature-enabled? 'ascent-governance) => #t)
+      (check (idwr-mesh-gateway-feature-enabled? 'mesh-emmu-cache) => #t)
+      (check (idwr-mesh-gateway-feature-enabled? 'dynamical-stability) => #t))
+
+    (test-case "Section 7: Scale-invariant adaptive scratch super-wave cap, async prefill window isolation, and FIFO stash-flush pipelining"
+      ;; Counterexample refutation: hardcoded 64 MiB (8 GiB floor) crushes H=2816 K=8 (90112 B/row)
+      ;; down to 512, whereas adaptive RAM/128 scales monotonically across 8/16/32 GiB to unlock 2048!
+      (check (shannon-adaptive-gg-batch-cap #t 8192 90112) => 512)
+      (check (shannon-adaptive-gg-batch-cap #t 16384 90112) => 1024)
+      (check (shannon-adaptive-gg-batch-cap #t 32768 90112) => 2048)
+      (check (shannon-adaptive-gg-scratch-mib #f 32768) => 64)
+      (check (fx<= (shannon-adaptive-gg-scratch-mib #f 65536) 64) => #t)
+      (check (fx<= (shannon-adaptive-gg-scratch-mib #t 16384)
+                   (shannon-adaptive-gg-scratch-mib #t 32768)) => #t)
+      ;; Async N=2 prefill ticket ring window isolation: early bulk chunks do NOT drain synchronously,
+      ;; while trailing chunks overlapping DFlash's window strictly drain before tap overwrite.
+      (check (oopp-post-chunk-sync-required? #t 0 2048 4096 1008) => #f)
+      (check (oopp-post-chunk-sync-required? #t 0 2048 8192 1008) => #f)
+      (check (oopp-post-chunk-sync-required? #t 2048 1024 4096 1008) => #f)
+      (check (oopp-post-chunk-sync-required? #t 2048 1056 4096 1008) => #t)
+      (check (oopp-post-chunk-sync-required? #t 3072 1024 4096 1008) => #t)
+      (check (oopp-post-chunk-sync-required? #f 3072 1024 4096 1008) => #f)
+      ;; Serial FIFO GPU queue pipelining cuts host waits 2 -> 1 while preserving causal order.
+      (check (dflash-fifo-pipeline-safe? #t 10 11 4 1) => #t)
+      (check (dflash-fifo-pipeline-safe? #f 10 11 4 1) => #f)
+      (check (dflash-fifo-pipeline-safe? #t 11 10 4 1) => #f)
+      (check (dflash-fifo-pipeline-safe? #t 10 11 0 1) => #f))))

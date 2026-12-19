@@ -68,7 +68,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook oopp-prefill-enabled? oopp-prewarm-psos!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled? oopp-prewarm-psos!)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -415,7 +415,9 @@
                                    (dynamic-wind void
                                      (lambda ()
                                        (parameterize ((current-oopp-post-chunk-hook
-                                                        (full-rt-wave-session-dflash-post-chunk-hook prog)))
+                                                        (full-rt-wave-session-dflash-post-chunk-hook prog))
+                                                      (current-oopp-post-chunk-tail-window
+                                                        (full-rt-wave-session-dflash-post-chunk-window prog)))
                                          (model-session-prefill-delta! rt ptoks pb))
                                        (full-rt-wave-session-sync-dflash-prefill! prog 0)
                                        (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
@@ -673,9 +675,12 @@
                   (set! turns-str eff-turns)))
               (let-values (((ntoks saved-toks)
                             (let* ((rt0 (full-rt-worker-ctx-rt st))
-                                   (dfh (and rt0 (full-rt-wave-session-dflash-post-chunk-hook (model-session-graph rt0)))))
+                                   (pg0 (and rt0 (model-session-graph rt0)))
+                                   (dfh (and pg0 (full-rt-wave-session-dflash-post-chunk-hook pg0)))
+                                   (dfw (if pg0 (full-rt-wave-session-dflash-post-chunk-window pg0) 0)))
                               (parameterize ((current-enable-thinking? think-val)
-                                             (current-oopp-post-chunk-hook dfh))
+                                             (current-oopp-post-chunk-hook dfh)
+                                             (current-oopp-post-chunk-tail-window dfw))
                                 (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))))
                 (let* ((rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))

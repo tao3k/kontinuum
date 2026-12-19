@@ -23,7 +23,7 @@
         (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
                  adaptive-desktop-headroom-mib darwin-vm-pressure-probe)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
-        :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
+        :tao3k/kontinuum/server/delimited-control/features/http-sse/objects
         :tao3k/kontinuum/server/wire/route-contract
         (except-in :tao3k/kontinuum/server/wire/features/route-dispatch/interface Feature)
         :tao3k/kontinuum/server/delimited-control/resilient-search

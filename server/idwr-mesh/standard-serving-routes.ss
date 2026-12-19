@@ -18,10 +18,8 @@
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
-                 gateway-bridge-emmu-pack-stats-alist
-                 gateway-bridge-protocol-registry-version
-                 gateway-bridge-protocol-registry-ids)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
@@ -278,7 +276,7 @@
                  (gb     (standard-alist-ref t 'co-resident-gb 0.0))
                  (slp    (standard-sleep-state-snapshot gw))
                  (ec     (.@ gw emmu-cache))
-                 (ps     (gateway-bridge-emmu-pack-stats-alist ec))
+                 (ps     (if ec ((.@ (.@ IdwrMeshGatewayFeatures. mesh-emmu-cache) pack-stats-alist) ec) '()))
                  (reg    (gateway-protocol-registry gw))
                  (hits   (standard-alist-ref t 'responses-cache-hits 0))
                  (misses (standard-alist-ref t 'responses-cache-misses 0))
@@ -293,8 +291,8 @@
                       ("sleep_level"               . ,(standard-alist-ref slp 'level 0))
                       ("sleep_epoch"               . ,(standard-alist-ref slp 'epoch 0))
                       ("cache_engine"              . "emmu-cache")
-                      ("protocol_registry_version" . ,(gateway-bridge-protocol-registry-version reg))
-                      ("protocol_standards"        . ,(gateway-bridge-protocol-registry-ids reg))
+                      ("protocol_registry_version" . ,((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) protocol-registry-version) reg))
+                      ("protocol_standards"        . ,((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) protocol-registry-ids) reg))
                       ("models"                    . ,models)
                       ("co_resident_models"        . ,(length models))
                       ("co_resident_gb"            . ,gb)

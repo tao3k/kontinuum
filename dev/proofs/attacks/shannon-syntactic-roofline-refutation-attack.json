@@ -75,6 +75,24 @@
       "category": "elastic-overram-warm-suppression",
       "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
       "description": "Unconditionally running legacy quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool non-reconcile policy and triggers 35B startup memory stuttering; gating warm promote on resolved legacy-slab-reconcile? suppresses thrashing cleanly."
+    },
+    {
+      "id": "SHANNON-ADAPTIVE-SUPERWAVE-13",
+      "category": "adaptive-gg-scratch-cap",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Hardcoding a 64 MiB Grouped-GEMM scratch ceiling fragments H=2816 top-8 In-RAM 2048-token OOPP super-waves into 512-token chunks (4x fragmentation, 777 tok/s); scale-invariant adaptive RAM fraction (ram/128 in [64, 256] MiB for In-RAM, <= 64 MiB for Over-RAM) unlocks full 2048 super-waves while guarding Over-RAM swap."
+    },
+    {
+      "id": "SHANNON-ASYNC-PREFILL-WINDOW-14",
+      "category": "async-prefill-window-isolation",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Draining the N=2 async prefill ticket ring before every chunk whenever an auxiliary post-chunk hook is installed serializes early bulk chunks that lie strictly outside the auxiliary context tail window; isolating synchronous drain strictly to overlapping trailing chunks preserves full GPU/CPU overlap."
+    },
+    {
+      "id": "SHANNON-DFLASH-FIFO-PIPELINE-15",
+      "category": "fifo-stash-flush-pipelining",
+      "theorem": "shannon_adaptive_gg_superwave_and_fifo_pipeline_sound",
+      "description": "Synchronously waiting on a stash-flush GPU command buffer immediately before submitting block-diffusion or context-grounding on the exact same serial FIFO GPU command queue inserts an unnecessary host-GPU sync bubble; pipelining stash-flush asynchronously cuts host sync waits from 2 to 1 while preserving strict FIFO causal ordering."
     }
   ]
 }

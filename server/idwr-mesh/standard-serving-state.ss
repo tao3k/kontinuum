@@ -37,7 +37,7 @@
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank

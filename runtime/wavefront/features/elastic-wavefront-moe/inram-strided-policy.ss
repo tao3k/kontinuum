@@ -25,7 +25,9 @@
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
-  wavefront-dflash-net-gain-admissible?)
+  wavefront-dflash-net-gain-admissible?
+  shannon-adaptive-gg-scratch-mib
+  shannon-adaptive-gg-batch-cap)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -114,6 +116,31 @@
        (fx>= acc-q10 1024)
        (> (* acc-q10 w-act-mb)
           (* 1024 (+ w-act-mb (fxmax 0 w-draft-mb) (fxmax 0 w-kv-mb))))))
+
+;; Pure Lean-bound Scale-Invariant Adaptive Grouped-GEMM Scratch Cap
+;; (`shannon_adaptive_gg_superwave_and_fifo_pipeline_sound`):
+;; derives scratch MiB strictly as a fraction of live host RAM (`ram / 128` in `[64, 256]` MiB
+;; for In-RAM strided; `ram / 512` in `[32, 64]` MiB for Over-RAM swap safety), refuting any
+;; hardcoded 64 MiB ceiling that fragments H=2816 top-8 In-RAM 2048 OOPP super-waves to 512.
+(def (shannon-adaptive-gg-scratch-mib (inram-strided? : :boolean) (host-ram-mib : :fixnum)) => :fixnum
+  (let ((rm (fxmax 0 host-ram-mib)))
+    (if inram-strided?
+      (fxmin 256 (fxmax 64 (fxquotient rm 128)))
+      (fxmin 64 (fxmax 32 (fxquotient rm 512))))))
+
+(def (shannon-adaptive-gg-batch-cap
+       (inram-strided? : :boolean) (host-ram-mib : :fixnum) (row-bytes : :fixnum)) => :fixnum
+  (let* ((mib   (shannon-adaptive-gg-scratch-mib inram-strided? host-ram-mib))
+         (bytes (* mib 1048576))
+         (rb    (if (fx> row-bytes 0) row-bytes 1))
+         (raw   (quotient bytes rb)))
+    (cond
+      ((>= raw 2048) 2048)
+      ((>= raw 1024) 1024)
+      ((>= raw 512)  512)
+      ((>= raw 256)  256)
+      ((>= raw 128)  128)
+      (else          64))))
 
 (def WavefrontInRamStridedContract
   (ProtoRecord

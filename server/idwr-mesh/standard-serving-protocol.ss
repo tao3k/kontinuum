@@ -29,12 +29,13 @@
   StandardServingAdmissionStage.
   StandardServingPipeline.)
 
-(import (only-in :clan/poo/object .def .ref)
+(import (only-in :clan/poo/object .def .@ .ref)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-state
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-routes)
@@ -65,7 +66,7 @@
                       crashes deadlocks sleep-wake-200 sleep-503 sglang-ctrl-200 ctrl-nonadm-403
                       gie-metrics conc-503 admin-ten-200 rfc8594-hdr rec-sys disk-gguf
                       distinct-models reloads aux-ram peak-phys peak-mtl headroom nan-inf)))
-    (= (c-kont-idwr-standard-serving-protocol-admitted v) 1)))
+    ((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) standard-serving-protocol-admitted?) v)))
 
 (def (standard-serving-protocol-spec-admissible? ctx) => :boolean
   (and (list? ctx)

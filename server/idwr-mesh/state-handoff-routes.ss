@@ -20,10 +20,8 @@
         state-handoff-try-http-route!)
 
 (import (only-in :clan/poo/object .o .@ .ref)
-        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
-                 gateway-bridge-default-model-id
-                 gateway-bridge-emmu-pack-stats-alist
-                 gateway-bridge-protocol-registry-discovery-json)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
@@ -45,14 +43,14 @@
          (out     (proto->json-hash ClusterInterfaceContract iface)))
     (hash-put! out "ok" #t)
     (hash-put! out "node_id" (state-handoff-node-id gw))
-    (hash-put! out "serving_protocols" (gateway-bridge-protocol-registry-discovery-json reg))
+    (hash-put! out "serving_protocols" ((.@ (.@ IdwrMeshGatewayFeatures. protocol-registry) protocol-registry-discovery-json) reg))
     (hash-put! out "endpoints" (state-handoff-unified-endpoints-hash hproto rpolicy))
     out))
 
 (def (%handle-state-inventory gw rl)
   (let* ((nid (state-handoff-node-id gw))
          (ec  (.@ gw emmu-cache))
-         (ps  (gateway-bridge-emmu-pack-stats-alist ec))
+         (ps  (if ec ((.@ (.@ IdwrMeshGatewayFeatures. mesh-emmu-cache) pack-stats-alist) ec) '()))
          (gen (state-handoff-alist-ref ps 'generation 0)))
     (let-values (((items sleeping total-stored truncated?)
                   (state-handoff-store-inventory-snapshot gw gen)))
@@ -123,7 +121,7 @@
                                    ("source_sleeping"      . ,sleeping)
                                    ("response_id"          . ,rid)
                                    ("tenant_domain"        . ,dom)
-                                   ("model"                . ,(state-handoff-alist-ref rec 'model (gateway-bridge-default-model-id "")))
+                                   ("model"                . ,(state-handoff-alist-ref rec 'model ((.@ (.@ IdwrMeshGatewayFeatures. governed-reload) default-model-id) "")))
                                    ("session_id"           . ,sid)
                                    ("prompt_cache_key"     . ,(state-handoff-alist-ref rec 'prompt-cache-key ""))
                                    ("previous_response_id" . ,(state-handoff-alist-ref rec 'previous-response-id ""))
@@ -187,7 +185,7 @@
                 '()))
          (else
           (let* ((rec `((id                   . ,rid)
-                        (model                . ,(http-json-extract-str env "model" (gateway-bridge-default-model-id "")))
+                        (model                . ,(http-json-extract-str env "model" ((.@ (.@ IdwrMeshGatewayFeatures. governed-reload) default-model-id) "")))
                         (session-id           . ,(http-json-extract-str env "session_id" rid))
                         (tenant-domain        . ,dom)
                         (prompt-text          . ,(http-json-extract-str env "prompt_text" ""))

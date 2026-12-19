@@ -19,6 +19,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var quiescentParityViolations: int
   var elasticApplyViolations: int
   var dflashLivenessViolations: int
+  var superwavePipelineViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -27,6 +28,7 @@ module shannon_syntactic_roofline_refutation_spec {
     quiescentParityViolations' = 0,
     elasticApplyViolations' = 0,
     dflashLivenessViolations' = 0,
+    superwavePipelineViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -67,6 +69,7 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
     }
   }
 
@@ -92,6 +95,7 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
     }
   }
 
@@ -113,6 +117,7 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
     }
   }
 
@@ -143,6 +148,7 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = if (bad) quiescentParityViolations + 1 else quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
     }
   }
 
@@ -177,6 +183,7 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = if (bad) elasticApplyViolations + 1 else elasticApplyViolations,
       dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
     }
   }
 
@@ -206,6 +213,42 @@ module shannon_syntactic_roofline_refutation_spec {
       quiescentParityViolations' = quiescentParityViolations,
       elasticApplyViolations' = elasticApplyViolations,
       dflashLivenessViolations' = if (bad) dflashLivenessViolations + 1 else dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+    }
+  }
+
+  // Action 7: Scale-Invariant Adaptive Scratch Super-Wave Cap, Async Prefill Window Isolation & FIFO Stash Pipelining.
+  action checkAdaptiveSuperwaveAndFifoPipeline = {
+    nondet ramLo = oneOf(Set(8192, 16384, 32768, 65536))
+    nondet ramHi = oneOf(Set(8192, 16384, 32768, 65536))
+    nondet inram = oneOf(Set(false, true))
+    nondet ifC0 = oneOf(Set(0, 1024, 2048, 3072, 6144))
+    nondet ifCb = oneOf(Set(512, 1024, 2048))
+    nondet totPf = oneOf(Set(4096, 8192))
+    nondet winSpan = oneOf(Set(1008, 2032))
+    val loR = if (ramLo <= ramHi) ramLo else ramHi
+    val hiR = if (ramLo <= ramHi) ramHi else ramLo
+    val rawLo = loR / 128
+    val scrLo = if (rawLo < 64) 64 else if (rawLo > 256) 256 else rawLo
+    val rawHi = hiR / 128
+    val scrHi = if (rawHi < 64) 64 else if (rawHi > 256) 256 else rawHi
+    val rawOv = hiR / 512
+    val scrOv = if (rawOv < 32) 32 else if (rawOv > 64) 64 else rawOv
+    val syncReq = (ifCb > 0) and (totPf < ifC0 + ifCb + winSpan)
+    val bad =
+      (scrLo > scrHi) or
+      (scrOv > 64) or
+      (inram and (hiR >= 32768) and ((scrHi * 1048576) / 90112 < 2048)) or
+      ((ifC0 + ifCb + winSpan <= totPf) and syncReq) or
+      ((ifCb > 0) and (totPf < ifC0 + ifCb + winSpan) and not(syncReq))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = if (bad) superwavePipelineViolations + 1 else superwavePipelineViolations,
     }
   }
 
@@ -216,6 +259,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkQuiescentAuxParityAndPrewarmClosure,
     checkElasticVmmAutoCbfCasApplyAndGammaLending,
     checkDflashWarmPrimeAndCanaryLiveness,
+    checkAdaptiveSuperwaveAndFifoPipeline,
   }
 
   val invAll =
@@ -224,5 +268,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (adaptiveBudgetViolations == 0) and
     (quiescentParityViolations == 0) and
     (elasticApplyViolations == 0) and
-    (dflashLivenessViolations == 0)
+    (dflashLivenessViolations == 0) and
+    (superwavePipelineViolations == 0)
 }

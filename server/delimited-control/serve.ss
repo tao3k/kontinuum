@@ -27,7 +27,7 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile model-profile-checkpoint-relpath)
-        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
+        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/objects
                  +delimited-serve-worker-pipe-arm-byte+
                  delimited-serve-bootstrap-dynamic-config!
                  delimited-serve-active-model-profile-ids

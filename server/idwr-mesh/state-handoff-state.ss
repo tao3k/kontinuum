@@ -36,11 +36,10 @@
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops atomic-box-update!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
-                 active-serve-default-model-id)
-        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec)
 
@@ -203,7 +202,7 @@
 
 (def (state-handoff-cluster-fingerprint gw dom sid)
   (let* ((ec  (.@ gw emmu-cache))
-         (ps  (if ec (emmu-cache-pack-stats-alist ec) '()))
+         (ps  (if ec ((.@ (.@ IdwrMeshGatewayFeatures. mesh-emmu-cache) pack-stats-alist) ec) '()))
          (gen (state-handoff-alist-ref ps 'generation 0))
          (hex (audit-sha256-hex
                 (string-append "emmu:d" (number->string dom)
@@ -328,7 +327,7 @@
                 (cons (list->hash-table
                         `(("response_id"          . ,rid)
                           ("tenant_domain"        . ,(state-handoff-alist-ref rec 'tenant-domain 1001))
-                          ("model"                . ,(state-handoff-alist-ref rec 'model (active-serve-default-model-id "qwen4-35b-a3b")))
+                          ("model"                . ,(state-handoff-alist-ref rec 'model ((.@ (.@ IdwrMeshGatewayFeatures. governed-reload) default-model-id) "default")))
                           ("previous_response_id" . ,(state-handoff-alist-ref rec 'previous-response-id ""))
                           ("pack_generation"      . ,gen)))
                       out))))

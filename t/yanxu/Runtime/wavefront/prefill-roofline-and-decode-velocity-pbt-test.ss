@@ -776,7 +776,7 @@
             "server/delimited-control/http-session-routes.ss"
             "server/delimited-control/http-proof-routes.ss"))
         (let ((sse-imps (collect-import-syms (read-forms "server/delimited-control/http-sse.ss"))))
-          (check (any-imp-has? sse-imps "server/delimited-control/features/http-sse/adapter") => #t))
+          (check (any-imp-has? sse-imps "server/delimited-control/features/http-sse/objects") => #t))
         ;; 2. Static Source-AST Runtime Domain HTTP-Purity Gate (`RED-NEG-PRDV-67A`):
         ;;    `runtime/residency/features/idwr-mesh/runtime-module-graph.ss` MUST NOT define/export
         ;;    `idwr-plan->json-hash` or embed HTTP status codes `422` / `503`!

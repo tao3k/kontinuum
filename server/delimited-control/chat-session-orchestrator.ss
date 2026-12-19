@@ -19,7 +19,7 @@
         (only-in :clan/poo/object .@)
         :std/sync/atomic
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
-        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
+        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/objects
                  delimited-http-warm-remote-model!)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/wire/route-contract

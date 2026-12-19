@@ -35,7 +35,8 @@
                  current-epistemic-collapse-think-oopp-spec)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
-                 dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
+                 dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
+                 dflash-block-engine-tap-max-rows
                  dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
@@ -82,6 +83,7 @@
   full-rt-wave-session-ensure!
   full-rt-wave-session-ensure-dflash!
   full-rt-wave-session-dflash-post-chunk-hook
+  full-rt-wave-session-dflash-post-chunk-window
   full-rt-wave-session-sync-dflash-prefill!
   full-rt-wave-session-release!
   full-rt-wave-session-stats
@@ -214,6 +216,15 @@
          (lambda (_p c0 cb tot)
            (dflash-engine-on-prefill-chunk! df c0 cb tot)
            (void)))))
+
+;; Trailing prompt window (`max-ctx - block-size`) required by DFlash post-chunk grounding
+;; (`ooppPostChunkSyncRequired`); early bulk chunks strictly outside this window keep full
+;; `N=2` async double-buffered GPU/CPU overlap.
+(def (full-rt-wave-session-dflash-post-chunk-window prog) => :fixnum
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (if (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (fxmax 64 (fx- (dflash-block-engine-max-ctx df) (dflash-block-engine-block-size df)))
+      0)))
 
 ;; SB-16 + dyadic prefill coherence: Ground any remaining prefill tail rows into DFlash KV
 ;; immediately after prefill (`pre-submit-hook` already streamed earlier dyadic chunks and
