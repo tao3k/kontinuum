@@ -71,7 +71,6 @@
         manifest-converged-topology: [Object optional: #t]
         scheme-pure-boundary: [Object optional: #t]
         lineage-session: [Object optional: #t]
-        prompt-prefix-cache: [Object optional: #t]
         kv-slice-worker: [Object optional: #t]
         kv-tiering: [Object optional: #t]
         kv-disk-store: [Object optional: #t]

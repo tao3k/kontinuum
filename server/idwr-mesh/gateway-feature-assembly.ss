@@ -17,6 +17,8 @@
                  feature-assembly-enabled?)
         (rename-in :tao3k/kontinuum/runtime/config/features/governed-reload/interface
                    (Feature ConfigGovernedReloadFeature))
+        (rename-in :tao3k/kontinuum/runtime/config/features/policy-envelope/interface
+                   (Feature ConfigPolicyEnvelopeFeature))
         (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface
                    (Feature MeshServingSyncFeature))
         (rename-in :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/interface
@@ -37,6 +39,7 @@
   base: (.o (role := 'idwr-mesh-gateway))
   enable:
     ((governed-reload            ConfigGovernedReloadFeature #t)
+     (policy-envelope            ConfigPolicyEnvelopeFeature #t)
      (mesh-serving-sync-governor MeshServingSyncFeature      #t)
      (mesh-emmu-cache            MeshEmmuCacheFeature        #t)
      (protocol-registry          ProtocolRegistryFeature     #t)

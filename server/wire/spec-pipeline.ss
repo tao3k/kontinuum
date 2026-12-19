@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/lineage-session/session
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/runtime/residency/features/spec-egress-broker/broker
         "spec-prefix-admission.ss"
         "spec-decode-step.ss")

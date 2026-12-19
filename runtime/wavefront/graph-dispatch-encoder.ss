@@ -803,7 +803,11 @@
       (begin
         (when (fx= op-start 0) (graph-tape-reset-wave-cursor! enc))
         (let* ((b-cls  (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+)) (dyadic-batch-class B) B))
-               (sl-b   (graph-tape-encoder-shortlist-buf-id enc)) (sl-l (graph-tape-encoder-shortlist-len enc))
+               ;; Shortlist buffer/length ONLY affect op 20 (`LM_HEAD_ARGMAX`) when `run-lm? = #t`;
+               ;; masking them on body sub-ranges (`run-lm? = #f`) eliminates 30-40 spurious misses
+               ;; across every shortlist transition.
+               (sl-b   (if run-lm? (graph-tape-encoder-shortlist-buf-id enc) -1))
+               (sl-l   (if run-lm? (graph-tape-encoder-shortlist-len enc) 0))
                (tokb   (%rt-slot enc 0)) (mtmp (%rt-slot enc 3)) (gdn0 (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))

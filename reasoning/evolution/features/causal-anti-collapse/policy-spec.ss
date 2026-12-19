@@ -39,6 +39,10 @@
   causal-policy-project-tunable-hash
   causal-policy-project-tunable-json
   causal-policy-apply-json-patch!
+  causal-policy-coherent-for-llm-patch?
+  causal-policy-apply-coherent-json-patch!
+  causal-policy-self-adapt-margin
+  causal-policy-tunable-field-tuples
   causal-policy-reset-default!
   current-causal-anti-collapse-policy
   causal-policy-adaptive-delta
@@ -292,20 +296,73 @@
              (atomic-fxbox-fetch-add! %policy-patches-accepted 1 (memory-order relaxed))
              (values #t 'accepted))))))))
 
+;; Coherence gate (`pre_collapse_self_adaptation_and_coherence_gated_json_patch`):
+;; LLM-proposed JSON patches are ONLY admissible while the model is coherent
+;; (`rolling-d3-bp >= 5500` AND `recent32-d3-bp >= 5500`). Once collapsed, LLM patch
+;; authority is mathematically revoked (`'coherence-gate-revoked`).
+(def (causal-policy-coherent-for-llm-patch?
+       (rolling-d3-bp : :fixnum)
+       (recent32-d3-bp : :fixnum)) => :boolean
+  (and (fx>= rolling-d3-bp 5500)
+       (fx>= recent32-d3-bp 5500)))
+
+(def (causal-policy-apply-coherent-json-patch!
+       patch-input
+       (rolling-d3-bp : :fixnum)
+       (recent32-d3-bp : :fixnum))
+  (if (not (causal-policy-coherent-for-llm-patch? rolling-d3-bp recent32-d3-bp))
+    (%reject-patch! 'coherence-gate-revoked)
+    (causal-policy-apply-json-patch! patch-input)))
+
+;; Bounded online pre-collapse self-adjustment of `damping_margin_nats` within `[0.5, 4.0]`:
+;; tightens proactively on pre-collapse tendency BEFORE history corrupts, and relaxes
+;; smoothly back toward the policy nominal margin when healthy.
+(def (causal-policy-self-adapt-margin
+       (cur-margin : :flonum)
+       (regime : :symbol)
+       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))) => :flonum
+  (let ((nom (causal-anti-collapse-policy-damping-margin-nats pol)))
+    (cond
+      ((eq? regime 'healthy)
+       (cond
+         ((fl> cur-margin nom) (flmax nom (fl- cur-margin 0.25)))
+         ((fl< cur-margin nom) (flmin nom (fl+ cur-margin 0.25)))
+         (else nom)))
+      ((eq? regime 'pre-collapse-tendency)
+       (flmin 4.0 (flmax 0.5 (fl+ cur-margin 0.40))))
+      (else
+       (flmin 4.0 (flmax 0.5 (fl+ cur-margin 0.60)))))))
+
+;; Pure descriptor tuples `(key kind lo hi default)` for zero-cycle registration into
+;; `Runtime.config`'s decoupled `adaptive-policy-envelope` registry.
+(def (causal-policy-tunable-field-tuples
+       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))) => :list
+  (using (p pol :- causal-anti-collapse-policy)
+    (list (list "damping_margin_nats"    'flonum 0.5  4.0  p.damping-margin-nats)
+          (list "subspace_ttl_waves"     'fixnum 1    6    p.subspace-ttl-waves)
+          (list "rolling_d3_moderate_bp" 'fixnum 3800 5500 p.rolling-d3-moderate-bp)
+          (list "novel_bigram_min_bp"    'fixnum 3500 6000 p.novel-bigram-min-bp)
+          (list "collapse_debt_limit"    'fixnum 12   36   p.collapse-debt-limit)
+          (list "think_close_debt_limit" 'fixnum 4    12   p.think-close-debt-limit))))
+
 ;; Bit-identical to Lean 4 `siliconAdaptiveDeltaMilli`:
 ;; computes silicon-adaptive damping from live `LogitEntropySensor` `min-margin` +
 ;; Tier-1 tunable `damping_margin_nats`, strictly clamped by Tier-2 sealed `hard-max-delta-nats`.
 (def (causal-policy-adaptive-delta
        (stagnant? : :boolean)
        (silicon-min-margin : :flonum)
-       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))) => :flonum
+       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))
+       margin-override: (margin-ov #f)) => :flonum
   (if (not stagnant?)
     0.0
     (using (p pol :- causal-anti-collapse-policy)
       (let* ((base-m (if (and (flfinite? silicon-min-margin) (fl> silicon-min-margin 0.0))
                        silicon-min-margin
                        p.hard-max-delta-nats))
-             (cand   (fl+ base-m p.damping-margin-nats)))
+             (eff-m  (if (and (flonum? margin-ov) (flfinite? margin-ov))
+                       (flmin 4.0 (flmax 0.5 margin-ov))
+                       p.damping-margin-nats))
+             (cand   (fl+ base-m eff-m)))
         (flmax 0.0 (flmin p.hard-max-delta-nats cand))))))
 
 (def (causal-policy-patch-stats) => :list

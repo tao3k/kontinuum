@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/speculative-plane/spec-verify
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced)
 

@@ -74,6 +74,10 @@
   causal-decaying-repulsion-delta
   causal-clause-genuinely-novel?
   causal-next-collapse-debt
+  causal-classify-regime
+  causal-liveness-hard-stop?
+  causal-anti-collapse-extract-suffix-echo-bans
+  causal-anti-collapse-mark-clean-checkpoint!
   create-causal-anti-collapse-session
   causal-anti-collapse-reset-turn!
   causal-anti-collapse-on-phase-exit!
@@ -87,6 +91,10 @@
   current-causal-anti-collapse-policy
   causal-policy-project-tunable-json
   causal-policy-apply-json-patch!
+  causal-policy-coherent-for-llm-patch?
+  causal-policy-apply-coherent-json-patch!
+  causal-policy-self-adapt-margin
+  causal-policy-tunable-field-tuples
   causal-policy-reset-default!
   causal-policy-adaptive-delta
   causal-policy-patch-stats
@@ -187,25 +195,56 @@
        (fx>= rolling-d3-bp 5800)
        (fx>= novel-bigram-bp (causal-anti-collapse-policy-novel-bigram-min-bp pol))))
 
-;; Bit-identical to Lean 4 `nextCollapseDebt`:
-;; non-resettable collapse-debt accumulator guaranteeing finite loop termination.
+;; Bit-identical to Lean 4 `nextLivenessGatedDebt`:
+;; Recent-32 liveness gate prevents stale 96-token sliding-window false truncations
+;; while guaranteeing strict monotone termination on unrecoverable recent collapse.
 (def (causal-next-collapse-debt
        (debt : :fixnum)
        (syntax-hard? : :boolean)
        (skel-loop? : :boolean)
        (genuinely-novel? : :boolean)
        (rolling-d3-bp : :fixnum)
-       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))) => :fixnum
+       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))
+       recent32-d3-bp: (recent32-bp -1)) => :fixnum
   (let ((d3-sev (causal-anti-collapse-policy-hard-min-d3-severe-bp pol))
-        (d3-mod (causal-anti-collapse-policy-rolling-d3-moderate-bp pol)))
+        (d3-mod (causal-anti-collapse-policy-rolling-d3-moderate-bp pol))
+        (r32    (if (fx>= recent32-bp 0) recent32-bp rolling-d3-bp)))
     (cond
-      ((or syntax-hard? (fx< rolling-d3-bp d3-sev))
+      ;; Recent 32 tokens are healthy (`>= 5800`): NEVER increment debt from stale window!
+      ((and (fx>= r32 5800) (not syntax-hard?) (not skel-loop?))
+       (if genuinely-novel? (fxmax 0 (fx- debt 2)) debt))
+      ((or syntax-hard? (and (fx< rolling-d3-bp d3-sev) (fx< r32 4200)))
        (fxmin 64 (fx+ debt 2)))
-      ((or skel-loop? (fx< rolling-d3-bp d3-mod))
+      ((or skel-loop? (and (fx< rolling-d3-bp d3-mod) (fx< r32 5000)))
        (fxmin 64 (fx+ debt 1)))
       ((and genuinely-novel? (fx>= rolling-d3-bp 6500))
        (fxmax 0 (fx- debt 1)))
       (else debt))))
+
+;; Bit-identical to Lean 4 `classifyCausalRegime`:
+;; 3 disjoint regimes (`'healthy`, `'pre-collapse-tendency`, `'collapsed`).
+(def (causal-classify-regime
+       (rolling-d3-bp : :fixnum)
+       (recent32-d3-bp : :fixnum)
+       (echo-rate-bp : :fixnum)
+       (d3-drop-bp : :fixnum)) => :symbol
+  (cond
+    ((and (fx< rolling-d3-bp 5000) (fx< recent32-d3-bp 5200))
+     'collapsed)
+    ((or (fx>= echo-rate-bp 2200) (fx>= d3-drop-bp 1000) (fx< recent32-d3-bp 5800))
+     'pre-collapse-tendency)
+    (else 'healthy)))
+
+;; Bit-identical to Lean 4 `livenessGatedHardStop`:
+;; NEVER halts inside `<think>` AND NEVER halts if recent 32 tokens have already escaped!
+(def (causal-liveness-hard-stop?
+       (in-think? : :boolean)
+       (debt : :fixnum)
+       (debt-limit : :fixnum)
+       (recent32-d3-bp : :fixnum)) => :boolean
+  (and (not in-think?)
+       (fx>= debt debt-limit)
+       (fx< recent32-d3-bp 5000)))
 
 (def (%ring-tok-at (ring : :s32vector) (pos : :fixnum) (len : :fixnum) (idx : :fixnum)) => :fixnum
   (let* ((cap (s32vector-length ring))
@@ -223,13 +262,14 @@
   (fxior (fxand a #x7FFFF)
          (fxarithmetic-shift-left (fxand b #x7FFFF) 19)))
 
-;; Rolling unique token-trigram distinctness in basis points (`0..10000`) over last `<= 96` tokens.
-(def (%compute-rolling-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)) => :fixnum
+;; Rolling unique token-trigram distinctness in basis points (`0..10000`) over last `<= win` tokens.
+(def (%compute-window-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)
+                            (win : :fixnum) (min-n : :fixnum)) => :fixnum
   (let* ((cap (s32vector-length ring))
          (avail (fxmin len cap)))
-    (if (fx< avail 32)
+    (if (fx< avail min-n)
       10000
-      (let* ((w   (fxmin avail 96))
+      (let* ((w   (fxmin avail win))
              (off (fx- avail w))
              (tot (fx- w 2))
              (ht  (make-hash-table)))
@@ -241,6 +281,18 @@
                   (c (%ring-tok-at ring pos len (fx+ off i 2))))
               (hash-put! ht (%pack-trigram57 a b c) #t)
               (lp (fx+ i 1)))))))))
+
+(def (%compute-rolling-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)) => :fixnum
+  (%compute-window-d3-bp ring pos len 96 32))
+
+(def (%compute-recent32-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)) => :fixnum
+  (%compute-window-d3-bp ring pos len 32 18))
+
+(def (%popcount16 (bits : :fixnum)) => :fixnum
+  (let lp ((x (fxand bits #xFFFF)) (c 0))
+    (if (fx= x 0)
+      c
+      (lp (fxand x (fx- x 1)) (fx+ c 1)))))
 
 ;; Fraction of token bigrams in `clause-toks-rev` that did NOT appear in the preceding ring history.
 (def (%compute-clause-novel-bigram-bp
@@ -268,42 +320,72 @@
                     (fx+ tot 1)
                     (if (hash-get hht k) nov (fx+ nov 1))))))))))
 
-;; Extract up to 8 over-represented loop-core tokens (`count >= 3` in last 64 tokens)
-;; for simultaneous multi-token subspace attractor escape (breaks synonym/period-7 ping-pong).
-(def (causal-anti-collapse-extract-subspace-bans (sess : causal-anti-collapse-session)) => :list
+;; Exact Induction-Head Suffix-Echo Predictor (`suffix_echo_never_bans_non_echo_function_words`):
+;; Matches exact suffixes `W[n-L .. n-1]` for `L in (5 4 3 2)` against prior ring history
+;; and returns ONLY the exact predicted echo continuation token(s) `W[j + L]` (plus any
+;; verified period-P echo `W[n - P] == W[n - 2P]` for `P in 1..24`).
+;; NEVER mass-bans high-frequency CJK function words / punctuation (`的`, `，`, `。`, `了`, `\n`).
+(def (%suffix-matches? (ring : :s32vector) (pos : :fixnum) (len : :fixnum)
+                       (j : :fixnum) (tail-start : :fixnum) (sl : :fixnum)) => :boolean
+  (let lp ((k 0))
+    (cond
+      ((fx>= k sl) #t)
+      ((fx= (%ring-tok-at ring pos len (fx+ j k))
+            (%ring-tok-at ring pos len (fx+ tail-start k)))
+       (lp (fx+ k 1)))
+      (else #f))))
+
+(def (causal-anti-collapse-extract-suffix-echo-bans
+       (sess : causal-anti-collapse-session)
+       min-suffix-len: (min-sl 3)) => :list
   (using (s sess :- causal-anti-collapse-session)
     (let* ((cap   (s32vector-length s.tok-ring))
            (avail (fxmin s.tok-ring-len cap)))
-      (if (fx< avail 24)
+      (if (fx< avail 8)
         '()
-        (let* ((w   (fxmin avail 64))
-               (off (fx- avail w))
-               (cnt (make-hash-table)))
-          (let lp ((i 0))
-            (when (fx< i w)
-              (let ((tk (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx+ off i))))
-                (when (fx>= tk 0)
-                  (hash-put! cnt tk (fx+ (hash-ref cnt tk 0) 1))))
-              (lp (fx+ i 1))))
-          (let ((pairs '()))
-            (hash-for-each
-              (lambda (tk c)
-                (when (fx>= c 3)
-                  (set! pairs (cons (cons tk c) pairs))))
-              cnt)
-            (let ((sorted (let ins-sort ((xs pairs) (acc '()))
-                            (if (null? xs)
-                              acc
-                              (let ((item (car xs)))
-                                (ins-sort (cdr xs)
-                                          (let ins ((ys acc))
-                                            (if (or (null? ys) (fx> (cdr item) (cdar ys)))
-                                              (cons item ys)
-                                              (cons (car ys) (ins (cdr ys)))))))))))
-              (let take8 ((ys sorted) (k 0) (out '()))
-                (if (or (null? ys) (fx>= k 8))
-                  (reverse out)
-                  (take8 (cdr ys) (fx+ k 1) (cons (caar ys) out)))))))))))
+        (let ((out '()))
+          (let lp-sl ((sl 5))
+            (when (and (fx>= sl min-sl) (fx< (length out) 6))
+              (when (fx>= avail (fx+ sl 2))
+                (let ((tail-start (fx- avail sl))
+                      (limit      (fx- avail (fx+ sl 1))))
+                  (let lp-j ((j (fx- limit 1)))
+                    (when (and (fx>= j 0) (fx< (length out) 6))
+                      (when (%suffix-matches? s.tok-ring s.tok-ring-pos s.tok-ring-len j tail-start sl)
+                        (let ((nxt (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx+ j sl))))
+                          (when (and (fx>= nxt 0) (not (memv nxt out)))
+                            (set! out (cons nxt out)))))
+                      (lp-j (fx- j 1))))))
+              (lp-sl (fx- sl 1))))
+          ;; Also catch immediate strict period-P echo (`W[n-P] == W[n-2P]` for `P in 1..24`)
+          (when (fx< (length out) 6)
+            (let lp-p ((p 1))
+              (when (and (fx<= p 24) (fx>= avail (fx* p 2)) (fx< (length out) 6))
+                (let ((a (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx- avail p)))
+                      (b (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx- avail (fx* p 2)))))
+                  (when (and (fx>= a 0) (fx= a b)
+                             (or (fx<= p 3)
+                                 (fx= (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx- avail (fx- p 1)))
+                                      (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx- avail (fx- (fx* p 2) 1))))))
+                    (unless (memv a out)
+                      (set! out (cons a out)))))
+                (lp-p (fx+ p 1)))))
+          (reverse out))))))
+
+;; Backward-compatible alias backed by exact suffix-echo precision (ZERO function-word collateral bans).
+(def (causal-anti-collapse-extract-subspace-bans (sess : causal-anti-collapse-session)) => :list
+  (causal-anti-collapse-extract-suffix-echo-bans sess min-suffix-len: 2))
+
+(def (causal-anti-collapse-mark-clean-checkpoint!
+       (sess : causal-anti-collapse-session)
+       (kv-pos : :fixnum)) => :void
+  (using (s sess :- causal-anti-collapse-session)
+    (when (and (fx>= kv-pos 0)
+               (fx>= s.rolling-d3-bp 6200)
+               (fx>= s.recent32-d3-bp 6200)
+               (fx< s.echo-rate-bp 2200))
+      (set! s.clean-kv-pos kv-pos)))
+  (void))
 
 (def (create-causal-anti-collapse-session (in-think? : :boolean := #t)) => causal-anti-collapse-session
   (let* ((bs   (create-axiom-ban-store))
@@ -317,7 +399,10 @@
       lyap bs grad p60 0 0 0.0 ""
       (make-hash-table) (make-hash-table) '()
       0 0 0 0 0 0 0 #f #f #f
-      (make-s32vector +causal-tok-ring-cap+ -1) 0 0 '() 10000 0 0 0 #f)))
+      (make-s32vector +causal-tok-ring-cap+ -1) 0 0 '() 10000 0 0 0 #f
+      10000 10000 0 0 'healthy
+      (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy))
+      -1 0)))
 
 (def (causal-anti-collapse-reset-turn! (sess : causal-anti-collapse-session)
                                        (in-think? : :boolean := #t))
@@ -352,7 +437,15 @@
       (set! s.clause-toks-rev '())
       (set! s.rolling-d3-bp 10000)
       (set! s.collapse-debt 0)
-      (set! s.clause-fuzzy-this-wave? #f))
+      (set! s.clause-fuzzy-this-wave? #f)
+      (set! s.recent32-d3-bp 10000)
+      (set! s.prev-d3-bp 10000)
+      (set! s.echo-hit-bits 0)
+      (set! s.echo-rate-bp 0)
+      (set! s.regime 'healthy)
+      (set! s.live-margin-nats (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy)))
+      (set! s.clean-kv-pos -1)
+      (set! s.excises-used 0))
     sess))
 
 (def (%rehabilitate-active-premise! (sess : causal-anti-collapse-session) (reason-val : :symbol)) => :fixnum
@@ -387,14 +480,38 @@
       (set! s.rolling-d3-bp 10000)
       (set! s.collapse-debt 0)
       (set! s.clause-fuzzy-this-wave? #f)
+      (set! s.recent32-d3-bp 10000)
+      (set! s.prev-d3-bp 10000)
+      (set! s.echo-hit-bits 0)
+      (set! s.echo-rate-bp 0)
+      (set! s.regime 'healthy)
+      (set! s.live-margin-nats (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy)))
+      (set! s.clean-kv-pos -1)
+      (set! s.excises-used 0)
       rehab)))
 
 ;; O(1) per-token ring observer (`768 B`, zero heap allocs) feeding rolling Shannon
-;; trigram distinctness and clause-level novel-bigram overlap.
+;; trigram distinctness, recent-32 liveness, and 16-token suffix-echo hit rate.
 (def (causal-anti-collapse-observe-token! (sess : causal-anti-collapse-session) (tok-id : :fixnum)) => :void
   (using (s sess :- causal-anti-collapse-session)
     (when (fx>= tok-id 0)
-      (let ((cap (s32vector-length s.tok-ring)))
+      ;; Check if `tok-id` matches an exact L=3 prior suffix echo BEFORE pushing it!
+      (let* ((cap   (s32vector-length s.tok-ring))
+             (avail (fxmin s.tok-ring-len cap))
+             (echo? (and (fx>= avail 8)
+                         (let ((ts (fx- avail 3))
+                               (lim (fx- avail 4)))
+                           (let lp ((j (fx- lim 1)))
+                             (cond
+                               ((fx< j 0) #f)
+                               ((and (%suffix-matches? s.tok-ring s.tok-ring-pos s.tok-ring-len j ts 3)
+                                     (fx= (%ring-tok-at s.tok-ring s.tok-ring-pos s.tok-ring-len (fx+ j 3)) tok-id))
+                                #t)
+                               (else (lp (fx- j 1))))))))
+             (nbits (fxand (fxior (fxarithmetic-shift-left s.echo-hit-bits 1) (if echo? 1 0)) #xFFFF))
+             (er    (fxquotient (fx* (%popcount16 nbits) 10000) 16)))
+        (set! s.echo-hit-bits nbits)
+        (set! s.echo-rate-bp er)
         (s32vector-set! s.tok-ring s.tok-ring-pos tok-id)
         (set! s.tok-ring-pos (fxmodulo (fx+ s.tok-ring-pos 1) cap))
         (set! s.tok-ring-len (fx+ s.tok-ring-len 1))
@@ -530,7 +647,9 @@
        (syntax-hard-stop? : :boolean)
        (uniq16 : :fixnum)
        (attractor-tok-opt : :fixnum := -1)
-       silicon-min-margin: (min-margin -1.0))
+       silicon-min-margin: (min-margin -1.0)
+       cur-kv-pos: (cur-kv-pos -1)
+       can-excise?: (can-excise? #f))
   => causal-anti-collapse-verdict
   (using (s sess :- causal-anti-collapse-session)
     (set! s.wave (fx+ s.wave 1))
@@ -545,9 +664,14 @@
            (cskel?   s.clause-skel-this-wave?)
            (cfuzzy?  s.clause-fuzzy-this-wave?)
            (d3-bp    (%compute-rolling-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
+           (r32-bp   (%compute-recent32-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
+           (d3-drop  (fxmax 0 (fx- s.prev-d3-bp d3-bp)))
+           (reg-sym  (causal-classify-regime d3-bp r32-bp s.echo-rate-bp d3-drop))
+           (pre-col? (eq? reg-sym 'pre-collapse-tendency))
            (min-d3-n (if s.in-think? 32 48))
-           (low-d3-sev? (and (fx>= s.tok-ring-len min-d3-n) (fx< d3-bp d3-sev-t)))
-           (low-d3-mod? (and (fx>= s.tok-ring-len min-d3-n) (fx< d3-bp d3-mod-t)))
+           ;; Recent-32 liveness gate: stale 96-token window NEVER fires once recent 32 tokens recovered!
+           (low-d3-sev? (and (fx>= s.tok-ring-len min-d3-n) (fx< d3-bp d3-sev-t) (fx< r32-bp 4200)))
+           (low-d3-mod? (and (fx>= s.tok-ring-len min-d3-n) (fx< d3-bp d3-mod-t) (fx< r32-bp 5000)))
            (stag?    (or syntax-periodic? cdup? cskel? cfuzzy? low-d3-mod?))
            (next-debt (causal-next-collapse-debt
                         s.collapse-debt
@@ -555,11 +679,21 @@
                         (or cskel? cfuzzy? low-d3-mod?)
                         (and novel? (not stag?))
                         d3-bp
-                        pol))
+                        pol
+                        recent32-d3-bp: r32-bp))
+           ;; Online coherent pre-collapse self-adaptation strictly inside Tier-1 envelope [0.5, 4.0]
+           (next-m   (causal-policy-self-adapt-margin s.live-margin-nats reg-sym pol))
            (cur-r    (ascent-provenance-risk-milli s.prov60))
            (cur-cut  (ascent-provenance-cut-pos s.prov60)))
+      (set! s.prev-d3-bp s.rolling-d3-bp)
       (set! s.rolling-d3-bp d3-bp)
+      (set! s.recent32-d3-bp r32-bp)
+      (set! s.regime reg-sym)
+      (set! s.live-margin-nats next-m)
       (set! s.collapse-debt next-debt)
+      ;; Advance clean-history checkpoint on every healthy novel clause
+      (when (and novel? (not stag?) (fx>= cur-kv-pos 0))
+        (causal-anti-collapse-mark-clean-checkpoint! sess cur-kv-pos))
       ;; Clear single-wave clause latches immediately
       (set! s.clause-novel-this-wave? #f)
       (set! s.clause-dup-this-wave? #f)
@@ -573,18 +707,30 @@
                 (else "periodic-attractor-escape"))))
       (let-values (((active-toks decay-delta) (%age-and-collect-decaying-bans! sess)))
         (cond
-          ;; Healthy novel or non-stagnant wave: 0.0 new risk; only carry active decaying
-          ;; repulsion if still inside an un-rehabilitated clause (`decay-delta`), else 0.0!
+          ;; Healthy wave OR pre-collapse tendency BEFORE full stagnation:
+          ;; - If `'healthy`: 0.0 new risk, zero perturbation (only active decaying bans if any).
+          ;; - If `'pre-collapse-tendency`: proactively extract exact `L >= 3` suffix echoes
+          ;;   with bounded self-adapted margin BEFORE history ever corrupts!
           ((not stag?)
-           (let* ((healthy-no-decay? (null? active-toks))
-                  (eff-delta (if healthy-no-decay? 0.0 decay-delta)))
-             (when (and novel? (fx>= uniq16 6) (fx>= d3-bp 5800))
+           (let* ((pre-echo (if pre-col?
+                              (causal-anti-collapse-extract-suffix-echo-bans sess min-suffix-len: 3)
+                              '()))
+                  (pre-del  (if (pair? pre-echo)
+                              (causal-policy-adaptive-delta
+                                #t (if (and (real? min-margin) (fl> (exact->inexact min-margin) 0.0))
+                                     (exact->inexact min-margin)
+                                     3.5)
+                                pol
+                                margin-override: next-m)
+                              0.0))
+                  (eff-delta (flmax pre-del (if (null? active-toks) 0.0 decay-delta))))
+             (when (and novel? (fx>= uniq16 6) (fx>= r32-bp 5800))
                (set! s.consec-stalls 0))
              (set! s.last-damping-delta eff-delta)
              (make-causal-anti-collapse-verdict
                #f #f #t novel? novel? #f #f
                eff-delta active-toks cur-r cur-cut s.consec-stalls
-               d3-bp next-debt '())))
+               d3-bp next-debt pre-echo r32-bp reg-sym -1)))
           (else
            ;; Stagnant / periodic / skeleton-loop / fuzzy-collapse wave:
            ;; 1. Accumulate unboxed 60-bit tropical conformal risk
@@ -612,7 +758,9 @@
                   ;; 4. Compute silicon-adaptive bounded logit damping delta within sealed ceiling!
                   (adapt-del (if (and (real? min-margin) (fl> (exact->inexact min-margin) 0.0))
                                (flmax +causal-lyapunov-stall-delta+
-                                      (causal-policy-adaptive-delta #t (exact->inexact min-margin) pol))
+                                      (causal-policy-adaptive-delta
+                                        #t (exact->inexact min-margin) pol
+                                        margin-override: next-m))
                                max-del))
                   (raw-delta (cond
                                ((or syntax-periodic? cskel? cfuzzy? low-d3-mod?
@@ -637,20 +785,39 @@
                                      (and (not lyap-ok?) (fx>= next-r +causal-tau-escalate-milli+)))
                                (fx+ s.consec-stalls 1)
                                s.consec-stalls))
-                  ;; Extract multi-token subspace attractor core when fuzzy/skeleton/low-D3 collapse strikes.
-                  (sub-bans  (if (or cskel? cfuzzy? low-d3-mod? (and syntax-periodic? (fx>= next-st 2)))
-                               (causal-anti-collapse-extract-subspace-bans sess)
+                  ;; Extract ONLY exact induction-head suffix echoes (`L in 2..5`) — ZERO function-word bans!
+                  (sub-bans  (if (or cskel? cfuzzy? low-d3-mod? syntax-periodic?)
+                               (causal-anti-collapse-extract-suffix-echo-bans sess min-suffix-len: 2)
                                '()))
+                  ;; Clean-History KV Excise (`clean_history_checkpoint_excise_preserves_prefix_and_terminates`):
+                  ;; excise looping tail back to `clean-kv-pos` before corrupted tokens poison attention!
+                  (do-excise? (and can-excise?
+                                   (not s.in-think?)
+                                   (or cskel? cfuzzy? low-d3-sev?)
+                                   (fx>= next-st 2)
+                                   (fx>= s.clean-kv-pos 0)
+                                   (fx> cur-kv-pos s.clean-kv-pos)
+                                   (fx<= (fx- cur-kv-pos s.clean-kv-pos) 96)
+                                   (fx< s.excises-used 6)))
+                  (exc-pos   (if do-excise? s.clean-kv-pos -1))
                   (close-th? (and s.in-think?
                                   (or cskel?
                                       (fx>= next-debt th-lim)
                                       (and (fx>= next-r +causal-tau-close-think-milli+)
                                            (fx>= next-st 2)))))
+                  ;; Liveness-gated hard-stop: NEVER truncates if recent 32 tokens recovered!
                   (hard-stp? (and (not s.in-think?)
-                                  (or (fx>= next-debt debt-lim)
-                                      (and (or syntax-hard-stop? cskel? cfuzzy? low-d3-sev?)
+                                  (not do-excise?)
+                                  (or (causal-liveness-hard-stop? s.in-think? next-debt debt-lim r32-bp)
+                                      (and (or (and syntax-hard-stop? (fx<= uniq16 4)) low-d3-sev?)
+                                           (or (fx< r32-bp 4200) (and syntax-hard-stop? (fx<= uniq16 4)))
                                            (fx>= next-st +causal-hard-stall-limit+)
                                            (fx>= next-r +causal-tau-hard-stop-milli+))))))
+             (when do-excise?
+               (set! s.excises-used (fx+ s.excises-used 1))
+               (set! s.consec-stalls 0)
+               (set! s.clause-buf "")
+               (set! s.clause-toks-rev '()))
              (when (pair? sub-bans)
                (set! s.subspace-escapes (fx+ s.subspace-escapes 1)))
              (unless lyap-ok?
@@ -664,12 +831,13 @@
              (set! s.lyap-state next-lyap)
              (set! s.confidence-grad ngrad)
              (set! s.prov60 (ascent-pack-provenance-60 s.premise-ver next-cut next-r))
-             (set! s.consec-stalls next-st)
+             (unless do-excise?
+               (set! s.consec-stalls next-st))
              (set! s.last-damping-delta eff-delta)
              (make-causal-anti-collapse-verdict
                #t (or cskel? cfuzzy? low-d3-mod?) lyap-ok? #f #f close-th? hard-stp?
-               eff-delta active-toks next-r next-cut next-st
-               d3-bp next-debt sub-bans))))))))
+               eff-delta active-toks next-r next-cut (if do-excise? 0 next-st)
+               d3-bp next-debt sub-bans r32-bp reg-sym exc-pos))))))))
 
 (def (causal-anti-collapse-stats (sess : causal-anti-collapse-session)) => :list
   (using (s sess :- causal-anti-collapse-session)
@@ -680,6 +848,11 @@
           (cons 'fuzzy-loops           s.fuzzy-loops)
           (cons 'subspace-escapes      s.subspace-escapes)
           (cons 'rolling-d3-bp         s.rolling-d3-bp)
+          (cons 'recent32-d3-bp        s.recent32-d3-bp)
+          (cons 'echo-rate-bp          s.echo-rate-bp)
+          (cons 'regime                s.regime)
+          (cons 'live-margin-nats      s.live-margin-nats)
+          (cons 'excises-used          s.excises-used)
           (cons 'collapse-debt         s.collapse-debt)
           (cons 'lyapunov-admitted     s.lyapunov-admitted)
           (cons 'lyapunov-stalls       s.lyapunov-stalls)
@@ -704,12 +877,16 @@
   observe-piece!:            causal-anti-collapse-observe-piece!
   register-attractor-tok!:   causal-anti-collapse-register-attractor-tok!
   extract-subspace-bans:     causal-anti-collapse-extract-subspace-bans
+  extract-suffix-echo-bans:  causal-anti-collapse-extract-suffix-echo-bans
+  mark-clean-checkpoint!:    causal-anti-collapse-mark-clean-checkpoint!
   step-wave!:                causal-anti-collapse-step-wave!
   stats:                     causal-anti-collapse-stats
   skeleton-normalize:        causal-skeleton-normalize
   decaying-repulsion-delta:  causal-decaying-repulsion-delta
   clause-genuinely-novel?:   causal-clause-genuinely-novel?
   next-collapse-debt:        causal-next-collapse-debt
+  classify-regime:           causal-classify-regime
+  liveness-hard-stop?:       causal-liveness-hard-stop?
   verdict-stagnant?:         causal-anti-collapse-verdict-stagnant?
   verdict-skeleton-loop?:    causal-anti-collapse-verdict-skeleton-loop?
   verdict-novel-clause?:     causal-anti-collapse-verdict-novel-clause?
@@ -721,6 +898,9 @@
   verdict-risk-milli:        causal-anti-collapse-verdict-risk-milli
   verdict-consec-stalls:     causal-anti-collapse-verdict-consec-stalls
   verdict-rolling-d3-bp:     causal-anti-collapse-verdict-rolling-d3-bp
+  verdict-recent32-d3-bp:    causal-anti-collapse-verdict-recent32-d3-bp
+  verdict-regime:            causal-anti-collapse-verdict-regime
+  verdict-excise-to-pos:     causal-anti-collapse-verdict-excise-to-pos
   verdict-collapse-debt:     causal-anti-collapse-verdict-collapse-debt
   verdict-subspace-ban-toks: causal-anti-collapse-verdict-subspace-ban-toks
   ;; Two-Tier POO JSON Prototype Dynamic Config API (Tier-1 tunable projection + SRFI-230 patch)
@@ -728,6 +908,10 @@
   policy-subspace-ttl:       (lambda () (causal-anti-collapse-policy-subspace-ttl-waves (current-causal-anti-collapse-policy)))
   project-tunable-json:      causal-policy-project-tunable-json
   apply-json-patch!:         causal-policy-apply-json-patch!
+  coherent-for-llm-patch?:   causal-policy-coherent-for-llm-patch?
+  apply-coherent-json-patch!: causal-policy-apply-coherent-json-patch!
+  self-adapt-margin:         causal-policy-self-adapt-margin
+  tunable-field-tuples:      causal-policy-tunable-field-tuples
   reset-policy-default!:     causal-policy-reset-default!
   patch-stats:               causal-policy-patch-stats)
 

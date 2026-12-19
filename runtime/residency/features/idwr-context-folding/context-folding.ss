@@ -678,14 +678,36 @@
                      (mounted (ics-dual-jump-result-mounted-zero-ulp jres))
                      (used    0))
                 (set! wb-cnt (ics-dual-jump-result-writeback-admitted jres))
+                ;; Pass 1: unconditionally retain system turns and the trailing exchange (`nt-2..nt-1`).
                 (do ((i 0 (fx+ i 1))) ((fx>= i nt))
                   (let* ((role (car (list-ref clean-ts i)))
-                         (nid  (list-ref nids i))
                          (tk   (ics-fast-est-toks (vector-ref eff-bodies i))))
-                    (when (or (string=? role "system") (fx>= i (fx- nt 2))
-                              (and (member nid mounted) (fx<= (fx+ used tk) budget)))
+                    (when (or (string=? role "system") (fx>= i (fx- nt 2)))
                       (vector-set! keep-v i #t)
-                      (set! used (fx+ used tk)))))))
+                      (set! used (fx+ used tk)))))
+                ;; Pass 2: retain mounted Turn 0 anchor (shared prompt/document) if within budget.
+                (when (and (fx> nt 0) (not (vector-ref keep-v 0))
+                           (member (list-ref nids 0) mounted))
+                  (let ((tk0 (ics-fast-est-toks (vector-ref eff-bodies 0))))
+                    (when (fx<= (fx+ used tk0) budget)
+                      (vector-set! keep-v 0 #t)
+                      (set! used (fx+ used tk0)))))
+                ;; Pass 3: walk recent follow-up turns backward (`nt-3` down to `1`) so multi-turn
+                ;; follow-up Q&A history is preserved before older turns are evicted.
+                (do ((i (fx- nt 3) (fx- i 1))) ((fx< i 1))
+                  (unless (vector-ref keep-v i)
+                    (let ((tk (ics-fast-est-toks (vector-ref eff-bodies i))))
+                      (when (fx<= (fx+ used tk) budget)
+                        (vector-set! keep-v i #t)
+                        (set! used (fx+ used tk))))))
+                ;; Pass 4: admit any remaining GQL-mounted older turns within remaining budget.
+                (do ((i 0 (fx+ i 1))) ((fx>= i nt))
+                  (unless (vector-ref keep-v i)
+                    (let* ((nid (list-ref nids i))
+                           (tk  (ics-fast-est-toks (vector-ref eff-bodies i))))
+                      (when (and (member nid mounted) (fx<= (fx+ used tk) budget))
+                        (vector-set! keep-v i #t)
+                        (set! used (fx+ used tk))))))))
             ;; 4. `EF-9` Cut-Sufficient Episodic Reasoning Memory Association (`ICM-4`):
             ;;    Zero prompt bloat when all prior turns remain live in GPU KV; injects `<= 2`
             ;;    causally relevant prior conclusions ONLY when turns were evicted or compacted!

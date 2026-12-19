@@ -62,7 +62,16 @@
    (collapse-debt          : :fixnum)
    (fuzzy-loops            : :fixnum)
    (subspace-escapes       : :fixnum)
-   (clause-fuzzy-this-wave? : :boolean))
+   (clause-fuzzy-this-wave? : :boolean)
+   ;; Pre-collapse tendency, recent-32 liveness, online self-adaptation & clean-history checkpoint
+   (recent32-d3-bp         : :fixnum)
+   (prev-d3-bp             : :fixnum)
+   (echo-hit-bits          : :fixnum)
+   (echo-rate-bp           : :fixnum)
+   (regime                 : :symbol)
+   (live-margin-nats       : :flonum)
+   (clean-kv-pos           : :fixnum)
+   (excises-used           : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#causal-anti-collapse-session)
@@ -83,7 +92,10 @@
    (consec-stalls           : :fixnum)
    (rolling-d3-bp           : :fixnum)
    (collapse-debt           : :fixnum)
-   (subspace-ban-toks       : :list))
+   (subspace-ban-toks       : :list)
+   (recent32-d3-bp          : :fixnum)
+   (regime                  : :symbol)
+   (excise-to-pos           : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#causal-anti-collapse-verdict)

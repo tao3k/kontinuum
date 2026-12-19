@@ -14,7 +14,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/prefix-lifecycle
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload
                  expert-slab-b1-safe-floor-q16)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability

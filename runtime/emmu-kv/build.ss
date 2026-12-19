@@ -329,4 +329,9 @@
         "features/federated-quorum-reconciler/objects"
         "features/federated-quorum-reconciler/types"
         "features/distributed-handoff-mesh/objects"
-        "features/distributed-handoff-mesh/types")))
+        "features/distributed-handoff-mesh/types"
+        "features/prompt-prefix-cache/types"
+        "features/prompt-prefix-cache/prefix-lifecycle"
+        "features/prompt-prefix-cache/cache"
+        "features/prompt-prefix-cache/objects"
+        "features/prompt-prefix-cache/interface")))

@@ -282,4 +282,48 @@ module reasoning_causal_anti_collapse_spec {
     siliconAdaptiveDeltaMilli(true, 20000, 4000, 14000) > 14000 or
     siliconAdaptiveDeltaMilli(true, 8040, 2000, 14000) <= 8040 or
     siliconAdaptiveDeltaMilli(false, 8040, 2000, 14000) != 0
+
+  // Pre-Collapse Precision, Coherence-Gated Patch, Clean-History Excise & Recent-32 Liveness
+  pure def suffixEchoBanAdmitted(isSuffixEcho: bool, isEos: bool, isCloseThink: bool, _freq: int): bool =
+    isSuffixEcho and not(isEos) and not(isCloseThink)
+
+  pure def classifyRegime(rollingD3Bp: int, recent32D3Bp: int, echoRateBp: int, d3DropBp: int): str =
+    if (rollingD3Bp < 5000 and recent32D3Bp < 5200) "collapsed"
+    else if (echoRateBp >= 2200 or d3DropBp >= 1000 or recent32D3Bp < 5800) "pre_collapse"
+    else "healthy"
+
+  pure def coherentPatchAdmitted(rollingD3Bp: int, recent32D3Bp: int, lalrValid: bool, touchesSealed: bool): bool =
+    rollingD3Bp >= 5500 and recent32D3Bp >= 5500 and lalrValid and not(touchesSealed)
+
+  pure def nextLivenessDebt(debt: int, syntaxHard: bool, skelLoop: bool, genuinelyNovel: bool, rolling96D3: int, recent32D3: int): int =
+    if (recent32D3 >= 5800 and not(syntaxHard) and not(skelLoop))
+      (if (genuinelyNovel) (if (debt >= 2) debt - 2 else 0) else debt)
+    else if (syntaxHard or (rolling96D3 < 3800 and recent32D3 < 4200)) debt + 2
+    else if (skelLoop or (rolling96D3 < 4600 and recent32D3 < 5000)) debt + 1
+    else debt
+
+  pure def livenessHardStop(inThink: bool, debt: int, debtLimit: int, recent32D3: int): bool =
+    not(inThink) and debt >= debtLimit and recent32D3 < 5000
+
+  pure def exciseNextPos(cleanPos: int, curPos: int, excUsed: int, maxExc: int, hasRec: bool, loopTail: bool): int =
+    if (not(hasRec) and loopTail and cleanPos < curPos and excUsed < maxExc) cleanPos else curPos
+
+  // M25: Non-echo frequent CJK particle/punctuation (`freq=12`) wrongly banned OR EOS banned
+  val invMutant25FunctionWordOrEosCollateralBan =
+    suffixEchoBanAdmitted(false, false, false, 12) or suffixEchoBanAdmitted(true, true, false, 4)
+  // M26: Pre-collapse tendency (`d3=6800, echoRate=2800`) missed before history corrupts
+  val invMutant26PreCollapseTendencyMissed =
+    classifyRegime(6800, 6600, 2800, 1200) != "pre_collapse"
+  // M27: Collapsed LLM (`d3=3400`) OR invalid LALR JSON is wrongly allowed to mutate policy
+  val invMutant27CollapsedOrBadJsonPatchAccepted =
+    coherentPatchAdmitted(3400, 3200, true, false) or coherentPatchAdmitted(7500, 7500, false, false)
+  // M28: Stale 96-token window (`rolling96=3600`) falsely increments debt or truncates a recovered turn (`recent32=7600`)
+  val invMutant28StaleWindowFalseTruncation =
+    nextLivenessDebt(10, false, false, false, 3600, 7600) > 10 or livenessHardStop(false, 25, 18, 7600)
+  // M29: Unrecoverable recent collapse (`recent32=3200`) fails to accumulate debt or halt
+  val invMutant29RecentCollapseFailsToHalt =
+    nextLivenessDebt(10, false, false, false, 3200, 3200) <= 10 or not(livenessHardStop(false, 18, 18, 3200))
+  // M30: Clean-checkpoint excise fails to restore cleanPos OR exceeds maxExcises budget
+  val invMutant30CleanExciseCorruptsOrLivelocks =
+    exciseNextPos(40, 64, 0, 6, false, true) != 40 or exciseNextPos(40, 64, 6, 6, false, true) != 64
 }

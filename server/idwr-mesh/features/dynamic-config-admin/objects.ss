@@ -41,6 +41,8 @@
          (path   (if (and (pair? parts) (pair? (cdr parts))) (cadr parts) "")))
     (if (not (or (and (fx>= (string-length path) 16)
                       (string=? (substring path 0 16) "/v1/admin/config"))
+                 (and (fx>= (string-length path) 26)
+                      (string=? (substring path 0 26) "/v1/admin/policy-envelope/"))
                  (and (fx>= (string-length path) 21)
                       (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
       #f
@@ -50,7 +52,9 @@
         (if (not is-admin?)
           (cons "403 Forbidden"
                 (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
-          (or (runtime-graph-admin-try-http-route! gw method path body)
+          (or (let ((pe (.@ IdwrMeshGatewayFeatures. policy-envelope)))
+                ((.@ pe try-http-route!) method path (if (string? body) body "")))
+              (runtime-graph-admin-try-http-route! gw method path body)
               (let* ((ctrl (and gw (.@ gw ctrl)))
                      (rt   (and ctrl (mesh-gateway-dynamic-config ctrl)))
                      (cfg  (.@ IdwrMeshGatewayFeatures. governed-reload)))

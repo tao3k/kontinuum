@@ -467,4 +467,233 @@ theorem silicon_adaptive_delta_respects_sealed_ceiling_and_lifts_wells
   · unfold siliconAdaptiveDeltaMilli; simp [Nat.min_def]; split <;> omega
   · intro hLt; unfold siliconAdaptiveDeltaMilli; simp [Nat.min_def]; split <;> omega
 
+/-! ## 17. Exact Induction-Head Suffix-Echo Precision (Zero Function-Word Collateral Damage) -/
+
+/-- A candidate token may be damped ONLY if it is an exact induction-head suffix echo
+    (`isSuffixEcho = true`, matching `W[j..j+L-1] == W[n-L..n-1]` with `L ≥ 2` and `W[j+L] = tok`),
+    and is NEVER `<eos>` or `closeThink`. High raw frequency (`windowFreq ≥ 10`, e.g. CJK `的`/`，`/`。`)
+    without an exact suffix-echo match MUST NEVER trigger a ban. -/
+def suffixEchoBanAdmitted
+    (isSuffixEcho isEos isCloseThink : Bool)
+    (_windowFreq : Nat) : Bool :=
+  isSuffixEcho && !isEos && !isCloseThink
+
+theorem suffix_echo_never_bans_non_echo_function_words
+    (freq : Nat) :
+    suffixEchoBanAdmitted false false false freq = false ∧
+    suffixEchoBanAdmitted true true false freq = false ∧
+    suffixEchoBanAdmitted true false true freq = false ∧
+    suffixEchoBanAdmitted true false false freq = true := by
+  simp [suffixEchoBanAdmitted]
+
+/-! ## 18. Pre-Collapse Tendency Self-Adaptation & Coherence-Gated JSON Patch Revocation -/
+
+inductive CausalRegime where
+  | healthy
+  | preCollapseTendency
+  | collapsed
+  deriving DecidableEq, Repr
+
+/-- Disjoint 3-regime classification from continuous pre-collapse observables:
+    - `collapsed`: `rollingD3Bp < 5000 ∧ recent32D3Bp < 5200` (history damaged -> LLM JSON patch forbidden)
+    - `preCollapseTendency`: `echoRateBp ≥ 2200 ∨ d3DropBp ≥ 1000` while `rollingD3Bp ≥ 5000`
+      (intervenes BEFORE history collapses via proactive suffix-echo damping + bounded self-tuning!)
+    - `healthy`: zero perturbation, smooth relaxation toward nominal defaults. -/
+def classifyCausalRegime
+    (rollingD3Bp recent32D3Bp echoRateBp d3DropBp : Nat) : CausalRegime :=
+  if rollingD3Bp < 5000 ∧ recent32D3Bp < 5200 then
+    CausalRegime.collapsed
+  else if echoRateBp ≥ 2200 ∨ d3DropBp ≥ 1000 ∨ recent32D3Bp < 5800 then
+    CausalRegime.preCollapseTendency
+  else
+    CausalRegime.healthy
+
+def llmJsonPatchCoherenceAdmitted
+    (rollingD3Bp recent32D3Bp : Nat)
+    (lalrFlatJsonValid touchesSealedOrUnknown : Bool) : Bool :=
+  decide (rollingD3Bp ≥ 5500 ∧ recent32D3Bp ≥ 5500) &&
+  lalrFlatJsonValid &&
+  !touchesSealedOrUnknown
+
+def applyCoherentGatedJsonPatch
+    (base : TwoTierCausalPolicy)
+    (rollingD3Bp recent32D3Bp : Nat)
+    (lalrFlatJsonValid touchesSealedOrUnknown : Bool)
+    (m ttl d3m nbi debtL thL : Nat) : TwoTierCausalPolicy :=
+  if llmJsonPatchCoherenceAdmitted rollingD3Bp recent32D3Bp lalrFlatJsonValid touchesSealedOrUnknown then
+    applyJsonPolicyPatch base false m ttl d3m nbi debtL thL
+  else
+    base
+
+/-- Bounded online pre-collapse self-adjustment of `dampingMarginMilli` inside `[500, 4000]`:
+    tightens by `+400` m-nats on pre-collapse tendency while coherent, relaxes by `-250` m-nats
+    toward nominal `1750` when healthy, and NEVER exceeds `[500, 4000]`. -/
+def selfAdaptDampingMarginMilli (curMargin : Nat) (regime : CausalRegime) : Nat :=
+  match regime with
+  | CausalRegime.healthy =>
+      if curMargin > 1750 then Nat.max 1750 (curMargin - 250)
+      else if curMargin < 1750 then Nat.min 1750 (curMargin + 250)
+      else 1750
+  | CausalRegime.preCollapseTendency =>
+      Nat.min 4000 (Nat.max 500 (curMargin + 400))
+  | CausalRegime.collapsed =>
+      Nat.min 4000 (Nat.max 500 (curMargin + 600))
+
+theorem pre_collapse_self_adaptation_and_coherence_gated_json_patch
+    (base : TwoTierCausalPolicy)
+    (curM m ttl d3m nbi debtL thL : Nat)
+    (hCurLo : 500 ≤ curM) (hCurHi : curM ≤ 4000) :
+    -- Pre-collapse tendency triggers while D3 is still coherent (6800 ≥ 5500) BEFORE history corrupts
+    classifyCausalRegime 6800 6600 2800 1200 = CausalRegime.preCollapseTendency ∧
+    -- Collapsed model (D3 = 3400 < 5500) is mathematically REVOKED from applying LLM JSON patches
+    applyCoherentGatedJsonPatch base 3400 3200 true false m ttl d3m nbi debtL thL = base ∧
+    -- Invalid LALR(1) JSON is fail-closed rejected even while coherent
+    applyCoherentGatedJsonPatch base 7200 7400 false false m ttl d3m nbi debtL thL = base ∧
+    -- Online self-adaptation stays strictly within Tier-1 POO envelope [500, 4000]
+    (500 ≤ selfAdaptDampingMarginMilli curM CausalRegime.preCollapseTendency ∧
+     selfAdaptDampingMarginMilli curM CausalRegime.preCollapseTendency ≤ 4000) ∧
+    (500 ≤ selfAdaptDampingMarginMilli curM CausalRegime.healthy ∧
+     selfAdaptDampingMarginMilli curM CausalRegime.healthy ≤ 4000) := by
+  refine ⟨by decide, ?_, ?_, ?_, ?_⟩
+  · unfold applyCoherentGatedJsonPatch llmJsonPatchCoherenceAdmitted; simp
+  · unfold applyCoherentGatedJsonPatch llmJsonPatchCoherenceAdmitted; simp
+  · unfold selfAdaptDampingMarginMilli
+    simp [Nat.min_def, Nat.max_def]
+    split <;> split <;> omega
+  · unfold selfAdaptDampingMarginMilli
+    dsimp only
+    by_cases h1 : curM > 1750
+    · simp only [h1, ↓reduceIte, Nat.max_def]; split <;> omega
+    · by_cases h2 : curM < 1750
+      · simp only [h1, h2, ↓reduceIte, Nat.min_def]; split <;> omega
+      · simp only [h1, h2, ↓reduceIte]; omega
+
+/-! ## 19. Clean-History Prefix Checkpoint & Bounded Branch Excise (Zero History Corruption) -/
+
+structure CleanCheckpointState where
+  cleanKvPos    : Nat
+  curKvPos      : Nat
+  excisesUsed   : Nat
+  maxExcises    : Nat
+  deriving DecidableEq, Repr
+
+def exciseLoopingTail
+    (st : CleanCheckpointState)
+    (hasRecurrent : Bool)
+    (loopingTail : Bool) : CleanCheckpointState :=
+  if !hasRecurrent && loopingTail && st.cleanKvPos < st.curKvPos && st.excisesUsed < st.maxExcises then
+    { st with curKvPos := st.cleanKvPos, excisesUsed := st.excisesUsed + 1 }
+  else
+    st
+
+theorem clean_history_checkpoint_excise_preserves_prefix_and_terminates
+    (st : CleanCheckpointState)
+    (hInv : st.cleanKvPos ≤ st.curKvPos)
+    (hBound : st.excisesUsed ≤ st.maxExcises) :
+    let next := exciseLoopingTail st false true
+    next.cleanKvPos = st.cleanKvPos ∧
+    next.curKvPos ≤ st.curKvPos ∧
+    next.excisesUsed ≤ st.maxExcises ∧
+    (st.cleanKvPos < st.curKvPos → st.excisesUsed < st.maxExcises →
+      next.curKvPos = st.cleanKvPos ∧ next.excisesUsed = st.excisesUsed + 1) ∧
+    -- Exhausted excise budget NEVER loops forever
+    (st.excisesUsed = st.maxExcises → next = st) := by
+  dsimp only
+  unfold exciseLoopingTail
+  split
+  · rename_i hIf
+    simp only [Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq] at hIf
+    rcases hIf with ⟨hLt, hEx⟩
+    dsimp only
+    refine ⟨rfl, by omega, by omega, fun _ _ => ⟨rfl, rfl⟩, fun hEq => by omega⟩
+  · rename_i hIf
+    simp only [Bool.not_false, Bool.true_and, Bool.and_eq_true, decide_eq_true_eq] at hIf
+    refine ⟨rfl, Nat.le_refl _, hBound, fun h1 h2 => absurd ⟨h1, h2⟩ hIf, fun _ => rfl⟩
+
+/-! ## 20. Recent-32-Token Liveness Gate (Zero False Truncation on Recovering Sliding Window) -/
+
+/-- Collapse debt and hard-stop MUST consult BOTH the rolling 96-token window AND
+    the recent 32-token recovery window: if the most recent 32 tokens have already
+    escaped (`recent32D3Bp ≥ 5800`), stale trigrams 60–96 tokens ago MUST NOT keep
+    incrementing `collapseDebt` or trigger a false mid-answer truncation. -/
+def nextLivenessGatedDebt
+    (debt : Nat)
+    (syntaxHard skelLoop genuinelyNovel : Bool)
+    (rolling96D3Bp recent32D3Bp : Nat) : Nat :=
+  if recent32D3Bp ≥ 5800 && !syntaxHard && !skelLoop then
+    if genuinelyNovel then debt - 2 else debt
+  else if syntaxHard || (rolling96D3Bp < 3800 && recent32D3Bp < 4200) then
+    debt + 2
+  else if skelLoop || (rolling96D3Bp < 4600 && recent32D3Bp < 5000) then
+    debt + 1
+  else
+    debt
+
+def livenessGatedHardStop
+    (inThink : Bool)
+    (debt debtLimit recent32D3Bp : Nat) : Bool :=
+  !inThink && decide (debt ≥ debtLimit) && decide (recent32D3Bp < 5000)
+
+theorem recent_window_liveness_prevents_stale_window_false_truncation
+    (debt : Nat) :
+    -- Escaped turn (`recent32D3 = 7600`, stale `rolling96D3 = 3600`) NEVER adds debt and NEVER hard-stops!
+    nextLivenessGatedDebt debt false false false 3600 7600 = debt ∧
+    nextLivenessGatedDebt 10 false false true 3600 7600 = 8 ∧
+    livenessGatedHardStop false 30 18 7600 = false ∧
+    -- Truly unrecoverable recent collapse (`recent32D3 = 3200`) monotonically adds +2 and terminates!
+    nextLivenessGatedDebt debt false false false 3200 3200 = debt + 2 ∧
+    livenessGatedHardStop false 18 18 3200 = true ∧
+    -- Inside `<think>`, hard-stop NEVER kills turn with 0 answer
+    livenessGatedHardStop true 30 18 3200 = false := by
+  refine ⟨?_, by decide, by decide, ?_, by decide, by decide⟩
+  · unfold nextLivenessGatedDebt; simp
+  · unfold nextLivenessGatedDebt; simp
+
+/-! ## 21. Decoupled Multi-Module Two-Tier POO Policy Registry Isolation & Atomic Rollback -/
+
+structure PolicyCellState where
+  gen      : Nat
+  active   : TwoTierCausalPolicy
+  prev     : Option TwoTierCausalPolicy
+  deriving DecidableEq
+
+def cellApplyPatch
+    (c : PolicyCellState)
+    (rollingD3Bp recent32D3Bp : Nat)
+    (lalrOk touchesSealed : Bool)
+    (m ttl d3m nbi debtL thL : Nat) : PolicyCellState :=
+  let next := applyCoherentGatedJsonPatch c.active rollingD3Bp recent32D3Bp lalrOk touchesSealed m ttl d3m nbi debtL thL
+  if next = c.active then
+    c
+  else
+    { gen := c.gen + 1, active := next, prev := some c.active }
+
+def cellRollback (c : PolicyCellState) : PolicyCellState :=
+  match c.prev with
+  | some p => { gen := c.gen + 1, active := p, prev := none }
+  | none   => c
+
+theorem policy_cell_atomic_patch_and_rollback_preserves_sealed_and_monotonic_gen
+    (base : TwoTierCausalPolicy)
+    (m ttl d3m nbi debtL thL : Nat)
+    (hDiff : applyCoherentGatedJsonPatch base 8000 8000 true false m ttl d3m nbi debtL thL ≠ base) :
+    let c0 : PolicyCellState := ⟨0, base, none⟩
+    let c1 := cellApplyPatch c0 8000 8000 true false m ttl d3m nbi debtL thL
+    let c2 := cellRollback c1
+    c1.gen = 1 ∧
+    c2.gen = 2 ∧
+    c2.active = base ∧
+    c1.active.hardMaxDeltaMilli = base.hardMaxDeltaMilli ∧
+    c2.active.eosEscapeExcluded = base.eosEscapeExcluded := by
+  dsimp only
+  unfold cellApplyPatch cellRollback
+  have hS := sealed_invariants_immutable_under_arbitrary_json_patch base false m ttl d3m nbi debtL thL
+  have hEq : applyCoherentGatedJsonPatch base 8000 8000 true false m ttl d3m nbi debtL thL =
+             applyJsonPolicyPatch base false m ttl d3m nbi debtL thL := by
+    unfold applyCoherentGatedJsonPatch llmJsonPatchCoherenceAdmitted
+    simp
+  rw [hEq] at hDiff
+  simp only [hEq, hDiff, ↓reduceIte]
+  exact ⟨trivial, trivial, trivial, hS.1, trivial⟩
+
 end Kontinuum.Reasoning.CausalAntiCollapse

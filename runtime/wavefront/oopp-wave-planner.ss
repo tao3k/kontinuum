@@ -146,8 +146,15 @@
                  (current-oopp-org-spine-spans spans))
     (thunk)))
 
+(def (%env-oopp-prefill-disabled?)
+  (let ((raw (getenv "KONTINUUM_OOPP_PREFILL" #f)))
+    (and (string? raw)
+         (let ((s (string-downcase raw)))
+           (or (string=? s "0") (string=? s "off") (string=? s "false") (string=? s "no"))))))
+
 (def (oopp-prefill-enabled?)
-  (and (atomic-box-ref *oopp-prefill-enabled-box* (memory-order acquire))
+  (and (not (%env-oopp-prefill-disabled?))
+       (atomic-box-ref *oopp-prefill-enabled-box* (memory-order acquire))
        (not (prefill-audit-exact?))
        (not (current-oopp-capturing-emmu-slab?))
        (six-law-head-role-split-allowed? (current-oopp-verify-track))))

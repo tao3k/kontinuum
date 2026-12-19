@@ -13,7 +13,7 @@
 (def EmmuKvPromptPrefixCacheExports
   (.o (feature := 'emmu-kv-prompt-prefix-cache)
       (implementation := 'emmu-kv-cow-subblock-exact-prompt-prefix-cache)
-      (library := 'tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/interface)
+      (library := 'tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/interface)
       (prompt-prefix-cache-iface := (make-prompt-prefix-cache-iface))
       (store-subblock-prompt-prefix! := store-subblock-prompt-prefix!)
       (lookup-subblock-prompt-prefix! := lookup-subblock-prompt-prefix!)

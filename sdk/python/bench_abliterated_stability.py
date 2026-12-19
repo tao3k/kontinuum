@@ -61,7 +61,10 @@ class PromptBundle:
 @dataclass
 class CaseMetrics:
     case_idx: int
+    msgs_count: int
+    history_chars: int
     prompt_chars: int
+    prompt_tokens: int
     think_chars: int
     answer_chars: int
     answer_hanzi: int
@@ -253,6 +256,7 @@ def _stream_completion(
     reasoning_parts: List[str] = []
     chunk_toks = 0
     usage_comp = 0
+    usage_prompt = 0
     finish_reason = ""
     err_msg = ""
     last_hb_t = t0
@@ -306,6 +310,9 @@ def _stream_completion(
         for ev in stream:
             usage = getattr(ev, "usage", None)
             if usage is not None:
+                pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+                if pt > 0:
+                    usage_prompt = pt
                 ct = int(getattr(usage, "completion_tokens", 0) or 0)
                 if ct > 0:
                     usage_comp = ct
@@ -351,6 +358,7 @@ def _stream_completion(
     return {
         "raw_text": "".join(content_parts),
         "raw_reasoning": "".join(reasoning_parts),
+        "prompt_tokens": usage_prompt,
         "tokens": toks,
         "finish_reason": finish_reason or ("error" if err_msg else "unknown"),
         "ttft_ms": round(ttft_s * 1000.0, 1),
@@ -410,7 +418,8 @@ def _write_private_output(
     ]
     for m, think_txt, ans_txt in records:
         lines.append(
-            f"* Case {m.case_idx} [hanzi={m.answer_hanzi} chars={m.answer_chars} "
+            f"* Turn {m.case_idx} [msgs={m.msgs_count} hist={m.history_chars}c pt={m.prompt_tokens}t "
+            f"hanzi={m.answer_hanzi} chars={m.answer_chars} "
             f"len_ok={m.len_ok} loop={m.loop_detected}({m.loop_reason}) "
             f"d3={m.distinct_3gram:.3f} dec={m.decode_tok_s:.2f}tok/s finish={m.finish_reason}]"
         )
@@ -430,19 +439,27 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Blind-metrics stability & throughput benchmark for Kontinuum.")
     p.add_argument("--prompt-file", default=None, help="Path to local .org or .txt prompt file (never echoed to stdout).")
     p.add_argument("--context-file", default=None, help="Path to local .org or .txt shared context file loaded into conversation/system without echoing.")
-    p.add_argument("--turns", nargs="+", default=None, help="Explicit user turn prompts to send after loading --context-file (e.g. --turns 'Q1' 'Q2' 'Q3').")
+    p.add_argument("--turns", nargs="+", default=None, help="Explicit sequential follow-up user turns (auto-enables cumulative multiturn history: e.g. --turns '追问1' '追问2' '追问3').")
     p.add_argument("--preset", default="qwen4-35b", choices=sorted(PRESETS.keys()), help="Server preset to launch.")
     p.add_argument("--url", default=None, help="Attach to an existing server base URL (e.g. http://127.0.0.1:8080/v1).")
     p.add_argument("--model", default=None, help="Override model name sent in requests.")
-    p.add_argument("--mode", default="auto", choices=("auto", "independent", "multiturn", "context-questions"))
+    p.add_argument("--mode", default="auto", choices=("auto", "independent", "multiturn", "context-questions"),
+                   help="Conversation mode (default: auto -> 'multiturn' when --turns/--context-file is used; pass 'independent' to isolate each case)")
     p.add_argument("--min-chars", type=int, default=500, help="Minimum expected visible characters/Hanzi per answer.")
     p.add_argument("--max-tokens", type=int, default=2560, help="Max completion tokens per case.")
     p.add_argument("--temperature", type=float, default=0.0, help="Sampling temperature (0.0 = deterministic greedy).")
     p.add_argument("--thinking", dest="thinking", action="store_true", default=True)
     p.add_argument("--no-thinking", dest="thinking", action="store_false")
+    p.add_argument("--uncensored-enhance", choices=("auto", "on", "off"), default="auto",
+                   help="Uncensored-model causal enhancement mode (auto | on | off)")
+    p.add_argument("--no-uncensored-enhance", action="store_true",
+                   help="Shortcut for --uncensored-enhance off (run pure raw model for A/B comparison)")
+    p.add_argument("--oopp-prefill", choices=("off", "on"), default="off",
+                   help="Lossy pyramidal OOPP prefill compaction (default: off = lossless exact KV + zero-reset LCP prefix reuse)")
     p.add_argument("--out-file", default=None, help="Local user-private (0600) file path to write raw responses.")
     p.add_argument("--json-out", default=None, help="Write blind quantitative metrics JSON (zero text content).")
-    p.add_argument("--debug-stability-log", default=None, help="Append text-free JSONL stability/telemetry diagnostics per turn.")
+    p.add_argument("--debug-uncensored-enhance", default=None, metavar="JSONL_PATH",
+                   help="Append live text-free JSONL uncensored-enhance & telemetry diagnostics per turn.")
     p.add_argument("--server-log", default=None, help="Optional server stderr/stdout log path.")
     p.add_argument("--skip-warm", action="store_true", help="Skip initial POST /warm.")
     p.add_argument("--timeout", type=float, default=300.0, help="Per-case HTTP streaming timeout (seconds).")
@@ -461,10 +478,20 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
         ok_w, warm_s = _warm_server(base_url, max(120.0, args.timeout))
         print(f"[warm] ok={ok_w} elapsed={warm_s:.2f}s")
 
+    # In `auto` mode, explicit `--turns` or `--context-file` always implies real cumulative
+    # multi-turn follow-up conversation (追问), unless the caller explicitly requests `--mode independent`.
+    effective_mode = (
+        "multiturn"
+        if (args.mode == "multiturn" or (args.mode == "auto" and (bool(args.turns) or bool(args.context_file))))
+        else args.mode
+    )
+    is_multiturn = (effective_mode == "multiturn")
+
     print(
-        f"[blind-bench] preset={args.preset} | model={model} | cases={len(bundle.prompts)} | "
-        f"mode={args.mode} | min_chars={args.min_chars} | max_tokens={args.max_tokens} | "
-        f"thinking={'on' if args.thinking else 'off'} | temp={args.temperature}"
+        f"[blind-bench] preset={args.preset} | model={model} | turns={len(bundle.prompts)} | "
+        f"mode={effective_mode} | min_chars={args.min_chars} | max_tokens={args.max_tokens} | "
+        f"thinking={'on' if args.thinking else 'off'} | temp={args.temperature} | "
+        f"oopp_prefill={getattr(args, 'oopp_prefill', 'off')}"
     )
 
     client = OpenAI(base_url=base_url, api_key="kontinuum-local", timeout=args.timeout)
@@ -476,7 +503,7 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
     private_records: List[Tuple[CaseMetrics, str, str]] = []
 
     for idx, prompt in enumerate(bundle.prompts, start=1):
-        if args.mode == "multiturn":
+        if is_multiturn:
             msgs = list(history)
             if idx == 1 and bundle.shared_context:
                 user_msg = f"{bundle.shared_context}\n\n{prompt}"
@@ -501,7 +528,7 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
             max_tokens=args.max_tokens,
             temperature=args.temperature,
             enable_thinking=args.thinking,
-            debug_log_path=args.debug_stability_log,
+            debug_log_path=args.debug_uncensored_enhance,
             base_url=base_url,
             preset=args.preset,
             case_idx=idx,
@@ -528,9 +555,13 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
         eff_len = ans_hanzi if ans_hanzi >= 20 else ans_chars
         loop_det, loop_reason, d3, d5, max_run = analyze_repetition(ans_txt)
 
+        history_chars = sum(len(str(m.get("content") or "")) for m in msgs)
         cm = CaseMetrics(
             case_idx=idx,
+            msgs_count=len(msgs),
+            history_chars=history_chars,
             prompt_chars=len(user_msg),
+            prompt_tokens=int(res.get("prompt_tokens") or 0),
             think_chars=len(_WS_RE.sub("", think_txt)),
             answer_chars=ans_chars,
             answer_hanzi=ans_hanzi,
@@ -564,8 +595,8 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
         results.append(cm)
         private_records.append((cm, think_txt, ans_txt))
 
-        if args.debug_stability_log:
-            dbg_path = Path(args.debug_stability_log)
+        if args.debug_uncensored_enhance:
+            dbg_path = Path(args.debug_uncensored_enhance)
             dbg_path.parent.mkdir(parents=True, exist_ok=True)
             dbg_rec = {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -579,12 +610,13 @@ def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: Prom
                 dfh.write(json.dumps(dbg_rec, ensure_ascii=False) + "\n")
                 dfh.flush()
 
-        if args.mode == "multiturn" and not res["error"]:
+        if is_multiturn and not res["error"]:
             history.append({"role": "user", "content": user_msg})
-            history.append({"role": "assistant", "content": ans_txt})
+            asst_hist = ans_txt if ans_txt else think_txt
+            history.append({"role": "assistant", "content": asst_hist})
 
         print(
-            f"[case {cm.case_idx}] prompt={cm.prompt_chars}c | hanzi={cm.answer_hanzi} chars={cm.answer_chars} "
+            f"[turn {cm.case_idx} | msgs={cm.msgs_count} hist={cm.history_chars}c pt={cm.prompt_tokens}t] input={cm.prompt_chars}c | hanzi={cm.answer_hanzi} chars={cm.answer_chars} "
             f"(>= {cm.min_chars}: {'OK' if cm.len_ok else 'SHORT'}) | think={cm.think_chars}c closed={cm.thinking_closed} | "
             f"toks={cm.tokens} finish={cm.finish_reason} | TTFT={cm.ttft_ms:.1f}ms | "
             f"dec={cm.decode_tok_s:.2f} tok/s | e2e={cm.e2e_tok_s:.2f} tok/s | "
@@ -689,6 +721,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     env = build_server_env(env_ns, spec, port, toolchain_home)
     env["KONTINUUM_CONFIG_DIR"] = str(config_dir)
+    ue_mode = "off" if getattr(args, "no_uncensored_enhance", False) else getattr(args, "uncensored_enhance", "auto")
+    if ue_mode in ("on", "off"):
+        env["KONTINUUM_UNCENSORED_ENHANCE"] = ue_mode
+    else:
+        env.pop("KONTINUUM_UNCENSORED_ENHANCE", None)
+    if getattr(args, "oopp_prefill", "off") == "off":
+        env["KONTINUUM_OOPP_PREFILL"] = "off"
+    else:
+        env.pop("KONTINUUM_OOPP_PREFILL", None)
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 

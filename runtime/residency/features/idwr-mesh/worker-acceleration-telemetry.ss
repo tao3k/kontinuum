@@ -57,14 +57,19 @@
   worker-collect-acceleration-json
   worker-decode-acceleration-json
   worker-set-live-causal-stats!
+  worker-set-live-bpat-stats!
   worker-accel-telemetry-fault-count
   reset-worker-accel-telemetry-fault-count!)
 
 (def %worker-accel-telem-faults (make-atomic-fxbox 0))
 (def %worker-live-causal-stats  (make-atomic-box #f))
+(def %worker-live-bpat-stats    (make-atomic-box #f))
 
 (def (worker-set-live-causal-stats! stats-alist) => :void
   (atomic-box-set! %worker-live-causal-stats stats-alist (memory-order release))
+  (void))
+(def (worker-set-live-bpat-stats! stats-alist) => :void
+  (atomic-box-set! %worker-live-bpat-stats stats-alist (memory-order release))
   (void))
 (def (worker-accel-telemetry-fault-count) => :fixnum
   (atomic-fxbox-ref %worker-accel-telem-faults (memory-order acquire)))
@@ -359,6 +364,11 @@
       (when (and (pair? cs) (pair? (car cs)))
         (hash-put! root "causal_anti_collapse"
           (hash ("d3_bp"   (%alist-ref cs 'rolling-d3-bp 10000))
+                ("r32_bp"  (%alist-ref cs 'recent32-d3-bp 10000))
+                ("echo_bp" (%alist-ref cs 'echo-rate-bp 0))
+                ("regime"  (symbol->string (%alist-ref cs 'regime 'healthy)))
+                ("margin"  (%alist-ref cs 'live-margin-nats 1.75))
+                ("excises" (%alist-ref cs 'excises-used 0))
                 ("debt"    (%alist-ref cs 'collapse-debt 0))
                 ("fuzzy"   (%alist-ref cs 'fuzzy-loops 0))
                 ("skel"    (%alist-ref cs 'skeleton-loops 0))
@@ -366,6 +376,16 @@
                 ("stalls"  (%alist-ref cs 'consec-stalls 0))
                 ("risk_m"  (%alist-ref cs 'risk-milli 0))
                 ("nov"     (%alist-ref cs 'novel-clauses 0))))))
+    (let ((bs (atomic-box-ref %worker-live-bpat-stats (memory-order acquire))))
+      (when (and (pair? bs) (pair? (car bs)))
+        (let ((tel (%alist-ref bs 'telemetry '())))
+          (hash-put! root "bpat_wave_solver"
+            (hash ("k_star"  (%alist-ref bs 'k-star 1))
+                  ("cutoff"  (%alist-ref bs 'cold-cutoff 2))
+                  ("active"  (%alist-ref bs 'active-k 0))
+                  ("epoch"   (%alist-ref bs 'plan-epoch 1))
+                  ("obs_deg" (and (%alist-ref bs 'obs-degraded? #f) #t))
+                  ("waves"   (%alist-ref tel 'waves 0)))))))
     (let ((rgp (active-idwr-runtime-module-plan)))
       (when (feature-module-plan? rgp)
         (hash-put! root "runtime_graph"

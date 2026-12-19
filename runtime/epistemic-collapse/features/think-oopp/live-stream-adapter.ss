@@ -92,33 +92,62 @@
           tk
           (sc (cdr xs) (fx- k 1)))))))
 
+(def (%tok-is-angle-tag? (tk : :fixnum) decode-fn) => :boolean
+  (let ((s (if (procedure? decode-fn) (decode-fn (list tk)) "")))
+    (and (string? s) (fx> (string-length s) 0) (char=? (string-ref s 0) #\<))))
+
+;; Model-blind extraction of `(vector open-think-tok close-toks prompt-opened-think?)`:
+;;   - Prompt-opened templates (Qwen3/4: `th-ids` ends with `<think>`, diff is `</think>`):
+;;     `prompt-opened-think? = #t`, `open = <think>`, `close = diff`.
+;;   - Model-opened templates (Gemma-4: `th-ids` ends with `<|turn>model\n`, `nt-ids` appends
+;;     `<|channel>thought\n<channel|>` so `diff` contains BOTH opening `<|channel>` and closing `<channel|>`):
+;;     `prompt-opened-think? = #f`, `open = <|channel>`, `close = (<channel|>)`.
 (def (%resolve-think-delims prog probe-chat-ids-fn decode-fn)
   (let ((hit (concurrent-table-ref +ect-close-delim-cache+ prog #f)))
-    (if (pair? hit)
+    (if (vector? hit)
       hit
-      (let ((pair-res
+      (let ((res
               (if (procedure? probe-chat-ids-fn)
                 (let ((th-ids (probe-chat-ids-fn #t))
                       (nt-ids (probe-chat-ids-fn #f)))
                   (if (and (list? th-ids) (list? nt-ids))
-                    (cons (%extract-open-think-tok th-ids nt-ids decode-fn)
-                          (ect-extract-close-think-tokens th-ids nt-ids))
-                    (cons -1 '())))
-                (cons -1 '()))))
-        (concurrent-table-set! +ect-close-delim-cache+ prog pair-res)
-        pair-res))))
+                    (let* ((raw-diff (ect-extract-close-think-tokens th-ids nt-ids))
+                           (tag-pos  (let lp ((xs raw-diff) (i 0) (acc '()))
+                                       (if (null? xs) (reverse acc)
+                                         (lp (cdr xs) (fx+ i 1)
+                                             (if (%tok-is-angle-tag? (:- (car xs) :fixnum) decode-fn)
+                                               (cons (cons i (:- (car xs) :fixnum)) acc)
+                                               acc))))))
+                      (if (fx>= (length tag-pos) 2)
+                        (let* ((first-p (car tag-pos))
+                               (last-p  (let lp ((ps tag-pos)) (if (null? (cdr ps)) (car ps) (lp (cdr ps)))))
+                               (otok    (:- (cdr first-p) :fixnum))
+                               (c-idx   (:- (car last-p) :fixnum))
+                               (ctoks   (let dr ((xs raw-diff) (k c-idx))
+                                          (if (or (null? xs) (fx<= k 0)) xs (dr (cdr xs) (fx- k 1))))))
+                          (vector otok ctoks #f))
+                        (vector (%extract-open-think-tok th-ids nt-ids decode-fn) raw-diff #t)))
+                    (vector -1 '() #t)))
+                (vector -1 '() #t))))
+        (concurrent-table-set! +ect-close-delim-cache+ prog res)
+        res))))
 
 (def (%core-needle (close-toks : :list) decode-fn) => :list
   (if (or (null? close-toks) (not (procedure? decode-fn)))
     close-toks
-    (let lp ((xs close-toks))
+    (let lp ((xs close-toks) (last-tag #f) (first-nws #f))
       (if (null? xs)
-        close-toks
+        (cond
+          (last-tag  (list last-tag))
+          (first-nws (list first-nws))
+          (else      close-toks))
         (let* ((tk (:- (car xs) :fixnum))
-               (s  (decode-fn (list tk))))
-          (if (and (%piece-ws-only? s) (pair? (cdr xs)))
-            (lp (cdr xs))
-            (list tk)))))))
+               (s  (decode-fn (list tk)))
+               (tag? (and (string? s) (fx> (string-length s) 0) (char=? (string-ref s 0) #\<)))
+               (nws? (not (%piece-ws-only? s))))
+          (lp (cdr xs)
+              (if tag? tk last-tag)
+              (if (and (not first-nws) nws?) tk first-nws)))))))
 
 (def (%rev-starts-with? (rev-toks : :list) (rev-needle : :list)) => :boolean
   (let lp ((a rev-toks) (b rev-needle))
@@ -155,8 +184,9 @@
    (min-think-floor   : :fixnum)
    (soft-think-budget : :fixnum)
    (max-think-budget  : :fixnum)
-   (think-tokens      : :fixnum)
-   (closed?           : :boolean)
+   (think-tokens         : :fixnum)
+   (prompt-opened-think? : :boolean)
+   (closed?              : :boolean)
    (force-close-req?  : :boolean)
    (trim-post-nl?     : :boolean)
    (last-tok          : :fixnum)
@@ -180,9 +210,10 @@
        reasoning-effort:     (effort : :fixnum := 0)) => ect-live-stream-guard
   (let* ((spec   (current-epistemic-collapse-think-oopp-spec))
          (abkl?  (and (.@ spec allow-think-bkl) #t))
-         (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (cons -1 '())))
-         (otok   (:- (car delims) :fixnum))
-         (ctoks  (cdr delims))
+         (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (vector -1 '() #t)))
+         (otok   (:- (vector-ref delims 0) :fixnum))
+         (ctoks  (vector-ref delims 1))
+         (p-open? (and (vector-ref delims 2) #t))
          (cndl   (if (pair? ctoks) (reverse (%core-needle ctoks decode-fn)) '()))
          (smax   (fxmax 0 (:- (.@ spec think-max-budget-tokens) :fixnum))))
     (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax)))
@@ -190,7 +221,7 @@
                      (make-certified-shortcircuit-think-policy (fxmax 32 mflr) (fxmax 3 mk)))))
         (make-ect-live-stream-guard
           prog think-enabled? abkl? caller-rank caller-rank
-          otok ctoks cndl mflr sbud hbud 0 (not think-enabled?) #f #f -1 '() tsess)))))
+          otok ctoks cndl mflr sbud hbud 0 p-open? (not think-enabled?) #f #f -1 '() tsess)))))
 
 ;; Apply initial phase-stratified certificate to `PreWiredExpertSlabDriver.`.
 (def (ect-stream-prepare-phase-cert! (g : ect-live-stream-guard)) => :fixnum
@@ -290,15 +321,28 @@
             (if (fx= (string-length eff) 0)
               (values 'drop #f "")
               (values 'content #f eff))))
-        ;; Currently in REASONING phase: drop redundant `<think>` or closing delimiter token!
-        (let ((closed-now? (ect-stream-observe-token! g tok-id piece low-entropy?)))
-          (cond
-            (closed-now?
-             (values 'drop #t ""))
-            ((and (fx>= otok 0) (fx= tok-id otok))
-             (values 'drop #f ""))
-            (else
-             (values 'reasoning #f piece))))))))
+        ;; Currently in REASONING phase: for model-opened templates (e.g. Gemma-4 where
+        ;; prompt ends at `<|turn>model\n`), if Token 0 is NOT `open-think-tok`, the model
+        ;; chose to answer directly without thinking — transition immediately to CONTENT!
+        (if (and (not s.prompt-opened-think?)
+                 (fx= s.think-tokens 0)
+                 (fx>= otok 0)
+                 (not (fx= tok-id otok))
+                 (not (%piece-ws-only? piece)))
+          (begin
+            (set! s.last-tok tok-id)
+            (set! s.closed? #t)
+            (set! s.force-close-req? #f)
+            (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))
+            (values 'content #t piece))
+          (let ((closed-now? (ect-stream-observe-token! g tok-id piece low-entropy?)))
+            (cond
+              (closed-now?
+               (values 'drop #t ""))
+              ((and (fx>= otok 0) (fx= tok-id otok))
+               (values 'drop #f ""))
+              (else
+               (values 'reasoning #f piece)))))))))
 
 ;; Execute ONE coalesced `R1` forced `</think>` close span (`gpu-prog-sync-forced-span!`),
 ;; snap `pdrv` atomically to `caller-rank`, and return `(values closed-last-tok n-emitted)`.

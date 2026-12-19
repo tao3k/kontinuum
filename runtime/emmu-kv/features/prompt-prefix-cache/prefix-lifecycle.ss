@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
+;;; Namespace: :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/prefix-lifecycle
 ;;;
 ;;; Prompt-Prefix-Cache Feature-Owned POO Policy for Longest-Prefix KV/GDN Reuse,
 ;;; Async Weight Prefetch Residency Budget, and Zero-Orphan Worker Process Lifecycle.
@@ -37,11 +37,18 @@
        (clen : :fixnum) (exact-slot-ok? : :boolean) (prefix-slot-ok? : :boolean)
        (mt-len : :fixnum) (mt-slot-ok? : :boolean)
        (live-ok? : :boolean) (live-kv-len : :fixnum) (live-lcp : :fixnum)
-       (has-rec? : :boolean))
+       (has-rec? : :boolean)
+       swa-slack: (swa-slack : :fixnum := 0))
   (if (and exact-slot-ok? (fx> clen 0) (fx= clen (fx- n-pids 1)))
     (values 'exact-slot clen)
     (let* ((live-ex? (and live-ok? (fx> live-lcp 0) (fx= live-lcp live-kv-len) (fx< live-lcp n-pids)))
-           (gqa-rw?  (and live-ok? (not has-rec?) (fx> live-lcp 0) (fx< live-lcp live-kv-len) (fx< live-lcp n-pids)))
+           ;; Circular SWA ring anti-aliasing guard: rewinding a circular SWA KV cache
+           ;; by `delta = live-kv-len - live-lcp >= swa-slack` would read future-overwritten
+           ;; ring slots and corrupt multi-turn attention. Fail closed to `'cold-reset`.
+           (swa-rw-ok? (or (fx<= swa-slack 0)
+                           (fx< (fx- live-kv-len live-lcp) swa-slack)))
+           (gqa-rw?  (and live-ok? (not has-rec?) swa-rw-ok?
+                          (fx> live-lcp 0) (fx< live-lcp live-kv-len) (fx< live-lcp n-pids)))
            (live-len (if (or live-ex? gqa-rw?) live-lcp 0))
            (live-tag (cond (live-ex? 'live-exact) (gqa-rw? 'gqa-rewind) (else 'cold-reset)))
            (mt-cand  (if (and mt-slot-ok? (fx> mt-len 0) (fx< mt-len n-pids)) mt-len 0))

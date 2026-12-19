@@ -35,7 +35,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         (only-in "./runtime-module-graph.ss"
-                 idwr-bpat-wave-solver-observe-wave!)
+                 active-idwr-bpat-wave-solver)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
@@ -73,6 +73,14 @@
                  active-serve-dynamical-stability-desc
                  active-serve-dynamical-stability-enabled?
                  active-serve-dynamical-stability-enabled-for-profile?)
+        (only-in :tao3k/kontinuum/runtime/config/features/policy-envelope/objects
+                 make-policy-field-spec
+                 create-policy-envelope-cell
+                 policy-envelope-lookup
+                 policy-envelope-register!)
+        (only-in :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/policy-spec
+                 CausalAntiCollapseSealedCore.
+                 +causal-sealed-json-keys+)
         (only-in :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
                  super32-layer-bank super32-layer-bank?
                  super32-layer-bank-has-admissible-layer?
@@ -83,7 +91,8 @@
                  exec-residency-current-decode-wave-admit?)
         "./full-rt-feature-assembly.ss"
         (only-in "./worker-acceleration-telemetry.ss"
-                 worker-set-live-causal-stats!))
+                 worker-set-live-causal-stats!
+                 worker-set-live-bpat-stats!))
 
 (export
   full-rt-wave-session-ensure!
@@ -113,6 +122,25 @@
 (def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
 (def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
 (def +full-rt-stability-bridge-cache+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (%full-rt-ensure-bpat-solver! prog)
+  (and prog (active-idwr-bpat-wave-solver)))
+
+(def (%full-rt-refresh-bpat-plan! prog slv (last-n-acc : :fixnum)) => :void
+  (when slv
+    (let* ((bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
+           (acc-m (fxmax 1000 (fx* (fxmax 1 last-n-acc) 1000))))
+      ((.@ bf solve-plan!)
+       slv
+       (* 16 1024 1024 1024)       ;; wired UMA budget baseline
+       (* 128 1024 1024)           ;; shared dense spine bytes/wave
+       (* 64 1024 1024)            ;; incremental KV/activation bytes per concurrent wave
+       (* 6 1024 1024)             ;; cold expert slice bytes
+       (lambda (k) (fxmin 128 (fx* k 8)))
+       (lambda (_k) acc-m)
+       64)
+      (worker-set-live-bpat-stats! ((.@ bf stats) slv))))
+  (void))
 
 (def (full-rt-wave-session-release! prog) => :void
   (when prog
@@ -321,6 +349,26 @@
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (dflash-block-engine? df)
       (dflash-engine-clear-telemetry! df)))
+  (void))
+
+(def (%ensure-causal-policy-envelope-registered!)
+  (unless (policy-envelope-lookup 'causal-anti-collapse)
+    (let* ((cac    (.@ FullRtWorkerFeatures. causal-anti-collapse))
+           (tuples ((.@ cac tunable-field-tuples)))
+           (specs  (map (lambda (t)
+                          (make-policy-field-spec
+                            (car t) (cadr t) (caddr t) (cadddr t) (car (cddddr t))))
+                        tuples))
+           (cell   (create-policy-envelope-cell
+                     'causal-anti-collapse
+                     specs
+                     +causal-sealed-json-keys+
+                     CausalAntiCollapseSealedCore.
+                     on-change: (lambda (al)
+                                  (let ((ht (make-hash-table)))
+                                    (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) al)
+                                    ((.@ cac apply-json-patch!) ht))))))
+      (policy-envelope-register! cell)))
   (void))
 
 (def (%make-live-mtp-slot rt prog)
@@ -564,6 +612,8 @@
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
          (cgov  (and stab ((.@ cac create-session) in-think?)))
+         (bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
+         (bslv  (%full-rt-ensure-bpat-solver! prog))
          (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
          (forced-closed?    #f)
@@ -602,15 +652,20 @@
             (fls! ws)
             (when ((.@ jl trace-jit?) tjb-opt)
               ((.@ jl trace-jit-flush-tail!) tjb-opt))
-            (when (fx> waves 0)
-              (idwr-bpat-wave-solver-observe-wave!
-                0 0 0 0 0 0 (fxquotient (fx* (fxmax 1 emitted) 1000) (fxmax 1 waves)) 64))
+            (when (and bslv (fx> waves 0))
+              (worker-set-live-bpat-stats! ((.@ bf stats) bslv)))
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
             (when (and s32b (fx>= pos 1024)
                        (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
               (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
+            (when bslv ((.@ bf enter-wave!) bslv))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+              (when bslv
+                ((.@ bf leave-wave!) bslv)
+                ((.@ bf record-telemetry!) bslv 0 0 0 (fxmax 0 n-acc) 0 0 (fx* (fxmax 0 n-acc) 1000) 64)
+                (when (fx= (fxand waves 15) 0)
+                  (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc))))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (begin
                   (fls! ws)
@@ -657,17 +712,27 @@
                                                         (p  (and (pair? st) (assq 'last-wave-min-margin st))))
                                                    (if (and p (real? (cdr p))) (exact->inexact (cdr p)) -1.0))
                                                  -1.0))
+                                       (cur-kv (:- (gpu-prog-pos prog) :fixnum))
+                                       ;; Live unbuffered SSE streams CANNOT rewind already-emitted tokens
+                                       ;; without duplicating streamed text; KV rollback stays scoped strictly
+                                       ;; to un-emitted speculative drafts (`n-acc - cap-n`) before `emit-token!`.
+                                       (can-ex? #f)
                                        (cverd  (and cgov ((.@ cac step-wave!) cgov (or per? rec?) hard? uniq16 att-tk
-                                                          silicon-min-margin: sil-mm)))
+                                                          silicon-min-margin: sil-mm
+                                                          cur-kv-pos: cur-kv
+                                                          can-excise?: can-ex?)))
                                        (c-stag?  (and cverd ((.@ cac verdict-stagnant?) cverd)))
                                        (c-skel?  (and cverd ((.@ cac verdict-skeleton-loop?) cverd)))
                                        (c-close? (and cverd ((.@ cac verdict-close-think?) cverd)))
                                        (c-hstop? (and cverd ((.@ cac verdict-unrecoverable-stop?) cverd)))
+                                       (c-exc-p  (if cverd ((.@ cac verdict-excise-to-pos) cverd) -1))
                                        (c-delta  (if cverd ((.@ cac verdict-damping-delta) cverd) 14.0))
                                        (c-dtoks  (if cverd ((.@ cac verdict-active-damped-toks) cverd) '()))
                                        (c-sub    (if cverd ((.@ cac verdict-subspace-ban-toks) cverd) '()))
                                        (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
                                        (_pub-cs  (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
+                                       (_reg-pe  (when (and cgov (fx= emitted 0))
+                                                   (%ensure-causal-policy-envelope-registered!)))
                                        (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
                                        (spec0  (fxmax 0 (fx- n-acc 1)))
                                        (esc-n0 esc-used)
@@ -711,12 +776,15 @@
                                   (when (and veto? (fx> (fx- n-acc cap-n) 0))
                                     ;; Rewind observer in lockstep with KV/DFlash so dropped tokens never cascade.
                                     ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
-                                  (if (or esc? (pair? c-sub))
+                                  ;; Hard escape directive runs ONLY on confirmed stagnation (`esc?`),
+                                  ;; NEVER on gentle `'pre-collapse-tendency` suffix echoes (`not esc?`),
+                                  ;; which route cleanly to soft proportional damping (`pb-set-soft-ban-toks!`).
+                                  (if esc?
                                     (let* ((base-ban (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
                                            (ng-esc   ((.@ cjkf ngram-breaker-tokens) cobs))
                                            (b1       (if (pair? ng-esc) (append base-ban ng-esc) base-ban))
                                            (b2       (if (pair? c-dtoks) (append b1 c-dtoks) b1))
-                                           ;; Merge multi-token subspace attractor core (strictly excluding EOS & close-think).
+                                           ;; Merge exact suffix-echo tokens (strictly excluding EOS & close-think).
                                            (b3       (if (pair? c-sub)
                                                        (let filt ((xs c-sub) (acc-b b2))
                                                          (if (null? xs)
@@ -746,10 +814,8 @@
                                         (set! forced-closed? #t))
                                       ;; Adaptive basin-depth continuous repulsion (`delta` up to 14.0 nats, non-EOS safe).
                                       ((.@ jl pb-set-escape-directive!) ws ban-l eff-ttl ftok eff-d))
-                                    ;; Proactive 4-gram induction-head + horizon ring + axiom-conditioned decaying
-                                    ;; repulsion (`7.5` nats for confirmed repeating 4-grams/horizon hits so
-                                    ;; multi-token `4.5..7.0`-nat attractors break before turning into period loops;
-                                    ;; strictly `0.0` on healthy non-repeating prose).
+                                    ;; Proactive 4-gram induction-head + horizon ring + pre-collapse suffix-echo
+                                    ;; soft repulsion (strictly excluding EOS & close-think; ZERO on healthy prose).
                                     (begin
                                       (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
                                       (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
@@ -757,7 +823,18 @@
                                              (s0     (cond ((null? hr-ban) ng-ban)
                                                            ((null? ng-ban) hr-ban)
                                                            (else (append ng-ban hr-ban))))
-                                             (all-sb (if (pair? c-dtoks) (append c-dtoks s0) s0))
+                                             (s1     (if (pair? c-sub)
+                                                       (let filt ((xs c-sub) (acc-b s0))
+                                                         (if (null? xs)
+                                                           acc-b
+                                                           (let ((tk (car xs)))
+                                                             (if (or (memv tk eos-ids)
+                                                                     (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
+                                                                     (memv tk acc-b))
+                                                               (filt (cdr xs) acc-b)
+                                                               (filt (cdr xs) (cons tk acc-b))))))
+                                                       s0))
+                                             (all-sb (if (pair? c-dtoks) (append c-dtoks s1) s1))
                                              (s-del  (if (pair? s0)
                                                        (flmax 7.5 c-delta)
                                                        c-delta)))
@@ -765,14 +842,21 @@
                                           ((.@ jl pb-set-soft-ban-toks!) ws all-sb s-del)))))
                                   (when (fx> cap-n 1)
                                     ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
-                                  (when veto?
+                                  (when (or veto? (fx>= c-exc-p 0))
                                     (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
                                            (drop  (fx- n-acc cap-n))
-                                           (tgt-p (if (and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
-                                                    (let ((np (fxmax 0 (fx- cur-p drop))))
-                                                      (gpu-prog-set-pos! prog np)
-                                                      np)
-                                                    cur-p)))
+                                           (tgt-p (cond
+                                                    ;; Clean-history KV excise: rewind looping tail before corruption!
+                                                    ((and (fx>= c-exc-p 0)
+                                                          (not (gpu-prog-has-recurrent? prog))
+                                                          (fx< c-exc-p cur-p))
+                                                     (gpu-prog-set-pos! prog c-exc-p)
+                                                     c-exc-p)
+                                                    ((and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
+                                                     (let ((np (fxmax 0 (fx- cur-p drop))))
+                                                       (gpu-prog-set-pos! prog np)
+                                                       np))
+                                                    (else cur-p))))
                                       (when (dflash-block-engine? df)
                                         (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
                                   (values cap-n stop?)))))

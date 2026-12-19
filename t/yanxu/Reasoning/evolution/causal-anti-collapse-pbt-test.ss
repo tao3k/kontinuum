@@ -18,7 +18,10 @@
         (rename-in :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/interface
                    (Feature CausalAntiCollapseFeature))
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
-                 FullRtWorkerFeatures. full-rt-feature-enabled?))
+                 FullRtWorkerFeatures. full-rt-feature-enabled?)
+        :tao3k/kontinuum/runtime/config/features/policy-envelope/objects
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.))
 
 (export causal-anti-collapse-pbt-test)
 
@@ -176,4 +179,88 @@
       (check (object? CausalAntiCollapseFeature) => #t)
       (check (full-rt-feature-enabled? 'causal-anti-collapse) => #t)
       (check (object? (.@ FullRtWorkerFeatures. causal-anti-collapse)) => #t)
-      (check (.@ (.@ FullRtWorkerFeatures. causal-anti-collapse) zero-extra-gpu-waves?) => #t))))
+      (check (.@ (.@ FullRtWorkerFeatures. causal-anti-collapse) zero-extra-gpu-waves?) => #t))
+
+    (test-case "exact suffix-echo precision never bans high-frequency non-echo function words"
+      (let ((s (create-causal-anti-collapse-session #f)))
+        ;; Feed 40 tokens where token `99` (like CJK `的`/`，`) appears 10 times with unique neighbors!
+        (let lp ((i 0))
+          (when (fx< i 10)
+            (causal-anti-collapse-observe-token! s (fx+ 1000 (fx* i 3)))
+            (causal-anti-collapse-observe-token! s (fx+ 1001 (fx* i 3)))
+            (causal-anti-collapse-observe-token! s 99)
+            (causal-anti-collapse-observe-token! s (fx+ 1002 (fx* i 3)))
+            (lp (fx+ i 1))))
+        ;; Non-echo frequent token `99` MUST NOT be banned!
+        (let ((bans (causal-anti-collapse-extract-suffix-echo-bans s min-suffix-len: 3)))
+          (check (not (memv 99 bans)) => #t))
+        ;; Now feed an exact 3-token suffix match `(1000 1001 99)` -> exact echo continuation `1002` IS caught!
+        (causal-anti-collapse-observe-token! s 1000)
+        (causal-anti-collapse-observe-token! s 1001)
+        (causal-anti-collapse-observe-token! s 99)
+        (let ((bans2 (causal-anti-collapse-extract-suffix-echo-bans s min-suffix-len: 3)))
+          (check (and (memv 1002 bans2) #t) => #t))))
+
+    (test-case "recent-32 liveness gate eliminates stale 96-token sliding-window false truncation"
+      (check (causal-next-collapse-debt 10 #f #f #f 3600 (current-causal-anti-collapse-policy) recent32-d3-bp: 7600) => 10)
+      (check (causal-next-collapse-debt 10 #f #f #t 3600 (current-causal-anti-collapse-policy) recent32-d3-bp: 7600) => 8)
+      (check (causal-liveness-hard-stop? #f 30 18 7600) => #f)
+      (check (causal-next-collapse-debt 10 #f #f #f 3200 (current-causal-anti-collapse-policy) recent32-d3-bp: 3200) => 12)
+      (check (causal-liveness-hard-stop? #f 18 18 3200) => #t)
+      (check (causal-liveness-hard-stop? #t 30 18 3200) => #f))
+
+    (test-case "pre-collapse tendency self-adapts while coherent and revokes LLM JSON patch on collapse"
+      (causal-policy-reset-default!)
+      (check (causal-classify-regime 6800 6600 2800 1200) => 'pre-collapse-tendency)
+      (check (causal-classify-regime 3400 3200 4000 2000) => 'collapsed)
+      (check (causal-classify-regime 8400 8500 500 0) => 'healthy)
+      ;; Collapsed model (`d3=3400 < 5500`) is mathematically revoked from applying LLM JSON patches
+      (let-values (((ok? rsn) (causal-policy-apply-coherent-json-patch! "{\"damping_margin_nats\": 3.0}" 3400 3200)))
+        (check ok? => #f)
+        (check rsn => 'coherence-gate-revoked))
+      ;; Coherent pre-collapse model (`d3=6800 >= 5500`) CAN adjust bounded Tier-1 knobs
+      (let-values (((ok2? rsn2) (causal-policy-apply-coherent-json-patch! "{\"damping_margin_nats\": 2.75}" 6800 6600)))
+        (check ok2? => #t)
+        (check rsn2 => 'accepted))
+      ;; Online bounded self-adaptation stays strictly inside [0.5, 4.0]
+      (let ((m1 (causal-policy-self-adapt-margin 3.8 'pre-collapse-tendency))
+            (m2 (causal-policy-self-adapt-margin 3.5 'healthy)))
+        (check (and (fl>= m1 0.5) (fl<= m1 4.0)) => #t)
+        (check (fl< m2 3.5) => #t))
+      (causal-policy-reset-default!))
+
+    (test-case "Runtime.config policy-envelope LALR(1) flat-JSON gate, atomic rollback & declarative HTTP route"
+      (let* ((pe (.@ IdwrMeshGatewayFeatures. policy-envelope))
+             (cell (create-policy-envelope-cell
+                     'test-pbt-envelope
+                     (list (make-policy-field-spec "damping_margin_nats" 'flonum 0.5 4.0 1.75)
+                           (make-policy-field-spec "subspace_ttl_waves"  'fixnum 1   6   3))
+                     '("hard_max_delta_nats" "eos_escape_excluded")
+                     CausalAntiCollapseSealedCore.)))
+        (policy-envelope-register! cell)
+        ;; Valid flat JSON accepted via compiled `:gerbil-parser` LALR(1) grammar
+        (let-values (((ok1? _r1) (policy-envelope-cell-apply-json-patch! cell "{\"damping_margin_nats\": 2.5}")))
+          (check ok1? => #t)
+          (check (policy-envelope-cell-gen cell) => 1))
+        ;; Nested object, array, duplicate key, sealed key, and coherence revocation all rejected fail-closed
+        (let-values (((ok2? _r2) (policy-envelope-cell-apply-json-patch! cell "{\"damping_margin_nats\": {\"bad\": 1}}")))
+          (check ok2? => #f))
+        (let-values (((ok3? r3) (policy-envelope-cell-apply-json-patch! cell "{\"damping_margin_nats\": 1.5, \"damping_margin_nats\": 2.0}")))
+          (check ok3? => #f)
+          (check r3 => 'duplicate-json-key))
+        (let-values (((ok4? r4) (policy-envelope-cell-apply-json-patch! cell "{\"hard_max_delta_nats\": 99.0}")))
+          (check ok4? => #f)
+          (check r4 => 'sealed-key-forbidden))
+        (let-values (((ok5? r5) (policy-envelope-cell-apply-json-patch! cell "{\"subspace_ttl_waves\": 4}" coherence-ok?: #f)))
+          (check ok5? => #f)
+          (check r5 => 'coherence-gate-revoked))
+        ;; Atomic rollback restores exact prior snapshot with monotonic generation
+        (let-values (((ok-rb? al-rb) (policy-envelope-cell-rollback! cell)))
+          (check ok-rb? => #t)
+          (check (policy-envelope-cell-gen cell) => 2)
+          (check (= (cdr (assoc "damping_margin_nats" al-rb)) 1.75) => #t))
+        ;; Pure declarative HTTP feature dispatch serves `/v1/admin/policy-envelope/*`
+        (let ((r-get ((.@ pe try-http-route!) "GET" "/v1/admin/policy-envelope/test-pbt-envelope/tunable" "")))
+          (check (pair? r-get) => #t)
+          (check (car r-get) => "200 OK")
+          (check (hash-get (cdr r-get) "ok") => #t))))))

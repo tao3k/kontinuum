@@ -9,6 +9,6 @@
   "spm-clean": true,
   "default-softcap": 30.0,
   "chat-template": "gemma4-turn",
-  "template-tokens": [105, 106, 100, 101, 107],
+  "template-tokens": [105, 106, 100, 101, 107, 98],
   "eos-ids": [1, 106]
 }

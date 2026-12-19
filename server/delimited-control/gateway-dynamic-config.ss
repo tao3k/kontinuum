@@ -39,6 +39,8 @@
                  adaptive-actor-pool-stop-in-box!
                  adaptive-actor-pool-summary-from-box
                  adaptive-actor-pool-dispatch-from-box!)
+        (only-in :tao3k/kontinuum/runtime/config/features/policy-envelope/objects
+                 policy-envelope-try-http-route!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join!))
 
 (export
@@ -384,6 +386,8 @@
   (let-values (((method path) (%parse-request-line-method-path rl)))
     (if (not (or (and (fx>= (string-length path) 16)
                       (string=? (substring path 0 16) "/v1/admin/config"))
+                 (and (fx>= (string-length path) 26)
+                      (string=? (substring path 0 26) "/v1/admin/policy-envelope/"))
                  (and (fx>= (string-length path) 21)
                       (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
       #f
@@ -392,7 +396,8 @@
           (cons "403 Forbidden"
                 (hash ("ok" #f)
                       ("error" "admin_required")))
-          (or (runtime-graph-admin-try-http-route! gw method path body)
+          (or (policy-envelope-try-http-route! method path (if (string? body) body ""))
+              (runtime-graph-admin-try-http-route! gw method path body)
               (let ((rt  (and (object? gw) (.has? gw dynamic-config) (.@ gw dynamic-config)))
                     (cfg (%cfg-feature)))
                 (if (not ((.@ cfg dynamic-config-runtime?) rt))

@@ -196,7 +196,8 @@
       +packstore-ab-rotation
       +protocol-registry
       +kv-scope
-      +graph-kv-session)
+      +graph-kv-session
+      +prompt-prefix-cache)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -206,7 +207,8 @@
       +org-gql-jump-materializer
       +silicon-pyramidal-bridge)
     (config
-      +governed-reload)
+      +governed-reload
+      +policy-envelope)
     (evolution
       +probationary-distiller)
     (epistemic-attention)
@@ -272,7 +274,6 @@
       +manifest-converged-topology
       +scheme-pure-boundary
       +lineage-session
-      +prompt-prefix-cache
       +kv-slice-worker
       +kv-tiering
       +kv-disk-store

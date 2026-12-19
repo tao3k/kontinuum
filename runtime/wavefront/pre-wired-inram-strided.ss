@@ -266,7 +266,8 @@
                (lin?   (and (gpu-program-last-plan-linear? prog) #t)))
           (list tag B op-start op-end lm? akb fl-root fl-spec kmin comp? save-r gdn-ro lin?
                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
-                (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
+                (if lm? (graph-tape-encoder-shortlist-buf-id enc) -1)
+                (if lm? (graph-tape-encoder-shortlist-len enc) 0)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
                 tokb planb mtmp ooppb bk-buf))))))
 

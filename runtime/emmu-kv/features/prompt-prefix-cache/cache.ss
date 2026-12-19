@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache Backed by `Std.Cache`
-;;; & `Std.Telemetry` (`runtime/residency/features/prompt-prefix-cache/cache.ss`).
+;;; & `Std.Telemetry` (`runtime/emmu-kv/features/prompt-prefix-cache/cache.ss`).
 ;;;
 ;;; Eliminates redundant 96-layer short-prompt prefill on `tpb=64` models where
 ;;; prompts `< 64` tokens (or unaligned tails `plen % 64 != 0`) cannot enter the

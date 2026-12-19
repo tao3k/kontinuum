@@ -13,9 +13,9 @@
         :tao3k/kontinuum/runtime/residency/features/lineage-session/types
         :tao3k/kontinuum/runtime/residency/features/lineage-session/session
         :tao3k/kontinuum/runtime/residency/features/lineage-session/objects
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/types
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/objects
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/types
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/objects
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller)
 

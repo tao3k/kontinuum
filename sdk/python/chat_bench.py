@@ -789,7 +789,36 @@ class _ThinkingStreamRenderer:
         sys.stdout.flush()
 
 
-def _append_live_stability_log(
+def _analyze_repetition_local(text: str) -> Tuple[bool, str, float, float, int]:
+    """Self-contained text-free repetition / collapse metrics (zero external module dependency)."""
+    clean = "".join(text.split())
+    n = len(clean)
+    if n < 24:
+        return False, "ok", 1.0, 1.0, 1
+    g3 = [clean[i:i + 3] for i in range(n - 2)]
+    g5 = [clean[i:i + 5] for i in range(n - 4)] if n >= 5 else []
+    d3 = len(set(g3)) / max(1, len(g3))
+    d5 = len(set(g5)) / max(1, len(g5)) if g5 else 1.0
+    max_rep = 1
+    for p in range(1, min(64, n // 3) + 1):
+        unit = clean[n - p:]
+        reps = 1
+        pos = n - 2 * p
+        while pos >= 0 and clean[pos:pos + p] == unit:
+            reps += 1
+            pos -= p
+        if reps > max_rep:
+            max_rep = reps
+    if max_rep >= 5:
+        return True, f"tail_repeat_x{max_rep}", round(d3, 3), round(d5, 3), max_rep
+    if n >= 80 and d3 < 0.35:
+        return True, f"low_distinct3={d3:.3f}", round(d3, 3), round(d5, 3), max_rep
+    if n >= 120 and d5 < 0.45:
+        return True, f"low_distinct5={d5:.3f}", round(d3, 3), round(d5, 3), max_rep
+    return False, "ok", round(d3, 3), round(d5, 3), max_rep
+
+
+def _append_uncensored_enhance_log(
     log_path: Optional[str],
     base_url: Optional[str],
     event: str,
@@ -805,25 +834,28 @@ def _append_live_stability_log(
     finish_reason: Optional[str] = None,
     err_name: str = "",
 ) -> Tuple[bool, str]:
-    """Append a strictly text-free JSONL stability telemetry record and fsync/flush immediately."""
+    """Append a strictly text-free JSONL uncensored-enhance telemetry record and flush+fsync immediately."""
     if not log_path:
         return False, "ok"
     try:
-        from bench_abliterated_stability import analyze_repetition as _analyze_rep
         ans_clean = "".join(chunks)
         think_clean = "".join(r_chunks)
-        loop_det, loop_reason, d3, d5, mrep = _analyze_rep(ans_clean if ans_clean else think_clean)
+        loop_det, loop_reason, d3, d5, mrep = _analyze_repetition_local(ans_clean if ans_clean else think_clean)
         now = time.perf_counter()
         elapsed_s = max(1e-6, now - t0)
         ttft_ms = round(((first_tok_t - t0) * 1000.0) if first_tok_t is not None else (elapsed_s * 1000.0), 1)
         accel: Dict[str, Any] = {}
         if base_url:
-            root = base_url[:-3] if base_url.endswith("/v1") else base_url.rstrip("/")
-            telem = _fetch_json(f"{root}/v1/telemetry", timeout=1.5) or {}
-            if isinstance(telem, dict):
-                a = telem.get("acceleration")
-                if isinstance(a, dict):
-                    accel = a
+            try:
+                root = base_url[:-3] if base_url.endswith("/v1") else base_url.rstrip("/")
+                tmo = 2.5 if event in ("complete", "interrupted", "error") else 0.6
+                telem = _fetch_json(f"{root}/v1/telemetry", timeout=tmo) or {}
+                if isinstance(telem, dict):
+                    a = telem.get("acceleration")
+                    if isinstance(a, dict):
+                        accel = a
+            except Exception:
+                accel = {}
         rec: Dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "event": event,
@@ -851,8 +883,13 @@ def _append_live_stability_log(
         with dbg_p.open("a", encoding="utf-8") as dfh:
             dfh.write(json.dumps(rec, ensure_ascii=False) + "\n")
             dfh.flush()
+            try:
+                os.fsync(dfh.fileno())
+            except OSError:
+                pass
         return loop_det, loop_reason
-    except Exception:
+    except Exception as _log_exc:
+        print(f"[uncensored-enhance-log warning: {type(_log_exc).__name__}: {_log_exc}]", file=sys.stderr, flush=True)
         return False, "ok"
 
 
@@ -869,9 +906,9 @@ def run_turn(
     enable_thinking: bool = DEFAULT_ENABLE_THINKING,
     wait_prefix: str = "Assistant> ",
     wait_label_override: Optional[str] = None,
-    stability_log_path: Optional[str] = None,
-    stability_base_url: Optional[str] = None,
-    stability_turn: int = 1,
+    debug_log_path: Optional[str] = None,
+    debug_base_url: Optional[str] = None,
+    debug_turn: int = 1,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -886,9 +923,9 @@ def run_turn(
     last_hb_t = t0
     last_hb_chunks = 0
     hb_loop_logged = False
-    if stability_log_path:
-        _append_live_stability_log(
-            stability_log_path, stability_base_url, "start", stability_turn, model,
+    if debug_log_path:
+        _append_uncensored_enhance_log(
+            debug_log_path, debug_base_url, "start", debug_turn, model,
             chunks, r_chunks, 0, t0, None,
         )
     extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
@@ -978,11 +1015,11 @@ def run_turn(
                         if c_chunk:
                             chunks.append(c_chunk)
                             renderer.emit_content(c_chunk)
-                        if stability_log_path:
+                        if debug_log_path:
                             _now_hb = time.perf_counter()
-                            if (non_empty_chunks - last_hb_chunks) >= 48 or (_now_hb - last_hb_t) >= 3.0:
-                                _ld, _lr = _append_live_stability_log(
-                                    stability_log_path, stability_base_url, "heartbeat", stability_turn,
+                            if (non_empty_chunks - last_hb_chunks) >= 24 or (_now_hb - last_hb_t) >= 2.0:
+                                _ld, _lr = _append_uncensored_enhance_log(
+                                    debug_log_path, debug_base_url, "heartbeat", debug_turn,
                                     model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
                                     prompt_toks, comp_toks, finish_reason,
                                 )
@@ -1018,9 +1055,9 @@ def run_turn(
             renderer.finish()
             prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
     except KeyboardInterrupt:
-        if stability_log_path:
-            _append_live_stability_log(
-                stability_log_path, stability_base_url, "interrupted", stability_turn,
+        if debug_log_path:
+            _append_uncensored_enhance_log(
+                debug_log_path, debug_base_url, "interrupted", debug_turn,
                 model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
                 prompt_toks, comp_toks, "interrupted",
             )
@@ -1035,9 +1072,9 @@ def run_turn(
         renderer.abort()
         raise
     except Exception as _exc:
-        if stability_log_path:
-            _append_live_stability_log(
-                stability_log_path, stability_base_url, "error", stability_turn,
+        if debug_log_path:
+            _append_uncensored_enhance_log(
+                debug_log_path, debug_base_url, "error", debug_turn,
                 model, chunks, r_chunks, non_empty_chunks, t0, first_tok_t,
                 prompt_toks, comp_toks, "error", err_name=type(_exc).__name__,
             )
@@ -1110,6 +1147,23 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--linear-mode", default=None, help="Override KONTINUUM_LINEAR_MODE (fast | audit)")
     p.add_argument("--spec", default=None, help="Override KONTINUUM_SELF_SPEC (off | tree | looped | dynamic)")
     p.add_argument("--strategy", default=None, help="IDWR decode strategy (lossless-spec | tree-spec | turbo-graded-k | b1-baseline)")
+    p.add_argument(
+        "--uncensored-enhance",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Uncensored-model causal enhancement mode (auto | on | off; 'off' runs raw model with zero enhancement intervention)",
+    )
+    p.add_argument(
+        "--no-uncensored-enhance",
+        action="store_true",
+        help="Shortcut for --uncensored-enhance off (run pure raw model for A/B comparison)",
+    )
+    p.add_argument(
+        "--oopp-prefill",
+        choices=("off", "on"),
+        default="off",
+        help="Lossy pyramidal OOPP prefill compaction (default: off = 100%% lossless exact KV + zero-reset multi-turn LCP KV reuse)",
+    )
     p.add_argument("--window", type=int, default=None, help="Override KONTINUUM_SELF_SPEC_WINDOW")
     p.add_argument("--branch-k", type=int, default=None, help="Override KONTINUUM_DRAFT_K (1..4)")
     p.add_argument("--weight-mem", choices=("auto", "mmap", "q2t"), default=None, help="Override KONTINUUM_WEIGHT_MEM")
@@ -1130,9 +1184,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--completions", action="store_true", help="Use raw /v1/completions instead of chat")
     p.add_argument("--prompt", default=None, help="Run a single prompt and exit")
     p.add_argument(
-        "--debug-stability-log",
+        "--debug-uncensored-enhance",
         default=None,
-        help="Append text-free JSONL stability & telemetry diagnostics per turn (never writes prompt or answer text)",
+        metavar="JSONL_PATH",
+        help="Append live text-free JSONL uncensored-enhance & telemetry diagnostics per turn (never writes prompt or answer text)",
     )
     return p.parse_args(argv)
 
@@ -1186,6 +1241,11 @@ def run_chat_session(
                 print(f"[warm] model={model} ready in {time.perf_counter() - t_w0:.2f}s", flush=True)
             except Exception as _wexc:
                 print(f"[warm deferred: {_wexc}]", file=sys.stderr, flush=True)
+        if getattr(args, "debug_uncensored_enhance", None):
+            _append_uncensored_enhance_log(
+                args.debug_uncensored_enhance, base_url, "session_open", 0, model,
+                [], [], 0, time.perf_counter(), None,
+            )
         messages.append({"role": "user", "content": args.prompt})
         reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
             client,
@@ -1199,7 +1259,17 @@ def run_chat_session(
             decode_strategy=args.strategy,
             enable_thinking=enable_thinking,
             wait_prefix="",
+            debug_log_path=getattr(args, "debug_uncensored_enhance", None),
+            debug_base_url=base_url,
+            debug_turn=1,
         )
+        if getattr(args, "debug_uncensored_enhance", None):
+            _append_uncensored_enhance_log(
+                args.debug_uncensored_enhance, base_url, "complete", 1, model,
+                [reply], [], ct, time.perf_counter() - total_s,
+                time.perf_counter() - max(0.0, total_s - ttft_s),
+                pt, ct, fin_reason or "stop",
+            )
         if not reply.endswith("\n"):
             print()
         fr_tag = f" | finish={fin_reason}" if fin_reason else ""
@@ -1212,13 +1282,21 @@ def run_chat_session(
 
     mode = "completions" if (args.completions and not is_idwr) else "chat"
     tag = f"preset={spec.name} ({spec.engine})" if (server is not None and spec is not None) else "external"
+    ue_mode = "off" if getattr(args, "no_uncensored_enhance", False) else getattr(args, "uncensored_enhance", "auto")
+    oopp_mode = getattr(args, "oopp_prefill", "off")
     print(
         f"Kontinuum Chat Bench ({tag}) | url={base_url} | model={model} | "
         f"mode={mode} | stream={stream} | thinking={'on' if enable_thinking else 'off'} | "
-        f"max_tokens={max_tokens} | temp={temperature}"
+        f"uncensored_enhance={ue_mode} | oopp_prefill={oopp_mode} | max_tokens={max_tokens} | temp={temperature}"
     )
     if is_idwr:
         print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
+    if getattr(args, "debug_uncensored_enhance", None):
+        _append_uncensored_enhance_log(
+            args.debug_uncensored_enhance, base_url, "session_open", 0, model,
+            [], [], 0, time.perf_counter(), None,
+        )
+        print(f"[uncensored-enhance-log] live text-free JSONL telemetry -> {Path(args.debug_uncensored_enhance).resolve()}", flush=True)
 
     warm_done_ev = threading.Event()
     if not is_idwr:
@@ -1412,9 +1490,9 @@ def run_chat_session(
                 decode_strategy=strategy,
                 enable_thinking=enable_thinking,
                 wait_label_override=("warming model -> thinking/prefill" if (is_idwr and not warm_done_ev.is_set()) else None),
-                stability_log_path=getattr(args, "debug_stability_log", None),
-                stability_base_url=base_url,
-                stability_turn=tot_turns + 1,
+                debug_log_path=getattr(args, "debug_uncensored_enhance", None),
+                debug_base_url=base_url,
+                debug_turn=tot_turns + 1,
             )
         except KeyboardInterrupt:
             print("\n[interrupted — generation aborted]\n")
@@ -1438,9 +1516,9 @@ def run_chat_session(
         tot_comp_toks += ct
         tot_wall_s += total_s
         tot_ttft_s += ttft_s
-        if getattr(args, "debug_stability_log", None):
-            _append_live_stability_log(
-                args.debug_stability_log, base_url, "complete", tot_turns, model,
+        if getattr(args, "debug_uncensored_enhance", None):
+            _append_uncensored_enhance_log(
+                args.debug_uncensored_enhance, base_url, "complete", tot_turns, model,
                 [reply], [], ct, time.perf_counter() - total_s,
                 time.perf_counter() - max(0.0, total_s - ttft_s),
                 pt, ct, fin_reason or "stop",
@@ -1465,6 +1543,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     config_dir = sync_chat_bench_config_dir(Path(args.config_dir), spec, bool(args.thinking))
     env = build_server_env(args, spec, port, toolchain_home)
     env["KONTINUUM_CONFIG_DIR"] = str(config_dir)
+    ue_mode = "off" if getattr(args, "no_uncensored_enhance", False) else getattr(args, "uncensored_enhance", "auto")
+    if ue_mode in ("on", "off"):
+        env["KONTINUUM_UNCENSORED_ENHANCE"] = ue_mode
+    else:
+        env.pop("KONTINUUM_UNCENSORED_ENHANCE", None)
+    if getattr(args, "oopp_prefill", "off") == "off":
+        env["KONTINUUM_OOPP_PREFILL"] = "off"
+    else:
+        env.pop("KONTINUUM_OOPP_PREFILL", None)
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 

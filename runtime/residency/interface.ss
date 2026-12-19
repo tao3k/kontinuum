@@ -89,7 +89,6 @@
               manifest-converged-topology
               scheme-pure-boundary
               lineage-session
-              prompt-prefix-cache
               kv-slice-worker
               kv-tiering
               kv-disk-store

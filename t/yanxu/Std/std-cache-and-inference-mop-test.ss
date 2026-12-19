@@ -41,7 +41,7 @@
         :tao3k/kontinuum/runtime/inference-engine/execution-engine
         :tao3k/kontinuum/runtime/inference-engine/types
         :tao3k/kontinuum/runtime/inference-engine/interface
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/server/http-plane/metrics-routes)
 
 (export std-cache-and-inference-mop-test)

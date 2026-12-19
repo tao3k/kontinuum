@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/actor start-span-kernel-supervisor! stop-span-kernel-supervisor!)
         (only-in :tao3k/kontinuum/runtime/residency/features/span-serving-actors/turn-exec span-kernel-supervisor? execute-span-turn-actor! make-span-turn-request)
         (only-in :clan/poo/object .call .@) :tao3k/kontinuum/std/algorithms/suffix-automaton
-        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/prefix-lifecycle +dyadic-prefill-max-chunk+ full-rt-select-prefix-reuse-strategy full-rt-compute-async-prefetch-budget-mb)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy breaker-open-should-refresh-host-telemetry?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy trace-jit-slot-scope-valid?)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy chat-context-multiturn-kv-reuse-admissible?)
@@ -285,6 +285,21 @@
 
 ;; Zero-reset LCP KV+GDN multi-turn chat prefill inside `ResidencyWaveGuard`.
 ;; Returns `(values total-prompt-toks saved-toks)` or `(values -99 0)` on breaker denial.
+(def (%frt-prog-swa-ring-slack prog) => :fixnum
+  (if (not prog)
+    0
+    (let ((nops (gpu-prog-op-count prog))
+          (op   (make-u32vector 40 0))
+          (min-s #x3FFFFFFF))
+      (do ((i 0 (fx+ i 1))) ((fx>= i nops))
+        (gpu-prog-read-op prog i op)
+        (when (fx= (u32vector-ref op 0) +mg-op-gqa-attn+)
+          (let ((kv-cap  (u32vector-ref op 28))
+                (swa-win (u32vector-ref op 30)))
+            (when (and (fx> kv-cap 0) (fx> swa-win 0))
+              (set! min-s (fxmin min-s (fxmax 1 (fx- kv-cap swa-win))))))))
+      (if (fx= min-s #x3FFFFFFF) 0 min-s))))
+
 (def (full-rt-worker-begin-chat-lcp-locked! (w : full-rt-worker-ctx) (turns-str : :string))
   (full-rt-worker-drain-evict-locked! w)
   (let ((had-cb? (residency-circuit-breaker? (residency-wave-guard-circuit-breaker))))
@@ -344,7 +359,8 @@
         (let-values (((reuse-strat reuse-len)
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
-                        mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?)))
+                        mt-len mt-ok? live-ok? (full-rt-worker-ctx-live-kv-len w) live-lcp has-rec?
+                        swa-slack: (%frt-prog-swa-ring-slack prog))))
           (let* ((kv-reuse-ok? (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
                  (exact-sl? (and kv-reuse-ok? (eq? reuse-strat 'exact-slot))) (mt-sl? (and kv-reuse-ok? (eq? reuse-strat 'mt-slot)))
                  (live-ex?  (and kv-reuse-ok? (eq? reuse-strat 'live-exact))) (gqa-rw? (and kv-reuse-ok? (eq? reuse-strat 'gqa-rewind)))

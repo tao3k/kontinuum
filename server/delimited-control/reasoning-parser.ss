@@ -456,8 +456,13 @@
              (set! s.partial-buf rest-s)
              (if (fx= (string-length safe-s) 0)
                (values "" "")
-               (let-values (((r-part c-raw saw-close?) (%parse-chunk-with-gerbil-parser! p safe-s)))
-                 (let ((c-part (if saw-close? (%trim-leading-nl c-raw) c-raw)))
+               (let-values (((r-raw c-raw saw-close?) (%parse-chunk-with-gerbil-parser! p safe-s)))
+                 (let* ((r-part (if (and s.strip-thought-label?
+                                         (null? s.reasoning-acc-rev)
+                                         (fx> (string-length r-raw) 0))
+                                  (reasoning-parser-strip-thought-label r-raw)
+                                  r-raw))
+                        (c-part (if saw-close? (%trim-leading-nl c-raw) c-raw)))
                    (when saw-close?
                      (set! s.leading-content-ws? (fx= (string-length c-part) 0)))
                    (when (fx> (string-length r-part) 0)

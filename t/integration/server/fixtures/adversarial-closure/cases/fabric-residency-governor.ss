@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/lease/slice-residency-governor
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/batch-prep-lanes/batch-prep

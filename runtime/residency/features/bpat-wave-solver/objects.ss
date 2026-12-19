@@ -27,6 +27,8 @@
       (qsbr-lend-safe? := bpat-qsbr-lend-safe?)
       (observer-within-budget? := bpat-observer-within-budget?)
       (record-telemetry! := bpat-wave-record-telemetry!)
+      (enter-wave! := bpat-wave-solver-enter-wave!)
+      (leave-wave! := bpat-wave-solver-leave-wave!)
       (solve-plan! := bpat-solve-right-sized-plan!)
       (try-lend-slots! := bpat-wave-try-lend-hibernated-slots!)
       (admit-or-park! := bpat-wave-admit-or-park-fiber!)

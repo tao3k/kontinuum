@@ -423,13 +423,31 @@
   (let ((snap (atomic-box-ref *active-dynamical-stability-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
 
-(def (active-serve-dynamical-stability-enabled?) => :boolean
-  (let ((d (active-serve-dynamical-stability-desc)))
-    (and (dynamical-stability-desc? d)
-         (dynamical-stability-desc-enabled d)
-         #t)))
+(def (%env-uncensored-enhance-override)
+  (let ((raw (or (getenv "KONTINUUM_UNCENSORED_ENHANCE" #f)
+                 (getenv "KONTINUUM_STABILITY_MODE" #f))))
+    (if (not (and (string? raw) (fx> (string-length raw) 0)))
+      'auto
+      (let ((s (string-downcase raw)))
+        (cond
+          ((or (string=? s "off") (string=? s "0") (string=? s "false") (string=? s "none")) 'off)
+          ((or (string=? s "on")  (string=? s "1") (string=? s "true"))                      'on)
+          (else 'auto))))))
 
-;; Profile-driven automatic activation (zero CLI flags):
+(def (active-serve-dynamical-stability-enabled?) => :boolean
+  (let ((ov (%env-uncensored-enhance-override)))
+    (cond
+      ((eq? ov 'off) #f)
+      ((eq? ov 'on)  #t)
+      (else
+       (let ((d (active-serve-dynamical-stability-desc)))
+         (and (dynamical-stability-desc? d)
+              (dynamical-stability-desc-enabled d)
+              #t))))))
+
+;; Profile-driven automatic activation (with explicit `KONTINUUM_UNCENSORED_ENHANCE=off|on|auto` A/B override):
+;;   - `#f` unconditionally when `KONTINUUM_UNCENSORED_ENHANCE=off` (pure raw model ablation);
+;;   - `#t` unconditionally when `KONTINUUM_UNCENSORED_ENHANCE=on`;
 ;;   - `#t` if Dynamic Config forces `enabled: #t` globally;
 ;;   - `#t` if `auto-enable-abliterated` is `#t` (default) AND `profile-ref` resolves
 ;;     to an abliterated/uncensored `ModelProfile.` (`abliterated: #t`);
@@ -443,14 +461,19 @@
     (else #f)))
 
 (def (active-serve-dynamical-stability-enabled-for-profile? (profile-ref #f)) => :boolean
-  (let* ((d       (active-serve-dynamical-stability-desc))
-         (forced? (and (dynamical-stability-desc? d) (dynamical-stability-desc-enabled d)))
-         (auto?   (if (dynamical-stability-desc? d)
-                    (dynamical-stability-desc-auto-enable-abliterated d)
-                    #t)))
-    (if (or forced? (and auto? (%resolve-profile-abliterated? profile-ref)))
-      #t
-      #f)))
+  (let ((ov (%env-uncensored-enhance-override)))
+    (cond
+      ((eq? ov 'off) #f)
+      ((eq? ov 'on)  #t)
+      (else
+       (let* ((d       (active-serve-dynamical-stability-desc))
+              (forced? (and (dynamical-stability-desc? d) (dynamical-stability-desc-enabled d)))
+              (auto?   (if (dynamical-stability-desc? d)
+                         (dynamical-stability-desc-auto-enable-abliterated d)
+                         #t)))
+         (if (or forced? (and auto? (%resolve-profile-abliterated? profile-ref)))
+           #t
+           #f))))))
 
 (def (active-serve-headroom-proto)
   (let ((snap (atomic-box-ref *active-headroom-snapshot-ab* (memory-order acquire))))

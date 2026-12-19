@@ -255,7 +255,8 @@
 ;; sizes batch scratch to 64 (never 512) and pre-compiles ONLY the exact B=1
 ;; per-layer sub-ranges actually dispatched (zero dead whole-program tapes,
 ;; zero unused monolithic MoE PSOs, zero GPU submits, zero KV mutation).
-(def (%prewarm-prewired-moe-tapes! prog (tenc : graph-tape-encoder) drv (cs32-opt #f)) => :fixnum
+(def (%prewarm-prewired-moe-tapes! prog (tenc : graph-tape-encoder) drv (cs32-opt #f)
+                                   (fast-warm? : :boolean := #f)) => :fixnum
   (let* ((nops (:- (gpu-prog-op-count prog) :fixnum))
          (lays (pre-wired-expert-slab-driver-layers drv))
          (nl   (if (vector? lays) (vector-length lays) 0)))
@@ -322,26 +323,36 @@
                   (gpu-prog-set-stage-slot! prog 0)
                   (set! (gpu-program-wave-save-recur-in? prog) #f)
                   (set! (gpu-program-wave-gdn-readonly? prog) 0)
-                  ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`), and Split-K (`pos=1088`)
-                  (for-each
-                    (lambda (pos-h)
-                      (for-each
-                        (lambda (spec)
-                          (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                        '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
-                    '(0 256 1088))
-                  ;; Multi-turn Split-K horizon closure (`pos=1536` non-recurrent, `pos=2048` all In-RAM)
-                  ;; while staying strictly below the 256 entries/layer tape-cache cap.
-                  (let ((sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                  ;; Decode/verify widths across bypass (`pos=0`), Super32 (`pos=256`), and Split-K (`pos=1088`).
+                  ;; In `fast-warm?` mode (interactive `/v1/models/warm`), compile the Turn-1 hot spine
+                  ;; synchronously and let rare widths/horizons compile lazily on first hit.
+                  (let ((dec-pos   (if fast-warm? '(0 256) '(0 256 1088)))
+                        (dec-specs (if fast-warm?
+                                     '((1 #f #t) (1 #t #t) (2 #f #t) (4 #f #t) (8 #f #t))
+                                     '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t)))))
                     (for-each
                       (lambda (pos-h)
                         (for-each
                           (lambda (spec)
                             (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                          '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t))))
-                      sk-horizons))
-                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`)
-                  (when (oopp-prefill-enabled?)
+                          dec-specs))
+                      dec-pos))
+                  ;; Multi-turn Split-K horizon closure (`pos=1536` non-recurrent, `pos=2048` all In-RAM
+                  ;; where `mimo-flash-select-splits` promotes `target-tgs` from 64 -> 128 on 3K-4K+ turns)
+                  ;; while staying strictly below the 256 entries/layer tape-cache cap.
+                  (unless fast-warm?
+                    (let ((sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                      (for-each
+                        (lambda (pos-h)
+                          (for-each
+                            (lambda (spec)
+                              (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
+                            (if (fx>= pos-h 2048)
+                              '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))
+                              '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t)))))
+                        sk-horizons)))
+                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure
+                  (when (and (not fast-warm?) (oopp-prefill-enabled?))
                     (oopp-prewarm-psos! prog)
                     (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t))
                           (sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
@@ -363,44 +374,48 @@
                                 '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t))))
                             sk-horizons))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
-                  ;; Recurrent GDN speculative verify/commit closure (`RED-NEG-PRDV-61A`):
-                  ;; eliminates 3*(nLayers+1) Turn-0 cold sub-range misses on Qwen4-35B (`123` misses!).
+                  ;; Recurrent GDN speculative verify/commit closure (includes `pos=2048` 3K-4K Split-K regime):
                   (when (gpu-prog-has-recurrent? prog)
-                    (let ((compile-rec-band!
-                            (lambda ()
-                              (for-each
-                                (lambda (ro)
-                                  (set! (gpu-program-wave-save-recur-in? prog) #t)
-                                  (set! (gpu-program-wave-gdn-readonly? prog) ro)
-                                  (for-each
-                                    (lambda (pos-h)
-                                      (for-each
-                                        (lambda (bw)
-                                          (compile-inram-spec! bw #f #t pos-h))
-                                        '(2 4 8 16)))
-                                    '(0 256 1088)))
-                                '(0 1 2)))))
-                      (compile-rec-band!)
-                      (when (oopp-prefill-enabled?)
-                        (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
-                          (dynamic-wind
-                            (lambda () (gpu-prog-set-oopp-compacted! prog #t))
-                            compile-rec-band!
-                            (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
-                      (set! (gpu-program-wave-save-recur-in? prog) #f)
-                      (set! (gpu-program-wave-gdn-readonly? prog) 0)))
-                  ;; Prefill chunk widths (`lm-last? = #f`) up to `gg-cap` (`1..gg-cap`, capped by
-                  ;; Grouped-GEMM `moe-tmp` scratch ceiling so `B=2048` never falls back to GEMV)
-                  ;; plus compile-only tail-chunk closure (`lm-last? = #t` at `pos in {0, 256}`)
-                  (let ((gg-cap (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv))))
+                    (let ((rec-ros   (if fast-warm? '(0 1) '(0 1 2)))
+                          (rec-pos   (if fast-warm? '(0 256) '(0 256 1088 2048)))
+                          (rec-bws   (if fast-warm? '(2 4) '(2 4 8 16))))
+                      (let ((compile-rec-band!
+                              (lambda ()
+                                (for-each
+                                  (lambda (ro)
+                                    (set! (gpu-program-wave-save-recur-in? prog) #t)
+                                    (set! (gpu-program-wave-gdn-readonly? prog) ro)
+                                    (for-each
+                                      (lambda (pos-h)
+                                        (for-each
+                                          (lambda (bw)
+                                            (compile-inram-spec! bw #f #t pos-h))
+                                          rec-bws))
+                                      rec-pos))
+                                  rec-ros))))
+                        (compile-rec-band!)
+                        (when (and (not fast-warm?) (oopp-prefill-enabled?))
+                          (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                            (dynamic-wind
+                              (lambda () (gpu-prog-set-oopp-compacted! prog #t))
+                              compile-rec-band!
+                              (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
+                        (set! (gpu-program-wave-save-recur-in? prog) #f)
+                        (set! (gpu-program-wave-gdn-readonly? prog) 0))))
+                  ;; Prefill chunk widths (`lm-last? = #f`) up to `gg-cap` plus tail-chunk closure
+                  (let ((gg-cap (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)))
+                        (pf-bws (if fast-warm?
+                                  '(64 256 512)
+                                  '(1 2 4 8 16 32 64 128 256 512 1024 2048))))
                     (for-each
                       (lambda (pb)
                         (when (fx<= pb gg-cap)
                           (compile-inram-spec! pb #f #f 0)
                           (when (and (fx>= pb 16) (fx<= pb 1024))
                             (compile-inram-spec! pb #f #t 0)
-                            (compile-inram-spec! pb #f #t 256))))
-                      '(1 2 4 8 16 32 64 128 256 512 1024 2048)))
+                            (unless fast-warm?
+                              (compile-inram-spec! pb #f #t 256)))))
+                      pf-bws))
                   ;; O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone for BOTH interior
                   ;; (`run-lm? = #f`) and prefill tail (`run-lm? = #t`, `B >= 16`) chunks (`RED-NEG-PRDV-65A`):
                   ;; eliminates `(nLayers + 1)` Turn-0 double-buffered prefill misses in ~1 ms!
@@ -490,7 +505,8 @@
                                          full-splitk?: (full-splitk? : :boolean := #t)
                                          pruner-enabled?: (pruner-enabled? : :boolean := #f)
                                          gdn-pool-opt: (gdn-pool-opt #f)
-                                         preserve-stats?: (preserve-stats? : :boolean := #f)) => :fixnum
+                                         preserve-stats?: (preserve-stats? : :boolean := #f)
+                                         fast-warm?: (fast-warm? : :boolean := #f)) => :fixnum
   (let ((nops (:- (gpu-prog-op-count prog) :fixnum)))
     (if (fx<= nops 0)
       0
@@ -514,7 +530,7 @@
                   (set! (certified-mimo-splitk-bundle-unified-cert-tape?
                           (:- sb certified-mimo-splitk-bundle)) #t))))
             (if (and pdrv (eq? (wave-gov-prewarm-mode #t) 'prewired-subranges))
-              (let ((ncmp (%prewarm-prewired-moe-tapes! prog tenc pdrv cs32-pre)))
+              (let ((ncmp (%prewarm-prewired-moe-tapes! prog tenc pdrv cs32-pre fast-warm?)))
                 (set! (graph-tape-encoder-cache-hits tenc) (if preserve-stats? saved-hits 0))
                 (set! (graph-tape-encoder-cache-misses tenc) (if preserve-stats? saved-misses 0))
                 ncmp)

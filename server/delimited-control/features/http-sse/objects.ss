@@ -19,7 +19,7 @@
                  def-feature-assembly)
         (rename-in :tao3k/kontinuum/runtime/config/features/governed-reload/interface
                    (Feature ConfigGovernedReloadFeature))
-        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/prefix-lifecycle
                  +worker-pipe-arm-byte+)
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
