@@ -25,6 +25,8 @@
   wavefront-inram-coal-aware-min-verify-gg-batch
   wavefront-inram-zero-ulp-coal-ind-admissible?
   wavefront-inram-dflash-decode-cert-rank
+  wavefront-gqa-vgrp-admissible?
+  wavefront-dual-bucket-coal-meta-words
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
@@ -125,6 +127,18 @@
        (dflash-active? : :boolean)
        (base-rank : :fixnum)) => :fixnum
   (if (and inram-strided? dflash-active?) 2 base-rank))
+
+;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) occupancy floor
+;; (`gqaVgrpOccupancyAdmissible` in Section 13): requires `B >= 5` AND `gsize >= 4`
+;; so KV SRAM sharing amortizes >=4x per KV head without under-occupying GPU cores
+;; on low-GQA (`gsize <= 2`, e.g., 16-TG) models.
+(def (wavefront-gqa-vgrp-admissible? (B : :fixnum) (gsize : :fixnum)) => :boolean
+  (and (fx>= B 5) (fx>= gsize 4)))
+
+;; Pure Lean-bound dual-bucket `coal_meta` descriptor word count (`dualBucketCoalMetaWords`
+;; in Section 13): `288 + n-hot * 20 <= 1568 <= 2048` words (`8192 B`, zero overflow).
+(def (wavefront-dual-bucket-coal-meta-words (n-hot : :fixnum)) => :fixnum
+  (fx+ 288 (fx* (fxmax 0 n-hot) 20)))
 
 ;; `AR-3` + `AR-4` + `AR-9`: Select 1-CB execution regime for In-RAM strided MoE.
 ;;   - `B >= min-ver-gg-b` (`8..512`): 1-CB GPU Bucket-Sort + `simdgroup_matrix` Grouped GEMM

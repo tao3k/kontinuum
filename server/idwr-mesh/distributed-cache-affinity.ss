@@ -38,8 +38,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
-                 active-serve-default-model-id)
+        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
@@ -53,7 +52,8 @@
   (let ((p (assoc k a))) (if p (cdr p) dflt)))
 
 (def (%default-model-id)
-  (let ((mid (active-serve-default-model-id "")))
+  (let* ((cfg-feat (.@ IdwrMeshGatewayFeatures. governed-reload))
+         (mid      ((.@ cfg-feat active-default-model-id) "")))
     (if (and (string? mid) (> (string-length mid) 0))
       mid
       "qwen4-35b-a3b")))

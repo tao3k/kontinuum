@@ -47,6 +47,7 @@
         dflash-engine-clear-telemetry!
         dflash-fifo-pipeline-safe?
         dflash-async-ground-write-safe?
+        dflash-tap-scatter-b-imm-offset
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
 ;; Pure Lean-bound serial FIFO GPU queue stash-flush pipelining predicate
@@ -156,6 +157,12 @@
 
 (def (dflash-tape-patch-safe? (tape-bytes : :fixnum) (patch-off : :fixnum)) => :boolean
   (and (fx>= patch-off 0) (fx<= (fx+ patch-off 4) tape-bytes)))
+
+;; Pure Lean-bound immediate byte offset for `B` (slot 1 after `H` at slot 0 = 176)
+;; in 256-byte `GpuDispatch` records for `mg_dflash_tap_scatter_f16`:
+;; `176 + 4 * 1 = 180` (refuting the `176` dyadic-patch corruption of `H := B`!).
+(def (dflash-tap-scatter-b-imm-offset) => :fixnum
+  (fx+ 176 (fx* 4 1)))
 
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
@@ -552,6 +559,10 @@
                 (dflash-engine-rollback-ctx! eng pos0))
               (let ((rows (dflash-tap-grid-rows B e.tap-max-rows)))
                 (set! e.last-tap-rows rows)
+                ;; Clear stale compiled tap-row bounds before each wave so tape-cache hits
+                ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
+                (set! e.tap-rows-min 0)
+                (set! e.tap-rows-max 0)
                 (if (and (not lm?) (fx> B 1))
                   (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
                   (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))
@@ -579,7 +590,7 @@
                     (begin (set! e.tap-rows-min (fxmin e.tap-rows-min rows))
                            (set! e.tap-rows-max (fxmax e.tap-rows-max rows))))
                   (if (and (fx= eff-mr mrows) (fx<= B mrows))
-                    (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx)) H 256 176)
+                    (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx)) H 256 (dflash-tap-scatter-b-imm-offset))
                     (begin (mark-nd!)
                            (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx))))))))))
         (graph-tape-invalidate-tapes! tenc))

@@ -444,7 +444,7 @@
                            (coal?  (and allow-coal? (not sp?) (fx>= B 2)
                                         (expert-slab-coal-ind-admissible?
                                           coal B (:- (lay-H-fn lay0) :fixnum) (:- (lay-K-fn lay0) :fixnum))))
-                           (mnd    (if coal? 4 2))
+                           (mnd    (if coal? 6 2))
                            (segs   '()) (tot-nd 1))
                       (let lp ((k 0) (cur-op op-start))
                         (if (fx>= k m)
@@ -594,7 +594,7 @@
            (use-coal-b? (and (not sp?) coal?
                              (if wu?
                                (and (fx>= B 2) (fx<= B 16))
-                               (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 6)))))
+                               (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2)))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
         (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
       (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)

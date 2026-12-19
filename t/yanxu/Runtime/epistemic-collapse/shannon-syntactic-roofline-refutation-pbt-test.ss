@@ -308,7 +308,7 @@
       ;; 1. Coalesced Q4_0 kernels emitted in AST (6 kernels total including Q4_0 GU + Down)
       (let* ((ast   (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast))
              (names (map (lambda (n) (and (pair? n) (pair? (cdr n)) (cadr n))) ast)))
-        (check (length ast) => 6)
+        (check (fx>= (length ast) 11) => #t)
         (check (and (memq 'mg_moe_gu_ind_coal_q4_0 names) #t) => #t)
         (check (and (memq 'mg_moe_down_ind_coal_q4_0 names) #t) => #t))
       ;; 2. Certificate-gated Wave-Union expert-tile density boundary
@@ -418,4 +418,53 @@
       ;; 4. Clean-file-cache-only macOS UMA availability (excludes peer inactive anonymous pages)
       (check (macos-clean-available-bytes 1000 500 12000 0 0) => 1500)
       (check (macos-clean-available-bytes 1000 500 12000 500 4000) => 5500)
-      (check (macos-clean-available-bytes 1000 500 1000 500 4000) => 3000))))
+      (check (macos-clean-available-bytes 1000 500 1000 500 4000) => 3000))
+
+    (test-case "Section 13: Dual-bucket Cold/Hot coalesced MoE, universal ZeroUlp B=2..16 admission, & GQA vgrp occupancy floor"
+      ;; 1. Dual-bucket AST emits ALL 11 kernels (coalescer + 5 cold GEMV + 5 hot BM=8/16 AMX)
+      (let* ((ast   (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast))
+             (names (map (lambda (k) (and (pair? k) (pair? (cdr k)) (cadr k))) ast)))
+        (check (fx>= (length ast) 11) => #t)
+        (for-each
+          (lambda (sym) (check (and (memq sym names) #t) => #t))
+          '(mg_moe_ind_coalesce_b
+            mg_moe_gu_ind_coal_q4_k mg_moe_gu_ind_coal_q4_0
+            mg_moe_down_ind_coal_q8_0 mg_moe_down_ind_coal_q5_0 mg_moe_down_ind_coal_q4_0
+            mg_moe_gu_ind_hot_amx_q4_k mg_moe_gu_ind_hot_amx_q4_0
+            mg_moe_down_ind_hot_amx_q8_0 mg_moe_down_ind_hot_amx_q5_0 mg_moe_down_ind_hot_amx_q4_0)))
+      ;; 2. Dual-bucket `coal_meta` buffer words strictly fit inside `2048` u32 (`8192 B`)
+      (check (wavefront-dual-bucket-coal-meta-words 0) => 288)
+      (check (wavefront-dual-bucket-coal-meta-words 64) => 1568)
+      (check (fx<= (wavefront-dual-bucket-coal-meta-words 64) 2048) => #t)
+      ;; 3. Universal ZeroUlpExact B=2..16 dual-bucket admission (min-coal-b = 2)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 1 2) => #f)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 2 2) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 4 2) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 8 2) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 16 2) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 17 2) => #f)
+      ;; 4. Occupancy-preserving GQA `vgrp` floor (`B >= 5 && gsize >= 4`)
+      (check (wavefront-gqa-vgrp-admissible? 8 2) => #f)
+      (check (wavefront-gqa-vgrp-admissible? 8 4) => #t)
+      (check (wavefront-gqa-vgrp-admissible? 8 8) => #t)
+      (check (wavefront-gqa-vgrp-admissible? 4 8) => #f))
+
+    (test-case "Section 14: DFlash dyadic tap-scatter offset safety (180 != 176) & Q5_0 4-lane warp bijection"
+      ;; 1. Immediate slot 1 (`B`) sits at byte offset 180 != 176 (slot 0 = `H`)
+      (check (dflash-tap-scatter-b-imm-offset) => 180)
+      (check (not (fx= (dflash-tap-scatter-b-imm-offset) 176)) => #t)
+      ;; 2. Exhaustive 4-lane-per-block Q5_0 bijection over all 16 half-block elements
+      (let ((seen (make-vector 16 0)))
+        (do ((lane-sub 0 (fx+ lane-sub 1))) ((fx>= lane-sub 4))
+          (let ((off (fx* lane-sub 4)))
+            (do ((i 0 (fx+ i 1))) ((fx>= i 4))
+              (let ((idx (fx+ off i)))
+                (check (fx< idx 16) => #t)
+                (vector-set! seen idx (fx+ (vector-ref seen idx) 1))))))
+        (do ((w 0 (fx+ w 1))) ((fx>= w 16))
+          (check (vector-ref seen w) => 1)))
+      ;; 3. Warp utilization on Gemma-4 K=704 (nb=22): 4-lane/blk (916‰) > 2-lane/blk (687‰)
+      (let ((u4 (fxquotient (fx* 22 4 1000) (fx* (fxquotient (fx+ 22 7) 8) 32)))
+            (u2 (fxquotient (fx* 22 2 1000) (fx* (fxquotient (fx+ 22 15) 16) 32))))
+        (check u4 => 916)
+        (check (fx> u4 u2) => #t)))))

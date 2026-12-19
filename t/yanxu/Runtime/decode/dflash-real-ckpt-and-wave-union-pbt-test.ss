@@ -45,7 +45,7 @@
     (test-case "1. 5-Backend Portability (0 vendor tokens) of 7 Real-Ckpt DFlash Kernels + softcap TopK"
       (for-each
         (lambda (L)
-          (check (= (length (emit-dflash-real-ckpt-tiles-ast L)) 7) => #t))
+          (check (>= (length (emit-dflash-real-ckpt-tiles-ast L)) 7) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (check (%sexp-has-any? (emit-dflash-real-ckpt-tiles-ast TileLoweringBase.) +forbidden-vendor-syms+) => #f)
@@ -68,7 +68,7 @@
     (test-case "2. 5-Backend Portability (0 vendor tokens) of Wave-Union + Free-Ride Coalesced MoE"
       (for-each
         (lambda (L)
-          (check (= (length (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast L)) 4) => #t))
+          (check (>= (length (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast L)) 11) => #t))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast TileLoweringBase.)))

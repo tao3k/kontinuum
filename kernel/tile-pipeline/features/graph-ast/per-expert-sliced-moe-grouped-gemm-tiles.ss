@@ -31,7 +31,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-moe-amx-tiles)
 
-(export emit-per-expert-sliced-moe-grouped-gemm-tiles-ast)
+(export emit-wgg-w32-2t
+        emit-per-expert-sliced-moe-grouped-gemm-tiles-ast)
 
 (def +wgg-stride+ 36)
 
@@ -52,6 +53,9 @@
 ;; 2-threads-per-row (`bh in {0, 1}`) dequant of `BK=32` elements into `dst[0..31]` (`half`).
 ;; Reuses Lean-4-verified `emit-cmoe-w32-2t` for `{q4_0, q8_0, q4_k, iq4xs}` and adds
 ;; strict alignment-safe `q5_0` (2B-aligned) and `q5_k` (4B-aligned) superblocks.
+(def (emit-wgg-w32-2t qname L w-sym row-expr n-sym nb-sym k0-sym bh-sym dst-expr)
+  (%emit-wgg-w32-2t qname L w-sym row-expr n-sym nb-sym k0-sym bh-sym dst-expr))
+
 (def (%emit-wgg-w32-2t qname L w-sym row-expr n-sym nb-sym k0-sym bh-sym dst-expr)
   (cond
     ((or (string=? qname "q4_0") (string=? qname "q8_0")

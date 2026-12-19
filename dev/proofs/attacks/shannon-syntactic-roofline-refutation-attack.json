@@ -189,6 +189,36 @@
       "category": "clean-file-cache-uma-budget-and-server-core-purity",
       "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
       "description": "Counting inactive anonymous pages of peer processes in macOS UMA availability causes expert arenas to overshoot into compressor/swap cliffs, and keeping direct runtime/config imports inside cluster-health-rebalance/cluster-membership-drain violates HTTP server core purity; clean-file-cache-only UMA accounting (free + purgeable + min(inactive + speculative, file_backed)) and IdwrMeshGatewayFeatures routing enforce both invariants."
+    },
+    {
+      "id": "SHANNON-DUAL-BUCKET-COAL-ZERO-SPILL-32",
+      "category": "dual-bucket-cold-hot-moe-coalescing-and-zero-duplicate-reads",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Cramming cnt==1 singletons and cnt=2..4 multi-token groups into a single scalar coalesced kernel triggers static Apple GPU register-pressure collapse (76.95 ms MoE at B=8 vs 8.29 ms at B=1, 23 GB/s!), splits cnt=5..8 hot experts into 2 DRAM reads, and runs a 1-thread O((BK)^2) serial coalescer (5.44 ms); parallel 128-thread dual-bucket coalescing splits cnt==1 into zero-spill B=1-grade float32 GEMV and cnt=2..16 into single-pass BM=8/16 AMX MMA inside the existing 8192B coal_meta buffer (<= 1568 words)."
+    },
+    {
+      "id": "SHANNON-ZERO-ULP-B2-16-COAL-AND-GQA-VGRP-OCCUPANCY-33",
+      "category": "universal-zero-ulp-coal-admission-and-gqa-vgrp-occupancy-floor",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Blocking coalesced indirect for B=2..5 under ZeroUlpExact caused B=4 to spike to 75 ms (tau=2.48x), and forcing mg_gqa_vgrp_d256_b on low-GQA (gsize=2) models launched only 16 TGs (< 19 GPU cores) adding 8.4 ms at B=8; admitting dual-bucket coalescing for all B=2..16 under ZeroUlpExact and gating vgrp on gsize >= 4 eliminates both cliffs and collapses tau(8) from 4.0x into the Maxwell's Demon speculative unlock zone."
+    },
+    {
+      "id": "SHANNON-DISTRIBUTED-CACHE-AFFINITY-CONFIG-PURITY-34",
+      "category": "server-core-config-decoupling",
+      "theorem": "shannon_dual_bucket_coal_gqa_occupancy_and_spec_unlock_sound",
+      "description": "Direct runtime/config/cli-bridge import inside server/idwr-mesh/distributed-cache-affinity.ss, cluster-rollout-orchestrator.ss, and plas-serving-router.ss leaks runtime CLI configuration internals into mesh server cores; routing default model resolution through IdwrMeshGatewayFeatures restores zero cli-bridge imports across server core modules."
+    },
+    {
+      "id": "SHANNON-DFLASH-DYADIC-TAP-SCATTER-OFFSET-35",
+      "category": "dflash-dyadic-tape-patch-immediate-offset-safety",
+      "theorem": "shannon_dflash_dyadic_tap_patch_and_q50_warp_bijection_sound",
+      "description": "Passing byte offset 176 (immediate slot 0 = H) instead of 180 (immediate slot 1 = B) to emit-tg! in dflash-engine-install-tap-hook! caused dyadic tape reuse across different batch sizes (e.g. B=6 reusing B=8, or Turn-2 prefill reusing Turn-1) to permanently overwrite H=2816 with B2 inside mg_dflash_tap_scatter_f16, silently zeroing 99.8% of target hidden taps and collapsing DFlash acceptance to 1.2 tok/w; fixing the offset to 180 and clearing tap-rows-min/max per wave in pre-submit-hook restores 100% lossless multi-turn DFlash hidden taps."
+    },
+    {
+      "id": "SHANNON-Q50-FOUR-LANE-WARP-BIJECTION-36",
+      "category": "q50-four-lane-per-block-warp-occupancy",
+      "theorem": "shannon_dflash_dyadic_tap_patch_and_q50_warp_bijection_sound",
+      "description": "Legacy 2-lane-per-block (stride=16) mg_dot4_q5_0 leaves 62.5% of warp lanes idle on Gemma-4 K=704 (nb=22 blocks, 687 permille utilization) with 4 float4 register pressure per lane, making 16 Q5_0 layers +0.44 ms/layer slower than larger Q8_0 layers at B=1; 4-lane-per-block (stride=8) mg_q5_0_blk4 halves register pressure and raises warp utilization to 916 permille with exact 32-weight bijection across dense GEMV, B=1 MoE down, and B=2..16 cold coalesced MoE down."
     }
   ]
 }

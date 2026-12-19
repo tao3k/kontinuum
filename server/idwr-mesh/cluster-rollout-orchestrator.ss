@@ -44,7 +44,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
+        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -57,6 +57,10 @@
 (def (cluster-rollout-orchestrator-fault-count) (atomic-fxbox-ref *cluster-rollout-orchestrator-fault-count* (memory-order acquire)))
 (def (reset-cluster-rollout-orchestrator-fault-count!) (atomic-fxbox-set! *cluster-rollout-orchestrator-fault-count* 0 (memory-order release)) (void))
 (def (%cluster-rollout-orchestrator-record-fault-empty-list! _e) (atomic-fxbox-fetch-add! *cluster-rollout-orchestrator-fault-count* 1 (memory-order relaxed)) '())
+(def (%ro-default-model-id)
+  (let* ((cfg-feat (.@ IdwrMeshGatewayFeatures. governed-reload))
+         (mid      ((.@ cfg-feat active-default-model-id) "")))
+    (if (and (string? mid) (> (string-length mid) 0)) mid "qwen4-35b-a3b")))
 
 (def RolloutStrategyType
   (Union (Exactly "progressive-canary-zero-loss")
@@ -329,7 +333,7 @@
                      (reg-res   (if need-reg? (cluster-router-register-node! r c-url) '((ok . #t)))))
                 (if (not (router-aref reg-res 'ok #f))
                   `((ok . #f) (status . 400) (error . ,(router-aref reg-res 'error "candidate_auto_register_failed")))
-                  (let* ((probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
+                  (let* ((probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (%ro-default-model-id) "" "" (.@ r admin-token)))
                          (_      (update-snap-fn r probes))
                          (b-pr   (%ro-find-probe probes b-url b-nid))
                          (c-pr   (%ro-find-probe probes c-url c-nid)))
@@ -413,7 +417,7 @@
             (let* ((b-url (router-aref snap 'b-url "")) (b-nid (router-aref snap 'b-nid ""))
                    (c-url (router-aref snap 'c-url "")) (c-nid (router-aref snap 'c-nid ""))
                    (steps (router-aref snap 'steps '(50 100))) (step-idx (router-aref snap 'step-idx 0))
-                   (probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token)))
+                   (probes (probe-fn r (car (atomic-box-ref (.@ r policy-snapshot-atomic) 'acquire)) (%ro-default-model-id) "" "" (.@ r admin-token)))
                    (_      (update-snap-fn r probes))
                    (b-pr   (%ro-find-probe probes b-url b-nid))
                    (c-pr   (%ro-find-probe probes c-url c-nid))

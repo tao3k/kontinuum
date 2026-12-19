@@ -13,6 +13,7 @@
                  DefaultDispatchPolicy. dispatch-residency-tape-cache-evict?
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure fp-gdn-narrow-linear-admissible? fp-lmhead-row-offset)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy wavefront-gqa-vgrp-admissible?)
         "graph-dispatch-spec.ss" "unified-wave-compiler.ss")
 
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
@@ -348,7 +349,7 @@
                                     196 br)))
                (tape-patch-record-pos! col (fx+ ab0 192))))
            (let* ((gsize (if (fx> u1 0) (fxquotient u0 u1) 1))
-                  (vgrp (and (fx>= B 5) (fx> u1 0)
+                  (vgrp (and (wavefront-gqa-vgrp-admissible? B gsize) (fx> u1 0)
                              (case u2 ((128) (%pso enc 1 "mg_gqa_vgrp_d128_b")) ((256) (%pso enc 1 "mg_gqa_vgrp_d256_b")) ((512) (%pso enc 1 "mg_gqa_vgrp_d512_b")) (else #f))))
                   (abufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1))))
                   (base (if vgrp

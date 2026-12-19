@@ -25,6 +25,8 @@ module shannon_syntactic_roofline_refutation_spec {
   var coalAsyncViolations: int
   var dflashCalTapViolations: int
   var syntaxWakeupUmaViolations: int
+  var dualBucketGqaViolations: int
+  var tapPatchQ50Violations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -39,6 +41,8 @@ module shannon_syntactic_roofline_refutation_spec {
     coalAsyncViolations' = 0,
     dflashCalTapViolations' = 0,
     syntaxWakeupUmaViolations' = 0,
+    dualBucketGqaViolations' = 0,
+    tapPatchQ50Violations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -85,6 +89,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -116,6 +122,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -143,6 +151,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -179,6 +189,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -219,6 +231,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -254,6 +268,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -294,6 +310,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -343,6 +361,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -375,6 +395,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -419,6 +441,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = if (bad) coalAsyncViolations + 1 else coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -463,6 +487,8 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = if (bad) dflashCalTapViolations + 1 else dflashCalTapViolations,
       syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
     }
   }
 
@@ -515,6 +541,96 @@ module shannon_syntactic_roofline_refutation_spec {
       coalAsyncViolations' = coalAsyncViolations,
       dflashCalTapViolations' = dflashCalTapViolations,
       syntaxWakeupUmaViolations' = if (bad) syntaxWakeupUmaViolations + 1 else syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+    }
+  }
+
+  // Action 13: Dual-Bucket Cold/Hot Indirect MoE Coalescing, Zero-Duplicate Weight Reads,
+  // Universal ZeroUlp B=2..16 Admission, GQA vgrp Occupancy Floor, & Speculative Unlock.
+  action checkDualBucketCoalGqaOccupancyAndSpecUnlock = {
+    nondet B = oneOf(Set(2, 4, 6, 8, 12, 16))
+    nondet K = oneOf(Set(4, 8))
+    nondet nHot = oneOf(Set(0, 4, 12, 32, 64))
+    nondet cnt = oneOf(Set(5, 6, 8, 12, 16))
+    nondet gsize = oneOf(Set(1, 2, 4, 8))
+    nondet elMilli = oneOf(Set(2800, 3500, 4500))
+    nondet tauOld = oneOf(Set(3800, 4000))
+    nondet tauNew = oneOf(Set(1800, 2000))
+    val maxTot = B * K
+    val effHot = if (2 * nHot <= maxTot) nHot else maxTot / 2
+    val effCold = maxTot - 2 * effHot
+    val metaWords = 288 + effHot * 20
+    val hotPasses = (cnt + 15) / 16
+    val chunk4Passes = (cnt + 3) / 4
+    val vgrpAdmit = (B >= 5) and (gsize >= 4)
+    val zeroUlpAdmit = (B >= 2) and (B <= 16) and (B * K <= 128)
+    val obsMilli = 200
+    val epsMilli = 30
+    val oldAdmit = (1000 + epsMilli) * (tauOld + obsMilli) < elMilli * 1000
+    val newAdmit = (1000 + epsMilli) * (tauNew + obsMilli) < elMilli * 1000
+    val bad =
+      (effCold > 128) or (effHot > 64) or (metaWords > 2048) or
+      (hotPasses != 1) or (hotPasses >= chunk4Passes) or
+      not(zeroUlpAdmit) or
+      ((gsize <= 2) and vgrpAdmit) or
+      ((B >= 5) and (gsize >= 4) and not(vgrpAdmit)) or
+      (oldAdmit and not(newAdmit)) or
+      ((elMilli == 3500) and (tauOld == 4000) and (tauNew == 2000) and (oldAdmit or not(newAdmit)))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = if (bad) dualBucketGqaViolations + 1 else dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+    }
+  }
+
+  // Action 14: DFlash Dyadic Tap-Scatter Offset Safety (`180 != 176`), Multi-Chunk Tap-Row
+  // Freshness, & Q5_0 4-Lane-Per-Block Warp Occupancy Dominance.
+  action checkDflashDyadicTapPatchAndQ50Warp = {
+    nondet H = oneOf(Set(2048, 2816, 4096))
+    nondet B1 = oneOf(Set(4, 8, 32, 64))
+    nondet B2 = oneOf(Set(3, 6, 7, 28, 42))
+    nondet prevChunk = oneOf(Set(64, 128))
+    val offH = 176 + 4 * 0
+    val offB = 176 + 4 * 1
+    val fixedH = if (offB == 176) B2 else H
+    val fixedB = if (offB == 180) B2 else B1
+    val buggyH = if (offH == 176) B2 else H
+    val syncFresh = if (B2 > 1) B2 else 1
+    val u4 = (22 * 4 * 1000) / (((22 + 7) / 8) * 32)
+    val u2 = (22 * 2 * 1000) / (((22 + 15) / 16) * 32)
+    val bad =
+      (offH != 176) or (offB != 180) or (offH == offB) or
+      (fixedH != H) or (fixedB != B2) or
+      (buggyH >= H) or
+      (syncFresh != B2) or (syncFresh == prevChunk) or
+      (u4 <= u2) or (u4 != 916)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = if (bad) tapPatchQ50Violations + 1 else tapPatchQ50Violations,
     }
   }
 
@@ -531,6 +647,8 @@ module shannon_syntactic_roofline_refutation_spec {
     checkQ40CoalescedIndAndAsyncDflashGround,
     checkDflashRightCensoredMleAndZeroUlpTap,
     checkSyntaxSafeVetoWakeupL2FloorAndCleanUma,
+    checkDualBucketCoalGqaOccupancyAndSpecUnlock,
+    checkDflashDyadicTapPatchAndQ50Warp,
   }
 
   val invAll =
@@ -545,5 +663,7 @@ module shannon_syntactic_roofline_refutation_spec {
     (swaHorizonViolations == 0) and
     (coalAsyncViolations == 0) and
     (dflashCalTapViolations == 0) and
-    (syntaxWakeupUmaViolations == 0)
+    (syntaxWakeupUmaViolations == 0) and
+    (dualBucketGqaViolations == 0) and
+    (tapPatchQ50Violations == 0)
 }

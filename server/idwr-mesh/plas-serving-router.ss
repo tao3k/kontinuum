@@ -43,7 +43,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
+        :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
         :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/wavefront/features/expert-planner/planner
@@ -58,6 +58,10 @@
 (def (plas-serving-router-fault-count) (atomic-fxbox-ref *plas-serving-router-fault-count* (memory-order acquire)))
 (def (reset-plas-serving-router-fault-count!) (atomic-fxbox-set! *plas-serving-router-fault-count* 0 (memory-order release)) (void))
 (def (%plas-serving-router-record-fault-false! _e) (atomic-fxbox-fetch-add! *plas-serving-router-fault-count* 1 (memory-order relaxed)) #f)
+(def (%plas-default-model-id)
+  (let* ((cfg-feat (.@ IdwrMeshGatewayFeatures. governed-reload))
+         (mid      ((.@ cfg-feat active-default-model-id) "")))
+    (if (and (string? mid) (> (string-length mid) 0)) mid "qwen4-35b-a3b")))
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` 3-in-1 roundtrip capable).
 (def PlasMetalMetrics
@@ -576,7 +580,7 @@
     (cond
      ((http-rl-match? rl "POST" "/v1/plas/wavefront/decode")
       (let* ((obj    (http-json-parse body))
-             (mstr   (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
+             (mstr   (http-json-extract-str obj "model" (%plas-default-model-id)))
              (prompt (http-json-extract-str obj "prompt" "Verify Scheme-foundation PLAS Actor-Native Metal 3 AMX and ARM64 NEON token parity."))
              (nact   (max 16 (min 128 (http-json-extract-int obj "n_actors" 64))))
              (wsz    (max 8  (min 32  (http-json-extract-int obj "wave_size" 8))))
@@ -594,7 +598,7 @@
 
      ((http-rl-match? rl "POST" "/v1/plas/wavefront/coalesce")
       (let* ((obj   (http-json-parse body))
-             (mstr  (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
+             (mstr  (http-json-extract-str obj "model" (%plas-default-model-id)))
              (nact  (max 16 (min 128 (http-json-extract-int obj "n_actors" 64))))
              (wsz   (max 8  (min 32  (http-json-extract-int obj "wave_size" 16))))
              (slot  (if (http-str-find-sub (string-downcase mstr) "gemma" 0)
@@ -696,7 +700,7 @@
 
      ((http-rl-match? rl "POST" "/v1/plas/stream/decode")
       (let* ((obj    (http-json-parse body))
-             (mstr   (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
+             (mstr   (http-json-extract-str obj "model" (%plas-default-model-id)))
              (prompt (http-json-extract-str obj "prompt" "Verify self-speculative streaming decode on Apple Silicon Metal 3 AMX and ARM64 NEON."))
              (pol-ov (let ((p (and (hash-table? obj) (hash-get obj "policy"))))
                        (if (hash-table? p) p obj)))
