@@ -320,7 +320,8 @@
    (end-E       : :fixnum)
    (end-k       : :fixnum)
    (end-tw-buf  : :fixnum)
-   (end-gdn     : :fixnum))
+   (end-gdn     : :fixnum)
+   (end-lm-nb   : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#compiled-tape-template)
@@ -399,7 +400,7 @@
                 (when nh (u8-put-u32-le! u ioff nh)))))))
       (make-compiled-tape-template
         u t.n-dispatches t.pos0-offs t.pos0p1-offs t.batch-quads
-        t.last-batch t.end-E t.end-k t.end-tw-buf t.end-gdn))))
+        t.last-batch t.end-E t.end-k t.end-tw-buf t.end-gdn t.end-lm-nb))))
 
 ;; -------------------------------------------------------------------------
 ;; 5. Single-Authority Wait-Free Shared Encoder Cell

@@ -205,6 +205,32 @@ module mtp_overlay_and_attractor_escape_spec {
   pure def earlySaddleMostlyIdeo(ideoCnt: int, p: int): bool =
     (ideoCnt * 2) >= p
 
+  // `SB-54` pure helpers matching Lean 4 `MtpOverlayAndAttractorEscapeSafety.lean`
+  pure def cycleBanContainsNext(useCycleHead: bool, p: int): bool =
+    if (p <= 1) true else useCycleHead
+
+  pure def ngramBreakerBreaksShiftingLoop(breakerOn: bool, priorMatches: int, inFollowers: bool): bool =
+    breakerOn and (priorMatches >= 2) and inFollowers
+
+  pure def lmReadBlocksExact(restoredOnHit: bool, cachedNb: int, prevNb: int): bool =
+    (if (restoredOnHit) cachedNb else prevNb) == cachedNb
+
+  pure def indCacheHitCounted(recordHit: bool, prevHits: int): bool =
+    (if (recordHit) prevHits + 1 else prevHits) == prevHits + 1
+
+  // `SB-55` pure helpers matching Lean 4 `MtpOverlayAndAttractorEscapeSafety.lean`
+  pure def horizonSlotBounded(rawHash: int, cap: int): bool =
+    (rawHash % cap) >= 0 and (rawHash % cap) < cap
+
+  pure def horizonCrossTurnBan(enabledRing: bool, cnt: int, turnDelta: int): bool =
+    enabledRing and (cnt >= 2) and (turnDelta <= 64)
+
+  pure def recPrefixSnapAdmissible(inramStrided: bool, pressureLevel: int): bool =
+    if (inramStrided) (pressureLevel <= 1) else (pressureLevel == 0)
+
+  pure def coreCloseTokIsTag(skipWs: bool, firstTok: int, tagTok: int): bool =
+    (if (skipWs) tagTok else firstTok) == tagTok
+
   // -------------------------------------------------------------------------
   // Adversarial Counterexample Mutants (ALL MUST BE KILLED BY `invAllSafe`!)
   // -------------------------------------------------------------------------
@@ -230,4 +256,20 @@ module mtp_overlay_and_attractor_escape_spec {
   val invMutant10AsciiBulletEarlySaddle = earlySaddleMostlyIdeo(0, 4)
   // M11: Cold-tape Wave 0 (134ms compile) poisons live B=1 baseline calibration
   val invMutant11ColdTapeB1Poison = mtpRoiCalB1Done(false, true)
+  // M12: Legacy single-token fallback `tail[tlen-1]` misses cycle next token on `p >= 2`
+  val invMutant12LegacyLastTokBanMissesCycleNext = cycleBanContainsNext(false, 12)
+  // M13: Shifting-prefix repetition uncaught without 4-gram induction-head breaker
+  val invMutant13ShiftingPrefixLoopUncaught = ngramBreakerBreaksShiftingLoop(false, 2, true)
+  // M14: Stale `last-lm-nb` across cached `B=3 -> B=1` tape hits corrupts unbanned argmax scan
+  val invMutant14StaleLmNbAcrossCachedBatch = lmReadBlocksExact(false, 15520, 3880)
+  // M15: Unaccounted `ind-cache` hit underreports tape-cache hit rate
+  val invMutant15UnaccountedIndCacheHit = indCacheHitCounted(false, 100)
+  // M16: Horizon ring slot overflows 2048 fixed cap
+  val invMutant16HorizonTableOverflow = not(horizonSlotBounded(999999, 2048))
+  // M17: Cross-turn Groundhog-Day repetition uncaught across turns when ring is disabled
+  val invMutant17CrossTurnGroundhogUncaught = horizonCrossTurnBan(false, 2, 1)
+  // M18: Warn pressure (level 1) blocks 6 MiB inram-strided GDN snapshot (or critical level 2 admitted)
+  val invMutant18WarnPressureBlocksInramGdnSnap = not(recPrefixSnapAdmissible(true, 1)) or recPrefixSnapAdmissible(true, 2)
+  // M19: Whitespace token (271) mistakenly picked instead of core `</think>` (248069)
+  val invMutant19WhitespacePickedAsCloseThinkTok = coreCloseTokIsTag(false, 271, 248069)
 }

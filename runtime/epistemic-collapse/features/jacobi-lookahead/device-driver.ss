@@ -48,6 +48,7 @@
   moe-causal-cone-zero-drop-mask
   jacobi-device-set-quotient!
   jacobi-device-set-escape-directive!
+  jacobi-device-set-soft-ban-toks!
   jacobi-device-escape-active?
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
@@ -119,8 +120,9 @@
    (pruner-roi-state : :fixnum)
    (pruner-native-us : :fixnum)
    (pruner-roi-ok?   : :boolean)
-   ;; `SB-51..52` Zero-Kernel-Fork Block-Reduction Attractor Escape (`0-ULP` untouched on healthy waves):
+   ;; `SB-51..52` + `SB-54a` Zero-Kernel-Fork Block-Reduction Attractor Escape (`0-ULP` untouched on healthy waves):
    (escape-ban-toks  : :t)
+   (soft-ban-toks    : :t)
    (escape-ban-ttl   : :fixnum)
    (escape-force-tok : :fixnum)
    (escape-count     : :fixnum)
@@ -158,7 +160,7 @@
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() 0 -1 0
+      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() 0 -1 0
       #f 0.0 0 #f 0 0)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
@@ -191,21 +193,40 @@
   (set! (jacobi-device-driver-quotient-opt drv) quotient-opt)
   (void))
 
-;; `SB-51..52`: Arm zero-kernel-fork boundary-saddle escape directive for the next `ttl` waves.
+(def (%merge-ban-toks (new-toks : :list) (old-toks : :list) (cap : :fixnum := 16)) => :list
+  (let lp ((xs (append new-toks old-toks)) (acc '()) (n 0))
+    (if (or (null? xs) (fx>= n cap))
+      (reverse acc)
+      (let ((tk (car xs)))
+        (if (memv tk acc)
+          (lp (cdr xs) acc n)
+          (lp (cdr xs) (cons tk acc) (fx+ n 1)))))))
+
+;; `SB-51..52` + `SB-54a`: Arm zero-kernel-fork boundary-saddle escape directive for the next `ttl` waves.
+;; Merges persistent cycle tokens (capped at 16) so induction heads cannot re-enter the same attractor.
 ;; Strictly dormant (`ban-toks = '()`, `ttl = 0`, `force-tok = -1`) on healthy generations (`0-ULP`).
 (def (jacobi-device-set-escape-directive! (drv : jacobi-device-driver)
                                           (ban-toks : :list)
-                                          (ttl : :fixnum := 4)
+                                          (ttl : :fixnum := 10)
                                           (force-tok : :fixnum := -1)) => :void
   (using (d drv :- jacobi-device-driver)
-    (set! d.escape-ban-toks (if (pair? ban-toks) ban-toks '()))
-    (set! d.escape-ban-ttl (if (or (pair? ban-toks) (fx>= force-tok 0)) (fxmax 1 (fxmin 16 ttl)) 0))
-    (set! d.escape-force-tok force-tok))
+    (let ((merged (if (pair? ban-toks)
+                    (%merge-ban-toks ban-toks (if (fx> d.escape-ban-ttl 0) d.escape-ban-toks '()) 16)
+                    '())))
+      (set! d.escape-ban-toks merged)
+      (set! d.escape-ban-ttl (if (or (pair? merged) (fx>= force-tok 0)) (fxmax 1 (fxmin 16 ttl)) 0))
+      (set! d.escape-force-tok force-tok)))
+  (void))
+
+;; `SB-54a`: 1-wave proactive 4-gram induction-head follower soft-ban (`0-ULP` untouched unless greedy hits).
+(def (jacobi-device-set-soft-ban-toks! (drv : jacobi-device-driver)
+                                       (ban-toks : :list)) => :void
+  (set! (jacobi-device-driver-soft-ban-toks drv) (if (pair? ban-toks) ban-toks '()))
   (void))
 
 (def (jacobi-device-escape-active? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)
-    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0))))
+    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks))))
 
 (def (%observe-b1-us! (d : jacobi-device-driver) (w-us : :flonum) (cold-tape? : :boolean := #f)) => :void
   (when (not cold-tape?)
@@ -305,6 +326,7 @@
     (set! d.causal-blocked-rows 0)
     (set! d.last-wave-ncmp? #f)
     (set! d.escape-ban-toks '())
+    (set! d.soft-ban-toks '())
     (set! d.escape-ban-ttl 0)
     (set! d.escape-force-tok -1)
     (set! d.escape-count 0)
@@ -509,7 +531,7 @@
            (pos0     (gpu-prog-pos prog))
            (max-seq  (gpu-prog-max-seq prog))
            (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
-           (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0)))
+           (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks)))
            (v-clamped (if esc-act? 1 (fxmax 1 (fxmin v-n seq-cap))))
            (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
            (t-s32    d.toks-scratch)
@@ -600,18 +622,24 @@
                     (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
                     (values 0 1 0 0))
                   (begin
-                    ;; `SB-51..52`: Actuate zero-kernel-fork attractor escape strictly when armed
-                    ;; AND (`force-tok >= 0` OR greedy `preds[0]` hit `escape-ban-toks`); `0-ULP` untouched otherwise!
+                    ;; `SB-51..52` + `SB-54a`: Actuate zero-kernel-fork attractor escape strictly when armed
+                    ;; AND (`force-tok >= 0` OR greedy `preds[0]` hit `eff-ban`); `0-ULP` untouched otherwise!
                     (when esc-act?
-                      (cond
-                        ((fx>= d.escape-force-tok 0)
-                         (s32vector-set! preds 0 d.escape-force-tok)
-                         (set! d.escape-force-tok -1)
-                         (set! d.escape-count (fx+ d.escape-count 1)))
-                        ((and (pair? d.escape-ban-toks) (memv (s32vector-ref preds 0) d.escape-ban-toks))
-                         (let ((rep (%pick-unbanned-lm-block-tok prog tenc nops d.escape-ban-toks (s32vector-ref preds 0))))
-                           (s32vector-set! preds 0 rep)
-                           (set! d.escape-count (fx+ d.escape-count 1)))))
+                      (let* ((orig    (s32vector-ref preds 0))
+                             (eff-ban (cond ((null? d.soft-ban-toks) d.escape-ban-toks)
+                                            ((null? d.escape-ban-toks) d.soft-ban-toks)
+                                            (else (append d.escape-ban-toks d.soft-ban-toks)))))
+                        (cond
+                          ((fx>= d.escape-force-tok 0)
+                           (s32vector-set! preds 0 d.escape-force-tok)
+                           (set! d.escape-force-tok -1)
+                           (set! d.escape-count (fx+ d.escape-count 1)))
+                          ((and (pair? eff-ban) (memv orig eff-ban))
+                           (let ((rep (%pick-unbanned-lm-block-tok prog tenc nops eff-ban orig)))
+                             (when (not (fx= rep orig))
+                               (s32vector-set! preds 0 rep)
+                               (set! d.escape-count (fx+ d.escape-count 1)))))))
+                      (set! d.soft-ban-toks '())
                       (when (fx> d.escape-ban-ttl 0)
                         (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))
                         (when (fx<= d.escape-ban-ttl 0)

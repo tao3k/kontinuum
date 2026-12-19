@@ -25,6 +25,7 @@
       (prepare-phase-cert! := ect-stream-prepare-phase-cert!)
       (observe-token! := ect-stream-observe-token!)
       (in-think-phase? := ect-stream-in-think-phase?)
+      (core-close-tok := ect-stream-core-close-tok)
       (force-close-ready? := ect-stream-force-close-ready?)
       (force-close! := ect-stream-force-close!)
       (close-toks := ect-live-stream-guard-close-toks)

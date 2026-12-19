@@ -10,7 +10,7 @@
   "loop-ratio-pct": 45,
   "min-period-run": 2,
   "rolling-tail-window": 16,
-  "max-escapes": 3,
+  "max-escapes": 8,
   "max-loop-periods": 3,
   "max-total-steps": 4096,
   "d-base-healthy-floor": 32,

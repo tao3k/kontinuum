@@ -295,6 +295,17 @@
   (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
     (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-entropy-gov) ws))))
 
+(def +full-rt-horizon-ngram-ring-cache+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%full-rt-ensure-horizon-ring! prog)
+  (and prog
+       (let ((hit (concurrent-table-ref +full-rt-horizon-ngram-ring-cache+ prog #f)))
+         (if hit
+           (begin ((.@ (.@ FullRtWorkerFeatures. cjk-stability) horizon-advance-turn!) hit) hit)
+           (let ((r ((.@ (.@ FullRtWorkerFeatures. cjk-stability) create-horizon-ring))))
+             (concurrent-table-set! +full-rt-horizon-ngram-ring-cache+ prog r)
+             r)))))
+
 (def (full-rt-wave-session-stability-stats prog)
   (let ((br (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f))))
     (and br ((.@ (.@ FullRtWorkerFeatures. dynamical-stability) stats) br))))
@@ -437,6 +448,7 @@
          (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
          (cobs  (and stab (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)))
+         (hring (and stab (%full-rt-ensure-horizon-ring! prog)))
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
@@ -445,9 +457,14 @@
                      (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
                        (and (super32-layer-bank? b) b))))
          (close-think-tok
-                (let ((ct (and tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt))))
-                  (if (and (pair? ct) (fixnum? (car ct))) (:- (car ct) :fixnum) -1)))
-         (in-think? (fx>= close-think-tok 0))
+                (if tg-opt
+                  (let ((tk ((.@ (.@ FullRtWorkerFeatures. think-oopp) core-close-tok) tg-opt)))
+                    (if (fx>= tk 0) tk
+                      (let ((ct ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
+                        (if (and (pair? ct) (fixnum? (car ct))) (:- (car ct) :fixnum) -1))))
+                  -1))
+         (in-think? (and (fx>= close-think-tok 0)
+                         (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
@@ -546,7 +563,7 @@
                                                    (and hard? (not esc?))))
                                        (veto?  (or per? stop? esc?))
                                        (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
-                                  (when esc?
+                                  (if esc?
                                     (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
                                            (ftok  (if (and in-think?
                                                            (fx>= esc-n0 1)
@@ -555,7 +572,19 @@
                                                     close-think-tok
                                                     -1)))
                                       (set! esc-used (fx+ esc-n0 1))
-                                      ((.@ jl pb-set-escape-directive!) ws ban-l 4 ftok)))
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l 10 ftok))
+                                    ;; `SB-54a` + `SB-55a`: Proactive zero-extra-wave 4-gram induction-head follower breaker
+                                    ;; combining intra-turn 256-tok window + session-persistent O(1) 2048-slot horizon ring
+                                    ;; (catches shifting-prefix, p>256 long-paragraph, AND 100/1000-turn Groundhog-Day loops!).
+                                    (begin
+                                      (when hring ((.@ cjkf horizon-observe-obs!) hring cobs n-acc))
+                                      (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
+                                             (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
+                                             (all-sb (cond ((null? hr-ban) ng-ban)
+                                                           ((null? ng-ban) hr-ban)
+                                                           (else (append ng-ban hr-ban)))))
+                                        (when (pair? all-sb)
+                                          ((.@ jl pb-set-soft-ban-toks!) ws all-sb)))))
                                   (when (fx> cap-n 1)
                                     ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
                                   (when veto?

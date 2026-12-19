@@ -826,6 +826,8 @@
               (set! (graph-tape-encoder-last-k enc) (compiled-tape-template-end-k hit))
               (set! (graph-tape-encoder-last-tw-buf enc) (compiled-tape-template-end-tw-buf hit))
               (set! (graph-tape-encoder-gdn-idx enc) (compiled-tape-template-end-gdn hit))
+              (when (fx> (compiled-tape-template-end-lm-nb hit) 0)
+                (set! (graph-tape-encoder-last-lm-nb enc) (compiled-tape-template-end-lm-nb hit)))
               (values (compiled-tape-template-tape-u8 hit) (compiled-tape-template-n-dispatches hit) save-r))
             (let* ((nd (graph-tape-encode-range! enc op-start op-end B pos0 run-lm? akb))
                    (nb (fx* nd +gpu-disp-bytes+)) (cp (make-u8vector nb 0)))
@@ -836,7 +838,8 @@
                 (let ((tpl (make-compiled-tape-template
                              cp nd p0-vec p1-vec bt-vec B
                              (graph-tape-encoder-last-E enc) (graph-tape-encoder-last-k enc)
-                             (graph-tape-encoder-last-tw-buf enc) (graph-tape-encoder-gdn-idx enc))))
+                             (graph-tape-encoder-last-tw-buf enc) (graph-tape-encoder-gdn-idx enc)
+                             (graph-tape-encoder-last-lm-nb enc))))
                   (let ((max-tc (:- (.@ (graph-tape-encoder-policy enc) tape-cache-max-entries) :fixnum)))
                     (when (dispatch-residency-tape-cache-evict? (hash-length ht) max-tc)
                       (hash-clear! ht) (.call (default-dispatch-residency-governor) record-tape-eviction!)))

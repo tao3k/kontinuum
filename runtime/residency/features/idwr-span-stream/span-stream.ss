@@ -297,7 +297,12 @@
              (new-anc   (if (live-prefill-gqa-anchor-split-needed? has-rec?)
                           (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail)))
                           (fxmax 0 (fx- n-pids 1))))
-             (nominal?  (eq? (residency-wave-budget-pressure budget) 'nominal))
+             (bp0       (residency-wave-budget-pressure budget))
+             (pdrv-pf0  (pre-wired-expert-slab-driver-for-prog prog))
+             (inram-pf? (and pdrv-pf0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pf0)))
+             ;; `SB-55b` (`RED-NEG-SB-65`): In-RAM strided recurrent GDN snapshots (~6 MiB) are admissible
+             ;; at `pressure <= 'warn` and fail closed strictly at `'critical`, preventing Turn 2..1000 re-prefill.
+             (nominal?  (or (eq? bp0 'nominal) (and inram-pf? (not (eq? bp0 'critical)))))
              (cur-pos   (:- (gpu-prog-pos prog) :fixnum))
              (live-ok?  (and (fx> (full-rt-worker-ctx-live-kv-len w) 0)
                              (fx= cur-pos (full-rt-worker-ctx-live-kv-len w))))

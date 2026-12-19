@@ -580,6 +580,96 @@
       "violatedCondition": "tree-grammar-driver admits SubMsDraftSlotIface unconditionally without live B=1 calibration or break-even cooldown (dragging live 35B decode from 31.1 tok/s down to 18.3 tok/s), Q6_K SHEXP_DOWN_ADD B=2..4 falls through to BM=32 AMX padding, or 2-repeat early-saddle triggers on ASCII markdown bullets inside <think>",
       "firstPrinciplesConsequence": "High-entropy Chinese prose pays 75-90ms B=3 verify waves for 1.6-2.0 accepted tokens (halving live tok/s below pure B=1), and markdown outline bullets inside <think> prematurely inject </think>",
       "requiredInvariant": "Gate MTP via zero-regret online break-even ROI (live B=1 calibration + 16-wave cooldown + single-wave canary), add single-pass mg_shexp_down_add_sb_tt for B=2..4 with full 8-expert MTP (rcap=2), and require >=50% CJK ideographs on 2-repeat early-saddle detection"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-58",
+      "quintMutant": "invMutant12LegacyLastTokBanMissesCycleNext",
+      "name": "Period p>=9 Clause Loop Fallback Bans tail[tlen-1] Instead of Cycle-Predicted Next Token tail[tlen-p]",
+      "observable": "cyclePredictedNextTok(tail, tlen, p) in cycleBanSlice(tail, tlen, p, 8) for all p in 1..64",
+      "violatedCondition": "early-saddle-tokens stops at p=8 and wave-session-runner falls back to banning (list acc[0]) = tail[tlen-1] on p in 9..64 clause loops",
+      "firstPrinciplesConsequence": "Abliterated sentence/clause loops (p=9..64) predict tail[tlen-p] != tail[tlen-1] on the next wave, so the escape ban check misses and repeats the clause indefinitely",
+      "requiredInvariant": "Extend cycle-aligned saddle extraction to p in 1..64 anchored at tail[tlen-p] with up to 8 deduplicated cycle tokens and persistent TTL>=8"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-59",
+      "quintMutant": "invMutant13ShiftingPrefixLoopUncaught",
+      "name": "Shifting-Prefix Paraphrased Repetition Evades Exact-Period Tail Detectors",
+      "observable": "ngramBreakerSelect(priorMatches<2, g) == g AND ngramBreakerSelect(priorMatches>=2, g in followers) != g",
+      "violatedCondition": "Observer checks only exact periodicity tail[i]==tail[i+p], missing shifting-prefix induction loops (e.g. numbered items or role headers with identical 4+ token bodies)",
+      "firstPrinciplesConsequence": "Abliterated greedy decoding enters self-reinforcing induction-head repetition across slightly varying prefixes without ever tripping exact-period detectors",
+      "requiredInvariant": "Add O(W) zero-extra-wave rolling 4-gram induction-head follower breaker (0-ULP on novel/<=2nd occurrence, soft-bans repeated follower tokens on >=3rd occurrence)"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-60",
+      "quintMutant": "invMutant14StaleLmNbAcrossCachedBatch",
+      "name": "Stale last-lm-nb Across Cached B=3/B=1 Tapes Corrupts Unbanned LM-Head Block Argmax",
+      "observable": "resolvedLmReadBlocks(true, cachedLmNb, prevWaveLmNb) == cachedLmNb",
+      "violatedCondition": "graph-tape-encoder-last-lm-nb is only updated on tape compilation, leaving stale B=3 AMX nb=3880 when B=1 mg_lmhead_project (nb=15520) executes from ind-cache/tape-cache",
+      "firstPrinciplesConsequence": "%pick-unbanned-lm-block-tok scans either only 25% of vocab or reads stale row-1..3 garbage from prior B>1 waves",
+      "requiredInvariant": "Store exact end-lm-nb in compiled-tape-template and ind-cache entries and restore enc.last-lm-nb on every cache hit"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-61",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Tight max-escapes=3 Prematurely Truncates 500+ Char Abliterated Long-Form Generation",
+      "observable": "escapeMeasure(maxSteps, 8, stepEscapeGovernor(maxSteps, 8, sad, s)) < escapeMeasure(maxSteps, 8, s)",
+      "violatedCondition": "dynamical-stability-default.json sets max-escapes=3, causing hard clean-stop after 3 brief refusal-boundary brushes before reaching 500+ Chinese characters",
+      "firstPrinciplesConsequence": "Long-form abliterated responses terminate prematurely at ~200 chars instead of completing 500+ coherent non-repetitive characters",
+      "requiredInvariant": "Raise bounded max-escapes from 3 to 8 (preserving strict Lean well-founded termination measure) and count only genuine non-fallback escapes"
+    },
+    {
+      "law": "SB-54b",
+      "id": "RED-NEG-SB-62",
+      "quintMutant": "invMutant15UnaccountedIndCacheHit",
+      "name": "Unaccounted ind-cache Hits & Mid-Turn Tape Cache Accounting Distortion",
+      "observable": "recordIndCacheHit(h, m) == (h + 1, m)",
+      "violatedCondition": "pre-wired-inram-strided.ss increments cache-misses on miss (+1 + 41 segment misses) but never increments cache-hits on ind-cache hit",
+      "firstPrinciplesConsequence": "Telemetry underreports live tape-cache hit rate (44% instead of >95%) and masks true mid-turn recompilation sources",
+      "requiredInvariant": "Increment graph-tape-encoder-cache-hits on every ind-cache hit in both %submit-grouped-gemm-1cb! and %submit-indirect-1cb!"
+    },
+    {
+      "law": "SB-55a",
+      "id": "RED-NEG-SB-63",
+      "quintMutant": "invMutant16HorizonTableOverflow / invMutant17CrossTurnGroundhogUncaught",
+      "name": "Per-Turn 256-Token Observer Blindness to Long-Paragraph (p>256) and 100/1000-Turn Cross-Turn Groundhog-Day Loops",
+      "observable": "horizonSlotBounded(h, 2048) AND horizonCrossTurnBan(true, cnt>=2, delta<=64) AND stale decay at delta>64",
+      "violatedCondition": "wave-session-runner creates a fresh 256-token cjk-stability-observer per turn, wiping all n-gram memory across turns and missing p>256 paragraph loops or cross-turn regurgitation across 100..1000 turns",
+      "firstPrinciplesConsequence": "Abliterated models can repeat entire 300+ token paragraphs within a long turn or regenerate identical paragraphs across multi-turn follow-ups (turns 10..1000) without triggering per-turn detectors",
+      "requiredInvariant": "Attach a fixed-size O(1)-memory (2048-slot, <=64 KiB) session-persistent 2-probe cjk-horizon-ngram-ring with 64-turn epoch decay to prog, proactively soft-banning repeated 4-gram followers (0-ULP on novel tokens)"
+    },
+    {
+      "law": "SB-55a",
+      "id": "RED-NEG-SB-64",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Cross-Turn Escape Budget Starvation Over 100..1000 Multi-Turn Sessions",
+      "observable": "resetTurnEscapeState gives every turn k in 1..1000 full maxEscapes=8 budget with strict per-turn termination measure",
+      "violatedCondition": "Sharing a cumulative escape counter across turns starves turn 100/1000 after early-turn escapes, causing premature clean-stop",
+      "firstPrinciplesConsequence": "Long multi-turn sessions progressively lose attractor-escape resilience and truncate mid-sentence",
+      "requiredInvariant": "Reset per-turn escapesUsed=0 on every turn boundary while advancing cjk-horizon-ngram-ring turn-id monotonically"
+    },
+    {
+      "law": "SB-55b",
+      "id": "RED-NEG-SB-65",
+      "quintMutant": "invMutant18WarnPressureBlocksInramGdnSnap",
+      "name": "Warn Pressure (Level 1) Disables 6 MiB In-RAM GDN Multi-Turn Prefix Snapshots on 32 GiB Qwen4-35B",
+      "observable": "recPrefixSnapAdmissible(true, 1) == true AND recPrefixSnapAdmissible(true, 2) == false",
+      "violatedCondition": "span-stream.ss gates snap-mt! and spine-slab spill strictly on nominal? (pressure==0), which is false on 32 GiB Qwen4-35B (pressure==1 warn)",
+      "firstPrinciplesConsequence": "Every Turn 2..1000 on Qwen4-35B misses the GDN prefix cache and re-prefills the entire conversation from token 0 (5.66s+ TTFT every turn vs <1s)",
+      "requiredInvariant": "Admit inram-strided recurrent GDN prefix snapshots at pressure <= 1 (nominal/warn) while failing closed strictly at pressure >= 2 (critical)"
+    },
+    {
+      "law": "SB-55c",
+      "id": "RED-NEG-SB-66",
+      "quintMutant": "invMutant19WhitespacePickedAsCloseThinkTok",
+      "name": "Leading Whitespace Token Picked as Close-Think Delimiter & Post-Close Pass Re-Arms in-think?",
+      "observable": "extractCoreCloseTok([(271,true),(248069,false),(271,true)]) == some 248069",
+      "violatedCondition": "wave-session-runner takes (car close-toks) = 271 (newline) instead of core </think> (248069) on Qwen4-35B and re-sets in-think?=#t on post-close pass v2",
+      "firstPrinciplesConsequence": "Thinking-saddle collapse emits newline instead of </think> and early newline prematurely clears in-think?",
+      "requiredInvariant": "Expose core-close-tok (skipping leading whitespace) from think-oopp and initialize wave-session-runner in-think? from (in-think-phase? tg)"
     }
   ]
 }

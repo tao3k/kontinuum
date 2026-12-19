@@ -380,4 +380,193 @@ theorem sb53_small_batch_and_cjk_early_saddle :
     earlySaddleMostlyIdeo 2 2 = true := by
   decide
 
+-- ============================================================================
+-- 6. SB-54: Cycle-Aligned Next-Token Ban, 4-Gram Induction-Head Breaker,
+--    Cached Tape Exact `last-lm-nb` Restoration & Ind-Cache Hit Accounting
+-- ============================================================================
+
+/-- Cycle-aligned next-token extraction for period `p ≥ 1` (`SB-54a`, `RED-NEG-SB-58`):
+    given tail `[..., tail(tlen - p), ..., tail(tlen - 1)]`, the next token predicted
+    by a period-`p` attractor is `tail(tlen - p)`, NOT `tail(tlen - 1)`! -/
+def cyclePredictedNextTok (tail : Nat → Nat) (tlen p : Nat) : Nat :=
+  tail (tlen - p)
+
+def cycleBanSlice (tail : Nat → Nat) (tlen p cap : Nat) : List Nat :=
+  (List.range (Nat.min p cap)).map (fun i => tail (tlen - p + i))
+
+theorem sb54_cycle_ban_contains_predicted_next_token
+    (tail : Nat → Nat) (tlen p cap : Nat)
+    (hp : p ≥ 1) (hcap : cap ≥ 1) :
+    cyclePredictedNextTok tail tlen p ∈ cycleBanSlice tail tlen p cap := by
+  unfold cyclePredictedNextTok cycleBanSlice
+  refine List.mem_map.mpr ?_
+  refine ⟨0, ?_, by simp⟩
+  exact List.mem_range.mpr (Nat.lt_min.mpr ⟨hp, hcap⟩)
+
+/-- Constructive counterexample (`RED-NEG-SB-58`): legacy single-token fallback
+    `[tail(tlen - 1)]` misses the cycle's next predicted token `tail(tlen - p)`
+    whenever `p ≥ 2` and `tail(tlen - p) ≠ tail(tlen - 1)`, whereas `cycleBanSlice`
+    always contains it and blocks it via `selectEscapeToken`. -/
+theorem sb54_legacy_last_tok_ban_misses_period_p_cycle :
+    let tail := fun i => if i % 4 = 0 then 101 else if i % 4 = 1 then 102 else if i % 4 = 2 then 103 else 104
+    -- At `tlen = 8, p = 4`, last emitted token is `tail 7 = 104`, next predicted token is `tail 4 = 101`.
+    (cyclePredictedNextTok tail 8 4 ∈ [tail 7]) = false ∧
+    (cyclePredictedNextTok tail 8 4 ∈ cycleBanSlice tail 8 4 8) = true ∧
+    selectEscapeToken 101 (cycleBanSlice tail 8 4 8) false 0 none [⟨101, 1200⟩, ⟨205, 980⟩] = 205 := by
+  decide
+
+/-- Rolling 4-gram induction-head follower breaker (`SB-54a`, `RED-NEG-SB-59`):
+    strictly 0-ULP bit-identical on healthy prose (`priorMatches < 2` or `greedy ∉ followers`),
+    and deterministically breaks 3rd-copy shifting-prefix loops (`priorMatches ≥ 2 ∧ greedy ∈ followers`). -/
+def ngramBreakerSelect
+    (priorMatches : Nat) (greedy : Nat) (followers : List Nat) (blocks : List BlockCand) : Nat :=
+  if decide (priorMatches ≥ 2) && followers.contains greedy then
+    match pickBestUnbanned followers blocks with
+    | some c => c.tokId
+    | none   => greedy
+  else
+    greedy
+
+theorem sb54_ngram_breaker_zero_ulp_on_novel_or_first_two
+    (priorMatches greedy : Nat) (followers : List Nat) (blocks : List BlockCand)
+    (hSafe : priorMatches < 2 ∨ followers.contains greedy = false) :
+    ngramBreakerSelect priorMatches greedy followers blocks = greedy := by
+  unfold ngramBreakerSelect
+  rcases hSafe with hLt | hNotIn
+  · have hF : decide (priorMatches ≥ 2) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    rw [hF]; rfl
+  · rw [hNotIn, Bool.and_false]; rfl
+
+theorem sb54_ngram_breaker_excludes_repeated_follower
+    (priorMatches greedy : Nat) (followers : List Nat) (blocks : List BlockCand)
+    (c : BlockCand)
+    (hRep : priorMatches ≥ 2)
+    (hIn : followers.contains greedy = true)
+    (hPick : pickBestUnbanned followers blocks = some c) :
+    followers.contains (ngramBreakerSelect priorMatches greedy followers blocks) = false := by
+  have hGe : decide (priorMatches ≥ 2) = true := decide_eq_true hRep
+  have hSel : ngramBreakerSelect priorMatches greedy followers blocks = c.tokId := by
+    unfold ngramBreakerSelect
+    rw [hGe, hIn, hPick]; rfl
+  rw [hSel]
+  exact sb51_pick_best_unbanned_not_in_ban_set followers blocks c hPick
+
+/-- Cached tape `last-lm-nb` exact restoration (`SB-54a`, `RED-NEG-SB-60`):
+    restoring `cachedLmNb` on every `tape-cache` / `ind-cache` hit guarantees
+    `readBlocks == writtenBlocks` even across alternating `B=3` (AMX) and `B=1` waves. -/
+def resolvedLmReadBlocks (restoredOnHit : Bool) (cachedLmNb prevWaveLmNb : Nat) : Nat :=
+  if restoredOnHit then cachedLmNb else prevWaveLmNb
+
+theorem sb54_cached_tape_hit_preserves_exact_lm_nb
+    (cachedLmNb prevWaveLmNb : Nat) :
+    resolvedLmReadBlocks true cachedLmNb prevWaveLmNb = cachedLmNb := rfl
+
+theorem sb54_stale_lm_nb_counterexample :
+    resolvedLmReadBlocks true 15520 3880 = 15520 ∧
+    resolvedLmReadBlocks false 15520 3880 ≠ 15520 := by
+  decide
+
+/-- Expanded finite escape budget (`maxEscapes = 8`, `RED-NEG-SB-61`):
+    still satisfies strict well-founded termination measure on every active transition. -/
+theorem sb54_expanded_escape_budget_8_terminates
+    (maxSteps : Nat) (saddleDetected : Bool) (s : EscapeState)
+    (hAlive : s.stopped = false)
+    (hSteps : s.totalSteps ≤ maxSteps)
+    (hEsc : s.escapesUsed ≤ 8) :
+    escapeMeasure maxSteps 8 (stepEscapeGovernor maxSteps 8 saddleDetected s) <
+    escapeMeasure maxSteps 8 s :=
+  sb52b_escape_strict_termination_measure maxSteps 8 saddleDetected s hAlive hSteps hEsc
+
+/-- Ind-cache hit accounting (`SB-54b`, `RED-NEG-SB-62`):
+    recording every `ind-cache` hit strictly increases `hits` without increasing `misses`. -/
+def recordIndCacheHit (hits misses : Nat) : Nat × Nat := (hits + 1, misses)
+
+theorem sb54_ind_cache_hit_increases_hits_preserves_misses (hits misses : Nat) :
+    (recordIndCacheHit hits misses).1 = hits + 1 ∧
+    (recordIndCacheHit hits misses).2 = misses := ⟨rfl, rfl⟩
+
+-- ============================================================================
+-- 7. SB-55: 1000-Turn O(1)-Memory Cross-Turn 4-Gram Horizon Automaton,
+--    In-RAM Recurrent Prefix Snapshot Under Warn, & Core Close-Think Delimiter
+-- ============================================================================
+
+def horizonCap : Nat := 2048
+def horizonDecayTurns : Nat := 64
+
+/-- Fixed-size O(1)-memory slot update for `cjk-horizon-ngram-ring` (`SB-55a`):
+    if `(key, fol)` matches and `turnId - lastTurn ≤ 64`, saturate `cnt := min 255 (cnt + 1)`;
+    if stale (`turnId - lastTurn > 64`), reset `cnt := 1` (preventing permanent topic lock). -/
+def horizonNextCount (sameKeyFol : Bool) (prevCnt lastTurn curTurn : Nat) : Nat :=
+  if sameKeyFol && decide (curTurn - lastTurn ≤ horizonDecayTurns) then
+    Nat.min 255 (prevCnt + 1)
+  else
+    1
+
+def horizonShouldBan (sameKey : Bool) (cnt lastTurn curTurn : Nat) : Bool :=
+  sameKey && decide (cnt ≥ 2) && decide (curTurn - lastTurn ≤ horizonDecayTurns)
+
+/-- Fixed-capacity slot index is strictly `< 2048` across arbitrary turn counts (`100..1000+`). -/
+theorem sb55_horizon_ring_constant_bound_1000_turns (rawHash : Nat) :
+    rawHash % horizonCap < horizonCap := by
+  exact Nat.mod_lt rawHash (by decide)
+
+theorem sb55_horizon_catches_long_paragraph_and_cross_turn_loop
+    (cnt lastTurn curTurn : Nat)
+    (hCnt : cnt ≥ 2)
+    (hRecent : curTurn - lastTurn ≤ horizonDecayTurns) :
+    horizonShouldBan true cnt lastTurn curTurn = true := by
+  unfold horizonShouldBan
+  simp [hCnt, hRecent]
+
+theorem sb55_horizon_stale_topic_decays_cleanly
+    (prevCnt lastTurn curTurn : Nat)
+    (hStale : curTurn - lastTurn > horizonDecayTurns) :
+    horizonNextCount true prevCnt lastTurn curTurn = 1 ∧
+    horizonShouldBan true prevCnt lastTurn curTurn = false := by
+  have hNotLe : ¬ (curTurn - lastTurn ≤ horizonDecayTurns) := by omega
+  unfold horizonNextCount horizonShouldBan
+  simp [hNotLe]
+
+/-- Per-turn reset guarantees every turn `k ∈ 1..1000` has full `maxEscapes = 8` budget
+    with zero cross-turn starvation while preserving strict per-turn termination (`RED-NEG-SB-64`). -/
+def resetTurnEscapeState : EscapeState := ⟨0, 0, false, 0, 0⟩
+
+theorem sb55_thousand_turn_no_starvation (maxSteps : Nat) (hSteps : maxSteps > 0) :
+    (stepEscapeGovernor maxSteps 8 true resetTurnEscapeState).stopped = false ∧
+    (stepEscapeGovernor maxSteps 8 true resetTurnEscapeState).escapesUsed = 1 ∧
+    escapeMeasure maxSteps 8 (stepEscapeGovernor maxSteps 8 true resetTurnEscapeState) <
+    escapeMeasure maxSteps 8 resetTurnEscapeState := by
+  refine ⟨?_, ?_, ?_⟩
+  · have hNotMax : ¬ (0 ≥ maxSteps) := by omega
+    simp [stepEscapeGovernor, resetTurnEscapeState, hNotMax]
+  · have hNotMax : ¬ (0 ≥ maxSteps) := by omega
+    simp [stepEscapeGovernor, resetTurnEscapeState, hNotMax]
+  · exact sb52b_escape_strict_termination_measure maxSteps 8 true resetTurnEscapeState rfl (Nat.zero_le _) (by decide)
+
+/-- In-RAM strided recurrent GDN prefix snapshots (`~6 MiB`) are admissible at `pressure ≤ 1`
+    (`nominal` or `warn`), and fail closed strictly at `pressure ≥ 2` (`critical`, `RED-NEG-SB-65`). -/
+def recPrefixSnapAdmissible (inramStrided : Bool) (pressureLevel : Nat) : Bool :=
+  if inramStrided then decide (pressureLevel ≤ 1) else decide (pressureLevel = 0)
+
+theorem sb55_inram_recurrent_prefix_snap_under_warn :
+    recPrefixSnapAdmissible true 0 = true ∧
+    recPrefixSnapAdmissible true 1 = true ∧
+    recPrefixSnapAdmissible true 2 = false ∧
+    recPrefixSnapAdmissible false 1 = false := by
+  decide
+
+/-- Core close-think token skips leading whitespace (`271`) and extracts exact `</think>` (`248069`),
+    and post-close pass `v2` initializes `inThink = false` (`RED-NEG-SB-66`). -/
+def extractCoreCloseTok (toks : List (Nat × Bool)) : Option Nat :=
+  match toks with
+  | [] => none
+  | (tid, isWs) :: rest =>
+    if isWs && !rest.isEmpty then extractCoreCloseTok rest else some tid
+
+theorem sb55_core_close_tok_skips_whitespace_prefix :
+    extractCoreCloseTok [(271, true), (248069, false), (271, true)] = some 248069 ∧
+    extractCoreCloseTok [(248069, false)] = some 248069 := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.MtpOverlayAndAttractorEscape

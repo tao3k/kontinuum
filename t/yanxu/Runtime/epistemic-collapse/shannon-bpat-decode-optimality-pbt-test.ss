@@ -23,7 +23,11 @@
         (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects
                  CjkStabilityPolicy. admissible-cjk-stability-policy?
                  create-cjk-stability-observer cjk-stability-observer-evaluate!
-                 cjk-stability-observer-early-saddle-tokens)
+                 cjk-stability-observer-early-saddle-tokens
+                 cjk-stability-observer-ngram-breaker-tokens
+                 create-cjk-horizon-ngram-ring cjk-horizon-ngram-ring-advance-turn!
+                 cjk-horizon-ngram-ring-observe-4gram! cjk-horizon-ngram-ring-observe-observer!
+                 cjk-horizon-ngram-ring-query-ban-tokens cjk-horizon-ngram-ring-keys)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
                  inram-warm-prime-batch)
         (only-in :tao3k/kontinuum/models/mtl-graph/compiler
@@ -45,7 +49,8 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  create-jacobi-device-driver jacobi-device-observe-external-tokens!
                  jacobi-device-mtp-roi-admit? jacobi-device-mtp-observe!
-                 jacobi-device-set-escape-directive! jacobi-device-escape-active?)
+                 jacobi-device-set-escape-directive! jacobi-device-set-soft-ban-toks!
+                 jacobi-device-escape-active?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
@@ -486,7 +491,47 @@
         (check (cjk-stability-observer-early-saddle-tokens obs) => '(3001 3002))
         ;; SB-53d: 2-repeat ASCII markdown bullet `[10 42 32 42 10 42 32 42]` MUST NOT false-trigger early saddle!
         (cjk-stability-observer-evaluate! obs '#s32(10 42 32 42 10 42 32 42) 8)
-        (check (cjk-stability-observer-early-saddle-tokens obs) => '()))
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        ;; SB-55c: 4-repeat ASCII loop `-L-L-L-L` (`[45 76] x 4`, e.g. `[Thinking]D-L-L-L-L-L-L`) MUST trigger early saddle!
+        (cjk-stability-observer-evaluate! obs '#s32(45 76 45 76 45 76 45 76) 8)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(45 76))
+        ;; SB-54a (`RED-NEG-SB-58`): Period p=12 clause loop `[1001..1012] x 2` MUST return `1001` (`tail[tlen-12]`) as head!
+        (cjk-stability-observer-evaluate!
+          obs '#s32(1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 1011 1012
+                    1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 1011 1012) 24)
+        (let ((b12 (cjk-stability-observer-early-saddle-tokens obs)))
+          (check (pair? b12) => #t)
+          (check (car b12) => 1001)
+          (check (length b12) => 8))
+        ;; SB-54a (`RED-NEG-SB-59`): Shifting-prefix 4-gram induction loop (`1,A,B,C,D | 2,A,B,C,D | 3,A,B,C`)
+        ;; has NO exact periodicity, yet 4-gram breaker catches follower `1040` on 3rd occurrence (`'()` on 2nd!).
+        (let ((obs2 (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))
+          (cjk-stability-observer-evaluate! obs2 '#s32(2001 1010 1020 1030 1040 2002 1010 1020 1030) 9)
+          (check (cjk-stability-observer-ngram-breaker-tokens obs2) => '())
+          (cjk-stability-observer-evaluate! obs2 '#s32(1040 2003 1010 1020 1030) 5)
+          (check (cjk-stability-observer-ngram-breaker-tokens obs2) => '(1040)))
+        ;; SB-55a (`RED-NEG-SB-63` / `RED-NEG-SB-64`): 1000-turn bounded O(1)-memory horizon ring catches
+        ;; cross-turn Groundhog-Day loops even with fresh per-turn observer, decays cleanly after 64 turns!
+        (let* ((hr   (create-cjk-horizon-ngram-ring))
+               (flg  (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))
+               (t1   (create-cjk-stability-observer tok-flags-fn: flg))
+               (t2   (create-cjk-stability-observer tok-flags-fn: flg))
+               (t3   (create-cjk-stability-observer tok-flags-fn: flg)))
+          (cjk-stability-observer-evaluate! t1 '#s32(1101 1102 1103 1104) 4)
+          (cjk-horizon-ngram-ring-observe-observer! hr t1 4)
+          (cjk-horizon-ngram-ring-advance-turn! hr)
+          (cjk-stability-observer-evaluate! t2 '#s32(1101 1102 1103 1104) 4)
+          (cjk-horizon-ngram-ring-observe-observer! hr t2 4)
+          (cjk-horizon-ngram-ring-advance-turn! hr)
+          ;; Fresh Turn-3 observer (empty local history!) catches repeated follower `1104` via horizon ring!
+          (cjk-stability-observer-evaluate! t3 '#s32(1101 1102 1103) 3)
+          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t3) => '(1104))
+          ;; Simulate 1000 turns: table stays fixed 2048 slots AND stale topic (>64 turns old) decays cleanly!
+          (do ((k 0 (fx+ k 1))) ((fx>= k 1000))
+            (cjk-horizon-ngram-ring-advance-turn! hr)
+            (cjk-horizon-ngram-ring-observe-4gram! hr (fx+ 3000 k) (fx+ 4000 k) (fx+ 5000 k) (fx+ 6000 k) #t))
+          (check (u32vector-length (cjk-horizon-ngram-ring-keys hr)) => 2048)
+          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t3) => '())))
       ;; SB-53c: Zero-regret online MTP break-even ROI gate (calibration -> 4 neg -> 16 skip -> 1-wave canary -> reset)
       (let ((drv (create-jacobi-device-driver #f #f)))
         ;; Uncalibrated driver MUST NOT admit MTP before live warm B=1 measurement (`RED-NEG-SB-57`)
@@ -513,7 +558,11 @@
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
         (jacobi-device-mtp-observe! drv 3 75000.0 #f)
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
-        ;; Escape directive arming flag prevents `direct-b1` from bypassing `SB-51..52` unbanned argmax
+        ;; Escape directive + SB-54a soft-ban arming flag prevents `direct-b1` from bypassing unbanned argmax
         (check (jacobi-device-escape-active? drv) => #f)
-        (jacobi-device-set-escape-directive! drv '(3001) 2 -1)
+        (jacobi-device-set-soft-ban-toks! drv '(1040))
+        (check (jacobi-device-escape-active? drv) => #t)
+        (jacobi-device-set-soft-ban-toks! drv '())
+        (check (jacobi-device-escape-active? drv) => #f)
+        (jacobi-device-set-escape-directive! drv '(3001) 10 -1)
         (check (jacobi-device-escape-active? drv) => #t)))))

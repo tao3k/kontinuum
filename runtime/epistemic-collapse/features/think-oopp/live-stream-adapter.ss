@@ -32,6 +32,7 @@
   ect-stream-prepare-phase-cert!
   ect-stream-observe-token!
   ect-stream-in-think-phase?
+  ect-stream-core-close-tok
   ect-stream-force-close-ready?
   ect-stream-force-close!
   ect-stream-finalize!)
@@ -136,6 +137,13 @@
 (def (ect-stream-in-think-phase? (g : ect-live-stream-guard)) => :boolean
   (using (s g :- ect-live-stream-guard)
     (and s.think-enabled? (not s.closed?))))
+
+;; `SB-55c` (`RED-NEG-SB-66`): Model-blind core `</think>` token ID (skips leading whitespace like `271`).
+(def (ect-stream-core-close-tok (g : ect-live-stream-guard)) => :fixnum
+  (using (s g :- ect-live-stream-guard)
+    (if (and (pair? s.rev-core-needle) (fixnum? (car s.rev-core-needle)))
+      (:- (car s.rev-core-needle) :fixnum)
+      -1)))
 
 (def (ect-stream-force-close-ready? (g : ect-live-stream-guard)) => :boolean
   (using (s g :- ect-live-stream-guard)

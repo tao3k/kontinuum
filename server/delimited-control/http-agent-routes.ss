@@ -60,6 +60,7 @@
   http-send-json!
   http-send-sse-json!
   http-send-sse-delta!
+  http-send-sse-reasoning-delta!
   http-send-sse-done!
   http-model-slot-from-req
   handle-http-telemetry!
@@ -166,6 +167,16 @@
         (let ((fb (encode-sse-delta-u8 #t req-id ts model-id 0 piece)))
           (host-transport-buffered-writer-write bw fb 0 (u8vector-length fb))
           (host-transport-buffered-writer-flush! bw))))))
+
+(def (http-send-sse-reasoning-delta! (sink : http-response-sink) (req-id : :string) (piece : :string) (model-id : :string))
+  (http-send-sse-json! sink
+    (hash ("id" req-id)
+          ("object" "chat.completion.chunk")
+          ("created" (now-epoch-s))
+          ("model" model-id)
+          ("choices" (list (hash ("index" 0)
+                                 ("delta" (hash ("reasoning_content" piece)))
+                                 ("finish_reason" #!void)))))))
 
 (def (http-send-sse-done! (sink : http-response-sink))
   (let ((bw (http-begin-sse! sink)))

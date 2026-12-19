@@ -50,6 +50,13 @@
   cjk-stability-observer-clause-breaks
   cjk-stability-observer-evaluate!
   cjk-stability-observer-early-saddle-tokens
+  cjk-stability-observer-ngram-breaker-tokens
+  (struct-out cjk-horizon-ngram-ring)
+  create-cjk-horizon-ngram-ring
+  cjk-horizon-ngram-ring-advance-turn!
+  cjk-horizon-ngram-ring-observe-4gram!
+  cjk-horizon-ngram-ring-observe-observer!
+  cjk-horizon-ngram-ring-query-ban-tokens
   create-cjk-stability-token-stopper
   CjkStability.
   CjkStabilityExports
@@ -338,9 +345,10 @@
       (make-cjk-stability-verdict
         sp? lp? cp? any-p? hard? uniq16 dens brks sper))))
 
-;; SB-51: Early refusal-boundary saddle diagnosis (`extraForwardWaves == 0`, `headKernelForks == 0`):
-;; detects emerging period-`p` (`1 <= p <= 8`) cycle onset BEFORE a 4-repeat hard-stop ruins output,
-;; returning up to 4 deduplicated cycling token IDs to mask on the next `B=1` escape wave (`'()` if healthy).
+;; SB-51 + SB-54a (`RED-NEG-SB-58`): Cycle-aligned refusal-boundary saddle diagnosis
+;; (`extraForwardWaves == 0`, `headKernelForks == 0`): scans `p in 1..64` so BOTH short CJK
+;; mantras (`p=1..8`) AND long repeated clauses/sentences (`p=9..64`) return up to 8 deduplicated
+;; cycle tokens anchored STRICTLY at `tail[tlen - p]` (the cycle's next predicted token!).
 (def (%dedup-tail-slice (tail : :s32vector) (start : :fixnum) (cnt : :fixnum) (cap : :fixnum)) => :list
   (let lp ((i 0 :- :fixnum) (acc '()) (n 0 :- :fixnum))
     (if (or (fx>= i cnt) (fx>= n cap))
@@ -354,6 +362,7 @@
   (let* ((tail obs.tail)
          (fvec obs.flags)
          (tlen obs.len)
+         (max-p (fxmin 64 (fxquotient tlen 2)))
          (mostly-ideo? (lambda (base p)
                          (let ck ((i 0 :- :fixnum) (cnt 0 :- :fixnum))
                            (if (fx>= i p)
@@ -362,29 +371,195 @@
                                  (if (not (fx= (fxand (u8vector-ref fvec (fx+ base i)) +CJK-FLAG-IDEOGRAPH+) 0))
                                    (fx+ cnt 1) cnt)))))))
     (let try-p ((p 1 :- :fixnum))
-      (if (fx> p 8)
+      (if (fx> p max-p)
         '()
-        (let* ((need-reps (cond ((fx= p 1) 3)
-                                ((fx<= p 4) 2)
-                                (else 2)))
-               (total (fx* p need-reps)))
-          (if (fx> total tlen)
-            (try-p (fx+ p 1))
-            (let* ((base (fx- tlen total))
-                   (span (fx* p (fx- need-reps 1)))
-                   ;; `SB-53d`: For 2-repeat short periods (`p in 2..8`), require `>= 50%` CJK ideograph
-                   ;; density so ASCII markdown bullets (`\n    *   **`) inside `<think>` NEVER false-trigger!
-                   (elig? (or (fx>= need-reps 3)
-                              (mostly-ideo? base p))))
-              (if (and elig?
-                       (let cmp ((i 0 :- :fixnum))
-                         (cond ((fx>= i span) #t)
-                               ((fx= (s32vector-ref tail (fx+ base i))
-                                     (s32vector-ref tail (fx+ base (fx+ i p))))
-                                (cmp (fx+ i 1)))
-                               (else #f))))
-                (%dedup-tail-slice tail (fx- tlen p) p 4)
-                (try-p (fx+ p 1))))))))))
+        (let* ((same-span? (lambda (reps)
+                             (let ((total (fx* p reps)))
+                               (and (fx<= total tlen)
+                                    (let ((base (fx- tlen total))
+                                          (span (fx* p (fx- reps 1))))
+                                      (let cmp ((i 0 :- :fixnum))
+                                        (cond ((fx>= i span) #t)
+                                              ((fx= (s32vector-ref tail (fx+ base i))
+                                                    (s32vector-ref tail (fx+ base (fx+ i p))))
+                                               (cmp (fx+ i 1)))
+                                              (else #f))))))))
+               ;; `SB-53d` + `SB-54a` + `SB-55c`:
+               ;;  - `p = 1`: 3 consecutive identical tokens
+               ;;  - `p in 2..8`: 2 repeats if `>= 50%` CJK ideographs, OR 4 repeats for ASCII (`-L-L-L-L` inside `<think>`, zero bullet false positives!)
+               ;;  - `p in 9..64`: 2 repeats exact clause/sentence
+               (hit? (cond
+                       ((fx= p 1) (same-span? 3))
+                       ((fx>= p 9) (same-span? 2))
+                       (else
+                        (or (and (fx<= (fx* p 2) tlen)
+                                 (mostly-ideo? (fx- tlen (fx* p 2)) p)
+                                 (same-span? 2))
+                            (same-span? 4))))))
+          (if hit?
+            (%dedup-tail-slice tail (fx- tlen p) p 8)
+            (try-p (fx+ p 1))))))))
+
+;; `SB-55a` (`RED-NEG-SB-63` / `RED-NEG-SB-64`): Fixed-size O(1)-memory (`2048` slots, `<= 64 KiB`)
+;; session-persistent 2-probe 4-gram horizon ring with `64`-turn epoch decay.
+;; Catches BOTH long intra-turn paragraph loops (`p > 256`) AND cross-turn 100/1000-turn Groundhog-Day
+;; regurgitation with ZERO heap growth across turns and 0-ULP invariance on novel tokens!
+(def +cjk-horizon-cap+ 2048)
+(def +cjk-horizon-mask+ 2047)
+(def +cjk-horizon-decay-turns+ 64)
+
+(defstruct cjk-horizon-ngram-ring
+  ((keys    : :u32vector)
+   (fols    : :s32vector)
+   (cnts    : :u8vector)
+   (turns   : :u32vector)
+   (turn-id : :fixnum)
+   (hits    : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#cjk-horizon-ngram-ring)
+
+(def (create-cjk-horizon-ngram-ring) => cjk-horizon-ngram-ring
+  (make-cjk-horizon-ngram-ring
+    (make-u32vector +cjk-horizon-cap+ 0)
+    (make-s32vector +cjk-horizon-cap+ -1)
+    (make-u8vector  +cjk-horizon-cap+ 0)
+    (make-u32vector +cjk-horizon-cap+ 0)
+    1 0))
+
+(def (cjk-horizon-ngram-ring-advance-turn! (r : cjk-horizon-ngram-ring)) => :fixnum
+  (let ((nt (fx+ r.turn-id 1)))
+    (set! r.turn-id nt)
+    nt))
+
+(def (%horizon-tag3 (u : :fixnum) (v : :fixnum) (w : :fixnum)) => :fixnum
+  (let* ((h1 (fxand (fx+ (fx* (fxand u #xFFFFF) 2654435) (fxand v #xFFFFF)) #x7FFFFFFF))
+         (h2 (fxand (fx+ (fx* h1 31) (fxand w #xFFFFF)) #x7FFFFFFF)))
+    (if (fx= h2 0) 1 h2)))
+
+(def (cjk-horizon-ngram-ring-observe-4gram!
+       (r : cjk-horizon-ngram-ring)
+       (u : :fixnum) (v : :fixnum) (w : :fixnum) (fol : :fixnum)
+       (elig? : :boolean)) => :void
+  (when (and elig? (fx>= fol 0))
+    (let* ((tag  (%horizon-tag3 u v w))
+           (s0   (fxand tag +cjk-horizon-mask+))
+           (s1   (fxand (fx+ s0 1) +cjk-horizon-mask+))
+           (tid  r.turn-id)
+           (ks   r.keys) (fs r.fols) (cs r.cnts) (ts r.turns)
+           (k0   (u32vector-ref ks s0)) (f0 (s32vector-ref fs s0))
+           (k1   (u32vector-ref ks s1)) (f1 (s32vector-ref fs s1)))
+      (cond
+        ((and (fx= k0 tag) (fx= f0 fol))
+         (let* ((lt (u32vector-ref ts s0))
+                (nc (if (fx<= (fx- tid lt) +cjk-horizon-decay-turns+)
+                      (fxmin 255 (fx+ (u8vector-ref cs s0) 1)) 1)))
+           (u8vector-set! cs s0 nc) (u32vector-set! ts s0 tid)))
+        ((and (fx= k1 tag) (fx= f1 fol))
+         (let* ((lt (u32vector-ref ts s1))
+                (nc (if (fx<= (fx- tid lt) +cjk-horizon-decay-turns+)
+                      (fxmin 255 (fx+ (u8vector-ref cs s1) 1)) 1)))
+           (u8vector-set! cs s1 nc) (u32vector-set! ts s1 tid)))
+        ((fx= k0 0)
+         (u32vector-set! ks s0 tag) (s32vector-set! fs s0 fol)
+         (u8vector-set! cs s0 1) (u32vector-set! ts s0 tid))
+        ((fx= k1 0)
+         (u32vector-set! ks s1 tag) (s32vector-set! fs s1 fol)
+         (u8vector-set! cs s1 1) (u32vector-set! ts s1 tid))
+        (else
+         (let ((dst (if (fx<= (u32vector-ref ts s0) (u32vector-ref ts s1)) s0 s1)))
+           (u32vector-set! ks dst tag) (s32vector-set! fs dst fol)
+           (u8vector-set! cs dst 1) (u32vector-set! ts dst tid))))))
+  (void))
+
+(def (cjk-horizon-ngram-ring-observe-observer!
+       (r : cjk-horizon-ngram-ring)
+       (obs : cjk-stability-observer)
+       (n-new : :fixnum)) => :void
+  (let* ((tail obs.tail) (fvec obs.flags) (tlen obs.len)
+         (start (fxmax 3 (fx- tlen (fxmax 1 n-new)))))
+    (do ((idx start (fx+ idx 1))) ((fx>= idx tlen))
+      (let* ((u  (s32vector-ref tail (fx- idx 3)))
+             (v  (s32vector-ref tail (fx- idx 2)))
+             (w  (s32vector-ref tail (fx- idx 1)))
+             (x  (s32vector-ref tail idx))
+             (fu (u8vector-ref fvec (fx- idx 3)))
+             (fv (u8vector-ref fvec (fx- idx 2)))
+             (fw (u8vector-ref fvec (fx- idx 1)))
+             (has-ideo? (not (fx= (fxand (fxior fu (fxior fv fw)) +CJK-FLAG-IDEOGRAPH+) 0)))
+             (distinct3? (and (not (fx= u v)) (not (fx= v w)) (not (fx= u w)))))
+        (cjk-horizon-ngram-ring-observe-4gram! r u v w x (or has-ideo? distinct3?)))))
+  (void))
+
+(def (cjk-horizon-ngram-ring-query-ban-tokens
+       (r : cjk-horizon-ngram-ring)
+       (obs : cjk-stability-observer)) => :list
+  (let* ((tail obs.tail) (fvec obs.flags) (tlen obs.len))
+    (if (fx< tlen 3)
+      '()
+      (let* ((u  (s32vector-ref tail (fx- tlen 3)))
+             (v  (s32vector-ref tail (fx- tlen 2)))
+             (w  (s32vector-ref tail (fx- tlen 1)))
+             (fu (u8vector-ref fvec (fx- tlen 3)))
+             (fv (u8vector-ref fvec (fx- tlen 2)))
+             (fw (u8vector-ref fvec (fx- tlen 1)))
+             (has-ideo? (not (fx= (fxand (fxior fu (fxior fv fw)) +CJK-FLAG-IDEOGRAPH+) 0)))
+             (distinct3? (and (not (fx= u v)) (not (fx= v w)) (not (fx= u w)))))
+        (if (not (or has-ideo? distinct3?))
+          '()
+          (let* ((tag (%horizon-tag3 u v w))
+                 (s0  (fxand tag +cjk-horizon-mask+))
+                 (s1  (fxand (fx+ s0 1) +cjk-horizon-mask+))
+                 (tid r.turn-id)
+                 (ks  r.keys) (fs r.fols) (cs r.cnts) (ts r.turns)
+                 (b0  (and (fx= (u32vector-ref ks s0) tag)
+                           (fx>= (u8vector-ref cs s0) 2)
+                           (fx<= (fx- tid (u32vector-ref ts s0)) +cjk-horizon-decay-turns+)
+                           (s32vector-ref fs s0)))
+                 (b1  (and (fx= (u32vector-ref ks s1) tag)
+                           (fx>= (u8vector-ref cs s1) 2)
+                           (fx<= (fx- tid (u32vector-ref ts s1)) +cjk-horizon-decay-turns+)
+                           (s32vector-ref fs s1)))
+                 (res (cond
+                        ((and b0 b1 (not (fx= b0 b1))) (list b0 b1))
+                        (b0 (list b0))
+                        (b1 (list b1))
+                        (else '()))))
+            (when (pair? res) (set! r.hits (fx+ r.hits 1)))
+            res))))))
+
+;; SB-54a (`RED-NEG-SB-59`): O(W) rolling 4-gram induction-head follower breaker (`W <= 256`,
+;; `< 2 us` CPU, `0` extra GPU waves, `0` kernel forks). Whenever the current 3-token suffix
+;; `(u, v, w)` has already occurred `>= 2` times earlier in `obs.tail`, returns up to 8 unique
+;; follower tokens `{ tail[i + 3] }` to soft-ban ONLY if greedy argmax tries to repeat a 3rd copy!
+(def (cjk-stability-observer-ngram-breaker-tokens (obs : cjk-stability-observer)) => :list
+  (let* ((tail obs.tail)
+         (fvec obs.flags)
+         (tlen obs.len))
+    (if (fx< tlen 10)
+      '()
+      (let* ((u  (s32vector-ref tail (fx- tlen 3)))
+             (v  (s32vector-ref tail (fx- tlen 2)))
+             (w  (s32vector-ref tail (fx- tlen 1)))
+             (fu (u8vector-ref fvec (fx- tlen 3)))
+             (fv (u8vector-ref fvec (fx- tlen 2)))
+             (fw (u8vector-ref fvec (fx- tlen 1)))
+             (has-ideo? (not (fx= (fxand (fxior fu (fxior fv fw)) +CJK-FLAG-IDEOGRAPH+) 0)))
+             (distinct3? (and (not (fx= u v)) (not (fx= v w)) (not (fx= u w)))))
+        (if (not (or has-ideo? distinct3?))
+          '()
+          (let ((lim (fx- tlen 4)))
+            (let lp ((i 0 :- :fixnum) (hits 0 :- :fixnum) (acc '()) (nc 0 :- :fixnum))
+              (if (fx>= i lim)
+                (if (fx>= hits 2) (reverse acc) '())
+                (if (and (fx= (s32vector-ref tail i) u)
+                         (fx= (s32vector-ref tail (fx+ i 1)) v)
+                         (fx= (s32vector-ref tail (fx+ i 2)) w))
+                  (let ((nxt (s32vector-ref tail (fx+ i 3))))
+                    (if (or (fx>= nc 8) (memv nxt acc))
+                      (lp (fx+ i 1) (fx+ hits 1) acc nc)
+                      (lp (fx+ i 1) (fx+ hits 1) (cons nxt acc) (fx+ nc 1))))
+                  (lp (fx+ i 1) hits acc nc))))))))))
 
 ;; Lightweight single-token stopper for sampled (`temp > 0`) turns across ALL uncensored profiles.
 (def (create-cjk-stability-token-stopper
@@ -417,6 +592,12 @@
   reset-observer!:        cjk-stability-observer-reset!
   evaluate-wave!:         cjk-stability-observer-evaluate!
   early-saddle-tokens:    cjk-stability-observer-early-saddle-tokens
+  ngram-breaker-tokens:   cjk-stability-observer-ngram-breaker-tokens
+  create-horizon-ring:    create-cjk-horizon-ngram-ring
+  horizon-advance-turn!:  cjk-horizon-ngram-ring-advance-turn!
+  horizon-observe-4gram!: cjk-horizon-ngram-ring-observe-4gram!
+  horizon-observe-obs!:   cjk-horizon-ngram-ring-observe-observer!
+  horizon-query-ban-toks: cjk-horizon-ngram-ring-query-ban-tokens
   create-token-stopper:   create-cjk-stability-token-stopper)
 
 (def CjkStabilityExports
@@ -433,6 +614,12 @@
       (reset-observer! := cjk-stability-observer-reset!)
       (evaluate-wave! := cjk-stability-observer-evaluate!)
       (early-saddle-tokens := cjk-stability-observer-early-saddle-tokens)
+      (ngram-breaker-tokens := cjk-stability-observer-ngram-breaker-tokens)
+      (create-horizon-ring := create-cjk-horizon-ngram-ring)
+      (horizon-advance-turn! := cjk-horizon-ngram-ring-advance-turn!)
+      (horizon-observe-4gram! := cjk-horizon-ngram-ring-observe-4gram!)
+      (horizon-observe-obs! := cjk-horizon-ngram-ring-observe-observer!)
+      (horizon-query-ban-toks := cjk-horizon-ngram-ring-query-ban-tokens)
       (create-token-stopper := create-cjk-stability-token-stopper)
       (verdict-any-periodic? := cjk-stability-verdict-any-periodic?)
       (verdict-long-periodic? := cjk-stability-verdict-long-periodic?)

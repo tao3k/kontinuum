@@ -759,6 +759,34 @@ class _ThinkingStreamRenderer:
         self._is_tty = sys.stdout.isatty()
         self._pending = ""
 
+    def emit_reasoning(self, chunk: str) -> None:
+        if not chunk:
+            return
+        if not self._started:
+            self._started = True
+            self._in_think = True
+            sys.stdout.write("\033[2m[Thinking]\n" if self._is_tty else "[Thinking]\n")
+        elif not self._in_think:
+            self._in_think = True
+            sys.stdout.write("\n\033[2m[Thinking]\n" if self._is_tty else "\n[Thinking]\n")
+        sys.stdout.write(chunk)
+        sys.stdout.flush()
+
+    def emit_content(self, chunk: str) -> None:
+        if not chunk:
+            return
+        if self._started and self._in_think:
+            if self._pending:
+                sys.stdout.write(self._pending)
+                self._pending = ""
+            sys.stdout.write("\n[/Thinking]\033[0m\n" if self._is_tty else "\n[/Thinking]\n")
+            self._in_think = False
+        elif not self._started:
+            self._started = True
+            self._in_think = False
+        sys.stdout.write(chunk)
+        sys.stdout.flush()
+
     def emit(self, chunk: str) -> None:
         if not chunk:
             return
@@ -908,14 +936,21 @@ def run_turn(
                     if getattr(ev.choices[0], "finish_reason", None):
                         finish_reason = ev.choices[0].finish_reason
                     d0 = ev.choices[0].delta
-                    delta = (getattr(d0, "reasoning_content", None) or "") + (d0.content or "")
-                    if delta:
+                    r_chunk = getattr(d0, "reasoning_content", None) or ""
+                    c_chunk = d0.content or ""
+                    if r_chunk or c_chunk:
                         if first_tok_t is None:
                             first_tok_t = time.perf_counter()
                             wait_ind.clear()
                         non_empty_chunks += 1
-                        chunks.append(delta)
-                        renderer.emit(delta)
+                        if r_chunk:
+                            renderer.emit_reasoning(r_chunk)
+                        if c_chunk:
+                            chunks.append(c_chunk)
+                            if r_chunk or not renderer._in_think or ("</think>" not in c_chunk and "<channel|>" not in c_chunk):
+                                renderer.emit_content(c_chunk)
+                            else:
+                                renderer.emit(c_chunk)
                 pt, ct, ok = _extract_usage(ev)
                 if ok:
                     prompt_toks, comp_toks, exact_usage = pt, ct, True
@@ -1035,6 +1070,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--no-stream", action="store_true", help="Disable SSE streaming")
     p.add_argument("--completions", action="store_true", help="Use raw /v1/completions instead of chat")
     p.add_argument("--prompt", default=None, help="Run a single prompt and exit")
+    p.add_argument(
+        "--debug-stability-log",
+        default=None,
+        help="Append text-free JSONL stability & telemetry diagnostics per turn (never writes prompt or answer text)",
+    )
     return p.parse_args(argv)
 
 
@@ -1321,6 +1361,41 @@ def run_chat_session(
         tot_comp_toks += ct
         tot_wall_s += total_s
         tot_ttft_s += ttft_s
+        if getattr(args, "debug_stability_log", None):
+            try:
+                from bench_abliterated_stability import analyze_repetition as _analyze_rep
+                _ans_clean = _strip_thinking_trace(reply)
+                _loop, _lreason, _d3, _d5, _mrep = _analyze_rep(_ans_clean)
+                _root = base_url[:-3] if base_url.endswith("/v1") else base_url
+                _telem = _fetch_json(f"{_root}/v1/telemetry") or {}
+                _dbg_p = Path(args.debug_stability_log)
+                _dbg_p.parent.mkdir(parents=True, exist_ok=True)
+                with _dbg_p.open("a", encoding="utf-8") as _dfh:
+                    _dfh.write(
+                        json.dumps(
+                            {
+                                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                "turn": tot_turns,
+                                "model": model,
+                                "prompt_tokens": pt,
+                                "completion_tokens": ct,
+                                "answer_chars": len(_ans_clean),
+                                "ttft_ms": round(ttft_s * 1000.0, 1),
+                                "total_s": round(total_s, 3),
+                                "finish_reason": fin_reason,
+                                "loop_detected": _loop,
+                                "loop_reason": _lreason,
+                                "distinct_3gram": _d3,
+                                "distinct_5gram": _d5,
+                                "max_repeat_run": _mrep,
+                                "acceleration": _telem.get("acceleration") if isinstance(_telem, dict) else {},
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+            except Exception:
+                pass
 
     return 0
 
