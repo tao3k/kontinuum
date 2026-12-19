@@ -193,7 +193,8 @@
                                  (eps : :flonum := 0.03)
                                  (max-obs-frac : :flonum := 0.25)
                                  (cal-scale : :flonum := 1.0)
-                                 (diff-cal-q16 : :fixnum := 65536))
+                                 (diff-cal-q16 : :fixnum := 65536)
+                                 (cold-budget-fn #f))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -250,7 +251,9 @@
                                       ((and (fx= (s32vector-ref cand-pars i) best-par)
                                             (fx= (s32vector-ref cand-toks i) best-tok)) #t)
                                       (else (dlp (fx+ i 1)))))))
-                    (if dup?
+                    (if (or dup?
+                            (and (procedure? cold-budget-fn)
+                                 (not (cold-budget-fn best-r (fx= best-kind 2) best-prob))))
                       (if (fx= best-kind 1)
                         (u8vector-set! sp-used best-r 1)
                         (u8vector-set! fk-used best-r 1))

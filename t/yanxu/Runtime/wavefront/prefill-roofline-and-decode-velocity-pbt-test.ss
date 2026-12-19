@@ -621,6 +621,22 @@
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/delimited-control/http-agent-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/http-sse.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/control-plane.ss"
+                                        '(32768 24576 19200 6144 4096 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/streaming.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/resilient-search.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/checkpoint.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/dag-auto-merge.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/session-timeline-store.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/delimited-control/cli.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "std/lease/hybrid-compute-offload-router.ss"
                                         '(32768 24576 19200 6144 200000 60000 4608)) => '())
         ;; JSON specs must ALSO contain zero hardcoded 32768/200000 machine literals!
@@ -749,6 +765,18 @@
         (check (any-imp-has? gw-imps "host-os-probe-port-capability") => #f)
         (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/adapter") => #t)
         (check (any-imp-has? gw-imps "server/idwr-mesh/features/emmu-admin/adapter") => #t)
+        ;; 1b. Total 5-File HTTP Server Core Purity AST Gate (`RED-NEG-PRDV-79A`):
+        ;;     ALL FOUR `Server.DelimitedControl` HTTP core files MUST also have ZERO `:tao3k/kontinuum/runtime/` imports!
+        (for-each
+          (lambda (rel-path)
+            (let ((imps (collect-import-syms (read-forms rel-path))))
+              (check (any-imp-has? imps "tao3k/kontinuum/runtime/") => #f)))
+          '("server/delimited-control/http-sse.ss"
+            "server/delimited-control/http-agent-routes.ss"
+            "server/delimited-control/http-session-routes.ss"
+            "server/delimited-control/http-proof-routes.ss"))
+        (let ((sse-imps (collect-import-syms (read-forms "server/delimited-control/http-sse.ss"))))
+          (check (any-imp-has? sse-imps "server/delimited-control/features/http-sse/adapter") => #t))
         ;; 2. Static Source-AST Runtime Domain HTTP-Purity Gate (`RED-NEG-PRDV-67A`):
         ;;    `runtime/residency/features/idwr-mesh/runtime-module-graph.ss` MUST NOT define/export
         ;;    `idwr-plan->json-hash` or embed HTTP status codes `422` / `503`!
@@ -887,4 +915,43 @@
                        "")))
         (check (car el-http) => "200 OK")
         (check (hash-get (cdr el-http) "stratum2_regime") => "elastic-overram-vmm-pool")
-        (check (hash-get (cdr el-http) "cold_tail_host_simd_max_load") => 3)))))
+        (check (hash-get (cdr el-http) "cold_tail_host_simd_max_load") => 3)))
+
+    (test-case "Round-16: Total 5-File HTTP Core Purity, Adaptive Delimited-Control Headroom & DFlash Cold-Byte Tree Pruning (RED-NEG-PRDV-79A..81A)"
+      ;; 1. Adaptive desktop headroom preserves explicit overrides and resolves sentinel `0` positively (`RED-NEG-PRDV-80A`)
+      (check (fx>= (adaptive-desktop-headroom-mib 0) 1024) => #t)
+      (check (adaptive-desktop-headroom-mib 2048) => 2048)
+      ;; 2. `dflash-tree-node-cold-byte-admissible?` invariants (`RED-NEG-PRDV-81A`):
+      ;;    - In-RAM Strided: ZERO pruning overhead (`#t` even for low-prob forks)
+      ;;    - Over-RAM depth-0 anchor: ALWAYS admitted (`0-ULP` integrity)
+      ;;    - Over-RAM high-prob spine (`prob=0.90, d-cold-spine=1`) admitted while low-prob cold fork (`prob=0.25, d-cold-fork=3`) pruned!
+      (check (dflash-tree-node-cold-byte-admissible? #t 2 #t 0.15) => #t)
+      (check (dflash-tree-node-cold-byte-admissible? #f 0 #t 0.01) => #t)
+      (check (dflash-tree-node-cold-byte-admissible? #f 1 #f 0.90) => #t)
+      (check (dflash-tree-node-cold-byte-admissible? #f 1 #t 0.25) => #f)
+      ;; 3. Live `dflash-build-entropy-tree!` with Over-RAM `cold-budget-fn` prunes low-prob cold forks
+      ;;    while preserving depth-0 anchor & high-prob spine (`br-overram < br-inram`, `vn-overram >= 2`)!
+      (let* ((bd    6)
+             (htoks (make-u32vector (* bd 2) 0))
+             (hmeta (make-f32vector (* bd 4) 0.0))
+             (ot-in (make-s32vector 6 0))
+             (op-in (make-s32vector 6 -1))
+             (ot-ov (make-s32vector 6 0))
+             (op-ov (make-s32vector 6 -1))
+             (tau   (lambda (B) (fl+ 1.0 (fl* 0.08 (exact->inexact (fx- B 1))))))
+             (cold-fn (lambda (depth is-fork? prob)
+                        (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob))))
+        (do ((r 1 (fx+ r 1))) ((fx>= r bd))
+          (u32vector-set! htoks (fx* r 2) (fx+ 100 r))
+          (u32vector-set! htoks (fx+ (fx* r 2) 1) (fx+ 200 r))
+          (f32vector-set! hmeta (fx* r 4) (if (fx= r 1) 0.60 0.35))
+          (f32vector-set! hmeta (fx+ (fx* r 4) 1) 0.25))
+        (let-values (((vn-in br-in _el-in)
+                      (dflash-build-entropy-tree! 42 htoks hmeta bd ot-in op-in 6 0.5 20.0 tau #t #t 0.03 0.25 1.0 65536 #f))
+                     ((vn-ov br-ov _el-ov)
+                      (dflash-build-entropy-tree! 42 htoks hmeta bd ot-ov op-ov 6 0.5 20.0 tau #t #t 0.03 0.25 1.0 65536 cold-fn)))
+          (check (fx> br-in 0) => #t)
+          (check (fx= br-ov 0) => #t)
+          (check (fx>= vn-ov 2) => #t)
+          (check (s32vector-ref ot-ov 0) => 42)
+          (check (s32vector-ref op-ov 0) => -1))))))

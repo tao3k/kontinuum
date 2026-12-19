@@ -139,7 +139,7 @@
          ((string=? cmd "/status")
           (atomic-box-update! cmds-cnt (lambda (cur) (+ cur 1)))
           (ensure-worker!)
-          (let* ((vm (remote-moe-vm-telemetry (atomic-box-ref (.@ (atomic-box-ref sess-box) client-box)) 6144))
+          (let* ((vm (remote-moe-vm-telemetry (atomic-box-ref (.@ (atomic-box-ref sess-box) client-box)) 0))
                  (crss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
             (host-console-displayln "  [cli /status] macOS_avail=" (cdr (assq 'avail-ram-mb vm))
                        " MiB worker_rss=" (cdr (assq 'proc-rss-mb vm))
@@ -152,7 +152,7 @@
                  (prompt (if (string=? arg "") "Kontinuum IDWR desktop turn" arg))
                  (plane (atomic-box-ref plane-box))
                  (r (with-idwr-control-plane plane
-                      (lambda () (idwr-eff-decode! plane prompt slot 16 6144 0)))))
+                      (lambda () (idwr-eff-decode! plane prompt slot 16 0 0)))))
             (bump-ab!)
             (atomic-box-update! nan-sum (lambda (cur) (+ cur (cdr (assq 'total-nan-inf r)))))
             (atomic-box-set! last-cut (list slot (cdr (assq 'last-token-id r))
@@ -176,7 +176,7 @@
                        (with-epistemic-fork-scope plane
                          (lambda ()
                            (let* ((sl (idwr-eff-fork-epistemic! plane '(1 2)))
-                                  (r  (idwr-eff-decode! plane prompt sl 8 6144 0)))
+                                  (r  (idwr-eff-decode! plane prompt sl 8 0 0)))
                              r)))))))
             (bump-ab!)
             (for-each (lambda (b)

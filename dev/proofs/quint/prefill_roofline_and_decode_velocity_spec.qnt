@@ -1225,6 +1225,76 @@ module prefill_roofline_and_decode_velocity_spec {
     }
   }
 
+  // Action 20: Round-16 Total 5-File HTTP Server Core Purity, Adaptive Delimited-Control Headroom,
+  // & DFlash Over-RAM Cold-Byte Tree Filter
+  action runRound16DelimitedPurityAdaptiveHeadroomAndDflashColdFilterGuards = {
+    nondet ram1 = oneOf(Set(8192, 16384, 24576, 32768))
+    nondet ram2 = oneOf(Set(8192, 16384, 24576, 32768, 65536))
+    nondet midHr = oneOf(Set(0, 1536, 2048, 4096, 6144))
+    nondet inram = oneOf(Set(false, true))
+    nondet depth = oneOf(Set(0, 1, 2, 4))
+    nondet piBps = oneOf(Set(2000, 4000, 7500, 9500))
+    nondet dColdSpine = oneOf(Set(0, 1, 2))
+    nondet dColdExtra = oneOf(Set(0, 1, 4))
+    val loRam = if (ram1 <= ram2) ram1 else ram2
+    val hiRam = if (ram1 <= ram2) ram2 else ram1
+    val hrLoRaw = (loRam * 1875) / 10000
+    val hrLo = if (hrLoRaw < 1024) 1024 else (if (hrLoRaw > 16384) 16384 else hrLoRaw)
+    val hrHiRaw = (hiRam * 1875) / 10000
+    val hrHi = if (hrHiRaw < 1024) 1024 else (if (hrHiRaw > 16384) 16384 else hrHiRaw)
+    val hrMonoBad = hrLo > hrHi
+    val resumeHr = if (midHr > 0) midHr else hrLo
+    val resumeBad = (midHr > 0) and (resumeHr != midHr)
+    val dColdFork = dColdSpine + dColdExtra
+    val baseB = 2000
+    val dComp = 200
+    val expB = 2
+    val rhoBps = 500000
+    val minGain = 10300
+    val lhsS = minGain * (dComp * 10000 + dColdSpine * expB * rhoBps)
+    val lhsF = minGain * (dComp * 10000 + dColdFork * expB * rhoBps)
+    val rhs = piBps * baseB * 10000
+    val admSpine = inram or (depth == 0) or (lhsS <= rhs)
+    val admFork = inram or (depth == 0) or (lhsF <= rhs)
+    val inramBad = inram and (not(admSpine) or not(admFork))
+    val depth0Bad = (depth == 0) and (not(admSpine) or not(admFork))
+    val forkDomBad = admFork and not(admSpine)
+    val r16Bad = hrMonoBad or resumeBad or inramBad or depth0Bad or forkDomBad
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r16Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
   action step = any {
     runGroupedGemmWave,
     runHcGdnMoeOoppPrefill,
@@ -1245,6 +1315,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound13ServerPurityAndSoftcapCutoffGuards,
     runRound14SplitKTopKAndTotalServerPurityGuards,
     runRound15ElasticVmmColdByteBpatAndMinimaxGuards,
+    runRound16DelimitedPurityAdaptiveHeadroomAndDflashColdFilterGuards,
     resetSession,
   }
 

@@ -217,12 +217,13 @@
     (lambda (raw-k) (list 'tool-suspend raw-k tool-thunk))))
 
 (def (idwr-eff-decode! plane prompt-str task-kind target-tokens
-                       (headroom-mb 6144) (mid-headroom-mb 0) (seed-override #f)
+                       (headroom-mb 0) (mid-headroom-mb 0) (seed-override #f)
                        (skip-route? #f))
   (let* ((sess (.@ plane session))
          (client (atomic-box-ref (.@ sess client-box)))
          (seed-tok (or seed-override (prompt->seed-token prompt-str)))
-         (packed-hr (+ (bitwise-and headroom-mb #xFFFF)
+         (eff-hr (adaptive-desktop-headroom-mib headroom-mb))
+         (packed-hr (+ (bitwise-and eff-hr #xFFFF)
                        (arithmetic-shift (bitwise-and mid-headroom-mb #xFFFF) 16)))
          (pmode (if skip-route? 'auto-kernel-pinned 'auto-kernel))
          (e1 (remote-moe-decode-burst! client seed-tok task-kind target-tokens pmode packed-hr))
@@ -235,7 +236,7 @@
       (%shift-one-shot (.@ plane ctrl-tag)
         (lambda (raw-k)
           (list 'preempt-resume raw-k e1 task-kind rem
-                (if (>= mid-headroom-mb 4096) mid-headroom-mb headroom-mb))))
+                (if (> mid-headroom-mb 0) mid-headroom-mb eff-hr))))
       (let ((nan-i (cdr (assq 'nan-inf e1)))
             (r1-mb (cdr (assq 'reclaimed-mb e1))))
         (atomic-box-update! (.@ plane total-nan-box) (lambda (cur) (+ cur nan-i)))

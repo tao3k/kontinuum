@@ -21,13 +21,10 @@
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
-        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client remote-moe-full-warm!)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
         :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
         :tao3k/kontinuum/server/wire/route-contract
         (except-in :tao3k/kontinuum/server/wire/features/route-dispatch/interface Feature)
         :tao3k/kontinuum/server/delimited-control/control-plane
@@ -69,41 +66,7 @@
 (def (%http-sse-record-fault! _e) (atomic-fxbox-fetch-add! *http-sse-fault-count* 1 (memory-order relaxed)) (void))
 (def (%http-sse-record-fault-false! _e) => :boolean (atomic-fxbox-fetch-add! *http-sse-fault-count* 1 (memory-order relaxed)) #f)
 
-(def (idwr-openai-sse-admitted? h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-openai-sse-admitted
-         h200 m200 s200 chunks done-ok barrier-ok max-ab coord-gpu nan)))
-
-(def (idwr-sse-disconnect-abort-admitted? req-toks sent-before abort-trig saved-toks
-                                          healthy-after max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-sse-disconn-abort-admitted
-         req-toks sent-before abort-trig saved-toks healthy-after max-ab coord-gpu nan)))
-
-(def (idwr-multiclient-serving-admitted? conc-clients comp-clients max-inflight
-                                         nonstream-ok fork-ok hib-res-ok
-                                         max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-multiclient-serving-admitted
-         conc-clients comp-clients max-inflight nonstream-ok fork-ok hib-res-ok
-         max-ab coord-gpu nan)))
-
-(def (idwr-http-tool-loop-admitted? pre-chunks park-ab park-reclaim tool-ok
-                                    post-chunks done-ok max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-http-tool-loop-admitted
-         pre-chunks park-ab park-reclaim tool-ok post-chunks done-ok
-         max-ab coord-gpu nan)))
-
-(def (idwr-http-resilient-search-admitted? explored pruned saved sigkill-rec
-                                           zero-500 done-ok max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-http-resilient-search-admitted
-         explored pruned saved sigkill-rec zero-500 done-ok
-         max-ab coord-gpu nan)))
-
-(def (idwr-http-chat-resilience-admitted? sigkill-rec zero-500 chunks done-ok
-                                          tel-200 tel-heal max-ab coord-gpu nan)
-  (= 1 (c-kont-idwr-http-chat-resilience-admitted
-         sigkill-rec zero-500 chunks done-ok tel-200 tel-heal
-         max-ab coord-gpu nan)))
-
-(.def (IdwrOpenAiSseGateway. self [EpistemicEngine.])
+(.def (IdwrOpenAiSseGateway. self [IdwrOpenAiSseGatewayBase.])
   engine-id:                'idwr-openai-sse-gateway
   role:                     'openai-sse-http-gateway
   http-port:                19440
@@ -598,7 +561,7 @@
         (cond
          ((rc-http-request-line-match? rl "GET" "/health")
                 (let* ((hib?  (not (not (delimited-gateway-flag-ref (.@ gw hibernated-atomic)))))
-                       (vm    (darwin-vm-pressure-probe 6144))
+                       (vm    (darwin-vm-pressure-probe (adaptive-desktop-headroom-mib)))
                        (avail (cdr (assq 'avail-ram-mb vm))))
                   (http-send-json! conn "200 OK"
                     (hash ("status" "ok")
@@ -623,7 +586,7 @@
                         (lambda ()
                           (%ensure-worker-alive! gw)
                           (let* ((client (atomic-box-ref (.@ (.@ gw session) client-box)))
-                                 (res    (remote-moe-full-warm! client slot)))
+                                 (res    (delimited-http-warm-remote-model! client slot)))
                             (http-send-json! conn "200 OK"
                               (hash ("status" "warm")
                                     ("model" model-id)

@@ -126,7 +126,7 @@
       (run-supervised thunk))))
 
 (def (idwr-eff-resilient-decode! engine prompt-str task-kind target-tokens
-                                 (headroom-mb 6144) (mid-headroom-mb 0))
+                                 (headroom-mb 0) (mid-headroom-mb 0))
   (let* ((plane (.@ engine plane))
          (do-decode (lambda ()
                       (idwr-eff-decode! plane prompt-str task-kind target-tokens

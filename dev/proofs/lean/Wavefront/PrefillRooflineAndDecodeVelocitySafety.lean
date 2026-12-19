@@ -2453,4 +2453,83 @@ theorem apex_token_load_minimax_split_and_trident_zero_item_sound
   simp only [↓reduceIte, Bool.false_eq_true]
   omega
 
+-- ============================================================================
+-- 61. Total HTTP Server Core Purity (All 5 Core Files), Adaptive Delimited-Control
+--     Headroom (Zero 6144/4096 Hardcodes), & DFlash Over-RAM Cold-Byte Tree Filter
+-- ============================================================================
+
+/-- Total HTTP Server Core purity predicate across all 5 server core modules
+    (`mesh-gateway-routes`, `http-sse`, `http-agent-routes`, `http-session-routes`,
+    `http-proof-routes`): ZERO direct `runtime/` imports allowed in any HTTP server core. -/
+def allHttpServerCoresPure (cMesh cSse cAgent cSess cProof : Nat) : Bool :=
+  (cMesh == 0) && (cSse == 0) && (cAgent == 0) && (cSess == 0) && (cProof == 0)
+
+/-- Adaptive desktop headroom resolution (`adaptiveDesktopHeadroom`):
+    explicit positive override is preserved; sentinel `0` derives proportional headroom
+    from live host RAM (`totalRamMib * 1875 / 10000`, clamped to `[1024, 16384]`),
+    eliminating hardcoded `6144` MiB 32G-Mac assumptions. -/
+def adaptiveDesktopHeadroomMib (explicitMib totalRamMib : Nat) : Nat :=
+  if 0 < explicitMib then explicitMib
+  else max 1024 (min 16384 ((totalRamMib * 1875) / 10000))
+
+/-- Preemption resume headroom resolution (`preemptResumeHeadroom`):
+    honors ANY positive `midHeadroomMib > 0` instead of silently dropping `< 4096` targets
+    on 8 GiB / 16 GiB hosts. -/
+def preemptResumeHeadroomMib (midHeadroomMib effHeadroomMib : Nat) : Nat :=
+  if 0 < midHeadroomMib then midHeadroomMib else effHeadroomMib
+
+/-- DFlash hot-path cold-byte tree filter (`dflashTreeNodeColdFilterAdmissible`):
+    - In-RAM Strided (`inramStrided = true`): ZERO pruning overhead (`true` unconditionally).
+    - Over-RAM / Elastic-VMM (`inramStrided = false`): delegates to `marginalColdExpertBpatAdmissible`
+      with fork cold-expert cost (`dColdFork >= dColdSpine`), preserving depth-0 `0-ULP` anchor. -/
+def dflashTreeNodeColdFilterAdmissible
+    (inramStrided : Bool) (depth : Nat) (isFork : Bool)
+    (piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps : Nat) : Bool :=
+  if inramStrided then true
+  else
+    let dCold := if isFork then dColdFork else dColdSpine
+    marginalColdExpertBpatAdmissible depth piBps baseBytes deltaComputeBytes dCold expBytes rhoTierBps minGainBps
+
+theorem delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound
+    (cMesh cSse cAgent cSess cProof totalRam1 totalRam2 midHr effHr
+     depth piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps : Nat)
+    (hRamLe : totalRam1 ≤ totalRam2)
+    (hForkGe : dColdSpine ≤ dColdFork) :
+    -- 1. All 5 HTTP Server Core files pure iff every core has 0 direct `runtime/` imports (`RED-NEG-PRDV-79A`).
+    (allHttpServerCoresPure cMesh cSse cAgent cSess cProof = true →
+      cMesh = 0 ∧ cSse = 0 ∧ cAgent = 0 ∧ cSess = 0 ∧ cProof = 0) ∧
+    -- 2. Adaptive desktop headroom scales monotonically with live host RAM (ZERO `6144` hardcode, `RED-NEG-PRDV-80A`).
+    adaptiveDesktopHeadroomMib 0 totalRam1 ≤ adaptiveDesktopHeadroomMib 0 totalRam2 ∧
+    adaptiveDesktopHeadroomMib 0 8192 = 1536 ∧
+    adaptiveDesktopHeadroomMib 0 16384 = 3072 ∧
+    adaptiveDesktopHeadroomMib 0 32768 = 6144 ∧
+    -- 3. Preemption resume honors sub-4096 positive `midHr` on 8-16 GiB hosts (ZERO `>= 4096` cliff).
+    (0 < midHr → preemptResumeHeadroomMib midHr effHr = midHr) ∧
+    preemptResumeHeadroomMib 2048 3072 = 2048 ∧
+    -- 4. DFlash cold-byte filter: In-RAM zero overhead + Over-RAM depth-0 0-ULP + fork dominated by spine (`RED-NEG-PRDV-81A`).
+    dflashTreeNodeColdFilterAdmissible true depth true piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps = true ∧
+    dflashTreeNodeColdFilterAdmissible false 0 true piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps = true ∧
+    (dflashTreeNodeColdFilterAdmissible false depth true piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps = true →
+     dflashTreeNodeColdFilterAdmissible false depth false piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps = true) := by
+  refine ⟨?_, ?_, by native_decide, by native_decide, by native_decide, ?_, by native_decide,
+          by simp [dflashTreeNodeColdFilterAdmissible],
+          by simp [dflashTreeNodeColdFilterAdmissible, marginalColdExpertBpatAdmissible], ?_⟩
+  · intro h
+    unfold allHttpServerCoresPure at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+  · unfold adaptiveDesktopHeadroomMib
+    simp only [Nat.lt_irrefl, ↓reduceIte]
+    have hMul : totalRam1 * 1875 ≤ totalRam2 * 1875 := Nat.mul_le_mul_right 1875 hRamLe
+    have hDiv : (totalRam1 * 1875) / 10000 ≤ (totalRam2 * 1875) / 10000 := Nat.div_le_div_right hMul
+    omega
+  · intro hPos
+    unfold preemptResumeHeadroomMib
+    simp [hPos]
+  · intro hFork
+    unfold dflashTreeNodeColdFilterAdmissible at hFork ⊢
+    simp only [Bool.false_eq_true, ↓reduceIte] at hFork ⊢
+    exact (shannon_bpat_marginal_cold_byte_pruning_zero_ulp_sound
+      depth piBps baseBytes deltaComputeBytes dColdSpine dColdFork expBytes rhoTierBps minGainBps hForkGe).2.1 hFork
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

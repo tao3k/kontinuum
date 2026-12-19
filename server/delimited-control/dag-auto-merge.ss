@@ -313,7 +313,7 @@
                      (lambda ()
                        (let* ((cand (idwr-eff-fork-epistemic! plane cands))
                               (slot (list-ref cand 1)))
-                         (idwr-eff-decode! plane prompt slot max-toks 6144 0 base-cur)))))))
+                         (idwr-eff-decode! plane prompt slot max-toks 0 0 base-cur)))))))
              (seed (prompt->seed-token prompt))
              (confs (make-hash-table)))
         (for-each
@@ -407,7 +407,7 @@
                               (ntoks (list-ref cand 3))
                               (hint  (list-ref cand 4))
                               ;; Live probe evaluated by pluggable EpistemicBranchJudge.
-                              (probe-res (idwr-eff-resilient-decode! eng prompt slot probe-toks 6144))
+                              (probe-res (idwr-eff-resilient-decode! eng prompt slot probe-toks 0))
                               (probe-cm  (judge-branch-confidence-milli j bname slot probe-res hint)))
                          (if (judge-should-prune? j probe-cm)
                            (begin
@@ -420,7 +420,7 @@
                                             (conf-milli      . ,probe-cm)
                                             (threshold-milli . ,thresh))))
                              (idwr-eff-prune-branch! eng prune-sv 'judge-below-confidence-threshold))
-                           (let* ((res (idwr-eff-resilient-decode! eng prompt slot ntoks 6144))
+                           (let* ((res (idwr-eff-resilient-decode! eng prompt slot ntoks 0))
                                   (fcm (judge-branch-confidence-milli j bname slot res hint)))
                              (hash-put! surv-confs bname fcm)
                              (timeline-install-branch-cut!
@@ -531,7 +531,7 @@
                        (bname (list-ref cand 0))
                        (slot  (list-ref cand 1))
                        (mid   (list-ref cand 2))
-                       (res   (idwr-eff-decode! plane prompt slot max-toks 6144 0 base-cur))
+                       (res   (idwr-eff-decode! plane prompt slot max-toks 0 0 base-cur))
                        ;; Zero-RAM-park big MoE slab (`active_big = 0`) while external Verifier runs!
                        (vobs
                          (idwr-eff-tool-suspend! plane

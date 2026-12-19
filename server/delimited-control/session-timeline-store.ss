@@ -210,7 +210,7 @@
                (next-turn   (+ (length hist) 1))
                (res (with-idwr-control-plane plane
                       (lambda ()
-                        (idwr-eff-decode! plane prompt slot max-toks 6144 0 prev-cursor))))
+                        (idwr-eff-decode! plane prompt slot max-toks 0 0 prev-cursor))))
                (cur (cdr (assq 'last-token-id res)))
                (nt  (cdr (assq 'total-tokens res)))
                (ple (cdr (assq 'total-ple-lookups res)))
@@ -250,7 +250,7 @@
                        (old-model       (cdr (assq 'model-id target-entry)))
                        (res (with-idwr-control-plane plane
                               (lambda ()
-                                (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 restored-cursor))))
+                                (idwr-eff-decode! plane prompt new-slot max-toks 0 0 restored-cursor))))
                        (bcur  (cdr (assq 'last-token-id res)))
                        (bnt   (cdr (assq 'total-tokens res)))
                        (bple  (cdr (assq 'total-ple-lookups res)))
@@ -326,7 +326,7 @@
                 (let* ((restored-cursor (cdr (assq 'cursor-tok target-entry)))
                        (res (with-idwr-control-plane plane
                               (lambda ()
-                                (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 restored-cursor))))
+                                (idwr-eff-decode! plane prompt new-slot max-toks 0 0 restored-cursor))))
                        (bcur  (cdr (assq 'last-token-id res)))
                        (bnt   (cdr (assq 'total-tokens res)))
                        (bple  (cdr (assq 'total-ple-lookups res)))
@@ -483,7 +483,7 @@
                        (mturn     (+ (length tents) 1))
                        (res (with-idwr-control-plane plane
                               (lambda ()
-                                (idwr-eff-decode! plane prompt new-slot max-toks 6144 0 src-cur))))
+                                (idwr-eff-decode! plane prompt new-slot max-toks 0 0 src-cur))))
                        (mcur  (cdr (assq 'last-token-id res)))
                        (mnt   (cdr (assq 'total-tokens res)))
                        (mple  (cdr (assq 'total-ple-lookups res)))

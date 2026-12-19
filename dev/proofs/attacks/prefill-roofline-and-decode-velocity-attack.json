@@ -494,6 +494,24 @@
       "target": "server/idwr-mesh/features/runtime-graph-admin/adapter.ss",
       "theorem": "server_purity_and_adapter_isolation_sound",
       "description": "Mounting runtime-module-graph snapshots directly inside pure HTTP server core (mesh-gateway-routes.ss) or hand-assembling unchecked JSON keys risks wire drift and layer contamination; emitting a defprotocol-snapshot checked wire struct strictly inside server/idwr-mesh/features/runtime-graph-admin/adapter.ss preserves zero runtime imports in HTTP server core and enforces typed schema contracts."
+    },
+    {
+      "id": "RED-NEG-PRDV-79A",
+      "target": "server/delimited-control/http-sse.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Importing runtime modules directly inside server/delimited-control/http-sse.ss (idwr-engine, epistemic-engine-base, full-rt-rpc-client, or dead gguf-tokenizer) pollutes pure HTTP/SSE transport with runtime domain dependencies; isolating thin runtime adapters inside server/delimited-control/features/http-sse/adapter.ss guarantees zero runtime imports across all five HTTP server core modules."
+    },
+    {
+      "id": "RED-NEG-PRDV-80A",
+      "target": "server/delimited-control/control-plane.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Hardcoding 6144 MiB desktop headroom or >= 4096 MiB mid-burst preemption thresholds across server/delimited-control/{http-sse,control-plane,streaming,resilient-search,checkpoint,dag-auto-merge,session-timeline-store,cli}.ss breaks 8-16 GiB machines; adaptive sentinel 0 and positive mid-headroom passthrough scale monotonically with live host RAM."
+    },
+    {
+      "id": "RED-NEG-PRDV-81A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Expanding DFlash speculative trees blindly in Over-RAM mode without checking shannon-bpat-marginal-cold-expert-admissible? triggers sglang#50336 cold-expert DMA thrashing on low-probability forks; wiring dflash-tree-node-cold-byte-admissible? preserves 0-ULP depth-0 anchors and zero-overhead In-RAM expansion while pruning cold Over-RAM forks pre-verify."
     }
   ]
 }

@@ -182,7 +182,7 @@
         (let* ((new-pid (session-worker-pid sess))
                (post (with-idwr-control-plane plane
                        (lambda ()
-                         (idwr-eff-decode! plane "Cold-boot replay" slot rem-toks 6144 0 cursor))))
+                         (idwr-eff-decode! plane "Cold-boot replay" slot rem-toks 0 0 cursor))))
                (post-toks (cdr (assq 'total-tokens post)))
                (post-ple  (cdr (assq 'total-ple-lookups post)))
                (post-nan  (cdr (assq 'total-nan-inf post)))

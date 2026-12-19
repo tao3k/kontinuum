@@ -153,7 +153,7 @@
 
 ;; Higher-order chunked stream-decode driver (decoupled from GPU RPC for pure verification).
 (def (idwr-eff-stream-decode-with! decode-chunk-fn decode-piece-fn prompt-ids vs
-                                   streamer total-steps (chunk-size 4) (headroom-mb 6144))
+                                   streamer total-steps (chunk-size 4) (headroom-mb 0))
   (when (or (not (fixnum? total-steps)) (fx< total-steps 0)
             (not (fixnum? chunk-size)) (fx<= chunk-size 0)
             (not (fixnum? headroom-mb)) (fx< headroom-mb 0))
@@ -181,7 +181,7 @@
           (lp (fx+ done n-now) end-cur (fx+ ple-sum step-ple) (fx+ nan-sum step-nan) step-rss))))))
 
 (def (idwr-eff-stream-decode! plane streamer tok prompt-str slot total-steps
-                              (chunk-size 4) (headroom-mb 6144))
+                              (chunk-size 4) (headroom-mb 0))
   ;; Real GGUF BPE encode -> chunked 30L/40L Metal 3 AMX + Cold PLE ->
   ;; per-token decoded UTF-8 piece emitted via delimited continuation!
   (when (or (not (fixnum? total-steps)) (fx< total-steps 0)

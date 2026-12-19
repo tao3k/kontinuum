@@ -26,6 +26,7 @@
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"
+        "features/http-sse/adapter"
         "http-sse"
         "serve"
         "cli"

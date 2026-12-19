@@ -22,7 +22,9 @@
                  dflash-prefill-ground-plan dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
                  dflash-tap-sample-fresh? dflash-frspec-q4gpu-pack-admissible? dflash-effective-step-obs-ms)
         "features/jacobi-lookahead/types.ss" "features/jacobi-lookahead/engine.ss"
-        (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss" shannon-bpat-dflash-cal-scale-milli shannon-bpat-dflash-canary-backoff-next)
+        (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss"
+                 shannon-bpat-dflash-cal-scale-milli shannon-bpat-dflash-canary-backoff-next
+                 shannon-bpat-marginal-cold-expert-admissible?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 (export +dflash-max-ram-mb+ +dflash-default-block-size+ (struct-out dflash-layer-bufs) (struct-out dflash-block-engine)
         dflash-select-entropy-gated-span dflash-build-entropy-tree! dflash-build-synthetic-safetensors dflash-resolve-companion-path
@@ -40,6 +42,7 @@
         dflash-init-tau-for-cert
         dflash-pure-verify-wave-ms
         dflash-topk-splitk-count
+        dflash-tree-node-cold-byte-admissible?
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
@@ -53,6 +56,29 @@
 ;; `S = clamp(cdiv(K_fr, 2048), 1, 32)` (ZERO hardcoded GPU core count; <= 8 regs/thread for K_fr <= 65536).
 (def (dflash-topk-splitk-count (k-fr : :fixnum)) => :fixnum
   (fxmax 1 (fxmin 32 (fxquotient (fx+ (fxmax 1 k-fr) 2047) 2048))))
+
+;; Pure Lean-bound DFlash cold-byte tree filter (`delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound`):
+;; In-RAM Strided (`inram-strided? = #t`) executes with ZERO pruning overhead;
+;; Over-RAM / Elastic-VMM (`inram-strided? = #f`) delegates to `shannon-bpat-marginal-cold-expert-admissible?`,
+;; preserving depth-0 `0-ULP` anchors while pruning low-probability cold-DMA forks pre-verify!
+(def (dflash-tree-node-cold-byte-admissible?
+       (inram-strided? : :boolean)
+       (depth : :fixnum)
+       (is-fork? : :boolean)
+       (prob : :flonum)
+       (base-bytes : :fixnum := 2000)
+       (delta-compute-bytes : :fixnum := 200)
+       (d-cold-spine : :fixnum := 1)
+       (d-cold-fork : :fixnum := 3)
+       (exp-bytes : :fixnum := 2)
+       (rho-tier-bps : :fixnum := 500000)
+       (min-gain-bps : :fixnum := 10300)) => :boolean
+  (if inram-strided?
+    #t
+    (let ((pi-bps (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 prob)) 10000.0))))))
+          (d-cold (if is-fork? d-cold-fork d-cold-spine)))
+      (shannon-bpat-marginal-cold-expert-admissible?
+        depth pi-bps base-bytes delta-compute-bytes d-cold exp-bytes rho-tier-bps min-gain-bps))))
 
 ;; Pure Lean-bound Split-K DFlash warm-prime context length (`inram_prewarm_closure_sound`):
 ;; primes `p-bidir-sw-amx-sk` + `p-bidir-sw-sk-red` (`ctx >= 64`) during load/warm
@@ -924,11 +950,15 @@
                 (if (fl< dt-ms 0.0) (values 1 0 1.0)
                   (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
                          (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
-                         (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0)))
+                         (cal (fl/ (exact->inexact (shannon-bpat-dflash-cal-scale-milli em-m)) 1000.0))
+                         (cold-fn (if (or force-unthrottled? (%dflash-inram-strided? e.prog))
+                                    #f
+                                    (lambda (depth is-fork? prob)
+                                      (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16)))
+                                    allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16 cold-fn)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
                         ;; `dflash_unverified_block_no_emp_poisoning`: NEVER decay `emp-p-ewma`
