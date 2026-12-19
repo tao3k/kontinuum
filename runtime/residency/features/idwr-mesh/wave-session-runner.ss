@@ -621,7 +621,25 @@
          (ans-nonws-emitted 0)
          (esc-used  0)
          (acc   (make-s32vector 64 0))
-         (t0    (%now-ms)))
+         (t0    (%now-ms))
+         (b1-cnt 0) (b1-ms 0.0) (sp-cnt 0) (sp-ms 0.0)
+         (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
+         (log-decode-timing!
+           (lambda (em wv)
+             (let ((tot (flmax 0.01 (fl- (%now-ms) t0)))
+                   (ep  (current-error-port)))
+               (display
+                 (string-append
+                   "[decode-timing] em=" (number->string em)
+                   " waves=" (number->string wv)
+                   " tot=" (number->string (inexact->exact (round tot))) "ms"
+                   " b1=" (number->string b1-cnt) "/" (number->string (inexact->exact (round b1-ms))) "ms"
+                   " spec=" (number->string sp-cnt) "/" (number->string (inexact->exact (round sp-ms))) "ms"
+                   " stab=" (number->string (inexact->exact (round stab-ms))) "ms"
+                   " emit=" (number->string (inexact->exact (round emit-ms))) "ms"
+                   " poll=" (number->string (inexact->exact (round poll-ms))) "ms\n")
+                 ep)
+               (force-output ep)))))
     ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
     ((.@ jl pb-set-post-close-ban-toks!) ws (if in-think? '() pc-bans))
     ((.@ jl pb-set-eos-exclude-toks!) ws eos-ids)
@@ -652,20 +670,30 @@
             (fls! ws)
             (when ((.@ jl trace-jit?) tjb-opt)
               ((.@ jl trace-jit-flush-tail!) tjb-opt))
+            (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov)))
             (when (and bslv (fx> waves 0))
               (worker-set-live-bpat-stats! ((.@ bf stats) bslv)))
+            (log-decode-timing! emitted waves)
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
             (when (and s32b (fx>= pos 1024)
                        (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
               (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
             (when bslv ((.@ bf enter-wave!) bslv))
+            (let ((tw0 (%now-ms)))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
-              (when bslv
-                ((.@ bf leave-wave!) bslv)
-                ((.@ bf record-telemetry!) bslv 0 0 0 (fxmax 0 n-acc) 0 0 (fx* (fxmax 0 n-acc) 1000) 64)
-                (when (fx= (fxand waves 15) 0)
-                  (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc))))
+              (let ((tw1 (%now-ms)))
+                (let ((dms (flmax 0.0 (fl- tw1 tw0))))
+                  (if (eq? _reg 'direct-b1)
+                    (begin (set! b1-cnt (fx+ b1-cnt 1)) (set! b1-ms (fl+ b1-ms dms)))
+                    (begin (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms)))))
+                (when bslv
+                  (let ((w-us (fxmax 1 (inexact->exact (round (fl* (flmax 0.001 (fl- tw1 tw0)) 1000.0))))))
+                    ((.@ bf leave-wave!) bslv)
+                    ((.@ bf record-telemetry!) bslv 0 0 0 (fxmax 0 n-acc) w-us 0 (fx* (fxmax 0 n-acc) 1000) 64)
+                    (when (fx= (fxand waves 15) 0)
+                      (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc)))))
+                (let ((ts0 tw1))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (begin
                   (fls! ws)
@@ -730,7 +758,8 @@
                                        (c-dtoks  (if cverd ((.@ cac verdict-active-damped-toks) cverd) '()))
                                        (c-sub    (if cverd ((.@ cac verdict-subspace-ban-toks) cverd) '()))
                                        (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
-                                       (_pub-cs  (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
+                                       (_pub-cs  (when (and cgov (fx= (fxand waves 7) 0))
+                                                   (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
                                        (_reg-pe  (when (and cgov (fx= emitted 0))
                                                    (%ensure-causal-policy-envelope-registered!)))
                                        (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
@@ -860,26 +889,31 @@
                                       (when (dflash-block-engine? df)
                                         (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
                                   (values cap-n stop?)))))
-                  (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
-                         (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))
-                         (next-da (fx+ d-acc spec-n)))
-                    (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
-                      (if (fx>= i eff-n)
-                        (begin
-                          (flush-wave!)
-                          ;; SB-23: Closed-loop committed-span `LogitEntropySensor.` -> `EntropyCertificateBridge.`
-                          ;; polling AFTER `scan` updates `span-tr` (0-wave code-fence guard already armed!).
-                          ;; Polls strictly `eff-n <= n-acc` committed rows (never rejected/vetoed rows).
-                          (when (and (logit-entropy-sensor? sens) (or cb egov))
-                            (let-values (((fresh? _mx sh mm)
-                                          (logit-entropy-sensor-poll-wave!
-                                            sens ((.@ jl greedy-sensor-poll-rows) eff-n n-acc))))
-                              (if fresh?
-                                (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
-                                      (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
-                                  (when egov (entropy-governor-observe-silicon-entropy! egov sh))
-                                  (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
-                                (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
+                  (let ((ts1 (%now-ms)))
+                    (set! stab-ms (fl+ stab-ms (flmax 0.0 (fl- ts1 ts0))))
+                    (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
+                           (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))
+                           (next-da (fx+ d-acc spec-n)))
+                      (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
+                        (if (fx>= i eff-n)
+                          (begin
+                            (flush-wave!)
+                            (let ((tp0 (%now-ms)))
+                              (set! emit-ms (fl+ emit-ms (flmax 0.0 (fl- tp0 ts1))))
+                              ;; Closed-loop committed-span `LogitEntropySensor.` -> `EntropyCertificateBridge.`
+                              ;; polling AFTER `scan` updates `span-tr` (0-wave code-fence guard already armed!).
+                              ;; Polls strictly `eff-n <= n-acc` committed rows (never rejected/vetoed rows).
+                              (when (and (logit-entropy-sensor? sens) (or cb egov))
+                                (let-values (((fresh? _mx sh mm)
+                                              (logit-entropy-sensor-poll-wave!
+                                                sens ((.@ jl greedy-sensor-poll-rows) eff-n n-acc))))
+                                  (if fresh?
+                                    (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
+                                          (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
+                                      (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                                      (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                                    (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
+                              (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))
                           (when stab
                             ((.@ ds advance-egress!) stab em))
                           (if stop-by-stability?
@@ -900,6 +934,7 @@
                                 (fls! ws)
                                 (when ((.@ jl trace-jit?) tjb-opt)
                                   ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (log-decode-timing! em (fx+ waves 1))
                                 (vector em (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0)))))
                             (lp (s32vector-ref acc (fx- eff-n 1))
@@ -941,6 +976,7 @@
                                 (fls! ws)
                                 (when ((.@ jl trace-jit?) tjb-opt)
                                   ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (log-decode-timing! em (fx+ waves 1))
                                 (vector em (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0)))))
                             (begin
@@ -963,6 +999,7 @@
                                   (when stab
                                     ((.@ ds advance-egress!) stab (fx+ em 1)))
                                   (fls! ws)
+                                  (log-decode-timing! (fx+ em 1) (fx+ waves 1))
                                   (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
                                           (flmax 0.01 (fl- (%now-ms) t0))))
-                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))
+                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))))))

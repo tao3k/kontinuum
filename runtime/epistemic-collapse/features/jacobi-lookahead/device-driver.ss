@@ -53,7 +53,11 @@
   jacobi-device-set-eos-exclude-toks!
   jacobi-device-set-in-think-eos-redirect!
   jacobi-device-escape-ood-exhausted?
+  jacobi-device-hard-escape-active?
   jacobi-device-escape-active?
+  jacobi-device-apply-b1-post-guard!
+  jacobi-device-pruner-for-b1
+  jacobi-device-observe-b1-pruner-us!
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
   jacobi-device-driver-stats
@@ -260,9 +264,100 @@
 (def (jacobi-device-escape-ood-exhausted? (drv : jacobi-device-driver)) => :boolean
   (jacobi-device-driver-escape-ood-exhausted? drv))
 
-(def (jacobi-device-escape-active? (drv : jacobi-device-driver)) => :boolean
+(def (%eos-barrier-active? (d : jacobi-device-driver)) => :boolean
+  (and (pair? d.post-close-ban-toks)
+       (pair? d.escape-eos-exclude-toks)
+       (let lp-eb ((xs d.escape-eos-exclude-toks))
+         (and (pair? xs)
+              (or (and (memv (car xs) d.post-close-ban-toks) #t)
+                  (lp-eb (cdr xs)))))))
+
+;; Orthogonal hard-escape predicate (`DecoupledGuardSpeculationAndHttpParitySafety.lean`):
+;; Only genuine single-token escape directives (`force-tok >= 0`, `ban-ttl > 0`, or temporary
+;; empty-answer `eos-barrier`) clamp speculative width to `B = 1` and suppress draft proposals.
+;; Passive post-prediction structural guards (`post-close-ban-toks`, `soft-ban-toks`) NEVER
+;; disable `pure-b1?`, `ExactBitplaneLmHeadPruner`, or multi-token speculative verification.
+(def (jacobi-device-hard-escape-active? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)
-    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks))))
+    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (%eos-barrier-active? d))))
+
+(def (jacobi-device-escape-active? (drv : jacobi-device-driver)) => :boolean
+  (jacobi-device-hard-escape-active? drv))
+
+;; Zero-overhead post-prediction guard for `pure-b1?` fast paths (`< 10 ns` on healthy tokens):
+;; invokes `%damp-lm-block-tok` strictly when `orig-tok` hits a passive post-close or soft ban,
+;; and clears single-wave `soft-ban-toks` cleanly.
+(def (jacobi-device-apply-b1-post-guard! (drv : jacobi-device-driver) (orig-tok : :fixnum)) => :fixnum
+  (using (d drv :- jacobi-device-driver)
+    (let* ((pc-hit? (and (pair? d.post-close-ban-toks) (memv orig-tok d.post-close-ban-toks)))
+           (sb-hit? (and (not pc-hit?) (pair? d.soft-ban-toks) (memv orig-tok d.soft-ban-toks)))
+           (res     (cond
+                      (pc-hit?
+                       (let* ((eos-hit? (and (pair? d.escape-eos-exclude-toks)
+                                             (memv orig-tok d.escape-eos-exclude-toks)))
+                              (pc-ban   (if eos-hit?
+                                          (append d.post-close-ban-toks d.escape-eos-exclude-toks)
+                                          d.post-close-ban-toks))
+                              (pc-del   (if eos-hit? 24.0 12.0))
+                              (rep      (%damp-lm-block-tok d.prog d.tenc (gpu-prog-op-count d.prog)
+                                                            pc-ban orig-tok pc-del
+                                                            (if eos-hit? '() d.escape-eos-exclude-toks))))
+                         (if (and (fx>= rep 0) (not (fx= rep orig-tok))) rep orig-tok)))
+                      (sb-hit?
+                       (let ((rep (%damp-lm-block-tok d.prog d.tenc (gpu-prog-op-count d.prog)
+                                                      d.soft-ban-toks orig-tok d.soft-damping-delta
+                                                      d.escape-eos-exclude-toks)))
+                         (if (and (fx>= rep 0) (not (fx= rep orig-tok)))
+                           (begin
+                             (set! d.escape-count (fx+ d.escape-count 1))
+                             rep)
+                           orig-tok)))
+                      (else orig-tok))))
+      (when (pair? d.soft-ban-toks)
+        (set! d.soft-ban-toks '()))
+      res)))
+
+;; Unified 4-state warm-probe ROI gate for `ExactBitplaneLmHeadPruner.` shared by BOTH
+;; `jacobi-device-exec-wave!` and `tree-grammar-driver` `pure-b1?` fast paths
+;; (`pruner_roi_gate_rejects_slower_pruner_on_pure_b1`).
+;; Returns the pruner object iff admitted on this `B = 1` wave, or `#f` otherwise.
+(def (jacobi-device-pruner-for-b1 (drv : jacobi-device-driver) (tenc : graph-tape-encoder))
+  (using (d drv :- jacobi-device-driver)
+    (let ((elig? (and (not (jacobi-device-hard-escape-active? d))
+                      d.pruner-opt
+                      (exact-lmhead-pruner-q6k? d.pruner-opt)
+                      (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                      (exact-lmhead-pruner-should-use? d.pruner-opt))))
+      (and elig?
+           (or (fx= d.pruner-roi-state 1)
+               (fx= d.pruner-roi-state 2)
+               (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?))
+           d.pruner-opt))))
+
+(def (jacobi-device-observe-b1-pruner-us!
+       (drv : jacobi-device-driver)
+       (used-prn? : :boolean)
+       (w-us : :flonum)
+       (cold-tape? : :boolean := #f)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (when (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt)
+               (not cold-tape?))
+      (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
+        (cond
+          ((and (fx= d.pruner-roi-state 0) (not used-prn?))
+           (set! d.pruner-native-us w-i)
+           (set! d.pruner-roi-state 1))
+          ((and (fx= d.pruner-roi-state 1) used-prn?)
+           (exact-lmhead-pruner-record-outcome! d.pruner-opt)
+           (set! d.pruner-roi-state 2))
+          ((and (fx= d.pruner-roi-state 2) used-prn?)
+           (exact-lmhead-pruner-record-outcome! d.pruner-opt)
+           (set! d.pruner-roi-ok?
+             (shannon-bpat-pruner-roi-admissible? d.pruner-native-us w-i))
+           (set! d.pruner-roi-state 3))
+          (used-prn?
+           (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
+  (void))
 
 (def (%observe-b1-us! (d : jacobi-device-driver) (w-us : :flonum) (cold-tape? : :boolean := #f)) => :void
   (when (not cold-tape?)
@@ -586,16 +681,10 @@
            (pos0     (gpu-prog-pos prog))
            (max-seq  (gpu-prog-max-seq prog))
            (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
-           (eos-bar? (and (pair? d.post-close-ban-toks)
-                          (pair? d.escape-eos-exclude-toks)
-                          (let lp-eb ((xs d.escape-eos-exclude-toks))
-                            (and (pair? xs)
-                                 (or (memv (car xs) d.post-close-ban-toks)
-                                     (lp-eb (cdr xs)))))))
-           (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks)))
-           (v-clamped (if (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) eos-bar?)
-                        1 (fxmax 1 (fxmin v-n seq-cap))))
-           (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
+           (hard-esc? (jacobi-device-hard-escape-active? d))
+           (post-grd? (or (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks)))
+           (v-clamped (if hard-esc? 1 (fxmax 1 (fxmin v-n seq-cap))))
+           (fpl       (if hard-esc? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
            (t-s32    d.toks-scratch)
            (p-s32    d.pars-scratch))
       ;; Clear stale OOD exhaustion at every wave start.
@@ -611,7 +700,7 @@
       ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
       ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
       ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
-      (let* ((direct-v? (or esc-act? (fx> v-clamped 16) (fx> fpl 0)
+      (let* ((direct-v? (or hard-esc? (fx> v-clamped 16) (fx> fpl 0)
                             (and d.has-rec? v-chain? (fx> v-clamped 8))))
              (plan      (if direct-v?
                           #f
@@ -626,11 +715,9 @@
              (t0        (%now-us))
              (tm0       (if tenc (graph-tape-encoder-cache-misses tenc) 0))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
-             ;; `SB-3` + `SB-42a` Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
-             ;; state 0 = native `B=1` baseline; state 1 = 1-wave cold pruner warmup (populates
-             ;; `ind-cache` & Metal PSOs, NOT judged so cold compile never permanently disables
-             ;; pruner!); state 2 = warm steady-state pruner probe; state 3 = latched ROI decision.
-             (prn-elig? (and (not esc-act?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
+             ;; Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
+             ;; preserved across the entire Answer phase and `--no-thinking` turns whenever `not hard-esc?`.
+             (prn-elig? (and (not hard-esc?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                              (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
              (use-prn?  (and prn-elig?
@@ -698,62 +785,80 @@
                               (set! d.in-think-eos-redirect-tok -1)
                               (set! d.escape-count (fx+ d.escape-count 1)))
                             (lp-eos (fx+ k 1))))))
-                    ;; Continuous bounded logit-space causal damping & structural tag barrier.
-                    (when esc-act?
-                      (let* ((orig    (s32vector-ref preds 0))
-                             (pc-hit? (and (pair? d.post-close-ban-toks) (memv orig d.post-close-ban-toks)))
-                             (eff-ban (append d.post-close-ban-toks d.escape-ban-toks d.soft-ban-toks))
-                             (hard-e? (fx> d.escape-ban-ttl 0)))
-                        (cond
-                          ((fx>= d.escape-force-tok 0)
-                           (s32vector-set! preds 0 d.escape-force-tok)
-                           (set! d.escape-force-tok -1)
-                           (set! d.escape-count (fx+ d.escape-count 1)))
-                          (pc-hit?
-                           ;; Structural barrier for post-close reasoning tags and empty-answer post-close EOS.
-                           ;; When orig is EOS at ans-emitted == 0, apply 24.0-nat barrier across ALL EOS IDs
-                           ;; so Answer token 0 is guaranteed to be a fluent non-EOS continuation.
-                           (let* ((eos-hit? (and (pair? d.escape-eos-exclude-toks)
-                                                 (memv orig d.escape-eos-exclude-toks)))
-                                  (pc-ban   (if eos-hit? (append eff-ban d.escape-eos-exclude-toks) eff-ban))
-                                  (pc-del   (if eos-hit? 24.0 12.0))
-                                  (rep      (%damp-lm-block-tok prog tenc nops pc-ban orig pc-del
-                                                                (if eos-hit? '() d.escape-eos-exclude-toks))))
-                             (when (and (fx>= rep 0) (not (fx= rep orig)))
-                               (s32vector-set! preds 0 rep))))
-                          ((and (pair? eff-ban) (memv orig eff-ban))
-                           ;; Continuous bounded basin-depth damping modulated by top-level Reasoning
-                           ;; governor, strictly excluding stop/EOS tokens from hijacking escape.
-                           (let* ((delta (if hard-e? d.escape-damping-delta d.soft-damping-delta))
-                                  (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta
-                                                             d.escape-eos-exclude-toks)))
-                             (if (and (fx>= rep 0) (not (fx= rep orig)))
-                               (begin
+                    ;; Decoupled post-prediction guard & hard escape (`DecoupledGuardSpeculationAndHttpParitySafety.lean`):
+                    ;; - Row 0 damping runs ONLY if `hard-esc?` OR `preds[0]` actually hits a passive ban.
+                    ;; - Multi-token speculative rows `1..n-acc-1` are checked post-commit and truncated
+                    ;;   strictly before any banned speculative row, preserving 100% of clean multi-token waves!
+                    (let ((row0-clamped? #f)
+                          (snap-pc-bans  d.post-close-ban-toks)
+                          (snap-sb-bans  d.soft-ban-toks))
+                      (when (or hard-esc? post-grd?)
+                        (let* ((orig    (s32vector-ref preds 0))
+                               (pc-hit? (and (pair? snap-pc-bans) (memv orig snap-pc-bans)))
+                               (eff-ban (append snap-pc-bans d.escape-ban-toks snap-sb-bans))
+                               (hard-e? (fx> d.escape-ban-ttl 0)))
+                          (cond
+                            ((fx>= d.escape-force-tok 0)
+                             (s32vector-set! preds 0 d.escape-force-tok)
+                             (set! d.escape-force-tok -1)
+                             (set! d.escape-count (fx+ d.escape-count 1))
+                             (set! row0-clamped? #t))
+                            (pc-hit?
+                             ;; Structural barrier for post-close reasoning tags and empty-answer post-close EOS.
+                             (let* ((eos-hit? (and (pair? d.escape-eos-exclude-toks)
+                                                   (memv orig d.escape-eos-exclude-toks)))
+                                    (pc-ban   (if eos-hit? (append eff-ban d.escape-eos-exclude-toks) eff-ban))
+                                    (pc-del   (if eos-hit? 24.0 12.0))
+                                    (rep      (%damp-lm-block-tok prog tenc nops pc-ban orig pc-del
+                                                                  (if eos-hit? '() d.escape-eos-exclude-toks))))
+                               (when (and (fx>= rep 0) (not (fx= rep orig)))
                                  (s32vector-set! preds 0 rep)
-                                 (set! d.escape-count (fx+ d.escape-count 1)))
-                               (when hard-e?
-                                 (set! d.escape-ood-exhausted? #t)))))))
-                      (set! d.soft-ban-toks '())
-                      (when (fx> d.escape-ban-ttl 0)
-                        (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))
-                        (when (fx<= d.escape-ban-ttl 0)
-                          (set! d.escape-ban-toks '()))))
-                    ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
-                  ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
-                  ;; Default (`quotient-opt = #f`): strict bit-exact `0-ULP`; opt-in
-                  ;; `canonical-quotient-zero-ulp`: idempotent `N(y_d) == y_d == N(y_t)`.
-                  (let* ((q-fn  (and (canonical-quotient-session? d.quotient-opt)
-                                     (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
-                                     (let ((qs (:- d.quotient-opt canonical-quotient-session)))
-                                       (lambda (dt tt) (quotient-admit-token-match! qs dt tt)))))
-                         (cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl q-fn))
-                         (n-acc (emmu-kv-commit-result-n-acc cres))
-                         (_qob  (when (canonical-quotient-session? d.quotient-opt)
-                                  (quotient-session-observe-tokens!
-                                    (:- d.quotient-opt canonical-quotient-session) out-accepted n-acc)))
-                         (ncmp? (emmu-kv-commit-result-needs-compact? cres))
-                         (new-p (emmu-kv-commit-result-new-spine-len cres))
-                         (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
+                                 (set! row0-clamped? #t))))
+                            ((and (pair? eff-ban) (memv orig eff-ban))
+                             (let* ((delta (if hard-e? d.escape-damping-delta d.soft-damping-delta))
+                                    (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta
+                                                               d.escape-eos-exclude-toks)))
+                               (if (and (fx>= rep 0) (not (fx= rep orig)))
+                                 (begin
+                                   (s32vector-set! preds 0 rep)
+                                   (set! d.escape-count (fx+ d.escape-count 1))
+                                   (set! row0-clamped? #t))
+                                 (when hard-e?
+                                   (set! d.escape-ood-exhausted? #t)))))))
+                        (set! d.soft-ban-toks '())
+                        (when (fx> d.escape-ban-ttl 0)
+                          (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))
+                          (when (fx<= d.escape-ban-ttl 0)
+                            (set! d.escape-ban-toks '()))))
+                      ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, commit-vc)`,
+                      ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
+                      (let* ((commit-vc (if row0-clamped? 1 eff-vc))
+                             (q-fn  (and (canonical-quotient-session? d.quotient-opt)
+                                         (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
+                                         (let ((qs (:- d.quotient-opt canonical-quotient-session)))
+                                           (lambda (dt tt) (quotient-admit-token-match! qs dt tt)))))
+                             (cres  (emmu-kv-commit-greedy-path! st preds out-accepted commit-vc fpl q-fn))
+                             (raw-acc (emmu-kv-commit-result-n-acc cres))
+                             ;; Multi-token passive guard truncation (`post_guard_never_emits_banned_speculative_row`):
+                             ;; if any speculative row `k in 1..raw-acc-1` hits `post-close-ban-toks` or `soft-ban-toks`,
+                             ;; truncate acceptance cleanly to `k` without clamping healthy waves to `B=1`!
+                             (n-acc (if (and (not hard-esc?) post-grd? (fx> raw-acc 1))
+                                      (let lp-pg ((k 1 :- :fixnum))
+                                        (if (fx>= k raw-acc)
+                                          raw-acc
+                                          (let ((tk (s32vector-ref out-accepted k)))
+                                            (if (or (and (pair? snap-pc-bans) (memv tk snap-pc-bans))
+                                                    (and (pair? snap-sb-bans) (memv tk snap-sb-bans)))
+                                              k
+                                              (lp-pg (fx+ k 1))))))
+                                      raw-acc))
+                             (trunc? (fx< n-acc raw-acc))
+                             (_qob  (when (canonical-quotient-session? d.quotient-opt)
+                                      (quotient-session-observe-tokens!
+                                        (:- d.quotient-opt canonical-quotient-session) out-accepted n-acc)))
+                             (ncmp? (or (emmu-kv-commit-result-needs-compact? cres) (and trunc? (fx> n-acc 1))))
+                             (new-p (if trunc? (fx+ pos0 n-acc) (emmu-kv-commit-result-new-spine-len cres)))
+                             (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
                     ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
                     (if (or ncmp? need-rep?)
                       (begin
@@ -834,7 +939,7 @@
                       (set! d.tokens-committed (fx+ d.tokens-committed n-acc))
                       (set! d.j-slots-total (fx+ d.j-slots-total eff-jn))
                       (set! d.confined-drops (fx+ d.confined-drops w-drops))
-                      (values n-acc 0 eff-jn w-drops)))))))))))))
+                      (values n-acc 0 eff-jn w-drops))))))))))))))
 
 (def (jacobi-device-driver-stats (drv : jacobi-device-driver)) => :list
   (using (d drv :- jacobi-device-driver)

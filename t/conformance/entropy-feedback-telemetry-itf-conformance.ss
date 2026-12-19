@@ -70,8 +70,8 @@
 
   ;; 6. Telemetry snapshot admissibility
   (%assert-eq! "telem-zero" (telemetry-snapshot-admissible? 0 0 0 0 0 0) #t)
-  (%assert-eq! "telem-max" (telemetry-snapshot-admissible? 4096 1024 1024 10 20 2) #t)
-  (%assert-eq! "telem-oversize" (telemetry-snapshot-admissible? 4097 0 1024 0 0 0) #f)
+  (%assert-eq! "telem-max" (telemetry-snapshot-admissible? 8192 1024 1024 10 20 2) #t)
+  (%assert-eq! "telem-oversize" (telemetry-snapshot-admissible? 8193 0 1024 0 0 0) #f)
   (%assert-eq! "telem-neg-pay" (telemetry-snapshot-admissible? -1 0 1024 0 0 0) #f)
   (%assert-eq! "telem-adv-gt-tot" (telemetry-snapshot-admissible? 128 1025 1024 0 0 0) #f)
   (%assert-eq! "telem-neg-adv" (telemetry-snapshot-admissible? 128 -1 1024 0 0 0) #f)

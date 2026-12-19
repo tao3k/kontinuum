@@ -276,7 +276,7 @@
             (list (if (= st +stream-status-reasoning+) 'reasoning 'token) step tid piece)))
          ((= st +stream-status-done+)
           (let* ((mlen  (%get-u32 frm 13))
-                 (mbuf  (if (and (fx> mlen 0) (fx<= mlen 4096)) (%read-exact-bytes conn mlen) #f))
+                 (mbuf  (if (and (fx> mlen 0) (fx<= mlen 8192)) (%read-exact-bytes conn mlen) #f))
                  (accel (and mbuf (%decode-accel-json mbuf))))
             (remote-moe-full-stream-close! h)
             (cons 'done

@@ -4,7 +4,7 @@
   "states": [
     {
       "action": "telemetryCheck",
-      "payloadBytes": 8192,
+      "payloadBytes": 16384,
       "advisedMb": 512,
       "totalMb": 1024,
       "skippedBlocks": 10,

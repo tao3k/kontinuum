@@ -23,6 +23,7 @@
       (plan-unpack-epoch := bpat-plan-unpack-epoch)
       (minimax-cold-cutoff := bpat-minimax-cold-cutoff)
       (solve-optimal-k-star := bpat-solve-optimal-k-star)
+      (closed-loop-verify-cap := bpat-closed-loop-verify-cap)
       (fiber-park-admissible? := bpat-fiber-park-admissible?)
       (qsbr-lend-safe? := bpat-qsbr-lend-safe?)
       (observer-within-budget? := bpat-observer-within-budget?)

@@ -32,6 +32,7 @@
         dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
         dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
+        dflash-engine-roi-admit? dflash-engine-roi-observe!
         dflash-warm-splitk-ctx
         dflash-attn-regime-bucket
         dflash-tape-patch-safe?
@@ -243,6 +244,8 @@
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
    (pending-ground-tk : :fixnum)
    (clean-diff-ms-ewma : :flonum)
+   (roi-eff-ms : :flonum) (roi-obs-cnt : :fixnum) (roi-skip-rem : :fixnum)
+   (roi-canary? : :boolean) (roi-skips : :fixnum) (roi-backoff-cur : :fixnum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -342,6 +345,7 @@
                 (%dflash-inram-strided? prog)
                 0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
+                0.0 0 0 #f 0 16
                 (make-hash-table)))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -1035,6 +1039,58 @@
               (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))))))))
   (void))
 
+;; Zero-regret online DFlash ms/tok ROI gate (`dflash_roi_cooldown_triggers_on_open_cjk_regression`):
+;; Tracks realized effective `ms/tok` across BOTH admitted waves (`(draft+verify+ground)/n_acc`)
+;; AND entropy-blocked waves (`draft + t1_ms`, never hiding wasted diffusion latency!).
+;; When EWMA exceeds `1.03 * t1_ms` after `>= 4` observations, yields to pure `B=1` for 16 waves
+;; with a 1-wave canary probe (`<= 1/17` worst-case regret), instantly re-engaging on structured/reuse spans.
+(def (dflash-engine-roi-admit? (eng : dflash-block-engine)) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (cond
+      ((fx> e.roi-skip-rem 0)
+       (set! e.roi-skip-rem (fx- e.roi-skip-rem 1))
+       (set! e.roi-skips (fx+ e.roi-skips 1))
+       (when (fx= e.roi-skip-rem 0) (set! e.roi-canary? #t))
+       #f)
+      (else #t))))
+
+(def (dflash-engine-roi-observe!
+       (eng : dflash-block-engine)
+       (admitted? : :boolean)
+       (n-acc : :fixnum)
+       (draft-ms : :flonum)
+       (verify-ms : :flonum)
+       (extra-ms : :flonum)
+       (cold-tape? : :boolean := #f)) => :void
+  (using (e eng :- dflash-block-engine)
+    (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
+      (when (and (not cold-tape?) (fl> t1-ms 1.0) (fx> n-acc 0))
+        (let ((eff-ms (if admitted?
+                        (fl/ (flmax 0.5 (fl+ draft-ms (fl+ verify-ms extra-ms))) (exact->inexact n-acc))
+                        (fl+ (flmax 0.0 draft-ms) t1-ms)))
+              (thresh (fl* 1.03 t1-ms)))
+          (if e.roi-canary?
+            (begin
+              (set! e.roi-canary? #f)
+              (if (fl<= eff-ms thresh)
+                (begin
+                  (set! e.roi-eff-ms eff-ms)
+                  (set! e.roi-obs-cnt 1)
+                  (set! e.roi-backoff-cur 16))
+                (let ((nxt (fxmin 64 (fxmax 16 (fx* e.roi-backoff-cur 2)))))
+                  (set! e.roi-backoff-cur nxt)
+                  (set! e.roi-skip-rem nxt))))
+            (let ((cnt (fx+ e.roi-obs-cnt 1)))
+              (set! e.roi-eff-ms
+                (if (fx= e.roi-obs-cnt 0)
+                  eff-ms
+                  (fl+ (fl* 0.75 e.roi-eff-ms) (fl* 0.25 eff-ms))))
+              (set! e.roi-obs-cnt cnt)
+              (when (and (fx>= cnt 4) (fl> e.roi-eff-ms thresh))
+                (set! e.roi-backoff-cur 16)
+                (set! e.roi-skip-rem 16))))))))
+  (void))
+
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
@@ -1089,6 +1145,8 @@
                             (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
                             (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 b-cd m-cd)))
                               (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
+                              (unless force-unthrottled?
+                                (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
                               (when (fx> ncd 0)
                                 (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))
@@ -1150,7 +1208,8 @@
           (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
           (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
-    (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)) (void))
+    (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
+    (set! e.roi-eff-ms 0.0) (set! e.roi-obs-cnt 0) (set! e.roi-skip-rem 0) (set! e.roi-canary? #f) (set! e.roi-skips 0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
@@ -1158,7 +1217,7 @@
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)
-      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked)
+      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,e.roi-skips)
       (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
       (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)
       (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))

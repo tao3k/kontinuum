@@ -75,6 +75,7 @@
   bpat-qsbr-lend-safe?
   bpat-observer-within-budget?
   bpat-solve-optimal-k-star
+  bpat-closed-loop-verify-cap
   (struct-out bpat-wave-solver)
   create-bpat-wave-solver
   bpat-wave-solver-plan-word
@@ -504,6 +505,19 @@
           (if (fx<= load cutoff)
             (lp (cdr xs) (cons it tails) heads)
             (lp (cdr xs) tails (cons it heads))))))))
+
+;; Pure Lean-bound closed-loop verify-cap projection (`bpat_closed_loop_verify_cap_safe_and_non_starving`):
+;; fails closed to `hw-cap` when observer is degraded or `< 4` waves observed, otherwise bounds
+;; `k-star` strictly into `[min(hw-cap, 2) .. hw-cap]` (never starves speculation to 0 or exceeds HW cap).
+(def (bpat-closed-loop-verify-cap
+       (hw-cap : :fixnum)
+       (k-star : :fixnum)
+       (waves : :fixnum)
+       (obs-degraded? : :boolean)) => :fixnum
+  (let ((eff-hw (fxmax 1 hw-cap)))
+    (if (or obs-degraded? (fx< waves 4) (fx<= k-star 0))
+      eff-hw
+      (fxmin eff-hw (fxmax 2 k-star)))))
 
 (def (bpat-wave-solver-stats (s : bpat-wave-solver)) => :list
   (let ((w (bpat-wave-solver-plan-word s)))

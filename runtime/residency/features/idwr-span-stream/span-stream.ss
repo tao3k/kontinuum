@@ -59,7 +59,13 @@
   full-rt-worker-ensure-trace-jit-locked! full-rt-worker-cancel-and-drain-prefetch-locked!
   full-rt-worker-spawn-weight-wiring-locked! full-rt-worker-resume-weight-wiring-locked!
   full-rt-worker-wiring-stats full-rt-worker-upgrade-arena-locked! full-rt-worker-run-span-first-stream!
+  current-preencoded-prompt-cache
   full-rt-span-cleanup-fault-count reset-full-rt-span-cleanup-fault-count!)
+
+;; Optional single-turn pre-encoded prompt handoff (`prompt_encode_cache_halves_unfolded_tokenization`):
+;; carries `(vector turns-str think? pids)` from `idwr-context-folding` into `begin-chat-lcp-locked!`
+;; so unfolded turns encode the prompt ONCE instead of twice with bit-exact identical token IDs.
+(def current-preencoded-prompt-cache (make-parameter #f))
 
 ;; ============================================================================
 ;; 1. Single-Authority Worker Context & Zero-Reset LCP KV+GDN Prefix Reuse
@@ -316,7 +322,14 @@
       (let* ((rt        (full-rt-worker-ctx-rt w))
              (prog      (model-session-graph rt))
              (think?    (and (current-enable-thinking?) #t))
-             (pids      (model-session-encode-chat-tokens rt turns-str think?))
+             (pids      (let ((pc (current-preencoded-prompt-cache)))
+                          (if (and (vector? pc) (fx= (vector-length pc) 3)
+                                   (eq? (vector-ref pc 1) think?)
+                                   (string? (vector-ref pc 0))
+                                   (string=? (vector-ref pc 0) turns-str)
+                                   (list? (vector-ref pc 2)))
+                            (vector-ref pc 2)
+                            (model-session-encode-chat-tokens rt turns-str think?))))
              (n-pids    (length pids))
              (eph-tail  (if think?
                           (let ((v (full-rt-worker-ctx-eph-tail-th w)))
@@ -875,7 +888,7 @@
 ;; Quiescent deferred weight-arena + megakernel + certified Super32 + MoE holographic upgrade.
 (def (full-rt-worker-upgrade-arena-locked!
        (st : full-rt-worker-ctx) (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)
-       (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0)) => :boolean
+       (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0) (skip-cs32? : :boolean := #f)) => :boolean
   (let ((rt (full-rt-worker-ctx-rt st)) (c4 (full-rt-worker-ctx-c4-stack st)))
     (if (and rt (c4-rewriter-stack? c4))
       (let* ((prog (model-session-graph rt))
@@ -883,7 +896,8 @@
              (pool (slot-natural-fork-ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
              (up?  (rewriter-stack-upgrade-deferred-arena!
                      c4 prog tenc active-turns avail-ram-mb floor-ram-mb
-                     allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level)))
+                     allow-sync-pack?: #t swap-used-mb: swap-used-mb pressure-level: pressure-level
+                     skip-certified-super32?: skip-cs32?)))
         (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
         (let ((prn? (slot-natural-fork-enable-pruner-quiescent! (full-rt-worker-ctx-actuator st) active-turns avail-ram-mb floor-ram-mb)))
           (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool pruner-enabled?: prn?)) up?)

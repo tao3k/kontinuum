@@ -342,6 +342,7 @@
               ("total_blocks" (%alist-ref dflash-stats-opt 'total-blocks 0))
               ("total_proposed" (%alist-ref dflash-stats-opt 'total-proposed 0))
               ("entropy_blocked" (%alist-ref dflash-stats-opt 'entropy-blocked 0))
+              ("roi_skips" (%alist-ref dflash-stats-opt 'roi-skips 0))
               ("last_draft_ms" (%round2 (%alist-ref dflash-stats-opt 'last-draft-ms 0.0)))
               ("last_flush_ms" (%round2 (%alist-ref dflash-stats-opt 'last-flush-ms 0.0)))
               ("last_el" (%round2 (%alist-ref dflash-stats-opt 'last-el 0.0)))

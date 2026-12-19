@@ -27,7 +27,7 @@
 (def +entropy-high-margin-min-milli+ 2000)
 (def +entropy-low-margin-max-milli+  250)
 (def +entropy-fail-closed-mbits+     16000)
-(def +telemetry-payload-max-bytes+   4096)
+(def +telemetry-payload-max-bytes+   8192)
 
 ;; Strict monotonic GPU wave-nonce freshness predicate:
 ;; rejects stale or replayed sensor samples whenever `gpu-waves <= last-seen-waves`.

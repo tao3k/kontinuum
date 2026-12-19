@@ -388,10 +388,11 @@ def _extract_tc(telem: Dict[str, Any]) -> Tuple[int, int]:
     return int(tc.get("hits") or 0), int(tc.get("misses") or 0)
 
 
-def _warm_server(base_url: str, timeout_s: float) -> Tuple[bool, float]:
+def _warm_server(base_url: str, timeout_s: float, model: Optional[str] = None) -> Tuple[bool, float]:
+    body = json.dumps({"model": model}).encode("utf-8") if model else b"{}"
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/models/warm",
-        data=b"{}",
+        data=body,
         headers={"Content-Type": "application/json", "Authorization": "Bearer kontinuum-local"},
         method="POST",
     )
@@ -475,8 +476,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def _run_suite(base_url: str, model: str, args: argparse.Namespace, bundle: PromptBundle) -> int:
     if not args.skip_warm:
-        ok_w, warm_s = _warm_server(base_url, max(120.0, args.timeout))
-        print(f"[warm] ok={ok_w} elapsed={warm_s:.2f}s")
+        ok_w, warm_s = _warm_server(base_url, max(120.0, args.timeout), model=model)
+        print(f"[warm] model={model} ok={ok_w} elapsed={warm_s:.2f}s")
 
     # In `auto` mode, explicit `--turns` or `--context-file` always implies real cumulative
     # multi-turn follow-up conversation (追问), unless the caller explicitly requests `--mode independent`.

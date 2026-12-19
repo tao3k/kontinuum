@@ -56,10 +56,18 @@
                  ect-stream-post-close-ban-toks ect-stream-force-close-ready?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  create-jacobi-device-driver jacobi-device-observe-external-tokens!
-                 jacobi-device-set-post-close-ban-toks! jacobi-device-escape-ood-exhausted?
+                 jacobi-device-set-post-close-ban-toks! jacobi-device-set-eos-exclude-toks!
+                 jacobi-device-escape-ood-exhausted?
                  jacobi-device-mtp-roi-admit? jacobi-device-mtp-observe!
                  jacobi-device-set-escape-directive! jacobi-device-set-soft-ban-toks!
-                 jacobi-device-escape-active?)
+                 jacobi-device-hard-escape-active?
+                 jacobi-device-escape-active?
+                 jacobi-device-pruner-for-b1
+                 jacobi-device-observe-b1-pruner-us!)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+                 +telemetry-payload-max-bytes+)
+        (only-in :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
+                 bpat-closed-loop-verify-cap)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
@@ -616,11 +624,41 @@
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
         (jacobi-device-mtp-observe! drv 3 75000.0 #f)
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
-        ;; Escape directive + SB-54a soft-ban arming flag prevents `direct-b1` from bypassing unbanned argmax
+        ;; Decoupled guard-vs-speculation parity (`DecoupledGuardSpeculationAndHttpParitySafety.lean`):
+        ;; Passive `soft-ban-toks` & `post-close-ban-toks` NEVER trip `hard-escape-active?` (preserving
+        ;; `pure-b1?`, `ExactBitplaneLmHeadPruner`, and multi-token DFlash/MTP speculation);
+        ;; ONLY hard escape directives, forced tokens, or temporary empty-answer EOS barrier trip `#t`.
+        (check (jacobi-device-hard-escape-active? drv) => #f)
         (check (jacobi-device-escape-active? drv) => #f)
         (jacobi-device-set-soft-ban-toks! drv '(1040))
-        (check (jacobi-device-escape-active? drv) => #t)
-        (jacobi-device-set-soft-ban-toks! drv '())
+        (check (jacobi-device-hard-escape-active? drv) => #f)
         (check (jacobi-device-escape-active? drv) => #f)
+        (jacobi-device-set-post-close-ban-toks! drv '(248068 248069))
+        (jacobi-device-set-eos-exclude-toks! drv '(1 106))
+        (check (jacobi-device-hard-escape-active? drv) => #f)
+        ;; Temporary empty-answer EOS barrier (`eos-id` in `post-close-ban-toks`) arms hard escape
+        (jacobi-device-set-post-close-ban-toks! drv '(248068 248069 1))
+        (check (jacobi-device-hard-escape-active? drv) => #t)
+        (jacobi-device-set-post-close-ban-toks! drv '(248068 248069))
+        (check (jacobi-device-hard-escape-active? drv) => #f)
+        (jacobi-device-set-soft-ban-toks! drv '())
         (jacobi-device-set-escape-directive! drv '(3001) 10 -1)
-        (check (jacobi-device-escape-active? drv) => #t)))))
+        (check (jacobi-device-hard-escape-active? drv) => #t)
+        (check (jacobi-device-escape-active? drv) => #t)
+        ;; Closed-loop BpatWaveSolver verify-cap safety & non-starvation bounds
+        (check (bpat-closed-loop-verify-cap 8 6 0 #f) => 8)
+        (check (bpat-closed-loop-verify-cap 8 6 10 #t) => 8)
+        (check (bpat-closed-loop-verify-cap 8 0 10 #f) => 8)
+        (check (bpat-closed-loop-verify-cap 8 1 10 #f) => 2)
+        (check (bpat-closed-loop-verify-cap 8 6 10 #f) => 6)
+        (check (bpat-closed-loop-verify-cap 8 16 10 #f) => 8)
+        (check (bpat-closed-loop-verify-cap 1 6 10 #f) => 1)
+        ;; Telemetry envelope raised to 8192 B so full acceleration snapshots never drop silently
+        (check +telemetry-payload-max-bytes+ => 8192)
+        ;; Unified warm-probe ExactBitplaneLmHeadPruner B=1 ROI admissibility law:
+        ;; Slower pruner (Q4_K_M 28.5ms vs 25.5ms) -> disabled; faster pruner (22.0ms vs 25.5ms) -> enabled
+        (check (shannon-bpat-pruner-roi-admissible? 25500 28500) => #f)
+        (check (shannon-bpat-pruner-roi-admissible? 25500 25500) => #f)
+        (check (shannon-bpat-pruner-roi-admissible? 25500 22000) => #t)
+        ;; Safe no-op when pruner-opt is absent
+        (jacobi-device-observe-b1-pruner-us! drv #f 25500.0 #f)))))

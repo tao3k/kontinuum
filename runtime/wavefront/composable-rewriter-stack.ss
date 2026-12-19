@@ -351,7 +351,8 @@
        (floor-ram-mb : :fixnum := 8192)
        allow-sync-pack?: (allow-pack? : :boolean := #t)
        swap-used-mb: (swap-used-mb : :fixnum := 0)
-       pressure-level: (pressure-level : :fixnum := 0)) => :boolean
+       pressure-level: (pressure-level : :fixnum := 0)
+       skip-certified-super32?: (skip-cs32? : :boolean := #f)) => :boolean
   (when prog (gpu-prog-has-recurrent? prog))
   (using (st stack :- c4-rewriter-stack)
     (let* ((has-rec? (and prog (gpu-prog-has-recurrent? prog)))
@@ -400,6 +401,7 @@
            (g-cnt    (if prog (length (super-topm-discover-global-layers prog)) 0))
            (est-env  (if (fx> g-cnt 0) (fx* g-cnt 4) 0))
            (admit-cs (and prog
+                          (not skip-cs32?)
                           (certified-attention-upgrade-admissible?
                             g-cnt (and (certified-super32-bank? st.certified-super32) #t)
                             active-turns #t avail-ram-mb est-env lw-floor)))

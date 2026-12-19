@@ -75,6 +75,7 @@
                  current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled? oopp-prewarm-psos!)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
+                 current-preencoded-prompt-cache
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
                  full-rt-worker-ctx-active-slot full-rt-worker-ctx-active-slot-set! full-rt-worker-ctx-backend full-rt-worker-ctx-backend-set!
                  full-rt-worker-ctx-mu full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
@@ -315,7 +316,8 @@
                        (c4-rewriter-stack-attach-live-four-dim!
                          c4 prog tenc avail afloor allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)
                        (rewriter-stack-upgrade-deferred-arena!
-                         c4 prog tenc 0 avail afloor allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
+                         c4 prog tenc 0 avail afloor allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs
+                         skip-certified-super32?: (%slot-skip-certified-super32? prog))))
                (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
                (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail afloor))
@@ -332,6 +334,10 @@
           (set! (full-rt-worker-ctx-c4-stack st) c4)
           (set! (full-rt-worker-ctx-backend st) b)
           b))))
+
+(def (%slot-skip-certified-super32? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t)))
 
 (def (%sync-stream-live-kv-locked! (st : full-rt-worker-ctx) (pos-before : :fixnum)
                                    (first-in-tok : :fixnum) emitted-rev)
@@ -409,7 +415,7 @@
                                  fast-warm?: #f))))
                       (set! t-tapes-ms (quotient (max 0 (- (%now-us) tt0)) 1000))))))
                 (let-values (((swp prs) (%live-swap-pressure)))
-                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) (%live-arena-floor-mb) swp prs)
+                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) (%live-arena-floor-mb) swp prs (%slot-skip-certified-super32? (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
                   (unless was-warm? (set! prefetch-gguf gguf))
                   (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt)))
                     (when (string? prefetch-gguf)
@@ -427,7 +433,7 @@
                                    (oopp-on? (and (oopp-prefill-enabled?) #t)))
                                (%full-rt-rpc-step! (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
                                  (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
-                                   (when (and oopp-on? (idwr-plan-oopp-compile-only-prewarm? pplan))
+                                   (when (idwr-plan-oopp-compile-only-prewarm? pplan)
                                      (oopp-prewarm-psos! prog))
                                    (let* ((tenc-w (make-metal-tape-encoder prog))
                                           (pb     (if oopp-on? (idwr-plan-effective-warm-prime-batch pplan) 64))
@@ -699,13 +705,21 @@
                       prog-pre turns-str (full-rt-worker-ctx-live-kv-len st)
                       tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
                     (set! topic-open? #t))))
-              (let* ((rt-pre0 (full-rt-worker-ctx-rt st))
+              (let* ((tf0     (%now-us))
+                     (rt-pre0 (full-rt-worker-ctx-rt st))
                      (em-st   (or (full-rt-worker-ctx-emmu-org-gql st) (let ((ns (%feat idwr-context-folding create-state))) (set! (full-rt-worker-ctx-emmu-org-gql st) ns) ns)))
                      (mseq0   (if rt-pre0 (:- (gpu-prog-max-seq (model-session-graph rt-pre0)) :fixnum) 8192))
-                     (elen-fn (and rt-pre0 (lambda (w) (length (model-session-encode-chat-tokens rt-pre0 w think-val))))))
+                     (pe-box  #f)
+                     (elen-fn (and rt-pre0
+                                   (lambda (w)
+                                     (let ((ids (model-session-encode-chat-tokens rt-pre0 w think-val)))
+                                       (set! pe-box (vector w (and think-val #t) ids))
+                                       (length ids))))))
                 (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
-                  (set! turns-str eff-turns)))
-              (let ((pf-budget-ms (oopp-prefill-default-timeout-ms)))
+                  (set! turns-str eff-turns)
+                  (let ((pf-budget-ms (oopp-prefill-default-timeout-ms))
+                        (tf-ms (quotient (max 0 (- (%now-us) tf0)) 1000))
+                        (tl0   (%now-us)))
               (let-values (((ntoks saved-toks)
                             (let* ((rt0 (full-rt-worker-ctx-rt st))
                                    (pg0 (and rt0 (model-session-graph rt0)))
@@ -714,10 +728,13 @@
                                    (pf-dl-ms (fl+ (fl* 1000.0 (:- (exact->inexact (host-clock-now-s)) :flonum)) pf-budget-ms)))
                               (parameterize ((current-enable-thinking? think-val)
                                              (current-oopp-prefill-deadline-ms pf-dl-ms)
+                                             (current-preencoded-prompt-cache pe-box)
                                              (current-oopp-post-chunk-hook dfh)
                                              (current-oopp-post-chunk-tail-window dfw))
                                 (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))))
-                (let* ((rt   (full-rt-worker-ctx-rt st))
+                (let* ((tl-ms (quotient (max 0 (- (%now-us) tl0)) 1000))
+                       (ts0   (%now-us))
+                       (rt   (full-rt-worker-ctx-rt st))
                        (prog (model-session-graph rt))
                        (_hs  (let ((c4-p (full-rt-worker-ctx-c4-stack st)))
                                (when (> ntoks 0) (full-rt-wave-session-sync-dflash-prefill! prog saved-toks))
@@ -725,6 +742,15 @@
                                  (c4-rewriter-stack-sync-hologram-after-prefill! c4-p (make-metal-tape-encoder prog))
                                  (%feat idwr-span-stream sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val)
                                  (%feat idwr-context-folding sync-anchors! (full-rt-worker-ctx-emmu-org-gql st) c4-p ntoks))))
+                       (ts-ms (quotient (max 0 (- (%now-us) ts0)) 1000))
+                       (_tlog (begin
+                                (display (string-append "[turn-timing] slot=" (number->string slot)
+                                                        " fold=" (number->string tf-ms) "ms"
+                                                        " lcp_prefill=" (number->string tl-ms) "ms"
+                                                        " saved=" (number->string saved-toks) "/" (number->string ntoks)
+                                                        " sync=" (number->string ts-ms) "ms\n")
+                                         (host-console-error-port))
+                                (force-output (host-console-error-port))))
                        (vs   (model-session-vocab-size rt))
                        (dt   (max 1 (- (%now-us) t0)))
                        (rss0 (quotient (host-os-port-footprint-kb) 1024)))
@@ -993,7 +1019,7 @@
                                         prog (make-metal-tape-encoder prog) qdfp rt slot-pid))))))
                               (let-values (((swp prs) (%live-swap-pressure)))
                                 (let ((af (%live-arena-floor-mb)))
-                                  (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) af swp prs)
+                                  (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) af swp prs (%slot-skip-certified-super32? prog))
                                   (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog))
                                         (ap     (active-idwr-runtime-module-plan)))
                                     (when (and pdrv-q
@@ -1002,7 +1028,7 @@
                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                       (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
                                   (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure))))))))))))))))))
+                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure))))))))))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal

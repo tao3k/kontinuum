@@ -12,7 +12,7 @@ module entropy_feedback_telemetry_spec {
   pure val HIGH_MARGIN_MIN      = 2000
   pure val LOW_MARGIN_MAX       = 250
   pure val FAIL_CLOSED_MBITS    = 16000
-  pure val TELEM_MAX_BYTES      = 4096
+  pure val TELEM_MAX_BYTES      = 8192
   pure val MAX_GAMMA            = 15
 
   pure def maxInt(a: int, b: int): int = if (a >= b) a else b
