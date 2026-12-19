@@ -62,7 +62,7 @@ build *args: build-substrate
 [group('build')]
 [positional-arguments]
 build-mounts mounts *args: build-substrate
-    @{{ run_env }} gerbil env gxi -:p1,max-heap=6G build.ss --mounts "{{ mounts }}" compile "$@"
+    @shift; {{ run_env }} gerbil env gxi -:p1,max-heap=6G build.ss --mounts "{{ mounts }}" compile "$@"
 
 # Verify strictly portable POSIX C11 hardware/bounds headers (0 `.c` files in `csrc/`, CI gate).
 [group('build')]

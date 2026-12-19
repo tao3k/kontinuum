@@ -5,7 +5,8 @@
 
 (import :std/cli/getopt
         (only-in :std/io/file read-file-string)
-        (only-in :std/string/misc string-split)
+        (only-in :std/misc/process run-process)
+        (only-in :std/string/misc string-split string-trim-eol)
         (only-in :std/build-script defbuild-script)
         (only-in :clan/poo/object .call .get)
         (only-in "./init.ss" tao3k/kontinuum.init.exports Server)
@@ -150,7 +151,23 @@
                   (with-catch void (lambda () (delete-file ssi))))))))))
     spec))
 
+;; Harmonize macOS deployment target with host Darwin major version (e.g. `26.0`) when
+;; invoked directly outside `just`, preventing Homebrew `clang` from defaulting to `14.0`
+;; and flooding `ld: warning: object file (...) was built for newer macOS version`.
+(def (%harmonize-darwin-deployment-target!)
+  (when (and (not (getenv "MACOSX_DEPLOYMENT_TARGET" #f))
+             (file-exists? "/usr/bin/sw_vers"))
+    (with-catch void
+      (lambda ()
+        (let* ((ver   (string-trim-eol (run-process '("/usr/bin/sw_vers" "-productVersion"))))
+               (parts (string-split ver #\.)))
+          (when (and (pair? parts) (> (string-length (car parts)) 0))
+            (let ((tgt (string-append (car parts) ".0")))
+              (setenv "MACOSX_DEPLOYMENT_TARGET" tgt)
+              (setenv "MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin" tgt))))))))
+
 (def (main . args)
+  (%harmonize-darwin-deployment-target!)
   (let* ((opt  (getopt-parse %cli args))
          (raw-rest (or (hash-get opt 'rest) '()))
          (srv? (or (hash-get opt 'server-libs) (hash-get opt 'server)))
