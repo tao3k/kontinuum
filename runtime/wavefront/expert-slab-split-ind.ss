@@ -403,7 +403,7 @@
                       (E    (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum))
                       (act  (:- (lay-act-fn lay) :fixnum))
                       (kmin (ect-moe-shannon-k-min K fl-root-q16)))
-                 (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%cdiv ff-e 4) K 1 32 1 1
+                 (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%cdiv ff-e 4) K 1 64 1 1
                    (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
                          (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
                          (list 4 (%h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 5 (%h-dev (:- (lay-b-act-fn lay) :fixnum)))

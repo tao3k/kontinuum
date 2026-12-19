@@ -32,6 +32,7 @@
 
 (export
   (struct-out pre-wired-grouped-gemm-ctx)
+  pre-wired-grouped-gemm-dn-dtype-supported?
   pre-wired-grouped-gemm-create!
   pre-wired-grouped-gemm-close!
   pre-wired-grouped-gemm-pack-wave!
@@ -72,8 +73,11 @@
     ((fx= dt +split-ggml-q8-0+) "mg_moe_dn_camx_wave_q8_0")
     ((fx= dt +split-ggml-q4-k+) "mg_moe_dn_camx_wave_q4_k")
     ((fx= dt +split-ggml-q5-k+) "mg_moe_dn_camx_wave_q5_k")
-    ((fx= dt 14)                "mg_moe_dn_camx_wave_q6_k")
+    ((fx= dt +split-ggml-q6-k+) "mg_moe_dn_camx_wave_q6_k")
     (else #f)))
+
+(def (pre-wired-grouped-gemm-dn-dtype-supported? (dt : :fixnum)) => :boolean
+  (and (%dn-camx-wave-name dt) #t))
 
 (defstruct pre-wired-grouped-gemm-ctx
   ((n-layers     : :fixnum)

@@ -474,7 +474,7 @@
                                        (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
                                        (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum))))
                                   (sp?
-                                   (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 32 1 1
+                                   (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
                                      (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
                                            (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
                                            (list 4 (%h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 5 (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
@@ -683,7 +683,7 @@
                       (p-dn (s32vector-ref (if sp? (expert-slab-split-ind-table-pso-dn-ind-v ts) (expert-slab-ind-table-pso-dn-ind-v tf)) l))
                       (mpk (fxior (fxarithmetic-shift-left l 16) (fxior (fxarithmetic-shift-left (fxand K 255) 8) (fxand act 255)))))
                  (if sp?
-                   (pack-gpu-dispatch-256b! tmp cur +dev-disp-tg+ p-gu (%ceil-div ff-e 4) (fx* B K) 1 32 1 1
+                   (pack-gpu-dispatch-256b! tmp cur +dev-disp-tg+ p-gu (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
                      (list (list 0 h-e2g) (list 1 h-e2u) (list 2 h-ids) (list 3 h-tw) (list 4 h-hm) (list 5 h-ma) (list 6 h-wbuf) (list 7 h-mf))
                      (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 +ir-q16-exact+) (list 13 +ir-q16-exact+) (list 14 mpk)))
                    (pack-gpu-dispatch-256b! tmp cur +dev-disp-tg+ p-gu (%ceil-div ff-e 4) (fx* B K) 1 64 1 1

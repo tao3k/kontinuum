@@ -290,6 +290,30 @@
       "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
       "theorem": "inram_decoupled_slab_bridge_and_dflash_tau_priors_sound",
       "description": "Coupling In-RAM Strided slab-drv-opt into EntropyCertificateBridge during non-thinking BoundedKl prose causes 20-30x benign morphs, +35 ind-cache misses, and DFlash canary starvation (35.3 vs 57.9 tok/s), while legacy Over-RAM DFlash tau priors (1.55/2.05/2.70) cold-starve In-RAM B=2..4 proposals (36.7 vs 45.3 tok/s); declaratively decoupling both via inram-strided module options unlocks multiplicative decode velocity while preserving exact protected-span guards."
+    },
+    {
+      "id": "RED-NEG-PRDV-45A",
+      "target": "std/protocols/syntax.ss",
+      "theorem": "open_recursion_fixpoint_and_cold_taint_sound",
+      "description": "Allowing cyclic open-recursion derived options without a bounded convergence cap risks infinite loops in shadow config eval, and allowing a live hot-reload of a top-level knob (e.g. uma-ceiling-mib) to transitively mutate a cold topology option without a cold-taint firewall corrupts active Metal buffer layouts; bounding fixpoint convergence to <= N derived options and enforcing transitive cold-option taint rejection makes NixOS-style open recursion fail-closed."
+    },
+    {
+      "id": "RED-NEG-PRDV-46A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "four_stratum_thermodynamic_cbf_and_stratum2_dispatch_sound",
+      "description": "Using whole-file disk size (e.g. 34 GB Qwen4-35B including 13 GB cold Stratum-1 PLE/Engram) to force Over-RAM staging on 32 GiB Macs destroys In-RAM 1-CB performance, while ignoring UMA headroom on 16 GiB Macs or 180B models causes swap thrashing; solving the Four-Stratum thermodynamic ledger with Stratum-1=0 RAM, Stratum-3<=240 MiB, adaptive Stratum-2 In-RAM vs Over-RAM Capsule Ring dispatch, and discrete CBF h(x_t)>=0 guarantees zero swapouts across 16-32 GiB hosts and 26B-180B models."
+    },
+    {
+      "id": "RED-NEG-PRDV-47A",
+      "target": "runtime/wavefront/pre-wired-grouped-gemm-dispatch.ss",
+      "theorem": "q6k_wave_grouped_gemm_down_dispatch_sound",
+      "description": "Omitting Q6_K (dt=14) from per-expert-sliced-moe-grouped-gemm-tiles.ss and pre-wired-grouped-gemm-dispatch.ss causes %gg-all-layers-ready? to return #f on Qwen4-35B-Q4_K_M (which stores sensitive Down experts in Q6_K), silently dropping both 4K/8K prefill and B=4 Sidecar MTP verify off simdgroup_matrix AMX Grouped-GEMM (gg=0); adding mg_moe_dn_camx_wave_q6_k unlocks 100% AMX Grouped-GEMM across all 40 layers."
+    },
+    {
+      "id": "RED-NEG-PRDV-48A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles.ss",
+      "theorem": "split_ind_gu_64t_dual_warp_equivalence_sound",
+      "description": "Running mg_moe_gu_split_ind_* with tg=(32,1,1) forces a single SIMD warp to execute Gate dot4 and Up dot4 serially, halving memory-level concurrency relative to fused 64t mg_moe_gu_ind; upgrading mg_moe_gu_split_ind_* and all 3 dispatch sites to uniform-exit 64t dual-warp parallel Gate/Up with 16B sh_g[4] SRAM doubles Gate+Up concurrency with 0-ULP equivalence."
     }
   ]
 }

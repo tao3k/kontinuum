@@ -12,6 +12,7 @@
 (import :std/test
         :tao3k/kontinuum/kernel/tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-router-select
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
@@ -24,6 +25,7 @@
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
+        :tao3k/kontinuum/runtime/wavefront/pre-wired-grouped-gemm-dispatch
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
@@ -398,4 +400,81 @@
         (check (dflash-init-tau-b8 #t) => 2.40)
         (check (dflash-init-tau-b2 #f) => 1.55)
         (check (dflash-init-tau-b4 #f) => 2.05)
-        (check (dflash-init-tau-b8 #f) => 2.70)))))
+        (check (dflash-init-tau-b8 #f) => 2.70)))
+
+    (test-case "Round-9: Open-Recursion Fixpoint & Cold-Taint, Four-Stratum CBF, Q6_K AMX Wave Down, & 64t Dual-Warp Split-Ind"
+      ;; 1. Bounded open-recursion fixpoint convergence + cycle rejection + cold-taint (`RED-NEG-PRDV-45A`)
+      (let* ((acyc-mods
+               (list (make-feature-module-spec 'a #t '() '()
+                       `((x ,+feature-opt-prio-default+ 10)
+                         (y ,+feature-opt-prio-derived+
+                          ,(make-feature-option-derived (lambda (p) (+ (feature-module-plan-option p 'x 0) 5))))
+                         (z ,+feature-opt-prio-derived+
+                          ,(make-feature-option-derived (lambda (p) (* (feature-module-plan-option p 'y 0) 2)))))
+                       '())))
+             (cyc-mods
+               (list (make-feature-module-spec 'cyc #t '() '()
+                       `((c ,+feature-opt-prio-derived+
+                          ,(make-feature-option-derived (lambda (p) (+ (feature-module-plan-option p 'c 0) 1)))))
+                       '()))))
+        (let-values (((ok1? p1) (eval-feature-module-graph acyc-mods))
+                     ((ok2? p2) (eval-feature-module-graph cyc-mods)))
+          (check ok1? => #t)
+          (check (feature-module-plan-option p1 'y 0) => 15)
+          (check (feature-module-plan-option p1 'z 0) => 30)
+          (check ok2? => #f)
+          (check (car (feature-module-plan-error-reason p2)) => 'cyclic-derived-option-fixpoint))
+        ;; Transitive cold-option taint check: hot edit to `uma-ceiling-mib` flips `stratum2-regime`
+        (let ((p32 (resolve-idwr-runtime-module-plan
+                     inram-strided?: #t uma-ceiling-mib: 32768 os-floor-mib: 6144
+                     spine-mib: 2560 emuu-cap-mib: 240 routed-full-mib: 19200))
+              (s16 (build-idwr-runtime-module-specs
+                     inram-strided?: #f uma-ceiling-mib: 16384 os-floor-mib: 4096
+                     spine-mib: 2560 emuu-cap-mib: 240 routed-full-mib: 19200)))
+          (let-values (((ok-hot? p-hot) (eval-feature-module-graph-hot-reload p32 s16 +idwr-cold-topology-options+ #t))
+                       ((ok-cold? p-cold) (eval-feature-module-graph-hot-reload p32 s16 +idwr-cold-topology-options+ #f)))
+            (check ok-hot? => #f)
+            (check (car (feature-module-plan-error-reason p-hot)) => 'cold-option-tainted)
+            (check ok-cold? => #t)
+            (check (idwr-plan-stratum2-regime p-cold) => 'overram-capsule-ring))))
+      ;; 2. Four-Stratum Thermodynamic Ledger & Discrete CBF h(x_t) >= 0 (`RED-NEG-PRDV-46A`)
+      (let ((p35-32g (resolve-idwr-runtime-module-plan
+                       inram-strided?: #t uma-ceiling-mib: 32768 os-floor-mib: 6144
+                       spine-mib: 2560 emuu-cap-mib: 240 routed-full-mib: 19200 engram-disk-mib: 13000))
+            (p35-16g (resolve-idwr-runtime-module-plan
+                       inram-strided?: #f uma-ceiling-mib: 16384 os-floor-mib: 4096
+                       spine-mib: 2560 emuu-cap-mib: 240 routed-full-mib: 19200 engram-disk-mib: 13000))
+            (p180-32g (resolve-idwr-runtime-module-plan
+                        inram-strided?: #f uma-ceiling-mib: 32768 os-floor-mib: 6144
+                        spine-mib: 3200 emuu-cap-mib: 240 routed-full-mib: 123904 engram-disk-mib: 52224)))
+        (check (idwr-plan-stratum2-regime p35-32g) => 'inram-strided)
+        (check (idwr-plan-staging-mib p35-32g)     => 0)
+        (check (idwr-plan-hot-core-mib p35-32g)    => 19200)
+        (check (>= (idwr-plan-cbf-margin-mib p35-32g) 0) => #t)
+        (check (idwr-plan-stratum2-regime p35-16g) => 'overram-capsule-ring)
+        (check (idwr-plan-staging-mib p35-16g)     => 128)
+        (check (idwr-plan-hot-core-mib p35-16g)    => 9360)
+        (check (idwr-plan-cbf-margin-mib p35-16g)  => 0)
+        (check (idwr-plan-stratum2-regime p180-32g) => 'overram-capsule-ring)
+        (check (idwr-plan-staging-mib p180-32g)     => 128)
+        (check (idwr-plan-cbf-margin-mib p180-32g)  => 0)
+        ;; Infeasible host UMA floor fails closed via CBF assertion!
+        (let-values (((ok-bad? p-bad)
+                      (eval-feature-module-graph
+                        (build-idwr-runtime-module-specs
+                          inram-strided?: #f uma-ceiling-mib: 4096 os-floor-mib: 3072
+                          spine-mib: 2560 emuu-cap-mib: 240 routed-full-mib: 19200))))
+          (check ok-bad? => #f)
+          (check (car (feature-module-plan-error-reason p-bad)) => 'assertion-failed)))
+      ;; 3. `Q6_K` Down Wave Grouped-GEMM AMX support & AST check (`RED-NEG-PRDV-47A`)
+      (check (pre-wired-grouped-gemm-dn-dtype-supported? 14) => #t)
+      (check (pre-wired-grouped-gemm-dn-dtype-supported? 12) => #t)
+      (check (pre-wired-grouped-gemm-dn-dtype-supported? 13) => #t)
+      (check (pre-wired-grouped-gemm-dn-dtype-supported? 99) => #f)
+      (let ((gg-ast (emit-per-expert-sliced-moe-grouped-gemm-tiles-ast MetalTileLowering.)))
+        (check (%sexp-contains? gg-ast 'mg_moe_dn_camx_wave_q6_k) => #t))
+      ;; 4. `64t` Dual-Warp Parallel Gate/Up `mg_moe_gu_split_ind_*` AST check (`RED-NEG-PRDV-48A`)
+      (let ((sp-ast (emit-per-expert-sliced-moe-split-ind-tiles-ast MetalTileLowering.)))
+        (check (%sexp-contains? sp-ast 'sh_g) => #t)
+        (check (%sexp-contains? sp-ast '(== sg (u 0))) => #t)
+        (check (%sexp-contains? sp-ast '(and (== sg (u 1)) (== lane (u 0)))) => #t)))))

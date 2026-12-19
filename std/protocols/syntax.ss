@@ -41,9 +41,12 @@
         +feature-opt-prio-force+
         (struct-out feature-module-spec)
         (struct-out feature-module-plan)
+        (struct-out feature-option-derived)
         feature-option-merge-prio
         eval-feature-module-graph
         eval-feature-module-graph!
+        feature-module-plan-cold-tainted-keys
+        eval-feature-module-graph-hot-reload
         feature-module-plan-enabled?
         feature-module-plan-option
         protocol-pipeline-short-circuit
@@ -271,6 +274,11 @@
   transparent: #t
   final: #t)
 
+(defstruct feature-option-derived
+  ((fn : :procedure))
+  transparent: #t
+  final: #t)
+
 (defstruct feature-module-plan
   ((enabled-ids    : :list)
    (options-ht     : :t)       ;; eq hash-table: opt-key -> `(prio . value)`
@@ -339,31 +347,76 @@
                       (set! err (list 'conflicting-modules-enabled id cfl))))
                   (feature-module-spec-conflicts m)))))
           (lp (cdr xs)))))
-    ;; 3. Merge enabled modules' options via strict priority lattice
-    (when (not err)
-      (let lp ((xs modules))
-        (when (and (pair? xs) (not err))
-          (let ((m (:- (car xs) feature-module-spec)))
-            (when (feature-module-spec-enable? m)
-              (let ((id (feature-module-spec-id m)))
+    ;; 3a. Merge static options via strict priority lattice & collect open-recursion derived options
+    (let ((derived-rev '()))
+      (when (not err)
+        (let lp ((xs modules))
+          (when (and (pair? xs) (not err))
+            (let ((m (:- (car xs) feature-module-spec)))
+              (when (feature-module-spec-enable? m)
+                (let ((id (feature-module-spec-id m)))
+                  (for-each
+                    (lambda (entry)
+                      (when (not err)
+                        (if (not (and (list? entry) (fx= (length entry) 3)
+                                      (symbol? (car entry)) (fixnum? (cadr entry))))
+                          (set! err (list 'invalid-option-entry id entry))
+                          (let* ((k (car entry))
+                                 (p (:- (cadr entry) :fixnum))
+                                 (v (caddr entry)))
+                            (if (feature-option-derived? v)
+                              (set! derived-rev (cons (vector id k p (feature-option-derived-fn (:- v feature-option-derived)))
+                                                      derived-rev))
+                              (let ((cur (hash-get opts-ht k)))
+                                (if (not cur)
+                                  (hash-put! opts-ht k (cons p v))
+                                  (let-values (((ok? mp mv) (feature-option-merge-prio (:- (car cur) :fixnum) (cdr cur) p v)))
+                                    (if ok?
+                                      (hash-put! opts-ht k (cons mp mv))
+                                      (set! err (list 'equal-priority-option-conflict id k p (cdr cur) v)))))))))))
+                    (feature-module-spec-options m)))))
+            (lp (cdr xs)))))
+      ;; 3b. Bounded Knaster-Tarski / acyclic open-recursion fixpoint over derived options
+      ;;     (1-to-1 with `open_recursion_fixpoint_and_cold_taint_sound`: converges in `<= N`
+      ;;     rounds or fails closed with `'cyclic-derived-option-fixpoint` — zero non-termination!)
+      (let* ((derived-list (reverse derived-rev))
+             (n-derived    (length derived-list)))
+        (when (and (not err) (fx> n-derived 0))
+          (let ((base-static (make-hash-table-eq)))
+            (hash-for-each (lambda (k v) (hash-put! base-static k v)) opts-ht)
+            (let iter ((step 0))
+              (let ((next-ht  (make-hash-table-eq))
+                    (cur-plan (make-feature-module-plan (reverse en-rev) opts-ht #t #f)))
+                (hash-for-each (lambda (k v) (hash-put! next-ht k v)) base-static)
                 (for-each
-                  (lambda (entry)
+                  (lambda (d)
                     (when (not err)
-                      (if (not (and (list? entry) (fx= (length entry) 3)
-                                    (symbol? (car entry)) (fixnum? (cadr entry))))
-                        (set! err (list 'invalid-option-entry id entry))
-                        (let* ((k   (car entry))
-                               (p   (:- (cadr entry) :fixnum))
-                               (v   (caddr entry))
-                               (cur (hash-get opts-ht k)))
-                          (if (not cur)
-                            (hash-put! opts-ht k (cons p v))
-                            (let-values (((ok? mp mv) (feature-option-merge-prio (:- (car cur) :fixnum) (cdr cur) p v)))
-                              (if ok?
-                                (hash-put! opts-ht k (cons mp mv))
-                                (set! err (list 'equal-priority-option-conflict id k p (cdr cur) v)))))))))
-                  (feature-module-spec-options m)))))
-          (lp (cdr xs)))))
+                      (let* ((id  (vector-ref d 0))
+                             (k   (vector-ref d 1))
+                             (p   (:- (vector-ref d 2) :fixnum))
+                             (fn  (vector-ref d 3))
+                             (v   (fn cur-plan))
+                             (cur (hash-get next-ht k)))
+                        (if (not cur)
+                          (hash-put! next-ht k (cons p v))
+                          (let-values (((ok? mp mv) (feature-option-merge-prio (:- (car cur) :fixnum) (cdr cur) p v)))
+                            (if ok?
+                              (hash-put! next-ht k (cons mp mv))
+                              (set! err (list 'equal-priority-option-conflict id k p (cdr cur) v))))))))
+                  derived-list)
+                (when (not err)
+                  (let ((changed? #f))
+                    (hash-for-each
+                      (lambda (k nv)
+                        (let ((ov (hash-get opts-ht k)))
+                          (unless (and ov (equal? ov nv))
+                            (set! changed? #t))))
+                      next-ht)
+                    (set! opts-ht next-ht)
+                    (when changed?
+                      (if (fx>= step n-derived)
+                        (set! err (list 'cyclic-derived-option-fixpoint n-derived))
+                        (iter (fx+ step 1))))))))))))
     ;; 4. Evaluate cross-module assertions over the converged plan
     (let ((plan (make-feature-module-plan (reverse en-rev) opts-ht (not err) err)))
       (when (not err)
@@ -391,6 +444,41 @@
       (error "eval-feature-module-graph!: declarative feature graph rejected"
              (feature-module-plan-error-reason plan)))
     plan))
+
+;; Return list of cold option keys whose resolved value changed between `old-plan` and `new-plan`
+;; (catches both direct mutations AND transitive open-recursion `$computed` propagation!).
+(def (feature-module-plan-cold-tainted-keys
+       (cold-options : :list)
+       (old-plan : feature-module-plan)
+       (new-plan : feature-module-plan)) => :list
+  (let lp ((ks cold-options) (acc '()))
+    (if (null? ks)
+      (reverse acc)
+      (let* ((k  (car ks))
+             (ov (feature-module-plan-option old-plan k '%absent))
+             (nv (feature-module-plan-option new-plan k '%absent)))
+        (lp (cdr ks) (if (equal? ov nv) acc (cons k acc)))))))
+
+;; Fail-closed hot-reload evaluator: enforces `open_recursion_fixpoint_and_cold_taint_sound`
+;; by rejecting any live `hot-swap? = #t` transition that mutates a cold topology option.
+(def (eval-feature-module-graph-hot-reload
+       (old-plan : feature-module-plan)
+       (modules : :list)
+       (cold-options : :list)
+       (hot-swap? : :boolean := #t))
+  (let-values (((ok? new-plan) (eval-feature-module-graph modules)))
+    (if (not ok?)
+      (values #f new-plan)
+      (let ((tainted (if hot-swap?
+                       (feature-module-plan-cold-tainted-keys cold-options old-plan new-plan)
+                       '())))
+        (if (pair? tainted)
+          (values #f (make-feature-module-plan
+                       (feature-module-plan-enabled-ids new-plan)
+                       (feature-module-plan-options-ht new-plan)
+                       #f
+                       (list 'cold-option-tainted tainted)))
+          (values #t new-plan))))))
 
 (defsyntax (def-feature-assembly stx)
   (syntax-case stx ()

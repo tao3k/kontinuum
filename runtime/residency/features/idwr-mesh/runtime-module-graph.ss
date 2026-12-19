@@ -32,6 +32,13 @@
   +idwr-shared-mmap-mtp-min-avail-mib+
   +idwr-decoupled-mtp-kv-floor-mib+
   +idwr-oopp-tail-len+
+  +idwr-cold-topology-options+
+  four-stratum-ledger-feasible?
+  four-stratum-avail-for-s2-mib
+  four-stratum-use-inram?
+  four-stratum-stage-mib
+  four-stratum-hot-core-mib
+  four-stratum-cbf-margin-mib
   build-idwr-runtime-module-specs
   resolve-idwr-runtime-module-plan
   idwr-plan-warm-prime-batch
@@ -45,12 +52,79 @@
   idwr-plan-legacy-slab-reconcile?
   idwr-plan-warm-full-splitk?
   idwr-plan-decouple-slab-cert-bridge?
+  idwr-plan-stratum2-regime
+  idwr-plan-hot-core-mib
+  idwr-plan-staging-mib
+  idwr-plan-cbf-margin-mib
+  idwr-plan-hot-reload-safe?
   idwr-plan->summary-alist
+  idwr-plan->json-hash
   IdwrRuntimeModuleGraph.)
 
 (def +idwr-shared-mmap-mtp-min-avail-mib+ 4096)
 (def +idwr-decoupled-mtp-kv-floor-mib+    256)
 (def +idwr-oopp-tail-len+                 256)
+(def +idwr-cold-topology-options+
+  '(stratum2-regime engram-resident-mib capsule-coalesce-kb))
+
+;; Pure Lean-bound Four-Stratum Thermodynamic Ledger & Discrete CBF `h(x_t) >= 0`
+;; (1-to-1 with `four_stratum_thermodynamic_cbf_and_stratum2_dispatch_sound`):
+;;   - Stratum 0: `spine-mib` (pinned attention + shared experts + FP32 GDN gates + LM-head)
+;;   - Stratum 1: `engram-resident-mib = 0` (Zero-RAM N-gram Engram / cold PLE row gather)
+;;   - Stratum 3: `emuu-cap-mib <= 240` (EMUU-KV + OOPP + GDN Tree-WY algebraic cap)
+;;   - Stratum 2: switches cleanly between `inram-strided` (`0` staging!) when full routed
+;;     experts fit `uma-ceiling - (os-floor + spine + emuu)` and `overram-capsule-ring`
+;;     (`<= 128 MiB` 16-slot ExpertCapsule staging + Fisher Hot-Core waterfill) otherwise.
+(def (four-stratum-ledger-feasible?
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)) => :boolean
+  (fx<= (fx+ os-floor-mib (fx+ spine-mib emuu-mib)) uma-mib))
+
+(def (four-stratum-avail-for-s2-mib
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)) => :fixnum
+  (let ((base (fx+ os-floor-mib (fx+ spine-mib emuu-mib))))
+    (if (fx<= base uma-mib) (fx- uma-mib base) 0)))
+
+(def (four-stratum-use-inram?
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)
+       (routed-full-mib : :fixnum)) => :boolean
+  (and (four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+       (fx> routed-full-mib 0)
+       (fx<= routed-full-mib (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib))))
+
+(def (four-stratum-stage-mib
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)
+       (routed-full-mib : :fixnum)) => :fixnum
+  (cond
+    ((four-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) 0)
+    ((four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+     (fxmin 128 (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)))
+    (else 0)))
+
+(def (four-stratum-hot-core-mib
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)
+       (routed-full-mib : :fixnum)) => :fixnum
+  (cond
+    ((four-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) routed-full-mib)
+    ((four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+     (fx- (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)
+          (four-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib)))
+    (else 0)))
+
+(def (four-stratum-cbf-margin-mib
+       (uma-mib : :fixnum) (os-floor-mib : :fixnum)
+       (spine-mib : :fixnum) (emuu-mib : :fixnum)
+       (routed-full-mib : :fixnum)) => :fixnum
+  (fx- uma-mib
+       (fx+ os-floor-mib
+            (fx+ spine-mib
+                 (fx+ emuu-mib
+                      (fx+ (four-stratum-hot-core-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib)
+                           (four-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib)))))))
 
 ;; Build the canonical NixOS-style list of `feature-module-spec` declarations for
 ;; the live serving host given observed hardware/session capabilities.
@@ -69,7 +143,13 @@
        abliterated?:      (ablit? : :boolean := #f)
        mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
        default-pf-cap:    (def-pf-cap : :fixnum := 512)
-       min-gg-batch:      (min-gg : :fixnum := 8)) => :list
+       min-gg-batch:      (min-gg : :fixnum := 8)
+       uma-ceiling-mib:   (uma-mib : :fixnum := 32768)
+       os-floor-mib:      (os-floor : :fixnum := 6144)
+       spine-mib:         (spine-m : :fixnum := 2560)
+       emuu-cap-mib:      (emuu-m : :fixnum := 240)
+       routed-full-mib:   (routed-m : :fixnum := 19200)
+       engram-disk-mib:   (engram-m : :fixnum := 0)) => :list
   (let* ((eff-mtp-min (if mtp-slice?
                         (fxmax +idwr-decoupled-mtp-kv-floor-mib+ mtp-min)
                         +idwr-shared-mmap-mtp-min-avail-mib+))
@@ -196,7 +276,63 @@
       (make-feature-module-spec
         'dynamical-stability ablit? '() '()
         `((abliterated-loop-guard ,+feature-opt-prio-derived+ #t))
-        '()))))
+        '())
+
+      ;; 11. Four-Stratum Thermodynamic Residency & Discrete CBF (`h(x_t) >= 0`) Open-Recursion Module
+      (make-feature-module-spec
+        'four-stratum-ledger #t '() '()
+        `((uma-ceiling-mib        ,+feature-opt-prio-default+ ,uma-mib)
+          (os-floor-mib           ,+feature-opt-prio-default+ ,os-floor)
+          (spine-mib              ,+feature-opt-prio-default+ ,spine-m)
+          (emuu-cap-mib           ,+feature-opt-prio-default+ ,(fxmin 240 (fxmax 0 emuu-m)))
+          (routed-full-mib        ,+feature-opt-prio-default+ ,routed-m)
+          (engram-disk-mib        ,+feature-opt-prio-default+ ,engram-m)
+          (engram-resident-mib    ,+feature-opt-prio-force+   0)
+          (capsule-coalesce-kb    ,+feature-opt-prio-default+ 16)
+          (stratum2-regime        ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (if (four-stratum-use-inram?
+                      (:- (feature-module-plan-option p 'uma-ceiling-mib 32768) :fixnum)
+                      (:- (feature-module-plan-option p 'os-floor-mib 6144) :fixnum)
+                      (:- (feature-module-plan-option p 'spine-mib 2560) :fixnum)
+                      (:- (feature-module-plan-option p 'emuu-cap-mib 240) :fixnum)
+                      (:- (feature-module-plan-option p 'routed-full-mib 19200) :fixnum))
+                  'inram-strided
+                  'overram-capsule-ring))))
+          (stratum2-staging-mib   ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (four-stratum-stage-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib 32768) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib 6144) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib 2560) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib 240) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib 19200) :fixnum)))))
+          (stratum2-hot-core-mib  ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (four-stratum-hot-core-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib 32768) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib 6144) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib 2560) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib 240) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib 19200) :fixnum)))))
+          (cbf-margin-mib         ,+feature-opt-prio-derived+
+           ,(make-feature-option-derived
+              (lambda (p)
+                (four-stratum-cbf-margin-mib
+                  (:- (feature-module-plan-option p 'uma-ceiling-mib 32768) :fixnum)
+                  (:- (feature-module-plan-option p 'os-floor-mib 6144) :fixnum)
+                  (:- (feature-module-plan-option p 'spine-mib 2560) :fixnum)
+                  (:- (feature-module-plan-option p 'emuu-cap-mib 240) :fixnum)
+                  (:- (feature-module-plan-option p 'routed-full-mib 19200) :fixnum))))))
+        `((four-stratum-cbf-no-swap
+            ,(lambda (p)
+               (and (fx= (:- (feature-module-plan-option p 'engram-resident-mib 1) :fixnum) 0)
+                    (fx<= (:- (feature-module-plan-option p 'emuu-cap-mib 999) :fixnum) 240)
+                    (fx>= (:- (feature-module-plan-option p 'cbf-margin-mib -1) :fixnum) 0)))
+            "Four-Stratum ledger must satisfy engram-resident=0, emuu<=240 MiB, and discrete CBF h(x_t)>=0"))))))
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
@@ -213,7 +349,13 @@
        abliterated?:      (ablit? : :boolean := #f)
        mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
        default-pf-cap:    (def-pf-cap : :fixnum := 512)
-       min-gg-batch:      (min-gg : :fixnum := 8)) => feature-module-plan
+       min-gg-batch:      (min-gg : :fixnum := 8)
+       uma-ceiling-mib:   (uma-mib : :fixnum := 32768)
+       os-floor-mib:      (os-floor : :fixnum := 6144)
+       spine-mib:         (spine-m : :fixnum := 2560)
+       emuu-cap-mib:      (emuu-m : :fixnum := 240)
+       routed-full-mib:   (routed-m : :fixnum := 19200)
+       engram-disk-mib:   (engram-m : :fixnum := 0)) => feature-module-plan
   (eval-feature-module-graph!
     (build-idwr-runtime-module-specs
       inram-strided?: inram?
@@ -230,7 +372,13 @@
       abliterated?: ablit?
       mtp-min-avail-mib: mtp-min
       default-pf-cap: def-pf-cap
-      min-gg-batch: min-gg)))
+      min-gg-batch: min-gg
+      uma-ceiling-mib: uma-mib
+      os-floor-mib: os-floor
+      spine-mib: spine-m
+      emuu-cap-mib: emuu-m
+      routed-full-mib: routed-m
+      engram-disk-mib: engram-m)))
 
 (def (idwr-plan-warm-prime-batch (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'warm-prime-batch 4) :fixnum))
@@ -277,6 +425,23 @@
        (not thinking?)
        (fx= caller-floor-rank 0)))
 
+(def (idwr-plan-stratum2-regime (plan : feature-module-plan)) => :symbol
+  (:- (feature-module-plan-option plan 'stratum2-regime 'overram-capsule-ring) :symbol))
+
+(def (idwr-plan-hot-core-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'stratum2-hot-core-mib 0) :fixnum))
+
+(def (idwr-plan-staging-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'stratum2-staging-mib 0) :fixnum))
+
+(def (idwr-plan-cbf-margin-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cbf-margin-mib 0) :fixnum))
+
+(def (idwr-plan-hot-reload-safe?
+       (old-plan : feature-module-plan)
+       (new-plan : feature-module-plan)) => :boolean
+  (null? (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ old-plan new-plan)))
+
 (def (idwr-plan->summary-alist (plan : feature-module-plan)) => :list
   `((enabled-modules . ,(feature-module-plan-enabled-ids plan))
     (aux-drafter-kind . ,(idwr-plan-aux-drafter-kind plan))
@@ -285,7 +450,30 @@
     (warm-full-splitk? . ,(idwr-plan-warm-full-splitk? plan #f))
     (decouple-slab-cert-bridge? . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
     (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
-    (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))))
+    (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))
+    (stratum2-regime . ,(idwr-plan-stratum2-regime plan))
+    (stratum2-hot-core-mib . ,(idwr-plan-hot-core-mib plan))
+    (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
+    (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))))
+
+(def (idwr-plan->json-hash (plan : feature-module-plan))
+  (list->hash-table
+    `(("ok"                       . ,(feature-module-plan-assertions-ok? plan))
+      ("enabled_modules"          . ,(map symbol->string (feature-module-plan-enabled-ids plan)))
+      ("aux_drafter_kind"         . ,(symbol->string (idwr-plan-aux-drafter-kind plan)))
+      ("prefill_chunk_cap"        . ,(idwr-plan-prefill-chunk-cap plan))
+      ("warm_prime_batch"         . ,(idwr-plan-warm-prime-batch plan))
+      ("warm_full_splitk"         . ,(idwr-plan-warm-full-splitk? plan #f))
+      ("decouple_slab_cert_bridge" . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
+      ("prewarm_oopp_compacted"   . ,(idwr-plan-prewarm-oopp-compacted? plan))
+      ("legacy_slab_reconcile"    . ,(idwr-plan-legacy-slab-reconcile? plan))
+      ("stratum2_regime"          . ,(symbol->string (idwr-plan-stratum2-regime plan)))
+      ("stratum2_hot_core_mib"    . ,(idwr-plan-hot-core-mib plan))
+      ("stratum2_staging_mib"     . ,(idwr-plan-staging-mib plan))
+      ("engram_resident_mib"      . ,(:- (feature-module-plan-option plan 'engram-resident-mib 0) :fixnum))
+      ("emuu_cap_mib"             . ,(:- (feature-module-plan-option plan 'emuu-cap-mib 240) :fixnum))
+      ("cbf_margin_mib"           . ,(idwr-plan-cbf-margin-mib plan))
+      ("cold_topology_options"    . ,(map symbol->string +idwr-cold-topology-options+)))))
 
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph
@@ -302,4 +490,9 @@
   legacy-slab-reconcile?: idwr-plan-legacy-slab-reconcile?
   warm-full-splitk?:      idwr-plan-warm-full-splitk?
   decouple-slab-cert-bridge?: idwr-plan-decouple-slab-cert-bridge?
+  stratum2-regime:        idwr-plan-stratum2-regime
+  hot-core-mib:           idwr-plan-hot-core-mib
+  staging-mib:            idwr-plan-staging-mib
+  cbf-margin-mib:         idwr-plan-cbf-margin-mib
+  hot-reload-safe?:       idwr-plan-hot-reload-safe?
   plan->summary-alist:    idwr-plan->summary-alist)
