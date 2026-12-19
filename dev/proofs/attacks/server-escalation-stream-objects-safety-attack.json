@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-escalation-stream-objects-safety",
+  "description": "Adversarial attack trace attempting lock-held span drain or compute slice overshoot.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "maxSliceTokens": 4,
+        "lockIoOrSliceBreachObserved": false,
+        "escalationStreamSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_lock_io_or_slice_breach",
+      "state": {
+        "maxSliceTokens": 4,
+        "lockIoOrSliceBreachObserved": true,
+        "escalationStreamSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

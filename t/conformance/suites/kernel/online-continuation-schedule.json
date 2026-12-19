@@ -1,0 +1,37 @@
+{
+  "name": "online-continuation-schedule",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/plas-scheduler-fairness/plas_scheduler_fairness.qnt",
+  "main": "plas_scheduler_fairness",
+  "sources": [
+    "kernel/tile-schedule/funcs.ss",
+    "kernel/tile-schedule/online-solver.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Kernel/online-continuation-schedule-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "online-continuation-schedule-fairness-corner",
+      "predicate": "stepCount >= 2 and dupAccepted == false and attWrapped == false and fanoutShardOverlap == false",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "online-continuation-schedule-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "online-continuation-schedule-naive-fixed-layout-cost-domination"
+    }
+  ]
+}

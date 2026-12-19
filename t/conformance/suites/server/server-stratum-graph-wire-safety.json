@@ -1,0 +1,36 @@
+{
+  "name": "server-stratum-graph-wire-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_stratum_graph_wire_safety_spec.qnt",
+  "main": "server_stratum_graph_wire_safety_spec",
+  "sources": [
+    "server/delimited-control/stratum-graph-wire.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "dred-cone-and-wire-corner",
+      "predicate": "maxNodes == 256 and wireFormatCount == 3 and not(badGraphAdmitted) and wireSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dup-id-or-bad-fmt",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dup-id-or-bad-fmt",
+      "traceFile": "dev/proofs/attacks/server-stratum-graph-wire-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

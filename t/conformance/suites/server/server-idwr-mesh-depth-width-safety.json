@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-depth-width-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_depth_width_safety_spec.qnt",
+  "main": "server_idwr_mesh_depth_width_safety_spec",
+  "sources": [
+    "server/idwr-mesh/depth-width-wavefront.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tot <= 0 or minE < 0 or minE > tot or thresh < 0 or thresh > 1000 or resL < 0 or resL > tot or not(fin)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "exit-gate-and-tail-resume-corner",
+      "predicate": "totalLayers == 30 and minExitLayer == 16 and confThreshold == 850 and resumeLayer == 16 and parity == 1 and finiteOk and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-ppm-or-bad-resume",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-ppm-or-bad-resume",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-depth-width-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

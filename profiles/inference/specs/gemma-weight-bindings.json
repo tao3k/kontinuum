@@ -1,0 +1,326 @@
+{
+  "common-bindings": [
+    {
+      "role": "tok-embed",
+      "layer-filter": "global",
+      "transform": "identity",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "token_embd.weight",
+      "safetensors-pattern": "model.embed_tokens.weight"
+    },
+    {
+      "role": "rms-final",
+      "layer-filter": "global",
+      "transform": "identity",
+      "flags": [
+        "required",
+        "vector"
+      ],
+      "gguf-pattern": "output_norm.weight",
+      "safetensors-pattern": "model.norm.weight"
+    },
+    {
+      "role": "lm-head",
+      "layer-filter": "global",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "tie-embed"
+      ],
+      "gguf-pattern": "output.weight",
+      "safetensors-pattern": "lm_head.weight"
+    },
+    {
+      "role": "rms-att",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "required",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.attn_norm.weight",
+      "safetensors-pattern": "model.layers.%u.input_layernorm.weight"
+    },
+    {
+      "role": "post-attn-norm",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.post_attention_norm.weight",
+      "safetensors-pattern": "model.layers.%u.post_attention_layernorm.weight"
+    },
+    {
+      "role": "rms-ffn",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "required",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.pre_ffw_norm.weight",
+      "safetensors-pattern": "model.layers.%u.pre_feedforward_layernorm.weight"
+    },
+    {
+      "role": "rms-ffn",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector",
+        "alias"
+      ],
+      "gguf-pattern": "blk.%u.ffn_norm.weight",
+      "safetensors-pattern": ""
+    },
+    {
+      "role": "post-ffn-norm",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.post_ffw_norm.weight",
+      "safetensors-pattern": "model.layers.%u.post_feedforward_layernorm.weight"
+    },
+    {
+      "role": "attn-o",
+      "layer-filter": "all-layers",
+      "transform": "identity",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.attn_output.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.o_proj.weight"
+    },
+    {
+      "role": "attn-q",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.attn_q.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.q_proj.weight"
+    },
+    {
+      "role": "attn-k",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.attn_k.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.k_proj.weight"
+    },
+    {
+      "role": "attn-v",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "optional"
+      ],
+      "gguf-pattern": "blk.%u.attn_v.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.v_proj.weight"
+    },
+    {
+      "role": "attn-q-norm",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.attn_q_norm.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.q_norm.weight"
+    },
+    {
+      "role": "attn-k-norm",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.attn_k_norm.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.k_norm.weight"
+    },
+    {
+      "role": "attn-v-norm",
+      "layer-filter": "gqa-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "vector"
+      ],
+      "gguf-pattern": "blk.%u.attn_v_norm.weight",
+      "safetensors-pattern": "model.layers.%u.self_attn.v_norm.weight"
+    }
+  ],
+  "moe-ffn-bindings": [
+    {
+      "role": "moe-router",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "required",
+        "force-f32"
+      ],
+      "gguf-pattern": "blk.%u.ffn_gate_inp.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.gate.weight"
+    },
+    {
+      "role": "moe-router",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "force-f32",
+        "alias"
+      ],
+      "gguf-pattern": "",
+      "safetensors-pattern": "model.layers.%u.router.proj.weight"
+    },
+    {
+      "role": "moe-gate",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.ffn_gate_exps.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.gate_proj.weight"
+    },
+    {
+      "role": "moe-gate",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.%u.gate_proj.weight"
+    },
+    {
+      "role": "moe-up",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.ffn_up_exps.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.up_proj.weight"
+    },
+    {
+      "role": "moe-up",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.%u.up_proj.weight"
+    },
+    {
+      "role": "moe-gate-up",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "optional"
+      ],
+      "gguf-pattern": "blk.%u.ffn_gate_up_exps.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.gate_up_proj.weight"
+    },
+    {
+      "role": "moe-down",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "required"
+      ],
+      "gguf-pattern": "blk.%u.ffn_down_exps.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.down_proj.weight"
+    },
+    {
+      "role": "moe-down",
+      "layer-filter": "moe-only",
+      "transform": "expert-3d-or-per-exp",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "",
+      "safetensors-pattern": "model.layers.%u.mlp.experts.%u.down_proj.weight"
+    },
+    {
+      "role": "moe-sh-gate",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional"
+      ],
+      "gguf-pattern": "blk.%u.ffn_gate_shexp.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.gate_proj.weight"
+    },
+    {
+      "role": "moe-sh-gate",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "blk.%u.ffn_gate.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.shared_experts.gate_proj.weight"
+    },
+    {
+      "role": "moe-sh-up",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional"
+      ],
+      "gguf-pattern": "blk.%u.ffn_up_shexp.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.up_proj.weight"
+    },
+    {
+      "role": "moe-sh-up",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "blk.%u.ffn_up.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.shared_experts.up_proj.weight"
+    },
+    {
+      "role": "moe-sh-down",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional"
+      ],
+      "gguf-pattern": "blk.%u.ffn_down_shexp.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.down_proj.weight"
+    },
+    {
+      "role": "moe-sh-down",
+      "layer-filter": "moe-only",
+      "transform": "identity",
+      "flags": [
+        "optional",
+        "alias"
+      ],
+      "gguf-pattern": "blk.%u.ffn_down.weight",
+      "safetensors-pattern": "model.layers.%u.mlp.shared_experts.down_proj.weight"
+    }
+  ]
+}

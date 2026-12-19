@@ -1,0 +1,22 @@
+{
+  "entry": "shared-base/session-east",
+  "layers": {
+    "policy/dag": {
+      "layer_id": "inference-context/emmu-kv-dag-policy",
+      "role": "policy",
+      "source_path": "../contracts/emmu-kv-dag-policy.org"
+    },
+    "shared-base/base-knowledge": {
+      "layer_id": "inference-context/shared-base-knowledge",
+      "role": "document",
+      "source_path": "./base-knowledge.org",
+      "extends": ["policy/dag"]
+    },
+    "shared-base/session-east": {
+      "layer_id": "inference-context/shared-base-session-east",
+      "role": "document",
+      "source_path": "./session-east.org",
+      "extends": ["shared-base/base-knowledge"]
+    }
+  }
+}

@@ -1,0 +1,253 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/std/lease/host-uma-weight-profile
+;;;
+;;; Formally verified Read-Only `mmap` Sparse-MoE Active Working-Set Estimator
+;;; (`HostUmaWeightResidencyEstimator.`, `UM-2a..2c`, `[RED-NEG-UM-8..10]`).
+;;;
+;;; Verified in:
+;;;   - `CrossProcessUmaWindowServerGuardSafety.lean` (`UM-2a..2c`, `0 sorry`, `0 axiom`)
+;;;   - `IcsCrossProcessUmaWindowServerGuardSpec.lean` (`12/12` Quint, `10` delta mutants)
+;;;
+;;; Strictly Tier-1 `std/` (`STD_IMPORTS_HIGHER=0`): uses ONLY sanctioned Tier-1
+;;; `HostStorageCap.` bounded prefix read (`<= 64 KiB`) + `std/ops/binary-cursor-ops`
+;;; GGUF v2/v3 KV scanner. ZERO `mmap`, ZERO Metal allocation, ZERO C FFI, ZERO
+;;; model-name heuristics, ZERO raw `box`/mutex!
+
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/mop .defgeneric .defmethod prototype)
+        (only-in :tao3k/kontinuum/std/contracts/objects trace-slot-dependencies)
+        :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+        :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+                 gguf-header-valid?
+                 gguf-read-header
+                 gguf-scan-kv!
+                 gguf-read-string
+                 u8-ref-u32-le
+                 u8-ref-u64-le))
+
+(export
+  +host-uma-default-dense-floor-pct+
+  +host-uma-default-hot-expert-burst-factor+
+  +host-uma-default-anti-spoof-weight-floor-pct+
+  +host-uma-default-gguf-header-probe-bytes+
+  (struct-out host-uma-weight-profile)
+  HostUmaWeightResidencyEstimator.
+  host-uma-verified-sparse-moe?
+  host-uma-compute-weight-profile
+  host-uma-probe-gguf-header-moe
+  host-uma-probe-gguf-weight-profile
+  host-uma-weight-profile-fault-count
+  reset-host-uma-weight-profile-fault-count!
+  host-uma-weight-profile-slot-dependencies)
+
+(def +host-uma-default-dense-floor-pct+            15)
+(def +host-uma-default-hot-expert-burst-factor+     3)
+(def +host-uma-default-anti-spoof-weight-floor-pct+ 25)
+(def +host-uma-default-gguf-header-probe-bytes+ 65536)
+
+(def +host-uma-weight-profile-faults+ (make-atomic-fxbox 0))
+
+(def (host-uma-weight-profile-fault-count) => :fixnum
+  (atomic-fxbox-ref +host-uma-weight-profile-faults+ (memory-order acquire)))
+
+(def (reset-host-uma-weight-profile-fault-count!) => :void
+  (atomic-fxbox-swap! +host-uma-weight-profile-faults+ 0 (memory-order acquire-release))
+  (void))
+
+(def (%record-profile-fault! _e) => :void
+  (atomic-fxbox-fetch-add! +host-uma-weight-profile-faults+ 1 (memory-order acquire-release))
+  (void))
+
+;; Exact declarative residency profile (`SparseMoEWeightProfile` in Lean 4).
+(defstruct host-uma-weight-profile
+  ((file-mib                    : :fixnum)
+   (kv-scratch-mib              : :fixnum)
+   (committed-pool-mib          : :fixnum)
+   (active-weights-mib          : :fixnum)
+   (active-working-set-mib      : :fixnum)
+   (read-only-mmap?             : :boolean)
+   (per-expert-sliced-gpu?      : :boolean)
+   (verified-sparse-moe?        : :boolean)
+   (expert-count                : :fixnum)
+   (expert-used-count           : :fixnum)
+   (arch-name                   : :string))
+  transparent: #t final: #t)
+
+;; Pure POO Prototype for Read-Only `mmap` Sparse-MoE Active Working-Set Accounting.
+(.def HostUmaWeightResidencyEstimator.
+  policy-id:                  'host-uma-readonly-mmap-sparse-moe-estimator
+  dense-floor-pct:            +host-uma-default-dense-floor-pct+
+  hot-expert-burst-factor:    +host-uma-default-hot-expert-burst-factor+
+  anti-spoof-weight-floor-pct: +host-uma-default-anti-spoof-weight-floor-pct+
+  header-probe-bytes:         +host-uma-default-gguf-header-probe-bytes+)
+
+(.defgeneric host-uma-verified-sparse-moe?
+  (estimator read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count))
+
+(.defgeneric host-uma-compute-weight-profile
+  (estimator file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count arch-name))
+
+(def (%ceil-div (a : :integer) (b : :integer)) => :fixnum
+  (if (<= b 0)
+    0
+    (let ((q (quotient (+ (max 0 a) (- b 1)) b)))
+      (if (fixnum? q) (:- q :fixnum) (fxmax 0 0)))))
+
+(.defmethod (host-uma-verified-sparse-moe?
+              (_est (prototype HostUmaWeightResidencyEstimator.))
+              read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count)
+  (and (and read-only-mmap? #t)
+       (and per-expert-sliced-gpu? #t)
+       (fixnum? expert-count)
+       (fixnum? expert-used-count)
+       (fx>= expert-count 2)
+       (fx>= expert-used-count 1)
+       (fx< expert-used-count expert-count)))
+
+(.defmethod (host-uma-compute-weight-profile
+              (est (prototype HostUmaWeightResidencyEstimator.))
+              file-mib kv-scratch-mib read-only-mmap? per-expert-sliced-gpu? expert-count expert-used-count arch-name)
+  (let* ((f-mib   (fxmax 0 (if (fixnum? file-mib) file-mib 0)))
+         (k-mib   (fxmax 0 (if (fixnum? kv-scratch-mib) kv-scratch-mib 0)))
+         (ec      (fxmax 0 (if (fixnum? expert-count) expert-count 0)))
+         (eu      (fxmax 0 (if (fixnum? expert-used-count) expert-used-count 0)))
+         (mmap?   (and read-only-mmap? #t))
+         (sliced? (and per-expert-sliced-gpu? #t))
+         (arch    (if (string? arch-name) arch-name ""))
+         (sparse? (host-uma-verified-sparse-moe? est mmap? sliced? ec eu))
+         (comm    (fx+ f-mib k-mib))
+         (act-w
+           (if (not sparse?)
+             f-mib
+             (let* ((d-pct  (fxmin 100 (fxmax 0 (.@ est dense-floor-pct))))
+                    (f-pct  (fxmin 100 (fxmax 0 (.@ est anti-spoof-weight-floor-pct))))
+                    (burst  (fxmax 1 (.@ est hot-expert-burst-factor)))
+                    (d-flr  (%ceil-div (* f-mib d-pct) 100))
+                    (r-sh   (fxmax 0 (fx- f-mib d-flr)))
+                    (hot-e  (fxmin ec (fx* eu burst)))
+                    (hot-r  (%ceil-div (* r-sh hot-e) ec))
+                    (a-flr  (%ceil-div (* f-mib f-pct) 100)))
+               (fxmin f-mib (fxmax a-flr (fx+ d-flr hot-r))))))
+         (act-ws  (fx+ act-w k-mib)))
+    (make-host-uma-weight-profile
+      f-mib k-mib comm act-w act-ws mmap? sliced? sparse? ec eu arch)))
+
+(def (%str-suffix? (s : :string) (suf : :string)) => :boolean
+  (let ((sn (string-length s))
+        (kn (string-length suf)))
+    (and (fx>= sn kn)
+         (let lp ((i 0))
+           (cond
+             ((fx>= i kn) #t)
+             ((char=? (string-ref s (fx+ (fx- sn kn) i)) (string-ref suf i))
+              (lp (fx+ i 1)))
+             (else #f))))))
+
+(def (%read-gguf-uint-value (buf : :u8vector) (vtype : :fixnum) (vpos : :fixnum) (lim : :fixnum)) => :fixnum
+  (cond
+    ((and (or (fx= vtype 4) (fx= vtype 5)) (fx<= (fx+ vpos 4) lim))
+     (let ((v (u8-ref-u32-le buf vpos)))
+       (if (and (fixnum? v) (fx>= v 0)) (:- v :fixnum) 0)))
+    ((and (fx= vtype 10) (fx<= (fx+ vpos 8) lim))
+     (let ((v (u8-ref-u64-le buf vpos)))
+       (if (and (integer? v) (>= v 0) (fixnum? v)) (:- v :fixnum) 0)))
+    ((and (fx= vtype 2) (fx<= (fx+ vpos 2) lim))
+     (fx+ (u8vector-ref buf vpos) (fxarithmetic-shift-left (u8vector-ref buf (fx+ vpos 1)) 8)))
+    ((and (fx= vtype 0) (fx<= (fx+ vpos 1) lim))
+     (u8vector-ref buf vpos))
+    (else 0)))
+
+;; Read ONLY the leading `<= 64 KiB` of a GGUF file via sanctioned `HostStorageCap.`
+;; to extract `(values arch-name expert-count expert-used-count)`.
+;; Any missing, truncated, non-GGUF, or unreadable file fails closed to `("" 0 0)`!
+(def (host-uma-probe-gguf-header-moe
+       (gguf-path : :string)
+       estimator: (est : :t := HostUmaWeightResidencyEstimator.))
+  (if (or (fx= (string-length gguf-path) 0)
+          (not (host-storage-file-exists? gguf-path)))
+    (values "" 0 0)
+    (with-catch
+      (lambda (e) (%record-profile-fault! e) (values "" 0 0))
+      (lambda ()
+        (let ((fsz (host-storage-file-size gguf-path)))
+          (if (< fsz 24)
+            (values "" 0 0)
+            (let* ((want (min fsz (fxmax 64 (.@ est header-probe-bytes))))
+                   (buf  (make-u8vector want 0))
+                   (port (host-storage-open-input-file (list path: gguf-path)))
+                   (got  (try
+                           (let lp ((off 0))
+                             (if (fx>= off want)
+                               off
+                               (let ((n (host-port-read-subu8vector! buf off want port)))
+                                 (if (or (not (fixnum? n)) (fx<= n 0))
+                                   off
+                                   (lp (fx+ off n))))))
+                           (finally (host-port-close-input! port)))))
+              (if (or (fx< got 24) (not (gguf-header-valid? buf)))
+                (values "" 0 0)
+                (let-values (((_ver _ntens nkvs) (gguf-read-header buf)))
+                  (let ((arch "")
+                        (ec   0)
+                        (eu   0))
+                    (gguf-scan-kv! buf got nkvs
+                      (lambda (k vt vp lim)
+                        (cond
+                          ((and (string=? k "general.architecture") (fx= vt 8))
+                           (let-values (((sv _np) (gguf-read-string buf lim vp)))
+                             (when (string? sv) (set! arch sv))))
+                          ((or (and (fx> (string-length arch) 0)
+                                    (string=? k (string-append arch ".expert_count")))
+                               (and (fx= (string-length arch) 0)
+                                    (%str-suffix? k ".expert_count")))
+                           (set! ec (%read-gguf-uint-value buf vt vp lim)))
+                          ((or (and (fx> (string-length arch) 0)
+                                    (string=? k (string-append arch ".expert_used_count")))
+                               (and (fx= (string-length arch) 0)
+                                    (%str-suffix? k ".expert_used_count")))
+                           (set! eu (%read-gguf-uint-value buf vt vp lim))))
+                        ;; Stop scanning immediately once all three MoE keys are resolved
+                        ;; (avoids ever scanning multi-MB `tokenizer.ggml.tokens` arrays!).
+                        (not (and (fx> (string-length arch) 0) (fx> ec 0) (fx> eu 0)))))
+                    (values arch ec eu)))))))))))
+
+;; End-to-end bounded GGUF residency profile probe (`UM-2a`):
+;; measures `file-mib` + `kv-scratch-mib` and probes verified MoE header metadata.
+;; Fail-closed default: `per-expert-sliced-gpu?: #f` because monolithic packed-3D
+;; `MTLBuffer` bindings cause Apple IOGPU to wire 100% of every bound expert tensor!
+(def (host-uma-probe-gguf-weight-profile
+       (gguf-path : :string)
+       (kv-scratch-mib : :fixnum)
+       read-only-mmap?:        (mmap?   : :boolean := #t)
+       per-expert-sliced-gpu?: (sliced? : :boolean := #f)
+       estimator:              (est     : :t       := HostUmaWeightResidencyEstimator.))
+  => host-uma-weight-profile
+  (let* ((fbytes (with-catch
+                   (lambda (e) (%record-profile-fault! e) 0)
+                   (lambda ()
+                     (if (host-storage-file-exists? gguf-path)
+                       (host-storage-file-size gguf-path)
+                       0))))
+         (file-mib (fxmax 1 (quotient (+ fbytes 1048575) 1048576))))
+    (let-values (((arch ec eu)
+                  (if mmap?
+                    (host-uma-probe-gguf-header-moe gguf-path estimator: est)
+                    (values "" 0 0))))
+      (host-uma-compute-weight-profile est file-mib kv-scratch-mib mmap? sliced? ec eu arch))))
+
+(def (host-uma-weight-profile-slot-dependencies
+       (est : :t := HostUmaWeightResidencyEstimator.)) => :list
+  (let-values (((_res deps)
+                (trace-slot-dependencies
+                  (lambda ()
+                    (list (.@ est policy-id)
+                          (.@ est dense-floor-pct)
+                          (.@ est hot-expert-burst-factor)
+                          (.@ est anti-spoof-weight-floor-pct)
+                          (.@ est header-probe-bytes))))))
+    deps))

@@ -1,0 +1,164 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 11.01 Apple Silicon Workstation Bundle & Unified-Memory Deployment
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS user-guide
+
+* 11.01 Apple Silicon Workstation Bundle & Unified-Memory Deployment :user:guide:sdd:
+:PROPERTIES:
+:ID: kont-user-11-01-apple-silicon-workstation-bundle
+:CUSTOM_ID: jd-11-01
+:JD_AREA: 10-19
+:JD_ID: 11.01
+:ARTIFACT_KIND: user-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.user-guide.v1
+:CONTRACT_REF: kontinuum.user-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:TARGET_PERSONA: workstation-operator
+:DEPLOYMENT_TOPOLOGY: workstation-bundle
+:SETTLEMENT_FIXTURE: dev/package-workstation.sh
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.02-emmu-gpu-vpt-and-expert-residency-mesh.org::#jd-41-02-10][41.02.10 GPU VPT & Residency Mesh]]
+- PLATFORM_PROFILE :: [[file:../../profiles/platforms/macos-apple-silicon.ss::+kernel-profile-apple8-vpt-amx+][+kernel-profile-apple8-vpt-amx+]]
+- SETTLEMENT_GATE :: [[file:../../dev/package-workstation.sh][dev/package-workstation.sh]]
+:END:
+
+Kontinuum ships a zero-dependency, relocatable workstation bundle engineered for
+deterministic single-host inference across Apple Silicon unified-memory
+machines. Every CLI parameter in this guide is mechanically verified against
+[[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]]
+and the platform hardware invariants in
+[[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]].
+
+** 11.01.10 Environment & Hardware Topology
+:PROPERTIES:
+:CUSTOM_ID: jd-11-01-10
+:END:
+
+#+begin_invariant
+Relocatable workstation bundles MUST resolve all dynamic libraries via @loader_path with zero host toolchain leakage, validate 16 KiB unified-memory page & 32 KiB threadgroup SRAM budgets via --dry-run-boot, and strictly obey runtime/residency/manifests/cli-serve-flags.json.
+#+end_invariant
+
+Apple Silicon M-series SoCs unify CPU control-plane orchestration and Metal 3 /
+AMX GPU compute tiles over a single coherent LPDDR5/LPDDR5X physical address
+space. Kontinuum maps immutable quantized weights and Epistemic MMU (EMMU)
+cartridges directly into 16 KiB page-aligned residency strata with zero PCIe
+bounce buffers while capping threadgroup scratchpad usage to 32 KiB SRAM.
+
+| Hardware Envelope | Recommended Memory Ceiling | Model & Precision Tier | Key Runtime Flags |
+|-------------------+----------------------------+------------------------+-------------------|
+| 32 GiB M2/M3/M4 Pro | 22 GiB (=--max-mem-mb 22528=) | 27B/35B-A3B Q4 + FP8 KV | =--27b-low-ram --kv-dtype fp8= |
+| 64 GiB M2/M3/M4 Max | 48 GiB (=--max-mem-mb 49152=) | 35B-A3B Q4/Q6 + FP16 KV | =--backend metal --kv-dtype fp16= |
+| 128 GiB M3/M4 Max | 96 GiB (=--max-mem-mb 98304=) | 70B+ MoE + EMMU Cartridges | =--cartridge-dir ./cartridges= |
+| 192 GiB M2/M3 Ultra | 156 GiB (=--max-mem-mb 159744=) | Full BF16 + 128K Context | =--max-seq-len 131072 --audit-0ulp= |
+
+Unpacking the workstation archive yields a self-contained directory tree free of
+host-specific toolchain paths:
+- =./bin/kontinuum=: Ahead-of-time compiled pure-Scheme control-plane executable.
+- =./lib/providers/=: Blind =dlopen()= Metal substrate (=libkontinuum_substrate.dylib=).
+- =./share/kontinuum/profiles/=: Declarative =json-proto= machine and residency presets.
+
+** 11.01.20 Deployment & Execution Workflow
+:PROPERTIES:
+:CUSTOM_ID: jd-11-01-20
+:END:
+
+*** Building and Relocating the Workstation Archive
+
+Assemble the relocatable archive via =just package-workstation= (governed by
+[[file:../../dev/package-workstation.sh][dev/package-workstation.sh]]) and
+extract it into a local deployment directory:
+
+#+name: jd-11-01-src-1
+#+begin_src sh
+just package-workstation
+mkdir -p ./opt/kontinuum
+tar -xzf ./dist/kontinuum-macos-arm64-workstation.tar.gz -C ./opt/kontinuum
+cd ./opt/kontinuum
+./bin/kontinuum --help
+#+end_src
+
+*** Deterministic Residency Preflight (=--dry-run-boot=)
+
+Execute =--dry-run-boot= prior to first model load so the residency solver
+validates weight, EMMU working slab, and 32 KiB threadgroup SRAM budgets against
+the active machine profile without allocating wired pages or binding sockets:
+
+#+name: jd-11-01-src-2
+#+begin_src sh
+./bin/kontinuum serve \
+  --model-dir ./models/qwen4-35b-a3b \
+  --backend metal \
+  --preset workstation-apple-silicon \
+  --27b-low-ram \
+  --kv-dtype fp8 \
+  --max-seq-len 32768 \
+  --max-mem-mb 22528 \
+  --stage-msl \
+  --dry-run-boot
+#+end_src
+
+*** Launching Production Apple Silicon Serving
+
+Start the OpenAI-compatible inference server with mounted Tier-3 EMMU cartridges
+and deterministic 0-ULP kernel audit checks:
+
+#+name: jd-11-01-src-3
+#+begin_src sh
+./bin/kontinuum serve \
+  --model-dir ./models/qwen4-35b-a3b \
+  --cartridge-dir ./models/cartridges \
+  --config-dir ./share/kontinuum/profiles \
+  --backend metal \
+  --dtype bf16 \
+  --format gguf \
+  --linear-mode hybrid \
+  --kv-dtype fp16 \
+  --max-seq-len 65536 \
+  --max-mem-mb 49152 \
+  --max-heap 4096 \
+  --stage-msl \
+  --audit-0ulp \
+  --port 8080
+#+end_src
+
+For maximum interactive throughput on 32 GiB notebooks after initial 0-ULP
+qualification, combine =--27b-low-ram= with =--fast=:
+
+#+name: jd-11-01-src-4
+#+begin_src sh
+./bin/kontinuum serve \
+  --model ./models/qwen4-35b-a3b \
+  --backend metal \
+  --27b-low-ram \
+  --fast \
+  --max-mem-mb 22528 \
+  --port 8080
+#+end_src
+
+** 11.01.30 Verification & Doctor Health Checks
+:PROPERTIES:
+:CUSTOM_ID: jd-11-01-30
+:END:
+
+Run =kontinuum doctor= to verify `@loader_path` dynamic linkage isolation, Metal
+actuator symbol binding, unified-memory headroom, and 0-ULP reduction parity
+against [[file:../../dev/package-workstation.sh][dev/package-workstation.sh]]:
+
+#+name: jd-11-01-src-5
+#+begin_src sh
+./bin/kontinuum doctor \
+  --config-dir ./share/kontinuum/profiles \
+  --backend metal \
+  --max-mem-mb 49152 \
+  --audit-0ulp
+
+./bin/kontinuum config --domain residency
+#+end_src
+

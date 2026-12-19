@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "slotCode": 0,
+        "passesDelta": 1,
+        "reordersDelta": 0,
+        "urgentDelta": 0,
+        "hooksSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_neg_stat_or_bad_slot",
+      "state": {
+        "slotCode": 9,
+        "passesDelta": 1,
+        "reordersDelta": -3,
+        "urgentDelta": -1,
+        "hooksSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

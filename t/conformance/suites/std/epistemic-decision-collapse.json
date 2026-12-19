@@ -1,0 +1,20 @@
+{
+  "name": "epistemic-decision-collapse",
+  "extends": [
+    "quint-itf-gxi",
+    "dom-conv",
+    "dom-opt"
+  ],
+  "main": "epistemic_decision_collapse_spec",
+  "maxSteps": 25,
+  "sources": [
+    "std/algorithms/epistemic-decision-collapse.ss"
+  ],
+  "implArgs": [
+    "t/conformance/epistemic-decision-collapse-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "l0Hits' = if (hit) l0Hits + 1 else l0Hits,",
+    "mutant": "l0Hits' = if (hit) l0Hits + 2 else l0Hits,"
+  }
+}

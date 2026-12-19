@@ -1,0 +1,17 @@
+{
+  "name": "geometric-wave-horizon",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-bound",
+    "dom-conv"
+  ],
+  "main": "geometric_wave_horizon_spec",
+  "sources": [
+    "runtime/wavefront/geometric-wave-horizon.ss",
+    "runtime/wavefront/epistemic-wave-governor.ss"
+  ],
+  "fault": {
+    "anchor": "prewarmCount' = prewarmCount + 1,",
+    "mutant": "prewarmCount' = prewarmCount + 2,"
+  }
+}

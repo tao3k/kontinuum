@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-testing-property-bench-safety",
+  "description": "Adversarial attack claiming a property trial exception was silently swallowed without atomic fault accounting or corrupted PRNG mask.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "rngMask": 1073741823,
+        "trialsExecuted": 0,
+        "faultsRecorded": 0,
+        "silentExceptionOrMergeDriftObserved": false,
+        "benchSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_silent_trial_exception_or_rng_mask_drift",
+      "state": {
+        "rngMask": 0,
+        "trialsExecuted": 1,
+        "faultsRecorded": 3,
+        "silentExceptionOrMergeDriftObserved": true,
+        "benchSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

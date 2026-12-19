@@ -1,0 +1,36 @@
+{
+  "name": "server-epistemic-wire-codec-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_epistemic_wire_codec_safety_spec.qnt",
+  "main": "server_epistemic_wire_codec_safety_spec",
+  "sources": [
+    "server/wire/epistemic-wire-codec.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "families-6-and-ring-corner",
+      "predicate": "codecFamilies == 6 and not(badOffsetOrOverflowAccepted) and wireCodecSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-off-or-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-off-or-overflow",
+      "traceFile": "dev/proofs/attacks/server-epistemic-wire-codec-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

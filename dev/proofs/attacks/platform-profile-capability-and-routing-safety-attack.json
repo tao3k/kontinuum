@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "platform-profile-capability-and-routing-safety",
+  "name": "malformed-ops-overlay-bad-mixin-or-sram-ceiling-bypass",
+  "depth": 2,
+  "initial": {
+    "registeredProfiles": 1,
+    "maxSramBytes": 32768,
+    "maxLiveMmas": 8,
+    "admittedOps": 1,
+    "catalogEntries": 1,
+    "rejectedOverlays": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "admitProfileAndOps",
+      "state": {
+        "registeredProfiles": 2,
+        "maxSramBytes": 32768,
+        "maxLiveMmas": 8,
+        "admittedOps": 2,
+        "catalogEntries": 2,
+        "rejectedOverlays": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_malformed_overlay_or_sram_bypass",
+      "state": {
+        "registeredProfiles": 2,
+        "maxSramBytes": 0,
+        "maxLiveMmas": 0,
+        "admittedOps": 9,
+        "catalogEntries": 2,
+        "rejectedOverlays": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

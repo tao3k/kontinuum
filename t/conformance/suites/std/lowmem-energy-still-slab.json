@@ -1,0 +1,33 @@
+{
+  "name": "lowmem-energy-still-slab",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "spec": "dev/proofs/quint/hotpath_lowmem_closure_spec.qnt",
+  "main": "live_hotpath_lowmem_closure_spec",
+  "sources": [
+    "std/algorithms/lowmem-energy-store.ss",
+    "std/algorithms/lowmem-keyless-folding.ss",
+    "std/algorithms/lowmem-asymmetric-silicon.ss",
+    "std/algorithms/lowmem-pingpong-stream.ss",
+    "std/algorithms/single-node-lowmem-energy-engine.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twentyseven-lowmem-energy-still-slab-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "lowmem-closure-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "asymmetric-silicon-naive-cube-energy-dominance",
+      "traceFile": "dev/proofs/attacks/asymmetric-silicon-naive-cube-energy-counterexample.json"
+    }
+  ]
+}

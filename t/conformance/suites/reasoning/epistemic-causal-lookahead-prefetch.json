@@ -1,0 +1,37 @@
+{
+  "name": "epistemic-causal-lookahead-prefetch",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_streaming_kontslb_causal_lookahead_spec.qnt",
+  "main": "ics_streaming_kontslb_causal_lookahead_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-causal-lookahead-prefetch-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "streaming-kontslb-and-lookahead-hit-corner",
+      "predicate": "streamingHeaderPreReject >= 1 and prefetchHitsZeroFgIo >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "streaming-kontslb-lookahead-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-lookahead-naive-prealloc-and-defeated-promote"
+    }
+  ]
+}

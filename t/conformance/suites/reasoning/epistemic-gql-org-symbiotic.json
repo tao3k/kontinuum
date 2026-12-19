@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-gql-org-symbiotic",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/inference-context-system/ics_folded_tree_index_symbiotic_kv_spec.qnt",
+  "main": "ics_folded_tree_index_symbiotic_kv_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-gql-org-symbiotic.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-gql-org-symbiotic-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "folded-tree-symbiotic-enrichment-corner",
+      "predicate": "prunedSubtrees >= 4 and enrichedEdgeCount >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "folded-tree-symbiotic-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-symbiotic-naive-cycle-and-low-auth-override"
+    }
+  ]
+}

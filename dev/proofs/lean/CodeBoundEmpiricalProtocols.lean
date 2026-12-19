@@ -1,0 +1,404 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+--
+-- Code-Bound Empirical Contract & Protocol Suite (`dev/proofs/lean/CodeBoundEmpiricalProtocols.lean`).
+--
+-- Zero-boilerplate real-code POO contract & protocol composition powered by
+-- `LeanPoo.Object.CodeContractSyntax` (`def_code_protocol_suite`,
+-- `def_code_contract_suite`) and machine-emitted `LiveRefutationReceipts`
+-- (verified strictly against live disk digests by `leanpoo-verify`).
+
+import LeanPoo.Object.CodeContractSyntax
+import LiveRefutationReceipts
+
+namespace Kontinuum.CodeBoundEmpiricalProtocols
+
+open LeanPoo.Functional.EmpiricalRefutation
+open LeanPoo.Functional.ObjectContract
+open LeanPoo.Object
+open LeanPoo.Object.CodeContractSyntax
+open LeanPoo.Proof
+open Kontinuum.LiveRefutationReceipts
+
+/-! ## 1. Core Live Real-Code `CodeBoundProtocol`s (Kernel-Checked `require_probes:`) -/
+
+@[instance_reducible] def bankedGdnBaseSpec : Protocol Nat Bool where
+  inv liveBytes := liveBytes ≤ 536870912
+  authorized liveBytes isFree := isFree = true ∨ liveBytes = 0
+  transition _ isFree nextBytes := if isFree then nextBytes = 0 else nextBytes ≤ 536870912
+  step_sound _ isFree _ _ _ hTr := by
+    cases isFree <;> simp at hTr <;> omega
+
+@[instance_reducible] def conservationBaseSpec : Protocol (Nat × Nat) Bool where
+  inv st := st.1 ≤ st.2
+  authorized _ _ := True
+  transition _ _ st' := st'.1 ≤ st'.2
+  step_sound _ _ _ _ _ hTr := hTr
+
+bind_code_protocol bankedGdnQuotientProtocol (Nat, Bool)
+  protocol:       bankedGdnBaseSpec
+  entry:          bankedGdnPoolAndSafeQuotientEntry
+  require_probes: [permutationKillProbe "canonical-quotient:sibling-order-invariance",
+                   goalAttackProbe "banked-gdn-pool-and-safe-quotient:goal:quotient-idempotent-closure-law",
+                   algebraicLawRefuteProbe "banked-gdn-pool-and-safe-quotient:attack:quotient-non-idempotent-optimization"]
+
+def_code_protocol_suite (Nat × Nat, Bool)
+  default_protocol: conservationBaseSpec {
+  bind: turnQuiescentProtocol          entry: turnQuiescentConfigGovernorEntry
+  bind: branchStealProtocol            entry: emmuKvBranchStealTableEntry
+  bind: tierDramBankProtocol           entry: emmuKvTierDramBankEntry
+    require_probes: [boundaryKillProbe "tier-dram-bank:unallocated-slab-fail-closed"]
+  bind: tierDiskStoreProtocol          entry: emmuKvTierDiskStoreEntry
+    require_probes: [faultKillProbe "tier-disk-store:inplace-corrupt-self-heal"]
+  bind: fabricSessionProtocol          entry: emmuKvFabricSessionEntry
+    require_probes: [concurrencyKillProbe "fabric-session:atomic-close-fence-barrier"]
+  bind: actorDataPlaneLifecycleProtocol entry: actorDataPlaneLifecycleEntry
+    require_probes: [concurrencyKillProbe "pd-slab-stage:no-closed-ct-zombie-after-purge"]
+  bind: clusterRouterEppLifecycleProtocol entry: clusterRouterEppLifecycleEntry
+    require_probes: [boundaryKillProbe "cluster-router-epp:owner-fifo-reinsert-and-bounded-compaction",
+                     concurrencyKillProbe "cluster-router-epp:cas-exact-once-start-stop-race"]
+  bind: byzantineEpistemicMeshProtocol entry: byzantineEpistemicMeshEntry
+    require_probes: [boundaryKillProbe "byzantine-mesh:epoch-ceiling-saturation-and-pow2-guard",
+                     concurrencyKillProbe "byzantine-mesh:concurrent-revoke-vs-crdt-join-epoch-fence"]
+  bind: lockfreeTopicAndAffinityDirectoryProtocol entry: lockfreeTopicAndAffinityDirectoryEntry
+    require_probes: [boundaryKillProbe "topic-directory:opaque-node-fanout-and-expert-bitmap-affinity",
+                     concurrencyKillProbe "topic-directory:concurrent-affinity-put-evict-epoch-fence"]
+  bind: clusterTrafficGovernanceSyncProtocol entry: clusterTrafficGovernanceSyncEntry
+    require_probes: [boundaryKillProbe "cluster-traffic-governance:canary-weight-clamp-and-lossless-reclaim",
+                     concurrencyKillProbe "cluster-traffic-governance:concurrent-proto-clamp-vs-admit-and-snapshot",
+                     goalAttackProbe "cluster-traffic-governance-sync:goal:overflow-and-shed-corner",
+                     goalAttackProbe "cluster-traffic-governance-sync:goal:lossless-bounded-fifo-safety"]
+  bind: epistemicDecisionCollapseProtocol entry: epistemicDecisionCollapseEntry
+    require_probes: [boundaryKillProbe "epistemic-decision-collapse:pow2-guard-negative-winner-and-bit-epoch",
+                     concurrencyKillProbe "epistemic-decision-collapse:concurrent-commit-fact-change-vs-lookup-fast"]
+  bind: cartridgeRevocationCoherencyProtocol entry: cartridgeRevocationCoherencyEntry
+    require_probes: [boundaryKillProbe "cartridge-revocation-coherency:negative-ns-reject-and-pow2-guard",
+                     concurrencyKillProbe "cartridge-revocation-coherency:concurrent-revoke-vs-seed-and-lookup",
+                     goalAttackProbe "cartridge-revocation-coherency:goal:foreign-revocation-corner",
+                     goalAttackProbe "cartridge-revocation-coherency:goal:zero-stale-serve-and-launder"]
+  bind: counterfactualCausalRefutationProtocol entry: counterfactualCausalRefutationEntry
+    require_probes: [boundaryKillProbe "counterfactual-causal-refutation:cost-dominance-clamp-and-censorship-defense",
+                     concurrencyKillProbe "counterfactual-causal-refutation:concurrent-seqlock-safe-and-gate-stress"]
+  bind: stateHandoffSyncAndSealProtocol entry: stateHandoffSyncAndSealEntry
+    require_probes: [boundaryKillProbe "state-handoff:negative-tenant-aba-fifo-and-cap-shrink",
+                     concurrencyKillProbe "state-handoff:concurrent-import-evict-and-telemetry-stress",
+                     goalAttackProbe "state-handoff-sync-and-seal:goal:tamper-or-tenant-conflict-corner",
+                     goalAttackProbe "state-handoff-sync-and-seal:goal:zero-cross-tenant-or-unsafe-accept"]
+  bind: epistemicTraceJitGossipProtocol entry: epistemicTraceJitGossipEntry
+    require_probes: [boundaryKillProbe "epistemic-trace-jit:byzantine-downgrade-shield-window-and-empty-anchor",
+                     faultKillProbe "epistemic-trace-jit:wire-tamper-cross-model-oversize-and-quotient-idempotence",
+                     goalAttackProbe "epistemic-trace-jit-gossip:goal:super32-annihilation-corner",
+                     goalAttackProbe "epistemic-trace-jit-gossip:goal:zero-poison-or-sram-overflow"]
+  bind: prewarmEgraphAutolockProtocol  entry: prewarmEgraphAutolockEntry
+    require_probes: [boundaryKillProbe "prewarm-egraph-autolock:occupancy-overflow-sram-ceiling-and-dedup",
+                     faultKillProbe "prewarm-egraph-autolock:zero-ulp-rewrite-rejection-and-hardware-envelope",
+                     optimizationRefuteProbe "prewarm-egraph-autolock:attack:egraph-rewrite-non-zero-ulp-fastpath"]
+  bind: geometricWaveHorizonProtocol   entry: geometricWaveHorizonEntry
+    require_probes: [boundaryKillProbe "geometric-wave-horizon:boundary-occupancy-and-governor-math",
+                     concurrencyKillProbe "geometric-wave-horizon:concurrent-prewarm-stats-and-shape-memo-poisoning"]
+  bind: directReplyQuorumAndFenceProtocol entry: directReplyQuorumAndFenceEntry
+    require_probes: [boundaryKillProbe "direct-reply-quorum-and-fence:oob-overflow-and-monotone-quorum",
+                     concurrencyKillProbe "direct-reply-quorum-and-fence:concurrent-race-calm-and-fence-stress"]
+  bind: microStreamBrokerProtocol      entry: microStreamBrokerEntry
+    require_probes: [boundaryKillProbe "micro-stream-broker:fair-alternation-and-atomic-receipt-fail-closed",
+                     concurrencyKillProbe "micro-stream-broker:concurrent-dekker-wake-piggyback-and-nonneg-pending"]
+  bind: lineagePoolCoherencyProtocol   entry: lineagePoolCoherencyEntry
+    require_probes: [boundaryKillProbe "lineage-pool-coherency:transitive-quarantine-evict-and-session-cleanup",
+                     concurrencyKillProbe "lineage-pool-coherency:concurrent-seqlock-append-and-transitive-quarantine"]
+  bind: reasoningEpistemicSyncProtocol entry: reasoningEpistemicSyncEntry
+    require_probes: [boundaryKillProbe "reasoning-epistemic-sync:fail-closed-gates-and-peer-reserve",
+                     concurrencyKillProbe "reasoning-epistemic-sync:concurrent-daemon-drain-and-wave-meter"]
+  bind: lazyOverclockGovernanceProtocol entry: lazyOverclockGovernanceEntry
+    require_probes: [boundaryKillProbe "lazy-overclock-governance:pinned-slab-floor-warm-export-and-overflow-guard",
+                     concurrencyKillProbe "lazy-overclock-governance:concurrent-pin-shed-drain-and-destroy-freeze"]
+  bind: actorDirectForwardDispatchProtocol entry: actorDirectForwardDispatchEntry
+    require_probes: [boundaryKillProbe "actor-direct-forward-dispatch:adaptive-sizing-drain-before-stop-and-seqno-cas",
+                     concurrencyKillProbe "actor-direct-forward-dispatch:concurrent-admit-vs-drain-close-and-dup-cas-storm",
+                     goalAttackProbe "actor-direct-forward-dispatch:goal:close-under-flight-corner",
+                     goalAttackProbe "actor-direct-forward-dispatch:goal:zero-thread-conservation-safety"]
+  bind: adaptiveSupervisedActorProtocol entry: adaptiveSupervisedActorEntry
+    require_probes: [boundaryKillProbe "adaptive-supervised-actor:sizing-antitonicity-restart-escalation-and-burst-actor",
+                     concurrencyKillProbe "adaptive-supervised-actor:concurrent-cas-rescale-monotonic-gen-and-credit-conservation"]
+  bind: emmuSeqlockDirectoryAtomicHydrateProtocol entry: emmuSeqlockDirectoryAtomicHydrateEntry
+    require_probes: [boundaryKillProbe "emmu-seqlock-directory:knuth-backward-shift-exact-once-grad-and-boot-barrier",
+                     concurrencyKillProbe "emmu-seqlock-directory:concurrent-seqlock-readers-vs-install-revoke-and-hydrate",
+                     goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:dense-probe-backward-shift-corner",
+                     goalAttackProbe "emmu-seqlock-directory-atomic-hydrate:goal:zero-torn-read-and-double-grad"]
+  bind: meshResidencyGovernorProtocol   entry: meshResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "mesh-residency-governor:antitone-branch-lease-open-and-clamp-bounds",
+                     concurrencyKillProbe "mesh-residency-governor:concurrent-eager-poo-telemetry-and-reset",
+                     goalAttackProbe "mesh-residency-governor:goal:open-breaker-max-pressure",
+                     goalAttackProbe "mesh-residency-governor:goal:no-open-steal-or-leak",
+                     backwardRefuteProbe "mesh-residency-governor:attack:buggy-open-lease-inversion"]
+  bind: meshGatewaySyncLifecycleProtocol entry: meshGatewaySyncLifecycleEntry
+    require_probes: [boundaryKillProbe "mesh-gateway-sync-lifecycle:codec-validation-dynamic-config-sync-and-unwind",
+                     concurrencyKillProbe "mesh-gateway-sync-lifecycle:concurrent-cas-lifecycle-conns-and-stats-storm"]
+  bind: sliceResidencyGovernorProtocol  entry: sliceResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "slice-residency-governor:footprint-guard-mode-lattice-and-caps",
+                     concurrencyKillProbe "slice-residency-governor:concurrent-telemetry-and-horizon-probe-swap",
+                     goalAttackProbe "slice-residency-governor:goal:open-breaker-reclaim-corner",
+                     goalAttackProbe "slice-residency-governor:goal:zero-post-trip-exec-and-0ulp",
+                     backwardRefuteProbe "slice-residency-governor:attack:buggy-open-sram-leak"]
+  bind: dispatchResidencyGovernorProtocol entry: dispatchResidencyGovernorEntry
+    require_probes: [boundaryKillProbe "dispatch-residency-governor:mode-lattice-antitone-caps-and-ttl-clamp",
+                     concurrencyKillProbe "dispatch-residency-governor:concurrent-eager-poo-telemetry-and-policy-derive",
+                     goalAttackProbe "dispatch-residency-governor:goal:open-breaker-tape-cap-clamp",
+                     goalAttackProbe "dispatch-residency-governor:goal:zero-hydrate-orphan-or-leak",
+                     backwardRefuteProbe "dispatch-residency-governor:attack:buggy-open-replay"]
+  bind: graphDiffMorphismProtocol       entry: graphDiffMorphismEntry
+    require_probes: [conformanceProbe "graph-diff-morphism:quint-loader-check",
+                     goalAttackProbe "graph-diff-morphism:goal:committed-morphism-corner",
+                     goalAttackProbe "graph-diff-morphism:goal:graph-morphism-safety",
+                     algebraicLawRefuteProbe "graph-diff-morphism:attack:graph-diff-overlapping-write-conflict"]
+  bind: epistemicSiliconSynthesisProtocol entry: epistemicSiliconSynthesisEntry
+    require_probes: [conformanceProbe "epistemic-silicon-synthesis:quint-loader-check",
+                     goalAttackProbe "epistemic-silicon-synthesis:goal:unsafe-kernel-rejection-corner",
+                     goalAttackProbe "epistemic-silicon-synthesis:goal:zero-memory-or-semantic-hazard"]
+  bind: semanticResidualTransportProtocol entry: semanticResidualTransportEntry
+    require_probes: [conformanceProbe "semantic-residual-transport:quint-loader-check",
+                     goalAttackProbe "semantic-residual-transport:goal:residual-transport-safety"]
+  bind: marginCertifiedDepthExitProtocol  entry: marginCertifiedDepthExitEntry
+    require_probes: [conformanceProbe "margin-certified-depth-exit:quint-loader-check",
+                     goalAttackProbe "margin-certified-depth-exit:goal:early-exit-savings-corner",
+                     goalAttackProbe "margin-certified-depth-exit:goal:zero-argmax-flip-safety",
+                     optimizationRefuteProbe "margin-certified-depth-exit:attack:mcde-naive-uncertified-early-exit"]
+  bind: lowmemEnergyStillSlabProtocol     entry: lowmemEnergyStillSlabEntry
+    require_probes: [conformanceProbe "lowmem-energy-still-slab:quint-loader-check",
+                     goalAttackProbe "lowmem-energy-still-slab:goal:lowmem-closure-safety",
+                     theoreticalBoundRefuteProbe "lowmem-energy-still-slab:attack:asymmetric-silicon-naive-cube-energy-dominance"]
+  bind: selfEvolvingVerifierProtocol      entry: selfEvolvingVerifierEntry
+    require_probes: [conformanceProbe "self-evolving-verifier:quint-loader-check",
+                     goalAttackProbe "self-evolving-verifier:goal:reward-hack-blocked-corner",
+                     goalAttackProbe "self-evolving-verifier:goal:root-tcb-godel-safety"]
+  bind: stdLeaseLedgerProtocol            entry: stdLeaseLedgerEntry
+    require_probes: [conformanceProbe "std-lease-ledger:quint-loader-check",
+                     goalAttackProbe "std-lease-ledger:goal:double-release-blocked-corner",
+                     goalAttackProbe "std-lease-ledger:goal:lease-conservation-master-safety"]
+  bind: reversibleEpistemicContinuationProtocol entry: reversibleEpistemicContinuationEntry
+    require_probes: [conformanceProbe "reversible-epistemic-continuation:quint-loader-check",
+                     goalAttackProbe "reversible-epistemic-continuation:goal:cone-rewind-corner",
+                     goalAttackProbe "reversible-epistemic-continuation:goal:reversible-continuation-safety",
+                     theoreticalBoundRefuteProbe "reversible-epistemic-continuation:attack:reversible-cone-rewind-vs-full-recompute-cost"]
+  bind: concurrencyPoolActorTeardownProtocol entry: concurrencyPoolActorTeardownEntry
+    require_probes: [conformanceProbe "concurrency-pool-actor-teardown:quint-loader-check",
+                     goalAttackProbe "concurrency-pool-actor-teardown:goal:closed-handle-and-fiber-rollback-corner",
+                     goalAttackProbe "concurrency-pool-actor-teardown:goal:teardown-atomic-state-safety"]
+  bind: chatTurnPrefixAndWorkerLifecycleProtocol entry: chatTurnPrefixAndWorkerLifecycleEntry
+    require_probes: [boundaryKillProbe "chat-turn-prefix-and-worker-lifecycle:longest-prefix-cli-bounds-and-prefetch-floor",
+                     concurrencyKillProbe "chat-turn-prefix-and-worker-lifecycle:concurrent-parent-pipe-eof-zero-orphan-completion",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-long-turn-live-hit",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:reach-zero-orphan-and-help",
+                     goalAttackProbe "chat-turn-prefix-and-worker-lifecycle:goal:refute-lifecycle-invariants"]
+  bind: pinSafeDeferredRetireCacheProtocol entry: pinSafeDeferredRetireCacheEntry
+    require_probes: [conformanceProbe "pin-safe-deferred-retire-cache:quint-loader-check",
+                     goalAttackProbe "pin-safe-deferred-retire-cache:goal:deferred-retire-pin-corner",
+                     goalAttackProbe "pin-safe-deferred-retire-cache:goal:pin-safe-conservation-safety"]
+  bind: unifiedDecisionPackstoreEscalationProtocol entry: unifiedDecisionPackstoreEscalationEntry
+    require_probes: [conformanceProbe "unified-decision-packstore-escalation:quint-loader-check",
+                     goalAttackProbe "unified-decision-packstore-escalation:goal:cold-start-hydrate-corner",
+                     goalAttackProbe "unified-decision-packstore-escalation:goal:cross-plane-packstore-safety"]
+  bind: fiberContinuationActorExecutorProtocol entry: fiberContinuationActorExecutorEntry
+    require_probes: [conformanceProbe "fiber-continuation-actor-executor:quint-loader-check",
+                     goalAttackProbe "fiber-continuation-actor-executor:goal:hot-fiber-preemption-corner",
+                     goalAttackProbe "fiber-continuation-actor-executor:goal:fiber-actor-isolation-safety"]
+  bind: bitemporalCausalIrAdversarialProtocol entry: bitemporalCausalIrAdversarialEntry
+    require_probes: [conformanceProbe "bitemporal-causal-ir-adversarial:quint-loader-check",
+                     goalAttackProbe "bitemporal-causal-ir-adversarial:goal:hostile-neuro-or-spoof-corner",
+                     goalAttackProbe "bitemporal-causal-ir-adversarial:goal:bitemporal-causal-ir-master-safety"]
+  bind: stdSyncChannelConvergenceProtocol entry: stdSyncChannelConvergenceEntry
+    require_probes: [conformanceProbe "std-sync-channel-convergence:quint-loader-check",
+                     goalAttackProbe "std-sync-channel-convergence:goal:bundle-publish-and-worker-drain-corner",
+                     goalAttackProbe "std-sync-channel-convergence:goal:zero-deadlock-alias-or-torn-read-safety"]
+  bind: coldBootAndMmapPrefillProtocol entry: coldBootAndMmapPrefillEntry
+    require_probes: [boundaryKillProbe "cold-boot-and-mmap-prefill:chunk-lazy-cache-and-turn1-pack-bounds",
+                     concurrencyKillProbe "cold-boot-and-mmap-prefill:concurrent-active-turn-preempts-prefetch",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:reach-safe-large-mmap-and-cache-lifecycle",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:reach-warm-pack-and-active-turn-yield",
+                     goalAttackProbe "cold-boot-and-mmap-prefill:goal:refute-cold-boot-and-mmap-safety",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:monolithic-no-readahead-storm",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:eager-base-msl-compile",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:corrupt-artifact-cache",
+                     backwardRefuteProbe "cold-boot-and-mmap-prefill:attack:turn1-sync-pack-and-bg-contention",
+                     backwardReachProbe "cold-boot-and-mmap-prefill:attack:defensive-cold-boot-recovery"]
+  bind: protoAscentTcDynamicDslProtocol   entry: protoAscentTcDynamicDslEntry
+    require_probes: [conformanceProbe "proto-ascent-tc-dynamic-dsl:quint-loader-check",
+                     goalAttackProbe "proto-ascent-tc-dynamic-dsl:goal:proto-ascent-master-invariants",
+                     optimizationRefuteProbe "proto-ascent-tc-dynamic-dsl:attack:proto-ascent-bloom-and-self-endorsement"]
+  bind: stdEpistemicFrontierProtocol      entry: stdEpistemicFrontierEntry
+    require_probes: [conformanceProbe "std-epistemic-frontier:quint-loader-check",
+                     goalAttackProbe "std-epistemic-frontier:goal:frontier-depth-exit-vsync-master-invariants",
+                     optimizationRefuteProbe "std-epistemic-frontier:attack:depth-exit-margin-tightness"]
+  bind: ascentMonotonicLongHorizonFixpointProtocol entry: ascentMonotonicLongHorizonFixpointEntry
+    require_probes: [conformanceProbe "ascent-monotonic-long-horizon-fixpoint:quint-loader-check",
+                     goalAttackProbe "ascent-monotonic-long-horizon-fixpoint:goal:ascent-monotonic-master-invariants",
+                     optimizationRefuteProbe "ascent-monotonic-long-horizon-fixpoint:attack:ascent-stale-epoch-and-stratum-regression"]
+  bind: hierarchicalLongHorizonResumeProtocol entry: hierarchicalLongHorizonResumeEntry
+    require_probes: [conformanceProbe "hierarchical-long-horizon-resume:quint-loader-check",
+                     goalAttackProbe "hierarchical-long-horizon-resume:goal:hierarchical-resume-master-invariants",
+                     theoreticalBoundRefuteProbe "hierarchical-long-horizon-resume:attack:hierarchical-ring-flat-memory-domination"]
+  bind: crossRepoProofCarryingCartridgeProtocol entry: crossRepoProofCarryingCartridgeEntry
+    require_probes: [conformanceProbe "cross-repo-proof-carrying-cartridge:quint-loader-check",
+                     goalAttackProbe "cross-repo-proof-carrying-cartridge:goal:cross-repo-cartridge-master-invariants",
+                     algebraicLawRefuteProbe "cross-repo-proof-carrying-cartridge:attack:cartridge-skip-probation-fastpath"]
+  bind: breakerBirthAndSseFramingProtocol entry: breakerBirthAndSseFramingEntry
+    require_probes: [boundaryKillProbe "breaker-birth-and-sse-framing:birth-burn-crisis-sse-framing-and-aot-bounds",
+                     concurrencyKillProbe "breaker-birth-and-sse-framing:concurrent-policy-invariance",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:reach-healthy-birth-crisis-reject-and-rt118-trip",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:reach-open-refresh-sse-500-and-stale-aot",
+                     goalAttackProbe "breaker-birth-and-sse-framing:goal:refute-breaker-birth-and-sse-safety",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:prebirth-burn-false-trip",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:open-breaker-stale-wedge",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:premature-200-on-prefill-error",
+                     backwardRefuteProbe "breaker-birth-and-sse-framing:attack:genuine-low-ram-or-swap-at-birth",
+                     backwardReachProbe "breaker-birth-and-sse-framing:attack:defensive-healthy-cold-boot-sse-stream"]
+  bind: seqlockConsistentAbPackstoreAtomicHydrateProtocol entry: seqlockConsistentAbPackstoreAtomicHydrateEntry
+    require_probes: [conformanceProbe "seqlock-consistent-ab-packstore-atomic-hydrate:quint-loader-check",
+                     goalAttackProbe "seqlock-consistent-ab-packstore-atomic-hydrate:goal:ab-sidecar-fallback-corner",
+                     goalAttackProbe "seqlock-consistent-ab-packstore-atomic-hydrate:goal:seqlock-ab-packstore-safety",
+                     optimizationRefuteProbe "seqlock-consistent-ab-packstore-atomic-hydrate:attack:seqlock-ab-naive-fallback"]
+  bind: singleNodeLowmemEnergyEngineProtocol entry: singleNodeLowmemEnergyEngineEntry
+    require_probes: [conformanceProbe "single-node-lowmem-energy-engine:quint-loader-check",
+                     goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-cube-vector-routing-corner",
+                     goalAttackProbe "single-node-lowmem-energy-engine:goal:asymmetric-silicon-energy-safety",
+                     theoreticalBoundRefuteProbe "single-node-lowmem-energy-engine:attack:asymmetric-silicon-naive-cube-energy-dominance"]
+  bind: globalPooSlotAtomicCellProtocol entry: globalPooSlotAtomicCellEntry
+    require_probes: [boundaryKillProbe "global-poo-slot-atomic-cell:governor-refcount-seq-gate-and-poo-slots",
+                     concurrencyKillProbe "global-poo-slot-atomic-cell:concurrent-fd-swap-policy-and-drain-storm",
+                     goalAttackProbe "global-poo-slot-atomic-cell:goal:drain-reject-and-dup-fd-corner",
+                     goalAttackProbe "global-poo-slot-atomic-cell:goal:zero-double-release-or-policy-regression",
+                     backwardRefuteProbe "global-poo-slot-atomic-cell:attack:raw-box-double-release-race"]
+  bind: epistemicSedimentationGrapharProtocol entry: epistemicSedimentationGrapharEntry
+    require_probes: [conformanceProbe "epistemic-sedimentation-graphar:quint-loader-check",
+                     goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sediment-rebuilds-corner",
+                     goalAttackProbe "epistemic-sedimentation-graphar:goal:epistemic-sedimentation-graphar-safety",
+                     optimizationRefuteProbe "epistemic-sedimentation-graphar:attack:sediment-naive-ttl-eviction"]
+  bind: physicalGrapharWorklistDredProtocol entry: physicalGrapharWorklistDredEntry
+    require_probes: [conformanceProbe "physical-graphar-worklist-dred:quint-loader-check",
+                     goalAttackProbe "physical-graphar-worklist-dred:goal:worklist-dred-reboot-corner",
+                     goalAttackProbe "physical-graphar-worklist-dred:goal:physical-graphar-worklist-dred-safety",
+                     algebraicLawRefuteProbe "physical-graphar-worklist-dred:attack:worklist-dred-cyclic-zombie"]
+  bind: lineageEvidenceCausalQualityProtocol entry: lineageEvidenceCausalQualityEntry
+    require_probes: [conformanceProbe "lineage-evidence-causal-quality:quint-loader-check",
+                     goalAttackProbe "lineage-evidence-causal-quality:goal:causal-quality-milestone-corner",
+                     goalAttackProbe "lineage-evidence-causal-quality:goal:lineage-evidence-causal-quality-safety",
+                     theoreticalBoundRefuteProbe "lineage-evidence-causal-quality:attack:pareto-goodhart-rank0"]
+  bind: servingAccelerationConvergenceProtocol entry: servingAccelerationConvergenceEntry
+    require_probes: [goalAttackProbe "serving-acceleration-convergence:goal:serving-acceleration-master-invariants",
+                     goalAttackProbe "serving-acceleration-convergence:goal:reach-deferred-dense-arena-quiescent-upgrade",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:cross-model-jit-contamination",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:active-turn-or-moe-arena-upgrade-stall",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:deferred-dense-arena-stuck-unupgraded",
+                     backwardRefuteProbe "serving-acceleration-convergence:attack:stochastic-or-overflow-jit-graft",
+                     backwardReachProbe "serving-acceleration-convergence:attack:converged-serving-session"]
+  bind: globalAtomicCellZeroRawBoxProtocol entry: globalAtomicCellZeroRawBoxEntry
+    require_probes: [boundaryKillProbe "global-atomic-cell-zero-raw-box:dag-effects-dtype-bridge-and-hybrid-wave-bounds",
+                     concurrencyKillProbe "global-atomic-cell-zero-raw-box:concurrent-aux-swap-and-children-branch-storm",
+                     goalAttackProbe "global-atomic-cell-zero-raw-box:goal:prune-abort-aux-take-once-and-branch-corner",
+                     goalAttackProbe "global-atomic-cell-zero-raw-box:goal:zero-double-aux-claim-or-counter-regression",
+                     backwardRefuteProbe "global-atomic-cell-zero-raw-box:attack:raw-box-aux-thunk-double-invoke-race"]
+  bind: epistemicCausalCutAdmissionProtocol entry: epistemicCausalCutAdmissionEntry
+    require_probes: [conformanceProbe "epistemic-causal-cut-admission:quint-loader-check",
+                     goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-linearized-corner",
+                     goalAttackProbe "epistemic-causal-cut-admission:goal:epistemic-causal-cut-admission-safety",
+                     optimizationRefuteProbe "epistemic-causal-cut-admission:attack:causal-cut-naive-recency-counterexample"]
+  bind: epistemicStateAlgebraProtocol entry: epistemicStateAlgebraEntry
+    require_probes: [conformanceProbe "epistemic-state-algebra:quint-loader-check",
+                     goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-repair-and-bridge-corner",
+                     goalAttackProbe "epistemic-state-algebra:goal:epistemic-state-algebra-safety",
+                     algebraicLawRefuteProbe "epistemic-state-algebra:attack:epistemic-affine-commutativity-counterexample"]
+  bind: singleMachineMemoryFloorResidencyProtocol entry: singleMachineMemoryFloorResidencyEntry
+    require_probes: [conformanceProbe "single-machine-memory-floor-residency:quint-loader-check",
+                     goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-aux-hibernate-and-primary-corner",
+                     goalAttackProbe "single-machine-memory-floor-residency:goal:memory-floor-master-safety",
+                     theoreticalBoundRefuteProbe "single-machine-memory-floor-residency:attack:memory-floor-naive-static-oversubscribe-counterexample"]
+  bind: epistemicMemoryBeliefRevisionProtocol entry: epistemicMemoryBeliefRevisionEntry
+    require_probes: [conformanceProbe "epistemic-memory-belief-revision:quint-loader-check",
+                     goalAttackProbe "epistemic-memory-belief-revision:goal:memory-dred-heal-and-alt-preserve-corner",
+                     goalAttackProbe "epistemic-memory-belief-revision:goal:temporal-entropy-memory-evolution-safety",
+                     optimizationRefuteProbe "epistemic-memory-belief-revision:attack:memory-blind-overdelete-counterexample"]
+  bind: epistemicMvccSexprInterlockProtocol entry: epistemicMvccSexprInterlockEntry
+    require_probes: [conformanceProbe "epistemic-mvcc-sexpr-interlock:quint-loader-check",
+                     goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:mvcc-lateral-witness-and-whatif-skip-corner",
+                     goalAttackProbe "epistemic-mvcc-sexpr-interlock:goal:org-sexpr-lateral-mvcc-mcone-safety",
+                     algebraicLawRefuteProbe "epistemic-mvcc-sexpr-interlock:attack:mvcc-whatif-committed-leak-counterexample"]
+  bind: epistemicFabricGovernorProtocol entry: epistemicFabricGovernorEntry
+    require_probes: [conformanceProbe "epistemic-fabric-governor:quint-loader-check",
+                     goalAttackProbe "epistemic-fabric-governor:goal:fabric-graft-replay-and-sink-tail-corner",
+                     goalAttackProbe "epistemic-fabric-governor:goal:epistemic-fabric-governor-master-safety",
+                     theoreticalBoundRefuteProbe "epistemic-fabric-governor:attack:fabric-naive-sink-tail-evict-counterexample"]
+  bind: globalAtomicBoxCasRmwProtocol entry: globalAtomicBoxCasRmwEntry
+    require_probes: [boundaryKillProbe "global-atomic-box-cas-rmw:atomic-cell-ops-cas-and-header-bounds",
+                     concurrencyKillProbe "global-atomic-box-cas-rmw:concurrent-8thread-cas-rmw-and-allocator-storm",
+                     goalAttackProbe "global-atomic-box-cas-rmw:goal:cas-rmw-slot-cap-and-drain-corner",
+                     goalAttackProbe "global-atomic-box-cas-rmw:goal:zero-lost-update-or-dup-slot-regression",
+                     backwardRefuteProbe "global-atomic-box-cas-rmw:attack:nonatomic-rmw-lost-update-race"]
+  bind: executionResidencyGovernorProtocol entry: executionResidencyGovernorEntry
+    require_probes: [conformanceProbe "execution-residency-governor:quint-loader-check",
+                     goalAttackProbe "execution-residency-governor:goal:exec-residency-breaker-and-recycle-corner",
+                     goalAttackProbe "execution-residency-governor:goal:execution-residency-governor-master-safety",
+                     optimizationRefuteProbe "execution-residency-governor:attack:exec-residency-high-pressure-stale-release-counterexample"]
+  bind: sparseExpertResidencyProtocol entry: sparseExpertResidencyEntry
+    require_probes: [conformanceProbe "sparse-expert-residency:quint-loader-check",
+                     goalAttackProbe "sparse-expert-residency:goal:sparse-expert-wave-pin-and-pressure-shift-corner",
+                     goalAttackProbe "sparse-expert-residency:goal:sparse-expert-residency-master-safety",
+                     theoreticalBoundRefuteProbe "sparse-expert-residency:attack:sparse-expert-naive-pinned-evict-counterexample"]
+  bind: jointToolEffectHandoffRewindProtocol entry: jointToolEffectHandoffRewindEntry
+    require_probes: [conformanceProbe "joint-tool-effect-handoff-rewind:quint-loader-check",
+                     goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-commit-reject-and-floor-breach-corner",
+                     goalAttackProbe "joint-tool-effect-handoff-rewind:goal:joint-tool-effect-handoff-rewind-master-safety",
+                     algebraicLawRefuteProbe "joint-tool-effect-handoff-rewind:attack:joint-tool-ghost-handoff-floor-breach-counterexample"]
+  bind: epistemicContextDrafterProtocol entry: epistemicContextDrafterEntry
+    require_probes: [conformanceProbe "epistemic-context-drafter:quint-loader-check",
+                     goalAttackProbe "epistemic-context-drafter:goal:bpat-runway-and-epistemic-draft-corner",
+                     goalAttackProbe "epistemic-context-drafter:goal:bpat-epistemic-draft-master-safety",
+                     algebraicLawRefuteProbe "epistemic-context-drafter:attack:epistemic-drafter-zombie-crossmodel-counterexample"]
+  bind: hybridComputeOffloadRouterProtocol entry: hybridComputeOffloadRouterEntry
+    require_probes: [conformanceProbe "hybrid-compute-offload-router:quint-loader-check",
+                     goalAttackProbe "hybrid-compute-offload-router:goal:bitplane-upgrade-cpu-lane-and-shed-corner",
+                     goalAttackProbe "hybrid-compute-offload-router:goal:hybrid-offload-bitplane-master-safety",
+                     optimizationRefuteProbe "hybrid-compute-offload-router:attack:hybrid-offload-naive-cold-p1-prefill-starve-counterexample"]
+  bind: stdEpistemicSyncGovernorProtocol entry: stdEpistemicSyncGovernorEntry
+    require_probes: [conformanceProbe "std-epistemic-sync-governor:quint-loader-check",
+                     goalAttackProbe "std-epistemic-sync-governor:goal:std-sync-tlb-pack-vm-bundle-corner",
+                     goalAttackProbe "std-epistemic-sync-governor:goal:std-epistemic-sync-master-safety",
+                     theoreticalBoundRefuteProbe "std-epistemic-sync-governor:attack:std-sync-symlink-neg-offset-counterexample"]
+  bind: weightWiringAndAttentionCertProtocol entry: weightWiringAndAttentionCertEntry
+    require_probes: [goalAttackProbe "weight-wiring-and-attention-cert:goal:weight-wiring-and-cert-master-invariants",
+                     goalAttackProbe "weight-wiring-and-attention-cert:goal:reach-shared-wiring-and-zero-ulp-cert-convergence",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:uaf-close-during-active-prefetch",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:prefetch-during-active-turn-or-low-ram",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:non-zero-ulp-or-active-turn-cert-upgrade",
+                     backwardRefuteProbe "weight-wiring-and-attention-cert:attack:oversized-entropy-sensor-or-invalid-map",
+                     backwardReachProbe "weight-wiring-and-attention-cert:attack:safe-shared-wiring-and-cert-convergence"]
+  bind: globalAtomicFxboxAndLexicalCasRmwProtocol entry: globalAtomicFxboxAndLexicalCasRmwEntry
+    require_probes: [boundaryKillProbe "global-atomic-fxbox-and-lexical-cas-rmw:fxbox-cas-and-route-dispatch-bounds",
+                     concurrencyKillProbe "global-atomic-fxbox-and-lexical-cas-rmw:concurrent-8thread-fxbox-xor-and-route-storm",
+                     goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:fxbox-xor-clamp-route-and-fifo-corner",
+                     goalAttackProbe "global-atomic-fxbox-and-lexical-cas-rmw:goal:zero-lost-xor-or-double-pop-regression",
+                     backwardRefuteProbe "global-atomic-fxbox-and-lexical-cas-rmw:attack:fxbox-xor-lost-digest-race"]
+}
+
+/-! ## 2. One-Shot C4 CLOS-MOP Contract Suite Across All One Hundred Forty-Four Live Subsystems -/
+
+def_code_contract_suite kontinuumRuntimeContracts
+  entries:  allLiveEntries
+  admitted: all_live_entries_admitted
+
+/-! ## 3. Direct Re-Exports of `LeanPoo` Kernel Drift & Patch-Invalidation Laws -/
+
+theorem runtime_contract_rejects_digest_drift (entry : CodeBoundEntry)
+    (hDrift : entry.receipt.targetDigest ≠ entry.digest) :
+    diagnose CodeBoundEntry.standardContract entry [] ≠ [] :=
+  CodeBoundEntry.rejects_digest_drift entry hDrift
+
+theorem runtime_digest_patch_invalidates_slot_obligation
+    {plan : Plan CodeBoundEntry.CodeSlotKey CodeBoundEntry.CodeSlotVal}
+    (cert : CertifiedObject CodeBoundEntry.CodeSlotKey CodeBoundEntry.CodeSlotVal plan)
+    (patch : Patch CodeBoundEntry.CodeSlotKey (fun k => Option (CodeBoundEntry.CodeSlotVal k)))
+    (hOwned : CodeBoundEntry.standardCodeSlotObligation ∈ cert.obligations)
+    (hTouched : CodeBoundEntry.CodeSlotKey.digest ∈ patch.touched) :
+    CodeBoundEntry.standardCodeSlotObligation ∈
+      pending (proofObjectOfInstance cert.instanceValue cert.obligations) patch :=
+  CodeBoundEntry.digest_patch_invalidates_slot cert patch hOwned hTouched
+
+end Kontinuum.CodeBoundEmpiricalProtocols

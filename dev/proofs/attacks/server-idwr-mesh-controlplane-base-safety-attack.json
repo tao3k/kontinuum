@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "statusCode": 200,
+        "statusKnown": true,
+        "reloadPathSafe": true,
+        "metricValid": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_dotdot_or_bad_metric",
+      "state": {
+        "statusCode": 999,
+        "statusKnown": false,
+        "reloadPathSafe": false,
+        "metricValid": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

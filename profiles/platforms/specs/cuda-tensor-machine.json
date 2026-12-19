@@ -1,0 +1,10 @@
+{
+  "platform-id": "cuda-discrete-tensor",
+  "adaptation-tier": "profile-verified",
+  "models-ext-id": "cuda-discrete-tensor-models",
+  "ops-ext-id": "cuda-discrete-tensor-ops",
+  "gemma-default-softcap": 0.0,
+  "coalesced-narrow-factor": 0.92,
+  "zero-shift-factor": 0.78,
+  "fp32-epilogue-factor": 1.03
+}

@@ -1,0 +1,27 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Server.actor-protocol`.
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("idwr-mesh-actor"
+        "idwr-formal-oracles"
+        "idwr-triplane-tx"
+        "idwr-nested-triplane"
+        "serving-convergence-turn"
+        "serving-convergence-actor"
+        "idwr-markov-moe-mesh"
+        "portable-checkpoint-actor"
+        "tree-repair-actor"
+        "engine-fast-lanes"
+        "engine-actor"
+        "serve-ensemble"
+        "cluster-placement"
+        "cluster-race-quorum-dispatch"
+        "pd-handoff"
+        "cluster-router"
+        "types"
+        "objects"
+        "interface")))

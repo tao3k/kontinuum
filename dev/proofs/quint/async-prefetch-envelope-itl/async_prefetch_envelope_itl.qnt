@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Quint Spec #18 (Phase N / ADR-0010 Part II):
-//   True-SMP Disjoint-Slab Async DRAM->HBM Prefetch Overlap (N2) &
+//   Actor-Fanout Disjoint-Slab Async DRAM->HBM Prefetch Overlap (N2) &
 //   Online Minimum-Envelope T_1 ITL Budget Self-Healing (N1).
 //
 // Models:
 //   - Disjoint-slab 3-stage async prefetch (`dram_cached -> prefetching ->
-//     prefetch_ready -> hbm_cached`) where an SMP copy worker fills newly
+//     prefetch_ready -> hbm_cached`) where an fan-out copy worker fills newly
 //     reserved HBM slabs concurrently while `gpuInflight == 1` executes active
 //     requests on disjoint slabs, plus join-before-free sweep safety.
 //   - Online minimum-envelope T_1 tracking (`t1MinEnvMs`) healing noisy startup
@@ -259,7 +259,7 @@ module async_prefetch_envelope_itl {
     }
   }
 
-  // Stage 1 (Scheduler): reserve disjoint free HBM slabs and launch async SMP copy.
+  // Stage 1 (Scheduler): reserve disjoint free HBM slabs and launch async fan-out copy.
   action reserveForAsyncPrefetch(s: int): bool = all {
     s.in(SESS),
     sessState.get(s) == "dram_cached",
@@ -289,7 +289,7 @@ module async_prefetch_envelope_itl {
     }
   }
 
-  // Stage 2 (True-SMP Copy Worker): runs CONCURRENTLY with gpuInflight == 0 or 1!
+  // Stage 2 (Actor-Fanout Copy Worker): runs CONCURRENTLY with gpuInflight == 0 or 1!
   action completeAsyncCopy(s: int): bool = all {
     s.in(SESS),
     sessState.get(s) == "prefetching",

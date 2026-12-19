@@ -1,0 +1,35 @@
+{
+  "name": "transform-algebra",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "tile_geometry_algebra_spec",
+  "sources": [
+    "std/ops/transform-algebra.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/ops/transform-algebra-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "tile-geometry-algebra-check-corner",
+      "predicate": "checkedConfigs >= 2 and bankViolations == 0 and coopBijectionViolations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "tile-geometry-algebra-master-safety",
+      "predicate": "safetyInv",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "transform-algebra-naive-commutative-scale-bias"
+    }
+  ]
+}

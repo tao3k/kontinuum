@@ -1,0 +1,27 @@
+{
+  "name": "prewarm-egraph-autolock",
+  "extends": [
+    "quint-itf-gxi",
+    "trace-jit-spec",
+    "dom-opt",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "prewarm_egraph_autolock",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/wavefront/prewarm-egraph-autolock.ss"
+  ],
+  "implArgs": [
+    "t/conformance/prewarm-egraph-autolock-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "progPos' = initProgPos,",
+    "mutant": "progPos' = initProgPos + 1,"
+  },
+  "attackReplays": [
+    {
+      "name": "egraph-rewrite-non-zero-ulp-fastpath"
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Capability RFC Johnny.Decimal & Relational Org-SDD Contract
+#+PROPERTY: ARTIFACT_CLASS contract
+
+* Kontinuum Capability RFC Contract
+:PROPERTIES:
+:CONTRACT_ID: kontinuum.rfc.v1
+:CONTRACT_SCOPE: subtree
+:CONTRACT_TARGET_PROPERTY: ARTIFACT_KIND
+:CONTRACT_TARGET_VALUE: rfc
+:END:
+
+Fail-closed executable Org-SDD contract governing every present and future
+Kontinuum Capability RFC (=:ARTIFACT_KIND: rfc=, residing in =docs/00-09-rfcs/01.NN-<slug>.org=).
+Composes by conjunction with =kontinuum.johnny-decimal.v1= and =kontinuum.document-root.v1=:
+1. Mandatory Johnny.Decimal =00-09= governance coordinate (=:JD_AREA: 00-09=, =:JD_ID: 01.NN=,
+   =<01.NN>-<slug>.org= filename parity, =* <01.NN> <Title>= root headline parity, and
+   =:CUSTOM_ID: jd-01-NN= root + level-2 section selectors).
+2. Mandatory =:RELATIONS:= custom =OrgDrawer= binding =[[id:...]]= SDD/ADR/Spec graph edges
+   and =[[file:...::#jd-...]]= / =[[file:...::Symbol]]= precision section, POO, or proof anchors.
+3. Mandatory =#+begin_invariant ... #+end_invariant= =OrgSpecialBlock= encapsulating constitutional
+   capability axioms, plus behavior-facing =Requirement:= + =Scenario:= subtrees.
+4. Mandatory Verification / Formal / Proof / Evidence section citing live repository artifacts,
+   disjoint =:FORMAL_SCOPE:= ownership, and zero =Wave-N= / =Phase N= LLM construction diaries.
+
+#+name: kontinuum-rfc-assertions
+#+begin_src scheme :org-contract
+(assert-org-element "rfc.id-prefix" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:ID" (prefix "kont-rfc-")))
+  (expect exactly 1)
+  (message "RFC root :ID: must use the kont-rfc- prefix")
+  (fix "set :ID: kont-rfc-NNNN on the RFC root headline"))
+
+(assert-org-element "rfc.jd-area-00-09" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:JD_AREA" "00-09"))
+  (expect exactly 1)
+  (message "Every RFC must belong to Johnny.Decimal Area 00-09 (:JD_AREA: 00-09) so kontinuum.johnny-decimal.v1 applies")
+  (fix "set :JD_AREA: 00-09 and place the RFC under docs/00-09-rfcs/01.NN-<slug>.org"))
+
+(assert-org-element "rfc.jd-id-01-category" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:JD_ID" (prefix "01.")))
+  (expect exactly 1)
+  (message "Every RFC must declare a canonical Category-01 Johnny.Decimal ID (:JD_ID: 01.NN matching RFC-00NN)")
+  (fix "set :JD_ID: 01.NN (e.g. 01.01 for RFC-0001, 01.05 for RFC-0005)"))
+
+(assert-org-element "rfc.sdd-kind-capability" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_KIND" "capability"))
+  (expect exactly 1)
+  (message "RFC root must declare :SDD_KIND: capability")
+  (fix "set :SDD_KIND: capability in the RFC root :PROPERTIES: drawer"))
+
+(assert-org-element "rfc.sdd-status-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_STATUS" (one-of "draft" "review" "accepted" "superseded")))
+  (expect exactly 1)
+  (message "RFC :SDD_STATUS: must be one of draft|review|accepted|superseded")
+  (fix "set :SDD_STATUS: to a closed-enum lifecycle value"))
+
+(assert-org-element "rfc.sdd-viewpoint-enum" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_VIEWPOINT"
+              (one-of "runtime" "kernel" "compiler" "memory"
+                      "protocol" "verification" "governance")))
+  (expect exactly 1)
+  (message "RFC :SDD_VIEWPOINT: must belong to the controlled 7-viewpoint taxonomy")
+  (fix "set :SDD_VIEWPOINT: to runtime|kernel|compiler|memory|protocol|verification|governance"))
+
+(assert-org-element "rfc.sdd-parent-id-edge" error
+  (bindings)
+  (org-elements headline (at scope)
+    (property "property:SDD_PARENT" (contains "[[id:")))
+  (expect exactly 1)
+  (message "RFC :SDD_PARENT: must carry a semantic [[id:...]] link")
+  (fix "set :SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]"))
+
+(assert-org-element "rfc.has-structured-sections" error
+  (bindings)
+  (org-elements headline (child-of scope))
+  (expect at-least 2)
+  (message "RFC must contain at least 2 direct structured child sections")
+  (fix "organize the RFC into Thesis/Motivation, Architecture/Axioms, Requirements, and Verification"))
+
+(assert-org-element "rfc.has-requirement-and-scenario" error
+  (bindings
+   (bind req
+     (org-elements headline (descendant-of scope)
+       (property "source-title" (contains "Requirement:")))))
+  (org-elements headline (descendant-of req)
+    (property "source-title" (contains "Scenario:")))
+  (expect at-least 1)
+  (message "RFC must specify at least one Requirement: heading with a nested Scenario:")
+  (fix "add a Requirement: <capability> heading containing at least one Scenario: child"))
+
+(assert-org-element "rfc.has-verification-evidence-link" error
+  (bindings
+   (bind verification
+     (org-elements headline (child-of scope)
+       (any-of (property "source-title" (contains "Verification"))
+               (property "source-title" (contains "Formal"))
+               (property "source-title" (contains "Proof"))
+               (property "source-title" (contains "Evidence"))
+               (property "source-title" (contains "Closure"))))))
+  (org-elements link (descendant-of verification))
+  (expect at-least 1)
+  (message "RFC Verification/Formal Proof section must cite at least one live repository [[file:...]] link")
+  (fix "add a direct Verification & Formal Proofs child section linking SysML, Lean 4, Quint, CBMC, or test fixtures"))
+
+(assert-org-element "rfc.no-wave-or-phase-headings" error
+  (bindings)
+  (org-elements headline (descendant-of scope)
+    (any-of (property "source-title" (contains "Wave-1"))
+            (property "source-title" (contains "Wave-2"))
+            (property "source-title" (contains "Wave-3"))
+            (property "source-title" (contains "Wave-4"))
+            (property "source-title" (contains "Wave-5"))
+            (property "source-title" (contains "Wave-6"))
+            (property "source-title" (contains "Wave-7"))
+            (property "source-title" (contains "Wave-8"))
+            (property "source-title" (contains "Wave-9"))
+            (property "source-title" (contains "Wave 1"))
+            (property "source-title" (contains "Wave 2"))
+            (property "source-title" (contains "Wave 3"))
+            (property "source-title" (contains "Phase 1"))
+            (property "source-title" (contains "Phase 2"))
+            (property "source-title" (contains "Phase 3"))
+            (property "source-title" (contains "Changelog"))
+            (property "source-title" (contains "Burndown"))))
+  (expect exactly 0)
+  (message "RFC must not contain chronological Wave-N/Phase-N/Burndown LLM construction diary headings")
+  (fix "state timeless capability axioms, invariants, and formal verification closure instead of implementation waves"))
+
+(assert-org-element "rfc.formal-scope-algebraic-lean-forbids-quint" error
+  (bindings)
+  (org-elements headline (at scope)
+    (all-of (property "property:FORMAL_SCOPE" "algebraic-lean")
+            (property "property:QUINT_SPEC" (non-empty))))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=algebraic-lean is owned by Lean 4; do not duplicate with :QUINT_SPEC:")
+  (fix "omit :QUINT_SPEC: or use hybrid-disjoint for an orthogonal concurrent protocol"))
+
+(assert-org-element "rfc.formal-scope-protocol-quint-forbids-lean" error
+  (bindings)
+  (org-elements headline (at scope)
+    (all-of (property "property:FORMAL_SCOPE" "protocol-quint")
+            (property "property:LEAN_PROOF" (non-empty))))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=protocol-quint is owned by Quint; do not duplicate with :LEAN_PROOF:")
+  (fix "omit :LEAN_PROOF: or use hybrid-disjoint for an orthogonal algebraic proof"))
+
+(assert-org-element "rfc.formal-scope-structural-sysml-forbids-lean-and-quint" error
+  (bindings)
+  (org-elements headline (at scope)
+    (all-of (property "property:FORMAL_SCOPE" "structural-sysml")
+            (any-of (property "property:LEAN_PROOF" (non-empty))
+                    (property "property:QUINT_SPEC" (non-empty)))))
+  (expect exactly 0)
+  (message "FORMAL_SCOPE=structural-sysml is owned by SysML v2 alone; omit :LEAN_PROOF: and :QUINT_SPEC:")
+  (fix "remove :LEAN_PROOF:/:QUINT_SPEC: or update :FORMAL_SCOPE:"))
+#+end_src

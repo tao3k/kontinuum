@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 13.01 OpenAI-Compatible Wire Protocol & Continuation-VM SDK Integration
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS user-guide
+
+* 13.01 OpenAI-Compatible Wire Protocol & Continuation-VM SDK Integration :user:guide:sdd:
+:PROPERTIES:
+:ID: kont-user-13-01-openai-wire-and-continuation-sdk
+:CUSTOM_ID: jd-13-01
+:JD_AREA: 10-19
+:JD_ID: 13.01
+:ARTIFACT_KIND: user-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.user-guide.v1
+:CONTRACT_REF: kontinuum.user-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:TARGET_PERSONA: app-developer
+:DEPLOYMENT_TOPOLOGY: single-host-profile
+:SETTLEMENT_FIXTURE: t/integration/http/sealed-openai-e2e-test.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_USER_SECTION :: [[file:../10-19-users/11.01-apple-silicon-workstation-bundle.org::#jd-11-01-30][11.01.30 Doctor Health Checks]]
+- PROFILE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- SETTLEMENT_GATE :: [[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]]
+:END:
+
+Kontinuum exposes an OpenAI-compatible HTTP and Server-Sent Events (SSE) wire
+surface backed by Continuation-VM session handles, First-Byte CSR Byte-DFA
+structured JSON decoding, and live =DynamicConfig= inspection. Wire compliance is
+settled continuously by
+[[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]]
+and [[file:../../runtime/residency/manifests/cli-serve-flags.json][cli-serve-flags.json]].
+
+** 13.01.10 Environment & Hardware Topology
+:PROPERTIES:
+:CUSTOM_ID: jd-13-01-10
+:END:
+
+#+begin_invariant
+OpenAI HTTP/SSE endpoints MUST preserve deterministic Continuation-VM prefix handles and First-Byte CSR Byte-DFA schema totality as verified end-to-end by t/integration/http/sealed-openai-e2e-test.ss.
+#+end_invariant
+
+Application developers target a single-host serving profile locally or over LAN
+using standard OpenAI Python/TypeScript SDKs:
+- *Zero-Re-Prefill Continuation Handles*: Multi-turn agent loops resume directly
+  from O(1) copy-on-write EMMU slab snapshots without resending prefix tokens.
+- *Byte-DFA Constrained Tool & Schema Decoding*: JSON Schema constraints compile
+  into pure-Scheme Byte-DFA token masks, guaranteeing 100% well-formed JSON tool
+  arguments on first emission.
+- *Live DynamicConfig Inspection*: Query active domain parameters via
+  =kontinuum config --domain= without restarting resident weights.
+
+** 13.01.20 Deployment & Execution Workflow
+:PROPERTIES:
+:CUSTOM_ID: jd-13-01-20
+:END:
+
+*** Starting a Developer Single-Host Profile
+
+#+name: jd-13-01-src-1
+#+begin_src sh
+kontinuum serve \
+  --model ./models/qwen4-35b-a3b \
+  --backend metal \
+  --linear-mode hybrid \
+  --kv-dtype fp16 \
+  --max-seq-len 32768 \
+  --port 8080
+#+end_src
+
+Inspect active serving and sampling configuration domains at any time:
+
+#+name: jd-13-01-src-2
+#+begin_src sh
+kontinuum config --domain inference
+#+end_src
+
+*** Structured JSON Schema & Session Integration
+
+#+name: jd-13-01-src-3
+#+begin_src json
+{
+  "model": "qwen4-35b-a3b",
+  "messages": [
+    { "role": "user", "content": "Summarize EMMU PackStore invariants in JSON." }
+  ],
+  "response_format": { "type": "json_object" },
+  "temperature": 0.0
+}
+#+end_src
+
+** 13.01.30 Verification & Doctor Health Checks
+:PROPERTIES:
+:CUSTOM_ID: jd-13-01-30
+:END:
+
+Verify local serving health via =kontinuum doctor= and confirm OpenAI wire
+compatibility against
+[[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]]:
+
+#+name: jd-13-01-src-4
+#+begin_src sh
+kontinuum doctor --backend metal
+kontinuum config --domain inference
+#+end_src
+

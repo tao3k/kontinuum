@@ -32,7 +32,7 @@ module dram_slab_pool_lifecycle_adversarial {
     poolMisses' = poolMisses,
   }
 
-  // Mutant 2: Trim DRAM pool while a background SMP async prefetch is actively reading slots (UAF).
+  // Mutant 2: Trim DRAM pool while a background fan-out async prefetch is actively reading slots (UAF).
   action buggyTrimWhileAsyncCopying: bool = all {
     SESS.exists(s => sessCopying.get(s)),
     allocatedSlots' = Set(),

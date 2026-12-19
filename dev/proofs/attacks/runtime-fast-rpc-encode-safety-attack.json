@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-fast-rpc-encode-safety",
+  "description": "Adversarial trace attempting OOB IDWR chosen-slot/confidence or short u64/u32 vector encoding",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "opcodeCount": 16,
+        "oobSlotOrShortVecAdmitted": false,
+        "encodeSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_oob_slot_or_short_vec",
+      "state": {
+        "opcodeCount": 16,
+        "oobSlotOrShortVecAdmitted": true,
+        "encodeSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

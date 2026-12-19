@@ -1,0 +1,37 @@
+{
+  "name": "global-shared-table-and-atomic-stats-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/global_shared_table_and_atomic_stats_safety_spec.qnt",
+  "main": "global_shared_table_and_atomic_stats_safety_spec",
+  "sources": [
+    "std/ops/atomic-cell-ops.ss",
+    "profiles/platforms/platform-profile.ss"
+  ],
+  "fault": {
+    "anchor": "lostIncrements' = if (lost) lostIncrements + 1 else lostIncrements,",
+    "mutant": "lostIncrements' = lostIncrements + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cow-gated-table-and-atomic-stats-corner",
+      "predicate": "cowEntries >= 2 and tableEntries >= 2 and atomicCounter >= 4 and peakWatermark >= 12 and lostIncrements == 0 and bucketCorruptions == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-lost-increments-or-bucket-corruption",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unlocked-stats-vector-rmw-lost-increment",
+      "traceFile": "dev/proofs/attacks/global-shared-table-and-atomic-stats-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

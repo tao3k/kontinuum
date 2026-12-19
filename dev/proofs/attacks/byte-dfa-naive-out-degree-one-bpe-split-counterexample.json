@@ -1,0 +1,26 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "byte-dfa-bpe-jump-refinement",
+  "kind": "optimization-refinement",
+  "property": "naive-byte-out-degree-one-jump-preserves-bpe-zero-ulp",
+  "leanTheorem": "Kontinuum.Challenge.C2ByteDfaBpeJump.byte_dfa_naive_out_degree_one_bpe_split_refuted",
+  "witness": {
+    "targetBytes": [97, 98],
+    "ambiguousVocabPieces": [[97], [98], [97, 98]],
+    "prefixFreeVocabPieces": [[97], [98]],
+    "scoreSingleA": 10,
+    "scoreMergedAB": 5,
+    "utf8TargetBytes": [233, 190, 152],
+    "utf8AmbiguousPieces": [[233, 190], [152], [233, 190, 152]]
+  },
+  "expected": {
+    "singletonTokenMaskRequired": true,
+    "ambiguousJumpLen": 0,
+    "prefixFreeJumpLen": 3
+  },
+  "actual": {
+    "naiveByteOutDegreeOneLegalCount": 2,
+    "naiveJumpEmittedTokens": [2],
+    "serialMaskedArgmaxTokens": [0, 1]
+  }
+}

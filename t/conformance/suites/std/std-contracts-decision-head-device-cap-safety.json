@@ -1,0 +1,36 @@
+{
+  "name": "std-contracts-decision-head-device-cap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_contracts_decision_head_device_cap_safety_spec.qnt",
+  "main": "std_contracts_decision_head_device_cap_safety_spec",
+  "sources": [
+    "std/contracts/decision-head-device-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (ab <= 0 or dc < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "op-lut-and-dock-corner",
+      "predicate": "gdnOpCount == 6 and devOpCount == 7 and allocBytes == 4096 and dispCount == 8 and capsSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unreg-or-bad-arg",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unreg-or-bad-arg",
+      "traceFile": "dev/proofs/attacks/std-contracts-decision-head-device-cap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

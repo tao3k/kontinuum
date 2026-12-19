@@ -1,0 +1,36 @@
+{
+  "name": "core-spec-sampler-oracle-contract-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/core_spec_sampler_oracle_contract_safety_spec.qnt",
+  "main": "core_spec_sampler_oracle_contract_safety_spec",
+  "sources": [
+    "models/oracles/core-spec-sampler-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (tok >= vSize or splits <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "spec-tree-splitk-and-deterministic-sampler-corner",
+      "predicate": "vocabSize >= 16 and allowedPopcount >= 6 and acceptedLen >= 2 and splitCount >= 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-short-mask-jagged-splitk-or-nan-temp-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "short-mask-jagged-splitk-or-nan-temperature-bypass",
+      "traceFile": "dev/proofs/attacks/core-spec-sampler-oracle-contract-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

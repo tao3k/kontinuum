@@ -1,0 +1,20 @@
+{
+  "profile-id": "grammar-catalog-default",
+  "default-grammar-id": "json-object",
+  "active-grammar-ids": [
+    "json-object",
+    "tool-call-json",
+    "plan-dsl",
+    "sexpr-code"
+  ],
+  "max-lr-states": 4096,
+  "max-productions": 1024,
+  "max-compile-ms": 50,
+  "min-seen-for-auto-synthesis": 2,
+  "cached-lr-step-max-us": 50,
+  "allow-meta-grammar-synthesis": true,
+  "require-spec-complete-for-r1-hard": true,
+  "require-bpe-roundtrip-for-r1-hard": true,
+  "turn-pin-grammar-snapshot": true,
+  "zero-hot-path-ipc": true
+}

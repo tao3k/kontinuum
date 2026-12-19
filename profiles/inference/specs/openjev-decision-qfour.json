@@ -1,0 +1,5 @@
+{
+  "profile-id": "openjev-4b-decision-q4",
+  "weight-dtype": "q4_0",
+  "checkpoint-file": "backbone-q4_0.gguf"
+}

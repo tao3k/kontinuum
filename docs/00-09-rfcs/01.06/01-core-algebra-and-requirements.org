@@ -1,0 +1,330 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.06 Part 1: Core ICS Algebra, Red-Team Falsifications (F1--F16), Requirements & Native EMUU-KV Closure (01.06.10--01.06.70)
+#+PROPERTY: header-args :eval never-export
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc-module
+
+** 01.06.10 Core Thesis: Scale-Free Zero-Loss Context Virtualization (Breaking Flat Window & Lossy Compression Shackles)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-10
+:END:
+
+#+begin_invariant
+Kontinuum's Inference Context System (ICS) obeys two constitutional extensions of the Core First Law (=54.02=):
+- *Constitutional Law 5 — Scale-Free Lossless =OrgContext × ISO GQL × C4= Virtualization & Minimal Sufficient Residency Law*: Inference context SHALL NEVER be bounded by hardcoded flat-window numbers (=1M/2M/3M= are concrete stress witnesses, not architectural caps) and SHALL NEVER destroy source provenance via lossy summarization. ALL inputs — Code, Markdown, Org, Excel/Tables, JSON, AND Streaming Prose — SHALL reside losslessly in an unbounded content-addressed =OrgContext= graph (=SharedOrgContext= + =ISO GQL= relationships + =C4= precedence order =LeanPoo.C4.VerifiedOrder=). Active Tier-1 GPU residency SHALL remain decoupled and strictly bounded as $O(W_{\text{SWA}} + K_{\text{active}}(Q) + \log |V_{\text{Org}}|)$, materializing ONLY the exact dual-channel (=ISO GQL + ASCENT= $\cup$ Pyramidal Centroid-Ball) working subgraph via =OrgContextRegionPlacement= optimal DP, with dormant regions held losslessly in Tier-3 =PackStore= rather than lossily compressed.
+- *Constitutional Law 6 — Non-Prefix Structural KV-Hit, $O(\text{blast\_radius})$ Causal Splice & Context-Decode Resonance Law*: KV cache hits SHALL NOT be restricted to contiguous 1D prefixes. ICS SHALL support five algebraically certified structural KV-hit triggers (C4 Prefix, C4-Orthogonal =Delta-RoPE= Relocation at =0%= prefix overlap and =0-ULP=, C4 Commutative Sibling Isomorphism, $O(\text{blast\_radius})$ Sub-Region Causal Diff Splice, and Cross-Session =<= 2 KiB= Lemma / =< 256 B= Trace-JIT Hits), isolate strict =0-ULP= from opt-in =measure-conserving-splice= fail-closed, and close the bidirectional =Context <-> Decode= resonance loop under strict hysteresis ($\theta_{\text{promote}} > \theta_{\text{fold}}$) and the Maxwell observer bound.
+#+end_invariant
+
+Conventional serving engines (=vLLM= Automatic Prefix Caching, =SGLang= RadixAttention, flat long-context APIs, and lossy summary compressors) remain trapped in a false dichotomy:
+1. *Flat 1D Window Bloat vs. Lossy Compression Dilemma*: Retaining raw flat sequences (=500K--3M+= tokens) explodes GPU memory, dilutes Softmax attention, and collapses prefix cache hits to =0%= on any mid-context edit or document reorder; conversely, lossy summarization/eviction permanently destroys exact facts, causal links, and relational edges!
+2. *Unordered Text-Tape Amnesia*: Treating structured artifacts (Code, Markdown, Org, Excel/Tables) and Streaming Prose alike as unordered flat character tapes forces $O(L_{\text{ctx}})$ scans instead of structured graph jumps.
+3. *Context-Blind Inference vs. Engine-Blind Agents*: Agent frameworks serialize structured graphs, tool outputs, and repository trees into opaque strings, hiding causality, mutability strata, and structural contracts from the inference engine.
+
+** 01.06.15 Twelve Mechanized Red-Team Falsifications of Naive Context Conjectures (F1--F12)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-15
+:END:
+
+Adversarial torture-testing of =RFC-0006= across three red-team rounds in Lean 4 ([[file:../../dev/proofs/lean/InferenceContextSystem/AdversarialFalsificationsAndAlgebraicClosure.lean][AdversarialFalsificationsAndAlgebraicClosure.lean]], [[file:../../dev/proofs/lean/InferenceContextSystem/CausalBranchingDilutionMvccAndParserClosure.lean][CausalBranchingDilutionMvccAndParserClosure.lean]], [[file:../../dev/proofs/lean/InferenceContextSystem/ScaleFreeOrgGqlJumpAndZeroLossClosure.lean][ScaleFreeOrgGqlJumpAndZeroLossClosure.lean]]) and Quint ([[file:../../dev/proofs/quint/inference-context-system/ics_adversarial_falsifications_spec.qnt][ics_adversarial_falsifications_spec.qnt]], [[file:../../dev/proofs/quint/inference-context-system/ics_causal_branching_mvcc_and_parser_spec.qnt][ics_causal_branching_mvcc_and_parser_spec.qnt]], [[file:../../dev/proofs/quint/inference-context-system/ics_scale_free_org_gql_jump_spec.qnt][ics_scale_free_org_gql_jump_spec.qnt]]) exposed *twelve concrete mathematical flaws* that would break =0-ULP=, lose prose recall, inflate indexing compute, or admit hallucinated graph triggers on real silicon if left unclosed:
+
+1. *Falsification F1 (=RED-NEG ICS-6=) — Anchor-to-Region =Delta-RoPE= Drift & =500K/3M= RoPE OOD Collapse*:
+   - *Flaw*: Relocating =[Anchor, Doc_B]= sequentially from $p_0 = 50\text{K}$ to $p_1 = 220\text{K}$ preserves intra-document offset $(p_1+i)-(p_1+j) = (p_0+i)-(p_0+j)$, *but strictly shifts the Anchor-to-Document RoPE distance* $(p_1+j)-a \neq (p_0+j)-a$ whenever $|Anchor| > 0$, breaking sequential =0-ULP=! Furthermore, assigning sequential raw coordinates up to =500K--3M= overflows native trained RoPE windows ($L_{\text{train}} = 128\text{K}$).
+   - *Airtight Closure (Theorem =ICS-5=)*: Separate *C4 Star-Causal Semantics* (=Mode 1A-Star=: every orthogonal =Stratum-1= region $R_k$ is prefilled at canonical origin $p_{\text{start}}(R_k) = |Anchor|$, keeping EVERY key coordinate $\le |Anchor| + \max |R_k| \ll L_{\text{train}}$ even across =300 x 10K = 3,000,000= tokens, preserving =100% 0-ULP= under arbitrary region reordering, and slashing prefill pair ops by *> 150x* from $O((\sum L_k)^2) \to O(\sum L_k^2)$!) from *Ordered Sequential Chains* (=Mode 0= strict prefix vs explicit opt-in =Mode 1B= =Delta-RoPE= causal splice).
+2. *Falsification F2 (=RED-NEG ICS-7=) — Fast-RoPE Wrapping Blowup of Axis-Aligned Boxes at =Super1024/Super32768=*:
+   - *Flaw*: Fast RoPE frequency planes ($\theta_m W \ge \pi/2$) complete multiple $360^\circ$ rotations inside a =1K= or =32K= super-block, inflating axis-aligned $[K_{\min}, K_{\max}]$ to giant symmetric hypercubes $[-r_m, +r_m]$ (exact =2x= squared-norm blowup on diagonal queries $\to$ =0%= pruning!).
+   - *Airtight Closure (Theorem =ICS-6=)*: Use a *Hybrid Frequency-Split Envelope*: exact rotation-invariant *2D Radial Norm* $\|q_m\|_2 \cdot \max_{t \in B} \|k_{t,m}\|_2$ on fast RoPE planes, intersected with *Hierarchical Centroid-Ball* ($\langle q, \mu_B \rangle + \|q\|_2 \rho_B$, parent $\rho_P = \max_c (\|\mu_c - \mu_P\|_2 + \rho_c)$) and Directed-Affine Box on slow-RoPE and =DeepSeek= =NoPE= semantic planes ($\min(\text{Box}, \text{CentroidBall}, \text{RadialNorm})$ remains =100% 0-ULP= sound!).
+3. *Falsification F3 (=RED-NEG ICS-8=) — Non-Commutativity of Deep-Layer =GDN= Recurrent Transitions*:
+   - *Flaw*: On hybrid =GDN= backbones (=OpenJEV-4B= =24xGDN=), state transitions $\Phi_B(\Phi_A(S))$ are strictly non-commutative ($\Phi_B \circ \Phi_A \neq \Phi_A \circ \Phi_B$), falsifying naive claims that reordered =[Doc_B, Doc_A]= yields bit-identical sequential =GDN= state!
+   - *Airtight Closure (Theorem =ICS-7=)*: Formalize exact associative *GDN Affine State-Transition Monoids* $(M_B, B_B)$ (`64 KiB/head` fixed size independent of $|Doc_B|$, $(M_1, B_1) \otimes (M_2, B_2) = (M_1 M_2, B_1 M_2 + B_2)$) for exact associative prefix scans and =Mode 1A-Star= multi-lane banked readout, while forbidding reordered sequential =GDN= =0-ULP= claims fail-closed.
+4. *Falsification F4 (=RED-NEG ICS-9=) — Cold-Tier Quantization Drift Under =strict-bit-zero-ulp=*:
+   - *Flaw*: Fetching =Q4=/=2-bit= quantized cold slabs introduces $\varepsilon_K, \varepsilon_V > 0$ drift and violates =strict-bit-zero-ulp=!
+   - *Airtight Closure (Theorem =ICS-8a=)*: Default =strict-bit-zero-ulp= fetches surviving hot slabs strictly from *lossless FP16 / exact MLA latent* Tier-3 =PackStore= extents (=~9.5 GiB= NVMe SSD for =500K= 5-Global-layer =Gemma-4=; =~45 GiB/node= across 4 nodes for =3M= lossless =DeepSeek= MLA — pennies per GB, =0= quantization error!), while =Q4=/=2-bit= cold codecs require explicit opt-in =measure-conserving-splice= with bounded $(\sum w_j)\varepsilon_V$ drift.
+5. *Falsification F5 (=RED-NEG ICS-10=) — Distributed =3M= Split-Brain Epochs & Arrival-Order FP32 Non-Associativity*:
+   - *Flaw*: Merging RDMA partial Softmax tiles $(m_s, \ell_s, O_s)$ from mixed epochs produces chimeric attention reads, and merging in arbitrary packet arrival order breaks IEEE-754 =0-ULP= reproducibility!
+   - *Airtight Closure (Theorem =ICS-8b=)*: Pin every distributed query to a sealed =(C4RootDigest, epoch)= snapshot (rejecting stale shards fail-closed) and reduce partial Softmax tiles strictly in canonical =C4 VerifiedOrder= shard index order regardless of network arrival permutation!
+6. *Falsification F6 (=RED-NEG ICS-11a/11b=) — =3M= Star-Causal Softmax Entropy Dilution (=Log-N= Collapse)*:
+   - *Flaw*: Even with =0= RoPE OOD under =Mode 1A-Star=, flat Softmax across =300= orthogonal =10K= regions adds $+299 \cdot Z_{\text{bg}}$ ($\ln 299 \approx +5.70\text{ nats}$) of background tail mass — drowning a needle =100x= stronger than any single background region down to =100 / 399 = 25.1% < 50%=!
+   - *Airtight Closure (Theorems =ICS-9a/9b=)*: Introduce explicitly typed *Two-Stage Thermodynamic Routing* (=star-causal-routed-top-m=: Stage-1 $O(\log L)$ pyramidal Top-$M$ hot-region routing + Stage-2 exact Softmax on `Stratum-0 ∪ Top-M`), locking denominator noise strictly to $(M-1)\cdot Z_{\text{bg}}$ (*100% independent of total corpus size $N$*: at $M=8$, needle concentration jumps from =25.1%= to =100/107 = 93.5%= regardless of whether $N=300$ or $N=10,000$!), while =flat-strict-zero-ulp= rejects any non-quarter-ULP-annihilated drop fail-closed (=0= silent approximation!).
+7. *Falsification F7 (=RED-NEG ICS-12a/12b=) — Cyclic Dependency Injection & Premature Multi-Agent =EMUU-KV= Slab Reclamation*:
+   - *Flaw*: Injecting a cyclic dependency =(A -> B -> A)= breaks =C4= causal well-foundedness (=SCC > 0=), and physically freeing a retired =Stratum-1= =EMUU-KV= slab while an active concurrent agent query still pins snapshot epoch $r \le e_{\text{retire}}$ causes dangling GPU/RDMA KV reads!
+   - *Airtight Closure (Theorems =ICS-10a..10d=)*: Enforce strict =C4= precedence ranking ($\text{rank}(u) < \text{rank}(v)$ on every edge $\implies$ global =SCC = 0=), persistent copy-on-write multi-agent MVCC snapshots (=0= cross-agent bleed, =0= write-write lock contention), and Epoch/QSBR physical slab reclamation ($\text{reclaimable}(s) \iff \forall r \in \text{ActiveReaders},\; e_{\text{retire}}(s) < r$, guaranteeing =0= dangling slab reads!).
+8. *Falsification F8 (=RED-NEG ICS-13a/13b/13c=) — Dynamic Parser Span Loss, Stale =ASCENT= Zombie Facts & BPE Cross-Seam Merge Drift*:
+   - *Flaw*: (a) A buggy dynamic =:gerbil-parser= plugin that drops or overlaps delimiter bytes breaks lossless round-trip bijection; (b) admitting an =ASCENT= =depends_on= edge from a retracted epoch resurrects zombie branches or injects cycles; and (c) naively caching adjacent structural atoms independently fails whenever a BPE merge crosses their byte seam ($\text{encode}(A \Vert B) \neq \text{encode}(A) \Vert \text{encode}(B)$), silently breaking =0-ULP=!
+   - *Airtight Closure (Theorems =ICS-11a/11b/11c=)*: Certify EVERY dynamically registered =:gerbil-parser= plugin against exact contiguous byte-span partition ($s_0 = 0,\; s_{i+1} = e_i,\; e_{n-1} = L \implies \sum (e_i - s_i) = L$), gate EVERY =ASCENT= relation by BOTH strict =C4= rank monotonicity (=SCC = 0=) AND epoch anti-zombie freshness ($e_{\text{fact}} \ge e_{\min}$), and require O(1) *BPE Merge-Free Seam Certification* ($(last(A), first(B)) \notin \text{MergeTable}$ or canonical structural boundary separator) before independent =0-ULP= structural atom KV mounting!
+9. *Falsification F9 (=RED-NEG ICS-14a/14b=) — Lossy Compression Fidelity Loss & Pure Symbolic =ISO GQL= Implicit Prose Miss Jumps*:
+   - *Flaw*: Lossy summarization permanently drops raw bytes and graph relationships (=RED-NEG ICS-14a=); conversely, storing everything in =OrgContext + ISO GQL= and jumping *exclusively* via symbolic =GQL= edges misses implicit/metaphorical streaming-prose references that have no explicit symbolic edge yet (=RED-NEG ICS-14b= False Negative recall)!
+   - *Airtight Closure (Theorems =ICS-12a, ICS-13a/13b=)*: Separate unbounded lossless =OrgContext + ISO GQL= storage ($100\%$ bytes & edges preserved for ANY $|V_{\text{Org}}| \in \mathbb{N}$) from bounded active GPU working set ($k_{\text{active}} \le k_{\text{cap}}$), and execute *Dual-Channel Graph Jump* (=ISO GQL + ASCENT= symbolic traversal $\cup$ $O(\log |V_{\text{Org}}|)$ Pyramidal Centroid-Ball semantic wake-up), writing newly awakened semantic links back as =C4=-rank-certified =RESONATED_WITH= =GQL= edges while strictly preserving =SCC = 0=!
+10. *Falsification F10 (=RED-NEG ICS-15a/15b=) — =ISO GQL= Text Match $\neq$ =EMUU-KV= Numerical Bit-Identity & Streaming-Prose Co-Reference Severing*:
+    - *Flaw*: A symbolic =ISO GQL= text hit CANNOT by itself certify physical =EMUU-KV= bit-identity (=RED-NEG ICS-15a=); furthermore, over-shredding streaming prose into isolated single sentences severs intra-paragraph pronoun co-reference (=RED-NEG ICS-15b=)!
+    - *Airtight Closure (Theorems =ICS-14a/14b=)*: Enforce the *Six-Guard Numerical KV Witness* (=gqlTextMatched=, =sameModelWeights=, =sameContextCut=, =sameC4Origin=, =bpeSeamCertified=, =discourseIntact=) before strict =0-ULP= mounting, and align streaming-prose =OrgContext= splits strictly on *Discourse-Subtree Boundaries* so every intra-block co-reference pair retains exact contiguous local causal attention!
+11. *Falsification F11 (=RED-NEG ICS-16=) — Heavy LLM-Extractor =GraphRAG= Tax Violating the Maxwell's Demon Observer Bound*:
+    - *Flaw*: Running an auxiliary extractor LLM to build =GQL= triples over every streaming prose turn consumes more compute than the KV/prefill savings it unlocks, strictly increasing net work (=RED-NEG ICS-16=)!
+    - *Airtight Closure (Theorems =ICS-15a/15b=)*: Enforce *Zero-LLM Tiered Indexing* (=extraLlmCalls = 0=: Tier-0 =< 50 us= =:gerbil-parser= CST + Tier-1 target-native =Super32= peak piggybacking + Tier-2 [[file:../../dev/proofs/lean/MarlinRetrievalReuse.lean::journal_after][Marlin journal_after]] dirty-cone incremental delta), strictly satisfying $C_{\text{obs}} < \Delta W_{\text{saved}}$!
+12. *Falsification F12 (=RED-NEG ICS-17a/17b=) — Ambiguous AST Auto-Repair & Hallucinated Model-Emitted GQL Triggers*:
+    - *Flaw*: Allowing the hot model to emit GQL/Org trigger backbones under =:gerbil-parser= =R1-Hard= eliminates extra Prefill and forces syntax delimiters at =0= DRAM cost, *but* (a) silently guessing one parse when $\ge 2$ ambiguous AST repairs exist corrupts relation topology (=RED-NEG ICS-17a=), and (b) even 100% syntactically valid triggers can reference hallucinated =:ID:=s, inject cycles, contradict =ASCENT=, or pollute primary output (=RED-NEG ICS-17b=)!
+    - *Airtight Closure (Theorems =ICS-16a/16b=)*: Enforce *Entropy-Gated Hot-Turn =R1=/AST Trigger Proposals* strictly under =Proposer != Endorser= in an isolated =Stratum-2= side-channel (folded immediately after indexing, =0= primary =0-ULP= contamination): AST repair admits ONLY unique deterministic minimal closures (=repairChoices <= 1=), and the Endorser verifies existential node =:ID:=s, =C4= rank monotonicity (=SCC = 0=), and =ASCENT= consistency while proving $C_{\text{backbone}} < C_{\text{cold\_prefill}} + C_{\text{backbone}}$ and $C_{\text{backbone}} < \Delta W_{\text{saved}}$!
+
+** 01.06.20 Strict Architectural Separation: Agent Context System vs. Inference Context System (ICS)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-20
+:END:
+
+Kontinuum enforces a strict two-system boundary mediated by ONE dual-maintained, zero-hardcoding, GPU-agnostic algebraic library (=Context-C4-IR=):
+
+| Architectural Plane | Ownership | Core Responsibilities | Prohibited Concerns |
+|---------------------+-----------+-----------------------+---------------------|
+| *Agent Context System* (=AI Agentic Lab=) | Agent Layer | Task goals, retrieval policy, Tool/MCP orchestration, user/multi-agent permissions, business memory selection | Direct GPU/Metal/EMUU slab management, RoPE physics, kernel dispatch |
+| *Shared Dual-Maintained Library* (=Context-C4-IR=) | Co-Maintained Pure Scheme POO/CLOS-MOP Library | =C4= graph atoms & partial-order edges, 3-Stratum lifecycle tags, bi-temporal =(vt, kt)= intervals, content hashes, structural contract handles, wire serialization | Zero GPU/FFI imports, zero natural-language word lists, zero model-specific constants |
+| *Inference Context System (=ICS=)* (=Kontinuum=) | Inference Engine (=runtime/residency= + =runtime/emmu-kv= + =runtime/decode=) | =C4= linearizer & =5=-mode =StructuralKvHitLattice.=, 3-level Pyramidal Super-Blocks (=500K= single-host & =2M--3M+= distributed), =EMUU-KV=/=GDN=/=MLA= physical residency, $O(\text{blast\_radius})$ splicing, and =Context <-> Decode= resonance | Zero agent workflow orchestration, zero prompt injection, zero business-domain heuristics |
+
+Because =Context-C4-IR= exposes algebraic strata rather than opaque text strings, =ICS= can deliver deep engine-level specializations for Agent workloads while remaining 100% domain-agnostic:
+- *Stratum-0 (=Anchored Immutable=, =suffix = true=)*: System contracts, tool schemas, immutable repository/corpus baselines — algebraically protected by [[file:../../dev/proofs/lean/C4ContextPrefix.lean::ancestor_emission][C4 ancestor_emission]] for zero-copy sharing across all agents, branches, and cluster nodes.
+- *Stratum-1 (=Causal Mutable Cone=)*: Bi-temporal tool outputs, edited files, and retrieved evidence regions carrying explicit read/write sets — supporting orthogonal =Delta-RoPE= relocation and $O(\text{blast\_radius})$ causal diff splicing.
+- *Stratum-2 (=Ephemeral Working / Reasoning=)*: Exploratory =<think>= traces and transient scratchpads — automatically folded via =RFC-0004= =ASCENT= fixpoint halting, $\mu_C^{(2)}$ post-softcap mass conservation, and Ternary =WY-Fold= reclamation.
+
+** 01.06.25 Unified Algebraic Backbone: =C4= Precedence Ordering, Global =SCC = 0=, =ASCENT= Relational Closure & Dynamic =:gerbil-parser= Ingestion
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-25
+:END:
+
+What separates Kontinuum's =ICS= from conventional context managers by multiple architectural generations is that *four algebraic pillars* — previously siloed across languages, databases, and serving engines — fuse into ONE unified runtime graph (=Context-C4-IR=):
+
+1. *=C4= Precedence List as the Causal Foundation (=Root -> Q -> A -> {Branch_1, Branch_2}=)*:
+   - Real reasoning and multi-turn interaction have strict *causal inheritance priority*: a user asks $Q$, the engine produces complete causal feedback $A$, and ONLY after $A$ settles can downstream derivations fork into independent branches $\{B_1, B_2, \dots\}$.
+   - Because =C4= computes a certified precedence list ([[file:../../dev/proofs/lean/C4ContextPrefix.lean::ancestor_emission][LeanPoo.C4.VerifiedOrder]]), every child branch automatically inherits =[Root, Q, A]= in exact causal order at zero copy (=Mode 0= ancestor reuse), while sibling branches $B_1, B_2$ remain causally orthogonal (=Mode 1A-Star= / =Mode 2= zero-interference parallel execution).
+2. *Global =SCC = 0= Acyclic Dependency Graph × =:gerbil-ascent= Relational Closure*:
+   - =Context-C4-IR= couples =C4= inheritance edges with =:gerbil-ascent= Datalog relations ([[file:../../runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge.ss::execute-thought-graph-ascent-cegar-step!][thought-graph-ascent-bridge.ss]]): =depends_on(child, parent)=, =answers(A, Q)=, =supersedes(new, old)=, and =contradicts(u, v)= stamped with 60-bit conformal provenance and bi-temporal lineage epochs.
+   - Every relation entering the graph MUST preserve strict =C4= precedence monotonicity ($\text{rank}(u) < \text{rank}(v) \implies \text{SCC} = 0$, Theorem =ICS-10a=) and clear the epoch retraction fence ($e_{\text{fact}} \ge e_{\min}$, Theorem =ICS-11b=). When =ASCENT= derives a contradiction or supersession, =ICS= walks =Cone+(culprit)= to retract ONLY affected descendants ($O(\text{blast\_radius})$) while preserving =100%= of orthogonal slabs!
+3. *Universal Lossless =OrgContext= Ingestion — Dynamic =:gerbil-parser= for 100% of Inputs (Structured Artifacts AND Streaming Prose)*:
+   - Code, Markdown, Org-mode, Excel/CSV tables, JSON, configs, AND *Streaming Prose* are ALL ingested into ONE lossless, ordered =OrgContext= store ([[file:../../dev/sysml/compiler/structural-context/shared-context.sysml::SharedOrgContext][SharedOrgContext]]) via Kontinuum's dynamic POO/CLOS-MOP =:gerbil-parser= plugin plane ([[file:../../runtime/epistemic-collapse/features/structural-grammar/registry.ss::GrammarCatalogRegistry.][GrammarCatalogRegistry.]], [[file:../../runtime/epistemic-collapse/features/structural-grammar/grammar-frontends.ss::derive-incremental-r0-cst-spans][grammar-frontends.ss]]) — ZERO hardcoded format whitelists!
+   - Even pure *Streaming Prose* decomposes cleanly into ordered =Org= Discourse-Subtree blocks (=* Turn/Topic -> ** Paragraph/Claim= linked by =FOLLOWS=, =ANSWERS=, =REFERS_TO=, =SUPERSEDES=, =CONTRADICTS=), preserving 100% lossless raw text and intra-block co-reference (=F10=):
+     - *Context Plane Win*: Editing one Markdown section, Org subtree, Excel row, source function, or prose claim invokes incremental CST diffing (=apply-span-edits/verified=) so ONLY its causal cone re-prefills while =99%+= of unchanged atoms stay =100%= KV hit!
+     - *Decode Plane (=TOKS= / =BPAT=) Win*: Because structural atoms retain their attached =:gerbil-parser= LR(1)/CST handles inside =Context-C4-IR=, Decode automatically arms =R0=/=R1= zero-entropy structural assembly and =M-Cone= compilation on structured generation — collapsing structural token entropy $H_t \to 0$ with ZERO prompt injection!
+4. *Dedicated Inference Algorithm =OrgGqlJumpMaterializer= (Reusing Native =ISO GQL= Parsing — Zero Parser Reinvention)*:
+   - *Strict Boundary (Rule 4d)*: =ICS= does *NOT* reinvent an =ISO GQL= (ISO/IEC 39075) parser; it directly consumes parsed =ISO GQL= queries and ordered =Marlin= projections ([[file:../../dev/proofs/lean/MarlinRetrievalReuse.lean::journal_after][MarlinRetrievalReuse.lean]]) already maintained in =AI Agentic Lab= / =:gerbil-parser=.
+   - *Inference-Physics Algorithm*: =OrgGqlJumpMaterializer= solves the three inference-specific physics problems that no general graph database solves:
+     1. *Zero-Miss Dual-Channel Graph Jump (=F9=)*: Fuses symbolic =ISO GQL + ASCENT= multi-hop traversal with $O(\log |V_{\text{Org}}|)$ Pyramidal Centroid-Ball semantic wake-up, writing newly awakened links back as =C4=-rank-certified =RESONATED_WITH= edges while preserving =SCC = 0=.
+     2. *Six-Guard Numerical =EMUU-KV= Binding (=F10=)*: Upgrades symbolic =ISO GQL= node hits into physically certified =EMUU-KV=/=GDN=/=MLA= mounts ONLY when all six witnesses hold (=gqlTextMatched=, =sameModelWeights=, =sameContextCut=, =sameC4Origin=, =bpeSeamCertified=, =discourseIntact=).
+     3. *Zero-LLM Tier-0 Base + Entropy-Gated Hot-Turn =R1=/AST Trigger Proposals (=F11--F12=)*: Maintains =OrgContext + ISO GQL + ASCENT= at `0` auxiliary LLM calls (`Tier-0` =:gerbil-parser= CST + `Tier-1` target-native =Super32= attention peaks + `Tier-2` =Marlin= =journal_after= dirty-cone deltas); ONLY on high-surprisal streaming-prose shifts may the already-hot target model emit a compact =R1-Hard=/unique-AST-repaired GQL trigger backbone in an isolated =Stratum-2= side-channel gated strictly by =Proposer != Endorser= (existential IDs + =SCC = 0= + =ASCENT= consistency).
+5. *Multi-Agent Concurrent MVCC Snapshots & Epoch/QSBR Zero-Dangling Slab Reclamation*:
+   - Multiple agents concurrently editing disjoint =Stratum-1= atoms atop an unbounded shared =Stratum-0= =OrgContext= execute on persistent copy-on-write MVCC snapshots (=0= cross-agent bleed, =0= write-write locks, Theorem =ICS-10c=), while retired physical =EMUU-KV= slabs are reclaimed strictly after every active GPU/RDMA reader epoch advances past $e_{\text{retire}}$ (Epoch/QSBR grace period, Theorem =ICS-10d=).
+
+** 01.06.30 Five-Mode Structural KV-Hit Lattice (Beyond Prefix-Only Caching)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-30
+:END:
+
+=ICS= replaces prefix-only KV lookup with a 5-mode =StructuralKvHitLattice.= where traditional prefix caching is merely degenerate =Mode 0=:
+
+| Hit Mode | Trigger Geometry | Prefix Overlap Required | Verify Track & Exactness Guarantee | Mechanism |
+|----------+------------------+-------------------------+------------------------------------+-----------|
+| *Mode 0*: =C4= Ancestor Prefix | Certified =suffix = true= ancestor chain | Contiguous prefix =[0..P)= | Default =strict-bit-zero-ulp= (=0-ULP= exact) | =C4 ancestor_emission= + =CrossTurnCartridge= live reuse |
+| *Mode 1A-Star*: =C4= Star-Causal Orthogonal Mount | Independent =C4=-orthogonal region ($R_k$ pinned at canonical origin $p_{\text{start}} = |Anchor|$) | *=0%= non-anchor prefix overlap* | Default =strict-bit-zero-ulp= (=0-ULP= exact wrt Star-Causal & =0= RoPE OOD up to =3M=!) | Star-causal block mask (attends strictly to =Stratum-0= + self) keeps every RoPE coordinate $\le |Anchor| + \max |R_k| \ll L_{\text{train}}$ and slashes prefill pair ops *> 150x*! |
+| *Mode 1B*: Opt-In Sequential Cross-Doc Splice | Cross-attending or sequentially relocated region ($p_0 \to p_1 \neq p_0$, =F1= / =F3=) | *=0%= prefix overlap* | Explicit opt-in =measure-conserving-splice= ($D_{\text{KL}} \le \delta$, bounded $\varepsilon_S$) | =Delta-RoPE= mount + sparse top-$\eta$ boundary recompute (Attn) or Affine Monoid $(M, B)$ + =Short-Conv1D= seam repair (=GDN=); strictly rejected under default =strict-bit-zero-ulp= |
+| *Mode 2*: =C4= Commutative Sibling Isomorphism | Reordered Star-Causal orthogonal regions =[Anchor, B, A]= vs =[Anchor, A, B]= | Only shared =Stratum-0= anchor | Default =strict-bit-zero-ulp= (=0-ULP= exact!) | Canonical content-hash sibling ordering + Mode 1A-Star pointer mount (=304K / 304K = 100%= hit vs =4K = 1.3%= prefix-only!) |
+| *Mode 3*: $O(\text{blast\_radius})$ Causal Diff Splice | Single atom mutated inside a =500K--3M= corpus | Unchanged sibling subtrees anywhere in graph | Strict on untouched prefix; opt-in =measure-conserving-splice= on downstream | =C4 transport_trace= + =bitemporal-cone-eval= retracts strictly affected cone; untouched slabs remain =100%= KV hit |
+| *Mode 4*: Cross-Session Capsule & Trace-JIT Hit | Relocatable reasoning/continuation motif | *=0%= prefix & =0%= doc overlap* | Local target GPU =0-ULP= verification | =<= 2 KiB= =EMUU= Lemma Capsule ($\mu_C^{(2)}$ + =WY-Fold=) & =< 256 B= Byzantine =Trace-JIT= frames |
+
+** 01.06.35 Formal Counter-Attack Against Mainstream Long-Context Literature (=F13--F16=)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-35
+:END:
+
+Every mainstream long-context paper family attempts to evade flat-context cost by attacking a symptom rather than upgrading the underlying context algebra. In [[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean][MainstreamContextParadigmRefutations.lean]] (=pigeonhole_nat=, Theorems =ICS-17a..17d=) and [[file:../../dev/proofs/quint/inference-context-system/ics_literature_counterattack_spec.qnt][ics_literature_counterattack_spec.qnt]] (=5/5= head-to-head refutation runs + =2,000= random traces), Kontinuum mechanically refutes *all four mainstream paradigms*:
+
+| Refutation | Mainstream Literature Paradigm & Representative Papers | Proven Mathematical Failure Wall | Kontinuum =Runtime.InferenceContext= Dominance |
+|------------+--------------------------------------------------------+----------------------------------+-------------------------------------------------|
+| *F13 (=REFUTE-LIT-1=)* | *Lossy Prompt & Soft-Token Compression*: =LLMLingua / LLMLingua-2=, =AutoCompressors=, =ICAE=, =Activation Beacon=, =Gist Tokens=, =xRAG=, =CEPE= | *Shannon Pigeonhole Cardinality Collapse* ([[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::refute_lit_1_lossy_compressor_forced_collision][refute_lit_1]]): ANY compressor mapping $A^N$ discrete states into $A^M$ ($M < N, A \ge 2$) *MUST* collide two distinct contexts $C_1 \neq C_2$, making exact symbol/contract/provenance recall mathematically impossible! | *Zero-Collision Lossless =OrgContext=* (Theorem =ICS-17a=): Retains 100% raw bytes & 100% =ISO GQL= relationships linearly $O(N)$ in Tier-3 =PackStore= (=0= collisions!), while active GPU working set stays bounded by $k_{\text{active}} \le k_{\text{cap}}$. |
+| *F14 (=REFUTE-LIT-2=)* | *Irreversible KV Eviction & Score Merging*: =H2O=, =StreamingLLM=, =SnapKV=, =PyramidKV=, =Scissorhands=, =KVzip=, =CaM=, =D2O= | *Non-Stationary Query-Shift Amnesia* ([[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::refute_lit_2_kv_eviction_amnesia_vs_kontinuum_zero_regret][refute_lit_2]]): Permanently deleting any quiet-past token ($\text{pastScore} < \theta_{\text{evict}}$) inflicts irreversible *0% recall* (=regret = futureScore > 0=) whenever a later multi-turn query shifts focus onto that token! | *Non-Destructive Tier-3 =PackStore= + Dual-Channel Jump* (Theorem =ICS-17b=): Dormant tokens demote non-destructively at =0= Tier-1 GPU cost and wake losslessly on query shift with *100% exact recall (=regret = 0=)*. |
+| *F15 (=REFUTE-LIT-3=)* | *Fixed-State "Context-in-Model / Context-in-Weights"*: =Infini-attention=, =TTT= (Test-Time Training), =Titans=, =Cartridges= (KV-to-LoRA distillation), pure-SSM compressive memory | *Capacity Saturation + Non-Subtractive Retraction Wall* ([[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::refute_lit_3a_context_in_model_fixed_capacity_saturates][refute_lit_3a]], [[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::theorem_ics_17c_discrete_mvcc_retraction_dominates_context_in_model][theorem_ics_17c]]): Fixed state of capacity $C$ MUST saturate/collide once $N > C$, AND retracting 1 contradicted fact forces full $O(N)$ re-training/replay or leaves permanent ghost weight interference! | *Discrete Copy-on-Write MVCC =OrgContext= + =ASCENT= =Cone+=* (Theorem =ICS-17c=): Uses GDN/Fast-Weight monoids ONLY inside bounded =Stratum-2= / local windows; authoritative =Stratum-0/1= retracts strictly $O(\text{blast\_radius}) \ll O(N)$ with *=0= ghost interference*. |
+| *F16 (=REFUTE-LIT-4=)* | *Flat 1D CXL / RDMA / NVMe KV Offloaders*: =Mooncake=, =CacheGen=, =InfiniGen=, =FlexGen=, =CXL-KV= disaggregated prefix pools | *Linear $O(L)$ CXL/PCIe Scan Wall + Prefix-Collapse Wall* ([[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::theorem_ics_17d_kontinuum_dominates_flat_cxl_transfer_and_reorder][theorem_ics_17d]], [[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean::refute_lit_4_concrete_cxl_120x_and_74x_dominance][refute_lit_4]]): Even infinite CXL capacity still streams $O(L)$ bytes per decode token (*> 120x* worse =BPAT= at =1M= vs =8K= active) AND collapses to *< 2%* hit on document reorder! | *Hardware-Adaptive Algebraic Virtual Memory*: Treats CXL/NVMe strictly as content-addressed Tier-3 =OrgContext=, streaming ONLY $O(K_{\text{active}}(Q))$ jumped blocks (*> 120x* less CXL traffic) with *100%* =Mode 1A-Star / Mode 2= reorder hit (*74x* higher than flat CXL)! |
+
+** 01.06.40 Scale-Free Pyramidal Residency (Single-Host Workstation to Distributed Cluster, Stress-Witnessed at 500K--3M+)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-40
+:END:
+
+To serve unbounded lossless =OrgContext= graphs affordably on a single =32 GiB= workstation (e.g., stress-witnessed at =500K= tokens on hybrid =25xSWA(1024) + 5xGlobal= =Gemma-4-26B-A4B= or =24xGDN + 8xAttn= =OpenJEV-4B=) and scale horizontally across distributed clusters (e.g., stress-witnessed at =3M+= tokens on =DeepSeek= MLA / MoE nodes) without linear =BPAT= blowup or lossy compression:
+
+1. *Hybrid Frequency-Split 3-Level Pyramidal Super-Block Index (=Super32 -> Super1024 -> Super32768=)*:
+   - Fast RoPE frequency planes ($\theta_m W \ge \pi/2$) store exact rotation-invariant 2D radial norms $r_{B,m}^{\max} = \max_{t \in B} \|k_{t,m}\|_2$ merged by $\max(r_A, r_B)$, curing axis-aligned box blowup (=F2=).
+   - Slow RoPE & =DeepSeek= =NoPE= semantic planes store BOTH coordinatewise $[K_{\min}, K_{\max}]$ boxes AND *Hierarchical Centroid-Balls* $(\mu_B, \rho_B)$ ($\rho_P = \max_c (\|\mu_c - \mu_P\|_2 + \rho_c)$), taking $\min(\text{Box}, \text{CentroidBall}, \text{RadialNorm})$ for =100% 0-ULP= zero-false-skip pruning while collapsing =3,000,000=-token checks from =93,750= flat scans to =732= (*=> 128x= lower observer cost*).
+2. *Model-Blind Three-Tier Physical Residency, Lossless Strict Cold Tier & Optimal Page Placement*:
+   - *Tier-1 (Hot GPU HBM/UMA)*: Constant $O(1)$ =SWA= rings + bounded $K_{\text{active}}$ Global hot pages + Pyramidal envelope metadata ($\text{Tier1}(500\text{K}) < 512\text{ MiB}$, $\text{Tier1}(3\text{M}) < 1\text{ GiB}$ for hybrid SWA+Global, *> 120x smaller* than naive =57.2 GiB= flat FP16 KV!).
+   - *Tier-2 (Host DRAM / Compressed Latent Pool)*: Lossless =DeepSeek= MLA latent vectors $c_t^{\text{KV}}$, =C4= shared parent regions, and (strictly under opt-in =measure-conserving-splice=, =F4=) quantized cold =EMUU= slabs (=emmu-slab-quant-codecs.ss=).
+   - *Tier-3 (16 KiB Page-Aligned =mmap= Content-Addressed =PackStore= & Distributed C4 Shards)*: Complete lossless FP16/MLA =500K--3M+= cold history (=~9.5 GiB= NVMe for 500K 5-Global-layer =Gemma-4=; =~45 GiB/node= across 4 nodes for 3M lossless =DeepSeek= MLA!), =GDN= Affine Monoid $(M, B)$ & =Ternary WY-Fold= capsules, and region-aligned cluster shards routed via [[file:../40-49-specs/48.01-distributed-federation-epp-and-cartridge-mesh.org][48.01 Cluster EPP]] + =PeerDirectStoreEpilogue.= with sealed =(C4RootDigest, epoch)= snapshots reduced strictly in canonical =C4 VerifiedOrder= (=F5=).
+   - Placement across Tier-1/2/3 is computed by [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean::optimum][OrgContextRegionPlacement]] optimal DP under strict page budget $B$ (zero hardcoded eviction heuristics).
+3. *Bidirectional =Context <-> Decode= Resonance Loop*:
+   - *Context $\to$ Decode*: Mounted =C4= regions arm =StructuralConeCompiler.= (=M-Cone=/=R1= zero-entropy assembly), context-scoped =SuffixTree= + =TraceJitWaveBridge.= macro-drafts, and dynamically scoped =ModelEmbeddingQuotientNormalizer.= (zero hardcoded words).
+   - *Decode $\to$ Context*: Live =Super32= survival bitmaps, attention mass, and =ASCENT= signals promote hot regions and measure-conserving-fold cold regions strictly through a deadband hysteresis gate ($\theta_{\text{promote}} > \theta_{\text{fold}}$) that provably eliminates promotion/eviction thrashing.
+
+** 01.06.50 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-50
+:END:
+
+*** Requirement: Strict Agent-Engine Separation via Dual-Maintained =Context-C4-IR=
+:PROPERTIES:
+:ID: kont-rfc-0006-req-1
+:REQ_ID: REQ-RFC-0006-1
+:END:
+
+The shared =Context-C4-IR= library SHALL represent context strictly as zero-hardcoding =C4=-certified POO/CLOS-MOP graphs with 3 lifecycle strata (=Stratum-0/1/2=), bi-temporal =(vt, kt)= intervals, and zero GPU/FFI or agent-workflow dependencies, guaranteeing =agentLeakCount == 0= across the Agent $\leftrightarrow$ =ICS= boundary.
+
+**** Scenario: Serving Multi-Agent Shared Corpus Without Engine-Side Agent Coupling
+- WHEN an external Agent Context System submits a =C4= context graph pinning a =200K=-token =Stratum-0= corpus and two mutable =Stratum-1= tool-result regions
+- THEN =ICS= SHALL linearize the graph via =C4 VerifiedOrder=, mount shared =Stratum-0= slabs zero-copy, and reject any incompatible diamond or unauthorized anchor mutation fail-closed without importing agent orchestration logic.
+
+*** Requirement: Five-Mode Non-Prefix Structural KV-Hit Lattice & Strict =0-ULP= Isolation
+:PROPERTIES:
+:ID: kont-rfc-0006-req-2
+:REQ_ID: REQ-RFC-0006-2
+:END:
+
+=ICS= SHALL admit non-prefix =C4=-orthogonal =Delta-RoPE= relocations (=Mode 1A=) and commutative sibling reorderings (=Mode 2=) under default =strict-bit-zero-ulp= with exact relative-offset invariance $(p_1+i)-(p_1+j)=(p_0+i)-(p_0+j)$, SHALL reject non-orthogonal cross-attending relocations (=RED-NEG ICS-2=) and mismatched =Stratum-0= anchors (=RED-NEG ICS-3=) fail-closed under =strict-bit-zero-ulp=, and SHALL admit cross-attending splices (=Mode 1B=) strictly under explicit opt-in =measure-conserving-splice= within $D_{\text{KL}} \le \delta$.
+
+**** Scenario: Reordered =304K= Multi-Document Request Achieves =100%= Structural KV Hit at =0%= Non-Anchor Prefix Overlap
+- WHEN Request 1 materializes =[Anchor(4K), Doc_A(100K), Doc_B(200K)]= and Request 2 submits =[Anchor(4K), Doc_B(200K), Doc_A(100K)]= as =C4=-orthogonal regions while an adversarial probe attempts to relocate a cross-attending region under =strict-bit-zero-ulp=
+- THEN =ICS= SHALL hit all =304,096= tokens (=74.2x= above =4,096=-token prefix-only hit) at =0= re-prefill tokens and strict =0-ULP=, while rejecting the cross-attending strict probe fail-closed.
+
+*** Requirement: Pyramidal =Super32 -> Super1024 -> Super32768= Soundness for =500K= Single-Host & =2M--3M+= Distributed Contexts
+:PROPERTIES:
+:ID: kont-rfc-0006-req-3
+:REQ_ID: REQ-RFC-0006-3
+:END:
+
+=ICS= SHALL aggregate parent super-block directed-affine envelopes strictly by exact coordinatewise $\min/\max$ (never mean pooling, =RED-NEG ICS-1=), SHALL bound Tier-1 GPU residency to $O(W_{\text{SWA}} + K_{\text{active}} + L_{\text{ctx}}/32)$ (=< 512 MiB= at =500K= and =< 1 GiB= at =3M= on hybrid SWA+Global models), and SHALL evaluate $\le O(s \cdot \log L_{\text{ctx}})$ envelopes per decode wave.
+
+**** Scenario: Scaling Hybrid SWA+Global Context From =500K= Single-Host to =3,000,000= Distributed Within Bounded Tier-1 RAM
+- WHEN a hybrid =25xSWA(1024) + 5xGlobal= model scales from =500K= single-host to =3,000,000= distributed tokens with $s_2 = 4$ surviving =Super32768= blocks and $s_1 = 16$ surviving =Super1024= blocks
+- THEN Tier-1 GPU residency SHALL remain strictly =< 1 GiB= (vs =57.2 GiB= naive flat KV at =500K=), envelope evaluations SHALL collapse from =93,750= to =732= (*=> 128x= reduction*), and every skipped block SHALL provably preserve =0-ULP= exactness.
+
+*** Requirement: Closed-Loop =Context <-> Decode= Resonance Under Strict Hysteresis
+:PROPERTIES:
+:ID: kont-rfc-0006-req-4
+:REQ_ID: REQ-RFC-0006-4
+:END:
+
+Decode-to-Context residency feedback SHALL enforce strict deadband hysteresis ($\theta_{\text{promote}} > \theta_{\text{fold}}$, =RED-NEG ICS-5=), ensuring zero flip-flop promotion/folding thrash while satisfying the Maxwell's Demon observer cost guard across all resonance actions.
+
+**** Scenario: Mid-Band Attention Heat Preserves Residency Tier Without Thrashing
+- WHEN a warm Tier-2 =C4= region reports Decode attention heat inside $(\theta_{\text{fold}}, \theta_{\text{promote}})$
+- THEN =ICS= SHALL retain its current residency tier with zero Tier-1/Tier-3 churn, promoting only at $\ge \theta_{\text{promote}}$ and measure-conserving-folding only at $\le \theta_{\text{fold}}$.
+
+*** Requirement: Two-Stage Thermodynamic Anti-Dilution Routing at =3M= Tokens (=F6=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-5
+:REQ_ID: REQ-RFC-0006-5
+:END:
+
+=ICS= SHALL prevent =Log-N= Softmax entropy dilution across multi-million-token orthogonal corpora via explicitly typed *Two-Stage Thermodynamic Routing* (=star-causal-routed-top-m=: Stage-1 pyramidal Top-$M$ hot-region routing + Stage-2 exact Softmax), guaranteeing denominator background noise bounded strictly by $(M-1)\cdot Z_{\text{bg}}$ independent of total corpus size $N$, while =flat-strict-zero-ulp= SHALL reject any non-quarter-ULP-annihilated drop fail-closed.
+
+**** Scenario: =300 x 10K (3M)= Needle Preserves => 93%= Concentration Under Top-8 Routing
+- WHEN a =3,000,000=-token Star-Causal corpus (=300= orthogonal =10K= regions) contains one relevant region with $Z^* = 100 \cdot Z_{\text{bg}}$
+- THEN =star-causal-routed-top-m= ($M=8$) SHALL preserve peak attention share at =100 / 107 = 93.5%= (vs =25.1%= under flat Softmax), while any attempt to silently drop non-annihilated regions under =flat-strict-zero-ulp= SHALL be rejected fail-closed.
+
+*** Requirement: =C4= Causal Answer-Feedback Branching, Global =SCC = 0= & Multi-Agent MVCC/QSBR (=F7=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-6
+:REQ_ID: REQ-RFC-0006-6
+:END:
+
+=ICS= SHALL enforce strict =C4= precedence ordering (=Root -> Q -> A -> {Branch_1, Branch_2}=) with global =SCC = 0= acyclicity (rejecting any cycle fail-closed), isolate concurrent multi-agent =Stratum-1= commits via persistent copy-on-write MVCC snapshots, and gate physical =EMUU-KV= slab reclamation strictly behind Epoch/QSBR grace periods ($\forall r \in \text{ActiveReaders},\; e_{\text{retire}} < r$).
+
+**** Scenario: Concurrent Multi-Agent Branching With Zero Bleed & Zero Dangling Slabs
+- WHEN Agent 1 and Agent 2 concurrently fork =Branch_1= and =Branch_2= from settled =[Root, Q, A]= and mutate disjoint =Stratum-1= atoms while an active reader still pins epoch $e_1$
+- THEN both branches SHALL share =[Root, Q, A]= zero-copy with =0= cross-agent visibility bleed, any cyclic edge injection SHALL fail closed, and retired slabs from $e_1$ SHALL defer physical reclamation until all active reader epochs strictly exceed $e_1$.
+
+*** Requirement: Dynamic =:gerbil-parser= Structural Ingestion, BPE Seam Certification & =ASCENT= Closure (=F8=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-7
+:REQ_ID: REQ-RFC-0006-7
+:END:
+
+=ICS= SHALL allow arbitrary runtime-attached POO/CLOS-MOP =:gerbil-parser= plugins (Code, Markdown, Org, Excel/Tables, JSON, or synthesized grammars — zero hardcoded format whitelist) to lower structured inputs into =Context-C4-IR= atoms ONLY when certified for exact contiguous byte-span conservation and BPE merge-free boundaries, and SHALL gate =ASCENT= relational derivations by strict =C4= rank monotonicity (=SCC = 0=) and epoch anti-zombie freshness.
+
+**** Scenario: Dynamically Attached Tabular/Org/Markdown Plugins Lower Losslessly Into =ICS= & =Decode=
+- WHEN a runtime-registered =:gerbil-parser= plugin parses a structured Org/Markdown/Excel payload into contiguous BPE-seam-certified atoms while an adversarial plugin emits gapped spans or a cross-seam BPE merge and an =ASCENT= rule emits a stale-epoch dependency
+- THEN the valid structural atoms SHALL mount as content-addressed =C4= nodes (arming both sub-file KV hits and Decode =R0=/=R1= structural acceleration), while the lossy span, uncertified BPE seam, and stale/cyclic =ASCENT= edge SHALL ALL fail closed.
+
+*** Requirement: Scale-Free Zero-Loss =OrgContext= Virtualization & Dual-Channel =OrgGqlJumpMaterializer= (=F9=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-8
+:REQ_ID: REQ-RFC-0006-8
+:END:
+
+=ICS= SHALL decouple unbounded lossless =OrgContext + ISO GQL= storage ($100\%$ raw bytes and $100\%$ relationships preserved across structured artifacts and streaming prose) from bounded active GPU residency ($k_{\text{active}} \le k_{\text{cap}}$ independent of $|V_{\text{Org}}|$), SHALL reuse native =AI Agentic Lab= / =:gerbil-parser= =ISO GQL= parsing without reinvention, and SHALL fuse symbolic =ISO GQL + ASCENT= traversal with Pyramidal semantic wake-up plus =C4=-rank-certified =RESONATED_WITH= edge writeback preserving global =SCC = 0=.
+
+**** Scenario: Implicit Streaming-Prose Reference Awakened by Pyramidal Envelope & Materialized Into =ISO GQL=
+- WHEN a streaming-prose query references an earlier =OrgContext= claim implicitly with no pre-existing symbolic =GQL= edge
+- THEN =OrgGqlJumpMaterializer= SHALL catch the node via Pyramidal semantic wake-up (`0` recall loss), mount strictly the bounded active subgraph ($k_{\text{active}} \le k_{\text{cap}}$), and write back a =C4=-rank-certified =RESONATED_WITH= edge while rejecting any cycle-inducing writeback fail-closed.
+
+*** Requirement: Six-Guard =GQL=-to-=EMUU-KV= Numerical Binding, Discourse Coherence & Zero-LLM Indexing (=F10--F11=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-9
+:REQ_ID: REQ-RFC-0006-9
+:END:
+
+Strict =0-ULP= mounting of any =ISO GQL=-jumped =OrgContext= node SHALL require all six witnesses (=gqlTextMatched=, =sameModelWeights=, =sameContextCut=, =sameC4Origin=, =bpeSeamCertified=, =discourseIntact=), streaming prose SHALL split strictly on Discourse-Subtree boundaries preserving intra-block co-reference, and graph maintenance SHALL execute at =0= auxiliary LLM calls strictly inside the =54.02= Maxwell net-gain bound.
+
+**** Scenario: Uncertified =GQL= Text Hit, Mid-Paragraph Cut & Heavy =GraphRAG= Tax Rejected Fail-Closed
+- WHEN an adversarial trace attempts strict =0-ULP= KV mount on a =GQL= text hit with mismatched =C4= origin, attempts to split streaming prose mid-co-reference, or attempts auxiliary LLM extraction exceeding saved compute
+- THEN ALL three adversarial paths SHALL fail closed, preserving =100%= numerical exactness, discourse coherence, and positive Maxwell net compute gain.
+
+*** Requirement: Entropy-Gated Hot-Turn =R1=/AST Trigger Proposals Under =Proposer != Endorser= (=F12=)
+:PROPERTIES:
+:ID: kont-rfc-0006-req-10
+:REQ_ID: REQ-RFC-0006-10
+:END:
+
+On high-surprisal streaming-prose shifts, the already-hot target model MAY emit a compact =R1-Hard=/AST-guided GQL trigger backbone in an isolated =Stratum-2= side-channel (=0= extra prefill, =0= DRAM syntax delimiters); AST repair SHALL admit ONLY unique deterministic minimal closures (=repairChoices <= 1=), and the Endorser SHALL verify existential =:ID:=s, =C4= =SCC = 0= rank monotonicity, =ASCENT= consistency, and primary-response =0-ULP= isolation before committing any proposed edge.
+
+**** Scenario: Unique Missing-Paren Closure Endorsed While Ambiguous AST Repair & Hallucinated =:ID:= Fail Closed
+- WHEN a hot-turn streaming-prose trigger misses one unique closing parenthesis (=repairChoices = 1=) with valid existing endpoints vs. adversarial triggers with ambiguous repairs (=repairChoices >= 2=), hallucinated =:ID:=s, or cycle edges
+- THEN the unique-repair valid proposal SHALL be endorsed into =ISO GQL= with =0= primary-stream contamination, while all ambiguous, hallucinated, and cyclic proposals SHALL fail closed.
+
+** 01.06.60 Four-Layer Formal Proofs & Verification Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-60
+:END:
+
+- *SysML v2 Structural & Requirement Contract* ([[file:../../dev/sysml/compiler/structural-context/inference-context-system.sysml][KontinuumInferenceContextSystem]]): Formalizes =REQ-ICS-1= through =REQ-ICS-14= across =ContextC4AlgebraLibrary=, =StructuralKvHitLattice=, =PyramidalSuperBlockIndex=, =MultiTierResidencyAllocator=, =ContextDecodeResonanceBus=, =DynamicParserPluginBridge=, =CausalAscentMvccEngine=, =OrgGqlJumpMaterializer=, and =SiliconPyramidalBridge=.
+- *Lean 4 Constructive Proofs (=7= modular files, =2,468 LOC= total, =0 sorry=, =0 axiom=, =-DwarningAsError=true=)*:
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/CertifiedContextAlgebraAndStructuralKvHitSafety.lean][CertifiedContextAlgebraAndStructuralKvHitSafety.lean]] (=305 LOC=): Proves Theorems =ICS-1a/1b/1c= (pyramidal =min/max= envelope monotonicity across multi-coordinate vectors & =93,750 -> 732= sub-linear stress scan), Theorems =ICS-2a/2b/2c= (=Delta-RoPE= relative-offset invariance & =74.2x= structural KV-hit dominance over prefix-only caching), Theorem =ICS-3= (parametric bounded Tier-1 residency witness), Theorem =ICS-4= (strict resonance deadband hysteresis), and red-team falsifications (=[RED-NEG ICS-1..5]=).
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/AdversarialFalsificationsAndAlgebraicClosure.lean][AdversarialFalsificationsAndAlgebraicClosure.lean]] (=255 LOC=): Proves Round-1 falsifications & closures (=F1--F5=, Theorems =ICS-5..ICS-8b= + =[RED-NEG ICS-6..10]=): Anchor-distance sequential drift & Star-Causal zero-OOD / *> 150x* prefill reduction; RoPE box blowup vs 2D radial norm & hierarchical Centroid-Ball intersection soundness; =GDN= Affine State-Transition Monoid associativity & non-commutativity; lossless FP16/MLA Tier-3 strict track isolation; and sealed-epoch canonical =C4 VerifiedOrder= distributed reduction.
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/CausalBranchingDilutionMvccAndParserClosure.lean][CausalBranchingDilutionMvccAndParserClosure.lean]] (=380 LOC=): Proves Round-2 falsifications & unified synthesis (=F6--F8=, Theorems =ICS-9a..11c= + =[RED-NEG ICS-11a..13c]=): Multi-region Softmax dilution vs scale-invariant Two-Stage Top-$M$ Thermodynamic Routing & quarter-ULP track honesty; =C4= precedence rank $\implies$ global =SCC = 0= & causal answer-feedback branching (=Root -> Q -> A -> {Branch_1, Branch_2}=); multi-agent concurrent MVCC zero-bleed & Epoch/QSBR zero-dangling-slab reclamation; dynamic =:gerbil-parser= contiguous byte-span conservation; epoch-fenced =SCC = 0= =ASCENT= relational closure; and BPE merge-free seam certification.
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/ScaleFreeOrgGqlJumpAndZeroLossClosure.lean][ScaleFreeOrgGqlJumpAndZeroLossClosure.lean]] (=345 LOC=): Proves Round-3 scale-free virtualization, =OrgGqlJumpMaterializer=, and hot-turn =R1=/AST trigger endorsement (=F9--F12=, Theorems =ICS-12a..16b= + =[RED-NEG ICS-14a..17b]=): Unbounded lossless =OrgContext + ISO GQL= vs strictly decoupled bounded GPU working set ($k_{\text{active}} \le k_{\text{cap}}$ for ALL $|V_{\text{Org}}| \in \mathbb{N}$); Dual-Channel Jump & =RESONATED_WITH= writeback preserving =SCC = 0=; Six-Guard Numerical =EMUU-KV= Witness & Discourse-Subtree co-reference preservation; Zero-LLM Maxwell-bounded incremental indexing; and =Proposer != Endorser= unique-AST-repair hot-turn trigger closure.
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/MainstreamContextParadigmRefutations.lean][MainstreamContextParadigmRefutations.lean]] (=214 LOC=): Constructive finite Pigeonhole (=pigeonhole_nat=) counter-attack refuting all four mainstream long-context literature paradigms (=F13--F16=, =[REFUTE-LIT-1..4]=, Theorems =ICS-17a..17d=): lossy token/soft-token compression collision impossibility, irreversible KV eviction query-shift amnesia, fixed-state Context-in-Model capacity saturation & non-subtractive retraction wall, and flat 1D CXL/RDMA $O(L)$ decode-scan & reorder prefix-collapse walls!
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/RuntimeLatticePyramidalAndResonanceBridge.lean][RuntimeLatticePyramidalAndResonanceBridge.lean]] (=450 LOC=): Proves live runtime lattice, hybrid 3-level pyramidal zero-false-skip soundness, wait-free CAS-COW resonance bus framing, and sealed shard verification (=13= theorems incl. =[RED-NEG 71..75]=).
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/ScaleFreeRuntimeMaterializerBridge.lean][ScaleFreeRuntimeMaterializerBridge.lean]] (=519 LOC=): Proves 8-part ICS =C4= plane linearization, wait-free CAS-COW MVCC + QSBR, dynamic parser spans, Six-Guard witness, and =F12= =Proposer != Endorser= frame closure (=12= theorems incl. =[RED-NEG 76..80]=).
+  - Upstream algebraic foundations unified by =RFC-0006=: [[file:../../dev/proofs/lean/C4ContextPrefix.lean][C4ContextPrefix.lean]] (=ancestor_emission=, =transport_trace=, =reuseOrder=), [[file:../../dev/proofs/lean/OrgContextRegionPlacement.lean][OrgContextRegionPlacement.lean]] (=lower_bound= & =attainable=), and [[file:../../dev/proofs/lean/MarlinRetrievalReuse.lean][MarlinRetrievalReuse.lean]] (=journal_after= & =bounded_view=).
+- *Quint Temporal Model Checking & Adversarial Red-Team Suite (=5= modular specs, =1,615 LOC= total, =34/34= tests, =10,000= random traces / =250,000= transitions, =0= violations)*:
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_structural_kv_hit_and_pyramidal_residency.qnt][ics_structural_kv_hit_and_pyramidal_residency.qnt]] (=360 LOC=): Verifies =6= global safety invariants across =8 / 8= positive & =[NEG-CAUGHT ICS-1..5]= traces plus =2,000= randomized temporal simulations (=50,000= transitions, =0= violations).
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_adversarial_falsifications_spec.qnt][ics_adversarial_falsifications_spec.qnt]] (=259 LOC=): Verifies =5= adversarial invariants across =5 / 5= =[NEG-CAUGHT ICS-6..10]= red-team traces plus =2,000= randomized temporal simulations (=50,000= transitions, =0= violations).
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_causal_branching_mvcc_and_parser_spec.qnt][ics_causal_branching_mvcc_and_parser_spec.qnt]] (=436 LOC=): Verifies =5= Round-2 safety invariants across =7 / 7= positive & =[NEG-CAUGHT ICS-11, 12a, 12b, 13a, 13b, 13c]= red-team traces plus =2,000= randomized temporal simulations (=50,000= transitions, =0= violations).
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_scale_free_org_gql_jump_spec.qnt][ics_scale_free_org_gql_jump_spec.qnt]] (=366 LOC=): Verifies =5= Round-3 scale-free & =F12= hot-trigger invariants across =9 / 9= positive & =[NEG-CAUGHT ICS-14a..17b]= red-team traces plus =2,000= randomized temporal simulations (=50,000= transitions, =0= violations).
+  - [[file:../../dev/proofs/quint/inference-context-system/ics_literature_counterattack_spec.qnt][ics_literature_counterattack_spec.qnt]] (=194 LOC=): Verifies head-to-head dominance over all =4= mainstream literature paradigms (=F13--F16=, =5 / 5= refutation runs + =2,000= random traces / =50,000= transitions, =0= violations).
+- *Standalone Pure-Scheme POO/CLOS-MOP Runtime Module (=Runtime.InferenceContext=, =25= modular files, =<= 417 LOC= each, =0= C/FFI, =0= =Any=, =0= top-level mutation)*:
+  - Core package: [[file:../../runtime/inference-context/interface.ss::InferenceContext][interface.ss]], [[file:../../runtime/inference-context/types.ss::InferenceContextScopeType][types.ss]], [[file:../../runtime/inference-context/objects.ss::OrgContextIrEngine.][objects.ss]], [[file:../../runtime/inference-context/build.ss][build.ss]] (registered as a first-class top-level =Runtime= module in [[file:../../init.ss][init.ss]]).
+  - Outward-extensible features: =+dynamic-parser-plugins= ([[file:../../runtime/inference-context/features/dynamic-parser-plugins/objects.ss::DynamicParserPluginBridge.][objects.ss]]), =+structural-kv-hit-lattice= ([[file:../../runtime/inference-context/features/structural-kv-hit-lattice/objects.ss::StructuralKvHitLattice.][objects.ss]], [[file:../../runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index.ss::ics-build-pyramidal-index][pyramidal-index.ss]]), =+org-gql-jump-materializer= ([[file:../../runtime/inference-context/features/org-gql-jump-materializer/objects.ss::OrgGqlJumpMaterializer.][objects.ss]], [[file:../../runtime/inference-context/features/org-gql-jump-materializer/residency-resonance.ss::create-ics-resonance-bus][residency-resonance.ss]]), and =+silicon-pyramidal-bridge= ([[file:../../runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge.ss::ics-discover-gpu-topology][silicon-bridge.ss]]).
+  - Adversarial PBT test suites: [[file:../../t/yanxu/Runtime/inference-context/inference-context-system-pbt-test.ss::inference-context-system-pbt-test][inference-context-system-pbt-test.ss]], [[file:../../t/yanxu/Runtime/inference-context/silicon-pyramidal-bridge-pbt-test.ss::silicon-pyramidal-bridge-pbt-test][silicon-pyramidal-bridge-pbt-test.ss]], [[file:../../t/yanxu/Runtime/inference-context/silicon-scale-free-pbt-test.ss::inference-context-scale-free-pbt-test][silicon-scale-free-pbt-test.ss]], [[file:../../t/yanxu/Runtime/residency/epistemic-chat-ics-bridge-pbt-test.ss::epistemic-chat-ics-bridge-pbt-test][epistemic-chat-ics-bridge-pbt-test.ss]], and [[file:../../t/yanxu/Runtime/residency/epistemic-chat-ics-emmu-kv-pbt-test.ss::epistemic-chat-ics-emmu-kv-pbt-test][epistemic-chat-ics-emmu-kv-pbt-test.ss]].
+
+** 01.06.70 Native =EMUU-KV= Silicon Closure & =Org Contract= / =Org Elements= Templates
+:PROPERTIES:
+:CUSTOM_ID: jd-01-06-70
+:END:
+
+- *Native =EMUU-KV= Bridge & =OrgContract= POO/L1-JSON Templates (Zero Raw-KV Parallel Cache, Zero Positional Heuristics)*:
+  - =EpistemicChatIcsEmmuKv.= ([[file:../../runtime/residency/epistemic-chat-ics-emmu-kv-store.ss::open-epistemic-chat-emmu-kv][epistemic-chat-ics-emmu-kv-store.ss]], [[file:../../runtime/residency/epistemic-chat-ics-emmu-kv.ss::EpistemicChatIcsEmmuKv.][epistemic-chat-ics-emmu-kv.ss]]) binds =Runtime.InferenceContext= directly onto Kontinuum's real =Runtime.EmmuKv= =emmu-direct-arena= (Plane-A still-pinned wait-free seqlock, hardware =domain-tag= tenant fence, =emmu-dred-invalidate-native!= causal invalidation, =gdn-lineage-pool=, and 1-CB Metal 3 =EMUU-KV= physical slab blits in [[file:../../runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge.ss::ics-capture-emmu-kv-slab!][silicon-bridge.ss]]).
+  - =org-contract-bridge.ss= ([[file:../../runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge.ss::InferenceContextEmmuKvContractSchema.][org-contract-bridge.ss]]) extends =tao3k/agentic-ai-lab='s =OrgContractSchema.= / =DefaultOrgContractCatalog= via native POO/MOP (=.defgeneric org-contract-schema-admit!=), resolves POO/L1-JSON =OrgContextLayer.= DAGs via =resolve-org-context-layers= (enforcing hard =error= contract boundaries fail-closed before any GPU blit while preserving non-blocking soft =warning= advisories), projects real =Org Elements= drawers (=:EMUU_STRATUM:=, =:C4_RANK:=, =:AFTER:=, =:DEPENDS_ON:=, =:SUPPORTS:=, =:DISCLOSURE_LEVEL:=), and computes exact transitive =O(blast_radius)= =DRed= invalidation closures.
+  - Self-hosting template catalog under [[file:../../runtime/inference-context/templates/README.org][runtime/inference-context/templates/]]: policy contract (=contracts/emmu-kv-stratum-contract.org=), =orthogonal-corpus/corpus.layer.json=, =star-session/session.layer.json=, and =streaming-discourse/discourse.layer.json=.
+- *Additional Formal Closure (Lean 4 + Quint, =0 sorry=, =0 axiom=, =0= violations)*:
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/SiliconEmmuKvSlabReuseSafety.lean][SiliconEmmuKvSlabReuseSafety.lean]] (=422 LOC=, =12/12= theorems incl. =[RED-NEG 96..101]=) & [[file:../../dev/proofs/quint/inference-context-system/ics_silicon_emmu_kv_slab_spec.qnt][ics_silicon_emmu_kv_slab_spec.qnt]] (=7/7= tests + =52,000= random states).
+  - [[file:../../dev/proofs/lean/InferenceContextSystem/OrgContractEmmuKvLayerSafety.lean][OrgContractEmmuKvLayerSafety.lean]] (=247 LOC=, =9/9= theorems incl. =[RED-NEG 102..105]=) & [[file:../../dev/proofs/quint/inference-context-system/ics_org_contract_emmu_kv_layer_spec.qnt][ics_org_contract_emmu_kv_layer_spec.qnt]] (=4/4= tests + =52,000= random states).
+- *Verified Live Apple M2 Pro Metal 3 Dual-Model Sequential (=K = 1=) Receipts*:
+  - *=OpenJEV-4B= (=2.38 GB=, =24= GDN + =8= Global Attn, =star-session/session.layer.json=)*: =[RED-NEG 102]= hard inline =:org-contract= violation rejected at =0= prefill tokens / =0.0 ms= GPU blit; =[RED-NEG 97]= strict GDN multi-section reorder fail-closed; =Mode 1A-Star= branch return skipped =233 / 252= prefill tokens (=92.5%= elimination, =100%= of Anchor + Branch-A), =blit_ms = 11.58 ms= + =pf_ms = 84.70 ms= (=8.10x= prefill wall-time speedup vs =779.76 ms= cold), =SecA1 == SecA2= =100% 0-ULP= (=16= tokens, =nan = 0=), =[RED-NEG 98]= Tenant-B blocked at Plane-A (=0= hits, =2= rejects), =0= GPU memory leaks (=freed_slots = 3=, =remaining_bytes = 0=, =arena_closed = #t=).
+  - *=Gemma-4-26B-A4B= (=14.4 GB= MoE, =25= SWA + =5= Global Attn, =orthogonal-corpus/corpus.layer.json=)*: Full-document shuffle (=[anc-0, sec-gamma, sec-delta, sec-alpha, sec-beta]=) achieved =100%= non-prefix =EMUU-KV= hit (=skipped_toks = 695 / 695= doc tokens, =96.0%= total prefill elimination vs =0%= post-anchor prefix-cache hit), =blit_ms = 9.42 ms= (mounting =156.57 MB= across =30= layers) + =pf_ms = 151.83 ms= (=19.44x= prefill wall-time speedup vs =3,134.37 ms= cold), =Cold == Shuffled= =100% 0-ULP= (=16= tokens, =nan = 0=); =Mode 3= localized edit of =sec-alpha= (=480 -> 960 Hz=) triggered exact transitive =:AFTER: sec-alpha= =DRed= cascade (=dred_invals = 2=: =sec-alpha= + =sec-delta=, =0= stale ghosts, while =anc-0=, =sec-beta=, and =sec-gamma= stayed =100%= resident =skipped_toks = 423 / 724=); =[RED-NEG 98]= Tenant-B blocked at Plane-A (=0= hits, =4= rejects); live =ISO GQL= =RESONATED_WITH= writeback (=1=, =SCC = 0=); =0= GPU memory leaks (=freed_slots = 7=, =remaining_bytes = 0=, =arena_closed = #t=).
+

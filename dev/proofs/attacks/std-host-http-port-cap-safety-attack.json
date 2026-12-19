@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-host-http-port-cap-safety",
+  "description": "Adversarial trace attempting invalid server bounds or closed stream read admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "sliceCount": 2,
+        "badBoundsOrClosedReadAdmitted": false,
+        "hostHttpPortSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_bounds_or_closed_rd",
+      "state": {
+        "sliceCount": 2,
+        "badBoundsOrClosedReadAdmitted": true,
+        "hostHttpPortSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

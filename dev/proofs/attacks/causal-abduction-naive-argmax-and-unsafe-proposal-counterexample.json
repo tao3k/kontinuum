@@ -1,0 +1,14 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "causal-abduction-loop",
+  "kind": "optimization-refinement",
+  "property": "naive-argmax-world-and-unsafe-abduction-match-minimax-gate",
+  "witness": {
+    "egressCapMilli": 10000,
+    "unsafeEgressMilli": 15000,
+    "preservesRpoZero": false,
+    "worldCount": 2
+  },
+  "expected": "naive argmax world choice and unverified abduction proposal match minimax safe wave and safety-floor gate",
+  "actual": "causal-solve-belief-worlds excludes divergent world action from minimax-safe-wave and causal-verify-abduced-action rejects rpo-zero/egress-cap violations"
+}

@@ -1,0 +1,35 @@
+{
+  "name": "epistemic-delta-compaction-focal",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "ics_delta_compaction_focal_isolation_spec",
+  "spec": "dev/proofs/quint/inference-context-system/ics_delta_compaction_focal_isolation_spec.qnt",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-compaction-focal-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-compaction-focal-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "ics-delta-compaction-and-super-focal-corner",
+      "predicate": "compactionCount >= 1 and focalIsolatedQueries >= 1 and super32FocalMasksApplied >= 1",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "ics-delta-compaction-focal-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "delta-compaction-naive-uncompacted-and-bleed-counterexample"
+    }
+  ]
+}

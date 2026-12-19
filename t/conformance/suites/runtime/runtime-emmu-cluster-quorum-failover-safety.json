@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-cluster-quorum-failover-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_cluster_quorum_failover_safety_spec.qnt",
+  "main": "runtime_emmu_cluster_quorum_failover_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/cluster-quorum-failover.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "quorum-caps-31-and-2pc-corner",
+      "predicate": "quorumCaps == 31 and maxNodes == 64 and activeTerm >= 2 and txPhase == 2 and not(splitBrainObserved) and not(closedBypassObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-split-brain-or-closed-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "split-brain-or-closed-peer-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-cluster-quorum-failover-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

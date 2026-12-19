@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "model-profile-derivation-and-plan-safety",
+  "name": "zero-layer-coercion-or-zero-ssm-slot-bypass",
+  "depth": 3,
+  "initial": {
+    "decoupledSsm": false,
+    "ssmSlotBytes": 0,
+    "kvBlockBytes": 294912,
+    "nLayers": 8,
+    "generation": 1,
+    "unsafeLower": false
+  },
+  "steps": [
+    {
+      "action": "deriveAndLowerValid",
+      "state": {
+        "decoupledSsm": true,
+        "ssmSlotBytes": 44826624,
+        "kvBlockBytes": 2228224,
+        "nLayers": 16,
+        "generation": 2,
+        "unsafeLower": false
+      }
+    },
+    {
+      "action": "buggy_admit_zero_layers_and_decoupled_zero_ssm_slot",
+      "state": {
+        "decoupledSsm": true,
+        "ssmSlotBytes": 0,
+        "kvBlockBytes": 0,
+        "nLayers": 0,
+        "generation": -1,
+        "unsafeLower": true
+      }
+    }
+  ]
+}

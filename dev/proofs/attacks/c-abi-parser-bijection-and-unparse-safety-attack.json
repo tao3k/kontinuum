@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "c-abi-parser-bijection-and-unparse-safety",
+  "name": "embedded-nul-failed-artifact-or-bad-policy-bypass",
+  "depth": 2,
+  "initial": {
+    "sourceKind": 1,
+    "lineConts": 0,
+    "hasNulByte": false,
+    "artifactOk": true,
+    "policyOk": true,
+    "roundtripOk": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "parseAndRoundtripStep",
+      "state": {
+        "sourceKind": 2,
+        "lineConts": 1,
+        "hasNulByte": false,
+        "artifactOk": true,
+        "policyOk": true,
+        "roundtripOk": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_nul_smuggle_or_failed_artifact",
+      "state": {
+        "sourceKind": 2,
+        "lineConts": 1,
+        "hasNulByte": true,
+        "artifactOk": false,
+        "policyOk": false,
+        "roundtripOk": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-http-plane-emmu-ssf-serving-safety",
+  "description": "Adversarial attack claiming an unadmitted HTTP route, zero tenant domain, or out-of-range resume cursor bypassed streaming-silicon-serving.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "admittedRoutes": 4,
+        "activeStreams": 0,
+        "tenantDomain": 7,
+        "unadmittedRouteBypass": false,
+        "badCursorBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unadmitted_route_or_zero_tenant_stream",
+      "state": {
+        "admittedRoutes": 5,
+        "activeStreams": 1,
+        "tenantDomain": 0,
+        "unadmittedRouteBypass": true,
+        "badCursorBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

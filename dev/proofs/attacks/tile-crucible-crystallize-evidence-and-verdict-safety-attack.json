@@ -1,0 +1,25 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "target": "tile-crucible-crystallize-evidence-and-verdict-safety",
+  "attack": "unadmitted-report-bad-clamp-or-nonpos-calibration-bypass",
+  "states": [
+    {
+      "admitted": true,
+      "winnerCount": 2,
+      "uniqueOpCount": 2,
+      "clampLo": -4,
+      "clampHi": 4,
+      "calFactorMilli": 1000,
+      "unsafeObserved": false
+    },
+    {
+      "admitted": false,
+      "winnerCount": 1,
+      "uniqueOpCount": 3,
+      "clampLo": 10,
+      "clampHi": -2,
+      "calFactorMilli": 0,
+      "unsafeObserved": true
+    }
+  ]
+}

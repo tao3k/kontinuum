@@ -1,0 +1,12 @@
+{
+  "name": "stale-nonce-replay",
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "staleNonceReplay",
+      "gpuWaves": 5,
+      "lastSeenWaves": 5,
+      "expectFresh": false
+    }
+  ]
+}

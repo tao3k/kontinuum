@@ -1,0 +1,16 @@
+{
+  "name": "entropy-cascaded",
+  "mode": "spec-tree",
+  "lossless?": true,
+  "max-batch": 16,
+  "max-gamma": 15,
+  "init-gamma": 4,
+  "enable-suffix?": true,
+  "suffix-min-n": 2,
+  "suffix-max-n": 8,
+  "enable-mtp?": true,
+  "enable-tree?": true,
+  "tree-branch": 2,
+  "expert-budget": 0,
+  "description": "Shannon Predictive Entropy Law (54.02 Core First Law) 0-ULP lossless 4-tier entropy-cascaded decode governed by EntropyTreeGovernor, BPAT, and Maxwell's Demon observer cost bound"
+}

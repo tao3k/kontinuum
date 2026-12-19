@@ -1152,11 +1152,11 @@ package StructuredServingBatch {
         out returnLiveCredit : Boolean = MayDrainCut(pending,SameLocalWrite(issued,reported),
             live,flushOK,issued.byteOffset,frameBytes);
     }
-    dependency schedulerOwner from PrepareStructuredRow to kontinuumEngine::runtimePlane::threadScheduler;
+    dependency schedulerOwner from PrepareStructuredRow to GerbilActorProtocol::threadScheduler;
     dependency imageOwner from CanBindImage to kontinuumEngine::kernelPlane::substrate;
     dependency grammarOwner from AdoptStructuredMask to kontinuumEngine::compilerPlane::contractDecoder;
     dependency publicationOwner from AcquiredShardMask to kontinuumEngine::compilerPlane::contractDecoder;
-    dependency workerLeaseOwner from MayRecycleMaskCell to kontinuumEngine::runtimePlane::threadScheduler;
+    dependency workerLeaseOwner from MayRecycleMaskCell to GerbilActorProtocol::threadScheduler;
     dependency waveOwner from IssueStructuredWave to kontinuumEngine::runtimePlane::batchCoalescer;
     dependency stagedDenseRows from CommitPreparedDenseWave to IssueStructuredWave;
     dependency denseImageOwner from DenseSlotFits to kontinuumEngine::kernelPlane::substrate;

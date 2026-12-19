@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "exportCount": 73,
+        "tagCount": 4,
+        "slotKnown": true,
+        "interfaceSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unknown_slot_or_unsealed",
+      "state": {
+        "exportCount": 0,
+        "tagCount": 0,
+        "slotKnown": false,
+        "interfaceSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

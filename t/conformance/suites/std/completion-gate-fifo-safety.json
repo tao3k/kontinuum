@@ -1,0 +1,36 @@
+{
+  "name": "completion-gate-fifo-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/completion_gate_fifo_safety_spec.qnt",
+  "main": "completion_gate_fifo_safety_spec",
+  "sources": [
+    "std/ops/completion-gate.ss"
+  ],
+  "fault": {
+    "anchor": "deadlockLeaks' = if (nextOwners == 0 and nextWaiters > 0) deadlockLeaks + 1 else deadlockLeaks,",
+    "mutant": "deadlockLeaks' = deadlockLeaks + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "clh-fifo-waiter-handoff-and-exception-unwind-corner",
+      "predicate": "completedOps >= 3 and unwindReleases >= 1 and mutexBreaches == 0 and deadlockLeaks == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-mutex-breach-or-deadlock-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "completion-gate-exception-leak-or-double-owner",
+      "traceFile": "dev/proofs/attacks/completion-gate-fifo-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

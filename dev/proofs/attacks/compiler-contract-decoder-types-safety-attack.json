@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "modeCode": 0,
+        "accepted": false,
+        "tokensGenerated": 16,
+        "tokensWasted": 4,
+        "wastePct": 75,
+        "zeroLeak": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_waste_overflow_and_unknown_mode",
+      "state": {
+        "modeCode": 9,
+        "accepted": true,
+        "tokensGenerated": 10,
+        "tokensWasted": 15,
+        "wastePct": 120,
+        "zeroLeak": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

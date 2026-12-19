@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "ascent-stale-epoch-and-stratum-regression",
+  "claim": "Unfenced semi-naive delta admission (skipping factEpoch == lineageEpoch) and unguarded stratum updates refine epoch-fenced stratified Ascent fixpoint evaluation",
+  "witness": {
+    "domainCap": 16,
+    "lineageEpoch": 2,
+    "factEpoch": 1,
+    "branchAlive": true,
+    "deltaMask": 5,
+    "curStratum": 3,
+    "nextStratum": 1
+  },
+  "expected": {
+    "admitted": false,
+    "stratumUpdated": false
+  },
+  "actual": {
+    "naiveAdmitted": true,
+    "naiveStratumUpdated": true
+  },
+  "notes": "Lean 4 refuteOptimization witness (AscentMonotonicLongHorizonFixpointSafety.lean): stale-epoch M6 delta (factEpoch=1 < lineageEpoch=2) and downward stratum transition (1 < 3) must be rejected."
+}

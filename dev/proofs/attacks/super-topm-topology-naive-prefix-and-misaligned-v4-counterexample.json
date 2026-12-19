@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "super-topm-topology",
+  "kind": "algebraic-law",
+  "property": "naive-prefix-split-and-misaligned-v4-preserve-neox-pair-closure",
+  "witness": {
+    "headDim": 128,
+    "rotaryDim": 128,
+    "ropeTheta": 10000.0,
+    "blockWidth": 32,
+    "partialRotaryDim": 64
+  },
+  "expected": {
+    "halfRv4Full": 16,
+    "halfRv4Partial": 8,
+    "fastCountStrictlyPositive": true,
+    "fastCountBoundedByHalf": true,
+    "f32ThetaDecoded": 10000.0
+  },
+  "actual": {
+    "halfRv4Full": 32,
+    "halfRv4Partial": 16,
+    "fastCountStrictlyPositive": false,
+    "fastCountBoundedByHalf": false,
+    "f32ThetaDecoded": 0.0
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "std-epistemic-frontier",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-alg",
+    "dom-bound",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "frontier_depth_exit_vsync_closure_spec",
+  "sources": [
+    "std/algorithms/epistemic-frontier-kernels.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-epistemic-frontier-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "frontier-depth-exit-vsync-master-invariants",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "depth-exit-margin-tightness"
+    }
+  ]
+}

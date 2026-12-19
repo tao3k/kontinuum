@@ -1,0 +1,34 @@
+{
+  "name": "epistemic-mvcc-sexpr-interlock",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "ics_org_sexpr_lateral_mvcc_mcone_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock.ss",
+    "reasoning/temporal-causality/epistemic-graph-search-index.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "mvcc-lateral-witness-and-whatif-skip-corner",
+      "predicate": "liftedWitnesses >= 1 and foreignSiblingsFolded == 1 and whatIfZeroCopySkip >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "org-sexpr-lateral-mvcc-mcone-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "mvcc-whatif-committed-leak-counterexample"
+    }
+  ]
+}

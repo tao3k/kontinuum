@@ -1,0 +1,36 @@
+{
+  "name": "std-host-os-port-capability-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_host_os_port_capability_safety_spec.qnt",
+  "main": "std_host_os_port_capability_safety_spec",
+  "sources": [
+    "std/contracts/host-os-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slices-4-and-bus-corner",
+      "predicate": "capabilitySliceCount == 4 and not(badBoundsOrSignalObserved) and hostOsPortSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-bounds-or-sig",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-bounds-or-sig",
+      "traceFile": "dev/proofs/attacks/std-host-os-port-capability-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

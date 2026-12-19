@@ -1,0 +1,36 @@
+{
+  "name": "tile-geometry-plans-and-recurrent-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_geometry_plans_and_recurrent_safety_spec.qnt",
+  "main": "tile_geometry_plans_and_recurrent_safety_spec",
+  "sources": [
+    "kernel/tile-lang/geometry-plans.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeSpill' = if (rejectedCount < 0) true else unsafeSpill,",
+    "mutant": "unsafeSpill' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "aligned-flash-amx-and-recurrent-plan-corner",
+      "predicate": "foldedSteps >= 2 and rejectedCount >= 2 and oRegs <= 32 and recurrentRegs <= 32",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-register-spill-or-oob-row-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "register-spill-oob-row-or-nonfinite-fold-bypass",
+      "traceFile": "dev/proofs/attacks/tile-geometry-plans-and-recurrent-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

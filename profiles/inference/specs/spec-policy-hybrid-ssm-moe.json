@@ -1,0 +1,7 @@
+{
+  "id": "spec-hybrid-ssm-moe",
+  "max-w": 6,
+  "ssm-ring-max-mib": 256,
+  "w-candidates": [2, 4, 6],
+  "max-verify-rows": 64
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "host-console-port-hermetic-cas-and-capability-safety",
+  "name": "unregistered-console-id-nonproc-handler-or-bad-stdin-bypass",
+  "depth": 2,
+  "initial": {
+    "hermeticActive": false,
+    "stdoutWrites": 0,
+    "stderrWrites": 0,
+    "stdinRemaining": 2,
+    "nestedDepth": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "consolePortStep",
+      "state": {
+        "hermeticActive": true,
+        "stdoutWrites": 2,
+        "stderrWrites": 2,
+        "stdinRemaining": 0,
+        "nestedDepth": 2,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_unregistered_console_or_overflow_depth",
+      "state": {
+        "hermeticActive": false,
+        "stdoutWrites": -1,
+        "stderrWrites": -1,
+        "stdinRemaining": -1,
+        "nestedDepth": 3,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

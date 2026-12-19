@@ -1,0 +1,27 @@
+{
+  "name": "std-sync-channel-convergence",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "goals-300-25"
+  ],
+  "main": "std_sync_channel_convergence_spec",
+  "sources": [
+    "std/algorithms/content-packstore.ss",
+    "std/algorithms/epistemic-tlb-slab.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-sync-channel-convergence-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bundle-publish-and-worker-drain-corner",
+      "predicate": "bundlePublished and ovWorkerPc == 3",
+      "mode": "reach"
+    },
+    {
+      "name": "zero-deadlock-alias-or-torn-read-safety",
+      "predicate": "invAll"
+    }
+  ]
+}

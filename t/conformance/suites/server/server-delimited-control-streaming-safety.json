@@ -1,0 +1,36 @@
+{
+  "name": "server-delimited-control-streaming-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_delimited_control_streaming_safety_spec.qnt",
+  "main": "server_delimited_control_streaming_safety_spec",
+  "sources": [
+    "server/delimited-control/streaming.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "delimited-abort-zero-cas-and-zero-gpu-corner",
+      "predicate": "piecesEmitted >= 3 and nonemptyPieces <= piecesEmitted and stopHonored == 1 and coordGpuMb == 0 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-coord-gpu-or-unhonored-stop",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "coord-gpu-or-unhonored-stop-bypass",
+      "traceFile": "dev/proofs/attacks/server-delimited-control-streaming-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "require0Ulp": false,
+        "fastOnlyBits": 0,
+        "unknownBits": 0,
+        "flagCount": 29,
+        "masksDisjoint": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_0ulp_or_unknown_bit",
+      "state": {
+        "require0Ulp": true,
+        "fastOnlyBits": 1,
+        "unknownBits": 1,
+        "flagCount": 0,
+        "masksDisjoint": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

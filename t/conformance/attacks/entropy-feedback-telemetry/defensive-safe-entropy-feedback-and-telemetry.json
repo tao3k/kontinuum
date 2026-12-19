@@ -1,0 +1,28 @@
+{
+  "name": "safe-entropy-feedback-and-telemetry",
+  "expectRejected": false,
+  "states": [
+    {
+      "action": "freshCalmBoost",
+      "gpuWaves": 3,
+      "lastSeenWaves": 2,
+      "curGamma": 4,
+      "nAcc": 3,
+      "batchB": 5,
+      "maxGamma": 15,
+      "hEwmaMbits": 400,
+      "marginMilli": 2600,
+      "expectGamma": 6
+    },
+    {
+      "action": "telemetryCheck",
+      "payloadBytes": 384,
+      "advisedMb": 512,
+      "totalMb": 1024,
+      "skippedBlocks": 12,
+      "evalBlocks": 36,
+      "anchorBlocks": 4,
+      "expectAdmitted": true
+    }
+  ]
+}

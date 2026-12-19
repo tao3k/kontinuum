@@ -1,0 +1,80 @@
+{
+  "schema": "kontinuum-attack-catalog/v1",
+  "suite": "shannon-syntactic-roofline-refutation",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_syntactic_roofline_refutation_spec.qnt",
+  "attacks": [
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-01",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_zero_entropy_span",
+      "description": "Syntactic Roofline assumes every token requires unconditional transfer of activeWeightBytes > 0; Shannon Information Theory proves zero-entropy grammar/deterministic spans require 0 weight bytes, strictly refuting Syntactic Roofline as a lower bound."
+    },
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-02",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_sufficient_statistic_folding",
+      "description": "Syntactic Roofline assumes linear KV state growth ctxLen * kvBytesPerToken, which collapses concurrency to 0 on any finite host memory pool; Shannon sufficient-statistic EMUU-KV folding clamps per-request state to emuuCapBytes, sustaining concurrency >= 1 across unbounded context lengths."
+    },
+    {
+      "id": "SHANNON-REFUTE-ROOFLINE-03",
+      "category": "syntactic-roofline-counterexample",
+      "theorem": "syntactic_roofline_refuted_by_shannon_cold_byte_pruning",
+      "description": "Blind syntactic speculative width expansion ignores marginal cold-expert DMA bytes and collapses throughput (sglang#50336); residency-aware Shannon BPAT marginal cold-byte pruning rejects negative-ROI cold forks pre-verify while unconditionally preserving depth-0 0-ULP anchors."
+    },
+    {
+      "id": "SHANNON-REFUTE-HARDCODE-04",
+      "category": "adaptive-scale-invariance",
+      "theorem": "hardcoded_constant_budget_always_refuted",
+      "description": "Any hardcoded host memory constant (e.g. 8192 MiB arena floor) is refuted by an explicit host RAM tier counterexample; proportional adaptive scaling (adaptive-arena-floor-mib) preserves scale-invariance across all host memory tiers."
+    },
+    {
+      "id": "SHANNON-LAYER-PURITY-05",
+      "category": "universal-layer-law",
+      "theorem": "universal_layer_purity_law",
+      "description": "Any serverHttpCore module importing runtimeDomain directly, or runtimeDomain importing server*, or stdCore importing non-std layers violates the universal architectural DAG; thin runtime adapters belong strictly inside server/*/features/*/adapter.ss."
+    },
+    {
+      "id": "SHANNON-QUIESCENT-AUX-06",
+      "category": "quiescent-parity-and-prewarm",
+      "theorem": "shannon_quiescent_aux_parity_and_prewarm_closure_sound",
+      "description": "Cold /v1/chat/completions traffic without prior /v1/models/warm never published IdwrRuntimeModuleGraph or attached DFlash post-turn; quiescent post-turn DFlash attach preserves zero live-turn TTFT penalty while restoring full Turn-1+ speculative parity, and compile-only OOPP prewarm closes Turn-0 PSO stalls when tight UMA clamps warm-prime-batch."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-07",
+      "category": "elastic-overram-cbf",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Defaulting elastic-vmm-pool to #f left 35B Over-RAM trapped in legacy-overram-slab reconcile thrashing; auto-admitting elastic-overram-vmm-pool under delta_swapouts == 0 and adaptive CBF OS floor suppresses legacy slab stutters while failing closed on any active swapout burst."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-08",
+      "category": "optimistic-cas-control-plane",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Applying unverified or stale-generation runtime-module-graph overrides over HTTP risks cold-topology tearing; optimistic expected_gen CAS apply and ring-buffer rollback reject conflicts/cold-taints without mutating active generation."
+    },
+    {
+      "id": "SHANNON-ELASTIC-35B-09",
+      "category": "emuu-gamma-miss-law",
+      "theorem": "elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound",
+      "description": "Lending EMUU-KV constant-state reclaimed pages to the Pre-Wired Expert Pool monotonically reduces expected cold misses under the two-parameter Gamma miss-law and sustains positive concurrency k* >= 1."
+    },
+    {
+      "id": "SHANNON-DFLASH-WARM-10",
+      "category": "dual-regime-warm-prime-closure",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Priming only Split-K DFlash attention during load leaves short-context Turn-0 non-Split-K attention uncompiled, causing a 101 ms cold draft spike that poisons c_obs and trips eblk=1; dual-regime warm-prime (short-ctx + Split-K) with clean telemetry reset eliminates Turn-0 cold draft spikes."
+    },
+    {
+      "id": "SHANNON-DFLASH-LIVENESS-11",
+      "category": "adaptive-pre-draft-canary-liveness",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Hardcoding a 1850 mbits pre-draft entropy gate without canary escape permanently starves DFlash (blk=1 across 160 tokens) on large-vocab softcapped In-RAM models whose nb-block-max proxy reads ~3.54 bits; adaptive residency gating + guaranteed periodic canary probes eliminate permanent starvation while preserving Over-RAM cold-DMA safety."
+    },
+    {
+      "id": "SHANNON-ELASTIC-WARM-12",
+      "category": "elastic-overram-warm-suppression",
+      "theorem": "shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound",
+      "description": "Unconditionally running legacy quiescent-promote during Over-RAM /warm violates elastic-overram-vmm-pool non-reconcile policy and triggers 35B startup memory stuttering; gating warm promote on resolved legacy-slab-reconcile? suppresses thrashing cleanly."
+    }
+  ]
+}

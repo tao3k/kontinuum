@@ -1,0 +1,37 @@
+{
+  "name": "model-spec-and-kernel-capability-matrix-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/model_spec_and_kernel_capability_matrix_safety_spec.qnt",
+  "main": "model_spec_and_kernel_capability_matrix_safety_spec",
+  "sources": [
+    "models/spec/objects.ss",
+    "profiles/inference/kernel-capability-matrix.ss"
+  ],
+  "fault": {
+    "anchor": "auditDowngrades' = if (not(routedAudit0Ulp)) auditDowngrades + 1 else auditDowngrades,",
+    "mutant": "auditDowngrades' = auditDowngrades + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "audit-upgrade-fast-route-reject-and-kv-sizing-corner",
+      "predicate": "auditUpgrades >= 1 and fastRoutes >= 1 and rejectedRequests >= 1 and kvBlocksSized >= 1 and auditDowngrades == 0 and unalignedKvViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-audit-downgrade-or-unaligned-kv-block",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "audit-regime-fast-commodity-downgrade",
+      "traceFile": "dev/proofs/attacks/model-spec-and-kernel-capability-matrix-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

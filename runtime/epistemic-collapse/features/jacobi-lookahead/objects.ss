@@ -1,0 +1,120 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Feature refinement object for `(decode +jacobi-lookahead)`.
+;;; Exposes zero-extra-pass disjoint parallel Jacobi lookahead planning,
+;;; hardware zero-blit capacity conservation, zero-extra-expert-DRAM MoE
+;;; confinement, online break-even ROI gating, and pluggable sub-ms draft
+;;; lookahead slots so serving layers invoke DecodeEngine strictly as leaf callers.
+
+(import (only-in :clan/poo/object .o object?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+                 exact-lmhead-pruner-for-prog exact-lmhead-pruner-create
+                 exact-lmhead-pruner-warmup-psos! exact-lmhead-pruner-unregister-prog!)
+        (only-in "../../trace-jit-wave-bridge.ss"
+                 trace-jit-wave-bridge? trace-jit-bridge-set-eos-ids!
+                 trace-jit-bridge-set-cjk-flags-fn! trace-jit-bridge-flush-tail!)
+        (only-in "../../epistemic-context-wave-bridge.ss"
+                 create-epistemic-context-wave-bridge epistemic-context-wave-bridge?
+                 epistemic-context-bridge-begin-turn!
+                 epistemic-context-bridge-set-thought-delimiters!
+                 epistemic-context-bridge-seed-prompt!
+                 epistemic-context-bridge-seed-grounded-nodes!
+                 epistemic-context-bridge-seed-focal-facts!)
+        (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
+        "types.ss"
+        "engine.ss"
+        "device-driver.ss"
+        "suffix-tree-drafter.ss"
+        "tree-grammar-driver.ss")
+
+(export DecodeJacobiLookaheadExports
+        EnableDecodeJacobiLookahead)
+
+(def DecodeJacobiLookaheadExports
+  (.o (feature := 'decode-disjoint-parallel-jacobi-lookahead)
+      (implementation := 'decode-zero-extra-pass-jacobi-roi-and-moe-reuse-engine)
+      (library := 'tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface)
+      (jacobi-lookahead-engine := DisjointJacobiLookaheadEngine.)
+      (serial-self-draft-dominated? := serial-self-draft-dominated?)
+      (tree-beats-baseline? := zero-extra-pass-tree-beats-baseline?)
+      (hardware-zero-blit-cap := jacobi-hardware-zero-blit-cap)
+      (slot-committable? := jacobi-slot-committable?)
+      (apply-disjoint-commit! := apply-disjoint-wave-commit!)
+      (verify-plan-invariants := verify-disjoint-plan-invariants)
+      (dedup-experts := dedup-expert-ids)
+      (confine-lookahead-experts := confine-lookahead-experts-to-verification-union)
+      (moe-wave-beats-baseline? := jacobi-moe-wave-beats-baseline?)
+      (make-ngram-pool := make-jacobi-ngram-pool-empty)
+      (ngram-pool-insert! := jacobi-ngram-pool-insert!)
+      (ngram-pool-probe! := jacobi-ngram-pool-probe!)
+      (ngram-pool-reset! := jacobi-ngram-pool-reset!)
+      (make-sub-ms-slot := make-closure-sub-ms-draft-slot-iface)
+      (create-planner := create-jacobi-lookahead-planner)
+      (make-planner-iface := make-jacobi-lookahead-planner-iface)
+      (plan-disjoint-wave! := jacobi-plan-disjoint-wave!)
+      (observe-wave-outcome! := jacobi-observe-wave-outcome!)
+      (roi-snapshot := jacobi-planner-roi-snapshot)
+      (reset-planner! := jacobi-planner-reset!)
+      (attach-sub-ms-slot! := jacobi-planner-attach-sub-ms-slot!)
+      (telemetry-snapshot := jacobi-planner-telemetry-snapshot)
+      (jacobi-device-driver := JacobiDeviceDriver.)
+      (create-device-driver := create-jacobi-device-driver)
+      (device-seed-tokens! := jacobi-device-seed-tokens!)
+      (device-observe-external! := jacobi-device-observe-external-tokens!)
+      (device-draft-v! := jacobi-device-draft-v!)
+      (device-exec-wave! := jacobi-device-exec-wave!)
+      (device-driver-stats := jacobi-device-driver-stats)
+      (epistemic-wave-driver := EpistemicWaveDriver.)
+      (create-multibranch-pool := create-multi-branch-draft-pool)
+      (build-multibranch-tree-v! := jacobi-build-multibranch-tree-v!)
+      (create-epistemic-session := create-epistemic-wave-session)
+      (pb-begin-turn! := pb-session-begin-turn!)
+      (pb-seed-tokens! := pb-session-seed-tokens!)
+      (pb-attach-grammar! := pb-session-attach-grammar!)
+      (pb-try-r0-cst-reuse! := pb-session-try-r0-cst-reuse!)
+      (pb-step! := pb-session-step!)
+      (pb-flush! := pb-session-flush!)
+      (pb-stats := pb-session-stats)
+      (suffix-window-drafter := SuffixWindowTreeDrafter.)
+      (create-suffix-drafter := create-suffix-window-drafter)
+      (build-fused-r1-tree! := build-fused-r1-suffix-tree!)
+      (ensure-q6k-pruner! :=
+        (lambda (prog)
+          (or (exact-lmhead-pruner-for-prog prog)
+              (let ((np (exact-lmhead-pruner-create prog #t)))
+                (when np (exact-lmhead-pruner-warmup-psos! np))
+                np))))
+      (unregister-pruner! := exact-lmhead-pruner-unregister-prog!)
+      (trace-jit? := trace-jit-wave-bridge?)
+      (trace-jit-set-eos-ids! := trace-jit-bridge-set-eos-ids!)
+      (trace-jit-set-cjk-flags-fn! := trace-jit-bridge-set-cjk-flags-fn!)
+      (trace-jit-flush-tail! := trace-jit-bridge-flush-tail!)
+      (create-context-bridge := create-epistemic-context-wave-bridge)
+      (context-bridge? := epistemic-context-wave-bridge?)
+      (context-bridge-begin-turn! := epistemic-context-bridge-begin-turn!)
+      (context-bridge-set-thought-delimiters! := epistemic-context-bridge-set-thought-delimiters!)
+      (context-bridge-seed-prompt! := epistemic-context-bridge-seed-prompt!)
+      (context-bridge-seed-grounded-nodes! := epistemic-context-bridge-seed-grounded-nodes!)
+      (context-bridge-seed-focal-facts! := epistemic-context-bridge-seed-focal-facts!)
+      (pb-epistemic-ctx := epistemic-wave-session-epistemic-ctx-opt)
+      (pb-entropy-gov := epistemic-wave-session-entropy-gov)
+      (pb-attach-dflash! := pb-session-attach-dflash!)
+      (pb-set-escape-directive! :=
+        (lambda (ws ban-toks (ttl 3) (force-tok -1))
+          (jacobi-device-set-escape-directive! (epistemic-wave-session-jdrv ws) ban-toks ttl force-tok)))
+      (pb-set-soft-ban-toks! :=
+        (lambda (ws ban-toks)
+          (jacobi-device-set-soft-ban-toks! (epistemic-wave-session-jdrv ws) ban-toks)))
+      (pb-set-post-close-ban-toks! :=
+        (lambda (ws ban-toks)
+          (jacobi-device-set-post-close-ban-toks! (epistemic-wave-session-jdrv ws) ban-toks)))
+      (pb-escape-ood-exhausted? :=
+        (lambda (ws)
+          (jacobi-device-escape-ood-exhausted? (epistemic-wave-session-jdrv ws))))
+      (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)))
+
+(def (EnableDecodeJacobiLookahead (inherited :~ object?))
+  (.o (:: self inherited)
+      (jacobi-lookahead := DecodeJacobiLookaheadExports)))

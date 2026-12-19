@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "shm-slab-ring-and-batch-safety",
+  "name": "stale-epoch-seal-clobber-or-pinned-uaf-recycle",
+  "depth": 3,
+  "initial": {
+    "slotState": 0,
+    "slotPins": 0,
+    "slotEpoch": 1,
+    "staleClobbers": 0,
+    "uafRecycles": 0
+  },
+  "steps": [
+    {
+      "action": "acquire_and_seal_slot",
+      "state": {
+        "slotState": 2,
+        "slotPins": 0,
+        "slotEpoch": 1,
+        "staleClobbers": 0,
+        "uafRecycles": 0
+      }
+    },
+    {
+      "action": "reader_pin_slot",
+      "state": {
+        "slotState": 2,
+        "slotPins": 1,
+        "slotEpoch": 1,
+        "staleClobbers": 0,
+        "uafRecycles": 0
+      }
+    },
+    {
+      "action": "buggy_stale_seal_clobbers_live_pinned_metadata",
+      "state": {
+        "slotState": 2,
+        "slotPins": 1,
+        "slotEpoch": 1,
+        "staleClobbers": 1,
+        "uafRecycles": 0
+      }
+    }
+  ]
+}

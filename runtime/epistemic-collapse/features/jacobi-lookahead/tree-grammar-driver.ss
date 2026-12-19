@@ -1,0 +1,805 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
+;;; Feature:   Unified Epistemic Tree-First `V ∪ J`, `R1` Structural Grammar
+;;;            Zero-DRAM Forced Strides, CEGAR, & Sparse MoE Driver.
+;;;
+;;; Architecture (pure next-generation epistemic backbone):
+;;;   1. `jacobi-build-multibranch-tree-v!`: builds branching DAG trees `V` (`is_tree=1`)
+;;;      fusing trigram/bigram spines, sibling forks, grammar closed-sets, and `SubMsDraftSlotIface`.
+;;;   2. `EpistemicWaveDriver.` (`epistemic-wave-session`): unifies `R1` coalesced forced strides
+;;;      + GPU shortlist, 16K Prefix-Trie multi-branch tree verify (`B<=8` Tree-WY / `B<=16` linear),
+;;;      and pure-prose `B=1` fast-path (1-CB `ExactBitplaneLmHeadPruner.`, `MoECertifiedSparseDriver.`,
+;;;      `cegar-exit-session`) with Gap `G5` canonical flush ordering.
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
+
+(import :std/interface
+        (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-cold-probe-batch-cap)
+        "../../cegar-early-exit-driver.ss"
+        :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        "../../eagle-tree-draft-engine.ss"
+        (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
+        "../../dflash-block-drafter.ss"
+        "../../trace-jit-wave-bridge.ss"
+        "../../epistemic-context-wave-bridge.ss"
+        "../structural-grammar/types.ss"
+        "../structural-grammar/engine.ss"
+        "types.ss"
+        "engine.ss"
+        "device-driver.ss"
+        "draft-federation-arbiter.ss"
+        "suffix-tree-drafter.ss"
+        (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-cjk-trace-jit-preempts-dflash?)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
+        (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))
+
+(export
+  +mb-pool-max-branches+ +mb-pool-max-chain+ +mb-pool-default-cap+
+  (struct-out multi-branch-draft-pool)
+  create-multi-branch-draft-pool mb-pool-reset! mb-pool-seed-tokens!
+  mb-pool-observe-token! mb-pool-observe-pair!
+  mb-pool-query-trigram mb-pool-query-bigram-branches mb-pool-stats
+  jacobi-build-multibranch-tree-v!
+  (struct-out epistemic-wave-session)
+  create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
+  pb-session-seed-tokens! pb-session-seed-delta-tokens!
+  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
+  EpistemicWaveDriver.)
+
+(def (%now-us) => :flonum
+  (fl* (host-clock-now-s) 1000000.0))
+
+;; ============================================================================
+;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
+;; ============================================================================
+
+;; Construct a strictly valid topological branching tree `V` (`[0 .. v-n)`)
+;; anchored at `root-tok` (`parent[0] = -1`, `0 <= parent[i] < i`, zero duplicate
+;; `(parent, tok)` sibling pairs) bounded by hardware Zero-Blit capacity
+;; (`<= 8` on recurrent GDN Tree-WY, `<= 16` on pure-attention).
+;; Returns `(values v-n branch-count grammar-nodes-added)`.
+(def (jacobi-build-multibranch-tree-v! (pool : multi-branch-draft-pool) (p2 : :fixnum) (p1 : :fixnum)
+                                       (root-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector)
+                                       (cap : :fixnum) (has-rec? : :boolean) (grammar-opt #f)
+                                       (sub-ms-slot-opt #f) (roi-budget : :fixnum := 0))
+  (let* ((hw-lim (if has-rec? +jacobi-gdn-zero-blit-cap+ +jacobi-pure-attn-tree-cap+))
+         (lim    (fxmax 1 (fxmin (fxmin cap hw-lim)
+                                 (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
+         (n 1) (branches 0) (gram-n 0))
+    (s32vector-set! out-toks 0 root-tok)
+    (s32vector-set! out-pars 0 -1)
+    (letrec ((has-child?
+               (lambda ((par : :fixnum) (tok : :fixnum)) => :boolean
+                 (let lp ((i (fx+ par 1))) => :boolean
+                   (cond ((fx>= i n) #f)
+                         ((and (fx= (s32vector-ref out-pars i) par) (fx= (s32vector-ref out-toks i) tok)) #t)
+                         (else (lp (fx+ i 1)))))))
+             (child-count
+               (lambda ((par : :fixnum)) => :fixnum
+                 (let lp ((i (fx+ par 1)) (c 0 :- :fixnum)) => :fixnum
+                   (if (fx>= i n) c
+                     (lp (fx+ i 1) (if (fx= (s32vector-ref out-pars i) par) (fx+ c 1) c))))))
+             (add-node!
+               (lambda ((par : :fixnum) (tok : :fixnum))
+                 (if (or (fx>= n lim) (fx< par 0) (fx>= par n) (fx< tok 0) (has-child? par tok))
+                   #f
+                   (let ((idx n) (prev-c (child-count par)))
+                     (s32vector-set! out-toks idx tok) (s32vector-set! out-pars idx par)
+                     (set! n (fx+ n 1))
+                     (when (fx> prev-c 0) (set! branches (fx+ branches 1)))
+                     idx))))
+             (append-chain!
+               (lambda ((start-par : :fixnum) (vec : :s32vector) (max-k : :fixnum)) => :fixnum
+                 (let ((vlen (fxmin max-k (s32vector-length vec))))
+                   (let lp ((i 0) (par start-par :- :fixnum)) => :fixnum
+                     (if (or (fx>= i vlen) (fx>= n lim)) par
+                       (let ((idx (add-node! par (s32vector-ref vec i))))
+                         (if idx (lp (fx+ i 1) (:- idx :fixnum)) par))))))))
+      (if (fx<= lim 1)
+        (values 1 0 0)
+        (let* ((root-bg   (mb-pool-query-bigram-branches pool p1 root-tok))
+               (root-tg   (mb-pool-query-trigram pool p2 p1 root-tok))
+               (g-buf     (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) (make-s32vector 8 0)))
+               (g-forced  (if g-buf (fxmax 0 (fxmin 8 (:- (StructuralGrammarOracleIface-probe-forced-span! grammar-opt root-tok g-buf 8) :fixnum))) 0))
+               (g-closed-buf (and g-buf (make-s32vector 8 0)))
+               (g-closed  (if g-closed-buf (fxmax 0 (fxmin 8 (:- (StructuralGrammarOracleIface-probe-closed-set! grammar-opt root-tok g-closed-buf 8) :fixnum))) 0))
+               (strong-bg? (and (pair? root-bg) (s32vector? (car root-bg)) (fx>= (s32vector-length (car root-bg)) 2)))
+               (skip-weak-prose? (and (fx= roi-budget 0) (not root-tg) (not strong-bg?) (fx= g-forced 0) (fx= g-closed 0))))
+          (if skip-weak-prose?
+            (values 1 0 0)
+            (let* ((has-alt?  (or (fx> (length root-bg) 1) (fx> g-closed 1)))
+                   ;; Reserve branching slots when competing continuations exist so the
+                   ;; primary spine never starves sibling alternatives!
+                   (fork-res  (cond
+                                ((not has-alt?) 0)
+                                ((fx<= lim 4)   1)
+                                ((fx<= lim 8)   2)
+                                (else           4)))
+                   (spine-lim (fxmax 2 (fx- lim fork-res)))
+                   (spine-nodes (make-s32vector lim 0))
+                   (spine-len 1))
+          (s32vector-set! spine-nodes 0 0)
+          ;; 1. Primary spine: soft forced grammar chain (if present) OR multi-hop trigram/bigram!
+          (if (fx> g-forced 0)
+            (let lp ((i 0) (par 0))
+              (when (and (fx< i g-forced) (fx< n spine-lim))
+                (let ((idx (add-node! par (s32vector-ref g-buf i))))
+                  (when idx
+                    (set! gram-n (fx+ gram-n 1))
+                    (s32vector-set! spine-nodes spine-len idx)
+                    (set! spine-len (fx+ spine-len 1))
+                    (lp (fx+ i 1) idx)))))
+            ;; Multi-hop exact trigram -> top-1 bigram spine (up to 8 hops!)
+            (let hop ((q2 p2) (q1 p1) (q0 root-tok) (par 0) (hops 0))
+              (when (and (fx< n spine-lim) (fx< hops 8))
+                (let* ((tg (mb-pool-query-trigram pool q2 q1 q0))
+                       (ch (cond
+                             (tg tg)
+                             (else
+                              (let ((bgs (mb-pool-query-bigram-branches pool q1 q0)))
+                                (and (pair? bgs) (car bgs)))))))
+                  (when (and (s32vector? ch) (fx> (s32vector-length ch) 0))
+                    (let ((clen (s32vector-length ch)))
+                      (let lp ((i 0) (cp par) (c2 q2) (c1 q1) (c0 q0))
+                        (if (or (fx>= i clen) (fx>= n spine-lim))
+                          (when (not (fx= cp par))
+                            (hop c2 c1 c0 cp (fx+ hops 1)))
+                          (let* ((tk  (s32vector-ref ch i))
+                                 (idx (add-node! cp tk)))
+                            (if idx
+                              (begin
+                                (s32vector-set! spine-nodes spine-len idx)
+                                (set! spine-len (fx+ spine-len 1))
+                                (lp (fx+ i 1) idx c1 c0 tk))
+                              (when (not (fx= cp par))
+                                (hop c2 c1 c0 cp (fx+ hops 1)))))))))))))
+          ;; 2. Root sibling forks from multi-continuation bigram pool (branches #2, #3)!
+          (when (and (pair? root-bg) (fx< n lim))
+            (for-each
+              (lambda (ch)
+                (when (and (s32vector? ch) (fx> (s32vector-length ch) 0) (fx< n lim))
+                  (let ((idx (add-node! 0 (s32vector-ref ch 0))))
+                    (when (and idx (fx> (s32vector-length ch) 1) (fx< n lim))
+                      (add-node! idx (s32vector-ref ch 1))))))
+              root-bg))
+          ;; 3. Root structural grammar closed-set branches (`StructuralGrammarOracleIface`)!
+          (when (and (fx> g-closed 0) (fx< n lim))
+            (let ((g-take (fxmin g-closed (if (fx<= lim 8) 3 5))))
+              (do ((i 0 (fx+ i 1))) ((or (fx>= i g-take) (fx>= n lim)))
+                (when (add-node! 0 (s32vector-ref g-closed-buf i))
+                  (set! gram-n (fx+ gram-n 1))))))
+          ;; 4. Internal spine bifurcation forks (depth >= 1) when slots remain!
+          (when (and (fx>= spine-len 2) (fx< n lim))
+            (do ((si 1 (fx+ si 1))) ((or (fx>= si spine-len) (fx>= n lim)))
+              (let* ((s-idx (s32vector-ref spine-nodes si))
+                     (p-idx (s32vector-ref out-pars s-idx))
+                     (bgs   (mb-pool-query-bigram-branches
+                              pool (s32vector-ref out-toks p-idx) (s32vector-ref out-toks s-idx))))
+                (when (and (pair? bgs) (pair? (cdr bgs)))
+                  (let ((alt (cadr bgs)))
+                    (when (and (s32vector? alt) (fx> (s32vector-length alt) 0))
+                      (add-node! s-idx (s32vector-ref alt 0))))))))
+          ;; 5. ROI-gated `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`) chain when spine is empty!
+          (when (and (fx= n 1) (fx> roi-budget 0)
+                     sub-ms-slot-opt (SubMsDraftSlotIface? sub-ms-slot-opt))
+            (let* ((want  (fxmin 3 (fx- lim 1)))
+                   (s-tmp (make-s32vector want 0))
+                   (sn    (fxmax 0 (fxmin want
+                                          (:- (SubMsDraftSlotIface-propose-lookahead!
+                                                sub-ms-slot-opt root-tok s-tmp want)
+                                              :fixnum)))))
+              (append-chain! 0 s-tmp sn)))
+          (values n branches gram-n))))))))
+
+;; ============================================================================
+;; 3. Unified Epistemic Wave Session (`R1` + Tree `V ∪ J` + CEGAR + Sparse MoE)
+;; ============================================================================
+
+(defstruct epistemic-wave-session
+  ((jdrv : jacobi-device-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
+   (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
+   (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (trace-jit-opt : :t) (epistemic-ctx-opt : :t) (entropy-gov : entropy-tree-governor)
+   (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
+   (pending-r1-len : :fixnum) (r1-closed-s32 : :s32vector) (r1-mask-u32 : :u32vector) (r1-mask-buf-id : :fixnum)
+   (meta4 : :u32vector) (prev2-tok : :fixnum) (prev1-tok : :fixnum) (step-seed : :fixnum)
+   (turn-tokens-emitted : :fixnum) (accept-streak : :fixnum) (df-block-streak : :fixnum) (df-skip-rem : :fixnum)
+   (last-eagle-obs : :flonum) (last-eagle-el : :flonum)
+   ;; Telemetry
+   (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
+   (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
+   (r0-cst-waves : :fixnum) (r0-cst-tokens : :fixnum) (tree-branch-waves : :fixnum) (tree-branch-wins : :fixnum)
+   (grammar-tree-nodes : :fixnum) (trace-jit-waves : :fixnum) (moe-sparse-b1-steps : :fixnum) (cegar-b1-steps : :fixnum) (g5-tail-flushes : :fixnum))
+  transparent: #t final: #t)
+
+(def (create-epistemic-wave-session (jdrv : jacobi-device-driver)
+                                    grammar-opt:      (grammar-opt #f)
+                                    grammar-raw-opt:  (grammar-raw-opt #f)
+                                    grammar-hard-r1?: (grammar-hard-r1? #f)
+                                    moe-sparse-opt:   (moe-sparse-opt #f)
+                                    cegar-opt:        (cegar-opt #f)
+                                    eagle-opt:        (eagle-opt #f)
+                                    dflash-opt:       (dflash-opt #f)
+                                    trace-jit-opt:    (trace-jit-opt #f)
+                                    epistemic-ctx-opt: (epistemic-ctx-opt #f)
+                                    pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
+  => epistemic-wave-session
+  (let* ((prog (jacobi-device-driver-prog jdrv))
+         (mbuf (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
+                 (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
+    (make-epistemic-wave-session
+      jdrv (create-multi-branch-draft-pool pool-cap) (create-suffix-window-drafter)
+      (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt)
+      (and (lr-structural-oracle? grammar-raw-opt) grammar-raw-opt)
+      (and grammar-hard-r1? #t)
+      (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
+      (and (cegar-exit-session? cegar-opt) cegar-opt)
+      (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
+      (and (dflash-block-engine? dflash-opt) dflash-opt)
+      (and (trace-jit-wave-bridge? trace-jit-opt) trace-jit-opt)
+      (and (epistemic-context-wave-bridge? epistemic-ctx-opt) epistemic-ctx-opt)
+      (create-entropy-tree-governor 2380000000.0
+                                    (jacobi-device-driver-has-moe? jdrv)
+                                    (jacobi-device-driver-has-rec? jdrv))
+      (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 64 0) (make-s32vector 65 0) 0
+      (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
+      -1 -1 1 0 0 0 0 0.0 0.0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+
+(def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.grammar-opt (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt))
+    (set! s.grammar-raw-opt (and (lr-structural-oracle? raw-opt) raw-opt))
+    (set! s.grammar-hard-r1? hard-r1?)) (void))
+
+(def (pb-session-attach-eagle! (sess : epistemic-wave-session) eagle-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.eagle-opt (and (eagle-tree-draft-engine? eagle-opt) eagle-opt))) (void))
+
+(def (pb-session-attach-dflash! (sess : epistemic-wave-session) dflash-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.dflash-opt (and (dflash-block-engine? dflash-opt) dflash-opt))) (void))
+
+(def (pb-session-attach-trace-jit! (sess : epistemic-wave-session) tj-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.trace-jit-opt (and (trace-jit-wave-bridge? tj-opt) tj-opt))) (void))
+(def (pb-session-attach-epistemic-context! (sess : epistemic-wave-session) ec-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.epistemic-ctx-opt (and (epistemic-context-wave-bridge? ec-opt) ec-opt))) (void))
+
+(def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let ((n s.pending-r1-len)) (set! s.pending-r1-len 0) n)))
+
+(def (pb-session-flush! (sess : epistemic-wave-session) (force-moe-kv? : :boolean := #f)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let ((fl (if (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
+                (let ((n (cegar-canonical-flush-before-r1-or-wave! s.cegar-opt)))
+                  (when (fx> n 0) (set! s.g5-tail-flushes (fx+ s.g5-tail-flushes 1)))
+                  n)
+                0)))
+      (when (fx> s.pending-r1-len 0)
+        (let ((n s.pending-r1-len))
+          (set! s.pending-r1-len 0)
+          (gpu-prog-sync-forced-span!
+            (jacobi-device-driver-prog s.jdrv) (jacobi-device-driver-tenc s.jdrv) s.r1-sync-buf n 0)
+          (when s.dflash-opt (dflash-engine-sync-prefill-context! s.dflash-opt))))
+      ;; ADR-0246 RB-8E/BT-8E: never pay eager short-burst MoE KV flush (< 12 dirty tokens) mid-turn!
+      (when (and s.moe-sparse-opt
+                 (fx> (moe-certified-sparse-driver-dirty-sparse-hits s.moe-sparse-opt) 0)
+                 (or force-moe-kv?
+                     (fx>= (moe-certified-sparse-driver-dirty-count s.moe-sparse-opt) 12)))
+        (moe-sparse-flush-dirty-kv! s.moe-sparse-opt))
+      fl)))
+
+(def (pb-session-reset! (sess : epistemic-wave-session) (init-budget : :fixnum := 1)) => :void
+  (using (s sess :- epistemic-wave-session)
+    (pb-session-flush! s)
+    (jacobi-device-driver-reset! s.jdrv init-budget)
+    (mb-pool-reset! s.mb-pool)
+    (suffix-drafter-reset! s.suffix-drv)
+    (when s.grammar-opt (StructuralGrammarOracleIface-reset-oracle! s.grammar-opt))
+    (when s.moe-sparse-opt (moe-sparse-driver-reset-stats! s.moe-sparse-opt))
+    (when s.cegar-opt (cegar-exit-reset! s.cegar-opt))
+    (when s.eagle-opt (eagle-engine-reset-draft-kv! s.eagle-opt))
+    (when s.dflash-opt (dflash-engine-reset! s.dflash-opt))
+    (when s.trace-jit-opt (trace-jit-bridge-reset-context! s.trace-jit-opt))
+    (when s.epistemic-ctx-opt (epistemic-context-bridge-clear-corpus! s.epistemic-ctx-opt))
+    (entropy-governor-reset! s.entropy-gov)
+    (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
+    (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0) (set! s.total-waves 0) (set! s.total-tokens 0)
+    (set! s.r1-hard-waves 0) (set! s.r1-forced-tokens 0) (set! s.r1-fused-waves 0) (set! s.r1-fused-spec-bonus 0)
+    (set! s.r1-closed-masked-steps 0) (set! s.r0-cst-waves 0) (set! s.r0-cst-tokens 0)
+    (set! s.tree-branch-waves 0) (set! s.tree-branch-wins 0) (set! s.grammar-tree-nodes 0)
+    (set! s.trace-jit-waves 0) (set! s.moe-sparse-b1-steps 0) (set! s.cegar-b1-steps 0) (set! s.g5-tail-flushes 0))
+  (void))
+
+(def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0)
+    (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))) (void))
+
+(def (pb-session-seed-tokens! (sess : epistemic-wave-session) toks) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let* ((vec (any-seq->s32 toks)) (n (s32vector-length vec)))
+      (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0)
+      (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
+      (jacobi-device-seed-tokens! s.jdrv vec)
+      (suffix-drafter-seed-tokens! s.suffix-drv vec)
+      (when s.trace-jit-opt (trace-jit-bridge-seed-tokens! s.trace-jit-opt vec #t))
+      (when s.epistemic-ctx-opt (epistemic-context-bridge-seed-prompt! s.epistemic-ctx-opt vec clear-prev?: #f))
+      (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
+        (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
+        (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
+        ins))))
+
+(def (pb-session-seed-delta-tokens! (sess : epistemic-wave-session) full-toks (start-idx : :fixnum)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let* ((vec (any-seq->s32 full-toks)) (n (s32vector-length vec)) (lo (fxmax 0 (fxmin n start-idx))))
+      (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0)
+      (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
+      (do ((i lo (fx+ i 1))) ((fx>= i n))
+        (suffix-drafter-observe-token! s.suffix-drv (s32vector-ref vec i)))
+      (when s.trace-jit-opt (trace-jit-bridge-seed-tokens! s.trace-jit-opt vec #t))
+      (when s.epistemic-ctx-opt (epistemic-context-bridge-seed-prompt! s.epistemic-ctx-opt vec clear-prev?: #f))
+      (let ((ins (mb-pool-seed-delta-tokens! s.mb-pool vec lo)))
+        (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
+        (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
+        ins))))
+
+(def (%pb-record-emitted! (s : epistemic-wave-session) (cur-tok : :fixnum) (out-accepted : :s32vector) (n-acc : :fixnum)
+                          (grammar-adv-from : :fixnum := 0) (tj-hit? : :boolean := #f)) => :void
+  (when (fx> n-acc 0)
+    (set! s.turn-tokens-emitted (fx+ s.turn-tokens-emitted n-acc))
+    (when s.trace-jit-opt
+      (trace-jit-bridge-observe-committed! s.trace-jit-opt cur-tok out-accepted n-acc tj-hit? (and (jacobi-device-driver-quotient-opt s.jdrv) #t)))
+    (when (fx= (multi-branch-draft-pool-ring-len s.mb-pool) 0) (mb-pool-observe-token! s.mb-pool cur-tok))
+    (when (fx= (suffix-window-drafter-len s.suffix-drv) 0) (suffix-drafter-observe-token! s.suffix-drv cur-tok))
+    (let ((old-p1 s.prev1-tok))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
+        (let ((tk (s32vector-ref out-accepted i)))
+          (mb-pool-observe-token! s.mb-pool tk) (suffix-drafter-observe-token! s.suffix-drv tk)
+          (when (and s.grammar-opt (fx>= i grammar-adv-from)) (StructuralGrammarOracleIface-advance-token! s.grammar-opt tk))))
+      (cond
+        ((fx= n-acc 1) (set! s.prev2-tok old-p1) (set! s.prev1-tok cur-tok))
+        ((fx= n-acc 2) (set! s.prev2-tok cur-tok) (set! s.prev1-tok (s32vector-ref out-accepted 0)))
+        (else (set! s.prev2-tok (s32vector-ref out-accepted (fx- n-acc 3))) (set! s.prev1-tok (s32vector-ref out-accepted (fx- n-acc 2)))))))
+  (void))
+
+(def (%pb-upload-r1-shortlist! (s : epistemic-wave-session) prog (n-cl : :fixnum)) => :void
+  (do ((i 0 (fx+ i 1))) ((fx>= i n-cl))
+    (u32vector-set! s.r1-mask-u32 i (s32vector-ref s.r1-closed-s32 i)))
+  (gpu-prog-write-u32! prog s.r1-mask-buf-id 0 s.r1-mask-u32 n-cl)
+  (void))
+
+(def (%pb-finish-b1-step! (s : epistemic-wave-session) (cur-tok : :fixnum)
+                          (out-accepted : :s32vector) (nt : :fixnum) (t0 : :flonum)
+                          (cold-tape? : :boolean := #f)) => :void
+  (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
+    (s32vector-set! out-accepted 0 nt)
+    (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
+    (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
+    (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt 1 out-accepted 1))
+    (%pb-record-emitted! s cur-tok out-accepted 1)
+    (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us cold-tape?)
+    (entropy-governor-observe-wave!
+      s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
+    (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
+    (set! s.accept-streak 0)
+    (set! s.total-waves (fx+ s.total-waves 1))
+    (set! s.total-tokens (fx+ s.total-tokens 1)))
+  (void))
+
+;; Live Six-Guard `R0` Incremental CST Reuse Fast-Path (`0` DRAM per reused token!).
+;; Enforces Gap `G5` canonical flush and commits verified span in ONE AMX wave.
+(def (pb-session-try-r0-cst-reuse! (sess : epistemic-wave-session)
+                                   receipt pinned-snapshot asp-overlay
+                                   (cur-tok : :fixnum)
+                                   (out-accepted : :s32vector)
+                                   (max-emit : :fixnum := 32))
+  (using (s sess :- epistemic-wave-session)
+    (let* ((d       s.jdrv)
+           (prog    (jacobi-device-driver-prog d))
+           (tenc    (jacobi-device-driver-tenc d))
+           (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted)
+                                                    (fx- (gpu-prog-max-seq prog) (gpu-prog-pos prog))))))
+           (t0      (%now-us)))
+      (pb-session-flush! s)
+      (let-values (((n-em nanf why reused-m)
+                    (execute-r0-six-guard-cst-span!
+                      prog tenc receipt pinned-snapshot asp-overlay
+                      cur-tok out-accepted s.r1-sync-buf room)))
+        (if (or (fx<= n-em 0) (fx> nanf 0))
+          (values 0 nanf why)
+          (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
+            (when s.dflash-opt (dflash-engine-sync-prefill-context! s.dflash-opt))
+            (%pb-record-emitted! s cur-tok out-accepted n-em)
+            (jacobi-device-observe-external-tokens! d cur-tok out-accepted n-em w-us)
+            (set! s.r0-cst-waves (fx+ s.r0-cst-waves 1))
+            (set! s.r0-cst-tokens (fx+ s.r0-cst-tokens reused-m))
+            (set! s.total-waves (fx+ s.total-waves 1))
+            (set! s.total-tokens (fx+ s.total-tokens n-em))
+            (values n-em 0 'r0-cst-reuse)))))))
+
+;; Execute ONE unified epistemic decode step (`R1` forced stride -> Multi-Branch
+;; Tree `V ∪ J` -> Pure-Prose Certified MoE Sparse / CEGAR Early-Exit).
+;; Writes committed tokens into `out-accepted[0 .. n-acc-1]` and returns
+;; `(values n-acc nan-inf regime-sym)`.
+(def (pb-session-step! (sess : epistemic-wave-session)
+                       (cur-tok : :fixnum)
+                       (out-accepted : :s32vector)
+                       (max-emit : :fixnum := 32))
+  (using (s sess :- epistemic-wave-session)
+    (let* ((d       s.jdrv)
+           (prog    (jacobi-device-driver-prog d))
+           (tenc    (jacobi-device-driver-tenc d))
+           (has-r?  (jacobi-device-driver-has-rec? d))
+           (has-m?  (jacobi-device-driver-has-moe? d))
+           (pos0    (gpu-prog-pos prog))
+           (max-seq (gpu-prog-max-seq prog))
+           (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted) (fx- max-seq pos0)))))
+           ;; Silicon Pareto-optimal tree verification ceiling:
+           ;; - GDN (`has-r?`): branching Tree-WY `<= 8`, locked linear chains (`streak >= 2`) `<= 16`
+           ;; - MoE (`has-m?`): exponential ramp `2 -> 8 -> 16` at `streak >= 2` (never `B=32`)
+           ;; - Dense pure-attention AMX: `<= 32`
+           (hw-wave-cap (cond
+                          (has-r? (if (fx>= s.accept-streak 2) 16 8))
+                          (has-m? (if (fx>= s.accept-streak 2) 16 8))
+                          (else 32)))
+           (wave-cap    (fxmin hw-wave-cap room))
+           (ring    (multi-branch-draft-pool-ring s.mb-pool))
+           (rlen    (multi-branch-draft-pool-ring-len s.mb-pool))
+           (tlen    (if (and (fx> rlen 0) (fx= (s32vector-ref ring (fx- rlen 1)) cur-tok))
+                      (fx- rlen 1) rlen))
+           (t0      (%now-us)))
+      ;; Regime 1: `R1` Hard-Certified Zero-DRAM Forced Stride (optionally fused
+      ;; with a speculative suffix-tree tail in ONE single GPU wave!).
+      (let ((r1-k (if (and s.grammar-opt s.grammar-hard-r1? (fx> room 1))
+                    (fxmax 0 (fxmin (fxmin 63 (fx- room 1))
+                                    (:- (StructuralGrammarOracleIface-probe-forced-span!
+                                          s.grammar-opt cur-tok s.r1-probe-buf 63)
+                                        :fixnum)))
+                    0)))
+        (if (fx> r1-k 0)
+          (begin
+            ;; Gap G5 Canonical Flush Order: `Tail -> R1-Lazy-Sync -> Wave`!
+            (pb-session-flush! s)
+            (let-values (((fn spec-n br-n)
+                          (if (and (fx< r1-k room) (fx< (fx+ 1 r1-k) wave-cap))
+                            (build-fused-r1-suffix-tree!
+                              s.suffix-drv ring tlen cur-tok s.r1-probe-buf r1-k
+                              s.v-toks-buf s.v-pars-buf wave-cap has-r?)
+                            (values 0 0 0))))
+              (if (fx> spec-n 0)
+                ;; Fused single-wave `R1` forced prefix + speculative suffix tree!
+                (let-values (((n-acc nanf _jn _drops)
+                              (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf fn out-accepted 0 wave-cap r1-k)))
+                  (if (or (fx<= n-acc 0) (fx> nanf 0))
+                    (values 0 1 'r1-fused-error)
+                    (begin
+                      (when s.dflash-opt
+                        (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
+                          (dflash-engine-commit-wave! s.dflash-opt n-acc acc)))
+                      (%pb-record-emitted! s cur-tok out-accepted n-acc)
+                      (set! s.r1-hard-waves (fx+ s.r1-hard-waves 1))
+                      (set! s.r1-forced-tokens (fx+ s.r1-forced-tokens r1-k))
+                      (set! s.r1-fused-waves (fx+ s.r1-fused-waves 1))
+                      (set! s.r1-fused-spec-bonus (fx+ s.r1-fused-spec-bonus (fxmax 0 (fx- n-acc (fx+ r1-k 1)))))
+                      (when (fx> br-n 0) (set! s.tree-branch-waves (fx+ s.tree-branch-waves 1)))
+                      (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
+                      (set! s.total-waves (fx+ s.total-waves 1))
+                      (set! s.total-tokens (fx+ s.total-tokens n-acc))
+                      (values n-acc 0 'r1-fused-tree))))
+                ;; Coalesce ALL consecutive R1 forced segments (e.g. `":` + `"` LCP, or
+                ;; pending enum remainder + trailing schema keys `,"backend":...}`) in pure
+                ;; CPU (`< 0.01 ms`) before ONE `gpu-prog-sync-forced-span!` + GPU shortlist!
+                (begin
+                  (s32vector-set! s.r1-sync-buf 0 cur-tok)
+                  (let* ((tot-k
+                           (let lp-r1 ((acc-k 0) (seg-k r1-k))
+                             (do ((i 0 (fx+ i 1))) ((fx>= i seg-k))
+                               (let ((ft (s32vector-ref s.r1-probe-buf i)))
+                                 (s32vector-set! s.r1-sync-buf (fx+ acc-k (fx+ i 1)) ft)
+                                 (s32vector-set! out-accepted (fx+ acc-k i) ft)
+                                 (when s.grammar-opt (StructuralGrammarOracleIface-advance-token! s.grammar-opt ft))))
+                             (let* ((nk   (fx+ acc-k seg-k))
+                                    (remk (fxmin (fx- 63 nk) (fx- room nk)))
+                                    (last-ft (s32vector-ref s.r1-probe-buf (fx- seg-k 1)))
+                                    (k2   (if (and s.grammar-opt (fx> remk 0))
+                                            (fxmax 0 (fxmin remk
+                                                            (:- (StructuralGrammarOracleIface-probe-forced-span!
+                                                                  s.grammar-opt last-ft s.r1-probe-buf remk)
+                                                                :fixnum)))
+                                            0)))
+                               (if (fx> k2 0) (lp-r1 nk k2) nk))))
+                         (acc-done? (and s.grammar-raw-opt (lr-structural-oracle-accepted? s.grammar-raw-opt)))
+                         (want-lm?  (and (fx< tot-k room) (not acc-done?)))
+                         (sync-n    (if want-lm? (fx+ tot-k 1) tot-k))
+                         (lazy-done? (and (not want-lm?) acc-done?))
+                         (n-cl      (if (and want-lm? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
+                                      (lr-structural-oracle-probe-strict-closed-set! s.grammar-raw-opt s.r1-closed-s32 64)
+                                      0))
+                         (nt        (cond
+                                      (lazy-done?
+                                       (set! s.pending-r1-len sync-n)
+                                       0)
+                                      ((fx> n-cl 0)
+                                       (%pb-upload-r1-shortlist! s prog n-cl)
+                                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
+                                       (dynamic-wind
+                                         (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl))
+                                         (lambda () (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n 1))
+                                         (lambda () (graph-tape-clear-shortlist! tenc))))
+                                      (else
+                                       (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n (if want-lm? 1 0))))))
+                    (if (fx< nt 0)
+                      (values 0 1 'r1-error)
+                      (let* ((n-em (if want-lm? (fx+ tot-k 1) tot-k))
+                             (w-us (flmax 1.0 (fl- (%now-us) t0))))
+                        (when want-lm? (s32vector-set! out-accepted tot-k nt))
+                        (when s.eagle-opt
+                          (if lazy-done? (eagle-engine-invalidate-taps! s.eagle-opt)
+                            (eagle-engine-set-win-slot! s.eagle-opt (if (fx<= sync-n +eagle-max-tap-rows+) (fx- sync-n 1) 0))))
+                        (when (and s.dflash-opt (not lazy-done?))
+                          (dflash-engine-sync-prefill-context! s.dflash-opt))
+                        (%pb-record-emitted! s cur-tok out-accepted n-em tot-k)
+                        (jacobi-device-observe-external-tokens! d cur-tok out-accepted n-em w-us)
+                        (entropy-governor-observe-wave!
+                          s.entropy-gov sync-n n-em (fl/ w-us 1000.0) 0.0 (if lazy-done? 0.0 -1.0))
+                        (set! s.r1-hard-waves (fx+ s.r1-hard-waves 1))
+                        (set! s.r1-forced-tokens (fx+ s.r1-forced-tokens tot-k))
+                        (set! s.total-waves (fx+ s.total-waves 1))
+                        (set! s.total-tokens (fx+ s.total-tokens n-em))
+                        (values n-em 0 (cond (lazy-done? 'r1-forced-lazy)
+                                             ((fx> n-cl 0) 'r1-forced-shortlist)
+                                             (else 'r1-forced))))))))))
+          ;; Regime 1b: GPU-Native Hard Closed-Set `R1` Shortlist (`|O(C)| > 1`, `< 0.05 ms` LM-Head)!
+          (let ((n-cl-direct (if (and s.grammar-hard-r1? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
+                               (lr-structural-oracle-probe-strict-closed-set!
+                                 s.grammar-raw-opt s.r1-closed-s32 64)
+                               0)))
+            (if (fx> n-cl-direct 0)
+              (begin
+                (pb-session-flush! s)
+                (%pb-upload-r1-shortlist! s prog n-cl-direct)
+                (let* ((seed s.step-seed)
+                       (rc   (dynamic-wind
+                               (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl-direct))
+                               (lambda () (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 #f))
+                               (lambda () (graph-tape-clear-shortlist! tenc)))))
+                  (set! s.step-seed (fx+ seed 1))
+                  (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
+                    (values 0 1 'r1-shortlist-error)
+                    (let ((nt (u32vector-ref s.meta4 0))
+                          (w-us (flmax 1.0 (fl- (%now-us) t0))))
+                      (s32vector-set! out-accepted 0 nt)
+                      (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
+                      (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1 '#s32(0)))
+                      (%pb-record-emitted! s cur-tok out-accepted 1)
+                      (jacobi-device-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                      (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
+                      (set! s.total-waves (fx+ s.total-waves 1))
+                      (set! s.total-tokens (fx+ s.total-tokens 1))
+                      (values 1 0 'r1-closed-shortlist)))))
+              ;; Draft 16K Prefix-Trie Tree `V` (`turn-0?` fast-path; confidence-tiered ramp).
+              (let* ((planner (jacobi-device-driver-planner d))
+                 (budget  (jacobi-lookahead-planner-lookahead-budget planner))
+                 (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
+                 (turn-0? (fx= s.turn-tokens-emitted 0))
+                 (hot?    (fx> s.accept-streak 0))
+                 (cold-cap (ect-moe-cold-probe-batch-cap has-m?)))
+            (s32vector-set! s.v-toks-buf 0 cur-tok)
+            (s32vector-set! s.v-pars-buf 0 -1)
+            (let-values (((sx-n sx-br sx-ml)
+                          (if turn-0?
+                            (values 1 0 0)
+                            (suffix-drafter-propose-from-root!
+                              s.suffix-drv ring tlen cur-tok 0
+                              s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?
+                              s.turn-tokens-emitted))))
+              ;; ADR-0246 RB-8A/BT-8A: Entropy-gated cold-probe guard blocks negative-ROI
+              ;; high-surprisal probes when calibrated E[L] does not beat live tau(B)!
+              (let* ((sx-admit? (and (fx> sx-n 1)
+                                     (entropy-governor-admit-cold-probe?
+                                       s.entropy-gov sx-ml sx-n hot? #f)))
+                     (sx-n-eff  (if sx-admit? sx-n 1))
+                     (sx-br-eff (if sx-admit? sx-br 0)))
+              (let-values (((fed-win fed-n fed-br tj-hit?)
+                            (draft-federation-select-wave!
+                              DraftFederationArbiter. s.suffix-drv ring tlen cur-tok
+                              sx-n-eff sx-br-eff wave-cap cold-cap hot?
+                              s.turn-tokens-emitted s.trace-jit-opt
+                              s.v-toks-buf s.v-pars-buf room has-r? has-m?
+                              sx-ml-eff: (if sx-admit? sx-ml 0))))
+              (let-values (((ec-n ec-br _ec-ml _ec-src)
+                            (cond
+                              ((and (not (eq? fed-win 'suffix)) (not (eq? fed-win 'trace-jit)) s.epistemic-ctx-opt (fx> wave-cap 1))
+                               (epistemic-context-bridge-propose-wave! s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap))
+                              ((and (eq? fed-win 'suffix) (fx<= fed-n 3) (fx<= sx-ml 2) s.epistemic-ctx-opt (fx> wave-cap fed-n))
+                               (epistemic-context-bridge-propose-if-longer! s.epistemic-ctx-opt cur-tok s.v-toks-buf s.v-pars-buf wave-cap fed-n))
+                              (else (values 1 0 0 'none)))))
+              (let* ((df-sp   (current-epistemic-collapse-think-oopp-spec))
+                     ;; Grounded Turn-0 Admissible: allow DFlash on Turn 0 whenever prefill
+                     ;; already grounded non-empty prompt context (`tap-valid?` and `ctx-len > 0`).
+                     (df-on?  (and s.dflash-opt
+                                   (dflash-block-engine-has-weights? s.dflash-opt)
+                                   (dflash-block-engine-tap-valid? s.dflash-opt)
+                                   (or (not turn-0?)
+                                       (fx> (dflash-block-engine-ctx-len s.dflash-opt) 0))))
+                     (df-smin (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum))
+                     (df-vcap (:- (.@ df-sp dflash-verify-cap) :fixnum))
+                     (df-br?  (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t))
+                     (df-hw   (if has-r? 8 16))
+                     (df-cd?  (and df-on? (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)))
+                     (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
+                     (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em))
+                     (mtp-ok? (and (not turn-0?) slot (SubMsDraftSlotIface? slot) (jacobi-device-mtp-roi-admit? d))))
+              (let-values (((v-n br-cnt g-nodes draft-src)
+                            (cond ((and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))) (values ec-n ec-br 0 'other))
+                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin) tj-pre?)) (values fed-n fed-br 0 'other))
+                                  ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
+                                   (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
+                                     (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 'other)))
+                                  (df-on?
+                                   (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (fxmin df-vcap df-hw) room) df-br? #f)))
+                                     (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
+                                     (if (fx<= dn 1)
+                                       (cond ((fx> ec-n 1) (values ec-n ec-br 0 'other))
+                                             ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0 'other))
+                                             (else (values 1 0 0 'none)))
+                                       (values dn dbr 0 'dflash))))
+                                  (mtp-ok?
+                                   (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
+                                     (values vn br gn 'mtp)))
+                                  (turn-0? (values 1 0 0 'none))
+                                  ((and s.grammar-opt (not s.grammar-hard-r1?))
+                                   (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? s.grammar-opt #f budget)))
+                                     (values vn br gn 'other)))
+                                  ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
+                                   (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0)))
+                                     (values vn br gn 'other)))
+                                  (else (values 1 0 0 'none)))))
+                (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
+                (let* ((c-int      (jacobi-lookahead-planner-canary-interval planner))
+                       (c-cnt      (jacobi-lookahead-planner-waves-since-shrink planner))
+                       (canary-due? (and (not has-m?) (fx> (jacobi-lookahead-planner-max-lookahead-slots planner) 0)
+                                         (fx= budget 0) (fx>= (fx+ c-cnt 1) c-int)))
+                       (pure-b1?   (and (fx= v-n 1) (not (jacobi-device-escape-active? d))
+                                        (or (fx= budget 0) (and slot (not mtp-ok?))) (not canary-due?))))
+                  (cond
+                    ;; Regime 3a: Campaign 2B `MoECertifiedSparseDriver.` on MoE pure prose!
+                    ((and pure-b1? s.moe-sparse-opt
+                          (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
+                     (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
+                       (pb-session-flush! s))
+                     (let* ((seed s.step-seed)
+                            (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
+                       (set! s.step-seed (fx+ seed 1))
+                       (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
+                         (values 0 1 'moe-sparse-error)
+                         (begin
+                           (%pb-finish-b1-step! s cur-tok out-accepted (u32vector-ref s.meta4 0) t0)
+                           (set! s.moe-sparse-b1-steps (fx+ s.moe-sparse-b1-steps 1))
+                           (values 1 0 'moe-sparse-b1)))))
+                    ;; Regime 3b: Campaign 2A `cegar-exit-session` on dense pure prose!
+                    ((and pure-b1? s.cegar-opt (cegar-exit-session-supported? s.cegar-opt))
+                     (let-values (((nt nanf _ex? _mrg) (cegar-exit-exec-step! s.cegar-opt cur-tok #t #t)))
+                       (if (or (fx< nt 0) (fx> nanf 0))
+                         (values 0 1 'cegar-error)
+                         (begin
+                           (%pb-finish-b1-step! s cur-tok out-accepted nt t0)
+                           (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
+                           (values 1 0 'cegar-b1)))))
+                    ;; Regime 3c: Direct zero-overhead `B=1` fast-path (`ExactBitplaneLmHeadPruner.` when attached).
+                    (pure-b1?
+                     (pb-session-flush! s)
+                     (let* ((seed s.step-seed)
+                            (tm0  (graph-tape-encoder-cache-misses tenc))
+                            (rc   (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4
+                                                      (jacobi-device-driver-pruner-opt d))))
+                       (set! s.step-seed (fx+ seed 1))
+                       (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
+                         (values 0 1 'direct-b1-error)
+                         (begin
+                           (%pb-finish-b1-step! s cur-tok out-accepted (u32vector-ref s.meta4 0) t0
+                                                (fx> (graph-tape-encoder-cache-misses tenc) tm0))
+                           (values 1 0 'direct-b1)))))
+                    ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
+                    (else
+                     (pb-session-flush! s)
+                     (let* ((eff-cap (cond
+                                       (tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room))
+                                       ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
+                                       (else wave-cap)))
+                            (eff-vn  (fxmin v-n eff-cap))
+                            (tm0     (graph-tape-encoder-cache-misses tenc))
+                            (t-ver0  (%now-us)))
+                     (let-values (((n-acc nanf jn _drops)
+                                   (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
+                       (if (or (fx<= n-acc 0) (fx> nanf 0))
+                         (values 0 1 'wave-error)
+                         (begin
+                           ;; Pure isolated target verification timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
+                           ;; sampled strictly `[t-ver0 .. t-ver1]` around `jacobi-device-exec-wave!` so `tau(B)`
+                           ;; is provably invariant to DFlash draft, stash-flush, and post-wave grounding latency!
+                           (let* ((t-ver1     (%now-us))
+                                  (t-ver-us   (flmax 1.0 (fl- t-ver1 t-ver0)))
+                                  (w-ms       (dflash-pure-verify-wave-ms t-ver0 t-ver1))
+                                  (flush-ms   (if s.dflash-opt (dflash-block-engine-last-flush-ms s.dflash-opt) 0.0))
+                                  (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
+                              (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us cold-tape?))
+                             (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
+                             (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
+                             (when s.eagle-opt
+                               (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
+                                 (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
+                             (let ((t-gr0 (%now-us)))
+                               (when s.dflash-opt
+                                 (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
+                                   (dflash-engine-commit-wave! s.dflash-opt n-acc acc)))
+                               (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
+                                 (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
+                                 ;; Exact dense/GDN hardware weight sweep & cold-tape-compile isolation:
+                                 ;; never poison steady-state GPU `tau(B)` EWMA with one-time CPU tape compilation (`tm1 > tm0`)!
+                                 (when s.dflash-opt
+                                   (dflash-engine-observe-cert-tau!
+                                     s.dflash-opt eff-vn w-ms
+                                     (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
+                                     cold-tape?))
+                                 (entropy-governor-observe-wave!
+                                   s.entropy-gov eff-vn n-acc w-ms
+                                   (fl+ s.last-eagle-obs (fl+ flush-ms gr-ms))
+                                   (cond (cold-tape? 0.0)
+                                         (has-m? -1.0)
+                                         (else (entropy-tree-governor-b1-bytes s.entropy-gov)))
+                                   0.0 s.last-eagle-el))))
+                           (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
+                           (when (fx> jn 0)
+                             (let* ((st (jacobi-device-driver-kv-tree d))
+                                    (eff-n (emmu-kv-tree-state-eff-n st)) (eff-vc (fxmax 1 (fx- eff-n jn)))
+                                    (etoks (emmu-kv-tree-state-eff-tokens st))
+                                    (epars (emmu-kv-tree-state-eff-parents st))
+                                    (preds (emmu-kv-tree-state-pred-tokens st)))
+                               (do ((j 0 (fx+ j 1))) ((fx>= j jn))
+                                 (let* ((si (fx+ eff-vc j)) (pi (s32vector-ref epars si)))
+                                   (when (fx>= pi 0)
+                                     (mb-pool-observe-pair! s.mb-pool (s32vector-ref etoks pi)
+                                                            (s32vector-ref etoks si) (s32vector-ref preds si)))))))
+                           (when (fx> br-cnt 0) (set! s.tree-branch-waves (fx+ s.tree-branch-waves 1)))
+                           (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
+                           (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
+                           (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
+                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))))
+
+(def (pb-session-stats (sess : epistemic-wave-session)) => :list
+  (using (s sess :- epistemic-wave-session)
+    `((total-waves . ,s.total-waves) (total-tokens . ,s.total-tokens)
+      (tok-per-wave . ,(fl/ (exact->inexact s.total-tokens) (exact->inexact (fxmax 1 s.total-waves))))
+      (r1-hard-waves . ,s.r1-hard-waves) (r1-forced-tokens . ,s.r1-forced-tokens) (r1-fused-waves . ,s.r1-fused-waves)
+      (r1-fused-spec-bonus . ,s.r1-fused-spec-bonus) (r1-closed-masked-steps . ,s.r1-closed-masked-steps)
+      (r0-cst-waves . ,s.r0-cst-waves) (r0-cst-tokens . ,s.r0-cst-tokens) (tree-branch-waves . ,s.tree-branch-waves)
+      (tree-branch-wins . ,s.tree-branch-wins) (grammar-tree-nodes . ,s.grammar-tree-nodes) (trace-jit-waves . ,s.trace-jit-waves)
+      (moe-sparse-b1-steps . ,s.moe-sparse-b1-steps) (cegar-b1-steps . ,s.cegar-b1-steps) (g5-tail-flushes . ,s.g5-tail-flushes)
+      (suffix . ,(suffix-drafter-stats s.suffix-drv)) (pool . ,(mb-pool-stats s.mb-pool)) (jacobi . ,(jacobi-device-driver-stats s.jdrv))
+      (trace-jit . ,(and s.trace-jit-opt (trace-jit-bridge-stats s.trace-jit-opt)))
+      (epistemic-ctx . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
+      (moe-sparse . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt))) (cegar . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
+      (eagle . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt))) (dflash . ,(and s.dflash-opt (dflash-engine-stats s.dflash-opt)))
+      (entropy . ,(entropy-governor-stats s.entropy-gov)))))
+
+(.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])
+  feature-name: 'decode-epistemic-tree-grammar-cegar-moe-driver implementation-name: 'unified-r1-forced-multibranch-tree-cegar-sparse-moe-engine zero-ulp-exact?: #t
+  create-pool: create-multi-branch-draft-pool build-tree-v!: jacobi-build-multibranch-tree-v! create-session: create-epistemic-wave-session
+  seed-tokens!: pb-session-seed-tokens! attach-grammar!: pb-session-attach-grammar! try-r0-cst-reuse!: pb-session-try-r0-cst-reuse!
+  step!: pb-session-step! flush!: pb-session-flush! stats: pb-session-stats)

@@ -1,0 +1,36 @@
+{
+  "name": "lineage-evidence-causal-quality",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "dom-conv",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "lineage_evidence_causal_quality_spec",
+  "sources": [
+    "reasoning/temporal-causality/causal-cert-verifier.ss",
+    "reasoning/evidence/confidence-gradient.ss",
+    "reasoning/lineage/causal-lineage-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/lineage-causal-quality-pareto-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "causal-quality-milestone-corner",
+      "predicate": "sealedMilestones >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "lineage-evidence-causal-quality-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "pareto-goodhart-rank0"
+    }
+  ]
+}

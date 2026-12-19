@@ -1,0 +1,36 @@
+{
+  "name": "tile-dispatch-solver-admissibility-and-pareto-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_dispatch_solver_admissibility_and_pareto_safety_spec.qnt",
+  "main": "tile_dispatch_solver_admissibility_and_pareto_safety_spec",
+  "sources": [
+    "kernel/tile-schedule/tile-dispatch-solver.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (b <= 0 or n <= 0 or k <= 0 or sram > 32768 or su < 500) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "tile-dispatch-pareto-vsync-and-cps-wave-corner",
+      "predicate": "batchB == 32 and dimN == 2048 and dimK == 2048 and tileSramBytes <= coreSramBytes and require0UlpBody and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nonpos-dim-nan-cal-or-sram-spill-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nonpos-dim-nan-calibration-or-sram-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/tile-dispatch-solver-admissibility-and-pareto-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "depth": 3,
+  "init": {
+    "pressureLevel": 0,
+    "sramBytes": 32768
+  },
+  "steps": [
+    {
+      "action": "escalate-1",
+      "state": {
+        "pressureLevel": 1,
+        "sramBytes": 24576
+      }
+    },
+    {
+      "action": "escalate-2",
+      "state": {
+        "pressureLevel": 2,
+        "sramBytes": 16384
+      }
+    },
+    {
+      "action": "trip-missing-zero-clamp-bug",
+      "state": {
+        "pressureLevel": 3,
+        "sramBytes": 16384
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "cold-dlopen-on-plain-prose",
+  "description": "RED-NEG-WEG-3: Cold-boot dlopen of heavy M-Cone modules triggered on plain non-enumerated prose.",
+  "steps": [
+    {"op": "lazy-load", "promptMightEnum": false, "streamMightHdgs": false, "claimedLoaded": true}
+  ]
+}

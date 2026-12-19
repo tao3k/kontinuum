@@ -1,0 +1,389 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 41.01 EMMU Core Ontology, Tier-3 Cartridge & Content-Addressed PackStore
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS design
+
+* 41.01 EMMU Core Ontology, Tier-3 Cartridge & Content-Addressed PackStore :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-41-01-emmu-core-ontology-packstore
+:CUSTOM_ID: jd-41-01
+:JD_AREA: 40-49
+:JD_ID: 41.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: memory
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081]]
+:SYSML_PACKAGE: KontinuumEpistemicMmu
+:IMPL_INTERFACE: std/algorithms/content-packstore.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuTheory.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mmu-packstore/epistemic_mmu_packstore.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_ADR :: [[id:kont-adr-0081][ADR-0081 Epistemic MMU Architecture]]
+- PEER_CONTRIB_SECTION :: [[file:../20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org::#jd-24-01-10][24.01.10 Pure-Scheme Formal Closure]]
+- SETTLEMENT_TEST :: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]
+:END:
+
+Unifies Kontinuum's de-KV-ified Epistemic Memory Management Unit (EMMU) ontology: bi-temporal lattice state promotion, 16 KiB page-aligned Tier-3 zero-copy =mmap= Epistemic Cartridges with ARM64 NEON GDN state codecs, single-=mmap= Content-Addressed PackStores, composable Gerbil-POO residency policies, five EMMU x IDWR anti-trap firewalls, closed-loop escape-velocity scheduling (>= 1200 task-tok/s), L2-to-L0 certified short-circuit translation, pure-Gambit dual-superblock zero-copy slab persistence, tombstone-free ARM64-fenced seqlock directories, =pt-seg= CoW branching with sole-owner SSM borrows, and Tier-2 DRAM / Tier-3 Disk / striped off-heap TCP AEAD KV transport.
+
+** 41.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-41-01-10
+:END:
+
+#+begin_invariant
+Content-addressed PackStore and Tier-3 Cartridge extents MUST maintain SHA-256 / 16 KiB page alignment, crash-atomic A/B manifest commits, and zero dangling cross-generation slab pointers (REQ-EMMU-1..REQ-EMMU-73).
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =std/algorithms/content-packstore.ss= | Single-mmap content-addressed PackStore & digest index | 500L |
+| =std/algorithms/residency-vm.ss= | Composable Gerbil-POO residency policy lattice | 480L |
+| =runtime/emmu-kv/emmu-slab-arena.ss= | pt-seg CoW arena, branch-steal lifecycle & sole-owner SSM borrow | 550L |
+| =runtime/emmu-kv/emmu-slab-storage.ss= | Dual-superblock zero-copy slab persistence & seqlock directory | 550L |
+| =runtime/emmu-kv/tier-dram-bank.ss= | Tier-2 DRAM offload/restore & striped TCP AEAD transport | 500L |
+| =server/delimited-control/checkpoint.ss= | Delimited-control checkpoints & five anti-trap firewalls | 450L |
+
+Consolidated SysML v2 packages governed by this settled specification:
+- =KontinuumEmmuAntiTrapFirewalls=
+- =KontinuumEmmuCartridge=
+- =KontinuumEmmuEscapeAndAgentProtocol=
+- =KontinuumEmmuKvOffheapTcpLaneTransport=
+- =KontinuumEmmuPackStore=
+- =KontinuumEmmuPooPolicy=
+- =KontinuumEmmuUnifiedInferenceOs=
+- =KontinuumEmmuZeroCopyPersistenceRecovery=
+- =KontinuumEpistemicMmu=
+- =KontinuumEpistemicMmuShortCircuit=
+
+** 41.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-41-01-20
+:END:
+
+*** Requirement: REQ-EMMU-1 — Split-Merkle Spine/Dirty Envelopes & Scoped Exact Sibling Fork
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-1
+:SYSML_REQ: REQ-EMMU-1
+:REQ_MODALITY: MUST
+:END:
+Every CST/AST graph node MUST separate =H_spine= (interface/contract addressing
+
+**** Scenario: Verified Execution Under REQ-EMMU-1
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-1=
+- THEN all state transitions MUST preserve the =REQ-EMMU-1= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-12 — Unified Single-mmap Content-Addressed Epistemic Pack-Store
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-12
+:SYSML_REQ: REQ-EMMU-12
+:REQ_MODALITY: MUST
+:END:
+The Tier-3 Epistemic Pack-Store MUST serve hot restores directly from a single
+
+**** Scenario: Verified Execution Under REQ-EMMU-12
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-12=
+- THEN all state transitions MUST preserve the =REQ-EMMU-12= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-13 — Unified Fail-Closed EMMU Session Coordinator
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-13
+:SYSML_REQ: REQ-EMMU-13
+:REQ_MODALITY: MUST
+:END:
+The unified EMMU Session Coordinator MUST compose inbound 6-field frame
+
+*** Requirement: REQ-EMMU-14 — Composable Gerbil-POO EMMU Policy Projection & Profile Inheritance
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-14
+:SYSML_REQ: REQ-EMMU-14
+:REQ_MODALITY: MUST
+:END:
+EMMU model specialization MUST be expressed via composable Gerbil-POO prototype
+
+*** Requirement: REQ-EMMU-15 — Closed-Loop Escape-Velocity Engine (>= 1,200 task-tok/s)
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-15
+:SYSML_REQ: REQ-EMMU-15
+:REQ_MODALITY: MUST
+:END:
+The closed-loop EMMU Escape-Velocity engine MUST enforce verified-only Plane B
+
+*** Requirement: REQ-EMMU-16 — Frozen Marlin Agent Core Protocol Boundary
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-16
+:SYSML_REQ: REQ-EMMU-16
+:REQ_MODALITY: MUST
+:END:
+The Kontinuum Agent Protocol boundary MUST enforce version
+
+*** Requirement: REQ-EMMU-2 — Dual-Plane 64 B Cache-Line Isolation & Virtual Capability Indirection
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-2
+:SYSML_REQ: REQ-EMMU-2
+:REQ_MODALITY: MUST
+:END:
+Hot EMMU metadata MUST split into two cache-line-isolated =64 B= planes
+
+*** Requirement: REQ-EMMU-3 — GDN Spectral Contraction Certificate, =conv1d= Seam & KL Gate
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-3
+:SYSML_REQ: REQ-EMMU-3
+:REQ_MODALITY: MUST
+:END:
+Non-prefix GDN reuse MUST NOT allocate dense per-chunk $d \times d$ =M_C=
+
+*** Requirement: REQ-EMMU-4 — Hybrid $O(K)$ Branching Stratification & Sound Two-Level =DRed= Coherence
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-4
+:SYSML_REQ: REQ-EMMU-4
+:REQ_MODALITY: MUST
+:END:
+Multi-world exploration over hybrid 75% GDN + 25% QSA/GQA models MUST stratify
+
+*** Requirement: REQ-EMMU-5 — Portable Zero-VMM Convergence & Verified-Only Symbolic Escape
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-5
+:SYSML_REQ: REQ-EMMU-5
+:REQ_MODALITY: MUST
+:END:
+Per =ADR-0013=
+
+*** Requirement: REQ-EMMU-8 — Crash-Atomic Tenant-Bound Zero-Copy Epistemic Cartridge
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-8
+:SYSML_REQ: REQ-EMMU-8
+:REQ_MODALITY: MUST
+:END:
+A Tier-3 Epistemic Cartridge MUST be sealed write-once via =fsync= + atomic
+
+*** Requirement: REQ-EMMU-9 — ARM64 NEON Stratified Head Codec Equivalence & Bounds Safety
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-9
+:SYSML_REQ: REQ-EMMU-9
+:REQ_MODALITY: MUST
+:END:
+ARM64 NEON =FP16= / =Q8_0= / =Q4_0= stratified head pack/unpack MUST preserve
+
+*** Requirement: REQ-EMMU-SC-1 — Three-Level Zero-DRAM Translation & Dual-Anchor FWHT Radius Calibration
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-1
+:SYSML_REQ: REQ-EMMU-SC-1
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu +epistemic-tlb= MUST translate =EVA= queries through `L0 -> L1 -> L2` with `0 B` multi-GB DRAM weights on L0 and L1 hits. L0 admission MUST require BOTH exact symbolic invariants (`bisim_skeleton_hash`, proven invariant bitmask, domain scope) AND 256-bit FWHT Hamming distance `<= trustRadius` (`R_init <= 16`). Any semantic counterexample at distance `delta` MUST shrink `trustRadius` monotonically to `min(trustRadius, delta - 1)` (never auto-widening).
+
+*** Requirement: REQ-EMMU-SC-2 — Probationary Upward Compilation Eliminating NVMe Ping-Pong
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-2
+:SYSML_REQ: REQ-EMMU-SC-2
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu +upward-compiler= MUST stage newly compiled L0 entries in `PROBATION`, retaining the compact Orthogonal Residual State in warm DRAM quarantine until `>= 3` consecutive verified L0 hits complete with `0` deopts; ONLY upon `GRADUATED` promotion MAY the residual tensor be evicted to cold NVMe audit storage.
+
+*** Requirement: REQ-EMMU-SC-3 — Lossless Orthogonal Residual Conservation & Break-Even Admission
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-3
+:SYSML_REQ: REQ-EMMU-SC-3
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu +residual-state= MUST preserve lossless disjoint partition conservation (`symTokens + resTokens = rawTokens`, `0` dropped tokens), engage residual extraction only when `cExtract < symTokens * cAttn`, stream residual/weight reads with `No-Allocate` SLC bypass, and preserve full-context `Audit0ULP` bypass.
+
+*** Requirement: REQ-EMMU-SC-4 — Three-Trigger Work-Conserving & Starvation-Free Fault Elevator
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-4
+:SYSML_REQ: REQ-EMMU-SC-4
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu +fault-elevator= MUST suspend faulting Actors via SRFI-226 (`0` busy-polling cores) and dispatch immediately upon `runnableSymbolic == 0` (`0 ns` single-Actor interactive wait), `elevatorDepth >= 4`, OR `oldestFgAgeUs >= 2000 us` (guaranteeing interactive foreground Actors never starve behind continuous background symbolic batches).
+
+*** Requirement: REQ-EMMU-SC-5 — Module-Scoped <= 8 MiB Active TLB Quota & Lattice Subsumption GC
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-5
+:SYSML_REQ: REQ-EMMU-SC-5
+:REQ_MODALITY: MUST
+:END:
+Active module L0 Epistemic TLB MUST be strictly capped at `<= 8 MiB` via background Lattice Subsumption GC (merging `m >= 2` narrow guards into `1` general rule) and module-scoped `H_spine` paging over durable storage, keeping total on-chip SLC (`8 + 6 + 10 = 24 MiB`) strictly bounded with `>= 8 MiB` OS headroom on `32 MiB` chips regardless of unbounded disk archive size.
+
+*** Requirement: REQ-EMMU-SC-6 — 100% Pure Gerbil/Gambit Zero-C11 Slab, 60-Bit Unboxed Ceiling & STW-GC Safety
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-emmu-sc-6
+:SYSML_REQ: REQ-EMMU-SC-6
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu= MUST contain `0` lines of C11 business logic and `0` active C stack frames on the hot path so SRFI-226 continuation capture works at every guard/DFA/Ascent instruction without C-Stack Sandwich traps. All cognitive cells MUST reside in header-compensated 128B-aligned `still` `u64vector` slabs (`0` GC-scanned pointers) using exact 60-bit unboxed fixnum lanes (`< 2^60`, empirically verified on Actor-Fanout Gambit: `4 x 60 + 1 x 16 = 256` bit FWHT, modulo-`2^60` even Seqlock wrap via SRFI-230 acquire/release atomics), confining `(declare (not interrupts-enabled))` strictly to loop-free O(1) leaf probes (preventing Actor-Fanout STW-GC AB-BA deadlocks), pinning `still` slabs across GPU doorbell fences, and protecting power-of-two flat dispatch tables with a fail-closed sentinel procedure (`0` SIGSEGV under `(not safe)`).
+
+*** Requirement: REQ-EOS-1 — Six-Payload Zero-Silo Budget Conservation
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-eos-1
+:SYSML_REQ: REQ-EOS-1
+:REQ_MODALITY: MUST
+:END:
+EMMU SHALL account for =attn_kv=, =gdn_state=, =expert_weight=, =symbolic_fact=,
+
+*** Requirement: REQ-EZPR-1 — Alternating A/B Superblock Crash Consistency
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-ezpr-1
+:SYSML_REQ: REQ-EZPR-1
+:REQ_MODALITY: MUST
+:END:
+=Std.algorithms +content-packstore= MUST persist slab generations through immutable payload files, explicit `fsync` barriers, temporary manifest staging, and atomic POSIX rename onto alternating superblock slots (`gen % 2`), strictly forbidding in-place manifest overwrites.
+
+*** Requirement: REQ-EZPR-2 — Address-Independent Canonical Morphism Serialization
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-ezpr-2
+:SYSML_REQ: REQ-EZPR-2
+:REQ_MODALITY: MUST
+:END:
+=Runtime.emmu +durable-streaming-checkpoint= MUST NEVER persist raw Gambit closure addresses; disk packs MUST store canonical `(ruleId, guardIrDigest)` descriptors re-bound to native closures only after verification succeeds.
+
+*** Requirement: REQ-EZPR-3 — 4-Tuple Epistemic Provenance Seal Gating Cold-Start Hydration
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-ezpr-3
+:SYSML_REQ: REQ-EZPR-3
+:REQ_MODALITY: MUST
+:END:
+=Runtime.evidence= MUST bind every persisted generation to `(modelDigest, grammarDigest, runtimeAbiDigest, policyEpoch)`; any drift in any component MUST block hydration and boot cleanly at `gen = 0` (`0` stale-seal execution).
+
+*** Requirement: REQ-EZPR-4 — Closed Bit-Rot, 128B Alignment & 60-Bit Fixnum Hydration Gate
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-ezpr-4
+:SYSML_REQ: REQ-EZPR-4
+:REQ_MODALITY: MUST
+:END:
+Cold-start hydration MUST verify checksum integrity, `payloadOffset % 128 == 0`, and `maxWordValue <= 2^60 - 1` before raising `slabReady = true`. Any failure MUST reject the corrupted generation completely and fall back to the intact opposite slot (or clean `gen = 0`).
+
+*** Requirement: REQ-EZPR-5 — Global Monotonic Disk Epoch Counter Preventing Branch-Switch Collisions
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-ezpr-5
+:SYSML_REQ: REQ-EZPR-5
+:REQ_MODALITY: MUST
+:END:
+New persisted generations MUST allocate `nextDiskGen = max(slotA.gen, slotB.gen) + 1` rather than `activeGen + 1`, preventing generation ID collisions after provenance resets or bit-rot fallbacks and eliminating rollback replay of older intact generations.
+
+*** Requirement: REQ-REDLINE-4 — Four Red-Lines Conjunctive Promotion Gate
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-redline-4
+:SYSML_REQ: REQ-REDLINE-4
+:REQ_MODALITY: MUST
+:END:
+No paradigm shift SHALL be promoted unless all four red-lines pass together
+
+*** Requirement: REQ-TRAP-1 — Unilateral Degradability & Monotonic Coupling Circuit Breaker
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-trap-1
+:SYSML_REQ: REQ-TRAP-1
+:REQ_MODALITY: MUST
+:END:
+Every optional lever (=idwr=, =gdnApprox=, =symEscape=) MUST be unilaterally
+
+*** Requirement: REQ-TRAP-2 — Zero Verification-Theater Single-Source ABI & Real-Weight Calibration Gate
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-trap-2
+:SYSML_REQ: REQ-TRAP-2
+:REQ_MODALITY: MUST
+:END:
+Once runtime code lands in Cut 1, CBMC MUST verify the production C11 header
+
+*** Requirement: REQ-TRAP-3 — End-to-End Multi-Turn Ablation Veto, Regression Auto-Demotion & Plain-Text Zero-Regression
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-trap-3
+:SYSML_REQ: REQ-TRAP-3
+:REQ_MODALITY: MUST
+:END:
+Promoting any optional lever to =default_on= MUST pass an end-to-end multi-turn
+
+*** Requirement: REQ-TRAP-4 — Complexity Budget & Thin 6-Field Opaque Cross-Repo Seam
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-trap-4
+:SYSML_REQ: REQ-TRAP-4
+:REQ_MODALITY: MUST
+:END:
+Cross-repo contracts between =marlin-agent-core=, =weaver=, and =kontinuum=
+
+*** Requirement: REQ-TRAP-5 — Amdahl Bottleneck Admission Gate (>= 15% Wall-Clock Share or OOM/Safety)
+:PROPERTIES:
+:ID: kont-design-emmu-core-ontology-packstore-req-trap-5
+:SYSML_REQ: REQ-TRAP-5
+:REQ_MODALITY: MUST
+:END:
+Every new complexity-adding optimization lever MUST either target a measured
+
+** 41.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-41-01-30
+:END:
+
+| Adversarial Mutant / Failure Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|------------------------------------+---------------+-----------------------------------|
+| Unverified Hallucination Promotion | Speculative unverified branch state leaks into persistent PackStore | Blocked fail-closed by Anti-Trap Firewall 1 & EmmuAntiTrapFirewalls.lean |
+| Concurrent SSM State Aliasing | Two speculative continuations mutate shared recurrent GDN state in place | Rejected by linear sole-owner SSM borrow token in EmmuSlabArenaCowAndSsmBorrowSafety.lean |
+| Torn Crash-Recovery Superblock | Power loss mid-commit corrupts persisted slab directory pointers | Dual-superblock generation CRC rollback proven in EmmuZeroCopyPersistenceRecoverySafety.lean |
+
+** 41.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-41-01-40
+:END:
+
+Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors conserved across this settled domain:
+
+- [[file:../../dev/proofs/lean/BiTemporalIncrementalLatticeAscent.lean][BiTemporalIncrementalLatticeAscent.lean]]
+- [[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean][EmmuAntiTrapFirewalls.lean]]
+- [[file:../../dev/proofs/lean/EmmuCartridgeSafety.lean][EmmuCartridgeSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuConcurrentInductiveSafety.lean][EmmuConcurrentInductiveSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuEscapeAndProtocolSafety.lean][EmmuEscapeAndProtocolSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuKvBranchStealTableLifecycleSafety.lean][EmmuKvBranchStealTableLifecycleSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuKvTierDiskStorePersistenceSafety.lean][EmmuKvTierDiskStorePersistenceSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuKvTierDramBankOffloadRestoreSafety.lean][EmmuKvTierDramBankOffloadRestoreSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuPackStoreSafety.lean][EmmuPackStoreSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuPooPolicySafety.lean][EmmuPooPolicySafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuSlabArenaCowAndSsmBorrowSafety.lean][EmmuSlabArenaCowAndSsmBorrowSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuTheory.lean][EmmuTheory.lean]]
+- [[file:../../dev/proofs/lean/EmmuUnifiedInferenceOsSafety.lean][EmmuUnifiedInferenceOsSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuZeroCopyPersistenceRecoverySafety.lean][EmmuZeroCopyPersistenceRecoverySafety.lean]]
+- [[file:../../dev/proofs/lean/EpistemicMmuShortCircuitTranslationSafety.lean][EpistemicMmuShortCircuitTranslationSafety.lean]]
+- [[file:../../dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean][GambitZeroFfiEmmuSlabSafety.lean]]
+- [[file:../../dev/proofs/quint/emmu-unified-inference-os/emmu_unified_inference_os.qnt][emmu_unified_inference_os.qnt]]
+- [[file:../../dev/proofs/quint/emmu_kv_branch_steal_table_lifecycle_spec.qnt][emmu_kv_branch_steal_table_lifecycle_spec.qnt]]
+- [[file:../../dev/proofs/quint/emmu_kv_tier_disk_store_persistence_spec.qnt][emmu_kv_tier_disk_store_persistence_spec.qnt]]
+- [[file:../../dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt][emmu_kv_tier_dram_bank_offload_restore_spec.qnt]]
+- [[file:../../dev/proofs/quint/emmu_slab_arena_cow_ssm_spec.qnt][emmu_slab_arena_cow_ssm_spec.qnt]]
+- [[file:../../dev/proofs/quint/emmu_zero_copy_persistence_recovery_spec.qnt][emmu_zero_copy_persistence_recovery_spec.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap.qnt][epistemic_mmu_anti_trap.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap_adversarial.qnt][epistemic_mmu_anti_trap_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-cartridge/epistemic_mmu_cartridge.qnt][epistemic_mmu_cartridge.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-cartridge/epistemic_mmu_cartridge_adversarial.qnt][epistemic_mmu_cartridge_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-fanout/epistemic_mmu_dual_plane_fanout.qnt][epistemic_mmu_dual_plane_fanout.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-fanout/epistemic_mmu_dual_plane_fanout_adversarial.qnt][epistemic_mmu_dual_plane_fanout_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-escape-protocol/epistemic_mmu_escape_protocol.qnt][epistemic_mmu_escape_protocol.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-packstore/epistemic_mmu_packstore.qnt][epistemic_mmu_packstore.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-packstore/epistemic_mmu_packstore_adversarial.qnt][epistemic_mmu_packstore_adversarial.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-poo-policy/epistemic_mmu_poo_policy.qnt][epistemic_mmu_poo_policy.qnt]]
+- [[file:../../dev/proofs/quint/epistemic_mmu_short_circuit_spec.qnt][epistemic_mmu_short_circuit_spec.qnt]]
+- [[file:../../dev/proofs/quint/gambit_zero_ffi_emmu_slab_spec.qnt][gambit_zero_ffi_emmu_slab_spec.qnt]]
+- [[file:../../compiler/evolution/objects.ss][objects.ss]]
+- [[file:../../runtime/concurrency/atomic.ss][atomic.ss]]
+- [[file:../../runtime/emmu-kv/emmu-slab-arena.ss][emmu-slab-arena.ss]]
+- [[file:../../runtime/emmu-kv/emmu-slab-storage.ss][emmu-slab-storage.ss]]
+- [[file:../../runtime/emmu-kv/tier-dram-bank.ss][tier-dram-bank.ss]]
+- [[file:../../server/delimited-control/checkpoint.ss][checkpoint.ss]]
+- [[file:../../server/delimited-control/features/crash-recovery/interface.ss][interface.ss]]
+- [[file:../../std/algorithms/content-packstore.ss][content-packstore.ss]]
+- [[file:../../std/algorithms/residency-vm.ss][residency-vm.ss]]
+- [[file:../../t/integration/server/fanout-tier3-disk-and-cuda-mla-q8-test.ss][fanout-tier3-disk-and-cuda-mla-q8-test.ss]]
+- [[file:../../t/integration/server/kv-disk-store-test.ss][kv-disk-store-test.ss]]
+- [[file:../../t/yanxu/Runtime/emmu-kv-branch-steal-table-lifecycle-pbt-test.ss][emmu-kv-branch-steal-table-lifecycle-pbt-test.ss]]
+- [[file:../../t/yanxu/Runtime/emmu-kv-tier-disk-store-persistence-pbt-test.ss][emmu-kv-tier-disk-store-persistence-pbt-test.ss]]
+- [[file:../../t/yanxu/Runtime/emmu-kv-tier-dram-bank-offload-restore-pbt-test.ss][emmu-kv-tier-dram-bank-offload-restore-pbt-test.ss]]
+- [[file:../../t/yanxu/Runtime/runtime-wave-twentythree-emmu-slab-arena-cow-pbt-test.ss][runtime-wave-twentythree-emmu-slab-arena-cow-pbt-test.ss]]
+- [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test]]
+

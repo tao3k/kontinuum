@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-types-core-geometry-safety",
+  "description": "Adversarial attack claiming an out-of-bounds byte-span/tensor-view or overlapping range-slice pair was admitted by Std.Types.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "dtypeCount": 16,
+        "precisionCount": 3,
+        "validChecks": 0,
+        "rejectedChecks": 0,
+        "overflowOrOverlapObserved": false,
+        "typesSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_span_overflow_or_range_overlap_admit",
+      "state": {
+        "dtypeCount": 16,
+        "precisionCount": 3,
+        "validChecks": 1,
+        "rejectedChecks": 0,
+        "overflowOrOverlapObserved": true,
+        "typesSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

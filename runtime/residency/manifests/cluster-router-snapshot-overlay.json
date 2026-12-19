@@ -1,0 +1,11 @@
+{
+  "island-id": "cluster-router-epp-surface-snapshot",
+  "extends": "cluster-router-epp-surface-rollout",
+  "description": "REQ-IDWR-101 SHA-256 A/B control-plane state snapshot recovery child POO delta overlay stacked onto cluster-router-epp-surface-rollout without mutating parent manifests (ADR-0147)",
+  "extra-routes": [
+    { "path": "/admin/cluster/state/checkpoint",    "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-101" },
+    { "path": "/admin/cluster/state/verify",        "match": "exact", "methods": ["GET"],  "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-get",  "adr": "REQ-IDWR-101" },
+    { "path": "/admin/cluster/state/restore",       "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-101" },
+    { "path": "/admin/cluster/state/snapshot-load", "match": "exact", "methods": ["POST"], "tenant-seal": "admin-bearer", "sse": false, "role": "cluster-admin-post", "adr": "REQ-IDWR-101" }
+  ]
+}

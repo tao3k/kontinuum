@@ -67,7 +67,7 @@ module async_prefetch_envelope_itl_adversarial {
       .then(buggyReserveAliasesActiveGpuSlab(1))
       .expect(not(invDisjointPrefetchAndGpuSlabs))
 
-  // Mutant 2: Sweep destroys DRAM buffer while SMP copy worker is still `prefetching` (UAF!).
+  // Mutant 2: Sweep destroys DRAM buffer while fan-out copy worker is still `prefetching` (UAF!).
   action buggySweepFreesWhileCopying(s: int): bool = all {
     s.in(SESS),
     sessState.get(s) == "prefetching",

@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-catalog-config-domain-and-calibration-safety",
+  "name": "path-traversal-unaligned-sram-or-unsealed-catalog-bypass",
+  "depth": 2,
+  "initial": {
+    "validatedCount": 1,
+    "rejectedCount": 0,
+    "sramCeiling": 32768,
+    "driftBps": 11500,
+    "unsafeConfig": false
+  },
+  "steps": [
+    {
+      "action": "applyValidConfig",
+      "state": {
+        "validatedCount": 2,
+        "rejectedCount": 0,
+        "sramCeiling": 49152,
+        "driftBps": 12000,
+        "unsafeConfig": false
+      }
+    },
+    {
+      "action": "buggy_admit_dotdot_traversal_unaligned_sram_or_unsealed_eval",
+      "state": {
+        "validatedCount": 3,
+        "rejectedCount": 0,
+        "sramCeiling": 8193,
+        "driftBps": 5000,
+        "unsafeConfig": true
+      }
+    }
+  ]
+}

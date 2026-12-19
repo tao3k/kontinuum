@@ -1,0 +1,208 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 41.04 EMMU Wave Scheduler, Serpentine SLC Residency & Heterogeneous Pipeline
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS design
+
+* 41.04 EMMU Wave Scheduler, Serpentine SLC Residency & Heterogeneous Pipeline :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-41-04-emmu-wave-scheduler-hetero
+:CUSTOM_ID: jd-41-04
+:JD_AREA: 40-49
+:JD_ID: 41.04
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0081][ADR-0081]]
+:SYSML_PACKAGE: KontinuumEmmuMegawavePyramidRadix
+:IMPL_INTERFACE: runtime/oopp-prefill/megawave-pyramid.ss
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EmmuMegawavePyramidRadixSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mmu-megawave-pyramid-radix/epistemic_mmu_megawave_pyramid_radix.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_ADR :: [[id:kont-adr-0081][ADR-0081 Epistemic MMU Architecture]]
+- PEER_CONTRIB_SECTION :: [[file:../20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org::#jd-25-01-10][25.01.10 Blind GPU Actuator Boundary]]
+- CODE_ENTRY :: [[file:../../runtime/residency/composable-residency-mesh.ss::make-ephemeral-promotion-stage][make-ephemeral-promotion-stage]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/EmmuMegawavePyramidRadixSafety.lean][EmmuMegawavePyramidRadixSafety.lean]]
+:END:
+
+Settles the EMMU wave formation, cache residency, and heterogeneous CPU+GPU execution pipeline: 16 KiB OS-page-aligned QSBR ephemeral re-expansion arenas with lock-free CAS speculative wave coalescing, single-CB fused Full-FFN blocks with starvation-free affinity wave packing, parameterized Super-Wave OOPP with CPU-P-Core router + GPU-MoE ping-pong overlap, power-proportional TDP E-core pacing with multi-session live available-RAM guards and zero-bubble 2-bank async CB pipelines, layer-stationary Mega-Wave execution with serpentine cross-wave System-Level Cache (SLC) traversal, and O(B) linear-time half-core radix-histogram pyramidal compaction.
+
+** 41.04.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-41-04-10
+:END:
+
+#+begin_invariant
+Mega-Wave and Super-Wave scheduling MUST execute O(B) radix-histogram pyramidal compaction within half-core SRAM, enforce QSBR grace-epoch slab reclamation, and bound CPU/GPU ping-pong via 2-bank shared-event fences.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/oopp-prefill/megawave-pyramid.ss= | O(B) radix-histogram pyramidal compaction & serpentine SLC schedule | 500L |
+| =runtime/oopp-prefill/objects.ss= | Immutable Super-Wave/Mega-Wave descriptors & 2-bank async CB state | 380L |
+| =runtime/oopp-prefill/interface.ss= | Wave scheduler public contract & heterogeneous ping-pong entrypoints | 350L |
+| =runtime/residency/composable-residency-mesh.ss= | QSBR ephemeral re-expansion arena & lock-free wave coalescer stage | 600L |
+
+Consolidated SysML v2 packages governed by this settled specification:
+- =KontinuumEmmuEphemeralWaveMesh=
+- =KontinuumEmmuFullFfnWavePacker=
+- =KontinuumEmmuMegawavePyramidRadix=
+- =KontinuumEmmuMegawaveSlcSchedule=
+- =KontinuumEmmuSuperwaveHetero=
+- =KontinuumEmmuTdpPacedPipeline=
+
+** 41.04.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-41-04-20
+:END:
+
+*** Requirement: REQ-EMMU-26 — OS-Page-Aligned QSBR Ephemeral Re-Expansion Arena
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-26
+:SYSML_REQ: REQ-EMMU-26
+:REQ_MODALITY: MUST
+:END:
+=emmu_ephemeral_arena.c=
+
+**** Scenario: Verified Execution Under REQ-EMMU-26
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-26=
+- THEN all state transitions MUST preserve the =REQ-EMMU-26= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-27 — Lock-Free Speculative Wave Coalescer & Prefetch Deduplicator
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-27
+:SYSML_REQ: REQ-EMMU-27
+:REQ_MODALITY: MUST
+:END:
+=kont_emmu_ephemeral_arena.h=
+
+**** Scenario: Verified Execution Under REQ-EMMU-27
+- WHEN the EMMU runtime executes a production wave subject to =REQ-EMMU-27=
+- THEN all state transitions MUST preserve the =REQ-EMMU-27= invariant and pass mechanized Quint/Lean checks fail-closed.
+
+*** Requirement: REQ-EMMU-42 — Single-CB Multi-Layer Fused Full-FFN Block (RMSNorm + Multi-Core Router + Q8_0/Q4_0 Shared Expert + Residual)
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-42
+:SYSML_REQ: REQ-EMMU-42
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral core (=kont_emmu_gpu_vpt.h=) MUST register
+
+*** Requirement: REQ-EMMU-43 — Starvation-Free Speculative & Multi-Agent Affinity Wave Packer
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-43
+:SYSML_REQ: REQ-EMMU-43
+:REQ_MODALITY: MUST
+:END:
+The platform-neutral C11 packer (=kont_emmu_wave_packer.h=)
+
+*** Requirement: REQ-EMMU-58 — Semantic Parameterized Super-Wave OOPP & Half-Core Weight-Stationary Router
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-58
+:SYSML_REQ: REQ-EMMU-58
+:REQ_MODALITY: MUST
+:END:
+Super-wave OOPP execution MUST bound active pairs to =<= 8,192=, wave groups to
+
+*** Requirement: REQ-EMMU-59 — Heterogeneous CPU-P-Core + GPU-MoE Open N-Slot Ping-Pong Async Engine
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-59
+:SYSML_REQ: REQ-EMMU-59
+:REQ_MODALITY: MUST
+:END:
+Heterogeneous CPU-P-Core Stage-0 (=Q8_0 I8MM= GDN + Super32 + ATTN-2 + Spec-Tree)
+
+*** Requirement: REQ-EMMU-60 — Power-Proportional TDP E-Core Pacing & Multi-Session Live Available-RAM Guard
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-60
+:SYSML_REQ: REQ-EMMU-60
+:REQ_MODALITY: MUST
+:END:
+Heterogeneous Stage-0 CPU offloading MUST select the lowest-wattage QoS tier
+
+*** Requirement: REQ-EMMU-61 — Zero-Bubble Open N-Slot Disjoint Async CB Pipeline & Semantic Parameterized POO Kernel-Family Registry
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-61
+:SYSML_REQ: REQ-EMMU-61
+:REQ_MODALITY: MUST
+:END:
+Open N-slot (=2 <= N <= 8=, power-of-two) async command-buffer pipelining MUST
+
+*** Requirement: REQ-EMMU-66 — Layer-Stationary Weight-Amortized Mega-Wave Execution
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-66
+:SYSML_REQ: REQ-EMMU-66
+:REQ_MODALITY: MUST
+:END:
+Layer-stationary mega-wave execution MUST reject multi-wave fusion (=waves_fused > 1=)
+
+*** Requirement: REQ-EMMU-67 — Adaptive Multi-Tile Bucket Promotion & Serpentine Cross-Wave SLC Scheduling
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-67
+:SYSML_REQ: REQ-EMMU-67
+:REQ_MODALITY: MUST
+:END:
+The parallel simdgroup coalescer MUST remain strictly within half-core SRAM
+
+*** Requirement: REQ-EMMU-68 — O(B) Linear-Time Half-Core Radix-Histogram Mega-Wave Pyramidal Compaction
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-68
+:SYSML_REQ: REQ-EMMU-68
+:REQ_MODALITY: MUST
+:END:
+Mega-wave pyramidal compaction MUST operate in =O(B)= linear time within half-core
+
+*** Requirement: REQ-EMMU-69 — Register-Hoisted Multi-Tile Execution & Monotone Adaptive Pyramid Curve
+:PROPERTIES:
+:ID: kont-design-emmu-wave-scheduler-hetero-req-emmu-69
+:SYSML_REQ: REQ-EMMU-69
+:REQ_MODALITY: MUST
+:END:
+Register-hoisted multi-tile weight-pinned execution MUST remain within half-core
+
+** 41.04.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-41-04-30
+:END:
+
+| Adversarial Mutant / Failure Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|------------------------------------+---------------+-----------------------------------|
+| Premature QSBR Ephemeral Slab Reclamation | Reclaiming 16 KiB re-expansion slab before async GPU CB retirement | Blocked by grace-epoch monotonicity in EmmuEphemeralWaveMeshSafety.lean |
+| Affinity Wave Packer Outlier Starvation | Skewed expert-affinity stream delays low-overlap request unboundedly | Bounded by aging wait-credit override in EmmuFullFfnWavePackerSafety.lean |
+| CPU/GPU Ping-Pong Bank Race | P-core router mutates routing table while GPU MoE reads active bank | Synchronized by 2-bank shared-event fences in EmmuSuperwaveHeteroSafety.lean |
+
+** 41.04.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-41-04-40
+:END:
+
+Mechanized formal proofs (Lean 4 & Quint) and live implementation/test anchors conserved across this settled domain:
+
+- [[file:../../dev/proofs/lean/EmmuEphemeralWaveMeshSafety.lean][EmmuEphemeralWaveMeshSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuFullFfnWavePackerSafety.lean][EmmuFullFfnWavePackerSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuMegawavePyramidRadixSafety.lean][EmmuMegawavePyramidRadixSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuMegawaveSlcScheduleSafety.lean][EmmuMegawaveSlcScheduleSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuSuperwaveHeteroSafety.lean][EmmuSuperwaveHeteroSafety.lean]]
+- [[file:../../dev/proofs/lean/EmmuTdpPacedPipelineSafety.lean][EmmuTdpPacedPipelineSafety.lean]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-ephemeral-wave-mesh/epistemic_mmu_ephemeral_wave_mesh.qnt][epistemic_mmu_ephemeral_wave_mesh.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-full-ffn-wave-packer/epistemic_mmu_full_ffn_wave_packer.qnt][epistemic_mmu_full_ffn_wave_packer.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-megawave-pyramid-radix/epistemic_mmu_megawave_pyramid_radix.qnt][epistemic_mmu_megawave_pyramid_radix.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-megawave-slc-schedule/epistemic_mmu_megawave_slc_schedule.qnt][epistemic_mmu_megawave_slc_schedule.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-superwave-hetero/epistemic_mmu_superwave_hetero.qnt][epistemic_mmu_superwave_hetero.qnt]]
+- [[file:../../dev/proofs/quint/epistemic-mmu-tdp-paced-pipeline/epistemic_mmu_tdp_paced_pipeline.qnt][epistemic_mmu_tdp_paced_pipeline.qnt]]
+- [[file:../../csrc/include/platform/apple_silicon.h][apple_silicon.h]]
+- [[file:../../profiles/platforms/macos-apple-silicon.ss][macos-apple-silicon.ss]]
+- [[file:../../runtime/oopp-prefill/interface.ss][interface.ss]]
+- [[file:../../runtime/oopp-prefill/megawave-pyramid.ss][megawave-pyramid.ss]]
+- [[file:../../runtime/oopp-prefill/objects.ss][objects.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss][composable-residency-mesh.ss]]
+- [[file:../../runtime/residency/composable-residency-mesh.ss::make-ephemeral-promotion-stage][make-ephemeral-promotion-stage]]
+

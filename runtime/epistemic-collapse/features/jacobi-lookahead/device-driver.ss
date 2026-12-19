@@ -1,0 +1,811 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+;;; Feature:   Live GPU Actuator Driver for `(decode +jacobi-lookahead)` (ADR-0243 C4)
+;;;
+;;; Bridges `(decode +jacobi-lookahead)` onto live `gpu-program` + `graph-tape-encoder`
+;;; + `EmmuKvBranchingTree.` with:
+;;;   1. Zero-Contamination `V ∪ J` Tree Wave Execution (`emmu-kv-commit-greedy-path!`
+;;;      strictly bounded by `commit-limit = verify-count`, Zero-Blit Tree-WY GDN
+;;;      `<= 8` on recurrent models, `<= 16` on pure-attention);
+;;;   2. Hardware Gap `G4` MoE Zero-Extra-Expert-DRAM Confinement (`mg_moe_confine_lookahead_b`
+;;;      via `graph-tape-set-moe-verify-count!`, guaranteeing `|V_exp ∪ J_exp| == |V_exp|`);
+;;;   3. Pluggable Campaign 7 `ShadowDraftMtpDriver.` -> `SubMsDraftSlotIface` adapter;
+;;;   4. Optional Campaign 1 `ExactBitplaneLmHeadPruner.` integration for `B <= 8`;
+;;;   5. Online Break-Even ROI Gate & Jacobi N-Gram pool harvesting of `J` predictions.
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
+
+(import :std/interface
+        (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
+                 current-fused-prefill-spine-row)
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/device-program-waves
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        "../../canonical-quotient-verifier.ss"
+        "types.ss"
+        "shannon-bpat-optimality-policy.ss"
+        "engine.ss"
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
+
+(export
+  ;; Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver
+  (struct-out jacobi-device-driver)
+  create-jacobi-device-driver
+  jacobi-device-driver-reset!
+  jacobi-device-seed-tokens!
+  jacobi-device-observe-external-tokens!
+  jacobi-device-draft-v!
+  jacobi-device-exec-wave!
+  jacobi-device-read-moe-row-stats!
+  moe-causal-cone-zero-drop-mask
+  jacobi-device-set-quotient!
+  jacobi-device-set-escape-directive!
+  jacobi-device-set-soft-ban-toks!
+  jacobi-device-set-post-close-ban-toks!
+  jacobi-device-escape-ood-exhausted?
+  jacobi-device-escape-active?
+  jacobi-device-mtp-roi-admit?
+  jacobi-device-mtp-observe!
+  jacobi-device-driver-stats
+  JacobiDeviceDriver.)
+
+;; ============================================================================
+;; 1. Live GPU `V ∪ J` Disjoint Jacobi Lookahead + Gap `G4` MoE Reuse Driver
+;; ============================================================================
+
+(def (%now-us) => :flonum
+  (fl* (host-clock-now-s) 1000000.0))
+
+;; Disjoint 30-bit positive bigram key (`[#x40000000 .. #x7FFFFFFF]`) fitting in
+;; `jacobi-ngram-pool`'s `s32vector` ring without ever colliding with raw token IDs.
+(def (%bigram-key (prev-tok : :fixnum) (cur-tok : :fixnum)) => :fixnum
+  (let ((h (fxand (fxxor (fx* (fxand prev-tok #x3FFFF) 1000003)
+                         (fxand cur-tok #x3FFFF))
+                  #x3FFFFFFF)))
+    (fxior #x40000000 h)))
+
+(def (%insert-bigram-seq! (pool : jacobi-ngram-pool) (prev-tok : :fixnum)
+                          (cur-tok : :fixnum) (seq : :s32vector) (n : :fixnum)) => :void
+  (when (and (fx>= prev-tok 0) (fx>= cur-tok 0) (fx> n 0))
+    (jacobi-ngram-pool-insert! pool (%bigram-key prev-tok cur-tok) seq n))
+  (void))
+
+(def (%prog-has-moe? prog) => :boolean
+  (let ((nops (gpu-prog-op-count prog))
+        (meta (make-u32vector 40 0)))
+    (let lp ((i 0 :- :fixnum)) => :boolean
+      (cond
+        ((fx>= i nops) #f)
+        (else
+         (gpu-prog-read-op prog i meta)
+         (if (fx= (u32vector-ref meta 0) +mg-op-router-topk+)
+           #t
+           (lp (fx+ i 1))))))))
+
+(defstruct jacobi-device-driver
+  (prog
+   tenc
+   (planner          : jacobi-lookahead-planner)
+   (kv-tree          : emmu-kv-tree-state)
+   (pruner-opt       : :t)       ;; optional `exact-lmhead-pruner`
+   (has-moe?         : :boolean)
+   (has-rec?         : :boolean)
+   (has-ple?         : :boolean)
+   (confine-buf-id   : :fixnum)  ;; 4B persistent GPU buffer (`storage-kind = 0`)
+   (drops-u32        : :u32vector)
+   (st4              : :u32vector)
+   (toks-scratch     : :s32vector)
+   (pars-scratch     : :s32vector)
+   (j-preds-scratch  : :s32vector)
+   (hist-ring        : :s32vector) ;; rolling tail of last 8 committed/prompt tokens
+   (hist-len         : :fixnum)
+   (prev-tok         : :fixnum)
+   (base-b1-us       : :flonum)    ;; online EWMA baseline `B=1` latency (us)
+   (waves-run        : :fixnum)
+   (tokens-committed : :fixnum)
+   (j-slots-total    : :fixnum)
+   (confined-drops   : :fixnum)
+   (causal-exact-rows : :fixnum)
+   (causal-blocked-rows : :fixnum)
+   (last-wave-ncmp?  : :boolean)
+   (quotient-opt     : :t)
+   ;; `SB-3` Maxwell's Demon empirical LM-Head pruner ROI calibration:
+   ;; `0` = probe native B=1, `1` = probe pruner B=1, `2` = settled (`pruner-roi-ok?`).
+   (pruner-roi-state : :fixnum)
+   (pruner-native-us : :fixnum)
+   (pruner-roi-ok?   : :boolean)
+   ;; `SB-51..52` + `SB-54a` + `SB-56b/c` Support-Preserving Escape & Post-Close `<think>` Ban:
+   (escape-ban-toks  : :t)
+   (soft-ban-toks    : :t)
+   (post-close-ban-toks : :t)
+   (escape-ban-ttl   : :fixnum)
+   (escape-force-tok : :fixnum)
+   (escape-count     : :fixnum)
+   (escape-ood-exhausted? : :boolean)
+   ;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate (`<= 1/17` worst-case canary overhead):
+   (b1-cal?          : :boolean)
+   (mtp-eff-us       : :flonum)
+   (mtp-obs-cnt      : :fixnum)
+   (mtp-canary?      : :boolean)
+   (mtp-skip-rem     : :fixnum)
+   (mtp-roi-skips    : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (create-jacobi-device-driver prog tenc
+                                 max-j:        (max-j : :fixnum := 2)
+                                 init-budget:  (init-budget : :fixnum := 1)
+                                 pruner-opt:   (pruner-opt #f)
+                                 sub-ms-slot:  (sub-ms-slot #f)
+                                 baseline-us:  (baseline-us : :flonum := 18000.0)
+                                 quotient-opt: (quotient-opt #f))
+  => jacobi-device-driver
+  (let* ((has-moe? (and prog (%prog-has-moe? prog)))
+         (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
+         (has-ple? (and prog (gpu-prog-has-ple? prog) #t))
+         (cbuf     (if (and prog has-moe?) (gpu-prog-alloc-raw-buf! prog 516 0) -1))
+         (planner  (create-jacobi-lookahead-planner
+                     init-budget max-j
+                     +jacobi-default-max-neg-roi-streak+
+                     +jacobi-default-canary-interval+
+                     +jacobi-default-pool-capacity+
+                     sub-ms-slot))
+         (kv-tree  (make-emmu-kv-tree (if prog (gpu-prog-max-seq prog) 2048))))
+    (make-jacobi-device-driver
+      prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
+      cbuf (make-u32vector 129 0) (make-u32vector 4 0)
+      (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
+      (make-s32vector 8 -1) 0 -1
+      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() 0 -1 0 #f
+      #f 0.0 0 #f 0 0)))
+
+;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
+;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
+;; `drops` (`u32vector`), returns a boolean vector of length `n` where `exact[b] = #t` iff
+;; EVERY ancestor `a` in row `b`'s causal cone (including `b` itself) has `drops[a] == 0`.
+;; Guarantees BOTH `KV_confined(b) == KV_full(b)` AND `logits_confined(b) == logits_full(b)`!
+(def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
+  (let* ((eff  (fxmax 0 (fxmin n (fxmin (s32vector-length parents) (u32vector-length drops)))))
+         (mask (make-vector eff #f)))
+    (do ((b 0 (fx+ b 1))) ((fx>= b eff) mask)
+      (let* ((d0 (fx= (u32vector-ref drops b) 0))
+             (p  (s32vector-ref parents b))
+             (ok (and d0 (or (fx< p 0) (and (fx< p b) (vector-ref mask p))))))
+        (vector-set! mask b ok)))))
+
+(def (jacobi-device-read-moe-row-stats! (drv : jacobi-device-driver) (B : :fixnum))
+  (using (d drv :- jacobi-device-driver)
+    (let ((n (fxmax 0 (fxmin 64 B))))
+      (if (or (not d.has-moe?) (fx< d.confine-buf-id 0) (fx<= n 0))
+        (values (make-u32vector n 0) (make-f32vector n 0.0))
+        (let ((dr (make-u32vector n 0))
+              (rh (make-f32vector n 0.0)))
+          (gpu-prog-read-u32! d.prog d.confine-buf-id 0 d.drops-u32 129)
+          (do ((b 0 (fx+ b 1))) ((fx>= b n) (values dr rh))
+            (u32vector-set! dr b (u32vector-ref d.drops-u32 (fx+ 1 b)))
+            (f32vector-set! rh b (fl/ (exact->inexact (u32vector-ref d.drops-u32 (fx+ 65 b))) 1000000.0))))))))
+
+(def (jacobi-device-set-quotient! (drv : jacobi-device-driver) quotient-opt) => :void
+  (set! (jacobi-device-driver-quotient-opt drv) quotient-opt)
+  (void))
+
+(def (%merge-ban-toks (new-toks : :list) (old-toks : :list) (cap : :fixnum := 16)) => :list
+  (let lp ((xs (append new-toks old-toks)) (acc '()) (n 0))
+    (if (or (null? xs) (fx>= n cap))
+      (reverse acc)
+      (let ((tk (car xs)))
+        (if (memv tk acc)
+          (lp (cdr xs) acc n)
+          (lp (cdr xs) (cons tk acc) (fx+ n 1)))))))
+
+;; Arm minimal-perturbation single-step bifurcation (capped at <= 2 tokens, default ttl = 1).
+(def (jacobi-device-set-escape-directive! (drv : jacobi-device-driver)
+                                          (ban-toks : :list)
+                                          (ttl : :fixnum := 1)
+                                          (force-tok : :fixnum := -1)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (let ((merged (if (pair? ban-toks)
+                    (%merge-ban-toks ban-toks (if (fx> d.escape-ban-ttl 0) d.escape-ban-toks '()) 2)
+                    '())))
+      (set! d.escape-ban-toks merged)
+      (set! d.escape-ban-ttl (if (or (pair? merged) (fx>= force-tok 0)) (fxmax 1 (fxmin 2 ttl)) 0))
+      (set! d.escape-force-tok force-tok)
+      (set! d.escape-ood-exhausted? #f)))
+  (void))
+
+;; `SB-54a`: 1-wave proactive 4-gram induction-head follower soft-ban (`0-ULP` untouched unless greedy hits).
+(def (jacobi-device-set-soft-ban-toks! (drv : jacobi-device-driver)
+                                       (ban-toks : :list)) => :void
+  (set! (jacobi-device-driver-soft-ban-toks drv) (if (pair? ban-toks) ban-toks '()))
+  (void))
+
+;; `SB-56c` (`RED-NEG-SB-70`): Persistent post-close `<think>`/`</think>` ban for the rest of the turn.
+(def (jacobi-device-set-post-close-ban-toks! (drv : jacobi-device-driver)
+                                             (ban-toks : :list)) => :void
+  (set! (jacobi-device-driver-post-close-ban-toks drv) (if (pair? ban-toks) ban-toks '()))
+  (void))
+
+(def (jacobi-device-escape-ood-exhausted? (drv : jacobi-device-driver)) => :boolean
+  (jacobi-device-driver-escape-ood-exhausted? drv))
+
+(def (jacobi-device-escape-active? (drv : jacobi-device-driver)) => :boolean
+  (using (d drv :- jacobi-device-driver)
+    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks))))
+
+(def (%observe-b1-us! (d : jacobi-device-driver) (w-us : :flonum) (cold-tape? : :boolean := #f)) => :void
+  (when (not cold-tape?)
+    (let ((wu (flmax 1.0 w-us)))
+      (if d.b1-cal?
+        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 wu)))
+        (begin
+          (set! d.base-b1-us wu)
+          (set! d.b1-cal? #t)))))
+  (void))
+
+;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate:
+;; Requires warm `B=1` baseline calibration (`cold-tape? = #f`) before admitting MTP;
+;; tracks EWMA `mtp-eff-us` (`total-w-us / n-acc`) so single lucky waves cannot mask
+;; negative mean ROI, enters 16-wave pure-`B=1` cooldown when `mtp-eff-us > 1.02 * base-b1-us`
+;; after 4 observations, and uses a single-wave canary probe (`<= 1/17` worst-case regret).
+(def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean
+  (using (d drv :- jacobi-device-driver)
+    (cond
+      ((not d.b1-cal?) #f)
+      ((fx> d.mtp-skip-rem 0)
+       (set! d.mtp-skip-rem (fx- d.mtp-skip-rem 1))
+       (set! d.mtp-roi-skips (fx+ d.mtp-roi-skips 1))
+       (when (fx= d.mtp-skip-rem 0) (set! d.mtp-canary? #t))
+       #f)
+      (else #t))))
+
+(def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
+                                 (total-w-us : :flonum) (cold-tape? : :boolean)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (when (and (not cold-tape?) d.b1-cal? (fx> n-acc 0))
+      (let ((eff-us    (fl/ (flmax 1.0 total-w-us) (exact->inexact n-acc)))
+            (thresh-us (fl* 1.02 d.base-b1-us)))
+        (if d.mtp-canary?
+          (begin
+            (set! d.mtp-canary? #f)
+            (if (fl<= eff-us thresh-us)
+              (begin
+                (set! d.mtp-eff-us eff-us)
+                (set! d.mtp-obs-cnt 1))
+              (set! d.mtp-skip-rem 16)))
+          (let ((cnt (fx+ d.mtp-obs-cnt 1)))
+            (set! d.mtp-eff-us
+              (if (fx= d.mtp-obs-cnt 0) eff-us
+                (fl+ (fl* 0.75 d.mtp-eff-us) (fl* 0.25 eff-us))))
+            (set! d.mtp-obs-cnt cnt)
+            (when (and (fx>= cnt 4) (fl> d.mtp-eff-us thresh-us))
+              (set! d.mtp-skip-rem 16)))))))
+  (void))
+
+;; Continuous Bounded Logit-Space Repetition Damping:
+;;   l_tilde(t) = l(t) - delta  if t in damp-toks, else l(t)
+;;   t_hat      = argmax_t l_tilde(t)
+;; Unconditionally guarantees BOTH zero OOD injection (any alternate beating a damped token
+;; satisfies max_logit - l(alt) < delta) AND grammatical preservation (a strong syntax token
+;; with margin >= delta still wins cleanly without mid-sentence truncation).
+(def (%damp-lm-block-tok prog (tenc : graph-tape-encoder) (nops : :fixnum)
+                         (damp-toks : :list) (fallback-tok : :fixnum)
+                         (delta : :flonum := 5.5)) => :fixnum
+  (if (or (fx<= nops 0) (null? damp-toks) (fl<= delta 0.0))
+    fallback-tok
+    (let ((meta (make-u32vector 40 0)))
+      (gpu-prog-read-op prog (fx- nops 1) meta)
+      (let* ((opk (u32vector-ref meta 0))
+             (b2  (u32vector-ref meta 3))
+             (b3  (u32vector-ref meta 4))
+             (V   (gpu-prog-vocab-size prog)))
+        (if (or (not (fx= opk +mg-op-lm-head-argmax+)) (fx< b2 0) (fx< b3 0) (fx<= V 0))
+          fallback-tok
+          (let* ((cap-nb  (fxquotient (fxmin (gpu-prog-buf-byte-size prog b2)
+                                             (gpu-prog-buf-byte-size prog b3)) 4))
+                 (last-nb (graph-tape-encoder-last-lm-nb tenc))
+                 (nb      (fxmin cap-nb (fxmax 1 (if (fx> last-nb 0) last-nb (fxquotient (fx+ V 15) 16)))))
+                 (vals    (make-f32vector nb 0.0))
+                 (idxs    (make-u32vector nb 0)))
+            (gpu-prog-read-f32! prog b2 0 vals nb)
+            (gpu-prog-read-u32! prog b3 0 idxs nb)
+            (let lp ((i 0 :- :fixnum) (best-t fallback-tok :- :fixnum) (best-s -1.0e30 :- :flonum))
+              (if (fx>= i nb)
+                best-t
+                (let* ((tk   (u32vector-ref idxs i))
+                       (vv   (f32vector-ref vals i))
+                       (fin? (and (fx>= tk 0) (fx< tk V) (flfinite? vv)))
+                       (sc   (if fin?
+                               (if (memv tk damp-toks) (fl- vv delta) vv)
+                               -1.0e30)))
+                  (if (and fin? (fl> sc best-s))
+                    (lp (fx+ i 1) tk sc)
+                    (lp (fx+ i 1) best-t best-s)))))))))))
+
+(def (jacobi-device-driver-reset! (drv : jacobi-device-driver)
+                                 (init-budget : :fixnum := 3)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (jacobi-planner-reset! d.planner init-budget)
+    (emmu-kv-tree-reset! d.kv-tree)
+    (do ((i 0 (fx+ i 1))) ((fx>= i 8)) (s32vector-set! d.hist-ring i -1))
+    (set! d.hist-len 0)
+    (set! d.prev-tok -1)
+    (set! d.waves-run 0)
+    (set! d.tokens-committed 0)
+    (set! d.j-slots-total 0)
+    (set! d.confined-drops 0)
+    (set! d.causal-exact-rows 0)
+    (set! d.causal-blocked-rows 0)
+    (set! d.last-wave-ncmp? #f)
+    (set! d.escape-ban-toks '())
+    (set! d.soft-ban-toks '())
+    (set! d.post-close-ban-toks '())
+    (set! d.escape-ban-ttl 0)
+    (set! d.escape-force-tok -1)
+    (set! d.escape-count 0)
+    (set! d.escape-ood-exhausted? #f)
+    (set! d.b1-cal? #f)
+    (set! d.mtp-eff-us 0.0)
+    (set! d.mtp-obs-cnt 0)
+    (set! d.mtp-canary? #f)
+    (set! d.mtp-skip-rem 0)
+    (set! d.mtp-roi-skips 0))
+  (void))
+
+;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
+;; prompt or prior-turn token sequence into the bounded Jacobi n-gram pool.
+(def (jacobi-device-seed-tokens! (drv : jacobi-device-driver) toks) => :fixnum
+  (using (d drv :- jacobi-device-driver)
+    (let* ((vec (cond
+                  ((s32vector? toks) toks)
+                  ((vector? toks)
+                   (let* ((n (vector-length toks)) (sv (make-s32vector n 0)))
+                     (do ((i 0 (fx+ i 1))) ((fx>= i n) sv)
+                       (s32vector-set! sv i (:- (vector-ref toks i) :fixnum)))))
+                  ((list? toks)
+                   (let* ((n (length toks)) (sv (make-s32vector n 0)))
+                     (let lp ((xs toks) (i 0))
+                       (if (null? xs) sv
+                         (begin (s32vector-set! sv i (:- (car xs) :fixnum))
+                                (lp (cdr xs) (fx+ i 1)))))))
+                  (else '#s32())))
+           (n   (s32vector-length vec))
+           (pool (jacobi-lookahead-planner-pool d.planner))
+           (tmp (make-s32vector 4 0))
+           (ins 0))
+      (do ((i 1 (fx+ i 1))) ((fx>= i (fx- n 1)))
+        (let* ((prev (s32vector-ref vec (fx- i 1)))
+               (cur  (s32vector-ref vec i))
+               (len  (fxmin 4 (fx- (fx- n i) 1))))
+          (do ((k 0 (fx+ k 1))) ((fx>= k len))
+            (s32vector-set! tmp k (s32vector-ref vec (fx+ i (fx+ k 1)))))
+          (%insert-bigram-seq! pool prev cur tmp len)
+          (set! ins (fx+ ins 1))))
+      ;; Prime rolling history tail so the very first decode token has `prev-tok`.
+      (when (fx>= n 2)
+        (set! d.prev-tok (s32vector-ref vec (fx- n 2))))
+      (let* ((keep (fxmin 8 n))
+             (off  (fx- n keep)))
+        (do ((k 0 (fx+ k 1))) ((fx>= k keep))
+          (s32vector-set! d.hist-ring k (s32vector-ref vec (fx+ off k))))
+        (set! d.hist-len keep))
+      ins)))
+
+;; Synchronize driver history, bigram pool, ROI canary state, and LM-head seeds
+;; after an external step (`R1` forced stride, `MoECertifiedSparseDriver`, or `CEGAR`).
+(def (jacobi-device-observe-external-tokens! (drv : jacobi-device-driver)
+                                            (root-tok : :fixnum)
+                                            (emitted : :s32vector)
+                                            (n-emit : :fixnum)
+                                            (wave-us : :flonum)
+                                            (cold-tape? : :boolean := #f)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (when (fx> n-emit 0)
+      (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-tok))
+      (set! d.prev-tok (if (fx>= n-emit 2)
+                         (s32vector-ref emitted (fx- n-emit 2))
+                         root-tok))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n-emit))
+        (%push-hist-and-harvest! d (s32vector-ref emitted i)))
+      (when (fx= n-emit 1)
+        (%observe-b1-us! d wave-us cold-tape?))
+      (jacobi-observe-wave-outcome! d.planner n-emit (flmax 1.0 wave-us) d.base-b1-us '#s32() 0 -1)
+      (let ((slot (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+        (when (and slot (SubMsDraftSlotIface? slot))
+          (SubMsDraftSlotIface-observe-commit! slot emitted n-emit)))
+      (when d.pruner-opt
+        (exact-lmhead-pruner-update-seeds!
+          d.pruner-opt
+          (let lp ((i 0) (acc '()))
+            (if (fx>= i n-emit) (reverse acc)
+              (lp (fx+ i 1) (cons (s32vector-ref emitted i) acc))))))
+      (set! d.last-wave-ncmp? #f)
+      (set! d.waves-run (fx+ d.waves-run 1))
+      (set! d.tokens-committed (fx+ d.tokens-committed n-emit))))
+  (void))
+
+(def (%push-hist-and-harvest! (d : jacobi-device-driver) (tok : :fixnum)) => :void
+  (let* ((pool (jacobi-lookahead-planner-pool d.planner))
+         (ring d.hist-ring)
+         (len  d.hist-len))
+    (if (fx< len 8)
+      (begin
+        (s32vector-set! ring len tok)
+        (set! d.hist-len (fx+ len 1)))
+      (begin
+        (do ((i 0 (fx+ i 1))) ((fx>= i 7))
+          (s32vector-set! ring i (s32vector-ref ring (fx+ i 1))))
+        (s32vector-set! ring 7 tok)))
+    ;; Insert exact `(prev, cur) -> [next1..nextK]` for suffixes ending at `tok`.
+    (let ((cur-len d.hist-len)
+          (tmp d.j-preds-scratch))
+      (do ((start 0 (fx+ start 1))) ((fx>= start (fx- cur-len 2)))
+        (let* ((p   (s32vector-ref ring start))
+               (c   (s32vector-ref ring (fx+ start 1)))
+               (rem (fxmin 4 (fx- cur-len (fx+ start 2)))))
+          (when (fx> rem 0)
+            (do ((k 0 (fx+ k 1))) ((fx>= k rem))
+              (s32vector-set! tmp k (s32vector-ref ring (fx+ start (fx+ 2 k)))))
+            (%insert-bigram-seq! pool p c tmp rem))))))
+  (void))
+
+;; Build a committable verification chain `V` (`[0 .. v-n)`) anchored at `root-tok`.
+;; Priority:
+;;   1. High-precision 2-token bigram `(prev-tok, root-tok)` match from the
+;;      Jacobi N-gram pool (exact prompt/history/Jacobi fixed-point reuse;
+;;      fires EVEN when `lookahead-budget == 0` because precision is near 100%!).
+;;   2. Unigram pool or `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`) ONLY when
+;;      the online Break-Even ROI Gate has `lookahead-budget > 0`, ensuring
+;;      strict 0-regret `B=1` throughput on incompressible novel prose!
+(def (jacobi-device-draft-v! (drv : jacobi-device-driver)
+                            (root-tok : :fixnum)
+                            (out-toks : :s32vector)
+                            (out-pars : :s32vector)
+                            (cap : :fixnum := 8)) => :fixnum
+  (using (d drv :- jacobi-device-driver)
+    (let* ((hw-lim (if d.has-rec? 8 16))
+           (lim (fxmin (fxmin cap hw-lim)
+                       (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
+      (s32vector-set! out-toks 0 root-tok)
+      (s32vector-set! out-pars 0 -1)
+      (if (fx<= lim 1)
+        1
+        (let* ((max-d  (fx- lim 1))
+               (tmp    (make-s32vector 4 0))
+               (pool   (jacobi-lookahead-planner-pool d.planner))
+               (budget (jacobi-lookahead-planner-lookahead-budget d.planner))
+               ;; Multi-hop exact bigram chaining: follow `(prev, cur) -> [t1..t4]`
+               ;; across consecutive hops up to `max-d` (Zero-Blit GDN <= 8, pure-attn <= 16).
+               (bg-tot
+                 (let hop ((prev d.prev-tok) (cur root-tok) (written 0 :- :fixnum)) => :fixnum
+                   (if (or (fx< prev 0) (fx>= written max-d))
+                     written
+                     (let* ((want (fxmin 4 (fx- max-d written)))
+                            (got  (jacobi-ngram-pool-probe! pool (%bigram-key prev cur) tmp want)))
+                       (if (fx<= got 0)
+                         written
+                         (begin
+                           (do ((i 0 (fx+ i 1))) ((fx>= i got))
+                             (let ((idx (fx+ written (fx+ i 1))))
+                               (s32vector-set! out-toks idx (s32vector-ref tmp i))
+                               (s32vector-set! out-pars idx (fx- idx 1))))
+                           (let* ((new-w (fx+ written got))
+                                  (n-cur (s32vector-ref out-toks new-w))
+                                  (n-prv (s32vector-ref out-toks (fx- new-w 1))))
+                             (hop n-prv n-cur new-w))))))))
+               (slot   (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+          (cond
+            ((fx> bg-tot 0) (fx+ 1 bg-tot))
+            ((and (fx> budget 0) slot (SubMsDraftSlotIface? slot))
+             (let* ((s-tmp (make-s32vector (fxmin 3 max-d) 0))
+                    (sn    (fxmax 0 (fxmin (fxmin 3 max-d)
+                                           (:- (SubMsDraftSlotIface-propose-lookahead! slot root-tok s-tmp (fxmin 3 max-d))
+                                               :fixnum)))))
+               (do ((i 0 (fx+ i 1))) ((fx>= i sn))
+                 (s32vector-set! out-toks (fx+ i 1) (s32vector-ref s-tmp i))
+                 (s32vector-set! out-pars (fx+ i 1) i))
+               (fx+ 1 sn)))
+            (else 1)))))))
+
+;; Execute ONE coalesced Zero-Contamination `V ∪ J` tree wave on live Metal silicon:
+;;   - `v-toks[0..v-n-1]` / `v-pars[0..v-n-1]`: committable verification sub-tree `V`
+;;   - Appends strictly `non_committable` parallel Jacobi slots `J = [v-n .. tot - 1]`
+;;   - On MoE models, arms `mg_moe_confine_lookahead_b` (`0 B` extra MoE expert DRAM!)
+;;   - Commits ONLY `V` via `emmu-kv-commit-greedy-path! ... v-n` (`0` KV/GDN contamination!)
+;;   - Harvests `J` predictions `[v-n .. tot - 1]` into Jacobi N-gram pool & ROI gate!
+;; Returns `(values n-acc nan-inf j-n wave-drops)`.
+(def (jacobi-device-exec-wave! (drv : jacobi-device-driver)
+                              (v-toks : :s32vector)
+                              (v-pars : :s32vector)
+                              (v-n : :fixnum)
+                              (out-accepted : :s32vector)
+                              (akb : :fixnum := 0)
+                              (max-cap-override : :fixnum := 0)
+                              (forced-prefix-len : :fixnum := 0))
+  (using (d drv :- jacobi-device-driver)
+    (let* ((prog     d.prog)
+           (tenc     d.tenc)
+           (nops     (gpu-prog-op-count prog))
+           ;; Zero-Blit GDN Tree-WY stays strictly `<= 8` on branching trees, while
+           ;; linear GDN chains (`save-rec = 1`, zero-replay on full accept) scale
+           ;; cleanly to `16`; pure-attention AMX trees scale up to `32` slots!
+           (v-chain? (let lp ((i 1 :- :fixnum)) => :boolean
+                       (or (fx>= i v-n)
+                           (and (fx= (s32vector-ref v-pars i) (fx- i 1))
+                                (lp (fx+ i 1))))))
+           (hw-lim   (cond
+                       ;; `FP-1a`/`FP-1b`/`ND-1a` & `GG-4b`: 64-node fused linear (GDN+PLE+Attn) OR multi-branch tree (pure-Attn/MoE)!
+                       ((and (fx> forced-prefix-len 0) (or v-chain? (and (not d.has-rec?) (not d.has-ple?)))) +emmu-kv-max-nodes+)
+                       ((not d.has-rec?) 32)
+                       (v-chain? 16)
+                       (else 8)))
+           (hw-cap   (if (fx> max-cap-override 0)
+                       (fxmax 1 (fxmin hw-lim max-cap-override))
+                       hw-lim))
+           (pos0     (gpu-prog-pos prog))
+           (max-seq  (gpu-prog-max-seq prog))
+           (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
+           (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks) (pair? d.post-close-ban-toks)))
+           (v-clamped (if (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0) (pair? d.soft-ban-toks))
+                        1 (fxmax 1 (fxmin v-n seq-cap))))
+           (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
+           (t-s32    d.toks-scratch)
+           (p-s32    d.pars-scratch))
+      ;; Clear stale OOD exhaustion at every wave start.
+      (set! d.escape-ood-exhausted? #f)
+      (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
+        (s32vector-set! t-s32 i (s32vector-ref v-toks i))
+        (s32vector-set! p-s32 i (s32vector-ref v-pars i)))
+      ;; Opt-in RFC-0005 Dim I-B: project non-root draft tokens into `V_N = {v : N(v)=v}` before GPU staging!
+      (when (and (canonical-quotient-session? d.quotient-opt)
+                 (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
+                 (fx= fpl 0))
+        (quotient-project-draft-tree! (:- d.quotient-opt canonical-quotient-session) t-s32 p-s32 v-clamped))
+      ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
+      ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
+      ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
+      (let* ((direct-v? (or esc-act? (fx> v-clamped 16) (fx> fpl 0)
+                            (and d.has-rec? v-chain? (fx> v-clamped 8))))
+             (plan      (if direct-v?
+                          #f
+                          (let ((plan-cap (if (or (fx>= v-clamped 4) (and d.has-moe? (fx>= v-clamped 2))) v-clamped (fxmin 16 seq-cap))))
+                            (jacobi-plan-disjoint-wave! d.planner t-s32 p-s32 v-clamped plan-cap d.has-rec?))))
+             (vc        (if direct-v? v-clamped (jacobi-wave-plan-verify-count plan)))
+             (jn        (if direct-v? 0 (jacobi-wave-plan-lookahead-count plan)))
+             (tot       (if direct-v? v-clamped (jacobi-wave-plan-total-slots plan)))
+             (stage-t   (if direct-v? t-s32 (jacobi-wave-plan-slot-tokens plan)))
+             (stage-p   (if direct-v? p-s32 (jacobi-wave-plan-slot-parents plan)))
+             (st        d.kv-tree)
+             (t0        (%now-us))
+             (tm0       (if tenc (graph-tape-encoder-cache-misses tenc) 0))
+             (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
+             ;; `SB-3` + `SB-42a` Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
+             ;; state 0 = native `B=1` baseline; state 1 = 1-wave cold pruner warmup (populates
+             ;; `ind-cache` & Metal PSOs, NOT judged so cold compile never permanently disables
+             ;; pruner!); state 2 = warm steady-state pruner probe; state 3 = latched ROI decision.
+             (prn-elig? (and (not esc-act?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
+                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                             (exact-lmhead-pruner-should-use? d.pruner-opt)))
+             (use-prn?  (and prn-elig?
+                             (or (fx= d.pruner-roi-state 1)
+                                 (fx= d.pruner-roi-state 2)
+                                 (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?)))))
+        (gpu-prog-ensure-batch-capacity! prog tot)
+        (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
+                                      tot #f (and d.has-rec? d.has-ple?)
+                                      (if d.has-rec? 8 #f)))
+          (values 0 1 0 0)
+          (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
+                 (eff-vc   (fxmin vc eff-n))
+                 (eff-jn   (fxmax 0 (fx- eff-n eff-vc)))
+                 (preds    (emmu-kv-tree-state-pred-tokens st))
+                 (plan-u8  (emmu-kv-tree-state-plan-u8 st))
+                 (is-tree? (fx= (u8vector-ref plan-u8 1024) 1))
+                 ;; Linear chains (`not is-tree?`) run in inline-snapshot write mode (`save-rec=1`)
+                 ;; so 100% full-accept waves commit in `0.00 ms` with ZERO replay CB!
+                 ;; Branching trees (`is-tree?`) use zero-blit Tree-WY readonly GDN (`save-rec=2`).
+                 (ro-gdn?  (and d.has-rec? is-tree? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
+                 (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
+                                 (ro-gdn? 2)
+                                 (else 1))))
+            (let ((rc
+                   (dynamic-wind
+                     (lambda ()
+                       (when (and use-conf? (fx> eff-jn 0))
+                         (graph-tape-set-moe-verify-count! tenc eff-vc d.confine-buf-id)))
+                     (lambda ()
+                       (let ((r0 (gpu-prog-begin-wave! prog (emmu-kv-tree-state-eff-tokens st)
+                                                       eff-n save-rec plan-u8)))
+                         (if (not (fx= r0 0))
+                           r0
+                           (let* ((tkt  (if use-prn?
+                                          (exact-lmhead-pruner-submit-fused! d.pruner-opt tenc eff-n pos0 akb 0.0 0)
+                                          (let ((cur-sp (current-fused-prefill-spine-row)))
+                                            (parameterize ((current-fused-prefill-spine-row
+                                                             (if (fx>= cur-sp 0) cur-sp (if (fx> fpl 0) fpl -1))))
+                                              (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))))
+                                  (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1)))
+                             (gpu-prog-release-tickets! prog)
+                             (if (fx= r1 0)
+                               (gpu-prog-end-wave! prog eff-n 1 0 preds d.st4)
+                               -1)))))
+                     (lambda ()
+                       (when (and use-conf? (fx> eff-jn 0))
+                         (graph-tape-clear-moe-verify-count! tenc))))))
+              (let ((nanf (u32vector-ref d.st4 0)))
+                (if (or (not (fx= rc 0)) (fx> nanf 0))
+                  (begin
+                    (gpu-prog-set-pos! prog pos0)
+                    (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
+                    (values 0 1 0 0))
+                  (begin
+                    ;; Continuous bounded logit-space causal damping & structural tag barrier.
+                    (when esc-act?
+                      (let* ((orig    (s32vector-ref preds 0))
+                             (pc-hit? (and (pair? d.post-close-ban-toks) (memv orig d.post-close-ban-toks)))
+                             (eff-ban (append d.post-close-ban-toks d.escape-ban-toks d.soft-ban-toks))
+                             (hard-e? (fx> d.escape-ban-ttl 0)))
+                        (cond
+                          ((fx>= d.escape-force-tok 0)
+                           (s32vector-set! preds 0 d.escape-force-tok)
+                           (set! d.escape-force-tok -1)
+                           (set! d.escape-count (fx+ d.escape-count 1)))
+                          (pc-hit?
+                           ;; Structural barrier for post-close reasoning tags and empty-answer post-forced-close EOS.
+                           (let ((rep (%damp-lm-block-tok prog tenc nops eff-ban orig 12.0)))
+                             (when (and (fx>= rep 0) (not (fx= rep orig)))
+                               (s32vector-set! preds 0 rep))))
+                          ((and (pair? eff-ban) (memv orig eff-ban))
+                           ;; Continuous bounded damping: 5.5 nats on confirmed periodic attractor,
+                           ;; 2.5 nats on soft induction-head match (unconditionally OOD-free and grammar-safe).
+                           (let* ((delta (if hard-e? 5.5 2.5))
+                                  (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta)))
+                             (if (and (fx>= rep 0) (not (fx= rep orig)))
+                               (begin
+                                 (s32vector-set! preds 0 rep)
+                                 (set! d.escape-count (fx+ d.escape-count 1)))
+                               (when hard-e?
+                                 (set! d.escape-ood-exhausted? #t)))))))
+                      (set! d.soft-ban-toks '())
+                      (when (fx> d.escape-ban-ttl 0)
+                        (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))
+                        (when (fx<= d.escape-ban-ttl 0)
+                          (set! d.escape-ban-toks '()))))
+                    ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
+                  ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
+                  ;; Default (`quotient-opt = #f`): strict bit-exact `0-ULP`; opt-in
+                  ;; `canonical-quotient-zero-ulp`: idempotent `N(y_d) == y_d == N(y_t)`.
+                  (let* ((q-fn  (and (canonical-quotient-session? d.quotient-opt)
+                                     (quotient-session-active? (:- d.quotient-opt canonical-quotient-session))
+                                     (let ((qs (:- d.quotient-opt canonical-quotient-session)))
+                                       (lambda (dt tt) (quotient-admit-token-match! qs dt tt)))))
+                         (cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl q-fn))
+                         (n-acc (emmu-kv-commit-result-n-acc cres))
+                         (_qob  (when (canonical-quotient-session? d.quotient-opt)
+                                  (quotient-session-observe-tokens!
+                                    (:- d.quotient-opt canonical-quotient-session) out-accepted n-acc)))
+                         (ncmp? (emmu-kv-commit-result-needs-compact? cres))
+                         (new-p (emmu-kv-commit-result-new-spine-len cres))
+                         (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
+                    ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
+                    (if (or ncmp? need-rep?)
+                      (begin
+                        (gpu-prog-set-pos! prog pos0)
+                        (gpu-prog-commit-wave-1cb!
+                          prog n-acc need-rep?
+                          (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?))
+                      (gpu-prog-advance-ple-host! prog))
+                    (gpu-prog-set-pos! prog new-p)
+                    (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))
+                           (w-drops (if (and use-conf? (fx> eff-jn 0))
+                                      (let-values (((r-dr _r-rh) (jacobi-device-read-moe-row-stats! d eff-n)))
+                                        (let ((cmask (moe-causal-cone-zero-drop-mask
+                                                       (emmu-kv-tree-state-eff-parents st) r-dr eff-n)))
+                                          (do ((b 0 (fx+ b 1))) ((fx>= b eff-n))
+                                            (if (vector-ref cmask b)
+                                              (set! d.causal-exact-rows (fx+ d.causal-exact-rows 1))
+                                              (set! d.causal-blocked-rows (fx+ d.causal-blocked-rows 1)))))
+                                        (u32vector-ref d.drops-u32 0))
+                                      0))
+                           (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
+                      (when (fx= eff-n 1)
+                        (%observe-b1-us! d w-us (and tenc (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
+                        (when prn-elig?
+                          (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
+                            (cond
+                              ((fx= d.pruner-roi-state 0)
+                               (set! d.pruner-native-us w-i)
+                               (set! d.pruner-roi-state 1))
+                              ((and (fx= d.pruner-roi-state 1) use-prn?)
+                               ;; `SB-42a`: Discard cold Wave #1 pruner PSO/tape warmup latency!
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt)
+                               (set! d.pruner-roi-state 2))
+                              ((and (fx= d.pruner-roi-state 2) use-prn?)
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt)
+                               (set! d.pruner-roi-ok?
+                                 (shannon-bpat-pruner-roi-admissible? d.pruner-native-us w-i))
+                               (set! d.pruner-roi-state 3))
+                              (use-prn?
+                               (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
+                      ;; 1. Harvest exact committed token trajectory into rolling bigram pool!
+                      (let ((root-t (s32vector-ref (emmu-kv-tree-state-eff-tokens st) 0)))
+                        (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-t))
+                        (set! d.prev-tok (if (fx>= n-acc 2)
+                                           (s32vector-ref out-accepted (fx- n-acc 2))
+                                           root-t))
+                        (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
+                          (%push-hist-and-harvest! d (s32vector-ref out-accepted i))))
+                      ;; 2. Harvest true `(par-tok, in-j) -> [out-j, ...]` Jacobi lookahead transitions!
+                      (let ((pool  (jacobi-lookahead-planner-pool d.planner))
+                            (etoks (emmu-kv-tree-state-eff-tokens st))
+                            (epars (emmu-kv-tree-state-eff-parents st))
+                            (tmp1  d.j-preds-scratch))
+                        (do ((j 0 (fx+ j 1))) ((fx>= j eff-jn))
+                          (let* ((slot-i (fx+ eff-vc j))
+                                 (par-i  (s32vector-ref epars slot-i))
+                                 (in-j   (s32vector-ref etoks slot-i))
+                                 (out-j  (s32vector-ref preds slot-i)))
+                            (when (fx>= par-i 0)
+                              (let ((par-t (s32vector-ref etoks par-i)))
+                                (s32vector-set! tmp1 0 out-j)
+                                (%insert-bigram-seq! pool par-t in-j tmp1 1))))))
+                      ;; 3. Update online Break-Even ROI state machine (pass `lookahead-n = 0`
+                      ;;    so raw unaligned `j-preds` never pollute unigram pool keys!).
+                      (jacobi-observe-wave-outcome!
+                        d.planner n-acc w-us d.base-b1-us '#s32() 0 -1)
+                      (let ((slot (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+                        (when (and slot (SubMsDraftSlotIface? slot))
+                          (SubMsDraftSlotIface-observe-commit! slot out-accepted n-acc)))
+                      (when d.pruner-opt
+                        (exact-lmhead-pruner-update-seeds!
+                          d.pruner-opt
+                          (let lp ((i 0) (acc '()))
+                            (if (fx>= i n-acc) (reverse acc)
+                              (lp (fx+ i 1) (cons (s32vector-ref out-accepted i) acc))))))
+                      (set! d.last-wave-ncmp? (and ncmp? #t))
+                      (set! d.waves-run (fx+ d.waves-run 1))
+                      (set! d.tokens-committed (fx+ d.tokens-committed n-acc))
+                      (set! d.j-slots-total (fx+ d.j-slots-total eff-jn))
+                      (set! d.confined-drops (fx+ d.confined-drops w-drops))
+                      (values n-acc 0 eff-jn w-drops)))))))))))))
+
+(def (jacobi-device-driver-stats (drv : jacobi-device-driver)) => :list
+  (using (d drv :- jacobi-device-driver)
+    (let ((roi (jacobi-planner-roi-snapshot d.planner)))
+      `((has-moe?         . ,d.has-moe?)
+        (has-rec?         . ,d.has-rec?)
+        (waves-run        . ,d.waves-run)
+        (tokens-committed . ,d.tokens-committed)
+        (j-slots-total       . ,d.j-slots-total)
+        (confined-drops      . ,d.confined-drops)
+        (causal-exact-rows   . ,d.causal-exact-rows)
+        (causal-blocked-rows . ,d.causal-blocked-rows)
+        (extra-moe-experts   . 0)
+        (base-b1-us       . ,d.base-b1-us)
+        (lookahead-budget . ,(jacobi-roi-snapshot-lookahead-budget roi))
+        (roi-shrinks      . ,(jacobi-roi-snapshot-roi-shrink-count roi))
+        (roi-canaries     . ,(jacobi-roi-snapshot-roi-canary-count roi))
+        (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
+        (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))
+        (attractor-escapes . ,d.escape-count)
+        (mtp-roi-skips     . ,d.mtp-roi-skips)
+        (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
+                                  (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
+
+(.def (JacobiDeviceDriver. self [AlgorithmEngineBase.])
+  feature-name:        'decode-disjoint-parallel-jacobi-lookahead-device
+  implementation-name: 'zero-extra-expert-dram-v-union-j-device-driver
+  zero-ulp-exact?:     #t
+  create:              create-jacobi-device-driver
+  seed-tokens!:        jacobi-device-seed-tokens!
+  draft-v!:            jacobi-device-draft-v!
+  exec-wave!:          jacobi-device-exec-wave!
+  set-quotient!:       jacobi-device-set-quotient!
+  stats:               jacobi-device-driver-stats)

@@ -1,0 +1,27 @@
+{
+  "protocol-id": "vllm-control-v1",
+  "standard-family": "vllm",
+  "spec-version": "0.8",
+  "vendor": "vllm-standard",
+  "base-path": "/",
+  "routes": [
+    "POST /sleep",
+    "POST /wake_up",
+    "GET /is_sleeping",
+    "POST /reset_prefix_cache"
+  ],
+  "admin-gated": true,
+  "sleep-mode-levels": [1, 2],
+  "backpressure-status": 503,
+  "metrics-namespace": "vllm",
+  "prometheus-metrics": [
+    "vllm:num_requests_running",
+    "vllm:num_requests_waiting",
+    "vllm:gpu_cache_usage_perc",
+    "vllm:prefix_cache_hit_rate"
+  ],
+  "extension-capabilities": [
+    "sleep-wake-packstore-checkpoint",
+    "prefix-cache-compaction"
+  ]
+}

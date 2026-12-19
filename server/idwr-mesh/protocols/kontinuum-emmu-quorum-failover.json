@@ -1,0 +1,31 @@
+{
+  "protocol-id": "kontinuum-emmu-quorum-failover-v1",
+  "extends": "kontinuum-emmu-handoff-mesh-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols/quorum",
+  "routes": [
+    "GET /v1/protocols/quorum/telemetry",
+    "POST /v1/protocols/quorum/lease",
+    "POST /v1/protocols/quorum/circuit/step",
+    "POST /v1/protocols/quorum/tx/step",
+    "POST /v1/protocols/quorum/failover-orchestrate"
+  ],
+  "backpressure-status": 503,
+  "metrics-namespace": "kontinuum_emmu_quorum_failover",
+  "prometheus-metrics": [
+    "kontinuum_emmu_quorum_leases_granted_total",
+    "kontinuum_emmu_quorum_leases_rejected_total",
+    "kontinuum_emmu_circuit_trips_total",
+    "kontinuum_emmu_circuit_recoveries_total",
+    "kontinuum_emmu_tx_commits_total",
+    "kontinuum_emmu_tx_idempotent_replays_total"
+  ],
+  "extension-capabilities": [
+    "majority-quorum-lease-arbitration",
+    "per-node-circuit-breaker-half-open-gate",
+    "idempotent-two-phase-handoff-tx",
+    "lost-ack-commit-replay-safety",
+    "fips-sha256-tx-receipt-seal",
+    "automatic-three-node-tcp-failover-orchestration"
+  ]
+}

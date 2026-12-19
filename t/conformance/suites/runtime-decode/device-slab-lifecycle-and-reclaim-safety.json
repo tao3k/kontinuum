@@ -1,0 +1,36 @@
+{
+  "name": "device-slab-lifecycle-and-reclaim-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/device_slab_lifecycle_and_reclaim_safety_spec.qnt",
+  "main": "device_slab_lifecycle_and_reclaim_safety_spec",
+  "sources": [
+    "runtime/wavefront/features/device-slab/objects.ss"
+  ],
+  "fault": {
+    "anchor": "uafViolations' = if (canReclaim and liveSlices > 0) uafViolations + 1 else uafViolations,",
+    "mutant": "uafViolations' = uafViolations + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "slab-alloc-retire-reset-and-exact-once-reclaim-corner",
+      "predicate": "resets >= 1 and reclaimed and reclaimCalls == 1 and gen >= 3 and uafViolations == 0 and doubleReclaimViolations == 0",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-uaf-double-reclaim-or-slab-overflow",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "device-slab-reclaim-while-live-or-double-free",
+      "traceFile": "dev/proofs/attacks/device-slab-lifecycle-and-reclaim-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

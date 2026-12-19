@@ -1,0 +1,36 @@
+{
+  "name": "std-testing-objects-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/std_testing_objects_safety_spec.qnt",
+  "main": "std_testing_objects_safety_spec",
+  "sources": [
+    "std/testing/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "poo-spec-contract-and-summary-corner",
+      "predicate": "checkedSpecs >= 2 and passedChecks >= 2 and not(invalidSpecAdmitted) and not(nonFiniteCrashObserved) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-invalid-spec-or-nan-crash",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nonfinite-format-or-unadmitted-spec-pass",
+      "traceFile": "dev/proofs/attacks/std-testing-objects-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

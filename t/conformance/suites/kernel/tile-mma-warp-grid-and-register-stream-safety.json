@@ -1,0 +1,36 @@
+{
+  "name": "tile-mma-warp-grid-and-register-stream-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_mma_warp_grid_and_register_stream_safety_spec.qnt",
+  "main": "tile_mma_warp_grid_and_register_stream_safety_spec",
+  "sources": [
+    "kernel/tile-lang/geometry-mma.ss"
+  ],
+  "fault": {
+    "anchor": "unsafePartition' = if (rejectedGrids < 0) true else unsafePartition,",
+    "mutant": "unsafePartition' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "pow2-mma-warp-grid-and-split-dual-corner",
+      "predicate": "validGrids >= 2 and splitDualGrids >= 1 and rejectedGrids >= 2 and maxWarps <= 32",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-non-pow2-warp-or-oob-owner-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "non-pow2-warp-odd-split-or-oob-owner-bypass",
+      "traceFile": "dev/proofs/attacks/tile-mma-warp-grid-and-register-stream-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

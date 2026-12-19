@@ -1,0 +1,198 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
+;;; binding `dev/proofs/quint/blueprint_port_contract_safety_spec.qnt` to REAL
+;;; `compiler/graph-ir/blueprint-port-contract.ss`.
+
+(import :std/sync/threads
+        :std/misc/ports
+        (only-in :std/encoding/json/util read-json json->alist)
+        :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+        :tao3k/kontinuum/compiler/graph-ir/blueprint-port-contract)
+
+(include "itf-harness.ss")
+
+(def (itf-int x) (jint x))
+(def (jstr st key) (let ((v (jref st key))) (if (string? v) v "")))
+
+(def (mk-dag unfused fused saved nodes)
+  (make-lowered-dag
+    1 0 1 1 1 1 1 1 1 1 1 1 'apple-metal 'gqa-dense 'decode #t
+    unfused fused saved nodes))
+
+(def (replay-one-itf-trace! path)
+  (let* ((doc (call-with-input-string (read-file-string path) read-json)))
+    (if (equal? (jstr doc "schema") "leanpoo.attack-trace.v1")
+      (run-attack-doc! doc)
+      (let ((states (jlist (jref doc "states"))))
+        (assert-true! 'non-empty-states (and (list? states) (pair? states)))
+        (let ((nodes (list (make-dag-node 0 'mlp_proj '() #f)))
+              (migs '())
+              (next-id 1)
+              (unfused 1)
+              (fused 1)
+              (saved 0))
+          (let loop ((ss (cdr states)))
+            (when (pair? ss)
+              (let* ((st (car ss))
+                     (act (jstr st "lastAction"))
+                     (q-nc (itf-int (jref st "nodeCount")))
+                     (q-unf (itf-int (jref st "unfusedNodes")))
+                     (q-fus (itf-int (jref st "fusedNodes")))
+                     (q-sav (itf-int (jref st "savedDispatches")))
+                     (q-cow (itf-int (jref st "cowStateNodes")))
+                     (q-dps (itf-int (jref st "dpsOutputNodes")))
+                     (q-mig (itf-int (jref st "explicitMigrations")))
+                     (q-sil (itf-int (jref st "silentCrossTier"))))
+                (cond
+                 ((equal? act "add_dps_fused_node")
+                  (set! nodes (append nodes (list (make-dag-node next-id 'mlp_fused (list 0) #t))))
+                  (set! next-id (fx+ next-id 1))
+                  (set! unfused (fx+ unfused 2))
+                  (set! fused (fx+ fused 1))
+                  (set! saved (fx+ saved 1)))
+                 ((equal? act "add_cow_migrated_node")
+                  (set! nodes (append nodes (list (make-dag-node next-id 'cpu_ssm_state (list 0) #f))))
+                  (set! migs (cons (cons 0 next-id) migs))
+                  (set! next-id (fx+ next-id 1))
+                  (set! unfused (fx+ unfused 1))
+                  (set! fused (fx+ fused 1)))
+                 ((equal? act "reject_silent_or_negative_dispatch")
+                  (let ((bad (verify-lowered-dag-residency-and-dps-contract
+                               (mk-dag 2 5 -3 nodes) migs)))
+                    (assert-eq! 'itf-neg-saved-reject (dag-blueprint-contract-report-admitted? bad) #f))))
+                (let ((rep (verify-lowered-dag-residency-and-dps-contract
+                             (mk-dag unfused fused saved nodes) migs)))
+                  (assert-eq! 'itf-admitted (dag-blueprint-contract-report-admitted? rep) #t)
+                  (assert-eq! 'itf-node-count (dag-blueprint-contract-report-node-count rep) q-nc)
+                  (assert-eq! 'itf-cow-count (dag-blueprint-contract-report-cow-state-nodes rep) q-cow)
+                  (assert-eq! 'itf-dps-count (dag-blueprint-contract-report-dps-output-nodes rep) q-dps)
+                  (assert-eq! 'itf-exp-migs (dag-blueprint-contract-report-explicit-migration-edges rep) q-mig)
+                  (assert-eq! 'itf-silent-zero (dag-blueprint-contract-report-silent-cross-tier-edges rep) q-sil)
+                  (assert-eq! 'itf-zero-silent 0 q-sil)
+                  (assert-eq! 'itf-unfused unfused q-unf)
+                  (assert-eq! 'itf-fused fused q-fus)
+                  (assert-eq! 'itf-saved saved q-sav)))
+              (loop (cdr ss)))))))))
+
+(def (run-boundary-probes!)
+  ;; 1. All 4 residency tiers & both ownership classes
+  (let* ((n0 (make-dag-node 0 'mlp_proj '() #f))
+         (n1 (make-dag-node 1 'bitplane_kv_load '(0) #f))
+         (n2 (make-dag-node 2 'packstore_gdn_sync '(1) #f))
+         (n3 (make-dag-node 3 'cpu_attn_merge '(2) #t))
+         (n4 (make-dag-node 4 'ssm_core '(3) #f))
+         (dag (mk-dag 6 5 1 (list n0 n1 n2 n3 n4)))
+         (anns (annotate-lowered-dag-ports dag)))
+    (assert-eq! 'ann-len (length anns) 5)
+    (assert-eq! 'tier-hot (dag-node-port-annotation-residency-tier (list-ref anns 0)) 'hot-gpu)
+    (assert-eq! 'tier-bitplane (dag-node-port-annotation-residency-tier (list-ref anns 1)) 'cold-bitplane)
+    (assert-eq! 'tier-packstore (dag-node-port-annotation-residency-tier (list-ref anns 2)) 'packstore)
+    (assert-eq! 'tier-cpu (dag-node-port-annotation-residency-tier (list-ref anns 3)) 'warm-uma)
+    (assert-eq! 'own-dps (dag-node-port-annotation-output-ownership (list-ref anns 0)) 'dps-out)
+    (assert-eq! 'excl-dps (dag-node-port-annotation-exclusive-lease? (list-ref anns 0)) #t)
+    (assert-eq! 'own-cow (dag-node-port-annotation-output-ownership (list-ref anns 1)) 'cow-state)
+    (assert-eq! 'excl-cow (dag-node-port-annotation-exclusive-lease? (list-ref anns 1)) #f)
+    (assert-eq! 'own-gdn (dag-node-port-annotation-output-ownership (list-ref anns 2)) 'cow-state)
+    (assert-eq! 'own-attn (dag-node-port-annotation-output-ownership (list-ref anns 3)) 'cow-state)
+    (assert-eq! 'own-ssm (dag-node-port-annotation-output-ownership (list-ref anns 4)) 'cow-state)
+    ;; Without migrations -> silent cross-tier edges detected
+    (let ((r-sil (verify-lowered-dag-residency-and-dps-contract dag '())))
+      (assert-eq! 'silent-reject (dag-blueprint-contract-report-admitted? r-sil) #f)
+      (assert-eq! 'silent-reason (dag-blueprint-contract-report-reason r-sil) 'silent-cross-tier-edge-detected)
+      (assert-eq! 'silent-cnt (dag-blueprint-contract-report-silent-cross-tier-edges r-sil) 4))
+    ;; With all explicit migrations -> admitted
+    (let ((r-ok (verify-lowered-dag-residency-and-dps-contract dag '((0 . 1) (1 . 2) (2 . 3) (3 . 4)))))
+      (assert-eq! 'mig-admit (dag-blueprint-contract-report-admitted? r-ok) #t)
+      (assert-eq! 'mig-reason (dag-blueprint-contract-report-reason r-ok) 'admitted)
+      (assert-eq! 'mig-exp (dag-blueprint-contract-report-explicit-migration-edges r-ok) 4)))
+  ;; 2. Negative saved dispatches, fused > unfused, negative counts
+  (let* ((n0 (make-dag-node 0 'mlp_proj '() #f))
+         (r-neg (verify-lowered-dag-residency-and-dps-contract (mk-dag 2 5 -3 (list n0))))
+         (r-unf (verify-lowered-dag-residency-and-dps-contract (mk-dag -1 -1 0 (list n0))))
+         (r-fus (verify-lowered-dag-residency-and-dps-contract (mk-dag 1 -1 2 (list n0))))
+         (r-mis (verify-lowered-dag-residency-and-dps-contract (mk-dag 5 2 1 (list n0)))))
+    (assert-eq! 'neg-saved-rej (dag-blueprint-contract-report-admitted? r-neg) #f)
+    (assert-eq! 'neg-saved-reason (dag-blueprint-contract-report-reason r-neg) 'dispatch-accounting-mismatch)
+    (assert-eq! 'neg-unf-rej (dag-blueprint-contract-report-admitted? r-unf) #f)
+    (assert-eq! 'neg-fus-rej (dag-blueprint-contract-report-admitted? r-fus) #f)
+    (assert-eq! 'mis-rej (dag-blueprint-contract-report-admitted? r-mis) #f))
+  ;; 3. Duplicate node-id, self-dependency, dangling dependency
+  (let* ((r-dup (verify-lowered-dag-residency-and-dps-contract
+                  (mk-dag 2 2 0 (list (make-dag-node 0 'mlp '() #f) (make-dag-node 0 'mlp '() #f)))))
+         (r-self (verify-lowered-dag-residency-and-dps-contract
+                   (mk-dag 1 1 0 (list (make-dag-node 0 'mlp '(0) #f)))))
+         (r-dang (verify-lowered-dag-residency-and-dps-contract
+                   (mk-dag 1 1 0 (list (make-dag-node 0 'mlp '(99) #f))))))
+    (assert-eq! 'dup-rej (dag-blueprint-contract-report-admitted? r-dup) #f)
+    (assert-eq! 'dup-reason (dag-blueprint-contract-report-reason r-dup) 'duplicate-node-id)
+    (assert-eq! 'self-rej (dag-blueprint-contract-report-admitted? r-self) #f)
+    (assert-eq! 'self-reason (dag-blueprint-contract-report-reason r-self) 'self-dependency-edge)
+    (assert-eq! 'dang-rej (dag-blueprint-contract-report-admitted? r-dang) #f)
+    (assert-eq! 'dang-reason (dag-blueprint-contract-report-reason r-dang) 'dangling-dependency-edge))
+  (displayln "[REFUTE-PROBE] kind=boundary id=blueprint-port-contract-safety:port-residency-dps-and-dangling-bounds"))
+
+(def (run-concurrency-probes!)
+  (let* ((n0 (make-dag-node 0 'mlp_proj '() #f))
+         (n1 (make-dag-node 1 'cpu_ssm_state '(0) #t))
+         (dag (mk-dag 3 2 1 (list n0 n1)))
+         (bad (mk-dag 1 3 -2 (list n0 n1)))
+         (threads
+           (map (lambda (tid)
+                  (spawn
+                    (lambda ()
+                      (let lp ((i 0))
+                        (when (fx< i 80)
+                          (let ((r1 (verify-lowered-dag-residency-and-dps-contract dag '((0 . 1))))
+                                (r2 (verify-lowered-dag-residency-and-dps-contract bad '((0 . 1)))))
+                            (assert-eq! 'conc-ok (dag-blueprint-contract-report-admitted? r1) #t)
+                            (assert-eq! 'conc-bad (dag-blueprint-contract-report-admitted? r2) #f))
+                          (lp (fx+ i 1)))))))
+                '(0 1 2 3 4 5 6 7))))
+    (for-each thread-join! threads))
+  (displayln "[REFUTE-PROBE] kind=concurrency id=blueprint-port-contract-safety:concurrent-8thread-dag-verify-storm"))
+
+(def (run-attack-doc! doc)
+  (let ((steps (jlist (jref doc "steps"))))
+    (for-each
+      (lambda (step)
+        (let* ((st (jref step "state"))
+               (unf (itf-int (jref st "unfusedNodes")))
+               (fus (itf-int (jref st "fusedNodes")))
+               (sav (itf-int (jref st "savedDispatches")))
+               (sil (itf-int (jref st "silentCrossTier")))
+               (nodes (if (fx> sil 0)
+                        (list (make-dag-node 0 'mlp_proj '() #f)
+                              (make-dag-node 1 'cpu_ssm_state '(99) #f))
+                        (list (make-dag-node 0 'mlp_proj '() #f))))
+               (rep (verify-lowered-dag-residency-and-dps-contract (mk-dag unf fus sav nodes) '())))
+          (unless (dag-blueprint-contract-report-admitted? rep)
+            (emit-refute-probe! "backward-refute" "blueprint-port-contract-safety:attack:negative-saved-dispatch-or-dangling-cross-tier-admit")
+            (displayln "CONFORMANCE-ATTACK-REJECTED reason=" (dag-blueprint-contract-report-reason rep))
+            (exit 1))))
+      steps)
+    (displayln "CONFORMANCE-ATTACK-UNEXPECTED-ACCEPT")
+    (exit 0)))
+
+(def (run-attack-trace! path)
+  (run-attack-doc! (call-with-input-string (read-file-string path) read-json)))
+
+(def (main . args)
+  (cond
+   ((and (pair? args) (equal? (car args) "--attack-trace") (pair? (cdr args)))
+    (run-attack-trace! (cadr args)))
+   ((and (pair? args) (equal? (car args) "--batch-traces") (pair? (cdr args)))
+    (for-each replay-one-itf-trace! (cdr args))
+    (run-boundary-probes!)
+    (run-concurrency-probes!)
+    (displayln "CONFORMANCE-OK"))
+   ((pair? args)
+    (for-each replay-one-itf-trace! args)
+    (run-boundary-probes!)
+    (run-concurrency-probes!)
+    (displayln "CONFORMANCE-OK"))
+   (else
+    (displayln "Usage: gxi blueprint-port-contract-safety-itf-conformance.ss <trace.itf.json>")
+    (exit 2))))

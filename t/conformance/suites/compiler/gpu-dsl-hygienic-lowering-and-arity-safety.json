@@ -1,0 +1,36 @@
+{
+  "name": "gpu-dsl-hygienic-lowering-and-arity-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/gpu_dsl_hygienic_lowering_and_arity_safety_spec.qnt",
+  "main": "gpu_dsl_hygienic_lowering_and_arity_safety_spec",
+  "sources": [
+    "compiler/abi/gpu-dsl.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (uk < 0 or uk > 2 or ba < 2 or dv < 1) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "gpu-dsl-msl-cuda-arity-and-barrier-corner",
+      "predicate": "unitKindCode == 2 and barrierArgs == 0 and binaryArity == 3 and dimVal == 64 and hdrNonEmpty and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-unit-kind-extra-barrier-arg-or-empty-hdr-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-unit-kind-extra-barrier-arg-or-zero-dim-bypass",
+      "traceFile": "dev/proofs/attacks/gpu-dsl-hygienic-lowering-and-arity-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

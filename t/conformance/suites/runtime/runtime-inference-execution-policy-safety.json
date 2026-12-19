@@ -1,0 +1,36 @@
+{
+  "name": "runtime-inference-execution-policy-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_inference_execution_policy_safety_spec.qnt",
+  "main": "runtime_inference_execution_policy_safety_spec",
+  "sources": [
+    "runtime/inference-engine/execution-policy.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cold-novelty-zero-ulp-and-sealed-coordinator-corner",
+      "predicate": "coldNoveltyReq0 == 1 and snapshotsRead >= 2 and not(cyclicSlotObserved) and not(zeroUlpDowngradeBypass) and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-ulp-downgrade-or-cyclic-slot",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cold-novelty-zero-ulp-downgrade-or-cyclic-slot",
+      "traceFile": "dev/proofs/attacks/runtime-inference-execution-policy-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

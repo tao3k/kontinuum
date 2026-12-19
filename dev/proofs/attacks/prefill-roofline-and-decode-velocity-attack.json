@@ -1,0 +1,517 @@
+{
+  "catalog-id": "prefill-roofline-and-decode-velocity-attack",
+  "lean-proof": "dev/proofs/lean/Wavefront/PrefillRooflineAndDecodeVelocitySafety.lean",
+  "quint-spec": "dev/proofs/quint/prefill_roofline_and_decode_velocity_spec.qnt",
+  "attacks": [
+    {
+      "id": "RED-NEG-PRDV-1A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Holding 4 live MMA grids (ga, ua, gb, ub) in BM=16 BN=64 forces register spills and 33% occupancy on Apple M2 GPU; single-pass BN=32 halves live grids to 2."
+    },
+    {
+      "id": "RED-NEG-PRDV-1B",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Running BM=32 GU with st=0..1 executes the entire k0=0..H K-loop and global sA staging twice; single-pass BN=32 guarantees kLoops == 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-1C",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Initializing cur[e]=0 in mg_moe_coalesce_wave_buckets lets truncated experts (when U==1024) overwrite pair_tok[0]; sentinel cur[e]=16384 blocks OOB/clobber writes."
+    },
+    {
+      "id": "RED-NEG-PRDV-2A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_hc_gdn_moe_oopp_refuted",
+      "description": "Compacting 4-stream HC+GDN+MoE at warmup <= firstFullAttnLayer corrupts Layer-0 PLE and first Full-Attention global context; warmup > firstFullAttnLayer is strictly required."
+    },
+    {
+      "id": "RED-NEG-PRDV-2B",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_hc_gdn_moe_oopp_refuted",
+      "description": "Admitting pyramid-hc-gdn-moe without graph-tape-oopp-moe-hook (omh) silently drops In-RAM 1-CB Grouped-GEMM MoE; admission requires omhReady == true."
+    },
+    {
+      "id": "RED-NEG-PRDV-3A",
+      "target": "runtime/wavefront/ple-host-gather.ss",
+      "theorem": "red_neg_prdv_ple_parallel_refuted",
+      "description": "Spawning 8 worker threads on B=1 decode or with closed per-worker ports causes spawn latency regression or shared-port seek race; gated by ple-parallel-batch-admissible?."
+    },
+    {
+      "id": "RED-NEG-PRDV-4A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "red_neg_prdv_oopp_ind_cache_refuted",
+      "description": "Caching OOPP-compacted ind-cache tapes when B > 16 or p0OffsLen != alidxLen corrupts per-layer KV cursor patching; fail-closed gate enforces B <= 16 and exact alidx parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-5A",
+      "target": "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Grounding DFlash only once after a 1024+53 multi-chunk prefill drops the 1024-token prompt and leaves ctx=49; incremental dflash-chunk-ground-plan preserves contiguous ctx=501."
+    },
+    {
+      "id": "RED-NEG-PRDV-5B",
+      "target": "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Grounding a compacted OOPP wave where early tap layers wrote 448 rows and deep layers wrote 256 rows corrupts cross-layer token alignment; tapRowsMin != tapRowsMax strictly returns 0."
+    },
+    {
+      "id": "RED-NEG-PRDV-6A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Setting tail-len=512 doubles the deep plateau width on 1024-token tail waves from 256 to 512; restoring tail-len=256 keeps the 256-token active tail lossless at 25% deep width."
+    },
+    {
+      "id": "RED-NEG-PRDV-7A",
+      "target": "kernel/tile-pipeline/features/graph-ast/batch-router-select.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Dispatching mg_router_proj_amx_b on unaligned H%32!=0 or small decode B<16 violates float4 tile alignment; gating strictly on B>=16 and H%32==0 preserves exact FP32 router parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-8A",
+      "target": "kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Missing Q8_0 descriptor for hyperconnection-up forces Qwen4-35B onto legacy 15.7 KiB mg_hc_up_mix_b; registering mg_hc_up_camx_m32_q8_0 with LR%32==0 eliminates the fallback."
+    },
+    {
+      "id": "RED-NEG-PRDV-9A",
+      "target": "kernel/tile-pipeline/features/graph-ast/hc-ssm-pre.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Splitting PLE_GATE_CONV into 3 passes at decode B<=16 adds a second pos0 patch and breaks post-OOPP ind-cache np0==na+1 alignment; gating parallel 3-pass FIR strictly on B>=32 preserves both 0-ULP prefill speedup and decode cache parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-10A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Reading src[0..rows-1] instead of tail slice src[(B-rows)+r] on B=1024, max_rows=448 introduces a 576-token causal position hole and breaks cross-layer alignment under OOPP compaction; tail-aligned indexing + effective OOPP tail cap guarantees exact suffix alignment."
+    },
+    {
+      "id": "RED-NEG-PRDV-11A",
+      "target": "kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles.ss",
+      "theorem": "q6k_hoisted_b1_alignment_and_batch_guard",
+      "description": "Using 4-byte aligned vector loads on 210-byte Q6_K superblocks violates alignment (210 % 4 != 0), and dispatching scalar register GEMV at B>=4 on wide V=262144 LM-head triggers L2 broadcast & ALU collapse; restricting hoisted Q6_K to 2B ushort loads at B=1 yields 1.93x speedup with 0-ULP parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-12A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "dflash_amx_bidir_sram_and_reuse_safe",
+      "description": "Naive per-token DFlash bidirectional attention re-reads KV cache Bd times and stalls on per-token softmaxes; Q-tiled BQ=8 BKV=16 portable AMX attention fits in 23296 B <= 32768 B SRAM with 4 live MMA tiles and exact per-row sliding-window masking."
+    },
+    {
+      "id": "RED-NEG-PRDV-13A",
+      "target": "runtime/wavefront/graph-dispatch-encoder.ss",
+      "theorem": "gdn_chunk16_dispatch_never_corrupts_ro_verify",
+      "description": "Dispatching in-place state-mutating mg_gdn_recurrence_c16_b during read-only speculative verification (gdn_ro_mode in {1, 2}) would corrupt GDN state S; gating c16 strictly on dk==128 && gdn_ro_mode==0 && B>=32 guarantees 0-ULP prefill exactness and read-only verify isolation."
+    },
+    {
+      "id": "RED-NEG-PRDV-14A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_diffusion_calibration_noise_floor_guard",
+      "description": "Amplifying marginal diffusion expected length when p1 < 0.30 (genuine uncertainty / OOD) causes false draft admission and negative decode ROI; enforcing cal_eff = 1.0 below the p1=0.30 noise floor blocks noisy drafts while recovering under-predicted 4..6-token parallel diffusion waves."
+    },
+    {
+      "id": "RED-NEG-PRDV-15A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_diffusion_calibration_sound",
+      "description": "Unbounded calibration could claim calibrated E[L] > tree width k or fail to retreat when observed acceptance falls below raw predicted E[L]; clamping to [1.0, 1.65] capped at k with monotonic auto-retreat guarantees bounded admission safety."
+    },
+    {
+      "id": "RED-NEG-PRDV-16A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "dflash_splitk_sram_and_partition_safe",
+      "description": "Running single-partition hd=256-strided DFlash AMX attention on hd=128 Gemma4-26B wastes half of SRAM (23.3 KiB = 1 TG/core) and leaves GPU cores idle at bd=8; 4-way Split-K hd=128 AMX fits in 13056 B <= 16384 B (2 TGs/core), partitions [p_start, ctx_len) disjointly, and assigns the Bd bidirectional block uniquely to sp == n_splits - 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-17A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_pre_draft_entropy_gate_sound",
+      "description": "Running a GPU block-diffusion pass blindly during high-surprisal open prose (live target H > 1.85b) wastes obs_ms on waves destined to entropy-block; pre-draft live-entropy gating skips high-surprisal drafts at 0.00 ms cost while never blocking cold-sensor or low-entropy waves."
+    },
+    {
+      "id": "RED-NEG-PRDV-18A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles.ss",
+      "theorem": "moe_coalesce_root_and_exact_protected",
+      "description": "Disabling wave-union coalescing for speculative rows b >= 1 under ArgmaxInvariantCert leaves B=4/8 verify nearly as slow as ZeroUlpExactCert; root-protected coalescing preserves ZeroUlp (fl >= 65536) and root b = 0 bit-identically while coalescing speculative rows b >= 1 at 3/4 * fl."
+    },
+    {
+      "id": "RED-NEG-PRDV-19A",
+      "target": "kernel/tile-pipeline/features/graph-ast/hc-ssm-gdn-wy.ss",
+      "theorem": "gdn_c16_sram_and_dead_alias_safe",
+      "description": "Storing K_ch/Q_ch as FP32 (24.4 KiB SRAM > 16 KiB) limits GDN c16 to 1 TG/core and runs 8,704 scalar simd_sum loops; half K_ch/Q_ch + 6-warp AMX A_qk/A_kk + AMX A_qk@P0_sh + verified dead-buffer aliasing fits in 14528 B <= 16384 B (2 TGs/core) while keeping recurrent state S strictly FP32."
+    },
+    {
+      "id": "RED-NEG-PRDV-20A",
+      "target": "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss",
+      "theorem": "narrow_verify_8_w4_amx_tile_sound",
+      "description": "Running BN=64 8-warp (256t) AMX verify kernels on N=2048..4096 dense linear projections launches only 32..64 TGs across 19 GPU cores (32-68% tail-wave idle) at 1 TG/core SRAM; NarrowVerify8W4Schedule (BM=8, BN=32, BK=64, 4 warps=128t, 5440 B <= 8192 B SRAM -> 3 TGs/core) doubles threadgroup occupancy while forbidding dual-weight SwiGLU misuse."
+    },
+    {
+      "id": "RED-NEG-PRDV-21A",
+      "target": "kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss",
+      "theorem": "kquant_scalar_zshift_b1_only",
+      "description": "M2 Pro silicon proved scalar register multi-row zshift GEMV for Q4_K/Q6_K/Q8_0 regresses 1.9x-2.2x vs AMX at B>=2 due to uncoalesced activation loads and register pressure; confining K-quant/Q8_0 scalar zshift strictly to B==1 prevents future decode verify regressions."
+    },
+    {
+      "id": "RED-NEG-PRDV-22A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "inram_indcache_cold_miss_isolated",
+      "description": "An ind-cache miss on a newly encountered certificate regime compiles a full 30-layer tape (~170 ms) without incrementing graph-tape-encoder cache-misses when sub-ranges were prewarmed, causing tree-grammar-driver cold-tape? to read false and poison tau(B) EWMA; propagating ind-cache misses to tenc.cache-misses isolates cold compiles from steady-state tau(B)."
+    },
+    {
+      "id": "RED-NEG-PRDV-23A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_cert_stratified_tau_isolated",
+      "description": "Sharing one flat tau(B) EWMA across ZeroUlpExact, ArgmaxInvariant, and BoundedKl lets expensive ZeroUlp B=8 waves (tau~3.5) poison BoundedKl B=8 admission (tau~2.2) and block profitable DFlash waves; certificate-stratified tau[certRank] enforces strict cross-regime isolation."
+    },
+    {
+      "id": "RED-NEG-PRDV-24A",
+      "target": "runtime/residency/features/idwr-natural-fork/natural-fork.ss",
+      "theorem": "mcone_moe_coupon_collector_roi_sound",
+      "description": "Launching W=2 independent M-Cone branches on Sparse MoE (or W<=3 on hybrid GDN-MoE) suffers Coupon-Collector 2x expert DRAM inflation and yields negative 0.54x-0.70x BPAT ROI; gating MoE M-Cone to W>=3 (and W>=4 for recurrent GDN-MoE) blocks negative-ROI forks while preserving dense W>=2 speedups."
+    },
+    {
+      "id": "RED-NEG-PRDV-25A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "inram_prewarm_closure_sound",
+      "description": "Capping In-RAM prewarm to legacy B<=64 / pos0=0 and warm-priming only B=4 leaves 75-87% of MoE experts cold and triggers 172-204 live tape misses (+580..930 ms Turn-1 TTFT) plus a 106 ms DFlash Split-K W0 cold spike; full In-RAM prewarm closure (B up to 1024, pos0 in {0,256,1088}, B=64 Grouped-GEMM prime, and ctx=128 DFlash Split-K prime) eliminates cold TTFT/W0 stalls."
+    },
+    {
+      "id": "RED-NEG-PRDV-26A",
+      "target": "runtime/residency/features/idwr-context-folding/context-folding.ss",
+      "theorem": "ics_utf8_cap_skip_sound",
+      "description": "Re-running full-prompt BPE tokenization inside ICS cap verification and focal-text seeding wastes 65-100 ms on every live turn TTFT while leaving FactSkeletonDrafter empty; conservative UTF-8 byte ceiling skip plus pre-tokenized hist-ids and bounded ICS archive grounding eliminates duplicate BPE overhead and feeds 0.00 ms verbatim drafts."
+    },
+    {
+      "id": "RED-NEG-PRDV-27A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_unverified_block_no_emp_poisoning",
+      "description": "Decaying emp-p-ewma on unverified entropy-blocked waves and compounding cal-scale^r exponentially across tree depth triggers an irreversible death spiral that blocks 96%-confident DFlash predictions into 32-wave lockouts; freezing emp-p-ewma on unverified blocks and applying single linear calibration breaks the spiral."
+    },
+    {
+      "id": "RED-NEG-PRDV-28A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "dflash_narrow_b2_b3_admits_high_p1",
+      "description": "Restricting DFlash candidate widths to {4,8,12,16} rejects high-p1/low-p2 predictions (e.g., p1=0.96, E[L]=1.96) that are strictly ROI-positive at B=2 (tau=1.57, +11% net gain) and B=3; searching B in {2,3,4,6,8,12,16} with B=2/3-stratified tau(cert,B) unlocks fine-grained speculative admission."
+    },
+    {
+      "id": "RED-NEG-PRDV-29A",
+      "target": "runtime/residency/epistemic-session-warmup.ss",
+      "theorem": "inram_mtp_roi_sound",
+      "description": "Checking legacy poolCap/nExperts>=50% in epistemic-session-mtp-roi-admissible? falsely disables native GGUF MTP heads on In-RAM strided MoE models whose effective expert residency is 100%; admitting In-RAM strided models subject to safe UMA headroom unlocks zero-duplicate-weight native MTP drafting."
+    },
+    {
+      "id": "RED-NEG-PRDV-30A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "inram_indcache_recurrent_key_and_save_flag_sound",
+      "description": "Omitting (save-recur-in?, gdn-readonly, last-plan-linear?) from %ir-cache-key and passing hardcoded 0 to gpu-prog-submit-tape! causes recurrent GDN speculative readonly-verify tapes (gdn-ro=1) to alias onto commit tapes (gdn-ro=0) and skips saving pre-wave GDN state S, corrupting Qwen4-35B output under multi-token speculation; partitioning ind-cache by all 3 recurrent/linear flags and forwarding save-recur-in restores 0-ULP GDN exactness."
+    },
+    {
+      "id": "RED-NEG-PRDV-31A",
+      "target": "std/protocols/syntax.ss",
+      "theorem": "nixos_feature_module_priority_lattice_sound",
+      "description": "Flat feature assemblies lacking declarative requires/conflicts/option-priority resolution allow mutually conflicting runtime features to co-activate or silently overwrite shared options; enforcing a strict NixOS option priority lattice (default < derived < explicit < force) with fail-closed equal-priority conflict detection and dependency closure prevents silent misconfiguration."
+    },
+    {
+      "id": "RED-NEG-PRDV-32A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "oopp_4k_8k_prewarm_closure_sound",
+      "description": "Running /warm with B=64 <= tailLen(256) and comp?=#f only leaves OOPP pyramidal compaction PSOs and comp?=#t decode tapes cold until Turn-1 4K, causing 167-170 cold misses and inverting 4K TTFT > 8K TTFT; coupling idwr-tape-prewarm with inram-strided and oopp-prefill forces B=320 OOPP warm-prime and comp?=#t tape prewarming."
+    },
+    {
+      "id": "RED-NEG-PRDV-33A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "oopp_4k_8k_prewarm_closure_sound",
+      "description": "Hardcoding prefill chunk cap to 1024 under In-RAM + OOPP leaves 9-14% raw 4K/8K prefill throughput unrealized, while inflating moe-tmp-buf to B=2048 bloats scratch to 176 MiB; decoupling prefill token batch cap (2048) from bounded moe-tmp scratch (<= 1024) unlocks 1,749-1,867 tok/s raw 4K/8K prefill within UMA bounds."
+    },
+    {
+      "id": "RED-NEG-PRDV-34A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "shared_mmap_native_mtp_admission_sound",
+      "description": "Uncoordinated aux drafters risk running native MTP and DFlash simultaneously; declarative module coupling enforces strict mutual exclusion between native MTP and DFlash while bounding MTP headroom."
+    },
+    {
+      "id": "RED-NEG-PRDV-35A",
+      "target": "models/mtl-graph/compiler.ss",
+      "theorem": "silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound",
+      "description": "Resetting current-gpu-prog-bind-weight-hook to #f inside %compile-hc-mtp-graph! falls back to non-bit-62 whole-file mmap chunking in metal_device_actuator.m, registering all 34 GiB of Qwen4-35B (including 14 GiB cold PLE tensors) into mg's MTLResidencySet and causing +4.85 GiB swap thrash; binding every MTP tensor via bit-62 per-tensor zero-copy slice (gpu-prog-bind-file-slice!) decouples MTP residency strictly to its ~22 active tensors with zero whole-file wiring."
+    },
+    {
+      "id": "RED-NEG-PRDV-36A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound",
+      "description": "Splitting tail chunks > 1024 (such as 1081 folded ICS tokens) into (57, 1024) wastes an entire extra 30-layer GPU forward pass (~600-800 ms) on a 57-token sliver, while prewarming comp?=#t only at pos0=0 leaves pos0=1088 Split-K decode tapes cold (201 misses on Turn-1 4K); raising tail split threshold to 1280 and prewarming comp?=#t across pos0 in {0, 256, 1088} eliminates both bottlenecks."
+    },
+    {
+      "id": "RED-NEG-PRDV-37A",
+      "target": "models/mtl-graph/compiler.ss",
+      "theorem": "decoupled_sidecar_mtp_mmap_and_quant_sound",
+      "description": "Gating native MTP strictly on main-GGUF nextn_predict_layers > 0 silently disables MTP on models whose blk.N predictor is decoupled into a sibling mtp-<model>.gguf sidecar (e.g., 1.3 GiB mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf alongside 34 GiB main GGUF with nextn=0); resolving the sidecar via an independent gguf-mmap-store bound strictly with bit-62 per-tensor slices and closed on teardown unlocks zero-whole-file-wiring decoupled MTP."
+    },
+    {
+      "id": "RED-NEG-PRDV-38A",
+      "target": "kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops.ss",
+      "theorem": "decoupled_sidecar_mtp_mmap_and_quant_sound",
+      "description": "Missing monolithic B=1 split-MoE Q4_K (tt=12) gate/up and Q6_K (tt=14) down kernels in base-reduce-and-mtp-ops.ss and graph-dispatch-encoder.ss causes blk.40 mixed-quant Q4_K_M MTP execution to miss its fast B=1 dispatch path; adding mg_moe_gu_split_q4_k and mg_moe_down_q6_k completes 0-ULP mixed-quant MTP coverage."
+    },
+    {
+      "id": "RED-NEG-PRDV-39A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_cached_tape_patch_exact_sound",
+      "description": "Rebuilding all ~55 DFlash block-diffusion GPU dispatches via fresh Scheme lists and u32s->u8v-le allocations on every draft step wastes CPU/GC latency (~5.8 ms/block) and risks aliasing if cached without attention regime bucketing; caching the compiled tape keyed by (bd, attnRegimeBucket, lmMode) and patching only ctx-len in-place eliminates per-wave allocation while preventing stale nsp=2/4 aliasing across ctx=64 and ctx=128."
+    },
+    {
+      "id": "RED-NEG-PRDV-40A",
+      "target": "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
+      "theorem": "inram_warm_full_splitk_and_hook_order_closure_sound",
+      "description": "Coupling slot-prewarm-zero-recompile-tapes! full-splitk? to dense allow-sync-pack? (#f on MoE) and lazily attaching ExactBitplaneLmHeadPruner after /warm leaves pos0=1088 Split-K and shortlist-tagged decode tapes cold on Turn-1 4K (135 misses, +680 ms); decoupling full-splitk? for In-RAM MoE and ensuring hooks/pruner attach before final tape prewarm closes the Turn-1 4K gap."
+    },
+    {
+      "id": "RED-NEG-PRDV-41A",
+      "target": "kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles.ss",
+      "theorem": "oopp_bin255_sink_preservation_and_hc_router_sound",
+      "description": "Promoting all 32 tokens of any block touching spine_mask!=0 into bin 255 inflates hist[255] above pfloor whenever (cb - n_tail) % 32 != 0 (e.g., 344 > 320), causing rightmost tie-break (ties >= tie_skip) to evict Attention Sinks 0..23 on both Qwen4-35B and Gemma4-26B; reserving bin 255 exclusively for spine_mask!=0 and demoting unpinned boundary neighbors to bin 254 guarantees zero Attention Sink evictions."
+    },
+    {
+      "id": "RED-NEG-PRDV-42A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "oopp_bin255_sink_preservation_and_hc_router_sound",
+      "description": "Applying pyramid-moe convergence depth-skip (conv_tau=0.30, allow_skip=1) and non-Spine router mass pruning (mass_thresh=0.80, k_floor=4) to 4-stream Hyper-Connections + recurrent GDN (pyramid-hc-gdn-moe) corrupts HC residual norms and recurrent state S_l into gibberish; decoupling pyramid-hc-gdn-moe to exact full-K routing (conv_bps=0, mass_bps=10000, k_floor=8, max_streak=0) restores 100% coherence while retaining full pyramidal compaction speed."
+    },
+    {
+      "id": "RED-NEG-PRDV-43A",
+      "target": "models/mtl-graph/dsl.ss",
+      "theorem": "mtp_prefill_oopp_compacted_window_sound",
+      "description": "Syncing native blk.N MTP KV over all lastCb uncompacted rows after an OOPP-compacted prefill wave wastes +1.6s of synchronous B=1 loops on TTFT, reads stale pre-compaction Layer-3 hidden states at rows >= bFinal, and sets last-slot=lastCb-1 instead of bFinal-1; bounding MTP prefill sync to the trailing <= 32 contiguous compacted tail rows ending at bFinal-1 cuts sync latency 80x and guarantees exact Layer-39 hidden states."
+    },
+    {
+      "id": "RED-NEG-PRDV-44A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "inram_decoupled_slab_bridge_and_dflash_tau_priors_sound",
+      "description": "Coupling In-RAM Strided slab-drv-opt into EntropyCertificateBridge during non-thinking BoundedKl prose causes 20-30x benign morphs, +35 ind-cache misses, and DFlash canary starvation (35.3 vs 57.9 tok/s), while legacy Over-RAM DFlash tau priors (1.55/2.05/2.70) cold-starve In-RAM B=2..4 proposals (36.7 vs 45.3 tok/s); declaratively decoupling both via inram-strided module options unlocks multiplicative decode velocity while preserving exact protected-span guards."
+    },
+    {
+      "id": "RED-NEG-PRDV-45A",
+      "target": "std/protocols/syntax.ss",
+      "theorem": "open_recursion_fixpoint_and_cold_taint_sound",
+      "description": "Allowing cyclic open-recursion derived options without a bounded convergence cap risks infinite loops in shadow config eval, and allowing a live hot-reload of a top-level knob (e.g. uma-ceiling-mib) to transitively mutate a cold topology option without a cold-taint firewall corrupts active Metal buffer layouts; bounding fixpoint convergence to <= N derived options and enforcing transitive cold-option taint rejection makes NixOS-style open recursion fail-closed."
+    },
+    {
+      "id": "RED-NEG-PRDV-46A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "four_stratum_thermodynamic_cbf_and_stratum2_dispatch_sound",
+      "description": "Using whole-file disk size (e.g. 34 GB Qwen4-35B including 13 GB cold Stratum-1 PLE/Engram) to force Over-RAM staging on 32 GiB Macs destroys In-RAM 1-CB performance, while ignoring UMA headroom on 16 GiB Macs or 180B models causes swap thrashing; solving the Four-Stratum thermodynamic ledger with Stratum-1=0 RAM, Stratum-3<=240 MiB, adaptive Stratum-2 In-RAM vs Over-RAM Capsule Ring dispatch, and discrete CBF h(x_t)>=0 guarantees zero swapouts across 16-32 GiB hosts and 26B-180B models."
+    },
+    {
+      "id": "RED-NEG-PRDV-47A",
+      "target": "runtime/wavefront/pre-wired-grouped-gemm-dispatch.ss",
+      "theorem": "q6k_wave_grouped_gemm_down_dispatch_sound",
+      "description": "Omitting Q6_K (dt=14) from per-expert-sliced-moe-grouped-gemm-tiles.ss and pre-wired-grouped-gemm-dispatch.ss causes %gg-all-layers-ready? to return #f on Qwen4-35B-Q4_K_M (which stores sensitive Down experts in Q6_K), silently dropping both 4K/8K prefill and B=4 Sidecar MTP verify off simdgroup_matrix AMX Grouped-GEMM (gg=0); adding mg_moe_dn_camx_wave_q6_k unlocks 100% AMX Grouped-GEMM across all 40 layers."
+    },
+    {
+      "id": "RED-NEG-PRDV-48A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles.ss",
+      "theorem": "split_ind_gu_64t_dual_warp_equivalence_sound",
+      "description": "Running mg_moe_gu_split_ind_* with tg=(32,1,1) forces a single SIMD warp to execute Gate dot4 and Up dot4 serially, halving memory-level concurrency relative to fused 64t mg_moe_gu_ind; upgrading mg_moe_gu_split_ind_* and all 3 dispatch sites to uniform-exit 64t dual-warp parallel Gate/Up with 16B sh_g[4] SRAM doubles Gate+Up concurrency with 0-ULP equivalence."
+    },
+    {
+      "id": "RED-NEG-PRDV-49A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "expert_tile_density_min_gg_batch_sound",
+      "description": "Hardcoding split-gu min-verify-gg-batch=4 routes sparse E=256 K=8 B=4 Sidecar MTP verify waves (load factor 0.125, ~94% single-token experts) to 4-dispatch BM=8 zero-padded Grouped-GEMM with moe_tmp round-trips instead of 2-dispatch cached 64t dual-warp indirect 1-CB; deriving min-verify-gg-batch from expert-tile density (B*K/E >= 0.25, clamped to [8,16]) keeps B=1..7 on cached 64t indirect 1-CB and B>=8/Prefill on Grouped-GEMM AMX."
+    },
+    {
+      "id": "RED-NEG-PRDV-50A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "four_stratum_fisher_waterfill_caps_sound",
+      "description": "Uniform per-layer Hot-Core budgets waste scarce Stratum-2 UMA slots on redundant middle layers while starving high-sensitivity boundary layers on 16 GiB hosts or 180B Over-RAM models; Lagrangian Fisher 5:4 cross-layer waterfilling allocates strictly monotonic boundaryCap >= middleCap >= topK while mathematically guaranteeing total slots <= hotCoreSlots (CBF h(x_t)>=0, top1Dropped==0)."
+    },
+    {
+      "id": "RED-NEG-PRDV-51A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "live_four_stratum_warm_prime_and_oopp_prewarm_sound",
+      "description": "When tight UMA headroom clamps live warm-prime-batch from 320 down to 8 to avoid swap faults during /warm, Turn-0 4K prefill hits cold OOPP compaction PSO resolution and graph metadata scanning (inverting 4K TTFT > 8K TTFT); unifying warm-prime-batch as an open-recursion derived option in IdwrRuntimeModuleGraph and running zero-submit compile-only OOPP PSO + metadata staging during prewarm-tapes eliminates Turn-0 4K cold penalty with zero swap."
+    },
+    {
+      "id": "RED-NEG-PRDV-52A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "live_runtime_graph_hot_reload_diff_sound",
+      "description": "Exposing only dry-run /runtime-graph/plan without live published plan status or transitive cold-taint diffing against the active generation leaves operators blind to live Four-Stratum telemetry and cold-topology mutations; publishing the live converged plan into an atomic cell and gating /runtime-graph/hot-reload-check via eval-feature-module-graph-hot-reload enforces fail-closed 422 rejection on any direct or transitive cold-option taint."
+    },
+    {
+      "id": "RED-NEG-PRDV-53A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "constant_hardcode_always_refuted",
+      "description": "Hardcoding machine-specific RAM constants (e.g. 32768 MiB UMA ceiling, 6144 MiB OS floor, 4096 MiB warm headroom, 24576 MiB MTP threshold, 19200 MiB routed size) violates the Adaptive-Only Constitutional Principle: constant functions fail feasibility on 8 GiB hosts and under-utilize 64-512 GiB hosts; every constant host budget rule is formally refuted as a counterexample."
+    },
+    {
+      "id": "RED-NEG-PRDV-54A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "adaptive_four_stratum_universal_scale_invariance_sound",
+      "description": "Fixing Stratum-2 staging to 128 MiB or Stratum-3 EMUU cap to 240 MiB or defaulting omitted UMA to 32768 breaks cross-machine portability; deriving OS floor, EMUU cap, warm headroom, and MTP headroom from dimensionless basis-point ratios of live OS-probed host UMA and deriving Stratum-2 staging from physical stagingSlots * sliceBytes preserves CBF h(x_t)>=0 universally across all hosts >= 2 GiB."
+    },
+    {
+      "id": "RED-NEG-PRDV-55A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "adaptive_four_stratum_universal_scale_invariance_sound",
+      "description": "Defaulting eff-avail-mib to 32768 or comparing against hardcoded 4096 MiB headroom in inram-warm-prime-batch misclassifies 8-16 GiB hosts and 64-512 GiB workstations; probing live host telemetry and scaling warm headroom proportionally (12.5% of host UMA) preserves swap-free warm-prime and Turn-0 OOPP closure on every machine."
+    },
+    {
+      "id": "RED-NEG-PRDV-56A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_inram_cert_invariant_tau_and_reset_persistence_sound",
+      "description": "Initializing In-RAM Strided DFlash tau-b4/b8 for argmax-invariant/zero-ulp-exact cert ranks to pessimistic Over-RAM staging constants (2.35/2.55 and 3.15/3.45) locks Gemma4-26B into a permanent cold-start exploration deadlock (61% eblk, el=1.0) because In-RAM Strided runs identical exact GPU kernels across all cert ranks; collapsing effective cert rank to lane 0 when inram-strided?=#t breaks the deadlock while keeping Over-RAM cert-rank isolation strict."
+    },
+    {
+      "id": "RED-NEG-PRDV-57A",
+      "target": "runtime/epistemic-collapse/dflash-block-drafter.ss",
+      "theorem": "dflash_inram_cert_invariant_tau_and_reset_persistence_sound",
+      "description": "Wiping learned online hardware tau-b{2,4,8}-by-cert back to cold-start priors inside dflash-engine-reset! on every new chat turn destroys hardware calibration; preserving calibrated tau across turn resets whenever the In-RAM residency regime is unchanged keeps live silicon velocity across turns."
+    },
+    {
+      "id": "RED-NEG-PRDV-58A",
+      "target": "runtime/wavefront/pre-wired-overram-and-fastpath.ss",
+      "theorem": "adaptive_four_stratum_overram_classification_sound",
+      "description": "Classifying Over-RAM via static 95% host RAM falsely admits 14.5 GiB models as In-RAM on 16 GiB Macs (swap storm) and 110 GiB models on 128 GiB Macs with 98 GiB Metal working-set caps; unifying pre-wired-finalize-fastpath-and-overram! with the adaptive Four-Stratum Belady-Safe ceiling guarantees zero-swap classification across all hosts >= 2 GiB."
+    },
+    {
+      "id": "RED-NEG-PRDV-59A",
+      "target": "runtime/wavefront/continuation-batch.ss",
+      "theorem": "static_95pct_overram_refuted_and_adaptive_sentinel_sound",
+      "description": "Hardcoding machine-specific constants (32768 uma-budget-mb, 6144 desktop headroom, 200000 MB/s M2 Pro bandwidth, 4608/8192 MiB thresholds) across runtime and server violates the Adaptive-Only Constitutional Principle; replacing them with adaptive 0 sentinels and live OS-probed host telemetry eliminates machine hardcodes and is statically enforced by the AST anti-hardcode PBT gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-60A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "static_95pct_overram_refuted_and_adaptive_sentinel_sound",
+      "description": "Prewarming In-RAM prefill chunks only with (lm-last?=#f, pos=0) leaves Turn-0 4K/8K final prefill chunks (lm-last?=#t, pos>0) uncompiled; adding compile-only (lm-last?=#t, pos in {0, 256}) closure eliminates Turn-0 prefill tail tape misses with zero GPU submits and zero weight faults."
+    },
+    {
+      "id": "RED-NEG-PRDV-61A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "inram_recurrent_and_stage_slot_prewarm_closure_sound",
+      "description": "Returning early from prewired-subranges prewarm without compiling recurrent GDN speculative verify/commit modes (save-recur-in?=#t, gdn-readonly in {0,1,2}) and without bijective stage-slot=0->1 cloning causes 164 cold sub-range misses on 40L Qwen4-35B Turn 0 (+2.5s 4K TTFT); complete compile-only closure achieves 0 Turn-0 sub-range misses while staying strictly below tape-cache-max-entries (6232 < 10240, 0 evictions)."
+    },
+    {
+      "id": "RED-NEG-PRDV-62A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver.ss",
+      "theorem": "dflash_pure_verify_tau_and_coordinator_mirror_sound",
+      "description": "Computing target verify wave duration as (t_ver - t0) - draft_ms leaks DFlash stash-flush GPU sync latency into tau(B) calibration and starves subsequent B>1 waves; sampling t_ver0 immediately before jacobi-device-exec-wave! and t_ver1 immediately after makes tau(B) strictly invariant to draft and stash-flush durations."
+    },
+    {
+      "id": "RED-NEG-PRDV-63A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "dflash_pure_verify_tau_and_coordinator_mirror_sound",
+      "description": "Serving GET /v1/admin/config/runtime-graph/status strictly from in-process active-idwr-runtime-module-plan returns 503 on a 0-MB-GPU two-process idwr-sse coordinator even when the remote worker already published its live runtime_graph telemetry; mirroring the live worker snapshot returns 200 OK while still failing closed with 503 when unmounted."
+    },
+    {
+      "id": "RED-NEG-PRDV-64A",
+      "target": "std/lease/hybrid-compute-offload-router.ss",
+      "theorem": "round12_concrete_witnesses_sound",
+      "description": "Hardcoding M2 Pro bandwidth constants (200000/60000/4000 MB/s) in HybridComputeOffloadRouter or 6144 MiB desktop headroom in http-agent-routes.ss violates the Adaptive-Only Constitutional Principle; adaptive 0 sentinels scale monotonically with probed host RAM while preserving explicit positive overrides verbatim."
+    },
+    {
+      "id": "RED-NEG-PRDV-65A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "round12_concrete_witnesses_sound",
+      "description": "Cloning only run-lm?=#f entries during bijective stage-slot=0->1 handle rebinding leaves the final 4K/8K prefill tail chunk (run-lm?=#t on stage-slot=1) uncached and leaks (nLayers+1) Turn-0 misses; cloning both interior and tail prefill entries achieves exact 0-miss double-buffered prefill closure."
+    },
+    {
+      "id": "RED-NEG-PRDV-66A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Embedding runtime module-graph planning, OS UMA telemetry probing, or NixOS feature-graph evaluation directly inside HTTP server core (mesh-gateway-routes.ss) conflates HTTP transport with domain integration; all integration and adapters (even thin ones) must live under server/*/features/ (runtime-graph-admin & dynamic-config-admin) and be enforced statically by the AST purity gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-67A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Returning raw HTTP status codes (200/422/503) or HTTP JSON error dictionaries from runtime/residency/features/idwr-mesh/runtime-module-graph.ss leaks server wire concerns into the pure runtime domain layer; runtime must return pure domain verdicts (no-active-plan, candidate-rejected, cold-option-tainted, hot-reload-safe) and map them to HTTP exclusively inside server/idwr-mesh/features/runtime-graph-admin/adapter.ss."
+    },
+    {
+      "id": "RED-NEG-PRDV-68A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_monotone_softcap_cutoff_exact_sound",
+      "description": "Evaluating transcendental tanh(lv / softcap) across all 262,144 logits in mg_dflash_block_topk_entropy_b Pass 2 before checking the tail cutoff wastes GPU cycles on >95% sub-ULP logits; precomputing the exact monotone inverse cutoff lv_cut = softcap * atanh((m - 30) / softcap) skips both tanh() and exp() for all lv <= lv_cut while preserving exact 0-ULP Top-2 and Shannon entropy (< 0.1 ULP tail bound for K_fr <= 65536)."
+    },
+    {
+      "id": "RED-NEG-PRDV-69A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_monotone_softcap_cutoff_exact_sound",
+      "description": "Computing atanh((m - 30) / softcap) without an interior domain guard |c_cut| < 0.9995 * softcap risks NaN/Inf at the +/-1 pole when m - 30 <= -softcap; failing back to lv_cut = -1e30 outside the interior domain guarantees pole-free lossless evaluation for every softcap > 0."
+    },
+    {
+      "id": "RED-NEG-PRDV-70A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_splitk_partitioned_entropy_merge_exact_sound",
+      "description": "Running mg_dflash_block_topk_entropy_b with only gx = Bd (8 TGs) and 2 global DRAM passes over K_fr=32768 logits leaves >55% of GPU cores idle and doubles DRAM traffic; adaptive 2-stage Split-K (S = clamp(cdiv(K_fr, 2048), 1, 32)) launches 128 TGs with <= 8 register-resident floats/thread, reading logits ONCE from global memory with 100% vocabulary coverage."
+    },
+    {
+      "id": "RED-NEG-PRDV-71A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_splitk_partitioned_entropy_merge_exact_sound",
+      "description": "Merging partitioned chunk Shannon entropy moments without applying the exact shift term E = sum_s exp(m_s - M) * (E_s + Z_s * (m_s - M)) corrupts H_bits when chunks have distinct local maxima; applying the exact shift identity plus conservative chunk cutoff m_s - 30 <= M - 30 achieves exact 0-ULP Top-2 and Shannon entropy parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-72A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "zero_runtime_import_server_core_and_adaptive_dflash_budget_sound",
+      "description": "Keeping direct runtime/emmu-kv imports and /v1/8d/emmu/* route adapter logic inside server/idwr-mesh/mesh-gateway-routes.ss leaves HTTP server core coupled to runtime internals; extracting emmu-admin into server/idwr-mesh/features/emmu-admin/ achieves literally ZERO :tao3k/kontinuum/runtime/ imports in mesh-gateway-routes.ss, permanently locked by the Static Source-AST Purity Gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-73A",
+      "target": "server/idwr-mesh/worker-process.ss",
+      "theorem": "zero_runtime_import_server_core_and_adaptive_dflash_budget_sound",
+      "description": "Fabricating hardcoded 32768/16384 MiB memory telemetry in worker-process.ss (+op-moe-vm-telemetry+) or gating DFlash RAM budget on a hardcoded 24576 MiB binary cliff in dflash-config-and-taps.ss violates the Adaptive-Only Constitutional Principle; live OS telemetry probing and continuous proportional RAM scaling eliminate every machine-tier literal."
+    },
+    {
+      "id": "RED-NEG-PRDV-74A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "three_state_elastic_vmm_pool_and_emuu_lending_sound",
+      "description": "Restricting Over-RAM execution to static legacy-overram-slab or gating elastic-overram-vmm-pool on hardcoded 4096 MiB OS floor or fragile historical swap_used == 0 fails either on non-32G hosts or macOS residual swap; elevating Stratum-2 to a mutually exclusive 3-state continuum with EMUU-KV constant-state lending, adaptive OS floor, and delta_swapouts == 0 CBF prevents BigRabbit concurrency collapse."
+    },
+    {
+      "id": "RED-NEG-PRDV-75A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "shannon_bpat_marginal_cold_byte_pruning_zero_ulp_sound",
+      "description": "Expanding speculative draft trees without charging marginal cold-expert DMA bytes triggers sglang#50336 cold-expert I/O amplification, whereas biasing target router gates like S2-MoE destroys 0-ULP fidelity (KL=0.026..0.065); cross-multiplied residency-aware cold-byte BPAT pruning admits depth-0 anchors and hot free-riders while pruning cold-DMA branches pre-verify with 0-ULP target integrity."
+    },
+    {
+      "id": "RED-NEG-PRDV-76A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "apex_token_load_minimax_split_and_trident_zero_item_sound",
+      "description": "Fetching a 1.8 MiB cold expert over PCIe/NVMe into GPU transient slots for a single edge token (or hardcoding max-load = 1 regardless of hardware speeds) wastes DMA bandwidth and evicts hot experts; adaptive Apex/AdaOffload token-load minimax splitting routes low-load non-promoted cold tails to Host SIMD under the GPU wave shadow while preserving GPU DMA for hot-promoted and high-load experts."
+    },
+    {
+      "id": "RED-NEG-PRDV-77A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "apex_token_load_minimax_split_and_trident_zero_item_sound",
+      "description": "Performing per-token host .item() synchronizations inside a speculative verify loop incurs Trident's 574.5 us/cycle host stall; silicon coherent ticket-ring wave completion reduces host syncs strictly from specLen+1 to 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-78A",
+      "target": "server/idwr-mesh/features/runtime-graph-admin/adapter.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Mounting runtime-module-graph snapshots directly inside pure HTTP server core (mesh-gateway-routes.ss) or hand-assembling unchecked JSON keys risks wire drift and layer contamination; emitting a defprotocol-snapshot checked wire struct strictly inside server/idwr-mesh/features/runtime-graph-admin/adapter.ss preserves zero runtime imports in HTTP server core and enforces typed schema contracts."
+    },
+    {
+      "id": "RED-NEG-PRDV-79A",
+      "target": "server/delimited-control/http-sse.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Importing runtime modules directly inside server/delimited-control/http-sse.ss (idwr-engine, epistemic-engine-base, full-rt-rpc-client, or dead gguf-tokenizer) pollutes pure HTTP/SSE transport with runtime domain dependencies; isolating thin runtime adapters inside server/delimited-control/features/http-sse/adapter.ss guarantees zero runtime imports across all five HTTP server core modules."
+    },
+    {
+      "id": "RED-NEG-PRDV-80A",
+      "target": "server/delimited-control/control-plane.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Hardcoding 6144 MiB desktop headroom or >= 4096 MiB mid-burst preemption thresholds across server/delimited-control/{http-sse,control-plane,streaming,resilient-search,checkpoint,dag-auto-merge,session-timeline-store,cli}.ss breaks 8-16 GiB machines; adaptive sentinel 0 and positive mid-headroom passthrough scale monotonically with live host RAM."
+    },
+    {
+      "id": "RED-NEG-PRDV-81A",
+      "target": "runtime/epistemic-collapse/dflash-tree-builder.ss",
+      "theorem": "delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound",
+      "description": "Expanding DFlash speculative trees blindly in Over-RAM mode without checking shannon-bpat-marginal-cold-expert-admissible? triggers sglang#50336 cold-expert DMA thrashing on low-probability forks; wiring dflash-tree-node-cold-byte-admissible? preserves 0-ULP depth-0 anchors and zero-overhead In-RAM expansion while pruning cold Over-RAM forks pre-verify."
+    }
+  ]
+}

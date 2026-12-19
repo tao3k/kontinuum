@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.01 Six-Layer Pure-Scheme Decoupled Foundation & POO/MOP Algebra :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-01-six-layer-pure-scheme-and-poo-mop-foundation
+:CUSTOM_ID: jd-31-01
+:JD_AREA: 30-39
+:JD_ID: 31.01
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: system
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+:SYSML_PACKAGE: KontinuumSynapticLiveEvolution
+:IMPL_INTERFACE: runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.
+:LEAN_PROOF: dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_AUTHORITY :: [[id:kont-rfc-0001][RFC-0001 Kontinuum Pure-Scheme Native Inference Engine]]
+- PEER_SECTION :: [[file:../20-29-contributing/22.01-poo-composite-operators-and-strata.org::#jd-22-01-10][22.01.10 POO Composite Operators]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]]
+:END:
+
+Consolidates 8 legacy architectural views and audit reports into an authoritative, timeless Johnny.Decimal =30-39= architectural specification.
+
+** 31.01.10 Constitutional Invariants & Structural Boundaries
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-10
+:END:
+
+#+begin_invariant
+Kontinuum's control plane, compiler, residency solver, and serving spine MUST remain 100% pure Gerbil Scheme (< 800L per module, native :clan/poo/object & :std/sugar, zero embedded LLM loops, zero v1/v2 shims) separated from blind hardware actuators by a 13-binding FFI wall.
+#+end_invariant
+
+** 31.01.20 Subsystem Decomposition & Code Anchors
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-20
+:END:
+
+- Primary Implementation Contract: [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.]]
+- SysML v2 Structural Package: =KontinuumSynapticLiveEvolution= (plus =KontinuumSynapticLiveEvolution=)
+
+** 31.01.30 Mechanized Formal Evidence & Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-31-01-30
+:END:
+
+- Primary Lean 4 Suite: [[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]]
+- [[file:../../dev/proofs/README.org][README.org]]
+- [[file:../../dev/proofs/ascent/conditional-labels.ss][conditional-labels.ss]]
+- [[file:../../dev/proofs/ascent/policy-panel.ss][policy-panel.ss]]
+- [[file:../../dev/proofs/ascent/scoped-report.ss][scoped-report.ss]]
+- [[file:../../dev/proofs/ascent/wave-cuts.ss][wave-cuts.ss]]
+- [[file:../../dev/proofs/lean/AscentParentRank.lean][AscentParentRank.lean]]
+- [[file:../../dev/proofs/lean/AscentWaveCuts.lean][AscentWaveCuts.lean]]
+- [[file:../../dev/proofs/lean/CapabilitySharing.lean][CapabilitySharing.lean]]
+- [[file:../../dev/proofs/lean/CausalChunk.lean][CausalChunk.lean]]
+- [[file:../../dev/proofs/lean/ConditionalLabels.lean][ConditionalLabels.lean]]
+- [[file:../../dev/proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+- [[file:../../dev/proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]]
+- [[file:../../dev/proofs/lean/FlashRowPacking.lean][FlashRowPacking.lean]]
+- [[file:../../dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]
+- [[file:../../dev/proofs/lean/HomeReadReceipt.lean][HomeReadReceipt.lean]]
+- [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]
+- [[file:../../dev/proofs/lean/LineagePrefixGeometry.lean][LineagePrefixGeometry.lean]]
+- [[file:../../dev/proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]]
+- [[file:../../dev/proofs/lean/PhysicalIoClockPortDecouplingSafety.lean][PhysicalIoClockPortDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/PolicyPanel.lean][PolicyPanel.lean]]
+- [[file:../../dev/proofs/lean/PrefillService.lean][PrefillService.lean]]
+- [[file:../../dev/proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]]
+- [[file:../../dev/proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]]
+- [[file:../../dev/proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]]
+- [[file:../../dev/proofs/lean/SynapticCondensationEvolutionSafety.lean][SynapticCondensationEvolutionSafety.lean]]
+- [[file:../../dev/proofs/lean/MeshLifecycleSingleAuthorityAtomicSafety.lean][MeshLifecycleSingleAuthorityAtomicSafety.lean]]
+- [[file:../../dev/proofs/lean/ServingBoundaryAuthorityAndEpochFenceSafety.lean][ServingBoundaryAuthorityAndEpochFenceSafety.lean]]
+- [[file:../../dev/proofs/lean/WireLeaseClosEpochAndCandidateLatticeSafety.lean][WireLeaseClosEpochAndCandidateLatticeSafety.lean]]
+- [[file:../../dev/proofs/lean/SlabLifecycleGossipWindowAndDeclarativeAbductionSafety.lean][SlabLifecycleGossipWindowAndDeclarativeAbductionSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleAuthorityAtomicServerStateSafety.lean][SingleAuthorityAtomicServerStateSafety.lean]]
+- [[file:../../dev/proofs/lean/SingleAuthorityEmmuInlineCounterAndFailClosedTrackSafety.lean][SingleAuthorityEmmuInlineCounterAndFailClosedTrackSafety.lean]]
+- [[file:../../dev/proofs/lean/DeviceAgnosticDecodeActuatorAndJacobiDriverSafety.lean][DeviceAgnosticDecodeActuatorAndJacobiDriverSafety.lean]]
+- [[file:../../dev/proofs/quint/mesh_lifecycle_single_authority_atomic_negative_mutants.qnt][mesh_lifecycle_single_authority_atomic_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/serving_boundary_authority_epoch_fence_negative_mutants.qnt][serving_boundary_authority_epoch_fence_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/wire_lease_clos_epoch_and_candidate_lattice_negative_mutants.qnt][wire_lease_clos_epoch_and_candidate_lattice_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/slab_lifecycle_gossip_window_and_declarative_abduction_negative_mutants.qnt][slab_lifecycle_gossip_window_and_declarative_abduction_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/mesh-lifecycle-single-authority-atomic.sysml][mesh-lifecycle-single-authority-atomic.sysml]]
+- [[file:../../dev/sysml/compiler/structural-context/serving-boundary-authority-epoch-fence.sysml][serving-boundary-authority-epoch-fence.sysml]]
+- [[file:../../dev/sysml/compiler/structural-context/wire-lease-clos-epoch-candidate-lattice.sysml][wire-lease-clos-epoch-candidate-lattice.sysml]]
+- [[file:../../dev/sysml/compiler/structural-context/slab-lifecycle-gossip-window-declarative-abduction.sysml][slab-lifecycle-gossip-window-declarative-abduction.sysml]]
+- [[file:../../dev/proofs/lean/TotalConsoleAddressPathRuntimeDecouplingSafety.lean][TotalConsoleAddressPathRuntimeDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalCryptoEnsembleStdioDecouplingSafety.lean][TotalCryptoEnsembleStdioDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/AtomicLifecycleClusterStateAndTimelineDagSafety.lean][AtomicLifecycleClusterStateAndTimelineDagSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean][TotalHermeticWorldAndOsClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalHttpEntropyStorageDecouplingSafety.lean][TotalHttpEntropyStorageDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalOsDeviceWakePipeDecouplingSafety.lean][TotalOsDeviceWakePipeDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalRuntimeHostProbeAndIsaDecouplingSafety.lean][TotalRuntimeHostProbeAndIsaDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalRuntimeSubstrateControllerDecouplingSafety.lean][TotalRuntimeSubstrateControllerDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalStdIoPortAndHostTopologyClosureSafety.lean][TotalStdIoPortAndHostTopologyClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalSubstrateBoundaryDecouplingSafety.lean][TotalSubstrateBoundaryDecouplingSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalSubstrateEdgePurePhysicalClosureSafety.lean][TotalSubstrateEdgePurePhysicalClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalSubstrateShimExcisionAndVmClosureSafety.lean][TotalSubstrateShimExcisionAndVmClosureSafety.lean]]
+- [[file:../../dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean][TotalThreadSocketAndAdapterBoundaryClosureSafety.lean]]
+- [[file:../../dev/proofs/quint/atomic_lifecycle_cluster_state_and_timeline_dag_negative_mutants.qnt][atomic_lifecycle_cluster_state_and_timeline_dag_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt][causal_chunk.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt][continuous_decode.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt][flash_row_packing.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt][lineage_prefix_geometry.qnt]]
+- [[file:../../dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt][tool_prefill_decode.qnt]]
+- [[file:../../dev/proofs/quint/host_signal_identity_port_decoupling_negative_mutants.qnt][host_signal_identity_port_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/scheme-dag-lowering/scheme_dag_lowering.qnt][scheme_dag_lowering.qnt]]
+- [[file:../../dev/proofs/quint/single_authority_atomic_server_state_negative_mutants.qnt][single_authority_atomic_server_state_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/single_authority_emmu_inline_counter_and_fail_closed_track_negative_mutants.qnt][single_authority_emmu_inline_counter_and_fail_closed_track_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/device_agnostic_decode_actuator_and_jacobi_driver_negative_mutants.qnt][device_agnostic_decode_actuator_and_jacobi_driver_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/synaptic_condensation_evolution_spec.qnt][synaptic_condensation_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt][total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_hermetic_world_and_os_closure_negative_mutants.qnt][total_hermetic_world_and_os_closure_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt][total_os_device_wake_pipe_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt][total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_runtime_substrate_controller_decoupling_negative_mutants.qnt][total_runtime_substrate_controller_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_stdio_port_and_host_topology_negative_mutants.qnt][total_stdio_port_and_host_topology_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_substrate_boundary_decoupling_negative_mutants.qnt][total_substrate_boundary_decoupling_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_substrate_edge_pure_physical_closure_negative_mutants.qnt][total_substrate_edge_pure_physical_closure_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt][total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/total_thread_socket_and_adapter_boundary_negative_mutants.qnt][total_thread_socket_and_adapter_boundary_negative_mutants.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/actor_fanout_event_wakeup.qnt][actor_fanout_event_wakeup.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt][ascent_parent_rank.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][branch_slot_reuse.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt][distributed_actor_cluster.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]
+- [[file:../../dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/atomic-lifecycle-cluster-state-timeline-dag.sysml][atomic-lifecycle-cluster-state-timeline-dag.sysml]]
+- [[file:../../dev/sysml/compiler/structural-context/single-authority-emmu-inline-counter-fail-closed-track.sysml][single-authority-emmu-inline-counter-fail-closed-track.sysml]]
+- [[file:../../dev/sysml/compiler/structural-context/device-agnostic-decode-actuator-jacobi-driver.sysml][device-agnostic-decode-actuator-jacobi-driver.sysml]]
+- [[file:../../dev/proofs/lean/DisjointCascadeSlabZeroAllocProposalAndTruthfulContainmentSafety.lean][DisjointCascadeSlabZeroAllocProposalAndTruthfulContainmentSafety.lean]]
+- [[file:../../dev/proofs/quint/disjoint_cascade_slab_zero_alloc_proposal_and_truthful_containment_negative_mutants.qnt][disjoint_cascade_slab_zero_alloc_proposal_and_truthful_containment_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/disjoint-cascade-slab-zero-alloc-proposal-truthful-containment.sysml][disjoint-cascade-slab-zero-alloc-proposal-truthful-containment.sysml]]
+- [[file:../../dev/proofs/lean/EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety.lean][EagerCapabilityMaterializationAndDirectReplyFaultIsolationSafety.lean]]
+- [[file:../../dev/proofs/quint/eager_capability_materialization_and_direct_reply_fault_isolation_negative_mutants.qnt][eager_capability_materialization_and_direct_reply_fault_isolation_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/eager-capability-materialization-direct-reply-fault-isolation.sysml][eager-capability-materialization-direct-reply-fault-isolation.sysml]]
+- [[file:../../dev/proofs/lean/TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean][TransitiveRegistryMaterializationAndRegimeLoadFaultSafety.lean]]
+- [[file:../../dev/proofs/quint/transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt][transitive_registry_materialization_and_regime_load_fault_negative_mutants.qnt]]
+- [[file:../../dev/sysml/compiler/structural-context/transitive-registry-materialization-regime-load-fault-isolation.sysml][transitive-registry-materialization-regime-load-fault-isolation.sysml]]
+- [[file:../../dev/proofs/lean/ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety.lean][ActorControlPlaneFaultAccountingAndPrototypeMaterializationSafety.lean]]
+- [[file:../../dev/proofs/quint/actor_control_plane_fault_accounting_and_prototype_materialization_negative_mutants.qnt][actor_control_plane_fault_accounting_and_prototype_materialization_negative_mutants.qnt]]
+- [[file:../../dev/sysml/runtime/thread-scheduler/actor-control-plane-fault-accounting-and-prototype-materialization.sysml][actor-control-plane-fault-accounting-and-prototype-materialization.sysml]]
+- [[file:../../dev/proofs/lean/ConcurrencyLaneFaultAccountingAndAtomicRpcSequencingSafety.lean][ConcurrencyLaneFaultAccountingAndAtomicRpcSequencingSafety.lean]]
+- [[file:../../dev/proofs/quint/concurrency_lane_fault_accounting_and_atomic_rpc_sequencing_negative_mutants.qnt][concurrency_lane_fault_accounting_and_atomic_rpc_sequencing_negative_mutants.qnt]]
+- [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml][concurrency-lane-fault-accounting-and-atomic-rpc-sequencing.sysml]]
+- [[file:../../dev/sysml/runtime/thread-scheduler/concurrency-pool-actor-teardown-and-atomic-state.sysml][concurrency-pool-actor-teardown-and-atomic-state.sysml]]
+- [[file:../../dev/sysml/server/http-plane/http-and-scheduler-plane-fault-accounting-and-atomic-state.sysml][http-and-scheduler-plane-fault-accounting-and-atomic-state.sysml]]
+- [[file:../../dev/sysml/runtime/residency/residency-transport-mesh-and-cadence-fault-safety.sysml][residency-transport-mesh-and-cadence-fault-safety.sysml]]
+- [[file:../../dev/sysml/runtime/residency/residency-storage-session-and-actor-fault-safety.sysml][residency-storage-session-and-actor-fault-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-production-fault-accounting-and-atomic-handoff-safety.sysml][global-production-fault-accounting-and-atomic-handoff-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml][global-exception-catcher-accounting-and-cross-thread-box-handoff-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-runtime-fallback-catch-accounting-safety.sysml][global-runtime-fallback-catch-accounting-safety.sysml]]
+- [[file:../../dev/sysml/runtime/universal-exception-accounting-and-direct-capability-safety.sysml][universal-exception-accounting-and-direct-capability-safety.sysml]]
+- [[file:../../dev/proofs/lean/GlobalDefstructAtomicCellAndFifoSafety.lean][GlobalDefstructAtomicCellAndFifoSafety.lean]]
+- [[file:../../dev/proofs/quint/global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt][global_defstruct_atomic_cell_and_fifo_safety_negative_mutants.qnt]]
+- [[file:../../dev/sysml/runtime/global-defstruct-atomic-cell-and-fifo-safety.sysml][global-defstruct-atomic-cell-and-fifo-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-poo-slot-atomic-cell-safety.sysml][global-poo-slot-atomic-cell-safety.sysml]]
+- [[file:../../dev/sysml/runtime/global-atomic-cell-zero-raw-box-safety.sysml][global-atomic-cell-zero-raw-box-safety.sysml]]
+- [[file:../../dev/sysml/std/global-atomic-box-cas-rmw-safety.sysml][global-atomic-box-cas-rmw-safety.sysml]]
+- [[file:../../dev/sysml/std/global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml][global-atomic-fxbox-and-lexical-cas-rmw-safety.sysml]]
+- [[file:../../dev/sysml/std/global-atomic-toctou-and-ownership-take-safety.sysml][global-atomic-toctou-and-ownership-take-safety.sysml]]
+- [[file:../../dev/sysml/std/global-atomic-singleton-replace-and-ordering-safety.sysml][global-atomic-singleton-replace-and-ordering-safety.sysml]]
+- [[file:../../dev/sysml/std/global-seqlock-fence-safety.sysml][global-seqlock-fence-safety.sysml]]
+- [[file:../../dev/sysml/std/global-shared-table-and-atomic-stats-safety.sysml][global-shared-table-and-atomic-stats-safety.sysml]]
+- [[file:../../dev/sysml/std/global-mixed-atomic-struct-and-latch-ordering-safety.sysml][global-mixed-atomic-struct-and-latch-ordering-safety.sysml]]

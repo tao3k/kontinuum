@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-wire-http-json-safety",
+  "description": "Adversarial attack trace attempting silent JSON parse fault or empty dialect key registration.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "faultsAccounted": 0,
+        "silentFaultOrEmptyDialectObserved": false,
+        "httpWireSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_silent_fault_or_empty_dialect",
+      "state": {
+        "faultsAccounted": 0,
+        "silentFaultOrEmptyDialectObserved": true,
+        "httpWireSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

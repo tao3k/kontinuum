@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-host-os-port-capability-safety",
+  "description": "Adversarial attack trace attempting invalid telemetry bounds or unsupported signal.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "capabilitySliceCount": 4,
+        "badBoundsOrSignalObserved": false,
+        "hostOsPortSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_bounds_or_signal",
+      "state": {
+        "capabilitySliceCount": 4,
+        "badBoundsOrSignalObserved": true,
+        "hostOsPortSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

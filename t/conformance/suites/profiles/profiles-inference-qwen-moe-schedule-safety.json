@@ -1,0 +1,36 @@
+{
+  "name": "profiles-inference-qwen-moe-schedule-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/profiles_inference_qwen_moe_schedule_safety_spec.qnt",
+  "main": "profiles_inference_qwen_moe_schedule_safety_spec",
+  "sources": [
+    "profiles/inference/qwen-moe.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nl <= 0 or qe <= 0 or ri < 0 or ri > 2 or gen <= 0 or ple >= nl) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "qwen4-40l-qsa-ple-corner",
+      "predicate": "nLayers == 40 and qsaEvery == 4 and qsaCount == 10 and pleLayerId == 1 and generation == 7 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 400,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-sched-or-gen",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-sched-or-gen",
+      "traceFile": "dev/proofs/attacks/profiles-inference-qwen-moe-schedule-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

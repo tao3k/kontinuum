@@ -1,0 +1,34 @@
+{
+  "name": "long-horizon-lineage-coordinator",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "long_horizon_lineage_causal_collapse_spec",
+  "sources": [
+    "reasoning/lineage/long-horizon-coordinator.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/lineage/long-horizon-coordinator-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "long-horizon-lineage-seal-and-excise-corner",
+      "predicate": "sealedMilestones >= 1 and excisedBranches >= 1 and flatAccumDrift > segmentDrift and invAll",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "long-horizon-lineage-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "long-horizon-flat-unsealed-drift-and-dead-branch-counterexample"
+    }
+  ]
+}

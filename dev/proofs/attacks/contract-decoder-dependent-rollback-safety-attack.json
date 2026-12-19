@@ -1,0 +1,44 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "contract-decoder-dependent-rollback-safety",
+  "name": "empty-select-negative-invoice-or-unknown-stmt-bypass",
+  "depth": 2,
+  "initial": {
+    "selectCols": 2,
+    "maxLimit": 100,
+    "queryLimit": 50,
+    "invoiceItems": 2,
+    "stmtKindValid": true,
+    "rollbacks": 0,
+    "liveBlocks": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "admitDependentClause",
+      "state": {
+        "selectCols": 2,
+        "maxLimit": 100,
+        "queryLimit": 80,
+        "invoiceItems": 2,
+        "stmtKindValid": true,
+        "rollbacks": 0,
+        "liveBlocks": 0,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_empty_select_or_unknown_stmt",
+      "state": {
+        "selectCols": 0,
+        "maxLimit": 100,
+        "queryLimit": 500,
+        "invoiceItems": 0,
+        "stmtKindValid": false,
+        "rollbacks": 0,
+        "liveBlocks": 1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema-version": "1.0",
+  "handoff-id": "mooncake-emmu-state-handoff-v1",
+  "extends": "kontinuum-emmu-v1",
+  "transport-mode": "packstore-spectral-envelope",
+  "export-endpoint": "/v1/cluster/state/export",
+  "import-endpoint": "/v1/cluster/state/import",
+  "interface-endpoint": "/v1/cluster/interface",
+  "state-migrated-header": "X-EMMU-State-Migrated",
+  "source-node-header": "X-EMMU-Source-Node-ID",
+  "envelope-seal-header": "X-EMMU-Envelope-SHA256",
+  "require-envelope-seal": true,
+  "allow-export-while-sleeping": true,
+  "allow-cross-model-rehydrate": true,
+  "strict-tenant-domain-match": true,
+  "strip-credentials-and-secrets": true,
+  "max-envelope-bytes": 65536,
+  "emmu-native-only": true
+}

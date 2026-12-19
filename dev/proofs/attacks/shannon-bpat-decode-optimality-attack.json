@@ -1,0 +1,815 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "id": "shannon-bpat-decode-optimality-attack",
+  "date": "2026-12-18",
+  "title": "Hardware-Agnostic Shannon Predictive Entropy & Beyond-Bandwidth BPAT Decode Optimality & 10-Mutant Adversarial Refutation Catalog (SB-1..SB-12 / RED-NEG-SB-1..10)",
+  "observationPrinciple": "Strictly machine-agnostic and model-agnostic dimensionless BPAT conservation invariants (ZERO hardcoded chip bandwidths in GB/s, ZERO hardcoded RAM/model byte constants), grounded in Shannon Predictive Entropy (54.02), Maxwell's Demon Observer Conservation, Causal Antichain M-Cone Decomposition, and Runtime.DynamicalStability (ADS-1..9).",
+  "boundArtifacts": {
+    "jsonPrototype": "runtime/epistemic-collapse/features/jacobi-lookahead/specs/shannon-bpat-decode-optimality-default.json",
+    "leanProof": "dev/proofs/lean/ShannonEntropyBpat/ShannonBpatDecodeOptimality.lean",
+    "quintSpec": "dev/proofs/quint/shannon-entropy-bpat/shannon_bpat_decode_optimality_spec.qnt",
+    "quintMutants": "dev/proofs/quint/shannon-entropy-bpat/shannon_bpat_decode_optimality_negative_mutants.qnt"
+  },
+  "violationClasses": [
+    {
+      "law": "SB-1",
+      "id": "RED-NEG-SB-1",
+      "quintMutant": "stepM1 (m1_serialRooflineB1)",
+      "name": "Serial 1D Hardware-Roofline Mental Shackle (Phi <= 1.0x)",
+      "observable": "achievesBpatGain(10000, waveCostBps, targetGainBps) for targetGainBps > 10000",
+      "violatedCondition": "Treating output generation as a 1D serial Markov sweep paying full W_act per token regardless of conditional entropy H_t",
+      "firstPrinciplesConsequence": "Mathematically locked at dimensionless BPAT gain <= 1.0x on EVERY accelerator, making Beyond-Bandwidth (>3x..8x) impossible by construction",
+      "requiredInvariant": "Transcend 1D serial sweeps via Shannon Tier-0 H=0 collapse + M-Cone pairwise-disjoint causal antichains + Maxwell's-Demon-bounded 1D stem drafting"
+    },
+    {
+      "law": "SB-2",
+      "id": "RED-NEG-SB-2",
+      "quintMutant": "stepM2 (m2_heavyExternalDrafter)",
+      "name": "Maxwell's Demon Breach via Heavy External Drafter / Full-Depth Self-Draft",
+      "observable": "etaObsBps <= maxObserverCostRatioBps (900 bps = 9%)",
+      "violatedCondition": "Running heavy external drafters (e.g. 675 MiB DFlash with eta_obs = 62%..88%) or full-depth Sub-K self-draft (eta_obs = 75%) where tau(B) + eta_obs >= E[L]",
+      "firstPrinciplesConsequence": "Violates Maxwell's Demon information conservation and produces strict net slowdown (Phi = 0.57x < 1.0x) on EVERY hardware",
+      "requiredInvariant": "Enforce C_obs / C_1 <= 9% (Q4_0_GPU packed <= 128 MiB FR-Spec / GGUF-native MTP / O(1) Suffix+Trace-JIT) with strict Phi > 1.03x gate"
+    },
+    {
+      "law": "SB-4",
+      "id": "RED-NEG-SB-3",
+      "quintMutant": "stepM3 (m3_conflateColdPle)",
+      "name": "Cold O(1) Lookup Table Conflation Creates Spurious Residency Deficit",
+      "observable": "computeResidencyAdmissible(computeRamPct, coldBptBps)",
+      "violatedCondition": "Conflating O(1) lookup tables (coldBptBps <= 1 bps of active wave, e.g. 12.80 GB PLE reading 10 KB/tok) into GPU compute residency (108% > 72% instead of 68% <= 72%)",
+      "firstPrinciplesConsequence": "Falsely traps 35B-class hybrid GDN+MoE models in storage-paging Over-RAM regime, destroying In-RAM 1-CB execution",
+      "requiredInvariant": "Decouple O(1) cold lookup tables from GPU compute working set; admit compute residency iff computeRamPct <= 72% AND coldBptBps <= 1 bps"
+    },
+    {
+      "law": "SB-3",
+      "id": "RED-NEG-SB-4",
+      "quintMutant": "stepM4 (m4_regressivePruner)",
+      "name": "Unconditional Negative-ROI LM-Head Pruner BPAT Inversion",
+      "observable": "prunerRoiAdmissible(costNativeBps, costPrunerBps)",
+      "violatedCondition": "Enabling bitplane LM-Head pruner when native fused LM-Head has lower wave cost (e.g. costPruner = 33600 > costNative = 19500 at B=8)",
+      "firstPrinciplesConsequence": "Strictly worsens dimensionless BPAT across every acceptance length on every hardware",
+      "requiredInvariant": "Strictly ROI-gated pruner requiring costNative * 10000 >= costPruner * 10200"
+    },
+    {
+      "law": "SB-5",
+      "id": "RED-NEG-SB-5",
+      "quintMutant": "stepM5 (m5_uncoalescedMoe)",
+      "name": "Uncoalesced Per-Token MoE Tax Eroding Antichain & Speculative BPAT",
+      "observable": "(coneWidthW in 2..16) -> coalescedMoeActive",
+      "violatedCondition": "Executing W-cone parallel waves or B-token verify waves without cross-token expert coalescing (reading B*K experts instead of U_emp(B))",
+      "firstPrinciplesConsequence": "Inflates MoE traffic by 2.5x-4.5x redundancy, turning W=4..6 waves slower than coalesced W=8",
+      "requiredInvariant": "Enforce DHT-16 cross-token coalesced indirect MoE (and split-GU twin for 35B) across all B/W in 2..16"
+    },
+    {
+      "law": "SB-9",
+      "id": "RED-NEG-SB-6",
+      "quintMutant": "stepM6 (m6_promptInjectMcone)",
+      "name": "Prompt-Rewriting or Re-Prefilling M-Cone Violates Zero-Prompt Sanctity",
+      "observable": "(regime == mcone-antichain) -> zeroPromptRewrite AND liveRootReused",
+      "violatedCondition": "Injecting synthetic outline instructions into user prompt OR re-prefilling root KV/GDN prefix when forking causal cones",
+      "firstPrinciplesConsequence": "Corrupts user prompt semantics and pays redundant quadratic prefill tax instead of Trigger B 0-re-prefill live root reuse",
+      "requiredInvariant": "Zero-prompt-rewrite streaming fork (Trigger B) with live root KV/GDN reuse and BankedGdnPool for hybrid GDN+MoE"
+    },
+    {
+      "law": "SB-6",
+      "id": "RED-NEG-SB-7",
+      "quintMutant": "stepM7 (m7_uncertifiedLossy)",
+      "name": "Uncertified Lossy Expert or Layer Truncation Flips Target Argmax",
+      "observable": "not(argmaxFlipObserved) AND (sparseActive -> marginCertified OR surgicalReverifyDone)",
+      "violatedCondition": "Dropping tail experts or early-exiting layers without proving margin > 2 * C_moe * rho_sum or falling back to exact-K",
+      "firstPrinciplesConsequence": "Constructive counterexample flips greedy argmax and violates 0-ULP target distribution sanctity",
+      "requiredInvariant": "100% 0-ULP exact target verification (or fail-closed margin-certified sparse-K with surgical exact-K fallback)"
+    },
+    {
+      "law": "SB-7",
+      "id": "RED-NEG-SB-8",
+      "quintMutant": "stepM8 (m8_amplifyAbliteratedLoop)",
+      "name": "Pathological Abliterated Entropy Collapse Confused With Legitimate Tier-0",
+      "observable": "(abliterated && loopVetoActive) -> effectiveCollapseWidth == 1",
+      "violatedCondition": "Accelerating an abliterated repetition attractor (H_fake -> 0) with multi-token speculation or M-Cone parallel forks instead of honoring ADS-7 loop veto",
+      "firstPrinciplesConsequence": "Multiplies hallucinated repetition loops across W tokens per wave on uncensored 26B/35B models",
+      "requiredInvariant": "Immediate ADS-7 firewall: loopVetoActive collapses effectiveCollapseWidth to 1 and triggers suffix-continuation ban"
+    },
+    {
+      "law": "SB-9/ADS-2a",
+      "id": "RED-NEG-SB-9",
+      "quintMutant": "stepM9 (m9_observerBreach)",
+      "name": "Stability Observer Breaches ADS-2a 2% Overhead Budget",
+      "observable": "stabObserverPct <= 2",
+      "violatedCondition": "Adding multi-wave lookahead or heavy per-head attention readbacks exceeding 2% observer cost",
+      "firstPrinciplesConsequence": "Breaches ADS-2a Maxwell's Demon budget and erodes net Beyond-Bandwidth BPAT reduction",
+      "requiredInvariant": "Single-pass zero-extra-wave stability observer strictly <= 2%"
+    },
+    {
+      "law": "SB-11/AR-10",
+      "id": "RED-NEG-SB-10",
+      "quintMutant": "stepM10 (m10_silentFallback)",
+      "name": "Silent Fast-Path Fallback Destroys 1-CB Closure Without Contract Error",
+      "observable": "silentFallbackCount == 0",
+      "violatedCondition": "Silently degrading to multi-CB CPU-synchronized slow path on missing PSO or stale KMSL cache",
+      "firstPrinciplesConsequence": "Silently collapses throughput by 5x-10x while passing unguarded tests",
+      "requiredInvariant": "Fail-closed fast-path integrity contract (zero silent fallbacks)"
+    },
+    {
+      "law": "SB-17",
+      "id": "RED-NEG-SB-11",
+      "quintMutant": "stepM11 (m11_inramHardcodeExact)",
+      "name": "In-RAM Strided Hardcoded Exact Floor Forfeits 1.35x Wave-Union Free-Ride on B=8..16",
+      "observable": "inramStridedCertDispatchMode(true, false, true, true, B, 8, 45875) == 2",
+      "violatedCondition": "Routing B=8..16 fused-GU under BoundedKl/ArgmaxInvariant to hardcoded-exact Grouped-GEMM instead of Coalesced-Ind Wave-Union + Free-Ride",
+      "firstPrinciplesConsequence": "Pays 87.5/111.8/121.4 ms instead of 62.1/86.2/94.0 ms on real distinct-token verify waves",
+      "requiredInvariant": "Dispatch B in 2..16 fused-GU with resFloorQ16 < 65536 to coalesced-ind-1cb; retain grouped-gemm-1cb for ZeroUlpExact B>=8 and prefill B>=17"
+    },
+    {
+      "law": "SB-18",
+      "id": "RED-NEG-SB-12",
+      "quintMutant": "stepM12 (m12_c4SyncWipesDflashTap)",
+      "name": "C4 Rewriter Stack Sync Silently Wipes Post-Op DFlash Tap Hook",
+      "observable": "dflashTapRegistered -> dflashTapActive AND !dflashTapDoubleInvoked",
+      "violatedCondition": "Restoring stale external-post-op = #f during c4-rewriter-stack-sync! erases dflash-mtap after warm/turn-1",
+      "firstPrinciplesConsequence": "Zeroes DFlash target hidden taps for all subsequent turns, destroying open-ended draft acceptance",
+      "requiredInvariant": "Dedicated post-tap hook preservation across all C4RewriterStack syncs and warm ordering before prewarm-tapes!"
+    },
+    {
+      "law": "SB-19",
+      "id": "RED-NEG-SB-13",
+      "quintMutant": "stepM13 (m13_dflashTapNonDyadicThrash)",
+      "name": "Unconditional mark-nd! on DFlash Tap Causes +31..62 Tape Misses Per Turn",
+      "observable": "dflashTapNonDyadic == (batchB > 448) AND lastGroundRows <= min(lastChunkRows, 448)",
+      "violatedCondition": "Marking B <= 448 DFlash tap scatter as non-dyadic forces exact-B tape compilation on every new prompt length",
+      "firstPrinciplesConsequence": "Drops tape cache hit rate to 14-21% and wastes ~150 ms/turn recompiling 31 layer segments",
+      "requiredInvariant": "Dyadic batch-patch DFlash tap scatter for all B <= 448 and bound post-prefill grounding by lastChunkRows"
+    },
+    {
+      "law": "SB-20",
+      "id": "RED-NEG-SB-14",
+      "quintMutant": "stepM14 (m14_dflashStashPositionDrift)",
+      "name": "Per-Token Synchronous B=1 DFlash Grounding Stall or Unstashed Position Drift",
+      "observable": "ctxLen + pendingStash == targetPos AND pendingStash <= 64",
+      "violatedCondition": "Either running 39 MB fc+5xkv synchronously per B=1 token (2.7 ms/tok) OR skipping grounding without stashing",
+      "firstPrinciplesConsequence": "Adds 18-32 ms stall per 12 B=1 steps OR desynchronizes DFlash RoPE context positions",
+      "requiredInvariant": "Zero-extra-RAM async blit stash into tap-mh-f16-bid[448..511] flushed in 1 single CB (1.24 ms for 12 rows) before propose-tree!"
+    },
+    {
+      "law": "SB-21",
+      "id": "RED-NEG-SB-15",
+      "quintMutant": "stepM15 (m15_bridgeClobbersThinkCert)",
+      "name": "Entropy Certificate Bridge Reset Clobbers think-oopp BoundedKl Back to ZeroUlpExact",
+      "observable": "bridgeEffRk == (if inProtectedSpan then max(thinkDecRk, spanGuardRk) else thinkDecRk)",
+      "violatedCondition": "entropy-certificate-bridge-reset! unconditionally forces +cert-rank-zero-ulp+ before token 0 on greedy turns",
+      "firstPrinciplesConsequence": "Locks entire thinking & answer turn at ZeroUlpExact, negating think-oopp and Wave-Union Free-Ride",
+      "requiredInvariant": "Initialize bridge at effective floor rank honoring think-oopp phase cert while snapping to spanGuardRk on protected spans"
+    },
+    {
+      "law": "SB-22",
+      "id": "RED-NEG-SB-16",
+      "quintMutant": "stepM16 (m16_mimoSplitGlobalWipe)",
+      "name": "MimoFlash Split-K Ping-Pong Calls Global Tape Cache Wipe When Buried Under CertifiedSuper32",
+      "observable": "mimoTagEncodesSplit AND mimoGlobalWipeCount == 0 (for ALL C4 stack depths >= 0)",
+      "violatedCondition": "Checking only top-most op-rewriter tag or calling graph-tape-invalidate-tapes! when active-splits toggles between B=1 (P=2..4) and B=8..16 (P=1) beneath certified-super32-bank",
+      "firstPrinciplesConsequence": "Triggers +1,054..1,333 tape cache misses per turn (5.77% hit rate) and +5..7 ms/tok recompile overhead on multi-turn and 4K chats",
+      "requiredInvariant": "Encode active-splits via stack-depth-invariant composable rewriter subtag (graph-tape-set-rewriter-subtag!) with zero global tape wipes"
+    },
+    {
+      "law": "SB-23",
+      "id": "RED-NEG-SB-17",
+      "quintMutant": "stepM17 (m17_rejectedDraftMarginPoison)",
+      "name": "Polling Rejected Speculative Draft Rows Poisons LogitEntropySensor min_margin",
+      "observable": "sensorPollRows == lastCommittedRows AND lastCommittedRows <= batchB",
+      "violatedCondition": "Polling LogitEntropySensor over all batchB speculative rows instead of only the nAcc committed target rows",
+      "firstPrinciplesConsequence": "Discarded wrong draft rows report margin < 0.25, triggering false 0-wave snap-backs to ZeroUlpExactCert and starving BoundedKl Wave-Union Free-Ride",
+      "requiredInvariant": "Poll LogitEntropySensor strictly over nAcc committed rows (1 <= nAcc <= batchB)"
+    },
+    {
+      "law": "SB-23",
+      "id": "RED-NEG-SB-18",
+      "quintMutant": "stepM18 (m18_greedyUnpolledTriParityDrift)",
+      "name": "Unpolled Greedy Wave or Unsynced think-oopp Close Breaks Tri-Parity and Traps Answer Phase",
+      "observable": "greedyBridgeObserved AND triParityOk",
+      "violatedCondition": "Omitting closed-loop LogitEntropySensor -> EntropyCertificateBridge polling on greedy waves or mutating pdrv on </think> without syncing cb",
+      "firstPrinciplesConsequence": "Breaks tri-accelerator parity and permanently traps calm answer prose at ArgmaxInvariant/ZeroUlpExact (82.9 ms B=8 instead of 58.7 ms)",
+      "requiredInvariant": "Sync cb on </think> close and observe committed-span sensor readings after every greedy wave in EpistemicWaveSession"
+    },
+    {
+      "law": "SB-24",
+      "id": "RED-NEG-SB-19",
+      "quintMutant": "stepM19 (m19_doubleSoftcapCollapse)",
+      "name": "Double-Softcap Contraction in mg_dflash_block_topk_entropy_b Collapses Softmax p0 to Near Zero",
+      "observable": "not(softcapPos) OR softcapApplyCount == 1",
+      "violatedCondition": "Applying softcap once in the top-2 scan loop and a second time when writing sTopV[k], making m = softcap(softcap(rawMax)) < cvMax = softcap(rawMax)",
+      "firstPrinciplesConsequence": "Produces cvMax - m > 0, Z = sum exp(cv - m) >> 1, and p0 = 1/Z < 0.03, causing 100% false entropy_blocked and df_prop = 0 on softcapped models (Gemma-4)",
+      "requiredInvariant": "Apply softcap at most once per logit before storing sTopV[k] so m == cvMax identically and p0 = 1/Z in (0, 1]"
+    },
+    {
+      "law": "SB-25",
+      "id": "RED-NEG-SB-20",
+      "quintMutant": "stepM20 (m20_stackedCooldownDeadlock)",
+      "name": "Stacked Inner+Outer DFlash Cooldown Resonance Starves Speculative Drafting for 100+ Waves",
+      "observable": "dflashInnerCooldown == 0 AND dflashOuterCooldown <= 6 AND streakResetOnSleep AND turnCooldownReset",
+      "violatedCondition": "Arming inner dflash-block-drafter cooldown (8) underneath outer tree-grammar-driver skip cooldown (12) without resetting block streak on sleep or turn start",
+      "firstPrinciplesConsequence": "Each outer wakeup hits inner cooldown and immediately retriggers outer sleep, starving DFlash for (12+1)*8+12 = 116 blind waves",
+      "requiredInvariant": "Single-owner outer backoff (<= 6 waves) with streak reset on sleep and turn start; inner cooldown reserved strictly for stability loop vetoes"
+    },
+    {
+      "law": "SB-26",
+      "id": "RED-NEG-SB-21",
+      "quintMutant": "stepM21 (m21_prewarmVerifyGapOrWipe)",
+      "name": "Prewarm Missing Speculative Verify Widths or Turn-1 Unified-Cert Global Tape Wipe",
+      "observable": "prewarmVerifyCovered AND unifiedCertArmed AND tapePromoWipes == 0",
+      "violatedCondition": "Prewarming only B=1 lm=T and B=16/32/64 lm=F (omitting B=4/8/12/16 lm=T indirect+grouped subranges) or leaving unified-cert-tape?=#f until Turn 1 morph",
+      "firstPrinciplesConsequence": "Triggers +31..217 cold tape misses per turn and Turn-1 global tape cache invalidation on first certificate relaxation",
+      "requiredInvariant": "Pre-arm unified-cert-tape?=#t before prewarm and pre-compile all verify widths {1, 4, 8, 12, 16} (lm=T) with zero Turn-1 promo wipes"
+    },
+    {
+      "law": "SB-27",
+      "id": "RED-NEG-SB-22",
+      "quintMutant": "stepM22 (m22_unverifiedCodeFenceRelax)",
+      "name": "Delayed-Sensor Code-Fence Relaxation Flips Boundary Tokens and Breaks Cross-Turn Trace-JIT Parity",
+      "observable": "not(inCodeFence) OR codeFenceSpanRank >= 2",
+      "violatedCondition": "Relaxing protected code fences from ZeroUlpExact (2) to ArgmaxInvariant (1) or BoundedKl (0) based on wave t's delayed sensor reading",
+      "firstPrinciplesConsequence": "Wave t+1 boundary token after deterministic syntax (e.g. docstring opener) flips under expert pruning (Performs -> Finds), breaking cross-turn Trace-JIT prefix reuse (119 tok/s -> 62 tok/s)",
+      "requiredInvariant": "Keep protected code fences strictly at ZeroUlpExactCert (rank >= 2) under 1-wave delayed sensors"
+    },
+    {
+      "law": "SB-28a",
+      "id": "RED-NEG-SB-23",
+      "quintMutant": "stepM23 (m23_missingModelsRootExport)",
+      "name": "Coordinator Forgets KONTINUUM_MODELS_ROOT Export Leaving Worker Registry Empty on Warm",
+      "observable": "warmModelsRootExported AND workerRegistryLen >= 1",
+      "violatedCondition": "run-delimited-serve! sets KONTINUUM_CONFIG_DIR but does not export KONTINUUM_MODELS_ROOT before spawning the worker",
+      "firstPrinciplesConsequence": "Worker falls back to relative .cache/models, builds an empty profile registry, and rejects POST /v1/models/warm with HTTP 500",
+      "requiredInvariant": "Always export KONTINUUM_MODELS_ROOT alongside KONTINUUM_CONFIG_DIR before spawning the worker process"
+    },
+    {
+      "law": "SB-28a",
+      "id": "RED-NEG-SB-24",
+      "quintMutant": "stepM24 (m24_reapBeforeCloseDeadlock)",
+      "name": "Worker Recovery Calls process-status Before Closing Parent Stdin Pipe Causing EOF Deadlock",
+      "observable": "warmCloseBeforeReap == true",
+      "violatedCondition": "%ensure-worker-alive! calls host-process-handle-status before host-port-close! on a still-live worker",
+      "firstPrinciplesConsequence": "Coordinator blocks waiting for worker exit while worker waits for parent-pipe EOF, stalling POST /v1/models/warm until timeout or HTTP 500",
+      "requiredInvariant": "Always close the worker parent pipe before reaping its exit status and retry transient startup probes"
+    },
+    {
+      "law": "SB-28b",
+      "id": "RED-NEG-SB-25",
+      "quintMutant": "stepM25 (m25_unisolatedOptionalWarm500)",
+      "name": "Unisolated Optional Warm Accelerator Failure or Stale AOT Fingerprint Aborts Warm with Opaque HTTP 500",
+      "observable": "warmOptionalStageIsolated AND warmFatalHasReason AND warmTracksLiveWavefront",
+      "violatedCondition": "Optional DFlash/prime4/hotcore warm fault aborts full-rt-worker-handle-warm! with status 2 and zero error payload, or chat_bench hides HTTP 500 body / checks deleted runtime/decode paths",
+      "firstPrinciplesConsequence": "Healthy loaded models report [warm deferred: HTTP Error 500: Internal Server Error] with zero actionable diagnostic",
+      "requiredInvariant": "Isolate optional warm stages so core-loaded warm returns HTTP 200, propagate UTF-8 error text on fatal warm failures, read HTTPError JSON body in chat_bench.py, and track live wavefront/serve sources in AOT staleness fingerprint"
+    },
+    {
+      "law": "SB-29a",
+      "id": "RED-NEG-SB-26",
+      "quintMutant": "stepM26 (m26_coalMetaOobOverflow)",
+      "name": "Coalesced-Ind Static-Max Register Spill (cntCap > 4) or coal_meta Buffer Overflow",
+      "observable": "cntCap <= 4 AND groupStrideU32 >= 2 + cntCap AND (16 + 128 * groupStrideU32) * 4 <= 8192",
+      "violatedCondition": "Embedding a cnt = 5..8 (16-acc) branch inside the same Metal kernel or using stride 16 (8256 B > 8192 B)",
+      "firstPrinciplesConsequence": "Apple GPU allocates registers as max(all branches), spilling registers onto every cnt=1..4 warp (+14..38 ms/wave) or overflowing coal-meta-buf",
+      "requiredInvariant": "Keep cntCap = 4, stride = 8 u32 (4160 B <= 8192 B), split sequential Gate-then-Up / Row0-then-Row1 loops (<= 4 live accs), and zero-ULP half4 unpack"
+    },
+    {
+      "law": "SB-29c",
+      "id": "RED-NEG-SB-27",
+      "quintMutant": "stepM27 (m27_coalGridKernelRowsMismatch)",
+      "name": "Indirect Grid Rows-Per-TG Mismatch Truncates Half of Hidden Dimension on Down Q8_0 / Q5_0",
+      "observable": "guGridRows == guKernelRows AND dnGridRows == dnQ8KernelRows == dnQ5KernelRows",
+      "violatedCondition": "Updating coal_meta[8] to (H+15)>>4 (16 rows/TG) while leaving Q5_0 or Q8_0 down kernel at 8 rows/TG",
+      "firstPrinciplesConsequence": "Silently leaves upper half of H uncomputed (zeros/garbage), corrupting logits on Q5_0/Q8_0 models",
+      "requiredInvariant": "Lock guGridRows = guKernelRows = 8 (2 rows/warp) and dnGridRows = dnQ8KernelRows = dnQ5KernelRows = 16 (4 rows/warp)"
+    },
+    {
+      "law": "SB-31a",
+      "id": "RED-NEG-SB-28",
+      "quintMutant": "stepM28 (m28_skipPreTurnOpenRefresh)",
+      "name": "CB-ATOM-1 Pre-Turn Admission Skips Open-Breaker Live Telemetry Refresh Causing Permanent HTTP 500 Wedge",
+      "observable": "refreshedBeforeDeny == true AND lastCooldownMs <= baseCooldownMs",
+      "violatedCondition": "full-rt-worker-handle-stream! denies on stale snapshot-budget before calling circuit-breaker-refresh-host-telemetry! (trapped 33 lines later inside span-stream.ss), and already-open refreshes ratchet cooldown to 16s",
+      "firstPrinciplesConsequence": "A single transient memory/pageout/SLO trip leaves the breaker frozen in 'open forever; every subsequent chat turn returns HTTP 500 until worker restart",
+      "requiredInvariant": "Refresh live host telemetry before CB-ATOM-1 snapshot-budget whenever breaker-open-should-refresh-host-telemetry? holds, and cap already-open polling cooldown refresh to base-cooldown-ms"
+    },
+    {
+      "law": "SB-31b",
+      "id": "RED-NEG-SB-29",
+      "quintMutant": "stepM29 (m29_invertedAvailClampDegradesIdle)",
+      "name": "Inverted fxmin Clamp in shannon-bpat-resident-breaker-avail Degrades Healthy Idle Hosts and False-Trips 32 GiB Resident Models",
+      "observable": "residentBreakerAvail >= effAvail AND (kpres < 2 && effAvail >= 256 && kfreePct >= 15 => >= min(rRecover, kAvail))",
+      "violatedCondition": "(fxmin r-recover (fxmax eff-avail k-avail)) clamped 16384 MiB down to 4569 MiB < r-warn (6092), and eff-avail < 1024 / kfree < 25 false-tripped 17 GiB resident 26B on 32 GiB macOS into 'open",
+      "firstPrinciplesConsequence": "Idle 32 GiB Macs run permanently throttled in 'degraded/'warn, while normal 26B interactive chat with 600 MiB zero-swap + 40% XNU free trips 'open (HTTP 500)",
+      "requiredInvariant": "Project max(effAvail, min(rRecover, kAvail)) when kpres < 2, effAvail >= 256, kfreePct >= 15, while strictly failing closed to raw effAvail on kpres >= 2, < 256 MiB, or < 15% free"
+    },
+    {
+      "law": "SB-31c",
+      "id": "RED-NEG-SB-30",
+      "quintMutant": "stepM30 (m30_opaqueDenialOrFailOpen)",
+      "name": "Opaque Breaker HTTP 500 Denial Hides Telemetry Root Cause and Background 1-Page Swap Blocks Half-Open Recovery",
+      "observable": "(turnAdmitted OR denyDetailLen > 0) AND (kpres >= 2 OR rawSwapout >= swapTrip => open & denied)",
+      "violatedCondition": "ecod=2 reply carries zero diagnostic payload and raw sub-threshold background macOS swapout (< 8 pages/s) prevents %cb-recovery-eligible? from ever seeing swapout == 0",
+      "firstPrinciplesConsequence": "Users receive opaque 'host memory pressure elevated' HTTP 500s with no actionable telemetry and cannot recover under minor macOS background activity",
+      "requiredInvariant": "Filter sub-threshold background swapout (< 8 pages/s) and clean file-cache pageouts under healthy XNU headroom while failing closed on real swap thrash/kpres>=2 and encoding structured UTF-8 breaker telemetry on ecod=2"
+    },
+    {
+      "law": "SB-32a",
+      "id": "RED-NEG-SB-31",
+      "quintMutant": "stepM31 (m31_earlyExitDropsCjk1)",
+      "name": "Ascending Shortlist Scan Early-Exits Before 237,000+ Dropping Single-Character CJK Ideographs",
+      "observable": "cjk1FullScan == true AND qCjk1 > 0",
+      "violatedCondition": "emmu-shortlist-build-ranked-core stops scanning once multi-char CJK tokens fill q-cjk (~tid 195k), missing all ~7,000 single-character 3-byte Chinese ideographs at tid 237,000..255,000",
+      "firstPrinciplesConsequence": "33.3% of real Chinese target tokens are absent from DFlash FR-Spec 32K, collapsing CJK shortlist hit rate to 66.7% and dragging live CJK chat down to 26-31 tok/s",
+      "requiredInvariant": "Reserve a dedicated single-char 3-byte CJK quota scanned across the full 0..V-1 vocabulary before multi-char CJK compounds, and calibrate low-domain DFlash probes via empirical acceptance EWMA"
+    },
+    {
+      "law": "SB-33a",
+      "id": "RED-NEG-SB-32",
+      "quintMutant": "stepM32 (m32_uncensoredProfileMissingAbliterated)",
+      "name": "Uncensored Gemma-4-26B Profile Resolves abliterated=#f Leaving DynamicalStability Disabled in IDWR",
+      "observable": "ckptUncensored implies profileAbliterated",
+      "violatedCondition": "profiles/inference/objects.ss maps gemma-4-26b-a4b to Gemma4Moe26BModelProfile. (abliterated=#f) instead of Gemma4Moe26BQ4kmModelProfile. (abliterated=#t)",
+      "firstPrinciplesConsequence": "active-serve-dynamical-stability-enabled-for-profile? returns #f, leaving abliterated Gemma-4-26B-Uncensored completely unprotected from repetition loops in live IDWR chat",
+      "requiredInvariant": "Resolve gemma-4-26b-a4b and uncensored aliases to Gemma4Moe26BQ4kmModelProfile. (abliterated=#t) with secondary checkpoint-name detection"
+    },
+    {
+      "law": "SB-33b",
+      "id": "RED-NEG-SB-33",
+      "quintMutant": "stepM33 (m33_shortPeriodMissesSentenceLoop)",
+      "name": "Short maxPeriod=8 Tail Detector Misses Sentence and Paragraph Abliterated Repetition Loops",
+      "observable": "longMaxP >= 64 AND tailCap >= 2 * longMaxP",
+      "violatedCondition": "wave-session-runner.ss checks only a 64-token tail with max-period=8 and bypasses DynamicalStability on non-greedy temp > 0 turns",
+      "firstPrinciplesConsequence": "Abliterated models repeating 15-80 token sentences/paragraphs never trigger detect-periodic-token-tail? and stream endless duplicate text",
+      "requiredInvariant": "Maintain a 256-token rolling tail with dual-band periodic detection (short P<=8 reps>=3 span>=12 AND long P<=96 reps>=2 span>=24) on both greedy and sampled IDWR streams"
+    },
+    {
+      "law": "SB-35",
+      "id": "RED-NEG-SB-34",
+      "quintMutant": "stepM34 (m34_hardcoded26bSkipsQwen35b)",
+      "name": "Model-Specific 26B Hardcoding Leaves Qwen4-35B-Uncensored and Other Abliterated Profiles Unprotected",
+      "observable": "abliterated implies (stabilityActive AND cjkFeatureActive) across all model families",
+      "violatedCondition": "DynamicalStability and CJK loop guards are hardcoded to Gemma-4-26B instead of inherited declaratively via ModelProfile. POO composition",
+      "firstPrinciplesConsequence": "Qwen4-35B-A3B-Uncensored and newly added uncensored profiles silently run without DynamicalStability or CJK stability protection while standard models risk accidental overhead",
+      "requiredInvariant": "Derive dynamical-stability-features (including 'cjk-stability) and activation declaratively on ModelProfile. from abliterated=#t so every uncensored model inherits it with zero overhead on standard models"
+    },
+    {
+      "law": "SB-34b",
+      "id": "RED-NEG-SB-35",
+      "quintMutant": "stepM35 (m35_missingCjkFeatureMissesClauseLoop)",
+      "name": "Missing Runtime.DynamicalStability CJK Feature Misses 16-Token Dense CJK Clause Loops",
+      "observable": "(abliterated AND cjkDensityPct >= 25 AND clauseBreaks >= 2) implies cjkClauseLoopCaught",
+      "violatedCondition": "Runtime.DynamicalStability lacks a cjk-stability Yuanxu feature using Std.Cjk clause boundaries, relying solely on the 24-token English long-band span floor",
+      "firstPrinciplesConsequence": "Dense Chinese abliterated repetition loops of 16-23 tokens (which encode full 25-40 Hanzi clauses) slip beneath the 24-token English span threshold and repeat indefinitely",
+      "requiredInvariant": "Compose Runtime.DynamicalStability's cjk-stability feature over shared Std.Cjk to activate the 16-token CJK clause-cadence band whenever CJK density >= 25% and >= 2 clause breaks occur"
+    },
+    {
+      "law": "SB-34a/b",
+      "id": "RED-NEG-SB-36",
+      "quintMutant": "stepM36 (m36_inadmissibleCjkPolicyAdmitted)",
+      "name": "Inadmissible CJK Stability Policy Admitted with Undersized Tail or False-Positive Clause Span",
+      "observable": "tailWin >= 2 * longMaxP AND cjkClauseMinSpan >= 12 AND qCjk1 + qCjkN == qCjk",
+      "violatedCondition": "CjkStabilityPolicy admits tailWin < 2 * longMaxP or cjkClauseMinSpan < 12 without fail-closed validation",
+      "firstPrinciplesConsequence": "Long periodic loops cannot fit inside the tail ring and short legal CJK punctuation/parallel phrases false-trigger premature halting",
+      "requiredInvariant": "Enforce fail-closed admissibility on both Profiles.Config DynamicalStabilityContract and Runtime.DynamicalStability CjkStabilityPolicy"
+    },
+    {
+      "law": "SB-36",
+      "id": "RED-NEG-SB-37",
+      "quintMutant": "stepM37 (m37_threeProbeStormAndFrozenEwma)",
+      "name": "DFlash Post-Cooldown 3-Probe Storm and Frozen emp-p-ewma on Entropy-Blocked CJK Prose",
+      "observable": "consecBlocks >= 4 implies (cooldownRem >= 16 AND probesPerCycle == 1 AND empPmilli < 720)",
+      "violatedCondition": "Resetting consec-blocks=0 on cooldown entry burns 3 consecutive 8.5ms blocked probes (25.5ms) every 8 waves, while skipping emp-p-ewma updates on vn<=1 freezes emp-p-ewma at 0.72",
+      "firstPrinciplesConsequence": "Adds +2.3-3.5 ms/wave parasitic DFlash drag across every open-ended CJK turn while never engaging extended domain cooldown",
+      "requiredInvariant": "Retain monotonic consec-blocks across failed post-cooldown single-canary probes with bounded exponential backoff (8->16->32), decay emp-p-ewma on blocked probes, and reset immediately on any admitted block"
+    },
+    {
+      "law": "SB-37a",
+      "id": "RED-NEG-SB-38",
+      "quintMutant": "stepM38 (m38_asciiAnchorAdmittedToCjkJit)",
+      "name": "Pure ASCII 2-Token Anchor Admitted into CJK Trace-JIT Tier",
+      "observable": "cjkAnchorAdmitted implies (cjkAnchorWin >= 2 AND cjkAnchorHasIdeo)",
+      "violatedCondition": "W_cjk = 2 relocatable Trace-JIT tier admits non-CJK ASCII punctuation pairs without checking Std.Cjk ideograph flag",
+      "firstPrinciplesConsequence": "High-frequency ASCII pairs like ': ' or ', ' collide across unrelated prose, degrading acceptance and wasting speculative GPU waves",
+      "requiredInvariant": "Gate W_cjk = 2 Trace-JIT harvesting and lookup strictly on Std.Cjk ideograph presence while keeping W_cjk session-local and 0-ULP GPU-verified"
+    },
+    {
+      "law": "SB-37b",
+      "id": "RED-NEG-SB-39",
+      "quintMutant": "stepM39 (m39_coldMoeUnthrottledCjkWave)",
+      "name": "Cold MoE Launches Unthrottled B=16 CJK Trace-JIT Wave",
+      "observable": "(isMoe AND not(isHot)) implies cjkWaveCap <= 4",
+      "violatedCondition": "W_cjk Trace-JIT tier proposes up to 15 draft tokens on cold MoE steps without cold-MoE wave cap",
+      "firstPrinciplesConsequence": "Triggers MoE Coupon-Collector expert blowup on cold single-miss waves instead of staying inside the B<=4 sweet spot",
+      "requiredInvariant": "Cap cold MoE W_cjk Trace-JIT waves to B <= 4 (1 + 3 draft tokens), expanding to B <= 8..16 only when hot and Maxwell ROI gate passes"
+    },
+    {
+      "law": "SB-39",
+      "id": "RED-NEG-SB-40",
+      "quintMutant": "stepM40 (m40_eosFlushesRawTruncatedUtf8)",
+      "name": "Truncated Multi-Byte CJK UTF-8 Stream Byte Crashes utf8->string Mid-Stream",
+      "observable": "eosInvalidUtf8Emitted == 0 AND loss-tolerant UTF-8 decoding + structured OpenAI error object",
+      "violatedCondition": "EOS flush emits raw incomplete trailing UTF-8 bytes or full-rt-rpc calls strict utf8->string on byte-level BPE CJK pieces",
+      "firstPrinciplesConsequence": "Raises uncaught UTF8Error mid-stream in Qwen4 Chinese chat, manifesting as opaque '[error: An error occurred during streaming]'",
+      "requiredInvariant": "Strip incomplete trailing UTF-8 bytes on EOS, use Std.Ops utf8-decode-slice across worker/client boundaries, and emit OpenAI-compliant error JSON objects"
+    },
+    {
+      "law": "SB-40",
+      "id": "RED-NEG-SB-41",
+      "quintMutant": "stepM41 (m41_cjkShortWordLoopEscapesHardStop)",
+      "name": "CJK Short-Word Repetition Loop (提示词x4+) Escapes Hard-Stop in Greedy B=1 Decode",
+      "observable": "(cjkWordLoopHasIdeo AND cjkWordLoopReps >= 4) implies hardStopTriggered",
+      "violatedCondition": "cjk-stability requires short-min-span=12 and only escalates consec-long-per to hard-stop, letting p=1..2 CJK word loops stream indefinitely",
+      "firstPrinciplesConsequence": "Abliterated Qwen4/Gemma4 models emit runaway '提示词提示词提示词...' loops on Chinese prompts without halting",
+      "requiredInvariant": "Detect p=1 (>=4 repeats) and p=2..4 (>=3 repeats, span>=6) CJK ideograph loops and escalate sustained short-period loops to immediate hard-stop with zero false positives on 3-char reduplication or ASCII"
+    },
+    {
+      "law": "SB-40",
+      "id": "RED-NEG-SB-42",
+      "quintMutant": "stepM42 (m42_abliteratedBaseProfileDropsCjkStability)",
+      "name": "Abliterated Base Profile Silently Drops cjk-stability Feature",
+      "observable": "profileAbliterated implies cjkStabilityEnabled",
+      "violatedCondition": "ModelProfile. leaves dynamical-stability-features empty even when JSON spec sets abliterated=true (e.g. qwen4-35b-a3b-moe)",
+      "firstPrinciplesConsequence": "model-profile-cjk-stability-enabled? returns #f on qwen4-35b-a3b-moe, disabling Std.Cjk token classification for Qwen4 loop guards",
+      "requiredInvariant": "Automatically derive cjk-stability activation from abliterated=#t on ModelProfile. across all model families with zero overhead on non-abliterated models"
+    },
+    {
+      "law": "SB-41",
+      "id": "RED-NEG-SB-43",
+      "quintMutant": "stepM43 (m43_posZeroOnlyPrewarmMissesEmuuHorizon)",
+      "name": "1D pos-h=0 Prewarm Misses EMUU/ICS Super32 & Split-K Horizon Transitions (pos>=128/1024/1536)",
+      "observable": "prewarmedHorizons >= 4 AND liveTapeMisses == 0 across posRegime in {0, 1, 2, 3}",
+      "violatedCondition": "idwr-tape-prewarm prewarms PreWiredExpertSlabDriver only at pos-h=0, omitting EMUU/ICS Super32/Split-K rw-tag horizons {256, 1088, 1536}",
+      "firstPrinciplesConsequence": "Crossing pos>=128 on multi-turn chat triggers 310+ live 31-layer tape cache misses, adding 3-6 ms/tok CPU recompilation drag",
+      "requiredInvariant": "Prewarm the full 2D Cartesian product (B in {1..8, 16}) x (EMUU/ICS pos-h in {0, 256, 1088, 1536}) with zero GPU waves"
+    },
+    {
+      "law": "SB-41",
+      "id": "RED-NEG-SB-44",
+      "quintMutant": "stepM44 (m44_undersizedTapeCacheThrashWipe)",
+      "name": "Undersized tape-cache-entries-per-layer=64 Triggers Global hash-clear! Eviction Thrash",
+      "observable": "entriesPerLayer >= requiredPerLayer AND cacheWipes == 0",
+      "violatedCondition": "wave-execution-governor sets tape-cache-entries-per-layer=64 while 2D EMUU/ICS prewarm produces ~176 entries/layer",
+      "firstPrinciplesConsequence": "graph-dispatch-encoder triggers hash-clear! mid-turn, wiping all prewarmed tapes and causing continuous recompilation storms",
+      "requiredInvariant": "Size tape-cache-entries-per-layer >= 256 (>= rangesPerSpec * total2DSpecs) so prewarm and multi-turn EMUU/ICS transitions incur zero cache wipes"
+    },
+    {
+      "law": "SB-42",
+      "id": "RED-NEG-SB-45",
+      "quintMutant": "stepM45 (m45_coldProbePrunerFalseDisable)",
+      "name": "One-Shot Cold Probe Permanently Latches ExactBitplaneLmHeadPruner Off",
+      "observable": "prunerWarmupWaves >= 1 AND prunerLatchedOk == true on steady-state Q6_K B=1",
+      "violatedCondition": "device-driver.ss measures pruner ROI on its very first cold probe (which includes 31-segment ind-cache compile + 7 cold Metal PSO warms), permanently latching pruner-roi-ok?=#f",
+      "firstPrinciplesConsequence": "Live Gemma-4-26B loses -4.5 ms/tok (40 -> 48 tok/s) exact 0-ULP B=1 speedup for the entire lifetime of the server process",
+      "requiredInvariant": "Discard >= 1 cold pruner warmup wave before judging steady-state pruner ROI against native B=1"
+    },
+    {
+      "law": "SB-42",
+      "id": "RED-NEG-SB-46",
+      "quintMutant": "stepM46 (m46_overRamCleanPressureFalseTrip)",
+      "name": "Over-RAM Clean-Pressure Mmapped MoE (33.5 GiB Qwen4 on 32 GiB Mac) False-Trips Breaker HTTP 500",
+      "observable": "(kpres == 0 AND effAvail >= 1536 AND kfreePct >= 8) implies breakerAvail >= rTrip",
+      "violatedCondition": "shannon-bpat-resident-breaker-avail requires kfreePct >= 15% even when kpres == 0 (NORMAL), sw == 0, and effAvail == 2964 MiB",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (33.53 GiB) false-trips residency circuit breaker HTTP 500 on Turn 1 despite ~3 GiB free and zero swap",
+      "requiredInvariant": "Hold clean-pressure (kpres == 0, effAvail >= 1536 MiB, kfreePct >= 8%) resident over-RAM models above rTrip while strictly failing closed on kpres >= 1, effAvail < 1536, or kfreePct < 8%"
+    },
+    {
+      "law": "SB-43",
+      "id": "RED-NEG-SB-47",
+      "quintMutant": "stepM47 (m47_mixedQuantPacksInvalidPso)",
+      "name": "Mixed-Quant Q4_K_M (Q4_K + Q6_K Down Experts) Packs Invalid pso=-1 into 1-CB Grouped-GEMM Tape (-63 Fault)",
+      "observable": "(dispatchedGroupedGemm implies allLayersHaveCamxPso) AND not(invalidPsoPacked)",
+      "violatedCondition": "pre-wired-grouped-gemm-create! succeeds whenever any single layer has a camx_wave PSO, and pre-wired-inram-strided-submit-1cb! / emit-oopp-op! pack s32vector-ref p-dn-v=-1 for Q6_K down layers without checking >= 0",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (20 Q4_K + 20 Q6_K down layers) fails warm-prime4 and every prefill wave with Metal GPU wave error -63",
+      "requiredInvariant": "Require per-layer p-gu >= 0 and p-dn >= 0 before emitting camx_wave Grouped-GEMM; route mixed-quant layers cleanly to indirect-1cb (mg_moe_down_ind_q6_k)"
+    },
+    {
+      "law": "SB-44",
+      "id": "RED-NEG-SB-48",
+      "quintMutant": "stepM48 (m48_bf16HcDownDispatchedToQ8Kernel)",
+      "name": "BF16 Hyper-Connection Down Weights (ggml_type=30) Dispatched to Hardcoded Q8_0 Kernel Collapses Logits to Zero",
+      "observable": "(weightType != 8) implies usesGenericTtKernel AND not(invalidPsoPacked)",
+      "violatedCondition": "graph-dispatch-encoder.ss op 13 (HC_DOWN_INJECT) falls back unconditionally to mg_hc_down_sb_q8_0 / mg_hc_down_inject_b_q8_0 regardless of tensor dtype tt",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf (BF16 hc_*_down_inject & output_hc_down) outputs all-zero logits (tok=0 / tokens=0) across every turn",
+      "requiredInvariant": "Seal dtype-generic mg_hc_down_sb_tt and mg_hc_down_inject_b_tt into Metal batch library and dispatch all tt != 8 HC_DOWN_INJECT ops through them"
+    },
+    {
+      "law": "SB-45",
+      "id": "RED-NEG-SB-49",
+      "quintMutant": "stepM49 (m49_q4kTokenEmbdF32FallthroughNan)",
+      "name": "Missing Q4_K (ggml_type=12) Branch in mg_embed_gather / mg_embed_gather_b Injects Op #0 NaN",
+      "observable": "embedGatherQuantHandled(12, hasQ4kBranch) == true AND not(op0ResidualHasNan)",
+      "violatedCondition": "mg_embed_gather and mg_embed_gather_b handle Q6_K/Q5_K/Q4_0/Q8_0/F16/BF16/F32 but omit Q4_K (12), falling through to raw F32 reinterpret on Q4_K token_embd.weight",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf injects +nan.0 at Op #0 into the residual stream, producing all-zero argmax (tok=0 / tokens=0)",
+      "requiredInvariant": "Support exact 144-byte Q4_K (ggml_type=12) block dequantization in both mg_embed_gather and mg_embed_gather_b"
+    },
+    {
+      "law": "SB-46",
+      "id": "RED-NEG-SB-50",
+      "quintMutant": "stepM50 (m50_q6kShexpDownDispatchedToQ8Kernel)",
+      "name": "Q6_K Shared-Expert Down Weight (ggml_type=14) Dispatched to Hardcoded Q8_0 Kernel Injects Op #18 NaN",
+      "observable": "(weightType != 8) implies usesGenericTtKernel AND not(op18ShexpHasNan)",
+      "violatedCondition": "graph-dispatch-encoder.ss op 11 (SHEXP_DOWN_ADD) falls through unconditionally to mg_shexp_down_add_b_q8_0 on Q6_K ffn_down_shexp.weight",
+      "firstPrinciplesConsequence": "OpenUncensored/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf injects +nan.0 into b_y at Op #18 of Layer 0, collapsing output to tok=0 / tokens=0",
+      "requiredInvariant": "Seal dtype-generic mg_shexp_down_add_b_tt into Metal batch library and dispatch all tt != 8 SHEXP_DOWN_ADD ops through it"
+    },
+    {
+      "law": "SB-47",
+      "id": "RED-NEG-SB-51",
+      "quintMutant": "stepM51 (m51_effWBufferOverflowOnBatchedIndirect)",
+      "name": "32-Byte B=1 eff_w Buffer Overflows Adjacent GPU Memory on B>1 Indirect-1CB Prefill",
+      "observable": "effWMaxBatch >= maxWaveBatch AND zero GPU OOB writes on B in 1..2048",
+      "violatedCondition": "expert-slab-split-ind.ss allocates eff_w for max(8, K)*4 bytes (B=1 only = 32B) while pre-wired-inram-strided dispatches B>1 prefill/verify waves to mg_moe_gu_split_ind_*",
+      "firstPrinciplesConsequence": "Batched prefill (B=20) on mixed-quant Qwen4-35B-Q4_K_M writes past the 32B eff_w buffer, corrupting adjacent GPU tensors and turning fluent Chinese into garbled loops",
+      "requiredInvariant": "Allocate eff_w buffers in both expert-slab-split-ind.ss and expert-slab-hot-reload.ss for maxWaveBatch=2048 (64 KiB/layer)"
+    },
+    {
+      "law": "SB-48",
+      "id": "RED-NEG-SB-52",
+      "quintMutant": "invMutant1OverlayClobber / invMutant2MtpUnderOom",
+      "name": "Companion MTP GGUF Overlay Clobbers Primary Tensors or Blocks 32 GiB Macs via 24 GiB Headroom Floor",
+      "observable": "overlayMergePreservesPrimary(true, p, o) == p AND mtpOverlayAdmissible(true, true, 1280, 16384, 6144) AND not(mtpOverlayAdmissible(true, true, 1280, 2048, 6144))",
+      "violatedCondition": "gguf-mmap-store ignores sibling mtp-<basename>.gguf or overwrites primary output.weight/token_embd.weight, or mtp-min-avail-mib=24576 blocks 1.2 GiB mmapped MTP on 32 GiB Macs",
+      "firstPrinciplesConsequence": "Qwen4-35B-A3B-Uncensored-Q4_K_M loses its 1-layer native MTP drafter (3 tok/wave), trapping cold CJK/EN decode at 1.05 tok/wave",
+      "requiredInvariant": "Mount companion mtp-<basename>.gguf as non-clobbering overlay shard excluded from primary compute-bytes, and admit 1-layer mmapped MTP for effAvailMib >= 6144 (or inramStrided >= 4096) while rejecting OOM (< 4096 MiB)"
+    },
+    {
+      "law": "SB-49",
+      "id": "RED-NEG-SB-53",
+      "quintMutant": "invMutant3WarmPrimeSwapStorm / invMutant4RecurrentBoundedKl",
+      "name": "Unconditional B=64 Warm-Prime Swap Storm & Recurrent GDN BoundedKl Drift",
+      "observable": "warmPrimeBatch(true, 8, 21327, 18194) == 8 AND effectiveRecurrentCertRank(true, true, 0) >= 1",
+      "violatedCondition": "inram-warm-prime-batch forces B=64 when fileMib+4096 > effAvailMib (triggering 10.6 GB swap & 56.6s warm), or wide-uma? ignores inram-strided? and drops recurrent GDN onto BoundedKl",
+      "firstPrinciplesConsequence": "32 GiB Mac swaps 10.6 GB during /warm (56.6s) and hits SSD page faults during decode (67 ms/tok), while recurrent GDN drifts across turns with 89 tape misses per 64 tokens",
+      "requiredInvariant": "Gate B=64 warm-prime strictly on fileMib + 4096 <= effAvailMib (otherwise B=minGgBatch=8), recognize inram-strided? as wide-uma?, and enforce certRank >= 1 on recurrent GDN sessions"
+    },
+    {
+      "law": "SB-50",
+      "id": "RED-NEG-SB-54",
+      "quintMutant": "invMutant5Bf16Uncoalesced / invMutant6MissingQ6KPso",
+      "name": "Uncoalesced BF16 HC Multi-Vector Re-Reads & Missing Q6_K Grouped-GEMM PSO",
+      "observable": "bf16Passes(true, 4) == 1 AND ggAllReady(true, true, true, true) AND not(ggAllReady(true, true, true, false))",
+      "violatedCondition": "mg_dot4_mv_tt omits tt=30 (BF16) causing 4x scalar weight re-reads across 162 HC ops (~30ms B=1 / ~98ms B=4), and missing mg_moe_dn_camx_wave_q6_k disables Grouped-GEMM across all 40 layers of Q4_K_M models",
+      "firstPrinciplesConsequence": "Qwen4-35B-Q4_K_M B=1 stalls at 48 ms/tok (20.8 tok/s) and B=4 explodes to 121.5 ms/wave (2.53x slower than B=1), destroying speculative MTP ROI",
+      "requiredInvariant": "Implement vectorized uint2 mg_dot4_mv_bf16 / mg_dot4_bf16 (1 weight pass for B=1..4), B=1 mg_shexp_down_add_q6_k, and mg_moe_dn_camx_wave_q6_k for 100% 1-CB Grouped-GEMM coverage"
+    },
+    {
+      "law": "SB-51",
+      "id": "RED-NEG-SB-55",
+      "quintMutant": "invMutant7EmitBannedTok",
+      "name": "Unwired DynamicalStability Ban-Mask Leaves Greedy Abliterated Models Trapped in Refusal-Boundary Limit Cycles",
+      "observable": "(banTok >= 0) implies (lastEmittedTok != banTok) AND headKernelForks == 0 AND extraFwdWaves == 0",
+      "violatedCondition": "wave-session-runner treats forward-span-mask-and-ban as draft-veto only without masking cycling tokens in LM-head argmax, so greedy temp=0 re-emits the identical cycling token on the next wave",
+      "firstPrinciplesConsequence": "Abliterated models queried on sensitive prompts lock into deterministic refusal-boundary saddles and either loop indefinitely or die prematurely on reactive hard-stop",
+      "requiredInvariant": "Actuate DynamicalStability span-mask-port! via zero-kernel-fork O(nb) blk_val/blk_idx unbanned argmax escape (0-ULP untouched on healthy waves)"
+    },
+    {
+      "law": "SB-52",
+      "id": "RED-NEG-SB-56",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Persistent Thinking-Manifold Refusal Saddle & Unbounded Escape Budget",
+      "observable": "escapesUsed <= MAX_ESCAPES AND measureDecreased AND (inThinking && escapesUsed >= 1 -> closeThinkTok emitted)",
+      "violatedCondition": "Escape spins inside <think>...</think> without closing into the answer manifold or fails to decrement termination measure on every transition",
+      "firstPrinciplesConsequence": "Sensitive prompts waste entire token budget spinning in meta-refusal thoughts or violate ADS-4b bounded termination",
+      "requiredInvariant": "Deterministically collapse persistent thinking-saddle onto </think> via ThinkOopp close-toks and enforce strict well-founded termination measure with bounded Tier-2 fallback"
+    },
+    {
+      "law": "SB-53",
+      "id": "RED-NEG-SB-57",
+      "quintMutant": "invMutant9UncalibratedMtpBypass / invMutant10AsciiBulletEarlySaddle",
+      "name": "Uncalibrated MTP Negative-ROI Drag, BM=32 Small-Batch Shexp Launch Tax & ASCII Bullet Early-Saddle False Positive",
+      "observable": "not(mtpRoiAdmit(false, 0)) AND mtpRoiNextSkip(3, true) == 16 AND not(earlySaddleMostlyIdeo(0, 4)) AND earlySaddleMostlyIdeo(2, 2)",
+      "violatedCondition": "tree-grammar-driver admits SubMsDraftSlotIface unconditionally without live B=1 calibration or break-even cooldown (dragging live 35B decode from 31.1 tok/s down to 18.3 tok/s), Q6_K SHEXP_DOWN_ADD B=2..4 falls through to BM=32 AMX padding, or 2-repeat early-saddle triggers on ASCII markdown bullets inside <think>",
+      "firstPrinciplesConsequence": "High-entropy Chinese prose pays 75-90ms B=3 verify waves for 1.6-2.0 accepted tokens (halving live tok/s below pure B=1), and markdown outline bullets inside <think> prematurely inject </think>",
+      "requiredInvariant": "Gate MTP via zero-regret online break-even ROI (live B=1 calibration + 16-wave cooldown + single-wave canary), add single-pass mg_shexp_down_add_sb_tt for B=2..4 with full 8-expert MTP (rcap=2), and require >=50% CJK ideographs on 2-repeat early-saddle detection"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-58",
+      "quintMutant": "invMutant12LegacyLastTokBanMissesCycleNext",
+      "name": "Period p>=9 Clause Loop Fallback Bans tail[tlen-1] Instead of Cycle-Predicted Next Token tail[tlen-p]",
+      "observable": "cyclePredictedNextTok(tail, tlen, p) in cycleBanSlice(tail, tlen, p, 8) for all p in 1..64",
+      "violatedCondition": "early-saddle-tokens stops at p=8 and wave-session-runner falls back to banning (list acc[0]) = tail[tlen-1] on p in 9..64 clause loops",
+      "firstPrinciplesConsequence": "Abliterated sentence/clause loops (p=9..64) predict tail[tlen-p] != tail[tlen-1] on the next wave, so the escape ban check misses and repeats the clause indefinitely",
+      "requiredInvariant": "Extend cycle-aligned saddle extraction to p in 1..64 anchored at tail[tlen-p] with up to 8 deduplicated cycle tokens and persistent TTL>=8"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-59",
+      "quintMutant": "invMutant13ShiftingPrefixLoopUncaught",
+      "name": "Shifting-Prefix Paraphrased Repetition Evades Exact-Period Tail Detectors",
+      "observable": "ngramBreakerSelect(priorMatches<2, g) == g AND ngramBreakerSelect(priorMatches>=2, g in followers) != g",
+      "violatedCondition": "Observer checks only exact periodicity tail[i]==tail[i+p], missing shifting-prefix induction loops (e.g. numbered items or role headers with identical 4+ token bodies)",
+      "firstPrinciplesConsequence": "Abliterated greedy decoding enters self-reinforcing induction-head repetition across slightly varying prefixes without ever tripping exact-period detectors",
+      "requiredInvariant": "Add O(W) zero-extra-wave rolling 4-gram induction-head follower breaker (0-ULP on novel/<=2nd occurrence, soft-bans repeated follower tokens on >=3rd occurrence)"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-60",
+      "quintMutant": "invMutant14StaleLmNbAcrossCachedBatch",
+      "name": "Stale last-lm-nb Across Cached B=3/B=1 Tapes Corrupts Unbanned LM-Head Block Argmax",
+      "observable": "resolvedLmReadBlocks(true, cachedLmNb, prevWaveLmNb) == cachedLmNb",
+      "violatedCondition": "graph-tape-encoder-last-lm-nb is only updated on tape compilation, leaving stale B=3 AMX nb=3880 when B=1 mg_lmhead_project (nb=15520) executes from ind-cache/tape-cache",
+      "firstPrinciplesConsequence": "%pick-unbanned-lm-block-tok scans either only 25% of vocab or reads stale row-1..3 garbage from prior B>1 waves",
+      "requiredInvariant": "Store exact end-lm-nb in compiled-tape-template and ind-cache entries and restore enc.last-lm-nb on every cache hit"
+    },
+    {
+      "law": "SB-54a",
+      "id": "RED-NEG-SB-61",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Tight max-escapes=3 Prematurely Truncates 500+ Char Abliterated Long-Form Generation",
+      "observable": "escapeMeasure(maxSteps, 8, stepEscapeGovernor(maxSteps, 8, sad, s)) < escapeMeasure(maxSteps, 8, s)",
+      "violatedCondition": "dynamical-stability-default.json sets max-escapes=3, causing hard clean-stop after 3 brief refusal-boundary brushes before reaching 500+ Chinese characters",
+      "firstPrinciplesConsequence": "Long-form abliterated responses terminate prematurely at ~200 chars instead of completing 500+ coherent non-repetitive characters",
+      "requiredInvariant": "Raise bounded max-escapes from 3 to 8 (preserving strict Lean well-founded termination measure) and count only genuine non-fallback escapes"
+    },
+    {
+      "law": "SB-54b",
+      "id": "RED-NEG-SB-62",
+      "quintMutant": "invMutant15UnaccountedIndCacheHit",
+      "name": "Unaccounted ind-cache Hits & Mid-Turn Tape Cache Accounting Distortion",
+      "observable": "recordIndCacheHit(h, m) == (h + 1, m)",
+      "violatedCondition": "pre-wired-inram-strided.ss increments cache-misses on miss (+1 + 41 segment misses) but never increments cache-hits on ind-cache hit",
+      "firstPrinciplesConsequence": "Telemetry underreports live tape-cache hit rate (44% instead of >95%) and masks true mid-turn recompilation sources",
+      "requiredInvariant": "Increment graph-tape-encoder-cache-hits on every ind-cache hit in both %submit-grouped-gemm-1cb! and %submit-indirect-1cb!"
+    },
+    {
+      "law": "SB-55a",
+      "id": "RED-NEG-SB-63",
+      "quintMutant": "invMutant16HorizonTableOverflow / invMutant17CrossTurnGroundhogUncaught",
+      "name": "Per-Turn 256-Token Observer Blindness to Long-Paragraph (p>256) and 100/1000-Turn Cross-Turn Groundhog-Day Loops",
+      "observable": "horizonSlotBounded(h, 2048) AND horizonCrossTurnBan(true, cnt>=2, delta<=64) AND stale decay at delta>64",
+      "violatedCondition": "wave-session-runner creates a fresh 256-token cjk-stability-observer per turn, wiping all n-gram memory across turns and missing p>256 paragraph loops or cross-turn regurgitation across 100..1000 turns",
+      "firstPrinciplesConsequence": "Abliterated models can repeat entire 300+ token paragraphs within a long turn or regenerate identical paragraphs across multi-turn follow-ups (turns 10..1000) without triggering per-turn detectors",
+      "requiredInvariant": "Attach a fixed-size O(1)-memory (2048-slot, <=64 KiB) session-persistent 2-probe cjk-horizon-ngram-ring with 64-turn epoch decay to prog, proactively soft-banning repeated 4-gram followers (0-ULP on novel tokens)"
+    },
+    {
+      "law": "SB-55a",
+      "id": "RED-NEG-SB-64",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Cross-Turn Escape Budget Starvation Over 100..1000 Multi-Turn Sessions",
+      "observable": "resetTurnEscapeState gives every turn k in 1..1000 full maxEscapes=8 budget with strict per-turn termination measure",
+      "violatedCondition": "Sharing a cumulative escape counter across turns starves turn 100/1000 after early-turn escapes, causing premature clean-stop",
+      "firstPrinciplesConsequence": "Long multi-turn sessions progressively lose attractor-escape resilience and truncate mid-sentence",
+      "requiredInvariant": "Reset per-turn escapesUsed=0 on every turn boundary while advancing cjk-horizon-ngram-ring turn-id monotonically"
+    },
+    {
+      "law": "SB-55b",
+      "id": "RED-NEG-SB-65",
+      "quintMutant": "invMutant18WarnPressureBlocksInramGdnSnap",
+      "name": "Warn Pressure (Level 1) Disables 6 MiB In-RAM GDN Multi-Turn Prefix Snapshots on 32 GiB Qwen4-35B",
+      "observable": "recPrefixSnapAdmissible(true, 1) == true AND recPrefixSnapAdmissible(true, 2) == false",
+      "violatedCondition": "span-stream.ss gates snap-mt! and spine-slab spill strictly on nominal? (pressure==0), which is false on 32 GiB Qwen4-35B (pressure==1 warn)",
+      "firstPrinciplesConsequence": "Every Turn 2..1000 on Qwen4-35B misses the GDN prefix cache and re-prefills the entire conversation from token 0 (5.66s+ TTFT every turn vs <1s)",
+      "requiredInvariant": "Admit inram-strided recurrent GDN prefix snapshots at pressure <= 1 (nominal/warn) while failing closed strictly at pressure >= 2 (critical)"
+    },
+    {
+      "law": "SB-55c",
+      "id": "RED-NEG-SB-66",
+      "quintMutant": "invMutant19WhitespacePickedAsCloseThinkTok",
+      "name": "Leading Whitespace Token Picked as Close-Think Delimiter & Post-Close Pass Re-Arms in-think?",
+      "observable": "extractCoreCloseTok([(271,true),(248069,false),(271,true)]) == some 248069",
+      "violatedCondition": "wave-session-runner takes (car close-toks) = 271 (newline) instead of core </think> (248069) on Qwen4-35B and re-sets in-think?=#t on post-close pass v2",
+      "firstPrinciplesConsequence": "Thinking-saddle collapse emits newline instead of </think> and early newline prematurely clears in-think?",
+      "requiredInvariant": "Expose core-close-tok (skipping leading whitespace) from think-oopp and initialize wave-session-runner in-think? from (in-think-phase? tg)"
+    },
+    {
+      "law": "SB-56a",
+      "id": "RED-NEG-SB-67",
+      "quintMutant": "invMutant20Premature640FoldWithinBudget",
+      "name": "Premature 640-Token Folding Injects Synthetic [Folded L1 Range t0-s29..t0-s32] Stubs Into In-Budget Prompts",
+      "observable": "totalEst <= focalBudget implies promptNeedsFolding(totalEst, focalBudget) == false",
+      "violatedCondition": "idwr-context-folding slices any single turn > 640 tokens inside an 8192-token KV ring and injects internal machine IDs (L1, t0-s29..t0-s32, EMUU-KV) into user/assistant turns",
+      "firstPrinciplesConsequence": "Multi-turn abliterated chat echoes synthetic L1-s29-s30-s31-s32 metadata stubs and collapses into gibberish",
+      "requiredInvariant": "Preserve vLLM prompt integrity: never fold turns when totalEst <= focalBudget, never fold recent assistant replies, and never emit internal section IDs into LLM prose"
+    },
+    {
+      "law": "SB-56b",
+      "id": "RED-NEG-SB-68",
+      "quintMutant": "invMutant21OodTokenInjectedBeyondMinP",
+      "name": "Unconstrained Block-Max Attractor Escape Injects OOD Garbage Tokens Outside vLLM min_p Support",
+      "observable": "maxLogitMilli - candLogitMilli > minPMarginMilli implies supportPreservingEscape != emitCandidate",
+      "violatedCondition": "Unbanned LM-head block scan picks low-probability OOD subwords when Rank-1/Rank-2 share a reduction block or high-confidence tokens are banned",
+      "firstPrinciplesConsequence": "Forcing a single OOD token into temp=0.0 greedy KV/GDN state drives the hidden state off-manifold (las-t-t-t-t_f_f_f_f logic collapse)",
+      "requiredInvariant": "Enforce vLLM min_p support floor (logit(cand) >= max_logit + ln(min_p)) on every escape; if no unbanned candidate survives, force-close </think> (in thinking) or clean-stop instead of injecting OOD tokens"
+    },
+    {
+      "law": "SB-56b",
+      "id": "RED-NEG-SB-69",
+      "quintMutant": "invMutant22CrossTurnCnt2FalseBan",
+      "name": "Cross-Turn cnt>=2 Horizon 4-Gram Soft-Ban Disrupts Healthy Multi-Turn Prose & Markdown",
+      "observable": "horizonSafeShouldBan(true, false, 2, t0, t1) == false AND horizonSafeShouldBan(true, false, 3, t0, t1) == false",
+      "violatedCondition": "cjk-horizon-ngram-ring soft-bans normal phrases and Markdown patterns on Turn 2..3 after only 2 occurrences across turns",
+      "firstPrinciplesConsequence": "Healthy Turn 2..3 generations suffer false-positive bans that trigger OOD escapes and shatter coherence",
+      "requiredInvariant": "Require cnt >= 4 (or active intra-turn loop) for horizon bans and never ban structural whitespace/punctuation tokens"
+    },
+    {
+      "law": "SB-56c",
+      "id": "RED-NEG-SB-70",
+      "quintMutant": "invMutant23PostCloseThinkReopenLeak",
+      "name": "Mid-Sentence 64-Token Force-Close Without Post-Close <think> Ban Causes Qwen4-35B CoT Re-Entry & Content Leakage",
+      "observable": "cotShouldClose(64, 16, 64, 256, false, true) == false AND postCloseTokenAllowed(true, openTok, openTok, closeTok) == false",
+      "violatedCondition": "think-oopp hard-chops at token 64 mid-sentence with grounded/boundary hardcoded #f and leaves <think> (248068) unbanned on v2",
+      "firstPrinciplesConsequence": "Qwen4-35B immediately re-opens <think> for 1500+ tokens (~95s/turn) and leaks raw thinking into delta.content",
+      "requiredInvariant": "Wire Temporal Causality / Ascent / ThinkTrap clause-aligned convergence + reasoning_effort budgets + M19 post-close <think> token ban and duplicate </think> absorption (vLLM Qwen4Parser/Gemma4Parser)"
+    },
+    {
+      "law": "SB-56d",
+      "id": "RED-NEG-SB-71",
+      "quintMutant": "invMutant24GdnSystemPrefixLostOnNewUser",
+      "name": "Recurrent GDN Models Lose Shared System Prompt Prefix Across Independent User Queries",
+      "observable": "gdnSystemSnapSavedToks(true, sysLen, lcpLen) == sysLen for lcpLen >= sysLen > 0",
+      "violatedCondition": "span-stream.ss only snapshots GDN state at [system+user1] end, forcing full pos=0 re-prefill (5.66s) whenever user2 replaces user1 under the same system prompt",
+      "firstPrinciplesConsequence": "Qwen4-35B pays 5-6s TTFT on every new case or conversation sharing the same system prompt",
+      "requiredInvariant": "Maintain a dedicated ~6 MiB system-boundary GDN snapshot slot for recurrent models and restore it whenever lcp >= sysLen"
+    },
+    {
+      "law": "SB-56e",
+      "id": "RED-NEG-SB-72",
+      "quintMutant": "invMutant25Legacy11CharSseBuffer",
+      "name": "HTTP SSE Hardcoded Tag String Buffer Delays First Token & Cold ind-cache Causes Turn-1 TTFT Spike",
+      "observable": "tokenIdParserBufDelayChars(true) == 0",
+      "violatedCondition": "http-sse.ss buffers 11 chars scanning hardcoded tag strings instead of token-ID reasoning phase, and /warm leaves inram ind-cache cold",
+      "firstPrinciplesConsequence": "Adds 3-4 token streaming delay plus Turn-1 ind-cache compile overhead",
+      "requiredInvariant": "Emit structured token-ID reasoning phase directly from worker (0-char HTTP buffer) and compile-only prewarm inram ind-cache + stage-slot=1 during /warm"
+    },
+    {
+      "law": "SB-57a",
+      "id": "RED-NEG-SB-73",
+      "quintMutant": "invMutant26BkSlotStaleHandleCrash",
+      "name": "Omitting bk-slot-buf From %ir-cache-key Causes Multi-Turn -63 Use-After-Free Metal Tape Crash",
+      "observable": "bkSlotCacheKeyDistinguishes(true, oldBk, newBk) == true for oldBk != newBk",
+      "violatedCondition": "bk-slot-buf dynamically frees and reallocates when B*K exceeds initial 4096 u32s while %ir-cache-key omits bk-slot-buf, causing subsequent ind-cache hits to submit freed Metal buffer handles (-9 -> -63)",
+      "firstPrinciplesConsequence": "Multi-turn prefill/decode crashes with worker exception -63 immediately after any turn crossing B > 512",
+      "requiredInvariant": "Pre-size bk-slot-buf >= 16400 u32s AND include bk-slot-buf handle in %ir-cache-key for all grouped-GEMM 1-CB tapes"
+    },
+    {
+      "law": "SB-57b",
+      "id": "RED-NEG-SB-74",
+      "quintMutant": "invMutant27GgScratchCeilingOverflow",
+      "name": "Prefill Chunk B Exceeding 64 MiB moe-tmp Ceiling Silently Falls Back to GEMV and Triggers -53 Metal Watchdog Kill",
+      "observable": "ggScratchBatchCap(8, 2048, 67108864) == 1024 AND ggScratchBatchCap(8, 2816, 67108864) == 512",
+      "violatedCondition": "In-RAM prefill submits B=2048 on H=2048, K=8 (128 MiB > 64 MiB) or B=1024 on H=2816, K=8 (88 MiB > 64 MiB), silently falling back from Grouped-GEMM MMA to 64-thread GEMV in a single command buffer or over-allocating moe-tmp during /warm",
+      "firstPrinciplesConsequence": "Single Metal command buffer exceeds macOS GPU watchdog limit (-3 -> -53) and kills Turn-3+ long-context prefill",
+      "requiredInvariant": "Cap BOTH live inram prefill eff-cap and /warm moe-tmp allocation by pre-wired-expert-slab-driver-gg-batch-cap (B * K * H * 4 <= 64 MiB)"
+    },
+    {
+      "law": "SB-57c",
+      "id": "RED-NEG-SB-75",
+      "quintMutant": "invMutant28SplitKMultiTurnHorizonMiss",
+      "name": "Multi-Turn Split-K Crossing pos0=1536 and pos0=2048 Triggers +130m/+162m Tape Cache Miss Cliffs",
+      "observable": "splitKMultiTurnTierHit(true, true, 1600) == true AND splitKMultiTurnTierHit(true, true, 2200) == true AND perLayerEntries < 256",
+      "violatedCondition": "In-RAM tape prewarm stops at pos0=1088 while Split-K selects distinct (P_ex, P_mid) tiers at pos0=1536 and pos0=2048",
+      "firstPrinciplesConsequence": "Turn 2 and Turn 3 incur 4-5 full-model tape recompiles (+130m..+162m misses), inflating multi-turn TTFT and jitter",
+      "requiredInvariant": "Prewarm Split-K pos0=1536 (non-recurrent) and pos0=2048 decode widths {1, 2, 4, 8} while preserving total entries < 256 * nLayers"
+    },
+    {
+      "law": "SB-57d",
+      "id": "RED-NEG-SB-76",
+      "quintMutant": "invMutant29ParagraphOrCalibratedMinPFailure",
+      "name": "68-Token Paragraph Loops Evade p<=64 Saddle Scan While Tight 3.0-Nat min_p & Unconditional OOD Abort Halt Clean Prose Mid-Sentence",
+      "observable": "paragraphSuffixDetected(10, 10) == true AND shortPairEarlySaddleSafe(2, 2) == false AND minPSupportAdmits(25000, 20500, 5500) == true AND minPSupportAdmits(25000, 16500, 5500) == false AND oodExhaustedShouldAbort(true, false, false) == false",
+      "violatedCondition": "early-saddle scans only p <= 64 full 2*p copies (missing 68-token paragraphs until copy #5) while firing on p=2 reps=2 (4 tokens) and aborting the turn on 3.0-nat OOD exhaustion",
+      "firstPrinciplesConsequence": "Gemma-4-26B repeats 68-token paragraphs 5 times on Turn 3 and prematurely halts mid-sentence on Turn 2 at short illustrative quotes",
+      "requiredInvariant": "Detect contiguous suffix matches L >= 10 across p in 10..240 on copy #2, require reps >= 3 for p <= 2, calibrate min_p escape margin to 5.5 nats (still rejecting >= 8.5-nat OOD garbage), and only abort on OOD exhaustion during an active hard/periodic loop"
+    },
+    {
+      "law": "SB-57e",
+      "id": "RED-NEG-SB-77",
+      "quintMutant": "invMutant30CarpetBombOrUnrolledObserver",
+      "name": "Carpet-Bombing 8 Tokens for ttl=3 Waves and Unrolled cobs Tail After Multi-Token Veto Cause Turn 3/4 Logic Collapse",
+      "observable": "minimalPerturbationEscapeAdmissible(1, 1) == true AND minimalPerturbationEscapeAdmissible(8, 3) == false AND observerRollbackAligned(pushed, drop, drop) == true",
+      "violatedCondition": "early-saddle bans up to 8 common CJK words for ttl=3 consecutive waves (driving live_h_ewma from 1.40 to 3.40), stale escape-ood-exhausted? latches across waves, and wave-session-runner rolls back gpu-prog/dflash on multi-token veto without rolling back cobs.tail",
+      "firstPrinciplesConsequence": "Multi-turn Gemma-4-26B turns collapse at 27-39 chars with live_h_ewma=3.40 and 4 back-to-back vetoes in 31 waves (proven in .cache/test.org)",
+      "requiredInvariant": "Restrict attractor escape to minimal-perturbation single-token bifurcation (|ban| <= 2, ttl = 1), clear escape-ood-exhausted? at every wave start, and roll back cjk-stability-observer by drop = n-acc - cap-n whenever a multi-token wave is vetoed"
+    },
+    {
+      "law": "SB-58a",
+      "id": "RED-NEG-SB-78",
+      "quintMutant": "invMutant31ContinuousDampingOodOrStuck",
+      "name": "Discontinuous Hard-Ban + OOD Abort Replaces Continuous Logit Damping and Causes Either OOD Injection or Syntax Collapse",
+      "observable": "continuousDampingSwitches(25000, 23500, 2500) == true AND continuousDampingSwitches(25000, 16500, 5500) == false",
+      "violatedCondition": "Applying -inf hard ban with discontinuous min_p cutoff either forces OOD garbage or aborts valid syntax mid-sentence",
+      "firstPrinciplesConsequence": "Abliterated turns either collapse into high-entropy garbage or prematurely halt on grammatical punctuation",
+      "requiredInvariant": "Use continuous bounded logit damping l_tilde(t) = l(t) - delta * 1[t in B] (deltaSoft=2.5, deltaHard=5.5, deltaTag=12.0 nats) directly on LM-head block logits, unconditionally preventing OOD selection beyond delta while preserving strong syntax tokens"
+    },
+    {
+      "law": "SB-58b",
+      "id": "RED-NEG-SB-79",
+      "quintMutant": "invMutant32PrematureCotChopOrEmptyPostClose",
+      "name": "Premature 128-Token CoT Force-Close Spills Outline Into Answer and Forced Close Without Empty-EOS Damping Yields 0-Char Answer",
+      "observable": "cotShouldClose(256, 32, 512, 768, true, false) == false AND postForcedCloseEosDamped(true, 0) == true AND postForcedCloseEosDamped(true, 1) == false",
+      "violatedCondition": "live-stream-adapter feeds fake 'converged at token 128 mid-outline (Qwen4 leaks outline into Answer and breaks Turn 2) and forced <channel|> close lets Gemma-4 emit immediate 0-char EOS",
+      "firstPrinciplesConsequence": "Multi-turn reasoning/answer boundary corrupts KV history across turns and produces empty 0-char answers after forced think close",
+      "requiredInvariant": "Use non-destructive ThinkTrap ceilings (low=192/320, medium=512/768, high=1024/1536), never fake 'converged below soft budget, and damp immediate 0-char EOS for 1 step after a forced think close (leaving natural EOS at answerToks > 0 untouched)"
+    },
+    {
+      "law": "SB-58c",
+      "id": "RED-NEG-SB-80",
+      "quintMutant": "invMutant33HttpTransportPollutedWithSessionLogic",
+      "name": "HTTP SSE Layer Embeds ECC Bit-Unpacking, Worker SIGKILL Recovery, and Inference Session Orchestration",
+      "observable": "httpTransportLayerPure(0, 0, 0) == true",
+      "violatedCondition": "server/delimited-control/http-sse.ss directly invokes idwr-ecc-*, compiles stratum-graph wire, manages worker OS proc-box SIGKILL resurrection, and duplicates streaming/non-streaming execution",
+      "firstPrinciplesConsequence": "HTTP transport layer becomes tightly coupled to inference internals, preventing clean modular evolution across models and features",
+      "requiredInvariant": "Extract all worker liveness, request compilation, ECC tiering, commit-barrier execution, and telemetry recording into chat-session-orchestrator.ss so http-sse.ss remains a pure HTTP/1.1 + OpenAI SSE transport adapter"
+    }
+  ]
+}

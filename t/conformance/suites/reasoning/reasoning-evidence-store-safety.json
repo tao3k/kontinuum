@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evidence-store-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evidence_store_safety_spec.qnt",
+  "main": "reasoning_evidence_store_safety_spec",
+  "sources": [
+    "reasoning/evidence/store.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "lanes-4-and-bypass-corner",
+      "predicate": "provenanceLaneCount == 4 and not(badSealOrBypassObserved) and evidenceStoreSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-seal-or-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-seal-or-bypass",
+      "traceFile": "dev/proofs/attacks/reasoning-evidence-store-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

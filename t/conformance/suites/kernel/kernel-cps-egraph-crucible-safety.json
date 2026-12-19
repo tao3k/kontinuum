@@ -1,0 +1,36 @@
+{
+  "name": "kernel-cps-egraph-crucible-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_cps_egraph_crucible_safety_spec.qnt",
+  "main": "kernel_cps_egraph_crucible_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/cps-egraph-silicon-crucible.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (chosenH % 32 != 0 or chosenF % 32 != 0 or chosenCf % 32 != 0 or chosenCf > chosenF or chosenSb > 32768) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "fused-egraph-pareto-corner",
+      "predicate": "hiddenDim == 2048 and ffnDim == 2048 and chunkF == 1024 and nWarps == 16 and sramBytes == 20512 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-q4-or-sram-ovr",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-q4-or-sram-ovr",
+      "traceFile": "dev/proofs/attacks/kernel-cps-egraph-crucible-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

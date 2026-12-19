@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-zerocopy-head-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_zerocopy_head_safety_spec.qnt",
+  "main": "server_idwr_mesh_zerocopy_head_safety_spec",
+  "sources": [
+    "server/idwr-mesh/zerocopy-head-and-breath.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (wt < 1 or tm < 1 or ts < 0 or not(ho)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "wave-tile-and-breathe-corner",
+      "predicate": "waveTokens == 64 and tileMb == 256 and targetSlots == 128 and headOpen and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-oob-stride-or-closed-head",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "oob-stride-or-closed-head",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-zerocopy-head-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

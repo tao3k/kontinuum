@@ -1,0 +1,16 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import (only-in :clan/poo/object .def .o object?))
+(export FeatureExports EnableFeature)
+
+(def FeatureExports
+  (.o (feature := 'host-simd-fabric)
+      (owner-module := 'idwr-mesh)
+      (requirement-id := "REQ-IDWR-23")
+      (summary := "Zero-shader 1-CB & double-banked sliding-window Metal 3 AMX MoE")))
+
+(def (EnableFeature (inherited :~ object?))
+  (.o (:: self inherited)
+      (host-simd-fabric := FeatureExports)))

@@ -1,0 +1,36 @@
+{
+  "name": "server-delta-strata-timeline-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_delta_strata_timeline_safety_spec.qnt",
+  "main": "server_delta_strata_timeline_safety_spec",
+  "sources": [
+    "server/delta-strata/timeline-binding.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (not(admitted) or not(ready) or not(fieldsOk) or not(safePath) or code != 200) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "post-lut-and-path-corner",
+      "predicate": "routeAdmitted and timelineReady and fieldsValid and pathSafe and statusCode == 200 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dotdot-or-no-tl",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dotdot-or-no-tl",
+      "traceFile": "dev/proofs/attacks/server-delta-strata-timeline-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

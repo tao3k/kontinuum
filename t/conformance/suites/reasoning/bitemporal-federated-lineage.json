@@ -1,0 +1,34 @@
+{
+  "name": "bitemporal-federated-lineage",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "bitemporal_evidence_lineage_audit_mesh_quota_spec",
+  "sources": [
+    "reasoning/lineage/federated-lineage.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/lineage/federated-lineage-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "bitemporal-lineage-audit-and-quota-corner",
+      "predicate": "rt46_epoch >= 2 and rt48_active_gen >= 1 and rt51_used_bytes >= 1024",
+      "mode": "reach",
+      "maxSamples": 800,
+      "maxSteps": 30
+    },
+    {
+      "name": "bitemporal-lineage-audit-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "federated-lineage-tampered-digest-and-frozen-slot-counterexample"
+    }
+  ]
+}

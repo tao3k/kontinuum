@@ -1,0 +1,36 @@
+{
+  "name": "looped-depth-config-and-slot-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/looped_depth_config_and_slot_safety_spec.qnt",
+  "main": "looped_depth_config_and_slot_safety_spec",
+  "sources": [
+    "models/looped-depth/objects.ss"
+  ],
+  "fault": {
+    "anchor": "slotCollisions' = if (ce > nl or ap > mp) slotCollisions + 1 else slotCollisions,",
+    "mutant": "slotCollisions' = slotCollisions + 1,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "four-pass-watermark-escalation-and-slot-corner",
+      "predicate": "maxPasses == 4 and watermark == 4 and totalSlots == 112 and slotCollisions == 0 and invalidRejects >= 1",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-slot-collision-or-invalid-looped-config",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "negative-hadamard-or-nonfinite-omega-admit",
+      "traceFile": "dev/proofs/attacks/looped-depth-config-and-slot-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

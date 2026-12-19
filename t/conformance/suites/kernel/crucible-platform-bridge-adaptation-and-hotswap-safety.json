@@ -1,0 +1,36 @@
+{
+  "name": "crucible-platform-bridge-adaptation-and-hotswap-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/crucible_platform_bridge_adaptation_and_hotswap_safety_spec.qnt",
+  "main": "crucible_platform_bridge_adaptation_and_hotswap_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/platform-bridge.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (wu < 0 or ti < 1 or jp < 0 or jp > 100 or wid < 1 or kv < 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "crucible-bridge-overlay-and-quiescent-hotswap-corner",
+      "predicate": "reportAdmitted and warmupIters == 0 and timedIters == 3 and jitterPct == 100 and weightsId == 2 and kvToks == 4096 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-report-crash-nan-cal-or-jitter-overflow-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "invalid-report-crash-nonpos-iters-or-jitter-overflow-bypass",
+      "traceFile": "dev/proofs/attacks/crucible-platform-bridge-adaptation-and-hotswap-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

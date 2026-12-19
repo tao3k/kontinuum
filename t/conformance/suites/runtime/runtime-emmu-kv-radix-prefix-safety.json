@@ -1,0 +1,36 @@
+{
+  "name": "runtime-emmu-kv-radix-prefix-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_emmu_kv_radix_prefix_safety_spec.qnt",
+  "main": "runtime_emmu_kv_radix_prefix_safety_spec",
+  "sources": [
+    "runtime/emmu-kv/radix-prefix-cache.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (cap <= 0 or live < 0 or live > cap or pinned < 0 or pinned > live or not(isOpen) or not(u64Ok)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "pin-ttl-and-evict-corner",
+      "predicate": "capacity == 4 and liveEntries == 4 and pinnedEntries == 2 and cacheOpen and u64Valid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-closed-or-bad-u64",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "closed-or-bad-u64",
+      "traceFile": "dev/proofs/attacks/runtime-emmu-kv-radix-prefix-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

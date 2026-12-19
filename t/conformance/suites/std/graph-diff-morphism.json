@@ -1,0 +1,32 @@
+{
+  "name": "graph-diff-morphism",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "non_autoregressive_graph_diff_morphism_spec",
+  "sources": [
+    "std/algorithms/graph-diff-morphism.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/std-wave-twenty-graph-diff-morphism-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "committed-morphism-corner",
+      "predicate": "totalCommittedOps >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "graph-morphism-safety",
+      "predicate": "invAllSafety"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "graph-diff-overlapping-write-conflict"
+    }
+  ]
+}

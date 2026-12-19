@@ -1,0 +1,10 @@
+{
+  "attackName": "genuine-low-ram-or-swap-at-birth",
+  "description": "Fail-closed birth gate: genuine low RAM (avail=2000 < r-trip=3046), active swapout (128 >= 64), or kernel-pressure-level=2 MUST still trip the brand-new breaker to 'open even with birth burn exclusion.",
+  "mode": "live-breaker-birth-crisis",
+  "totalRamMib": 32768,
+  "lowAvailMib": 2000,
+  "healthyAvailMib": 12000,
+  "swapoutCrisis": 128,
+  "kernelCritLevel": 2
+}

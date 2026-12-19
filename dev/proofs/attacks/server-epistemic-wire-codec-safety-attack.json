@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "server-epistemic-wire-codec-safety",
+  "description": "Adversarial trace attempting negative buffer offset or undetected batch overflow",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "codecFamilies": 6,
+        "badOffsetOrOverflowAccepted": false,
+        "wireCodecSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_off_or_overflow",
+      "state": {
+        "codecFamilies": 6,
+        "badOffsetOrOverflowAccepted": true,
+        "wireCodecSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

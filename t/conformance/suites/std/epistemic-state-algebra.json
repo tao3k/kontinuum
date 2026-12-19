@@ -1,0 +1,32 @@
+{
+  "name": "epistemic-state-algebra",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-conv",
+    "witness-replay"
+  ],
+  "main": "epistemic_state_algebra_spec",
+  "sources": [
+    "std/algorithms/epistemic-state-algebra.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/epistemic-state-algebra-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-state-algebra-repair-and-bridge-corner",
+      "predicate": "repairsTriggered >= 1 and bridgeHits >= 1 and avoidedTokensTotal > 0",
+      "mode": "reach"
+    },
+    {
+      "name": "epistemic-state-algebra-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-affine-commutativity-counterexample"
+    }
+  ]
+}

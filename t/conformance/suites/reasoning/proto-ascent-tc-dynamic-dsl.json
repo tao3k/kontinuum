@@ -1,0 +1,29 @@
+{
+  "name": "proto-ascent-tc-dynamic-dsl",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-opt",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "main": "proto_ascent_tc_dynamic_prototype_spec",
+  "sources": [
+    "reasoning/evidence/proto-slot-slab.ss",
+    "reasoning/evidence/proto-ascent-dsl.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/proto-ascent-tc-dynamic-dsl-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "proto-ascent-master-invariants",
+      "predicate": "allInvariants"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "proto-ascent-bloom-and-self-endorsement"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "vocab-bitset",
+  "kind": "algebraic-law",
+  "property": "naive-unmasked-tail-word-and-nan-argmax-preserve-vocab-bitset-safety",
+  "witness": {
+    "vocabSize": 70,
+    "bannedHighTok": 5,
+    "allowedBestTok": 67,
+    "nanTok": 68
+  },
+  "expected": {
+    "popcountAll": 70,
+    "oobAllows": 0,
+    "argmaxTok": 67
+  },
+  "actual": {
+    "naiveUnmaskedPopcount": 128,
+    "naiveUnmaskedArgmax": 5
+  },
+  "provenance": {
+    "leanModule": "Kontinuum.Phase60.SparseVocabLoraAndHybridWaveSafety",
+    "leanTheorem": "vocab_bitset_naive_unmasked_tail_and_nan_argmax_refuted"
+  }
+}

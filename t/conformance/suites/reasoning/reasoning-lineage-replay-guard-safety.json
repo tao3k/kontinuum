@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-lineage-replay-guard-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_lineage_replay_guard_safety_spec.qnt",
+  "main": "reasoning_lineage_replay_guard_safety_spec",
+  "sources": [
+    "reasoning/evolution/lineage-replay-guard.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "invs-10-and-chain-corner",
+      "predicate": "sealedInvariantCount == 10 and not(submarginOrRewriteAdmitted) and lineageReplayGuardSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-submargin-or-rewrite",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "submargin-or-rewrite",
+      "traceFile": "dev/proofs/attacks/reasoning-lineage-replay-guard-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

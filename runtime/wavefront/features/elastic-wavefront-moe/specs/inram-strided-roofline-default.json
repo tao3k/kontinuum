@@ -1,0 +1,8 @@
+{
+  "policy-id": "wavefront-inram-strided-roofline",
+  "inram-max-file-ram-pct": 70,
+  "min-prefill-1cb-batch": 16,
+  "min-verify-grouped-gemm-batch": 8,
+  "prefill-chunk-target": 512,
+  "max-moe-tmp-mib": 64
+}

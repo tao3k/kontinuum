@@ -1,0 +1,36 @@
+{
+  "name": "compiler-graph-ir-interface-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_graph_ir_interface_safety_spec.qnt",
+  "main": "compiler_graph_ir_interface_safety_spec",
+  "sources": [
+    "compiler/graph-ir/interface.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effUnk) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "exports-33-and-lut-corner",
+      "predicate": "exportCount == 33 and tagCount == 5 and not(unknownQuery) and interfaceSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-unk-export-or-tag",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "unk-export-or-tag",
+      "traceFile": "dev/proofs/attacks/compiler-graph-ir-interface-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

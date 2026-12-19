@@ -1,0 +1,18 @@
+{
+  "schema-version": "1.0",
+  "watch-id": "k8s-gie-health-rebalance-v1",
+  "extends": "kontinuum-emmu-v1",
+  "rebalance-strategy": "skew-aware-least-loaded",
+  "sweep-endpoint": "/admin/cluster/health/sweep",
+  "rebalance-endpoint": "/admin/cluster/rebalance",
+  "watch-load-endpoint": "/admin/cluster/health-rebalance/load",
+  "evict-endpoint": "/v1/cluster/state/evict",
+  "watch-interval-ms": 5000,
+  "unhealthy-threshold": 2,
+  "recovery-threshold": 1,
+  "skew-threshold": 2,
+  "max-rebalance-moves": 64,
+  "forbid-quarantine-last-healthy": true,
+  "require-envelope-seal": true,
+  "emmu-native-only": true
+}

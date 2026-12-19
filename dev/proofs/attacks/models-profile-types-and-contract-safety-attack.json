@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "models-profile-types-and-contract-safety",
+  "name": "empty-profile-id-empty-bindings-or-traversal-pat-bypass",
+  "depth": 2,
+  "initial": {
+    "profileIdLen": 7,
+    "bindingCount": 1,
+    "ffnCode": 1,
+    "backendCode": 2,
+    "regimeCode": 1,
+    "patternsSafe": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "validateModelProfileStep",
+      "state": {
+        "profileIdLen": 16,
+        "bindingCount": 32,
+        "ffnCode": 2,
+        "backendCode": 3,
+        "regimeCode": 3,
+        "patternsSafe": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_empty_id_or_unsafe_pattern",
+      "state": {
+        "profileIdLen": 0,
+        "bindingCount": 0,
+        "ffnCode": 9,
+        "backendCode": 9,
+        "regimeCode": 9,
+        "patternsSafe": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

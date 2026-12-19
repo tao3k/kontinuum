@@ -1,0 +1,36 @@
+{
+  "name": "reasoning-evolution-prefix-directory-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/reasoning_evolution_prefix_directory_safety_spec.qnt",
+  "main": "reasoning_evolution_prefix_directory_safety_spec",
+  "sources": [
+    "reasoning/evolution/prefix-directory.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "prefix-hit-and-drop-containment-corner",
+      "predicate": "fanoutLimit >= 1 and fanoutLimit <= 8 and lookupHits >= 1 and quarantineDrops >= 1 and crossTenantDrops >= 1 and directorySealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-tenant-or-sovereign-leak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-tenant-or-defederated-prefix-escape",
+      "traceFile": "dev/proofs/attacks/reasoning-evolution-prefix-directory-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

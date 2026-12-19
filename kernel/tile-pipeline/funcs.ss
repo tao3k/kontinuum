@@ -6,7 +6,7 @@
 ;;; (Gerbil v0.19 typed MOP + POO Flow / Yuanxu functional kernel style).
 
 (import "./types.ss"
-        :tao3k/kontinuum/csrc/ffi)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 (export device->code
         effect->code
         task-rows-of
@@ -96,4 +96,4 @@
 
 (def (elapsed-us-since (t0 : :real))
   => :integer
-  (:- (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))) :integer))
+  (:- (max 1 (inexact->exact (round (* (- (host-clock-now-s) t0) 1000000.0)))) :integer))

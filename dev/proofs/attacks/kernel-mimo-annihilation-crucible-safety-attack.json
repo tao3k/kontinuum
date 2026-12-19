@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-mimo-annihilation-crucible-safety",
+  "description": "Adversarial trace attempting unaligned MIMO/RMSNorm shape or non-divisible GQA head count admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "kernelCount": 12,
+        "badShapeOrGqaModAdmitted": false,
+        "crucibleSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_shape_or_gqa_mod",
+      "state": {
+        "kernelCount": 12,
+        "badShapeOrGqaModAdmitted": true,
+        "crucibleSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

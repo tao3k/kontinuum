@@ -1,0 +1,36 @@
+{
+  "name": "dfa-compiler-schema-and-nfa-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/dfa_compiler_schema_and_nfa_safety_spec.qnt",
+  "main": "dfa_compiler_schema_and_nfa_safety_spec",
+  "sources": [
+    "compiler/contract-decoder/dfa-compiler.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeCompile' = if (rejectedCount < 0) true else unsafeCompile,",
+    "mutant": "unsafeCompile' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "bounded-schema-and-live-dfa-corner",
+      "predicate": "compiledCount >= 2 and rejectedCount >= 2 and lastDepth >= 1 and lastStateCount >= 16",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-empty-enum-or-oob-byte-range-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "empty-enum-negative-length-or-oob-byte-range-bypass",
+      "traceFile": "dev/proofs/attacks/dfa-compiler-schema-and-nfa-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

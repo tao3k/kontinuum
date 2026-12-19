@@ -16,11 +16,21 @@
 ;;; conformance at every decode step with ZERO new `/v1/*` routes.
 
 (import :std/encoding/json
-        "./dfa-compiler.ss")
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim)
+        "./dfa-compiler.ss" :std/sync/atomic)
 
 (export (struct-out tool-call-spec)
         parse-openai-tools-spec
-        extract-openai-tool-calls)
+        extract-openai-tool-calls tool-call-compiler-fault-count reset-tool-call-compiler-fault-count!)
+(def *tool-call-compiler-fault-count* (make-atomic-fxbox 0))
+(def (tool-call-compiler-fault-count) => :fixnum
+  (atomic-fxbox-ref *tool-call-compiler-fault-count* (memory-order acquire)))
+(def (reset-tool-call-compiler-fault-count!) => :void
+  (atomic-fxbox-set! *tool-call-compiler-fault-count* 0 (memory-order release))
+  (void))
+(def (%tool-call-compiler-record-fault-false! _e) => :boolean
+  (atomic-fxbox-fetch-add! *tool-call-compiler-fault-count* 1 (memory-order acquire-release))
+  #f)
 
 (def %tc-json-read-opts
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
@@ -40,7 +50,7 @@
       (if (void? v) #f v))
     #f))
 
-(def (build-single-tool-call-schema (fname : :string) (params-schema : :t))
+(def (build-single-tool-call-schema (fname : :string) params-schema)
   (let* ((args-s (if (hash-table? params-schema)
                    params-schema
                    (hash ("type" "object"))))
@@ -109,11 +119,19 @@
                          (error "unsupported tool type (expected \"function\")" ttype))
                        (unless (and (string? fname) (fx> (string-length fname) 0))
                          (error "tool function.name must be a non-empty string"))
+                       (when (and params (not (void? params)) (not (hash-table? params)))
+                         (error "tool function.parameters must be a JSON object" fname params))
                        (list fname
                              (if (string? desc) desc "")
                              (if (hash-table? params) params (hash ("type" "object"))))))
                    tools-raw))
-             (names (map car fn-defs))
+             (names (let lp ((xs fn-defs) (seen '()))
+                      (if (null? xs)
+                        (reverse seen)
+                        (let ((nm (caar xs)))
+                          (when (member nm seen)
+                            (error "duplicate tool function.name" nm))
+                          (lp (cdr xs) (cons nm seen))))))
              (mode-and-forced
               (cond
                ((or (not tc-raw) (void? tc-raw) (equal? tc-raw "auto"))
@@ -136,7 +154,12 @@
                 (error "invalid tool_choice (expected none, auto, required, or function object)"))))
              (mode (car mode-and-forced))
              (forced (cdr mode-and-forced))
-             (parallel? (eq? (%hget obj "parallel_tool_calls") #t))
+             (par-raw (if (and (hash-table? obj) (hash-key? obj "parallel_tool_calls"))
+                        (hash-ref obj "parallel_tool_calls")
+                        #f))
+             (_ (when (and (not (void? par-raw)) (not (boolean? par-raw)))
+                  (error "parallel_tool_calls must be a boolean" par-raw)))
+             (parallel? (eq? par-raw #t))
              ;; Keep deterministic tools prompt block even when mode == 'none' so multi-turn
              ;; tool loops (Turn 0 required -> Turn 1 none) share the exact same COW KV prefix!
              (prompt-block (build-tools-prompt-block fn-defs 'auto #f parallel?))
@@ -173,29 +196,25 @@
         (make-tool-call-spec mode parallel? names forced dfa-rf prompt-block))))))
 
 (def (%find-substr (hay : :string) (needle : :string) (from : :fixnum))
+  ;; Pure zero-alloc `char=?` scanner (`ADR-0172`): immune to Gerbil `builtin.ssxi.ss:1465`
+  ;; `string-contains` `boolean::t` return-type DCE under `optimize: #t`.
   (let ((hl (string-length hay))
         (nl (string-length needle)))
-    (if (or (fx= nl 0) (fx> (fx+ from nl) hl))
+    (if (or (fx< from 0) (fx= nl 0) (fx> (fx+ from nl) hl))
       #f
       (let ((lim (fx- hl nl)))
         (let lp ((i from :- :fixnum))
           (cond
            ((fx> i lim) #f)
-           ((string=? (substring hay i (fx+ i nl)) needle) i)
+           ((let ck ((k 0 :- :fixnum))
+              (cond
+               ((fx>= k nl) #t)
+               ((char=? (string-ref hay (fx+ i k)) (string-ref needle k)) (ck (fx+ k 1)))
+               (else #f)))
+            i)
            (else (lp (fx+ i 1)))))))))
 
-(def (%trim-ws (s : :string))
-  => :string
-  (let ((n (string-length s)))
-    (def (ws? c)
-      (or (char=? c #\space) (char=? c #\tab) (char=? c #\newline) (char=? c #\return)))
-    (let lp1 ((i 0 :- :fixnum))
-      (if (and (fx< i n) (ws? (string-ref s i)))
-        (lp1 (fx+ i 1))
-        (let lp2 ((j n :- :fixnum))
-          (if (and (fx> j i) (ws? (string-ref s (fx- j 1))))
-            (lp2 (fx- j 1))
-            (substring s i j)))))))
+(def (%trim-ws (s : :string)) => :string (str-trim s))
 
 (def (%extract-all-tagged-payloads (text : :string))
   (let ((open-tag "<tool_call>")
@@ -218,14 +237,14 @@
     (if (not (hash-table? obj))
       #f
       (let* ((fname (%hget obj "name"))
-             (args  (if (hash-key? obj "arguments")
-                      (hash-ref obj "arguments")
-                      (hash)))
+             (has-args? (hash-key? obj "arguments"))
+             (args  (if has-args? (hash-ref obj "arguments") (hash)))
+             (valid-args? (or (hash-table? args) (string? args)))
              (valid-name? (and (string? fname)
                                (member fname spec.tool-names)
                                (or (not spec.forced-name)
                                    (string=? fname spec.forced-name)))))
-        (if (not valid-name?)
+        (if (not (and valid-name? valid-args?))
           #f
           (let ((args-str (if (string? args) args (canonical-json-string args))))
             (hash ("id" (string-append "call_" req-id "_" (number->string idx)))
@@ -239,7 +258,7 @@
                    (char=? (string-ref candidate 0) #\[))))
     #f
     (with-catch
-      (lambda (_e) #f)
+      %tool-call-compiler-record-fault-false!
       (lambda ()
         (let ((parsed (string->json candidate %tc-json-read-opts)))
           (cond
@@ -247,14 +266,19 @@
             (let ((one (%extract-one-call ts req-id base-idx parsed)))
               (and one (list one))))
            ((list? parsed)
-            (let lp ((xs parsed) (i base-idx) (acc '()))
-              (if (null? xs)
-                (let ((res (reverse acc)))
-                  (and (pair? res) res))
-                (let ((one (%extract-one-call ts req-id i (car xs))))
-                  (if one
-                    (lp (cdr xs) (fx+ i 1) (cons one acc))
-                    #f)))))
+            (using (spec ts :- tool-call-spec)
+              (if (or (and (not spec.parallel?)
+                           (or (eq? spec.mode 'forced) (eq? spec.mode 'required)))
+                      (fx> (length parsed) 4))
+                #f
+                (let lp ((xs parsed) (i base-idx) (acc '()))
+                  (if (null? xs)
+                    (let ((res (reverse acc)))
+                      (and (pair? res) res))
+                    (let ((one (%extract-one-call ts req-id i (car xs))))
+                      (if one
+                        (lp (cdr xs) (fx+ i 1) (cons one acc))
+                        #f)))))))
            (else #f)))))))
 
 (def (extract-openai-tool-calls (spec : tool-call-spec) (req-id : :string) (text : :string))

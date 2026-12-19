@@ -1,0 +1,12 @@
+{
+  "name": "safe-shared-wiring-and-cert-convergence",
+  "description": "Defensive trace: MAP_SHARED read-only weight map -> generation-guarded 32 MiB PTE wiring -> cancel+drain before close -> quiescent 0-ULP Super32 + 528B entropy sensor attachment on both MoE (5 global layers) and dense (8 global layers) sessions.",
+  "states": [
+    { "kind": "map-shared", "fileBytes": 15032385536, "readOnly": true, "expectAdmit": true },
+    { "kind": "sensor-attach", "hasLmHead": true, "sensorAttached": false, "observerBytes": 528, "expectAdmit": true },
+    { "kind": "prefetch-slice", "myGen": 1, "curGen": 1, "activeTurns": 0, "availRamMb": 18432, "floorRamMb": 8192, "fileMb": 14336, "sliceOffMb": 0, "sliceMb": 32, "expectAdmit": true },
+    { "kind": "cert-upgrade", "globalLayers": 5, "certAttached": false, "activeTurns": 0, "strictZeroUlp": true, "availRamMb": 18432, "estEnvMb": 20, "floorRamMb": 8192, "expectAdmit": true },
+    { "kind": "close-attempt", "curGen": 2, "spawnedGen": 1, "prefetchActive": 0, "expectAdmit": true },
+    { "kind": "cert-upgrade", "globalLayers": 8, "certAttached": false, "activeTurns": 0, "strictZeroUlp": true, "availRamMb": 18432, "estEnvMb": 16, "floorRamMb": 8192, "expectAdmit": true }
+  ]
+}

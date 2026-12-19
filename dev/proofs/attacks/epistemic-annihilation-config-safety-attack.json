@@ -1,0 +1,45 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "epistemic-annihilation-config-safety",
+  "name": "below-floor-cutoff-or-disabled-0ulp-guard",
+  "depth": 3,
+  "initial": {
+    "super32CutoffMilli": 18020,
+    "cpsSramBytes": 24576,
+    "mimoFreezeEos": true,
+    "requireZeroUlp": true,
+    "unsafeAdmits": 0
+  },
+  "steps": [
+    {
+      "action": "enable_super32_at_valid_floor",
+      "state": {
+        "super32CutoffMilli": 18020,
+        "cpsSramBytes": 24576,
+        "mimoFreezeEos": true,
+        "requireZeroUlp": true,
+        "unsafeAdmits": 0
+      }
+    },
+    {
+      "action": "attempt_subfloor_cutoff_12000",
+      "state": {
+        "super32CutoffMilli": 12000,
+        "cpsSramBytes": 24576,
+        "mimoFreezeEos": true,
+        "requireZeroUlp": true,
+        "unsafeAdmits": 1
+      }
+    },
+    {
+      "action": "buggy_disable_zero_ulp_and_eos_freeze",
+      "state": {
+        "super32CutoffMilli": 12000,
+        "cpsSramBytes": 24576,
+        "mimoFreezeEos": false,
+        "requireZeroUlp": false,
+        "unsafeAdmits": 2
+      }
+    }
+  ]
+}

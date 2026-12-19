@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-direct-mount-fanout",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "ics_direct_live_fused_mount_causal_fanout_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-direct-mount-fanout-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-direct-mount-fanout-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "direct-live-fused-mount-and-fanout-corner",
+      "predicate": "directLiveMounts1Cb >= 1 and diamondBranchHitsZeroIo >= 1 and speculativeGpuUnits == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "direct-live-fused-mount-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-direct-mount-naive-unbacked-and-dirty-reuse"
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "edgeIdx": 0,
+        "srcTierId": 1,
+        "dstTierId": 0,
+        "batchM": 4,
+        "dimIn": 64,
+        "dimMid": 64,
+        "stagingBytes": 1280,
+        "leakedBuffers": 0,
+        "silentBlocked": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_same_tier_migration_or_staging_buffer_leak",
+      "state": {
+        "edgeIdx": 99,
+        "srcTierId": 1,
+        "dstTierId": 1,
+        "batchM": 0,
+        "dimIn": 64,
+        "dimMid": 64,
+        "stagingBytes": 0,
+        "leakedBuffers": 1,
+        "silentBlocked": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

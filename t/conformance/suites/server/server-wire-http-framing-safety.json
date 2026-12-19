@@ -1,0 +1,36 @@
+{
+  "name": "server-wire-http-framing-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_wire_http_framing_safety_spec.qnt",
+  "main": "server_wire_http_framing_safety_spec",
+  "sources": [
+    "server/wire/http-framing.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "conn-cap-and-framing-corner",
+      "predicate": "maxHeaderBytes == 16384 and maxBodyBytes == 1048576 and maxConns == 64 and activeConns >= 1 and activeConns <= maxConns and framingSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-smuggle-or-conn-cap-breach",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "transfer-encoding-smuggle-or-conn-cap-breach",
+      "traceFile": "dev/proofs/attacks/server-wire-http-framing-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

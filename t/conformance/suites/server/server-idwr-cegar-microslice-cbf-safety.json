@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-cegar-microslice-cbf-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_cegar_microslice_cbf_safety_spec.qnt",
+  "main": "server_idwr_cegar_microslice_cbf_safety_spec",
+  "sources": [
+    "server/idwr-mesh/cegar-microslice-cbf.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "geom-lyap-and-cbf-corner",
+      "predicate": "maxWaveTokens == 32 and not(badGeomOrNegCbfAdmitted) and cegarCbfSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-geom-or-neg-cbf",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-geom-or-neg-cbf",
+      "traceFile": "dev/proofs/attacks/server-idwr-cegar-microslice-cbf-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "oversized-or-overflow-telemetry",
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "telemetryCheck",
+      "payloadBytes": 8192,
+      "advisedMb": 512,
+      "totalMb": 1024,
+      "skippedBlocks": 10,
+      "evalBlocks": 20,
+      "anchorBlocks": 2,
+      "expectAdmitted": false
+    },
+    {
+      "action": "telemetryCheck",
+      "payloadBytes": 256,
+      "advisedMb": 2048,
+      "totalMb": 1024,
+      "skippedBlocks": 10,
+      "evalBlocks": 20,
+      "anchorBlocks": 2,
+      "expectAdmitted": false
+    }
+  ]
+}

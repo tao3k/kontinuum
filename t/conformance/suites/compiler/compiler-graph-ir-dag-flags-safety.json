@@ -1,0 +1,36 @@
+{
+  "name": "compiler-graph-ir-dag-flags-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/compiler_graph_ir_dag_flags_safety_spec.qnt",
+  "main": "compiler_graph_ir_dag_flags_safety_spec",
+  "sources": [
+    "compiler/graph-ir/dag-flags.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if ((r0 and effFb > 0) or unknownBits > 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "disjoint-masks-and-0ulp-corner",
+      "predicate": "require0Ulp and fastOnlyBits == 0 and unknownBits == 0 and flagCount == 29 and masksDisjoint and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-0ulp-or-unknown-bit",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "0ulp-or-unknown-bit",
+      "traceFile": "dev/proofs/attacks/compiler-graph-ir-dag-flags-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "asymmetric-silicon-naive-cube-energy-dominance",
+  "witness": {
+    "kOps": 10,
+    "tdpCapMw": 35000,
+    "vecWakeUj": 120,
+    "vecUjRate": 8,
+    "cubeWakeUj": 1400,
+    "cubeUjRate": 2
+  },
+  "expected": {
+    "maxAllowedCost": 200
+  },
+  "actual": {
+    "observedOptCost": 1420
+  },
+  "note": "Lean refuteCostDomination disproves naive always-wake-Cube optimization below the energy amortization knee (kOps=10: cube=1420 uJ > vec=200 uJ)."
+}

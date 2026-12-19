@@ -1,0 +1,245 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+;;; Feature:   Fail-Closed Fast-Path Integrity (`AR-10`, `FI-1..FI-4`) &
+;;;            Over-RAM SSD-I/O Roofline Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
+;;;
+;;; Declarative L1 JSON-Prototype contract (`specs/fastpath-and-overram-roofline-default.json`)
+;;; bound 1-to-1 with:
+;;;   - Lean 4:  `dev/proofs/lean/Wavefront/FastPathIntegrityAndOverRamRooflineSafety.lean`
+;;;   - Quint:   `dev/proofs/quint/wavefront_fastpath_integrity_and_overram_roofline_spec.qnt`
+;;;   - Attack:  `dev/proofs/attacks/wavefront-fastpath-integrity-and-overram-roofline-attack.json`
+;;;
+;;; Strictly component-scoped inside `runtime/wavefront/features/elastic-wavefront-moe/`
+;;; (ZERO `std/` additions, ZERO `Chat`/`Live` naming pollution, ZERO C/FFI).
+
+(import (only-in :clan/poo/object .def .@ force-object)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+
+(export
+  WavefrontFastPathOverRamContract
+  WavefrontFastPathOverRamDefaultJson
+  WavefrontFastPathOverRamPolicy.
+  current-wavefront-strict-fastpath?
+  wavefront-fastpath-overram-spec-valid?
+  validate-wavefront-fastpath-overram-spec!
+  wavefront-kmsl-cache-admissible?
+  wavefront-fastpath-contract-verdict
+  wavefront-over-ram-regime?
+  wavefront-adaptive-inram-ceiling-mib
+  wavefront-adaptive-over-ram-regime?
+  wavefront-over-ram-prefill-cold-cap
+  wavefront-over-ram-prefill-compact-safe?
+  wavefront-over-ram-ssd-read-mib
+  wavefront-over-ram-ssd-wall-ms)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def WavefrontFastPathOverRamContract
+  (ProtoRecord
+    (list
+      (list 'policy-id                              ProtoSymbol  'wavefront-fastpath-and-overram-roofline)
+      (list 'require-fast-path-contract             ProtoBool    #t)
+      (list 'require-kmsl-manifest-closure          ProtoBool    #t)
+      (list 'require-kmsl-symbol-seal               ProtoBool    #t)
+      (list 'over-ram-trigger-pct                   ProtoInteger 95)
+      (list 'over-ram-prefill-warm-cold-cap         ProtoInteger 32)
+      (list 'over-ram-prefill-cold-boot-cap         ProtoInteger 48)
+      (list 'over-ram-prefill-cold-boot-live-pct    ProtoInteger 25)
+      (list 'over-ram-prefill-min-mass-floor-q16    ProtoInteger 39322)
+      (list 'over-ram-require-cold-madvise-dontneed ProtoBool    #t)
+      ;; Adaptive `0` sentinel: probe/calibrate live host SSD & UMA bandwidth dynamically
+      ;; (ZERO hardcoded machine-specific bandwidth literals!).
+      (list 'over-ram-ssd-bw-mib-s                  ProtoInteger 0)
+      (list 'over-ram-ram-bw-mib-s                  ProtoInteger 0))))
+
+;; Runtime fail-closed parameter (`AR-10` / `FI-3`): defaults to `#t` so missing certified
+;; fast-path PSOs (`split-ind`, `fused-ind`, `gated-rec`, `grouped-gemm`) raise immediately
+;; instead of silently falling back to 10x slower 40-sync execution.
+(def current-wavefront-strict-fastpath? (make-parameter #t))
+
+;; Bit-identical to Lean 4 `kmslCacheAdmissible` (`AR-10` / `FI-1` / `FI-2`):
+;; Requires 100% generator manifest closure (`tracked-deps == total-deps`),
+;; matching source digest, and `0` missing required fast-path kernel symbols.
+(def (wavefront-kmsl-cache-admissible?
+       (total-deps : :fixnum)
+       (tracked-deps : :fixnum)
+       (src-digest-match? : :boolean)
+       (missing-sym-count : :fixnum)) => :boolean
+  (and (fx> total-deps 0)
+       (fx= tracked-deps total-deps)
+       src-digest-match?
+       (fx= missing-sym-count 0)))
+
+;; Bit-identical to Lean 4 `fastpathContractVerdict` (`AR-10` / `FI-3` / `FI-4`):
+;; Returns `'certified`, `'degraded-warn`, or `'rejected-fail-closed`.
+(def (wavefront-fastpath-contract-verdict
+       (strict? : :boolean)
+       (ind-req? : :boolean) (ind-ok? : :boolean)
+       (gg-req? : :boolean)  (gg-ok? : :boolean)
+       (gated-rec-req? : :boolean) (gated-rec-ok? : :boolean)
+       (missing-sym-count : :fixnum := 0)) => :symbol
+  (let ((all-ok? (and (or (not ind-req?) ind-ok?)
+                      (or (not gg-req?) gg-ok?)
+                      (or (not gated-rec-req?) gated-rec-ok?)
+                      (fx= missing-sym-count 0))))
+    (cond
+      (all-ok? 'certified)
+      (strict? 'rejected-fail-closed)
+      (else    'degraded-warn))))
+
+;; Bit-identical to Lean 4 `overRamRegime` (`OR-1`):
+;; Classifies a model as Over-RAM (`>= trigger-pct%` of physical host RAM) using
+;; the TRUE multi-shard + host-PLE disk footprint (`model-file-mib`).
+(def (wavefront-over-ram-regime?
+       (model-file-mib : :fixnum)
+       (host-ram-mib : :fixnum)
+       (trigger-pct : :fixnum := 95)) => :boolean
+  (and (fx> host-ram-mib 0)
+       (fx> model-file-mib 0)
+       (fx>= trigger-pct 75)
+       (fx<= trigger-pct 100)
+       (>= (* model-file-mib 100) (* host-ram-mib trigger-pct))))
+
+;; Bit-identical to Lean 4 `adaptiveInRamCeilingMib` & `adaptiveOverRamRegime`:
+;; Scale-invariant Four-Stratum Belady-Safe classification across ALL hosts (`>= 2 GiB`)
+;; respecting both proportional OS floor (`18.75%`, refined by live `gpu-cap-mib`, capped at `50%`)
+;; and proportional EMUU-KV cap (`0.75%`, floor `16 MiB`). ZERO hardcoded machine constants!
+(def (wavefront-adaptive-inram-ceiling-mib
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (os-floor-bps : :fixnum := 1875)
+       (emuu-cap-bps : :fixnum := 75)) => :fixnum
+  (if (fx<= host-ram-mib 0)
+    0
+    (let* ((prop  (fxmax 1 (:- (quotient (* host-ram-mib (fxmax 1 os-floor-bps)) 10000) :fixnum)))
+           (half  (fxquotient host-ram-mib 2))
+           (os-fl (if (and (fx> gpu-cap-mib 0) (fx< gpu-cap-mib host-ram-mib))
+                    (fxmin half (fxmax prop (fx- host-ram-mib gpu-cap-mib)))
+                    (fxmin half prop)))
+           (emuu  (fxmax 16 (:- (quotient (* host-ram-mib (fxmax 1 emuu-cap-bps)) 10000) :fixnum)))
+           (ram-u (fxmax 0 (fx- host-ram-mib os-fl)))
+           (hcap  (if (fx> gpu-cap-mib 0) (fxmin ram-u gpu-cap-mib) ram-u)))
+      (fxmax 0 (fx- hcap emuu)))))
+
+(def (wavefront-adaptive-over-ram-regime?
+       (model-file-mib : :fixnum)
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (os-floor-bps : :fixnum := 1875)
+       (emuu-cap-bps : :fixnum := 75)) => :boolean
+  (and (fx> host-ram-mib 0)
+       (fx> model-file-mib 0)
+       (fx> model-file-mib
+            (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib os-floor-bps emuu-cap-bps))))
+
+;; Bit-identical to Lean 4 `overRamPrefillColdCap` (`OR-2`):
+;; Strictly caps per-layer prefill cold-expert union `<= stage-cap` so `nw = 1`
+;; (single micro-wave, ZERO multi-wave stalls) while allowing a wider cold-boot
+;; window (`cold-boot-cap`) before Tier-1 Hot-Core reaches `cold-boot-live-pct%`.
+(def (wavefront-over-ram-prefill-cold-cap
+       (over-ram? : :boolean)
+       (stage-cap : :fixnum)
+       (live-hot : :fixnum)
+       (n-experts : :fixnum)
+       (warm-cap : :fixnum := 32)
+       (cold-boot-cap : :fixnum := 48)
+       (cold-boot-live-pct : :fixnum := 25)) => :fixnum
+  (if (or (not over-ram?) (fx<= stage-cap 0) (fx<= n-experts 0))
+    0
+    (let* ((cold-boot? (fx< (fx* (fxmax 0 live-hot) 100) (fx* n-experts (fxmax 1 cold-boot-live-pct))))
+           (raw-cap    (if cold-boot? cold-boot-cap warm-cap)))
+      (fxmin stage-cap (fxmax 8 raw-cap)))))
+
+;; Bit-identical to Lean 4 `overRamPrefillCompactSafe` (`OR-3`):
+;; Over-RAM prefill compaction is admissible ONLY when:
+;;   1. `over-ram?` is `#t` (In-RAM models are untouched),
+;;   2. `batch >= 2` and `floor-q16 < 65536` (`zero-ulp-exact` strictly fails closed with `0` pruning),
+;;   3. `cold-cap` is bounded `1 <= cold-cap <= stage-cap` (`nw = 1`),
+;;   4. `spine-exact?` is `#t` (spine row `sp-r` is 100% exact),
+;;   5. `evict-cold-mmap?` is `#t` (`MADV_DONTNEED` enforced after staging -> `dSwap = 0`).
+(def (wavefront-over-ram-prefill-compact-safe?
+       (over-ram? : :boolean)
+       (batch : :fixnum)
+       (floor-q16 : :fixnum)
+       (cold-cap : :fixnum)
+       (stage-cap : :fixnum)
+       (spine-exact? : :boolean)
+       (evict-cold-mmap? : :boolean)) => :boolean
+  (and over-ram?
+       (fx>= batch 2)
+       (fx>= floor-q16 39322)
+       (fx< floor-q16 65536)
+       (fx> cold-cap 0)
+       (fx<= cold-cap stage-cap)
+       spine-exact?
+       evict-cold-mmap?))
+
+;; Roofline SSD read volume (MiB) across `n-layers` for `cold-per-layer` experts of `slice-kib` KiB.
+(def (wavefront-over-ram-ssd-read-mib
+       (n-layers : :fixnum) (cold-per-layer : :fixnum) (slice-kib : :fixnum)) => :fixnum
+  (if (or (fx<= n-layers 0) (fx<= cold-per-layer 0) (fx<= slice-kib 0))
+    0
+    (:- (quotient (+ (* n-layers cold-per-layer slice-kib) 1023) 1024) :fixnum)))
+
+;; Roofline SSD I/O wall floor (ms) for `read-mib` at `ssd-bw-mib-s` MiB/s (`OR-4`).
+(def (wavefront-over-ram-ssd-wall-ms
+       (read-mib : :fixnum) (ssd-bw-mib-s : :fixnum := 4000)) => :fixnum
+  (if (or (fx<= read-mib 0) (fx<= ssd-bw-mib-s 0))
+    0
+    (:- (quotient (* read-mib 1000) ssd-bw-mib-s) :fixnum)))
+
+(def (wavefront-fastpath-overram-spec-valid? spec) => :boolean
+  (and (boolean? (.@ spec require-fast-path-contract))
+       (.@ spec require-fast-path-contract)
+       (boolean? (.@ spec require-kmsl-manifest-closure))
+       (.@ spec require-kmsl-manifest-closure)
+       (boolean? (.@ spec require-kmsl-symbol-seal))
+       (.@ spec require-kmsl-symbol-seal)
+       (let ((trig   (:- (.@ spec over-ram-trigger-pct) :fixnum))
+             (wcap   (:- (.@ spec over-ram-prefill-warm-cold-cap) :fixnum))
+             (cbcap  (:- (.@ spec over-ram-prefill-cold-boot-cap) :fixnum))
+             (cblive (:- (.@ spec over-ram-prefill-cold-boot-live-pct) :fixnum))
+             (flr    (:- (.@ spec over-ram-prefill-min-mass-floor-q16) :fixnum))
+             (ev?    (.@ spec over-ram-require-cold-madvise-dontneed))
+             (ssdbw  (:- (.@ spec over-ram-ssd-bw-mib-s) :fixnum))
+             (rambw  (:- (.@ spec over-ram-ram-bw-mib-s) :fixnum)))
+         (and (fx>= trig 75) (fx<= trig 100)
+              (fx>= wcap 8) (fx<= wcap 48)
+              (fx>= cbcap wcap) (fx<= cbcap 64)
+              (fx>= cblive 10) (fx<= cblive 50)
+              (fx>= flr 39322) (fx<= flr 65535)
+              (boolean? ev?) ev?
+              (or (and (fx= ssdbw 0) (fx= rambw 0))
+                  (and (fx> ssdbw 0) (fx> rambw ssdbw)))))))
+
+(def (validate-wavefront-fastpath-overram-spec! spec)
+  (unless (wavefront-fastpath-overram-spec-valid? spec)
+    (error "WavefrontFastPathOverRamPolicy.: invalid JSON prototype contract"
+           (.@ spec policy-id)
+           (.@ spec require-fast-path-contract)
+           (.@ spec over-ram-trigger-pct)
+           (.@ spec over-ram-prefill-warm-cold-cap)
+           (.@ spec over-ram-prefill-cold-boot-cap)))
+  spec)
+
+(def WavefrontFastPathOverRamDefaultJson
+  (let ((p (json-proto WavefrontFastPathOverRamContract
+                       "./specs/fastpath-and-overram-roofline-default.json")))
+    (force-object p)
+    (validate-wavefront-fastpath-overram-spec! p)))
+
+(.def (WavefrontFastPathOverRamPolicy. self [WavefrontFastPathOverRamDefaultJson])
+  feature-name:                    'wavefront-fastpath-and-overram-roofline
+  spec-valid?:                     wavefront-fastpath-overram-spec-valid?
+  kmsl-cache-admissible?:          wavefront-kmsl-cache-admissible?
+  fastpath-contract-verdict:       wavefront-fastpath-contract-verdict
+  over-ram-regime?:                wavefront-over-ram-regime?
+  adaptive-inram-ceiling-mib:      wavefront-adaptive-inram-ceiling-mib
+  adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?
+  over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
+  over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
+  over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib
+  over-ram-ssd-wall-ms:            wavefront-over-ram-ssd-wall-ms)

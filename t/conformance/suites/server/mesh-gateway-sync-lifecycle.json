@@ -1,0 +1,13 @@
+{
+  "name": "mesh-gateway-sync-lifecycle",
+  "extends": "quint-itf-conformance",
+  "main": "mesh_gateway_sync_lifecycle_spec",
+  "sources": [
+    "server/idwr-mesh/mesh-gateway-state.ss",
+    "server/idwr-mesh/mesh-gateway-codec.ss"
+  ],
+  "fault": {
+    "anchor": "activeConns' = if (phase == PHASE_RUNNING and activeConns < MAX_CONNS) activeConns + 1 else activeConns,",
+    "mutant": "activeConns' = activeConns + 1,"
+  }
+}

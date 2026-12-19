@@ -1,0 +1,36 @@
+{
+  "name": "models-gemma-types-and-profile-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_gemma_types_and_profile_safety_spec.qnt",
+  "main": "models_gemma_types_and_profile_safety_spec",
+  "sources": [
+    "models/gemma/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (gl + sl != nl or nv % nk != 0 or ge <= 0 or ge > nl) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "gemma4-31b-swa-global-corner",
+      "predicate": "profileIdx == 1 and nLayers == 60 and globalEvery == 6 and globalLayers == 10 and slidingLayers == 50 and tieLmHead and spmClean and gdnNk == 16 and gdnNv == 32 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-gemma-arch-or-sched",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-gemma-arch-or-sched",
+      "traceFile": "dev/proofs/attacks/models-gemma-types-and-profile-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

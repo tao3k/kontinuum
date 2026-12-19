@@ -1,0 +1,10 @@
+{
+  "id": "mem-unbounded",
+  "max-unified-mb": 0,
+  "soft-pct": 80,
+  "hard-pct": 92,
+  "crit-pct": 98,
+  "probe-interval-ms": 250,
+  "preempt-on-hard?": true,
+  "rolling-cold-layers": 0
+}

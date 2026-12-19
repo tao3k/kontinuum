@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-config-governed-reload-safety",
+  "description": "Adversarial attack claiming a cold-slot unlock or torn read bypassed the governed-reload coordinator.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "activeGen": 1,
+        "historyLen": 1,
+        "coldLocked": true,
+        "tornReads": 0,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cold_unlock_or_torn_read",
+      "state": {
+        "activeGen": 0,
+        "historyLen": 1,
+        "coldLocked": false,
+        "tornReads": 1,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

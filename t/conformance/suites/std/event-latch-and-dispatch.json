@@ -1,0 +1,32 @@
+{
+  "name": "event-latch-and-dispatch",
+  "extends": [
+    "native-gxtest",
+    "dom-conv",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "event_latch_and_dispatch_spec",
+  "sources": [
+    "std/ops/event-latch-ops.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/ops/event-latch-ops-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "event-latch-epoch-and-close-corner",
+      "predicate": "epoch >= 1 and closed",
+      "mode": "reach"
+    },
+    {
+      "name": "event-latch-and-dispatch-master-safety",
+      "predicate": "InvAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "event-latch-lost-wakeup-and-close-counterexample"
+    }
+  ]
+}

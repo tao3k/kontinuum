@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "opKind": 1,
+        "argArity": 0,
+        "argKindCount": 5,
+        "syntaxSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_vendor_or_arity_leak",
+      "state": {
+        "opKind": 0,
+        "argArity": 9,
+        "argKindCount": 0,
+        "syntaxSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

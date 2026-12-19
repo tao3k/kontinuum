@@ -1,0 +1,20 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "syncPairCheck",
+      "effRank": 2,
+      "cs32Rank": 2,
+      "holoRank": 1,
+      "cs32Attached": true,
+      "holoAttached": true
+    },
+    {
+      "action": "tjitCommitCheck",
+      "peekHit": true,
+      "useTree": true,
+      "treeGrew": false,
+      "linearUsed": true
+    }
+  ]
+}

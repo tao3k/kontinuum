@@ -1,0 +1,8 @@
+{
+  "profile-id": "qwen4-35b-a3b-moe-uncensored",
+  "weight-dtype": "q4_k",
+  "hf-repo-id": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
+  "checkpoint-dir": "Qwen4-35B-A3B-Uncensored-GGUF",
+  "checkpoint-file": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
+  "abliterated": true
+}

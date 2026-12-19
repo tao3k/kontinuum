@@ -1,0 +1,17 @@
+{
+  "name": "cluster-router-epp-lifecycle",
+  "extends": "quint-itf-gxi",
+  "main": "cluster_router_epp_sync_lifecycle_spec",
+  "maxSteps": 25,
+  "sources": [
+    "server/idwr-mesh/cluster-router-epp-state.ss",
+    "server/idwr-mesh/cluster-router-epp-scoring.ss"
+  ],
+  "implArgs": [
+    "t/conformance/cluster-router-epp-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "atomicRequests' = atomicRequests + 1,",
+    "mutant": "atomicRequests' = atomicRequests + 2,"
+  }
+}

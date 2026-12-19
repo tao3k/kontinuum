@@ -1,0 +1,9 @@
+{
+  "attackName": "defensive-healthy-cold-boot-sse-stream",
+  "description": "Nominal cold-boot lifecycle: birth with pre-birth burn=1400 on healthy 11257 MiB host boots 'closed; runtime burn=2048 trips 'open (RT-118 preserved); refresh clears wedge; SSE defers 200 OK until first token; stale AOT binary detected.",
+  "mode": "defensive-full-lifecycle",
+  "totalRamMib": 32768,
+  "availMib": 11257,
+  "birthBurnRate": 1400,
+  "runtimeBurnRate": 2048
+}

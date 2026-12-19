@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-wave-compiler-mixed-quant-layer-graph-safety",
+  "description": "Adversarial attack claiming an unaligned Q6_K superblock or zero-worker plan bypassed the mixed-quant layer-graph compiler.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "compiledPlans": 0,
+        "kMod256": 0,
+        "tileMod8": 0,
+        "workers": 1,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_unaligned_q6k_or_zero_worker_plan",
+      "state": {
+        "compiledPlans": 1,
+        "kMod256": 13,
+        "tileMod8": 3,
+        "workers": 0,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

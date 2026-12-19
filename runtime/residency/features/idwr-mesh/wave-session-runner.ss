@@ -1,0 +1,690 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/wave-session-runner
+;;;
+;;; Unified Live-Streaming `EpistemicWaveSession` Runner for `full-rt-rpc`.
+;;; Composes ONLY canonical Yuanxu features declared in `FullRtWorkerFeatures.`
+;;; (`jacobi-lookahead` + `think-oopp` + `idwr-context-folding`):
+;;;   - Persistent per-`prog` `EpistemicWaveSession` (`jacobi-device-driver` +
+;;;     shared zero-duplicate-RAM `ExactBitplaneLmHeadPruner.` + GGUF-native
+;;;     `MTP` sub-ms draft slot + context-scoped `W=16` `Trace-JIT` +
+;;;     `EpistemicContextWaveBridge` + multi-branch `SuffixWindowTreeDrafter` +
+;;;     `DraftFederationArbiter`).
+;;;   - Feeds ICS-folded / active multi-turn focal sections (`idwr-context-folding`)
+;;;     and `think-oopp` close delimiters directly into `EpistemicContextWaveBridge`.
+;;;   - Drives `C4RewriterStack` `Super32` wave prep on long contexts (`pos >= 1024`).
+;;;   - Exposes live `entropy-gov` & `pb-session-stats` for `/v1/telemetry`.
+;;;
+;;; Strictly ZERO C/FFI, ZERO `server/` imports, ZERO second feature system.
+
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .@ object?)
+        (only-in :tao3k/kontinuum/std/cjk/objects cjk-utf8-token-flags)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-cjk-stability-enabled?
+                 model-profile-shortlist-ratios)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-clock-now-s host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
+                 DFlashDrafterPolicy.
+                 stability-loop-evidence-sound?)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+                 current-epistemic-collapse-think-oopp-spec)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+                 dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
+                 dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-tap-max-rows
+                 dflash-block-engine-governor-set!
+                 dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
+                 dflash-engine-install-tap-hook! dflash-engine-ground-context!
+                 dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
+                 dflash-engine-reset! dflash-engine-clear-telemetry! dflash-engine-rollback-ctx!
+                 dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
+                 dflash-engine-stats)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
+                 emmu-shortlist-build-ranked-core)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
+                 tok-decode-piece-into-u8!)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl
+                 model-session-encode-text model-session-ranked-shortlist-core
+                 model-session-vocab-size model-session-eos-ids
+                 model-session-mtp-draft-fn model-session-mtp-advance!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
+                 gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-super32-bank
+                 c4-rewriter-stack-active-logit-entropy-sensor)
+        (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
+                 logit-entropy-sensor? logit-entropy-sensor-stats logit-entropy-sensor-poll-wave!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
+                 entropy-certificate-bridge? entropy-certificate-bridge-observe-wave!)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-governor-observe-silicon-entropy!)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
+                 silicon-entropy-sanitize-mbits)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-dynamical-stability-desc
+                 active-serve-dynamical-stability-enabled?
+                 active-serve-dynamical-stability-enabled-for-profile?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/super32-graph-rewriter
+                 super32-layer-bank super32-layer-bank?
+                 super32-layer-bank-has-admissible-layer?
+                 super32-layer-bank-prepare-wave!)
+        (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+                 epistemic-session-mtp-roi-admissible?)
+        (only-in :tao3k/kontinuum/std/lease/execution-residency-governor
+                 exec-residency-current-decode-wave-admit?)
+        "./full-rt-feature-assembly.ss")
+
+(export
+  full-rt-wave-session-ensure!
+  full-rt-wave-session-ensure-dflash!
+  full-rt-wave-session-dflash-post-chunk-hook
+  full-rt-wave-session-sync-dflash-prefill!
+  full-rt-wave-session-release!
+  full-rt-wave-session-stats
+  full-rt-wave-session-dflash-stats
+  full-rt-wave-session-rollback-dflash!
+  full-rt-wave-session-reset-dflash-telemetry!
+  full-rt-wave-session-entropy-gov
+  full-rt-wave-session-stability-stats
+  full-rt-make-abliterated-loop-stopper
+  full-rt-wave-session-run-stream!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def (%now-ms) => :flonum
+  (fl* (host-clock-now-s) 1000.0))
+
+;; Per-`prog` persistent `EpistemicWaveSession`, `DFlashBlockDrafter.`, & opt-in `stability-wavefront-bridge` caches.
+(def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-stability-bridge-cache+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (full-rt-wave-session-release! prog) => :void
+  (when prog
+    (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
+    (concurrent-table-delete! +full-rt-dflash-cache+ prog)
+    (concurrent-table-delete! +full-rt-stability-bridge-cache+ prog)
+    ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) unregister-pruner!) prog))
+  (void))
+
+;; `DF-10`: Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
+;; ASCII/punctuation including Gemma-4 `236700+` + `72%` ASCII/code + `25%` CJK + EOS)
+;; once at DFlash load time via zero-alloc `tok-decode-piece-into-u8!` (`< 40 ms`).
+(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum) (cjk-r : :real := 0.36) (asc-r : :real := 0.58))
+  (if (or (not (vector? rt-opt)) (fx< (vector-length rt-opt) 7) (fx<= kfr 0))
+    #f
+    (let ((v   (:- (model-session-vocab-size rt-opt) :fixnum))
+          (tok (vector-ref rt-opt 3))
+          (cln (vector-ref rt-opt 6)))
+      (if (or (fx<= v kfr) (not tok))
+        #f
+        (let ((raw-tmp (make-u8vector 256 0)))
+          (emmu-shortlist-build-ranked-core
+            v kfr
+            (lambda (tid buf)
+              (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
+                (if (fx<= rlen 0)
+                  0
+                  (if (procedure? cln)
+                    (let-values (((cb cl) (cln raw-tmp rlen)))
+                      (let ((n (fxmin cl (u8vector-length buf))))
+                        (when (fx> n 0) (subu8vector-move! cb 0 n buf 0))
+                        n))
+                    (let ((n (fxmin rlen (u8vector-length buf))))
+                      (subu8vector-move! raw-tmp 0 n buf 0)
+                      n)))))
+            cjk-r asc-r (model-session-eos-ids rt-opt)))))))
+
+(def (%make-rt-cjk-tok-flags-fn rt-opt)
+  (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
+       (let ((tok (vector-ref rt-opt 3))
+             (cln (vector-ref rt-opt 6))
+             (raw (make-u8vector 64 0)))
+         (and tok
+              (lambda (tid)
+                (let ((rlen (tok-decode-piece-into-u8! tok tid raw)))
+                  (if (fx<= rlen 0)
+                    0
+                    (if (procedure? cln)
+                      (let-values (((cb cl) (cln raw rlen)))
+                        (cjk-utf8-token-flags cb cl))
+                      (cjk-utf8-token-flags raw rlen)))))))))
+
+(def (%resolve-profile-obj profile-id-opt)
+  (cond
+    ((object? profile-id-opt) profile-id-opt)
+    ((symbol? profile-id-opt) (resolve-model-profile profile-id-opt))
+    ((and (string? profile-id-opt) (fx> (string-length profile-id-opt) 0))
+     (resolve-model-profile (string->symbol profile-id-opt)))
+    (else #f)))
+
+;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
+;; SB-16/34: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
+;; parameterized by `Profiles.Inference` shortlist ratios via shared `Std.Cjk`.
+(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f))
+  (let ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+        (cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (cond
+      ((dflash-block-engine? cur)
+       (let ((ws (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
+         (when ws
+           (dflash-block-engine-governor-set! cur ((.@ jl pb-entropy-gov) ws))
+           ((.@ jl pb-attach-dflash!) ws cur)))
+       cur)
+      ((eq? cur 'unavailable) #f)
+      ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
+      (else
+       (let* ((pol    DFlashDrafterPolicy.)
+              (df-sp  (current-epistemic-collapse-think-oopp-spec))
+              (df-blk (fxmax 4 (:- (.@ df-sp dflash-block-size) :fixnum)))
+              (df-kfr (fxmax (:- (.@ pol default-frspec-k) :fixnum)
+                             (:- (.@ df-sp dflash-frspec-k) :fixnum)))
+              (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
+              (ratios (model-profile-shortlist-ratios (%resolve-profile-obj profile-id-opt)))
+              (df-ids (and rt-opt (not fv?)
+                           (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
+                               (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
+              (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
+              (egov   (and ws ((.@ jl pb-entropy-gov) ws)))
+              (df     (dflash-engine-create prog
+                        governor: egov
+                        block-size: df-blk
+                        max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
+                        max-frspec-k: df-kfr
+                        frspec-ids-opt: df-ids)))
+         (if (and (dflash-block-engine? df)
+                  (dflash-engine-load-safetensors! df dflash-path-opt shortlist-u32: df-ids))
+           (begin
+             (when tenc (dflash-engine-install-tap-hook! df tenc))
+             (concurrent-table-set! +full-rt-dflash-cache+ prog df)
+             (when ws ((.@ jl pb-attach-dflash!) ws df))
+             df)
+           (begin
+             (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
+             #f)))))))
+
+;; Per-chunk OOPP/flat prefill hook grounding aligned trailing prompt chunks into DFlash KV.
+(def (full-rt-wave-session-dflash-post-chunk-hook prog)
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df)
+         (lambda (_p c0 cb tot)
+           (dflash-engine-on-prefill-chunk! df c0 cb tot)
+           (void)))))
+
+;; SB-16 + dyadic prefill coherence: Ground any remaining prefill tail rows into DFlash KV
+;; immediately after prefill (`pre-submit-hook` already streamed earlier dyadic chunks and
+;; rewound on `pos0 < base + ctx`), restoring `base-pos + ctx-len == kvPos`.
+(def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (let ((pos (:- (gpu-prog-pos prog) :fixnum)))
+        (when (fx= pos 0)
+          (dflash-engine-reset! df))
+        (when (and (fx> saved-toks 0) (fx= pos saved-toks))
+          (dflash-engine-rollback-ctx! df saved-toks))
+        (when (fx> pos 0)
+          (dflash-engine-sync-prefill-context! df)))))
+  (void))
+
+(def (full-rt-wave-session-dflash-stats prog)
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and (dflash-block-engine? df) (dflash-engine-stats df))))
+
+(def (full-rt-wave-session-rollback-dflash! prog (target-pos : :fixnum)) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (dflash-block-engine? df)
+      (dflash-engine-rollback-ctx! df target-pos)))
+  (void))
+
+(def (full-rt-wave-session-reset-dflash-telemetry! prog) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (dflash-block-engine? df)
+      (dflash-engine-clear-telemetry! df)))
+  (void))
+
+(def (%make-live-mtp-slot rt prog)
+  (let ((draft-fn (and rt (model-session-mtp-draft-fn rt))))
+    (and draft-fn
+         (epistemic-session-mtp-roi-admissible? prog)
+         ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) make-sub-ms-slot)
+          (lambda (anchor-tok out-toks max-j)
+            (let ((xs (draft-fn anchor-tok max-j)))
+              (let lp ((cur xs) (i 0))
+                (if (or (null? cur) (fx>= i max-j))
+                  i
+                  (begin
+                    (s32vector-set! out-toks i (:- (car cur) :fixnum))
+                    (lp (cdr cur) (fx+ i 1)))))))
+          (lambda (committed-toks n-acc)
+            (when (fx> n-acc 0)
+              (let ((tok-list (let lp ((i (fx- n-acc 1)) (acc '()))
+                                (if (fx< i 0) acc
+                                  (lp (fx- i 1) (cons (s32vector-ref committed-toks i) acc))))))
+                (model-session-mtp-advance! rt n-acc (fxmax 0 (fx- n-acc 1)) tok-list))))
+          (lambda () (void))))))
+
+(def (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids (rt-opt #f))
+  (let ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+        (hit (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
+    (if hit
+      (begin
+        (when ((.@ jl trace-jit?) tjb-opt)
+          ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
+          (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
+        hit)
+      (let* ((prn  ((.@ jl ensure-q6k-pruner!) prog))
+             (mtp  (%make-live-mtp-slot rt-opt prog))
+             (jdrv ((.@ jl create-device-driver)
+                    prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
+             (ecb  ((.@ jl create-context-bridge) prog pruner-opt: prn))
+             (ws   ((.@ jl create-epistemic-session)
+                    jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
+        (when ((.@ jl trace-jit?) tjb-opt)
+          ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
+          (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
+        (let ((df (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
+          (when (dflash-block-engine? df)
+            ;; `DF-8a`: Always bind DFlash to `ws`'s live `entropy-tree-governor` (never an orphan 16.7ms default!).
+            (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+            ((.@ jl pb-attach-dflash!) ws df)))
+        (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
+        ws))))
+
+(def (full-rt-wave-session-stats prog)
+  (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-stats) ws))))
+
+(def (full-rt-wave-session-entropy-gov prog)
+  (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-entropy-gov) ws))))
+
+(def +full-rt-horizon-ngram-ring-cache+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (%full-rt-ensure-horizon-ring! prog)
+  (and prog
+       (let ((hit (concurrent-table-ref +full-rt-horizon-ngram-ring-cache+ prog #f)))
+         (if hit
+           (begin ((.@ (.@ FullRtWorkerFeatures. cjk-stability) horizon-advance-turn!) hit) hit)
+           (let ((r ((.@ (.@ FullRtWorkerFeatures. cjk-stability) create-horizon-ring))))
+             (concurrent-table-set! +full-rt-horizon-ngram-ring-cache+ prog r)
+             r)))))
+
+(def (full-rt-wave-session-stability-stats prog)
+  (let ((br (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f))))
+    (and br ((.@ (.@ FullRtWorkerFeatures. dynamical-stability) stats) br))))
+
+;; Opt-in / profile-driven live stability bridge resolver:
+;; automatically activates for abliterated/uncensored `Profiles.Inference` models
+;; under Dynamic Config `auto-enable-abliterated: #t`, returning `#f` with zero
+;; allocation on standard models (or when disabled via Dynamic Config).
+(def (%full-rt-ensure-stability-bridge! prog stab-br-opt (profile-id-opt #f))
+  (cond
+    (stab-br-opt stab-br-opt)
+    ((active-serve-dynamical-stability-enabled-for-profile? profile-id-opt)
+     (let* ((ds   (.@ FullRtWorkerFeatures. dynamical-stability))
+            (hit  (and prog (concurrent-table-ref +full-rt-stability-bridge-cache+ prog #f)))
+            (br   (or hit ((.@ ds create))))
+            (desc (active-serve-dynamical-stability-desc)))
+       (when (and (not hit) prog)
+         (concurrent-table-set! +full-rt-stability-bridge-cache+ prog br))
+       (when desc
+         ((.@ ds sync-config-desc!) br desc))
+       ((.@ ds reset!) br 0)
+       br))
+    (else #f)))
+
+;; Single-pass entropy sensor read (`extraForwardWaves == 0`, `cpuLayerSyncs == 0`).
+(def (%full-rt-sensor-info-exhausted? c4-opt) => :boolean
+  (let ((sens (and (c4-rewriter-stack? c4-opt)
+                   (c4-rewriter-stack-active-logit-entropy-sensor c4-opt))))
+    (if (logit-entropy-sensor? sens)
+      (let* ((st (logit-entropy-sensor-stats sens))
+             (hp (and (list? st) (assq 'last-wave-spine-h st)))
+             (hv (and hp (cdr hp))))
+        (and (real? hv) (finite? hv) (fl< (exact->inexact hv) 0.05)))
+      #f)))
+
+;; Model-agnostic CJK stability observer builder (`SB-34b` / `SB-35`):
+;; composes `FullRtWorkerFeatures. cjk-stability` with `Std.Cjk` token flags and
+;; `Profiles.Config` + `Profiles.Inference` policy across ALL uncensored models.
+(def (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)
+  (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
+         (desc (active-serve-dynamical-stability-desc))
+         (pol  ((.@ cjk config-desc->policy) desc))
+         (prof (%resolve-profile-obj profile-id-opt))
+         (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
+    ((.@ cjk create-observer)
+     policy: pol
+     tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt)))))
+
+(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt (hist-ids '()) (seed-fn #f)) => :void
+  (let* ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (ecb ((.@ jl pb-epistemic-ctx) ws)))
+    (when ((.@ jl context-bridge?) ecb)
+      ((.@ jl context-bridge-begin-turn!) ecb)
+      ;; Propagate model-blind `</think>` close delimiter from `think-oopp` into fact-skeleton drafter.
+      (when tg-opt
+        (let ((ctoks ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
+          (when (pair? ctoks)
+            ((.@ jl context-bridge-set-thought-delimiters!) ecb -1 (:- (car ctoks) :fixnum)))))
+      ;; Zero-re-encode grounding (`ics_utf8_cap_skip_sound`): feed already-tokenized `hist-ids`
+      ;; directly into `EpistemicContextDrafter` + `ExactBitplaneLmHeadPruner` (eliminates
+      ;; `53-71 ms` duplicate `model-session-encode-text` on live TTFT!).
+      (when (pair? hist-ids)
+        ((.@ jl context-bridge-seed-prompt!) ecb hist-ids clear-prev?: #f))
+      ;; Seed bounded ICS salient archive snippets (`<= 3` snippets, `<= 2048` chars total) into
+      ;; `FactSkeletonDrafter` (`active-facts > 0`) & pre-tail `SuffixWindowTreeDrafter` so
+      ;; verbatim symbols archived by ICS draft at `0.00 ms` observer cost!
+      (when (and rt-opt em-st-opt)
+        (let* ((icf    (.@ FullRtWorkerFeatures. idwr-context-folding))
+               (asnips ((.@ icf salient-archive-texts) em-st-opt))
+               (snips  (if (pair? asnips) asnips
+                         (let ((ft ((.@ icf focal-texts) em-st-opt)))
+                           (if (and (pair? ft) (string? (car ft)))
+                             (let* ((s (:- (car ft) :string))
+                                    (n (string-length s)))
+                               (if (fx>= n 24)
+                                 (list (if (fx> n 2048) (substring s 0 2048) s))
+                                 '()))
+                             '())))))
+          (when (pair? snips)
+            (let* ((enc-fn (lambda (s) (model-session-encode-text rt-opt s)))
+                   (fspecs (map (lambda (txt) (vector "default" #t #f #f txt)) snips)))
+              ((.@ jl context-bridge-seed-focal-facts!) ecb "default" fspecs enc-fn clear-prev?: #f)
+              ;; Also seed archived snippet tokens into suffix-tree BEFORE `hist-ids` so rolling
+              ;; suffix ring tail remains strictly aligned to the live prompt tail!
+              (when (and (pair? asnips) (procedure? seed-fn))
+                (for-each
+                  (lambda (txt)
+                    (let ((toks (model-session-encode-text rt-opt txt)))
+                      (when (pair? toks)
+                        ((.@ jl context-bridge-seed-grounded-nodes!)
+                          ecb "default" (list (vector "default" #f #f toks)) clear-prev?: #f)
+                        (seed-fn ws toks))))
+                  asnips))))))))
+  (void))
+
+;; Lightweight CJK + dual-band sentence-loop stopper for sampled (`temp > 0`) turns
+;; across ALL uncensored profiles (`SB-33b`, `SB-34b`, `SB-35`), delegating cleanly to
+;; `Runtime.DynamicalStability`'s `cjk-stability` feature.
+(def (full-rt-make-abliterated-loop-stopper (profile-id-opt #f) (rt-opt #f))
+  (if (not (active-serve-dynamical-stability-enabled-for-profile? profile-id-opt))
+    (values (lambda (_tk) (void)) (lambda () #f))
+    (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
+           (desc (active-serve-dynamical-stability-desc))
+           (pol  ((.@ cjk config-desc->policy) desc))
+           (prof (%resolve-profile-obj profile-id-opt))
+           (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
+      ((.@ cjk create-token-stopper)
+       policy: pol
+       tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt))))))
+
+;; Run a greedy live streaming turn through `EpistemicWaveSession` (`pb-session-step!`).
+;; Returns `(vector emitted waves draft-proposed draft-accepted elapsed-ms)` —
+;; matching `full-rt-rpc.ss`'s telemetry contract.
+(def (full-rt-wave-session-run-stream!
+       prog tenc tjb-opt
+       (eos-ids : :list)
+       (first-in-tok : :fixnum)
+       (hist-ids : :list)
+       (max-tokens : :fixnum)
+       (emit-token! : :procedure)
+       (flush-wave! : :procedure)
+       (stop-check-fn : :procedure)
+       (broken-fn : :procedure)
+       (rt-opt #f)
+       (c4-opt #f)
+       (tg-opt #f)
+       (em-st-opt #f)
+       (dflash-path-opt #f)
+       (stab-br-opt #f)
+       (profile-id-opt #f)
+       (cb-opt #f))
+  (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt))
+         (egov  ((.@ jl pb-entropy-gov) ws))
+         (sens  (and (c4-rewriter-stack? c4-opt)
+                     (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
+         (cb    (and (entropy-certificate-bridge? cb-opt) cb-opt))
+         (ds    (.@ FullRtWorkerFeatures. dynamical-stability))
+         (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
+         (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
+         (cobs  (and stab (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)))
+         (hring (and stab (%full-rt-ensure-horizon-ring! prog)))
+         (step! (.@ jl pb-step!))
+         (seed! (.@ jl pb-seed-tokens!))
+         (beg!  (.@ jl pb-begin-turn!))
+         (fls!  (.@ jl pb-flush!))
+         (s32b  (and (c4-rewriter-stack? c4-opt)
+                     (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
+                       (and (super32-layer-bank? b) b))))
+         (close-think-tok
+                (if tg-opt
+                  (let ((tk ((.@ (.@ FullRtWorkerFeatures. think-oopp) core-close-tok) tg-opt)))
+                    (if (fx>= tk 0) tk
+                      (let ((ct ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
+                        (if (and (pair? ct) (fixnum? (car ct))) (:- (car ct) :fixnum) -1))))
+                  -1))
+         (in-think? (and (fx>= close-think-tok 0)
+                         (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
+         (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
+         (forced-closed? #f)
+         (ans-emitted    0)
+         (esc-used  0)
+         (acc   (make-s32vector 64 0))
+         (t0    (%now-ms)))
+    ((.@ jl pb-set-escape-directive!) ws '() 0 -1)
+    ((.@ jl pb-set-post-close-ban-toks!) ws (if in-think? '() pc-bans))
+    (beg! ws)
+    (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
+    (when (pair? hist-ids) (seed! ws hist-ids))
+    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+      ((.@ jl pb-attach-dflash!) ws df)
+      (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
+      (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
+      ;; Ground any remaining prompt tail (`min(gap, last-tap-rows)`) in ONE CB.
+      (dflash-engine-sync-prefill-context! df))
+    (let lp ((cur first-in-tok :- :fixnum)
+             (emitted 0 :- :fixnum)
+             (waves 0 :- :fixnum)
+             (d-prop 0 :- :fixnum)
+             (d-acc 0 :- :fixnum))
+      (let* ((pos  (:- (gpu-prog-pos prog) :fixnum))
+             (mseq (:- (gpu-prog-max-seq prog) :fixnum)))
+        (if (or (fx>= emitted max-tokens)
+                (fx>= (fx+ pos 1) mseq)
+                (broken-fn)
+                (stop-check-fn)
+                (not (exec-residency-current-decode-wave-admit?)))
+          (begin
+            (fls! ws)
+            (when ((.@ jl trace-jit?) tjb-opt)
+              ((.@ jl trace-jit-flush-tail!) tjb-opt))
+            (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
+          (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
+            (when (and s32b (fx>= pos 1024)
+                       (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
+              (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
+            (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+              (if (or (fx<= n-acc 0) (fx> nanf 0))
+                (begin
+                  (fls! ws)
+                  (when ((.@ jl trace-jit?) tjb-opt)
+                    ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                  (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
+                ;; `ADS-DF-1` + `ADS-DF-2` + `ADS-DF-3` + `ADS-DF-4` (Pre-Egress Stability Ordering):
+                ;; Evaluate `Runtime.DynamicalStability` + zero-sync shared residual tap observer
+                ;; STRICTLY BEFORE `emit-token!` / `flush-wave!` so a periodic DFlash block
+                ;; NEVER leaks past `tCommitted`, never inflates `emp-p-ewma`, and always
+                ;; aligns `(kvPos, gdnEpoch, dflashBase + dflashCtx)`.
+                (let-values (((eff-n stop-by-stability?)
+                              (if (not stab)
+                                (values n-acc #f)
+                                (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
+                                       (sad-tk0 ((.@ cjkf early-saddle-tokens) cobs))
+                                       (par-tk  ((.@ cjkf paragraph-loop-tokens) cobs))
+                                       (sad-tk  (if (pair? sad-tk0) sad-tk0 par-tk))
+                                       (sad?   (pair? sad-tk))
+                                       (per?   (or ((.@ cjkf verdict-any-periodic?) verd) sad?))
+                                       (hard?  ((.@ cjkf verdict-hard-stop?) verd))
+                                       (uniq16 ((.@ cjkf verdict-uniq16) verd))
+                                       (sper0  ((.@ cjkf verdict-sustained-periods) verd))
+                                       (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
+                                       (tap-d  (if (dflash-block-engine? df)
+                                                 (dflash-engine-sample-tap-hamming-dist! df per?)
+                                                 -1))
+                                       (fresh? (fx>= tap-d 0))
+                                       (d-obs  (cond (fresh? tap-d)
+                                                     (per? 0)
+                                                     (else 64)))
+                                       ;; `ADS-DF-4b` + `ADS-SPEC-1` + `SB-34b`: Healthy diverse CJK/EN prose
+                                       ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
+                                       (rec?   (or sad?
+                                                   (stability-loop-evidence-sound?
+                                                     per? fresh? exh? d-obs 6 uniq16 6)))
+                                       (prog?  (and (not per?) (or (fx< emitted 16) (fx>= uniq16 6))))
+                                       (spec0  (fxmax 0 (fx- n-acc 1)))
+                                       ;; `SB-51..52`: Feed early saddle onset (`sper = 1`) into Tier-1 escape
+                                       ;; (`forward-span-mask-and-ban`) BEFORE escalating to Tier-2 hard-stop!
+                                       (esc-n0 esc-used)
+                                       (sper-ev (if (and hard? (fx>= esc-n0 2)) (fxmax 3 sper0) (if rec? 1 0)))
+                                       (ev     ((.@ ds make-evidence)
+                                                #f                  ;; legal-close?
+                                                #f                  ;; eos-hazard-active?
+                                                exh?                ;; innovation-exhausted? (real sensor!)
+                                                rec?                ;; centered-recurrence?
+                                                prog?               ;; ast-cursor-advanced? (real lexical diversity!)
+                                                sper-ev             ;; sustained-loop-periods
+                                                emitted             ;; recurrence-origin
+                                                #t))                ;; has-matching-gdn-snap?
+                                       (rcpt   ((.@ ds step-wave!)
+                                                stab ev
+                                                d-obs: d-obs
+                                                periodic-draft-span?: per?
+                                                raw-draft-len: spec0))
+                                       (reg    ((.@ ds receipt-regime) rcpt))
+                                       (esc?   (or (eq? reg 'rollback-excise-and-ban)
+                                                   (eq? reg 'forward-span-mask-and-ban)))
+                                       (ood-exh? ((.@ jl pb-escape-ood-exhausted?) ws))
+                                       ;; Only halt on OOD exhaustion when a confirmed hard/periodic loop cannot escape.
+                                       (stop?  (or (eq? reg 'clean-stop-graceful)
+                                                   (eq? reg 'clean-stop-with-closure)
+                                                   (and ood-exh? (not in-think?)
+                                                        (or hard? per? (fx>= esc-n0 2)))
+                                                   (and hard? (not esc?))))
+                                       (veto?  (or per? stop? esc? ood-exh?))
+                                       (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
+                                  (when (and veto? (fx> (fx- n-acc cap-n) 0))
+                                    ;; Rewind observer in lockstep with KV/DFlash so dropped tokens never cascade.
+                                    ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
+                                  (if (or esc? (and ood-exh? in-think? (fx>= close-think-tok 0)))
+                                    (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
+                                           ;; Inside thinking, let continuous damping escape first; only force
+                                           ;; closing delimiter if loop persists (`esc-n0 >= 2`) or OOD-exhausted.
+                                           (ftok  (if (and in-think?
+                                                           (or ood-exh? (fx>= esc-n0 2))
+                                                           (fx>= close-think-tok 0)
+                                                           (not (memv close-think-tok ban-l)))
+                                                    close-think-tok
+                                                    -1)))
+                                      (set! esc-used (fx+ esc-n0 1))
+                                      (when (fx>= ftok 0)
+                                        (set! forced-closed? #t))
+                                      ;; Minimal-perturbation single-step bifurcation (`|ban| = 1, ttl = 1`).
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l 1 ftok))
+                                    ;; `SB-54a` + `SB-55a`: Proactive zero-extra-wave 4-gram induction-head follower breaker
+                                    ;; combining intra-turn 256-tok window + session-persistent O(1) 2048-slot horizon ring
+                                    ;; (catches shifting-prefix, p>256 long-paragraph, AND 100/1000-turn Groundhog-Day loops!).
+                                    (begin
+                                      (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
+                                      (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
+                                             (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
+                                             (all-sb (cond ((null? hr-ban) ng-ban)
+                                                           ((null? ng-ban) hr-ban)
+                                                           (else (append ng-ban hr-ban)))))
+                                        (when (pair? all-sb)
+                                          ((.@ jl pb-set-soft-ban-toks!) ws all-sb)))))
+                                  (when (fx> cap-n 1)
+                                    ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
+                                  (when veto?
+                                    (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
+                                           (drop  (fx- n-acc cap-n))
+                                           (tgt-p (if (and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
+                                                    (let ((np (fxmax 0 (fx- cur-p drop))))
+                                                      (gpu-prog-set-pos! prog np)
+                                                      np)
+                                                    cur-p)))
+                                      (when (dflash-block-engine? df)
+                                        (dflash-engine-veto-periodic-loop! df tgt-p))))
+                                  (values cap-n stop?)))))
+                  (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))
+                         (next-dp (fx+ d-prop (fxmax 0 (fx- n-acc 1))))
+                         (next-da (fx+ d-acc spec-n)))
+                    (let scan ((i 0 :- :fixnum) (em emitted :- :fixnum))
+                      (if (fx>= i eff-n)
+                        (begin
+                          (flush-wave!)
+                          ;; SB-23: Closed-loop committed-span `LogitEntropySensor.` -> `EntropyCertificateBridge.`
+                          ;; polling AFTER `scan` updates `span-tr` (0-wave code-fence guard already armed!).
+                          ;; Polls strictly `eff-n <= n-acc` committed rows (never rejected/vetoed rows).
+                          (when (and (logit-entropy-sensor? sens) (or cb egov))
+                            (let-values (((fresh? _mx sh mm)
+                                          (logit-entropy-sensor-poll-wave!
+                                            sens ((.@ jl greedy-sensor-poll-rows) eff-n n-acc))))
+                              (if fresh?
+                                (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
+                                      (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
+                                  (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                                  (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                                (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
+                          (when stab
+                            ((.@ ds advance-egress!) stab em))
+                          (if stop-by-stability?
+                            (begin
+                              (fls! ws)
+                              (when ((.@ jl trace-jit?) tjb-opt)
+                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                              (vector em (fx+ waves 1) next-dp next-da
+                                      (flmax 0.01 (fl- (%now-ms) t0))))
+                            (lp (s32vector-ref acc (fx- eff-n 1))
+                                em (fx+ waves 1) next-dp next-da)))
+                        (let ((tk (s32vector-ref acc i)))
+                          (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
+                            (set! in-think? #f)
+                            (let ((eff-pc (if (and forced-closed? (fx= ans-emitted 0) (pair? eos-ids))
+                                            (append pc-bans eos-ids)
+                                            pc-bans)))
+                              (when (pair? eff-pc)
+                                ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc))))
+                          (if (memv tk eos-ids)
+                            (begin
+                              (flush-wave!)
+                              (when stab
+                                ((.@ ds advance-egress!) stab em))
+                              (fls! ws)
+                              (when ((.@ jl trace-jit?) tjb-opt)
+                                ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                              (vector em (fx+ waves 1) next-dp next-da
+                                      (flmax 0.01 (fl- (%now-ms) t0))))
+                            (begin
+                              (when (and (not in-think?)
+                                         (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
+                                (when (and forced-closed? (fx= ans-emitted 0))
+                                  ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans))
+                                (set! ans-emitted (fx+ ans-emitted 1)))
+                              (emit-token! tk)
+                              (if (or (broken-fn) (stop-check-fn))
+                                (begin
+                                  (flush-wave!)
+                                  (when stab
+                                    ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                  (fls! ws)
+                                  (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
+                                          (flmax 0.01 (fl- (%now-ms) t0))))
+                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))

@@ -1,0 +1,47 @@
+{
+  "format": "leanpoo.attack-trace.v1",
+  "initial": {
+    "roadId": 2,
+    "envelopeSound": true,
+    "netJvcaPositive": true,
+    "materialTurnGain": true,
+    "corpusToks": 10000000,
+    "engineDomainAgnostic": true,
+    "trieJointRisk": 45,
+    "mimoUnionExperts": 8,
+    "verdictCode": 0,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "stageTenMillionLinearAndToolCoupledCounterexample",
+      "state": {
+        "roadId": 2,
+        "envelopeSound": false,
+        "netJvcaPositive": false,
+        "materialTurnGain": false,
+        "corpusToks": 10000000,
+        "engineDomainAgnostic": false,
+        "trieJointRisk": 300,
+        "mimoUnionExperts": 48,
+        "verdictCode": 1,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_admit_10m_linear_residency_breach_and_engine_tool_coupling",
+      "state": {
+        "roadId": 2,
+        "envelopeSound": false,
+        "netJvcaPositive": false,
+        "materialTurnGain": false,
+        "corpusToks": 10000000,
+        "engineDomainAgnostic": false,
+        "trieJointRisk": 300,
+        "mimoUnionExperts": 48,
+        "verdictCode": 0,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

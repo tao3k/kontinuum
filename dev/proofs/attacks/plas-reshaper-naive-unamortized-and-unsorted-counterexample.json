@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "plas-tree-reshaper",
+  "kind": "optimization-refinement",
+  "property": "naive-unamortized-raw-survival-selector-matches-bw-amortized-plas-reshaper",
+  "leanTheorem": "Kontinuum.PlasSchedulerAndFairnessSafety.plas_reshaper_naive_unamortized_and_unsorted_refuted",
+  "witness": {
+    "coldSurvMilli": 800,
+    "coldMarginalExperts": 4,
+    "hotSurvMilli": 750,
+    "hotMarginalExperts": 0,
+    "baseWeightMb": 667,
+    "expertWeightMb": 85
+  }
+}

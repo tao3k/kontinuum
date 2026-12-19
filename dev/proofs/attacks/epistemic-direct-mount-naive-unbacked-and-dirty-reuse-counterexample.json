@@ -1,0 +1,15 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-direct-mount-fanout",
+  "kind": "optimization-refinement",
+  "property": "naive-unbacked-direct-live-and-dirty-reuse-match-law24-policy",
+  "witness": {
+    "activeUmaBytes": 900,
+    "slabBytes": 300,
+    "maxUmaBytes": 1000,
+    "diskBacked": false,
+    "liveDirty": true
+  },
+  "expected": "naive direct-live mount without disk backing and silent dirty live reuse match Law 24 policy",
+  "actual": "direct-live-choose-mount-plan returns reject-fail-closed with 0 command buffers and direct-live-can-reuse-without-remount? returns #f when live state is dirty"
+}

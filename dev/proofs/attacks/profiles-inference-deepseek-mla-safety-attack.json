@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "variantIdx": 0,
+        "nLayers": 1,
+        "generation": 1,
+        "mlaCoherent": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_backend_or_gen",
+      "state": {
+        "variantIdx": 0,
+        "nLayers": 0,
+        "generation": 0,
+        "mlaCoherent": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

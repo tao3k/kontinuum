@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "tail-window": 256,
+  "short-max-period": 8,
+  "short-min-repeats": 3,
+  "short-min-span": 12,
+  "long-max-period": 96,
+  "long-min-repeats": 2,
+  "long-min-span": 24,
+  "cjk-clause-max-period": 48,
+  "cjk-clause-min-repeats": 2,
+  "cjk-clause-min-span": 16,
+  "consec-long-halt-threshold": 2,
+  "cjk-density-threshold-pct": 25
+}

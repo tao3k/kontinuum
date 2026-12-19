@@ -1,0 +1,36 @@
+{
+  "name": "kernel-substrate-types-and-telemetry-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_substrate_types_and_telemetry_safety_spec.qnt",
+  "main": "kernel_substrate_types_and_telemetry_safety_spec",
+  "sources": [
+    "kernel/substrate/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (bi < 0 or bi > 5 or tc < pc + ec or cl <= 0 or pk < lb or (cb > 0 and cbytes <= 0)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "metal-topo-and-cow-corner",
+      "predicate": "backendIdx == 1 and cachelineBytes == 128 and liveBlocks == 16 and peakLiveBlocks >= 16 and cowCopyBlocks == 2 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 400,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-core-or-peak",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-core-or-peak",
+      "traceFile": "dev/proofs/attacks/kernel-substrate-types-and-telemetry-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

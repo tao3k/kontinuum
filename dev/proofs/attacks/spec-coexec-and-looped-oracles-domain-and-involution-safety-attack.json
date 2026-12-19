@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "fwhtBlock": 4,
+        "fwhtWidth": 8,
+        "hiddenDim": 8,
+        "tpb": 16,
+        "curPos": 0,
+        "acceptedCount": 1,
+        "unsatFlag": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_non_pow2_fwht_zero_hidden_or_zero_tpb_bypass",
+      "state": {
+        "fwhtBlock": 3,
+        "fwhtWidth": 5,
+        "hiddenDim": 0,
+        "tpb": 0,
+        "curPos": -1,
+        "acceptedCount": 0,
+        "unsatFlag": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

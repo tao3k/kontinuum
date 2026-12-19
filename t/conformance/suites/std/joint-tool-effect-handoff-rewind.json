@@ -1,0 +1,38 @@
+{
+  "name": "joint-tool-effect-handoff-rewind",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "joint_tool_effect_handoff_rewind_spec",
+  "sources": [
+    "std/algorithms/tool-effect-and-causal-handoff.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/tool-effect-and-causal-handoff-pure-pbt-test.ss"
+  ],
+  "fault": {
+    "anchor": "slots <= MAX_SLOTS and liveSubset and noCompOverlap and noStagedOverlap) all {",
+    "mutant": "liveSubset and noCompOverlap and noStagedOverlap) all {"
+  },
+  "adversarialGoals": [
+    {
+      "name": "joint-tool-commit-reject-and-floor-breach-corner",
+      "predicate": "rejectedHandoffs >= 1 and blockedFloorBreaches >= 1",
+      "mode": "reach",
+      "maxSamples": 600,
+      "maxSteps": 30
+    },
+    {
+      "name": "joint-tool-effect-handoff-rewind-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "joint-tool-ghost-handoff-floor-breach-counterexample"
+    }
+  ]
+}

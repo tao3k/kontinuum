@@ -1,0 +1,36 @@
+{
+  "name": "kernel-tile-crucible-hw-timing-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/kernel_tile_crucible_hw_timing_safety_spec.qnt",
+  "main": "kernel_tile_crucible_hw_timing_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/hardware-timing.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "seeder-and-tape-corner",
+      "predicate": "supportedFamilyCount == 3 and not(nanAmpOrBadTapeAdmitted) and hwTimingSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-amp-or-bad-tape",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-amp-or-bad-tape",
+      "traceFile": "dev/proofs/attacks/kernel-tile-crucible-hw-timing-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

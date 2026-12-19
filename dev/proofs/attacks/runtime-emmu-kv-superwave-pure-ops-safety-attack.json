@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "batchTokens": 8,
+        "nExperts": 16,
+        "topK": 2,
+        "groupCap": 32,
+        "domainId": 1,
+        "opsSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_bad_plan_or_zero_dom",
+      "state": {
+        "batchTokens": 8,
+        "nExperts": 4,
+        "topK": 8,
+        "groupCap": 12,
+        "domainId": 0,
+        "opsSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

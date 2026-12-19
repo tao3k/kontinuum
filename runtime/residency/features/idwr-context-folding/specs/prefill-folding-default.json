@@ -1,0 +1,18 @@
+{
+  "policy-id": "chat-context-prefill",
+  "max-seq-high-ram-mib": 10240,
+  "max-seq-high-cap": 8192,
+  "max-seq-low-cap": 4096,
+  "focal-budget-pct": 70,
+  "oversized-turn-fold-threshold-toks": 640,
+  "max-l3-seed-sections": 3,
+  "max-focal-org-toks": 1200,
+  "plain-chunk-chars": 900,
+  "query-tail-window-chars": 512,
+  "coordinator-models-requires-worker": false,
+  "plain-chunk-star-topology-only": true,
+  "idf-boilerplate-max-df-pct": 50,
+  "max-contiguous-l1-stubs": 2,
+  "oopp-hook-ticket-cap": 256,
+  "require-per-layer-ticket-reap": true
+}

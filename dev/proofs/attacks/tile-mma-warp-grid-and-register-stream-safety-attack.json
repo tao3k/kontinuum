@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "tile-mma-warp-grid-and-register-stream-safety",
+  "name": "non-pow2-warp-odd-split-or-oob-owner-bypass",
+  "depth": 2,
+  "initial": {
+    "validGrids": 1,
+    "splitDualGrids": 0,
+    "rejectedGrids": 0,
+    "maxWarps": 4,
+    "unsafePartition": false
+  },
+  "steps": [
+    {
+      "action": "admitGrid",
+      "state": {
+        "validGrids": 2,
+        "splitDualGrids": 1,
+        "rejectedGrids": 0,
+        "maxWarps": 8,
+        "unsafePartition": false
+      }
+    },
+    {
+      "action": "buggy_admit_non_pow2_warps_odd_split_or_oob_cell",
+      "state": {
+        "validGrids": 3,
+        "splitDualGrids": 2,
+        "rejectedGrids": 0,
+        "maxWarps": 33,
+        "unsafePartition": true
+      }
+    }
+  ]
+}

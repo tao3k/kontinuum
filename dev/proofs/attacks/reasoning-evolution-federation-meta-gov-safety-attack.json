@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-evolution-federation-meta-gov-safety",
+  "description": "Adversarial attack claiming a unilateral frozen-slot seal override or cross-tenant SLA bleed succeeded.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "frozenSlots": 10,
+        "byzantineContained": 0,
+        "sovereignTripped": false,
+        "sealOverrideBypass": false,
+        "crossTenantBleedBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_seal_override_or_cross_tenant_bleed",
+      "state": {
+        "frozenSlots": 10,
+        "byzantineContained": 0,
+        "sovereignTripped": false,
+        "sealOverrideBypass": true,
+        "crossTenantBleedBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

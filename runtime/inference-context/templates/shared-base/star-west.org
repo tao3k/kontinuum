@@ -1,0 +1,20 @@
+:PROPERTIES:
+:ID: shared-star-west-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.child.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Star Child Session West (Inherits Shared Star Anchor Zero-Copy)
+#+language: en
+
+* Star Branch West Navigation
+:PROPERTIES:
+:ID: star-west-navigation
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-star-shared
+:DISCLOSURE_LEVEL: L3
+:END:
+Star Branch West Specification: Deep-space autonomous navigation locks onto millisecond pulsar beacon PSR-B1937+21 with an onboard Kalman clock-drift ceiling of 0.42 microseconds and dual star-tracker cadence of 25 Hz.

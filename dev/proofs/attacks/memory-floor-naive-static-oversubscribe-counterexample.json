@@ -1,0 +1,21 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "theoretical-bound",
+  "property": "naive-static-oversubscribe-preserves-memory-floor-and-pinning-reserve",
+  "module": "Kontinuum.SingleMachineMemoryFloorResidencySafety",
+  "theorem": "memory_floor_naive_static_oversubscribe_refuted_constructively",
+  "witness": {
+    "totalRamMib": 16384,
+    "effFloorMib": 5120,
+    "maxPinnedMib": 3840,
+    "spineMib": 4200,
+    "sliceMib": 200,
+    "scratchMib": 256
+  },
+  "expected": {
+    "admitted": false
+  },
+  "actual": {
+    "admitted": true
+  }
+}

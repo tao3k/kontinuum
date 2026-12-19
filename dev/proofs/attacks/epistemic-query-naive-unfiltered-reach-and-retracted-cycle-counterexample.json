@@ -1,0 +1,13 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "epistemic-graph-query-engine",
+  "kind": "algebraic-law",
+  "property": "naive-undirected-reach-and-retracted-edge-match-mvcc-query-law",
+  "witness": {
+    "maxHopsRequested": 5,
+    "ctxMaxHops": 1,
+    "retractedReverseEdge": true
+  },
+  "expected": "naive undirected causal reach and retracted-edge traversal match MVCC-visible directed query law",
+  "actual": "epistemic-index-has-causal-path? excludes retracted reverse edges and epistemic-index-lateral-reach-ids clamps max-hops to ctx.max-hops"
+}

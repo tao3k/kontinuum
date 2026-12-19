@@ -10,7 +10,11 @@
 ;;;   - Instant pruned-branch KV reclaim
 ;;;   - Prefix-affine multi-node Decode routing & overload spillover migration
 
-(import :gerbil-ascent/program/api)
+(import :std/sync/atomic
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
+        :gerbil-ascent/program/api
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export +status-ready+
         +status-suspended+
@@ -195,44 +199,143 @@
 
    (limits 1024 8192 32768)))
 
-(defstruct ascent-scheduler
-  ((session     : :object)
-   (last-result : :object))
-  id: tao3k/kontinuum#ascent-scheduler
-  transparent: #t
-  final: #t)
+(def %ascent-sched-prog-gate (make-completion-fifo-gate 'ascent-sched-prog))
+(def %ascent-sched-prog-box (make-atomic-box #f))
 
-(def (create-ascent-scheduler)
-  => ascent-scheduler
-  (let* ((prog (make-scheduler-program))
-         (sess (relational-open-program-session prog))
-         (res (relational-program-session-run sess)))
-    (make-ascent-scheduler sess res)))
+(def (%open-cached-scheduler-session)
+  (with-completion-fifo-gate %ascent-sched-prog-gate
+    (let ((prog (or (atomic-box-ref %ascent-sched-prog-box (memory-order acquire))
+                    (let ((p (make-scheduler-program)))
+                      (atomic-box-set! %ascent-sched-prog-box p (memory-order release))
+                      p))))
+      (relational-open-program-session prog))))
 
-(def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
-  (using (s sched :- ascent-scheduler)
-    (relational-program-transaction! s.session replacements)
-    (let ((res (relational-program-session-run s.session)))
-      (set! s.last-result res)
-      res)))
+;; Frozen plain-Scheme query snapshot published with release ordering so
+;; concurrent readers NEVER touch mutable Ascent session or POO slot caches.
+(defstruct %scheduler-snapshot
+  ((plan-alist       : :list)
+   (wave-alist       : :list)
+   (invalidate-rows  : :list))
+  final: #t
+  id: tao3k/kontinuum#ascent-scheduler-snapshot)
 
-(def (scheduler-query-plan (sched : ascent-scheduler))
-  => :list
-  (using (s sched :- ascent-scheduler)
-    (let ((res s.last-result))
+(def (%materialize-scheduler-snapshot res)
+  => %scheduler-snapshot
+  (let ((inv-rows (relational-program-query res 'invalidate_branch)))
+    (make-%scheduler-snapshot
       `((runnable . ,(relational-program-query res 'runnable_cont))
         (offload . ,(relational-program-query res 'offload_block))
         (prefetch . ,(relational-program-query res 'prefetch_block))
         (reclaim . ,(relational-program-query res 'reclaim_block))
         (route-affine . ,(relational-program-query res 'route_affine))
         (route-spillover . ,(relational-program-query res 'route_spillover))
-        (invalidate-branch . ,(relational-program-query res 'invalidate_branch))))))
+        (invalidate-branch . ,inv-rows))
+      `((admissible . ,(relational-program-query res 'wave_admissible))
+        (dep-blocked . ,(relational-program-query res 'dep_blocked))
+        (sla-urgent . ,(relational-program-query res 'sla_urgent))
+        (lineage-members . ,(relational-program-query res 'wave_lineage_member))
+        (spec-eligible . ,(relational-program-query res 'spec_eligible)))
+      inv-rows)))
+
+(defstruct ascent-scheduler
+  ((session      : :object)
+   (last-result  : :object)
+   (snapshot-box : :object)
+   (update-gate  : :object))
+  id: tao3k/kontinuum#ascent-scheduler
+  transparent: #t
+  final: #t)
+
+(def (create-ascent-scheduler)
+  => ascent-scheduler
+  (let* ((sess (:- (%open-cached-scheduler-session) :object))
+         (res  (relational-program-session-run sess))
+         (snap (%materialize-scheduler-snapshot res)))
+    (make-ascent-scheduler
+      sess res (make-atomic-box snap) (make-completion-fifo-gate 'ascent-scheduler-update))))
+
+(def (%validate-scheduler-row! rel row)
+  (unless (list? row)
+    (error "scheduler-update!: relation row must be a list" rel row))
+  (let ((unary? (memq rel '(hbm_pressure fact_invalidated))))
+    (unless (fx= (length row) (if unary? 1 2))
+      (error "scheduler-update!: relation row arity mismatch" rel row))
+    (for-each
+      (lambda (v)
+        (unless (fixnum? v)
+          (error "scheduler-update!: relation tuple elements must be fixnums" rel row)))
+      row)
+    (case rel
+      ((cont_status)
+       (let ((st (cadr row)))
+         (unless (or (fx= st +status-ready+)
+                     (fx= st +status-suspended+)
+                     (fx= st +status-pruned+))
+           (error "scheduler-update!: invalid cont_status code" row))))
+      ((block_tier)
+       (let ((tr (cadr row)))
+         (unless (or (fx= tr +tier-hbm+)
+                     (fx= tr +tier-dram+)
+                     (fx= tr +tier-rdma+))
+           (error "scheduler-update!: invalid block_tier code" row))))
+      ((hbm_pressure)
+       (let ((fl (car row)))
+         (unless (or (fx= fl 0) (fx= fl 1))
+           (error "scheduler-update!: invalid hbm_pressure flag" row))))
+      ((cont_overlap)
+       (let ((fl (cadr row)))
+         (unless (or (fx= fl 0) (fx= fl 1))
+           (error "scheduler-update!: invalid cont_overlap flag" row))))
+      ((cont_eta node_load cont_sla_slack)
+       (when (fx< (cadr row) 0)
+         (error "scheduler-update!: negative metric value rejected" rel row)))
+      ((node_cap)
+       (when (fx<= (cadr row) 0)
+         (error "scheduler-update!: node_cap must be positive" row)))
+      ((cont_kv cont_prefix node_prefix branch_fact_dep fact_invalidated cont_waits_on cont_lineage)
+       (void))
+      (else
+       (error "scheduler-update!: unknown scheduler EDB relation" rel)))))
+
+(def (%validate-scheduler-replacements! replacements)
+  (unless (list? replacements)
+    (error "scheduler-update!: replacements must be an alist" replacements))
+  (for-each
+    (lambda (entry)
+      (unless (and (pair? entry) (symbol? (car entry)) (list? (cdr entry)))
+        (error "scheduler-update!: malformed relation replacement entry" entry))
+      (let ((rel  (car entry))
+            (rows (cdr entry)))
+        (unless (memq rel '(cont_status cont_eta cont_kv cont_prefix block_tier hbm_pressure
+                            node_prefix node_load node_cap branch_fact_dep fact_invalidated
+                            cont_waits_on cont_sla_slack cont_overlap cont_lineage))
+          (error "scheduler-update!: unknown scheduler EDB relation" rel))
+        (for-each (lambda (row) (%validate-scheduler-row! rel row)) rows)))
+    replacements))
+
+(def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
+  (%validate-scheduler-replacements! replacements)
+  (using (s sched :- ascent-scheduler)
+    (with-completion-fifo-gate s.update-gate
+      (relational-program-transaction! s.session replacements)
+      (let* ((res  (relational-program-session-run s.session))
+             (snap (%materialize-scheduler-snapshot res)))
+        (set! s.last-result res)
+        (atomic-box-set! s.snapshot-box snap (memory-order release))
+        res))))
+
+(def (scheduler-query-plan (sched : ascent-scheduler))
+  => :list
+  (using (s sched :- ascent-scheduler)
+    (let ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot)))
+      (%scheduler-snapshot-plan-alist snap))))
 
 ;;; Bound selective query returning ONLY continuation IDs invalidated by `fact-id`.
 (def (scheduler-query-invalidated (sched : ascent-scheduler) (fact-id : :fixnum))
   => :list
   (using (s sched :- ascent-scheduler)
-    (let ((rows (relational-program-query s.last-result 'invalidate_branch)))
+    (let* ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot))
+           (rows (%scheduler-snapshot-invalidate-rows snap)))
       (let lp ((rs rows :- :list) (acc '() :- :list))
         => :list
         (if (null? rs)
@@ -243,24 +346,23 @@
                   (cons (car row) acc)
                   acc))))))))
 
-;;; Query Phase G relational queue-level wave formation (admissibility, transitive
+;;; Query relational queue-level wave formation (admissibility, transitive
 ;;; DAG blocking, shared-spine lineage clusters, SLA urgency, and heterogeneous
-;;; speculative eligibility).
+;;; speculative eligibility) wait-free via frozen atomic snapshot.
 (def (scheduler-query-wave-formation (sched : ascent-scheduler))
   => :list
   (using (s sched :- ascent-scheduler)
-    (let ((res s.last-result))
-      `((admissible . ,(relational-program-query res 'wave_admissible))
-        (dep-blocked . ,(relational-program-query res 'dep_blocked))
-        (sla-urgent . ,(relational-program-query res 'sla_urgent))
-        (lineage-members . ,(relational-program-query res 'wave_lineage_member))
-        (spec-eligible . ,(relational-program-query res 'spec_eligible))))))
+    (let ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot)))
+      (%scheduler-snapshot-wave-alist snap))))
 
 ;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))
   => :list
+  (when (or (fx<= num-ticks 0) (fx<= num-conts 0))
+    (error "benchmark-ascent-incremental-ticks: num-ticks and num-conts must be positive"
+           num-ticks num-conts))
   (let* ((sched (create-ascent-scheduler))
-         (t0 (time->seconds (current-time)))
+         (t0 (host-clock-now-s))
          (affine-total 0)
          (spillover-total 0)
          (offload-total 0)
@@ -312,7 +414,7 @@
             (set! prefetch-total (+ prefetch-total (length (cdr (assq 'prefetch plan)))))
             (set! reclaim-total (+ reclaim-total (length (cdr (assq 'reclaim plan)))))))
         (loop (+ tick 1))))
-    (let* ((elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))
+    (let* ((elapsed-s (max 0.000001 (- (host-clock-now-s) t0)))
            (us-per-tick (/ (* elapsed-s 1000000.0) (exact->inexact num-ticks))))
       `((ticks . ,num-ticks)
         (continuations-per-tick . ,num-conts)

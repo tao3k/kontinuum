@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "isMoe": true,
+        "nLayers": 30,
+        "nExperts": 128,
+        "generation": 1,
+        "regimeCode": 3,
+        "backendCode": 3,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_zero_layers_or_nonpositive_generation",
+      "state": {
+        "isMoe": true,
+        "nLayers": 0,
+        "nExperts": 0,
+        "generation": 0,
+        "regimeCode": 9,
+        "backendCode": 9,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

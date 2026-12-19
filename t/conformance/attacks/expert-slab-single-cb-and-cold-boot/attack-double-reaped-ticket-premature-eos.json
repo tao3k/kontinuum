@@ -1,0 +1,19 @@
+{
+  "expectRejected": true,
+  "states": [
+    {
+      "action": "ticketReapAdmit",
+      "nDispatches": 0,
+      "callerWaits": true,
+      "zeroCbSentinel": false,
+      "alreadyReaped": true
+    },
+    {
+      "action": "ticketReapAdmit",
+      "nDispatches": 12,
+      "callerWaits": true,
+      "zeroCbSentinel": false,
+      "alreadyReaped": true
+    }
+  ]
+}

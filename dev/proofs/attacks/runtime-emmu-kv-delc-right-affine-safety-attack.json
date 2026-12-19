@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "alphaMilli": 900,
+        "betaNormSqMilli": 800,
+        "bridgeBps": 200,
+        "parStart": 24,
+        "frontierStart": 40,
+        "engineSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_unstable_or_over_budget",
+      "state": {
+        "alphaMilli": 1200,
+        "betaNormSqMilli": 2500,
+        "bridgeBps": 850,
+        "parStart": 24,
+        "frontierStart": 10,
+        "engineSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

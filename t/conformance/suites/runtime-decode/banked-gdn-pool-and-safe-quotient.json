@@ -1,0 +1,35 @@
+{
+  "name": "banked-gdn-pool-and-safe-quotient",
+  "extends": [
+    "quint-itf-gxi",
+    "dom-alg",
+    "dom-opt",
+    "goals-300-25",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/shannon-entropy-bpat/banked_gdn_pool_and_safe_quotient_spec.qnt",
+  "main": "banked_gdn_pool_and_safe_quotient_spec",
+  "maxSteps": 25,
+  "sources": [
+    "runtime/wavefront/banked-gdn-pool.ss",
+    "runtime/epistemic-collapse/canonical-quotient-verifier.ss"
+  ],
+  "implArgs": [
+    "t/conformance/banked-gdn-quotient-itf-conformance.ss"
+  ],
+  "fault": {
+    "anchor": "allocCount' = (if (isHit) allocCount else (allocCount + 1)),",
+    "mutant": "allocCount' = (if (isHit) allocCount else (allocCount + 2)),"
+  },
+  "adversarialGoals": [
+    {
+      "name": "quotient-idempotent-closure-law",
+      "predicate": "invMinIdQuotientIdempotentAndExact"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "quotient-non-idempotent-optimization"
+    }
+  ]
+}

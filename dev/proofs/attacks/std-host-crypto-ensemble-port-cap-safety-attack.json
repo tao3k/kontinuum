@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-host-crypto-ensemble-port-cap-safety",
+  "description": "Adversarial trace attempting invalid AES-256-CTR key/IV length or empty keystore/UCAN directory admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "cryptoEnsembleSliceCount": 2,
+        "badKeyIvOrEmptyDirAdmitted": false,
+        "cryptoEnsembleSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_key_iv_or_empty_dir",
+      "state": {
+        "cryptoEnsembleSliceCount": 2,
+        "badKeyIvOrEmptyDirAdmitted": true,
+        "cryptoEnsembleSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

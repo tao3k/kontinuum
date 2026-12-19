@@ -1,0 +1,42 @@
+{
+  "attackName": "corrupt-artifact-cache",
+  "targetBadState": "CorruptOrStaleCacheAdmitted",
+  "steps": [
+    {
+      "action": "attemptCacheAdmit",
+      "magic": 1262637125,
+      "version": 1,
+      "srcSize": 11400000,
+      "srcMtime": 1005,
+      "storedSize": 11400000,
+      "storedMtime": 1000,
+      "storedCksum": 777,
+      "computedCksum": 777,
+      "digestMatch": true
+    },
+    {
+      "action": "attemptCacheAdmit",
+      "magic": 1262637125,
+      "version": 1,
+      "srcSize": 3013891,
+      "srcMtime": 1000,
+      "storedSize": 3013891,
+      "storedMtime": 1000,
+      "storedCksum": 777,
+      "computedCksum": 999,
+      "digestMatch": true
+    },
+    {
+      "action": "attemptCacheAdmit",
+      "magic": 0,
+      "version": 1,
+      "srcSize": 11400000,
+      "srcMtime": 1000,
+      "storedSize": 11400000,
+      "storedMtime": 1000,
+      "storedCksum": 777,
+      "computedCksum": 777,
+      "digestMatch": true
+    }
+  ]
+}

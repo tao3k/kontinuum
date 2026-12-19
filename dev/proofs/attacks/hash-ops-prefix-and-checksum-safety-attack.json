@@ -1,0 +1,49 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "hash-ops-prefix-and-checksum-safety",
+  "name": "prefix-blocks-oob-write-or-negative-offset",
+  "depth": 3,
+  "initial": {
+    "tokCap": 16,
+    "outCap": 8,
+    "tokOff": 0,
+    "outOff": 0,
+    "blocksWritten": 4,
+    "oobWrites": 0
+  },
+  "steps": [
+    {
+      "action": "hash_window_1",
+      "state": {
+        "tokCap": 16,
+        "outCap": 8,
+        "tokOff": 4,
+        "outOff": 1,
+        "blocksWritten": 3,
+        "oobWrites": 0
+      }
+    },
+    {
+      "action": "hash_window_clamped",
+      "state": {
+        "tokCap": 16,
+        "outCap": 8,
+        "tokOff": 0,
+        "outOff": 6,
+        "blocksWritten": 2,
+        "oobWrites": 0
+      }
+    },
+    {
+      "action": "buggy_unclamped_oob_write",
+      "state": {
+        "tokCap": 16,
+        "outCap": 8,
+        "tokOff": 0,
+        "outOff": 6,
+        "blocksWritten": 4,
+        "oobWrites": 1
+      }
+    }
+  ]
+}

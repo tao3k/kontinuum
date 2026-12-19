@@ -1,0 +1,24 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "entropy-certificate-bridge",
+  "kind": "algebraic-law",
+  "property": "naive-floor-weaken-and-single-wave-relax-preserve-entropy-cert-law",
+  "witness": {
+    "calmEntropyMbits": 500,
+    "spikeEntropyMbits": 3600,
+    "wideMarginMilli": 1000,
+    "narrowMarginMilli": 100
+  },
+  "expected": {
+    "pinnedFloorRank": 2,
+    "singleWaveRank": 2,
+    "twoWaveRank": 1,
+    "snapRank": 2
+  },
+  "actual": {
+    "pinnedFloorRank": 0,
+    "singleWaveRank": 1,
+    "twoWaveRank": 0,
+    "snapRank": 1
+  }
+}

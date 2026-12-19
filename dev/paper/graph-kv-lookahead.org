@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: M4, early physical read sets and continuation-dependent I/O
+#+language: en
+#+date: 2026-12-04
+
+* What MiniMax actually measured
+
+The [[https://github.com/MiniMax-AI/MiniMax-M4/blob/8ec83a291b93a335f62850d78fb46895af75c4b7/docs/MiniMax_M4_Technical_Report.pdf][MiniMax M4 technical report]] describes two contributions with different baselines and metrics. Its Sections 2.1, 3.1 and 3.3.2 and Figures 6 and 11 provide the evidence for this study. The [[https://www.minimax.io/blog/m4][authors' release note]] gives the high-level claims.
+
+| Mechanism | Claim and unit | Transferable design question |
+|-----------+----------------+------------------------------|
+| MSA2 main branch | Versus prior MSA, per-token main KV is one quarter. Each of 128 query heads shares the same 256-dimensional stored vector per token per layer. The value uses its 192 non-rotary dimensions. | Which logical projections have the same native physical producer? This equivalence is model-defined. Replacing an arbitrary dense model's K or V with this representation changes its semantics. |
+| MSA2 attention kernel | Figure 6 compares useful attention TFLOP/s, normalizing MSA to 1 and preserving each method's native heads. MSA2 reports 4.48× for FP8 prefill and 8.00× for FP8 decode. Timings exclude the indexer and Top-K. | Record attention-only time, index selection, transfer wait, other layers and end-to-end time separately. An 8× kernel result alone does not specify serving throughput or hardware-independent acceleration. |
+| Model-native block selection | Old MSA selects 16 blocks of 128 tokens. MSA2 selects 128 blocks of 16, preserving a 2,048-token budget. At 8 bits per stored component, 16 × 256 bytes = 4 KiB per historical block. | Distinguish the model's selection granularity, the target's I/O allocation unit and its compute tile. Model semantics permits sharing here across the 128 query heads. |
+| MFlashKV | In the SSD-backed configuration, SSD holds the complete history. HBM holds the compressed index, protected sink/local blocks and cached historical blocks. The owner deduplicates actual selections, reserves destinations and waits for readiness. | HBM capacity scales with the retained working set plus indices, reservations and workspace. I/O completion tails still matter. The main-state 4× does not scale all these terms equally. |
+
+For layers n ≥ 2, the selector for layer n reads the pre-MoE residual after attention in layer n−2. This creates a window spanning two MoE blocks and one attention block. The first two layers use their own inputs. The early result is the selection used by the trained M4 model. If data arrives late, attention waits and uses that same selection. A general predictor on a dense model can order prefetches, but dropping its other mandatory operands requires a separate model or numerical contract.
+
+For one query in one layer, 128 selected 4 KiB blocks represent up to 512 KiB of main-branch payload. Ideal SSD read bytes at this granularity are 4 KiB times the number of distinct selected blocks that still need a fetch. A resident block contributes zero SSD bytes. Index bytes, metadata, partially completed reads and device-level amplification require separate accounting. The logical main-KV footprint, peak physical residency and actual transfer bytes are three different measurements.
+
+* What Kontinuum could add
+
+Consider a tool boundary at which one of two continuations will run. Each successor may eventually have a different model-native block mask. Let D(w) be its set of distinct *currently missing* immutable physical pages at their required generations, after verified residency and already-funded transfers have been accounted for. This toy assumes all D(w) are certified or their common lower bound is certified before the tool returns. Some selectors consume hidden states that are not ready yet. In those cases only guaranteed reads, for example a model-mandated common block, can enter the lower bound. A GQL match on text cannot certify numerical page identity.
+
+The intersection of D(w) over the complete nonempty set of possible successors is the largest set that can be fetched early with no wasted transfer in any successor. When the continuation and model reveal the actual read set, submit only its remaining missing pages. The same page reached twice can share a transfer if scope, physical generation and lifetime agree. The numerical consumer still reads the original ordered operands under the original kernel binding. Reordering reads that participate in a reduction, or replacing a native mask by a guessed mask, can change the result.
+
+| Owner | Decisive information |
+|-------+----------------------|
+| ModelSpec and logical plan | Native selector, earliest legal producer, mandatory blocks, read order, layout and numerical observation. |
+| Continuation and POO | Possible future consumers, versioned state roots, physical incarnation, rights, existing reservations, ticket holders and effect receipts. |
+| ASCENT | Propagate actual numerical demand and derive proven common pages. A missing proof excludes that page from zero-waste prefetch. The [[file:graph-kv-residual-dispatch.org][residual-dispatch study]] gives one way to learn which consumers remain. |
+| Governor and target backend | Query the remaining window, HBM capacity and queue. Acquire destination slots, issue deduplicated reads, check completion visibility, release after last use. A cancelled branch cannot free a page that a transfer still writes. |
+
+* A service bound with a counterexample
+
+Use one I/O lane, equal-size pages, one consumer decision, one deadline and adequate reserved destinations. All chosen early pages stay resident through use. A slot counts a completed, visible transfer. Let I count common missing pages, P the maximum missing pages in any successor, B the early transfer slots, and A the slots remaining after the decision. An exact zero-waste schedule is possible precisely when
+
+  P ≤ min(I,B) + A.
+
+At most min(I,B) useful pages can finish early in every possible world. Any such number of common pages can also be chosen and carried into each world, giving the matching construction. For uncertified or partially known masks, a proved lower bound on I gives a sufficient admission rule. The necessity result uses the actual full possible-world family and the stipulated service model.
+
+Suppose the two four-page sets are {0,1,2,3} and {0,1,4,5}. There are two early and two late slots. Fetch 0 and 1 first. After the tool event, fetch 2 and 3 or 4 and 5. Each outcome reads exactly four pages and meets the deadline. Waiting until the event leaves two reads unfinished. Scheduling the entire six-page union consumes transfers that one branch never uses. If a third outcome commits only a receipt and reads zero pages, the intersection becomes empty. With the same deadline, zero waste and immediate service in all three outcomes are jointly impossible. Reusing the same logical offsets at a different physical generation can destroy the overlap as well. A native scheduler with the same certified successor sets and slots ties this plan.
+
+* Decision and falsification
+
+The opportunity for Graph KV is to expose the earliest certifiable physical read of a *continuation*, as M4 does for one model layer. That requires two independent capability declarations. A native model can supply an exact future mask. A continuation can supply guaranteed consumers across an unresolved event. On a dense model the former may cover all causal predecessors; a temporal hint can still stage them while preserving the original computation. The result does not establish equal logits between dense attention and MSA2.
+
+The first useful observation would record, for the same previously authorized resume, when the selector or continuation certificate became available, how many distinct new pages actually reached the device by consumption, and how many were used before eviction. Charge version checks, CPU/index work, queue delay, SSD IOPS and bytes, HBM reserved/peak bytes, scratch, cancellation and wasted transfers. Separately report uncovered stall time at p50/p99 and end-to-end decode latency. Holding all selections in HBM and using an equally informed native prefetcher are the strong controls. A late one-page transfer can dominate latency even when total bytes fit the mean bandwidth. On a unified-memory backend, obtain the actual visibility and copy costs from that backend. No MiniMax performance multiple was transferred into the Kontinuum invoice.
+
+[[file:../proofs/lean/GraphKvLookahead.lean][Lean proofs]] · [[file:../proofs/quint/transactional-plan-rollback/graph_kv_lookahead.qnt][Quint finite checks]] · [[file:../sysml/compiler/ascent-scheduler/graph-kv-cache.sysml::requirement def EarlyPhysicalReadSet][SysML contract]]. Run =just paper graph-kv-lookahead=. The abstract proof treats byte-identical available pages and a fixed numerical fold as premises. It does not implement or evaluate MSA2, SSD I/O or a device kernel.

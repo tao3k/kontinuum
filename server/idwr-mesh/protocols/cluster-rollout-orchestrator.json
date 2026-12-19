@@ -1,0 +1,19 @@
+{
+  "schema-version": "1.0",
+  "orchestrator-id": "k8s-gie-rollout-orchestrator-v1",
+  "extends": "kontinuum-emmu-v1",
+  "rollout-strategy": "progressive-canary-zero-loss",
+  "start-endpoint": "/admin/cluster/rollout/start",
+  "step-endpoint": "/admin/cluster/rollout/step",
+  "status-endpoint": "/admin/cluster/rollout/status",
+  "abort-endpoint": "/admin/cluster/rollout/abort",
+  "load-endpoint": "/admin/cluster/rollout/load",
+  "canary-steps": [50, 100],
+  "auto-register-candidate": true,
+  "auto-drain-baseline-on-promote": true,
+  "auto-deregister-baseline-on-promote": true,
+  "auto-rollback-on-unhealthy": true,
+  "preserve-sticky-affinity": true,
+  "forbid-concurrent-rollout": true,
+  "emmu-native-only": true
+}

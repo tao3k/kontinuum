@@ -1,0 +1,38 @@
+{
+  "name": "sparse-expert-residency",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "witness-replay"
+  ],
+  "main": "sparse_expert_residency_spec",
+  "sources": [
+    "std/lease/sparse-expert-residency.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/lease/sparse-expert-residency-pure-pbt-test.ss"
+  ],
+  "fault": {
+    "anchor": "pinCount.get(victim) == 0,",
+    "mutant": "pinCount.get(victim) >= 0,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "sparse-expert-wave-pin-and-pressure-shift-corner",
+      "predicate": "waveActive and activeSubWave.size() >= 1 and expertBudget == 1",
+      "mode": "reach",
+      "maxSamples": 600,
+      "maxSteps": 30
+    },
+    {
+      "name": "sparse-expert-residency-master-safety",
+      "predicate": "InvAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "sparse-expert-naive-pinned-evict-counterexample"
+    }
+  ]
+}

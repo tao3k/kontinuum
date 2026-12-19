@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-epistemic-arena-safety",
+  "description": "Adversarial attack claiming a cross-domain Plane-A seqlock read or post-close arena publish bypassed isolation.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "capacity": 16,
+        "publishedGen": 0,
+        "ghostMaxHamming": 128,
+        "quarantined": false,
+        "crossDomainReadLeak": false,
+        "closedWriteBypass": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_cross_domain_read_or_closed_write",
+      "state": {
+        "capacity": 16,
+        "publishedGen": 1,
+        "ghostMaxHamming": 128,
+        "quarantined": false,
+        "crossDomainReadLeak": true,
+        "closedWriteBypass": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

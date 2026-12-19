@@ -1,0 +1,32 @@
+{
+  "name": "std-epistemic-sync-governor",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-conv",
+    "witness-replay"
+  ],
+  "main": "std_epistemic_sync_spec",
+  "sources": [
+    "std/algorithms/epistemic-sync-governor.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/epistemic-sync-governor-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "std-sync-tlb-pack-vm-bundle-corner",
+      "predicate": "tlbSeq >= 2 and packSymlinkRejects >= 1 and vmResidentBytes > 0 and bundleApplied",
+      "mode": "reach"
+    },
+    {
+      "name": "std-epistemic-sync-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "std-sync-symlink-neg-offset-counterexample"
+    }
+  ]
+}

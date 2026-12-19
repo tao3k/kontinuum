@@ -1,0 +1,36 @@
+{
+  "name": "runtime-config-governed-reload-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/runtime_config_governed_reload_safety_spec.qnt",
+  "main": "runtime_config_governed_reload_safety_spec",
+  "sources": [
+    "runtime/config/governed-reload.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = (unsafeObserved or false),",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cold-lock-monotonic-gen-and-zero-torn-corner",
+      "predicate": "activeGen >= 3 and historyLen >= 3 and coldLocked and tornReads == 0 and contractSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-cold-unlock-or-torn-read",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cold-unlock-or-torn-read-bypass",
+      "traceFile": "dev/proofs/attacks/runtime-config-governed-reload-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

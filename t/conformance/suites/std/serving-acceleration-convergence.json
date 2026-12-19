@@ -1,0 +1,49 @@
+{
+  "name": "serving-acceleration-convergence",
+  "extends": [
+    "quint-itf-conformance",
+    "dom-opt",
+    "dom-alg",
+    "goals-300-30",
+    "itf-attack-replay"
+  ],
+  "main": "serving_acceleration_convergence_spec",
+  "sources": [
+    "std/algorithms/serving-acceleration-policy.ss"
+  ],
+  "fault": {
+    "anchor": "(turns == 0) and\n    (estMb > 0)",
+    "mutant": "(turns >= 0) and\n    (estMb > 0)"
+  },
+  "adversarialGoals": [
+    {
+      "name": "serving-acceleration-master-invariants",
+      "predicate": "invAll",
+      "step": "stepSafe"
+    },
+    {
+      "name": "reach-deferred-dense-arena-quiescent-upgrade",
+      "predicate": "arenaAttached and pvmAttached and not(activeHasMoe) and activeTurns == 0",
+      "mode": "reach"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "cross-model-jit-contamination"
+    },
+    {
+      "name": "active-turn-or-moe-arena-upgrade-stall"
+    },
+    {
+      "name": "deferred-dense-arena-stuck-unupgraded"
+    },
+    {
+      "name": "stochastic-or-overflow-jit-graft"
+    },
+    {
+      "name": "converged-serving-session",
+      "traceFile": "t/conformance/attacks/serving-acceleration-convergence/defensive-converged-serving-session.json",
+      "expectRejected": false
+    }
+  ]
+}

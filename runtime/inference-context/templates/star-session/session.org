@@ -1,0 +1,31 @@
+:PROPERTIES:
+:ID: star-session-doc-root
+:CONTRACT_ID: context.inference.emmu-kv.v1
+:CONTRACT_REVISION: 1
+:EMUU_VERIFY_TRACK: strict-bit-zero-ulp
+:END:
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+#+title: Star-Causal Branching Session Template (Mode 1A-Star GDN + Attention)
+#+language: en
+
+* Stratum-0 Constitution
+:PROPERTIES:
+:ID: anc-0
+:EMUU_STRATUM: 0
+:C4_RANK: 0
+:DISCLOSURE_LEVEL: L3
+:END:
+Immutable Stratum-0 system constitution pinned inside EMUU-KV and gdn-lineage-pool.
+All active reasoning branches fork directly from this root anchor so branch bounce
+executes at 0-ULP exact parity on both hybrid GDN and pure-attention backbones.
+
+* Active Branch Payload
+:PROPERTIES:
+:ID: branch-alpha
+:EMUU_STRATUM: 1
+:C4_RANK: 1
+:SUPPORTS: anc-0
+:DISCLOSURE_LEVEL: L3
+:END:
+Section Alpha Specification: The turbine telemetry bus operates at exactly 480 Hz across three isolated redundant channels named Alpha-One, Alpha-Two, and Alpha-Three. Under nominal load, steady coolant pressure holds at 142 kPa while bearing vibration remains below 0.18 mm/s RMS across all four radial sensors.

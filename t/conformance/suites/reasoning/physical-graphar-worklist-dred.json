@@ -1,0 +1,39 @@
+{
+  "name": "physical-graphar-worklist-dred",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-conv",
+    "dom-opt",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "main": "ics_physical_graphar_worklist_dred_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-worklist-dred.ss",
+    "reasoning/temporal-causality/epistemic-micro-graphar-codec.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-graphar-sediment-dred-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "worklist-dred-reboot-corner",
+      "predicate": "worklistDredRunsCompleted >= 1 and selectiveColdHydrations >= 1",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "physical-graphar-worklist-dred-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "worklist-dred-cyclic-zombie"
+    }
+  ]
+}

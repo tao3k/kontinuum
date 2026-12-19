@@ -1,0 +1,36 @@
+{
+  "name": "entropy-certificate-bridge",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "counterexample-replay"
+  ],
+  "main": "ics_entropy_certified_slc_corouting_spec",
+  "sources": [
+    "runtime/wavefront/entropy-certificate-bridge.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Runtime/entropy-certificate-bridge-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "entropy-certificate-bridge-morph-corner",
+      "predicate": "calmDwell > 0 and effectiveRank >= callerFloorRank and floorViolations == 0 and thrashViolations == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "entropy-certificate-bridge-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "entropy-certificate-bridge-naive-floor-weaken-and-single-wave-relax"
+    }
+  ]
+}

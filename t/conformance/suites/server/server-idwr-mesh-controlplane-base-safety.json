@@ -1,0 +1,36 @@
+{
+  "name": "server-idwr-mesh-controlplane-base-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_idwr_mesh_controlplane_base_safety_spec.qnt",
+  "main": "server_idwr_mesh_controlplane_base_safety_spec",
+  "sources": [
+    "server/idwr-mesh/controlplane-protocol-base.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (code < 200 or code > 503 or not(known) or not(pathOk) or not(metOk)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "status-lut-and-prom-corner",
+      "predicate": "statusCode == 503 and statusKnown and reloadPathSafe and metricValid and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-dotdot-or-bad-metric",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "dotdot-or-bad-metric",
+      "traceFile": "dev/proofs/attacks/server-idwr-mesh-controlplane-base-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

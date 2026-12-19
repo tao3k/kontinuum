@@ -1,0 +1,6 @@
+{
+  "id": "mem-27b-5g",
+  "max-unified-mb": 5120,
+  "soft-pct": 82,
+  "probe-interval-ms": 200
+}

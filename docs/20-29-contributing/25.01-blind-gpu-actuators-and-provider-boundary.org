@@ -1,0 +1,302 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary
+#+PROPERTY: header-args :eval never-export
+#+PROPERTY: ARTIFACT_CLASS contrib-guide
+
+* 25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary :contrib:guide:sdd:
+:PROPERTIES:
+:ID: kont-contrib-25-01-blind-gpu-actuators
+:CUSTOM_ID: jd-25-01
+:JD_AREA: 20-29
+:JD_ID: 25.01
+:ARTIFACT_KIND: contrib-guide
+:PROPERTY_SCHEMA: kontinuum.sdd.contrib-guide.v1
+:CONTRACT_REF: kontinuum.contrib-guide.v1
+:SDD_KIND: guide
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:ABSTRACTION_LEVEL: hardware-actuator
+:POO_CONTRACT: dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!
+:SETTLEMENT_FIXTURE: dev/check-actuator-boundary.ss
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.04-emmu-wave-scheduler-and-hetero-pipeline.org::#jd-41-04-10][41.04.10 Wave Scheduler & Async CB Pipeline]]
+- BOUNDARY_GUARD :: [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]
+- SETTLEMENT_GATE :: [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]]
+:END:
+
+Johnny.Decimal =25.01= (=hardware-actuator=) is Kontinuum's lowest physical execution boundary,
+governing portable C11 hardware headers (=csrc/include/=) and the blind GPU
+command-buffer actuator loaded dynamically behind a sealed 13-binding FFI wall.
+
+** 25.01.10 Abstraction Boundary & Ownership Contract
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-10
+:END:
+
+#+begin_invariant
+Category 25 (hardware-actuator) providers MUST act as policy-free blind command-buffer actuators behind the sealed 13-binding dlopen wall verified by assert-pure-scheme-control-plane-boundary!.
+#+end_invariant
+
+1. *Zero =.c= Files in =csrc/=* (enforced by =just verify-portable-c11=): CPU
+   logic, tokenization, BPE heaps, GGUF parsing, and scheduling live 100% in
+   compiled Gerbil Scheme. Only portable C11 header invariants under
+   =csrc/include/= and the single blind Metal Objective-C actuator
+   [[file:../../csrc/backends/metal/metal_device_actuator.m][metal_device_actuator.m]]
+   are permitted.
+2. *Fixed 256-Byte Blind Dispatch Tape*: Scheme submits pre-solved kernel
+   schedules via the immutable 256-byte =kont_gpu_dispatch_t= descriptor defined
+   in [[file:../../csrc/include/kont_gpu_dispatch.h][kont_gpu_dispatch.h]]. The
+   actuator never allocates model policy state or calls back into Scheme.
+3. *Control-Plane FFI Firewall*: Enforced at build time by
+   [[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]].
+   Across all 8 pure-Scheme planes (=std/=, =profiles/=, =compiler/=, =kernel/=,
+   =models/=, =reasoning/=, =runtime/=, =server/=), zero modules may import
+   =csrc/ffi-gpu-device= except the sole physical edge adapter
+   [[file:../../runtime/substrate-bridge/blind-gpu-device-adapter.ss][blind-gpu-device-adapter.ss]],
+   which docks onto Tier-1 POO CLOS-MOP
+   [[file:../../std/contracts/blind-gpu-device-capability.ss::BlindGpuDeviceCap.][BlindGpuDeviceCap.]].
+4. *Complete 15-Slice Physical-World Port Decoupling*: Across all 8 production
+   planes (=std/=, =profiles/=, =compiler/=, =kernel/=, =models/=, =reasoning/=,
+   =runtime/=, =server/=), every physical-world boundary is mediated strictly by
+   15 orthogonal wait-free Tier-1 POO CLOS-MOP capability slices:
+   - =device.blind-gpu= ([[file:../../std/contracts/blind-gpu-device-capability.ss][blind-gpu-device-capability.ss]])
+   - =host.env=, =host.process= (exec/resolve/spawn/signal/PID/cwd/argv/exit),
+     =host.telemetry= (dynamic OS kind/page size/footprint/processor count/
+     arch/OS tag/memory headroom/VM GC & statistics), and =host.signal=
+     (symbolic SIGHUP/SIGTERM/SIGINT bus)
+     ([[file:../../std/contracts/host-os-port-capability.ss][host-os-port-capability.ss]])
+   - =host.clock=, =host.storage= (file I/O, binary prefix reads, advisory
+     flock, polymorphic =host-file-info-{type,size,mtime-s}=, and pure-Scheme
+     lexical =host-storage-path-{expand,normalize}= across POSIX and hermetic
+     VFS), and =host.transport= (TCP/HTTP client + polymorphic HTTP client
+     response facade)
+     ([[file:../../std/contracts/host-io-clock-port-capability.ss][host-io-clock-port-capability.ss]])
+   - =host.block-device= (file-backed shared slab block device + advisory flock),
+     =host.wake-pipe= (hardware-fence event-driven wake channel), and opaque
+     foreign handle predicate =host-device-foreign-handle?=
+     ([[file:../../std/contracts/host-device-port-capability.ss][host-device-port-capability.ss]])
+   - =host.http-server= (HTTP server lifecycle, static route mux, quiet log
+     sink, polymorphic request/response wire facade with hermetic in-memory
+     dispatch), =host.entropy= (OS CSPRNG & deterministic seeded hermetic
+     SplitMix64 PRNG), and network address isolation (=host-transport-*= sole
+     =:std/net/address= boundary)
+     ([[file:../../std/contracts/host-http-port-capability.ss][host-http-port-capability.ss]])
+   - =host.console= (wait-free CAS-COW monotonic in-memory stdin/stdout/stderr
+     capture and POSIX fd 0/1/2 facade, sole owner of =current-input-port=,
+     =current-output-port=, =current-error-port=, bare =displayln=, 0-arg
+     =force-output=, and 0-arg =read-line=)
+     ([[file:../../std/contracts/host-console-port-capability.ss][host-console-port-capability.ss]])
+   - =host.crypto= (sole =:std/crypto/{digest,hmac,cipher,libcrypto}= owner with
+     pure-Scheme FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, and involutive
+     keyed SHA-256-CTR XOR hermetic provider) and =host.ensemble= (sole
+     =:std/ensemble/*= owner mediating mTLS networks, persistent Ed25519
+     keystores, and UCAN SQLite capability contexts with a lock-free in-memory
+     hermetic provider)
+     ([[file:../../std/contracts/host-crypto-ensemble-port-capability.ss][host-crypto-ensemble-port-capability.ss]])
+   All 15 slices are proven unbounded in
+   [[file:../../dev/proofs/lean/PhysicalWorldPortDecouplingSafety.lean][PhysicalWorldPortDecouplingSafety.lean]],
+   [[file:../../dev/proofs/lean/PhysicalIoClockPortDecouplingSafety.lean][PhysicalIoClockPortDecouplingSafety.lean]],
+   [[file:../../dev/proofs/lean/HostSignalIdentityPortDecouplingSafety.lean][HostSignalIdentityPortDecouplingSafety.lean]],
+   [[file:../../dev/proofs/lean/TotalOsDeviceWakePipeDecouplingSafety.lean][TotalOsDeviceWakePipeDecouplingSafety.lean]],
+   [[file:../../dev/proofs/lean/TotalHttpEntropyStorageDecouplingSafety.lean][TotalHttpEntropyStorageDecouplingSafety.lean]],
+   [[file:../../dev/proofs/lean/TotalConsoleAddressPathRuntimeDecouplingSafety.lean][TotalConsoleAddressPathRuntimeDecouplingSafety.lean]],
+   and
+   [[file:../../dev/proofs/lean/TotalCryptoEnsembleStdioDecouplingSafety.lean][TotalCryptoEnsembleStdioDecouplingSafety.lean]],
+   and checked against 34 adversarial negative mutants in
+   [[file:../../dev/proofs/quint/physical_world_port_decoupling_negative_mutants.qnt][physical_world_port_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/physical_io_clock_port_decoupling_negative_mutants.qnt][physical_io_clock_port_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/host_signal_identity_port_decoupling_negative_mutants.qnt][host_signal_identity_port_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_os_device_wake_pipe_decoupling_negative_mutants.qnt][total_os_device_wake_pipe_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_http_entropy_storage_decoupling_negative_mutants.qnt][total_http_entropy_storage_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_console_address_path_runtime_decoupling_negative_mutants.qnt][total_console_address_path_runtime_decoupling_negative_mutants.qnt]],
+   [[file:../../dev/proofs/quint/total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt][total_crypto_ensemble_stdio_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/proofs/quint/total_hermetic_world_and_os_closure_negative_mutants.qnt][total_hermetic_world_and_os_closure_negative_mutants.qnt]],
+   with Lean 4 composite world proof
+   [[file:../../dev/proofs/lean/TotalHermeticWorldAndOsClosureSafety.lean][TotalHermeticWorldAndOsClosureSafety.lean]]
+   and unified 15-slice controller
+   [[file:../../std/contracts/hermetic-world-capability.ss][std/contracts/hermetic-world-capability.ss]]
+   (=HermeticWorldCap.= / =with-hermetic-world=).
+   Across all 8 production planes outside Tier-1 ports, 32 permanent mechanical
+   gates lock =RAW_STD_OS_IMPORTS_OUTSIDE_PORT=0=,
+   =RAW_COMMAND_LINE_OUTSIDE_PORT=0=, =RAW_PROCESS_EXIT_OUTSIDE_PORT=0=,
+   =RAW_COND_EXPAND_OS_OUTSIDE_PORT=0=,
+   =RAW_STD_NET_HTTP_SERVER_OUTSIDE_PORT=0=,
+   =RAW_STD_NET_HTTP_CLIENT_OUTSIDE_PORT=0=, =RAW_STD_NET_ANY_OUTSIDE_PORT=0=,
+   =RAW_STD_CRYPTO_ANY_OUTSIDE_PORT=0=, =RAW_STD_ENSEMBLE_ANY_OUTSIDE_PORT=0=,
+   =RAW_STD_IO_PHYSICAL_OPEN_OUTSIDE_PORT=0=, =RAW_OS_ENTROPY_OUTSIDE_PORT=0=,
+   =RAW_FILE_INFO_ACCESSORS_OUTSIDE_PORT=0=, =RAW_STD_MISC_PORTS_OUTSIDE_PORT=0=,
+   =RAW_PHYSICAL_CONSOLE_PORT_OUTSIDE_PORT=0=, =RAW_BARE_STDIO_OUTSIDE_PORT=0=,
+   =RAW_PATH_EXPAND_OR_NORMALIZE_OUTSIDE_PORT=0=,
+   =RAW_HARDCODED_OS_BIN_PATH_OUTSIDE_PORT=0= (strictly =std/contracts/host-*= only),
+   =RAW_GAMBIT_VM_INTRINSIC_OUTSIDE_PORT=0=,
+   =RAW_ENV_MUTATION_OUTSIDE_PORT=0=,
+   =RAW_PROCESS_HANDLE_OPS_OUTSIDE_PORT=0=,
+   =RAW_FILE_TIME_MUTATION_OUTSIDE_PORT=0=, and
+   =RAW_THREAD_PRIORITY_OUTSIDE_PORT=0=.
+   Above the physical host/device boundary, all 8 substrate-control interfaces
+   (=substrate.sparse-expert-port=, =substrate.dispatch-residency-port=,
+   =substrate.slice-residency-port=, =substrate.memory-floor-port=,
+   =substrate.hybrid-offload-port=, =substrate.execution-platform-port=,
+   =substrate.platform-catalog-port=, and =substrate.profile-bundle-port=) are
+   exposed strictly through Tier-1 POO CLOS-MOP capability ports in
+   [[file:../../std/contracts/substrate-residency-port-capability.ss][std/contracts/substrate-residency-port-capability.ss]]
+   and
+   [[file:../../std/contracts/substrate-platform-port-capability.ss][std/contracts/substrate-platform-port-capability.ss]]
+   (with composite atomic hermetic binding =with-hermetic-substrate-ports=,
+   proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateBoundaryDecouplingSafety.lean][TotalSubstrateBoundaryDecouplingSafety.lean]]
+   and
+   [[file:../../dev/proofs/quint/total_substrate_boundary_decoupling_negative_mutants.qnt][total_substrate_boundary_decoupling_negative_mutants.qnt]]).
+   Two additional permanent mechanical gates enforce non-runtime substrate
+   isolation: =NON_RUNTIME_IMPORTS_SUBSTRATE_BRIDGE=0= (prohibiting direct
+   =runtime/substrate-bridge/*= imports across all 7 non-runtime planes) and
+   =RAW_HARDCODED_OS_PREFIX_PATH_OUTSIDE_PORT=0= (confining all POSIX tool
+   search prefixes strictly inside =HostProcessCap.=).
+   Inside =runtime/=, physical OS telemetry probing and ISA capability sensing
+   are likewise decoupled onto two orthogonal Tier-1 POO CLOS-MOP ports:
+   =substrate.host-os-probe-port= (=HostOsProbePortCap.= in
+   [[file:../../std/contracts/host-os-probe-port-capability.ss][std/contracts/host-os-probe-port-capability.ss]])
+   and =substrate.isa-caps-port= (=SubstrateIsaCapsPortCap.= in
+   [[file:../../std/contracts/substrate-isa-caps-port-capability.ss][std/contracts/substrate-isa-caps-port-capability.ss]]).
+   All 25 orthogonal slices (15 physical host/device + 8 substrate-control +
+   2 host-probe/ISA) compose atomically under =TotalHermeticWorldCap.=
+   (=with-total-hermetic-world= in
+   [[file:../../std/contracts/hermetic-world-capability.ss][std/contracts/hermetic-world-capability.ss]]),
+   proven in
+   [[file:../../dev/proofs/lean/TotalRuntimeHostProbeAndIsaDecouplingSafety.lean][TotalRuntimeHostProbeAndIsaDecouplingSafety.lean]],
+   [[file:../../dev/proofs/quint/total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt][total_runtime_host_probe_and_isa_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-runtime-host-probe-and-isa-decoupling.sysml][total-runtime-host-probe-and-isa-decoupling.sysml]].
+   Two permanent mechanical gates bring the total zero-escape closure to 36
+   gates: =NON_SUBSTRATE_IMPORTS_HOST_OS_PROBE=0= and
+   =NON_SUBSTRATE_IMPORTS_SUBSTRATE_ISA_BRIDGE=0=.
+   Furthermore, all 12 pure-Scheme substrate controllers, platform catalogs,
+   profile-bundle registries, headroom models, and residency governors are
+   lifted as Single Sources of Truth into Tier-1
+   [[file:../../std/contracts/execution-platform-port-capability.ss][execution-platform-port-capability.ss]],
+   [[file:../../std/contracts/platform-catalog-port-capability.ss][platform-catalog-port-capability.ss]],
+   and [[file:../../std/lease/build.ss][std/lease/]] (proven in
+   [[file:../../dev/proofs/lean/TotalRuntimeSubstrateControllerDecouplingSafety.lean][TotalRuntimeSubstrateControllerDecouplingSafety.lean]],
+   [[file:../../dev/proofs/quint/total_runtime_substrate_controller_decoupling_negative_mutants.qnt][total_runtime_substrate_controller_decoupling_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-runtime-substrate-controller-decoupling.sysml][total-runtime-substrate-controller-decoupling.sysml]]),
+   locked by the 37th permanent zero-escape hard gate
+   =NON_SUBSTRATE_IMPORTS_DECOUPLED_SUBSTRATE_MODULES=0= across all 14
+   decoupled substrate modules.
+   Completing total pure-physical edge closure, the final 4 pure-Scheme slab
+   and SIMD modules are lifted as Single Sources of Truth into Tier-1
+   [[file:../../std/ops/simd-kernels.ss][std/ops/simd-kernels.ss]],
+   [[file:../../std/lease/shm-slab-engine.ss][std/lease/shm-slab-engine.ss]],
+   [[file:../../std/lease/emmu-slab-storage.ss][std/lease/emmu-slab-storage.ss]],
+   and [[file:../../std/lease/emmu-slab-arena.ss][std/lease/emmu-slab-arena.ss]]
+   (proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateEdgePurePhysicalClosureSafety.lean][TotalSubstrateEdgePurePhysicalClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_substrate_edge_pure_physical_closure_negative_mutants.qnt][total_substrate_edge_pure_physical_closure_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-substrate-edge-pure-physical-closure.sysml][total-substrate-edge-pure-physical-closure.sysml]]),
+   locked by the 38th permanent zero-escape hard gate
+   =NON_SUBSTRATE_IMPORTS_NON_ADAPTER_SUBSTRATE_BRIDGE=0=. Across all 8
+   production planes outside =runtime/substrate-bridge/=, zero non-adapter
+   imports of =runtime/substrate-bridge/*= remain: =blind-gpu-device-adapter=
+   is the sole physical hardware docking edge, and is 100% overridden under
+   =with-total-hermetic-world=.
+   Obsolete 4-domain C sidecar facades and numeric-opcode dispatchers are
+   completely excised with zero gradual retirement shims.
+   Completing total substrate shim excision and VM telemetry closure,
+   [[file:../../std/lease/host-os-probe.ss][std/lease/host-os-probe.ss]] is
+   lifted into Tier-1 =std/lease/=, all 18 redundant shims and pure-Scheme
+   modules are physically deleted from =runtime/substrate-bridge/= (leaving
+   strictly the 5-file positive allowlist =blind-gpu-device-adapter.ss=,
+   =build.ss=, =interface.ss=, =objects.ss=, and =types.ss=), and the final
+   raw VM processor-id primitive is encapsulated behind Tier-1
+   =HostOsTelemetryCap.= (=host-os-port-current-processor-id= in
+   [[file:../../std/contracts/host-os-port-capability.ss][std/contracts/host-os-port-capability.ss]]).
+   Proven in
+   [[file:../../dev/proofs/lean/TotalSubstrateShimExcisionAndVmClosureSafety.lean][TotalSubstrateShimExcisionAndVmClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt][total_substrate_shim_excision_and_vm_closure_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-substrate-shim-excision-and-vm-closure.sysml][total-substrate-shim-excision-and-vm-closure.sysml]],
+   and permanently locked by hard gates #39–#41:
+   =SUBSTRATE_BRIDGE_ALLOWLIST_VIOLATION=0=,
+   =RAW_PROCESSOR_ID_OUTSIDE_PORT=0=, and
+   =REPO_EXCISED_SUBSTRATE_SHIM_REFS=0=.
+   Completing total OS/VM thread-scheduler, physical socket-handle, and
+   blind-GPU caller boundary closure, Tier-1
+   [[file:../../std/contracts/host-thread-port-capability.ss][std/contracts/host-thread-port-capability.ss]]
+   (=HostThreadCap.=, slice #16 of =HermeticWorldCap.= and slice #26 of
+   =TotalHermeticWorldCap.=) encapsulates all 14 OS/VM thread, spawn, yield,
+   identity, and mailbox primitives (while docking a zero-allocation yield hook
+   downward into Tier-0
+   [[file:../../std/types/still-slab.ss][std/types/still-slab.ss]]),
+   [[file:../../std/contracts/host-http-port-capability.ss][std/contracts/host-http-port-capability.ss]]
+   encapsulates all 5 polymorphic =:std/io= socket-handle operations with
+   pure-Scheme hermetic virtual sockets, and external production callers of
+   =runtime/substrate-bridge/blind-gpu-device-adapter= are locked to an exact
+   2-file positive allowlist (=runtime/wavefront/device-program.ss= and
+   =runtime/inference-engine/device-evaluator.ss=). Proven in
+   [[file:../../dev/proofs/lean/TotalThreadSocketAndAdapterBoundaryClosureSafety.lean][TotalThreadSocketAndAdapterBoundaryClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_thread_socket_and_adapter_boundary_negative_mutants.qnt][total_thread_socket_and_adapter_boundary_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-thread-socket-and-adapter-boundary-closure.sysml][total-thread-socket-and-adapter-boundary-closure.sysml]],
+   and permanently locked by hard gates #42–#45:
+   =RAW_THREAD_LIFECYCLE_OUTSIDE_PORT=0=,
+   =RAW_SOCKET_HANDLE_IO_OUTSIDE_PORT=0=,
+   =RAW_VM_OBJECT_HASH_OUTSIDE_PORT=0=, and
+   =BLIND_GPU_ADAPTER_CALLER_ALLOWLIST_VIOLATION=0=.
+
+   Completing total =:std/io= excision, polymorphic binary port lifecycle
+   closure, and host path/loopback/toolchain topology decoupling, Tier-1
+   [[file:../../std/contracts/host-endpoints-and-paths-capability.ss][std/contracts/host-endpoints-and-paths-capability.ss]]
+   (=HostEndpointsAndPathsCap.=, slice #17 of =HermeticWorldCap.= and slice #27
+   of =TotalHermeticWorldCap.=) encapsulates all 11 host loopback address,
+   =.cache/=, =.gerbil/=, model-root, and toolchain executable operations plus
+   all 5 polymorphic Gambit binary-port lifecycle and subu8vector operations
+   (=close-port=, =close-input-port=, =close-output-port=, =read-subu8vector=,
+   =write-subu8vector=), while
+   [[file:../../std/contracts/host-http-port-capability.ss][std/contracts/host-http-port-capability.ss]]
+   encapsulates all 10 polymorphic =:std/io= stream and buffered-I/O operations
+   with pure-Scheme hermetic implementations. Proven in
+   [[file:../../dev/proofs/lean/TotalStdIoPortAndHostTopologyClosureSafety.lean][TotalStdIoPortAndHostTopologyClosureSafety.lean]],
+   [[file:../../dev/proofs/quint/total_stdio_port_and_host_topology_negative_mutants.qnt][total_stdio_port_and_host_topology_negative_mutants.qnt]],
+   and
+   [[file:../../dev/sysml/compiler/structural-context/total-stdio-port-and-host-topology-closure.sysml][total-stdio-port-and-host-topology-closure.sysml]],
+   and permanently locked by hard gates #46–#50:
+   =RAW_STD_IO_IMPORT_OUTSIDE_PORT=0=,
+   =RAW_PORT_LIFECYCLE_AND_SUBU8_OUTSIDE_PORT=0=,
+   =HARDCODED_CACHE_BUILD_PATH_OUTSIDE_PORT=0=,
+   =HARDCODED_LOOPBACK_ADDR_OUTSIDE_PORT=0=, and
+   =HARDCODED_TOOLCHAIN_BIN_OUTSIDE_PORT=0=.
+
+** 25.01.20 Authoring Pattern & POO Implementation
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-20
+:END:
+
+All C11 header additions MUST carry compile-time =_Static_assert= layout proofs
+and pure inline bounds predicates verifiable by both =cc -Wall -Wextra -Werror=
+and CBMC:
+
+#+name: jd-25-01-src-1
+#+begin_src c
+#include "kont_gpu_dispatch.h"
+
+_Static_assert(sizeof(kont_gpu_dispatch_t) == 256,
+               "256B blind GPU dispatch tape ABI invariant");
+#+end_src
+
+** 25.01.30 Settlement Gate & Adversarial Verification
+:PROPERTIES:
+:CUSTOM_ID: jd-25-01-30
+:END:
+
+Every L5 modification MUST pass =just verify-portable-c11=, =just verify-cbmc=,
+and the pure-Scheme actuator boundary gate in
+[[file:../../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][dev/check-actuator-boundary.ss]].
+

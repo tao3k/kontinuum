@@ -1,0 +1,47 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "spec-batch-pack-shard-and-plas-oracle-safety",
+  "name": "negative-stride-nul-shard-or-negative-plas-budget-bypass",
+  "depth": 2,
+  "initial": {
+    "maxBatch": 16,
+    "maxSeqLen": 128,
+    "draftStride": 4,
+    "packedRows": 1,
+    "mxfp4Exp": 127,
+    "plasBudget": 2,
+    "maskState": 0,
+    "shardSafe": true,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "packValidWave",
+      "state": {
+        "maxBatch": 16,
+        "maxSeqLen": 128,
+        "draftStride": 4,
+        "packedRows": 4,
+        "mxfp4Exp": 127,
+        "plasBudget": 2,
+        "maskState": 1,
+        "shardSafe": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_negative_stride_nul_shard_or_neg_budget",
+      "state": {
+        "maxBatch": 16,
+        "maxSeqLen": 128,
+        "draftStride": -3,
+        "packedRows": 99,
+        "mxfp4Exp": 300,
+        "plasBudget": -1,
+        "maskState": 9,
+        "shardSafe": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

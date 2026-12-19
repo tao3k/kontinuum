@@ -1,0 +1,20 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "algebraic-law",
+  "property": "graph-diff-overlapping-write-conflict",
+  "witness": {
+    "nodeA": 7,
+    "nodeB": 7,
+    "disjointNodeB": 8,
+    "coneA": 1,
+    "coneB": 2,
+    "tokensPerOp": 16
+  },
+  "expected": {
+    "admitted": false
+  },
+  "actual": {
+    "admitted": true
+  },
+  "notes": "Lean refuteOptimization_disproves proves omitting pairwise write-set disjointness admits conflicting parallel graph-diff writes to node 7."
+}

@@ -1,0 +1,36 @@
+{
+  "name": "container-bounds-and-lineage-cluster-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/container_bounds_and_lineage_cluster_oracle_safety_spec.qnt",
+  "main": "container_bounds_and_lineage_cluster_oracle_safety_spec",
+  "sources": [
+    "models/oracles/container-and-lineage-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeBounds' = if (rejectedInputs < 0) true else unsafeBounds,",
+    "mutant": "unsafeBounds' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "container-align-and-cow-lineage-cluster-corner",
+      "predicate": "checkedHeaders >= 2 and alignedOffsets >= 2 and clustersBuilt >= 1 and rejectedInputs >= 2",
+      "mode": "reach",
+      "maxSamples": 500,
+      "maxSteps": 30
+    },
+    {
+      "name": "zero-header-wraparound-or-negative-flag-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 500,
+      "maxSteps": 25
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "header-wraparound-oob-lcp-or-negative-flag-bypass",
+      "traceFile": "dev/proofs/attacks/container-bounds-and-lineage-cluster-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

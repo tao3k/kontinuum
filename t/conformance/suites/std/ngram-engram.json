@@ -1,0 +1,37 @@
+{
+  "name": "ngram-engram",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/shannon-entropy-bpat/streaming_cone_and_trace_cascade_spec.qnt",
+  "main": "streaming_cone_and_trace_cascade_spec",
+  "sources": [
+    "std/algorithms/ngram-engram.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/ngram-engram-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "trace-cascade-specificity-corner",
+      "predicate": "tj_hi6_hit and tj_committed_tok == tj_target_tok",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "trace-cascade-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "ngram-engram-naive-unclamped-score-and-short-override"
+    }
+  ]
+}

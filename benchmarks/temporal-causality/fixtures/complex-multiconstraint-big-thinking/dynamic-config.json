@@ -1,0 +1,7 @@
+{
+  "serving": {
+    "fact-projection-mode": "dfa-constrained",
+    "enable-thinking": true,
+    "max-gen-tokens": 256
+  }
+}

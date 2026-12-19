@@ -1,0 +1,25 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "ascent-federated-lineage-oracle",
+  "kind": "algebraic-law",
+  "property": "naive-federated-oracle-admits-multihop-relay-inner-smuggling-and-lineage-cycles",
+  "leanTheorem": "KontinuumAscentFederatedLineageGovernanceAtomicHydrationAndOracleHardening.ascent_federated_naive_multihop_and_inner_smuggling_refuted",
+  "witness": {
+    "localCluster": "cluster-a",
+    "bridgeCluster": "cluster-b",
+    "foreignCluster": "cluster-c",
+    "cleanOuterPeer": "peer-clean",
+    "quarantinedInnerPeer": "peer-byz-99"
+  },
+  "expected": {
+    "multiHopAdmitted": false,
+    "innerSmugglingAdmitted": false,
+    "sovereignAdmitted": false,
+    "cyclicLineageValid": false
+  },
+  "actual": {
+    "naiveTransitiveRelayAdmitted": true,
+    "naiveOuterOnlyCheckAdmitted": true,
+    "naiveUncheckedHydrationCorrupted": true
+  }
+}

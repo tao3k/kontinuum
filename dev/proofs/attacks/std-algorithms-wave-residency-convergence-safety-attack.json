@@ -1,0 +1,33 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "std-algorithms-wave-residency-convergence-safety",
+  "description": "Adversarial attack claiming ZeroUlpExact compaction mutated routing weights or swapout pressure exceeded the floor budget.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "bklFloorQ16": 39322,
+        "configGen": 0,
+        "compactedRows": 0,
+        "zeroUlpMutationObserved": false,
+        "swapBudgetBreachObserved": false,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_zero_ulp_mutation_or_swap_breach",
+      "state": {
+        "bklFloorQ16": 39322,
+        "configGen": 1,
+        "compactedRows": 1,
+        "zeroUlpMutationObserved": true,
+        "swapBudgetBreachObserved": true,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

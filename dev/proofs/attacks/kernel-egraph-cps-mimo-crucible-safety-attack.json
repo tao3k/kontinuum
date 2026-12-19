@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-egraph-cps-mimo-crucible-safety",
+  "description": "Adversarial trace attempting non-associative rewrite or unknown crucible operation dispatch",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "operationCount": 8,
+        "safeRewriteCount": 2,
+        "nonAssocOrUnkOpAdmitted": false,
+        "crucibleSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_non_assoc_or_unk_op",
+      "state": {
+        "operationCount": 8,
+        "safeRewriteCount": 2,
+        "nonAssocOrUnkOpAdmitted": true,
+        "crucibleSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "kernel-tile-crucible-wave-timing-safety",
+  "description": "Adversarial trace attempting invalid iteration count or failed GPU readback admission in wave-timing",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "presetCount": 6,
+        "badIterOrReadbackAdmitted": false,
+        "waveTimingSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_bad_iter_or_readback",
+      "state": {
+        "presetCount": 6,
+        "badIterOrReadbackAdmitted": true,
+        "waveTimingSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

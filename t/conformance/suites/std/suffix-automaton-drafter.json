@@ -1,0 +1,35 @@
+{
+  "name": "suffix-automaton-drafter",
+  "extends": [
+    "native-gxtest",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "step2_draft_provider_mixed_depth_moe",
+  "spec": "dev/proofs/quint/step2-draft-provider-mixed-depth-moe/step2_draft_provider_mixed_depth_moe.qnt",
+  "sources": [
+    "std/algorithms/suffix-automaton.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/suffix-automaton-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "draft-provider-mixed-depth-tree-corner",
+      "predicate": "lastTreeNodes > 1 and lastReportedDrafts == lastTreeNodes - 1 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "draft-provider-mixed-depth-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "suffix-automaton-naive-short-match-and-dup-trie-counterexample"
+    }
+  ]
+}

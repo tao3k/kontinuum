@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "reasoning-lineage-replay-guard-safety",
+  "description": "Adversarial trace attempting sub-margin hysteresis bypass or non-monotonic history rewrite admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "sealedInvariantCount": 10,
+        "submarginOrRewriteAdmitted": false,
+        "lineageReplayGuardSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_submargin_or_rewrite",
+      "state": {
+        "sealedInvariantCount": 10,
+        "submarginOrRewriteAdmitted": true,
+        "lineageReplayGuardSealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

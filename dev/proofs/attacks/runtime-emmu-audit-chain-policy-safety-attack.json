@@ -1,0 +1,27 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-audit-chain-policy-safety",
+  "description": "Adversarial trace attempting tampered audit entry or stale-epoch policy reload admission",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "eventKindCount": 6,
+        "tamperOrStaleEpochAdmitted": false,
+        "auditPolicySealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_tamper_or_stale_epoch",
+      "state": {
+        "eventKindCount": 6,
+        "tamperOrStaleEpochAdmitted": true,
+        "auditPolicySealed": true,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

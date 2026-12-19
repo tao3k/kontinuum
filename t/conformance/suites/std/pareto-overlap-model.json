@@ -1,0 +1,37 @@
+{
+  "name": "pareto-overlap-model",
+  "extends": [
+    "native-gxtest",
+    "dom-bound",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "spec": "dev/proofs/quint/kernel_vsync_roofline_and_slc_microcore_spec.qnt",
+  "main": "kernel_vsync_roofline_and_slc_microcore_spec",
+  "sources": [
+    "std/algorithms/pareto-overlap-model.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/pareto-overlap-model-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "vsync-microquantum-and-slc-corner",
+      "predicate": "l3DramFaults >= 1 and activeSliceUs >= 800 and activeSliceUs <= 1500",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "vsync-roofline-master-safety",
+      "predicate": "invAllSafety",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "pareto-overlap-naive-serial-and-vsync-overflow"
+    }
+  ]
+}

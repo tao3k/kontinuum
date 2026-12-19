@@ -1,0 +1,428 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 43.01 Inline Decision Wave Router (IDWR), CEGAR Bitplane & UMA Decision Heads
+#+PROPERTY: ARTIFACT_CLASS design
+#+PROPERTY: header-args :eval never-export
+
+* 43.01 Inline Decision Wave Router (IDWR), CEGAR Bitplane & UMA Decision Heads :design:settled:sdd:
+:PROPERTIES:
+:ID: kont-design-43-01-idwr-inline-router-and-decision-heads
+:CUSTOM_ID: jd-43-01
+:JD_AREA: 40-49
+:JD_ID: 43.01
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.settled-spec.v1
+:CONTRACT_REF: kontinuum.settled-spec.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-adr-0126][56.01 IDWR Decision Heads & DynamicConfig Decisions]]
+:SYSML_PACKAGE: DecisionHeadUmaLeaseAndConfigCoherency
+:IMPL_INTERFACE: profiles/platforms/types.ss::MachineProfileSpecContract
+:SETTLEMENT_FIXTURE: t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/DecisionHeadServingSafety.lean
+:QUINT_SPEC: dev/proofs/quint/decision_head_serving_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_DECISION :: [[id:kont-adr-0126][56.01 IDWR Decision Heads & DynamicConfig Decisions]]
+- PEER_SECTION :: [[file:../40-49-specs/41.03-emmu-apple-amx-moe-and-fused-routers.org::#jd-41-03-10][41.03.10 Apple AMX MoE & Fused Routers]]
+- CODE_CONTRACT :: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/DecisionHeadServingSafety.lean][DecisionHeadServingSafety.lean]]
+:END:
+
+Consolidates 8 historical design drafts into a single timeless, settled engineering specification with 100% SysML v2 requirement and mechanized proof conservation.
+
+** 43.01.10 Architecture & Module Budget
+:PROPERTIES:
+:CUSTOM_ID: jd-43-01-10
+:END:
+
+#+begin_invariant
+IDWR inline routing and zero-copy UMA decision heads MUST enforce CEGAR control-barrier bitplanes, lease-pinned weight views, and turn-consistent routing policies without mid-wave pointer tearing.
+#+end_invariant
+
+| Module | Settled Architectural Role | Max Budget |
+|--------+----------------------------+------------|
+| =runtime/oopp-prefill/interface.ss= | Inline wave routing & fused multi-head decision escalation surface | 380L |
+| =profiles/config/objects.ss= | Coupled decision-head and router threshold configuration domains | 520L |
+
+Governed SysML v2 packages: =DecisionHeadUmaLeaseAndConfigCoherency=, =KontinuumInlineDecisionWaveRouter=, =KontinuumSymbolicRoutingAndPolicyEvolution=, =LiveDecisionHeadServing=, =MetalDecisionHeadClosedLoopEvolution=, =UnifiedDecisionEscalationAndPackstore=, =ZeroCopyPrefixMultiKindDecisionHead=.
+
+** 43.01.20 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-43-01-20
+:END:
+
+*** Requirement: REQ-IDWR-1 — Permutation-Equivariant =<= 128 B= Decision Writeback & Transient Options
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-1
+:SYSML_REQ: REQ-IDWR-1
+:REQ_MODALITY: MUST
+:END:
+=OP_SET_INTERACT_DECIDE= MUST evaluate =2..20= option branches with =0 B=
+**** Scenario: Verified Execution Under REQ-IDWR-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-1=
+- THEN all state transitions MUST preserve =REQ-IDWR-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-10 — Zero-Intermediate Fused =buf_X= Gather & Algebraic =W_v^T * w_head= Fold
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-10
+:SYSML_REQ: REQ-IDWR-10
+:REQ_MODALITY: MUST
+:END:
+The fused =OP_SET_INTERACT_DECIDE= kernel MUST algebraically fold
+**** Scenario: Verified Execution Under REQ-IDWR-10
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-10=
+- THEN all state transitions MUST preserve =REQ-IDWR-10= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-2 — Mandatory =opt_0= Escape Sentinel Against Null-Option Collapse
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-2
+:SYSML_REQ: REQ-IDWR-2
+:REQ_MODALITY: MUST
+:END:
+Every candidate set MUST reserve slot =0= (=opt_0=) as the escape sentinel;
+**** Scenario: Verified Execution Under REQ-IDWR-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-2=
+- THEN all state transitions MUST preserve =REQ-IDWR-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-3 — Dual-Threshold Hysteresis & SRFI-226 Clause Lock Against Gear Chattering
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-3
+:SYSML_REQ: REQ-IDWR-3
+:REQ_MODALITY: MUST
+:END:
+Inline gear-shifting MUST enforce =tau_up > tau_down= and forbid downshifting
+**** Scenario: Verified Execution Under REQ-IDWR-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-3=
+- THEN all state transitions MUST preserve =REQ-IDWR-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-4 — =Audit0ULP= 8-Byte Gear-Shift Witness Frame Replay Equivalence
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-4
+:SYSML_REQ: REQ-IDWR-4
+:REQ_MODALITY: MUST
+:END:
+Under =Audit0ULP=, any semantic gear shift influenced by live =C_mmap_fault=
+**** Scenario: Verified Execution Under REQ-IDWR-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-4=
+- THEN all state transitions MUST preserve =REQ-IDWR-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-5 — Single-Backbone Zero-Re-Tokenization & Brier Calibration Gate
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-5
+:SYSML_REQ: REQ-IDWR-5
+:REQ_MODALITY: MUST
+:END:
+Core IDWR MUST share the base model's Qwen BPE tokenizer with zero foreign
+**** Scenario: Verified Execution Under REQ-IDWR-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-5=
+- THEN all state transitions MUST preserve =REQ-IDWR-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-6 — Zero-Recompute Split-Depth Early Exit & Bounded E-Core Predictive Prefetch
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-6
+:SYSML_REQ: REQ-IDWR-6
+:REQ_MODALITY: MUST
+:END:
+Single-backbone =OpenJev-4B= MUST support zero-recompute split-depth early exit
+**** Scenario: Verified Execution Under REQ-IDWR-6
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-6=
+- THEN all state transitions MUST preserve =REQ-IDWR-6= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-7 — Batched =B=K= Shared-Prefix Option-Tree Wave over =SpecTree=
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-7
+:SYSML_REQ: REQ-IDWR-7
+:REQ_MODALITY: MUST
+:END:
+A batched IDWR option wave MUST map =2 <= K <= 20= candidate options into ONE
+**** Scenario: Verified Execution Under REQ-IDWR-7
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-7=
+- THEN all state transitions MUST preserve =REQ-IDWR-7= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-8 — Zero-Extra-Backbone Parasitic Mid-Generation =Q_halt= Probe & Live Brier Gate
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-8
+:SYSML_REQ: REQ-IDWR-8
+:REQ_MODALITY: MUST
+:END:
+While a primary model is already executing a forward wave, a parasitic =Q_halt=
+**** Scenario: Verified Execution Under REQ-IDWR-8
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-8=
+- THEN all state transitions MUST preserve =REQ-IDWR-8= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-IDWR-9 — Closed-Loop IDWR x 5-Lane Actuator Tri-Axis Governance
+:PROPERTIES:
+:ID: kont-design-43-01-req-idwr-9
+:SYSML_REQ: REQ-IDWR-9
+:REQ_MODALITY: MUST
+:END:
+IDWR MUST close the loop with Kontinuum's 5-lane physical actuators
+**** Scenario: Verified Execution Under REQ-IDWR-9
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-IDWR-9=
+- THEN all state transitions MUST preserve =REQ-IDWR-9= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LDHS-1 — Sealed 5-Route OpenAI DecisionHead Surface
+:PROPERTIES:
+:ID: kont-design-43-01-req-ldhs-1
+:SYSML_REQ: REQ-LDHS-1
+:REQ_MODALITY: MUST
+:END:
+Live `DecisionHead` scoring MUST be served strictly on `/v1/chat/completions`
+**** Scenario: Verified Execution Under REQ-LDHS-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LDHS-1=
+- THEN all state transitions MUST preserve =REQ-LDHS-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LDHS-2 — Fail-Closed Unmounted & Schema Validation Guard
+:PROPERTIES:
+:ID: kont-design-43-01-req-ldhs-2
+:SYSML_REQ: REQ-LDHS-2
+:REQ_MODALITY: MUST
+:END:
+Requests containing malformed `decision_request` payloads or targeting a server
+**** Scenario: Verified Execution Under REQ-LDHS-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LDHS-2=
+- THEN all state transitions MUST preserve =REQ-LDHS-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LDHS-3 — Bounded Per-Session M29 Prefix-Anchor LRU & Clean Shutdown
+:PROPERTIES:
+:ID: kont-design-43-01-req-ldhs-3
+:SYSML_REQ: REQ-LDHS-3
+:REQ_MODALITY: MUST
+:END:
+The adapter MUST cap live per-session M29 prefix caches to `<= 8`, release
+**** Scenario: Verified Execution Under REQ-LDHS-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LDHS-3=
+- THEN all state transitions MUST preserve =REQ-LDHS-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-LDHS-4 — Live `.data/config/interface.ss` Hot-Reload with Zero Weight Reloads
+:PROPERTIES:
+:ID: kont-design-43-01-req-ldhs-4
+:SYSML_REQ: REQ-LDHS-4
+:REQ_MODALITY: MUST
+:END:
+Hot-reloading `.data/config/interface.ss` while serving MUST update active
+**** Scenario: Verified Execution Under REQ-LDHS-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-LDHS-4=
+- THEN all state transitions MUST preserve =REQ-LDHS-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MDHE-1 — Metal Decision-Head Reset Immunity, Parity & Bounded Scratch (M18)
+:PROPERTIES:
+:ID: kont-design-43-01-req-mdhe-1
+:SYSML_REQ: REQ-MDHE-1
+:REQ_MODALITY: MUST
+:END:
+Mounted Metal UMA decision-head weights MUST reside in `sharedResident` (`kind = 0`)
+**** Scenario: Verified Execution Under REQ-MDHE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MDHE-1=
+- THEN all state transitions MUST preserve =REQ-MDHE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MDHE-2 — Post-Close `</think>` De-Echo Answer Hygiene (M19)
+:PROPERTIES:
+:ID: kont-design-43-01-req-mdhe-2
+:SYSML_REQ: REQ-MDHE-2
+:REQ_MODALITY: MUST
+:END:
+Once `</think>` closes the thinking phase (naturally, via certified decision-head
+**** Scenario: Verified Execution Under REQ-MDHE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MDHE-2=
+- THEN all state transitions MUST preserve =REQ-MDHE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MDHE-3 — Model-Bundled Head Policy Authority & Zero Weight Reload (M20)
+:PROPERTIES:
+:ID: kont-design-43-01-req-mdhe-3
+:SYSML_REQ: REQ-MDHE-3
+:REQ_MODALITY: MUST
+:END:
+Optional discovery of model-bundled `decision_head.safetensors` via
+**** Scenario: Verified Execution Under REQ-MDHE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MDHE-3=
+- THEN all state transitions MUST preserve =REQ-MDHE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-MDHE-4 — Compositional Multi-Turn Collapse & `.data/config` Pareto Safety (M21)
+:PROPERTIES:
+:ID: kont-design-43-01-req-mdhe-4
+:SYSML_REQ: REQ-MDHE-4
+:REQ_MODALITY: MUST
+:END:
+Composing Lineage Excision, Metal decision-head non-autoregressive `<think>`
+**** Scenario: Verified Execution Under REQ-MDHE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-MDHE-4=
+- THEN all state transitions MUST preserve =REQ-MDHE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRPE-1 — Zero-GPU Routing for Symbolically Closed Requests
+:PROPERTIES:
+:ID: kont-design-43-01-req-srpe-1
+:SYSML_REQ: REQ-SRPE-1
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRPE-1= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRPE-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRPE-1=
+- THEN all state transitions MUST preserve =REQ-SRPE-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRPE-2 — Disjoint Structural Decision Panel Folding & Closed-Set Narrowing
+:PROPERTIES:
+:ID: kont-design-43-01-req-srpe-2
+:SYSML_REQ: REQ-SRPE-2
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRPE-2= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRPE-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRPE-2=
+- THEN all state transitions MUST preserve =REQ-SRPE-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRPE-3 — Sealed Safety Envelope for Local Policy Evolution
+:PROPERTIES:
+:ID: kont-design-43-01-req-srpe-3
+:SYSML_REQ: REQ-SRPE-3
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRPE-3= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRPE-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRPE-3=
+- THEN all state transitions MUST preserve =REQ-SRPE-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-SRPE-4 — Distributed `RT-1..RT-12` Standby Isolation
+:PROPERTIES:
+:ID: kont-design-43-01-req-srpe-4
+:SYSML_REQ: REQ-SRPE-4
+:REQ_MODALITY: MUST
+:END:
+All runtime and formal transitions MUST preserve =REQ-SRPE-4= invariants fail-closed.
+**** Scenario: Verified Execution Under REQ-SRPE-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-SRPE-4=
+- THEN all state transitions MUST preserve =REQ-SRPE-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-UDEP-1 — Cross-Plane Bi-Temporal Causal Coherence
+:PROPERTIES:
+:ID: kont-design-43-01-req-udep-1
+:SYSML_REQ: REQ-UDEP-1
+:REQ_MODALITY: MUST
+:END:
+A single call to `post-bandwidth-on-fact-mutation!` MUST atomically retract the
+**** Scenario: Verified Execution Under REQ-UDEP-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-UDEP-1=
+- THEN all state transitions MUST preserve =REQ-UDEP-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-UDEP-2 — Live Automatic L1->L2 Prefix-Anchored Escalation
+:PROPERTIES:
+:ID: kont-design-43-01-req-udep-2
+:SYSML_REQ: REQ-UDEP-2
+:REQ_MODALITY: MUST
+:END:
+When a `decision_request` enables `auto_escalate: true` and Tier-1
+**** Scenario: Verified Execution Under REQ-UDEP-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-UDEP-2=
+- THEN all state transitions MUST preserve =REQ-UDEP-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-UDEP-3 — Durable A/B CRC32C Provenance-Gated L0 Hydration
+:PROPERTIES:
+:ID: kont-design-43-01-req-udep-3
+:SYSML_REQ: REQ-UDEP-3
+:REQ_MODALITY: MUST
+:END:
+Persisted L0 decision slabs MUST pass Castagnoli CRC32C and 4-tuple provenance
+**** Scenario: Verified Execution Under REQ-UDEP-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-UDEP-3=
+- THEN all state transitions MUST preserve =REQ-UDEP-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-UDEP-4 — Settled-Architecture Watermark & Epoch-Bound Prefix-Anchor Coupling
+:PROPERTIES:
+:ID: kont-design-43-01-req-udep-4
+:SYSML_REQ: REQ-UDEP-4
+:REQ_MODALITY: MUST
+:END:
+Both `decision-head-score-session!` and `decision-head-prefix-cache-continue-chat!`
+**** Scenario: Verified Execution Under REQ-UDEP-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-UDEP-4=
+- THEN all state transitions MUST preserve =REQ-UDEP-4= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-UDEP-5 — Multi-Owner Yuanxu Benchmarks & Std.Testing Separation
+:PROPERTIES:
+:ID: kont-design-43-01-req-udep-5
+:SYSML_REQ: REQ-UDEP-5
+:REQ_MODALITY: MUST
+:END:
+Both `Benchmarks.decision-collapse` and hardware-agnostic `Benchmarks.decision-head`
+**** Scenario: Verified Execution Under REQ-UDEP-5
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-UDEP-5=
+- THEN all state transitions MUST preserve =REQ-UDEP-5= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZPMD-1 — Zero-Copy GPU Hidden-State Handoff & LM-Head-Free Forward
+:PROPERTIES:
+:ID: kont-design-43-01-req-zpmd-1
+:SYSML_REQ: REQ-ZPMD-1
+:REQ_MODALITY: MUST
+:END:
+Query and option hidden-state extraction MUST execute backbone passes with
+**** Scenario: Verified Execution Under REQ-ZPMD-1
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZPMD-1=
+- THEN all state transitions MUST preserve =REQ-ZPMD-1= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZPMD-2 — Cross-Turn M15 Prefix-Anchor Cache Safety
+:PROPERTIES:
+:ID: kont-design-43-01-req-zpmd-2
+:SYSML_REQ: REQ-ZPMD-2
+:REQ_MODALITY: MUST
+:END:
+Multi-turn decision-head scoring MUST maintain an optional M15 GDN Pool
+**** Scenario: Verified Execution Under REQ-ZPMD-2
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZPMD-2=
+- THEN all state transitions MUST preserve =REQ-ZPMD-2= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZPMD-3 — Universal Multi-Kind DecisionHeadProfile Execution
+:PROPERTIES:
+:ID: kont-design-43-01-req-zpmd-3
+:SYSML_REQ: REQ-ZPMD-3
+:REQ_MODALITY: MUST
+:END:
+`Models.profile` and `Reasoning.temporal-causality` MUST support all three
+**** Scenario: Verified Execution Under REQ-ZPMD-3
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZPMD-3=
+- THEN all state transitions MUST preserve =REQ-ZPMD-3= and pass mechanized formal and adversarial gates fail-closed.
+
+*** Requirement: REQ-ZPMD-4 — Canonical Fact-Projection Mode Closure
+:PROPERTIES:
+:ID: kont-design-43-01-req-zpmd-4
+:SYSML_REQ: REQ-ZPMD-4
+:REQ_MODALITY: MUST
+:END:
+`Profiles.Config` and `Reasoning.temporal-causality` MUST use the canonical
+**** Scenario: Verified Execution Under REQ-ZPMD-4
+- WHEN the Kontinuum runtime executes a wave governed by =REQ-ZPMD-4=
+- THEN all state transitions MUST preserve =REQ-ZPMD-4= and pass mechanized formal and adversarial gates fail-closed.
+
+** 43.01.30 Failure Modes & Adversarial Mutants
+:PROPERTIES:
+:CUSTOM_ID: jd-43-01-30
+:END:
+
+| Adversarial Mutant Class | System Hazard | Fail-Closed Formal & Runtime Gate |
+|--------------------------+---------------+-----------------------------------|
+| Mid-Turn Epoch / Pointer Tear | Concurrent mutation corrupts active wave state in =DecisionHeadUmaLeaseAndConfigCoherency= | Rejected by Turn-Quiescent Epoch-CAS & Seqlock parity in =DecisionHeadServingSafety.lean= |
+| Silent Cross-Tier or Budget Overflow | Exceeding 32 KiB SRAM or dropping cross-tier migration descriptors | Rejected fail-closed at admission before GPU command-buffer commit |
+
+** 43.01.40 Verification & Settlement Gate
+:PROPERTIES:
+:CUSTOM_ID: jd-43-01-40
+:END:
+
+- Implementation Contract: [[file:../../profiles/platforms/types.ss::MachineProfileSpecContract][profiles/platforms/types.ss::MachineProfileSpecContract]]
+- Settlement Test Fixture: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test]]
+- [[file:../../dev/proofs/lean/DecisionHeadServingSafety.lean][DecisionHeadServingSafety.lean]]
+- [[file:../../dev/proofs/lean/DecisionHeadUmaLeaseAndDynamicConfigCoherencySafety.lean][DecisionHeadUmaLeaseAndDynamicConfigCoherencySafety.lean]]
+- [[file:../../dev/proofs/lean/MetalDecisionHeadClosedLoopEvolutionSafety.lean][MetalDecisionHeadClosedLoopEvolutionSafety.lean]]
+- [[file:../../dev/proofs/lean/SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean][SymbolicRoutingAndBoundedPolicyEvolutionSafety.lean]]
+- [[file:../../dev/proofs/lean/UnifiedDecisionEscalationAndDurablePackstoreSafety.lean][UnifiedDecisionEscalationAndDurablePackstoreSafety.lean]]
+- [[file:../../dev/proofs/lean/ZeroCopyPrefixMultiKindDecisionHeadSafety.lean][ZeroCopyPrefixMultiKindDecisionHeadSafety.lean]]
+- [[file:../../dev/proofs/quint/decision_head_serving_spec.qnt][decision_head_serving_spec.qnt]]
+- [[file:../../dev/proofs/quint/decision_head_uma_lease_and_config_coherency_spec.qnt][decision_head_uma_lease_and_config_coherency_spec.qnt]]
+- [[file:../../dev/proofs/quint/metal_decision_head_closed_loop_evolution_spec.qnt][metal_decision_head_closed_loop_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/symbolic_routing_and_policy_evolution_spec.qnt][symbolic_routing_and_policy_evolution_spec.qnt]]
+- [[file:../../dev/proofs/quint/unified_decision_escalation_packstore_spec.qnt][unified_decision_escalation_packstore_spec.qnt]]
+- [[file:../../dev/proofs/quint/zerocopy_prefix_multikind_decision_head_spec.qnt][zerocopy_prefix_multikind_decision_head_spec.qnt]]

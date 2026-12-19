@@ -1,0 +1,35 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "dfa-cas-and-lineage-mla-oracle-safety",
+  "name": "negative-flag-negative-pinned-vocab-or-oob-byte-bypass",
+  "depth": 2,
+  "initial": {
+    "checkedCount": 1,
+    "rejectedCount": 0,
+    "lastSmemBytes": 3136,
+    "leakedAllocs": 0,
+    "unsafeOracle": false
+  },
+  "steps": [
+    {
+      "action": "runValidOracle",
+      "state": {
+        "checkedCount": 2,
+        "rejectedCount": 0,
+        "lastSmemBytes": 4224,
+        "leakedAllocs": 0,
+        "unsafeOracle": false
+      }
+    },
+    {
+      "action": "buggy_admit_negative_flag_sentinel_negative_pinned_or_oob_smem",
+      "state": {
+        "checkedCount": 3,
+        "rejectedCount": 0,
+        "lastSmemBytes": 65536,
+        "leakedAllocs": 1,
+        "unsafeOracle": true
+      }
+    }
+  ]
+}

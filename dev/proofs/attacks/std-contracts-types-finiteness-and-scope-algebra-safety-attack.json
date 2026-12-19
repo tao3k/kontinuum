@@ -1,0 +1,29 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "steps": [
+    {
+      "action": "init",
+      "state": {
+        "posVal": 1,
+        "unitMilli": 500,
+        "finiteFlag": true,
+        "dtypeIdx": 0,
+        "mopVersion": 1,
+        "scopeExportBound": false,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "attack_nonfinite_pos_real_oob_unit_or_zero_mop_version_bypass",
+      "state": {
+        "posVal": 0,
+        "unitMilli": 1200,
+        "finiteFlag": false,
+        "dtypeIdx": 99,
+        "mopVersion": 0,
+        "scopeExportBound": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

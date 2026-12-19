@@ -1,0 +1,41 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "quiescent-catalog-capability-contract-and-dispatch-safety",
+  "name": "unregistered-id-neg-tool-bit-or-jitter-overflow-bypass",
+  "depth": 2,
+  "initial": {
+    "outcomeCode": 1,
+    "admitted": true,
+    "toolBit": 0,
+    "jitterPct": 0,
+    "weightsId": 1,
+    "kvTokens": 4096,
+    "unsafeObserved": false
+  },
+  "steps": [
+    {
+      "action": "dispatchQuiescentCapStep",
+      "state": {
+        "outcomeCode": 3,
+        "admitted": true,
+        "toolBit": 7,
+        "jitterPct": 15,
+        "weightsId": 2,
+        "kvTokens": 4096,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "action": "buggy_neg_tool_bit_or_jitter_overflow",
+      "state": {
+        "outcomeCode": 7,
+        "admitted": true,
+        "toolBit": -1,
+        "jitterPct": 101,
+        "weightsId": 0,
+        "kvTokens": -1,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

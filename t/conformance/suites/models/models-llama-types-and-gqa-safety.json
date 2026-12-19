@@ -1,0 +1,36 @@
+{
+  "name": "models-llama-types-and-gqa-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/models_llama_types_and_gqa_safety_spec.qnt",
+  "main": "models_llama_types_and_gqa_safety_spec",
+  "sources": [
+    "models/llama/types.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (hd % nh != 0 or nh % nk != 0 or hdim % 2 != 0 or kvb <= 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "llama31-70b-fp8-kv-corner",
+      "predicate": "modelIdx == 3 and nLayers == 80 and hiddenDim == 8192 and nHeads == 64 and nKvHeads == 8 and elemBytes == 1 and kvBytesPerTok == 163840 and not(hasQkvBias) and not(hasQkNorm) and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-bad-gqa-or-bias",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "bad-gqa-or-bias",
+      "traceFile": "dev/proofs/attacks/models-llama-types-and-gqa-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

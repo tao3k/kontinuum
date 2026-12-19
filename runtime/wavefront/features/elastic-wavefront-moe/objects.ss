@@ -1,0 +1,35 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Feature refinement object for `(decode +elastic-wavefront-moe)`.
+
+(import (only-in :clan/poo/object .o object?)
+        "./moe.ss"
+        "./slab-convergence.ss"
+        "./grouped-gemm-policy.ss"
+        "./fastpath-and-overram-policy.ss"
+        "./inram-strided-policy.ss")
+
+(export DecodeElasticWavefrontMoeExports
+        EnableDecodeElasticWavefrontMoe)
+
+(def DecodeElasticWavefrontMoeExports
+  (.o (feature := 'decode-elastic-wavefront-moe)
+      (implementation := 'decode-epistemic-elastic-wavefront-moe-engine)
+      (library := 'tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/interface)
+      (elastic-wavefront-moe-iface := (make-elastic-wavefront-moe-iface))
+      (EpistemicElasticWavefront. := EpistemicElasticWavefront.)
+      (open-wavefront! := open-elastic-wavefront!)
+      (close-wavefront! := close-elastic-wavefront!)
+      (run-wavefront! := run-elastic-wavefront!)
+      (cosine-sim-milli := f32vector-cosine-sim-milli)
+      (contract-admitted? := idwr-elastic-wavefront-admitted?)
+      (SlabConvergencePolicy. := SlabConvergencePolicy.)
+      (WavefrontGroupedGemmPolicy. := WavefrontGroupedGemmPolicy.)
+      (WavefrontFastPathOverRamPolicy. := WavefrontFastPathOverRamPolicy.)
+      (WavefrontInRamStridedPolicy. := WavefrontInRamStridedPolicy.)))
+
+(def (EnableDecodeElasticWavefrontMoe (inherited :~ object?))
+  (.o (:: self inherited)
+      (elastic-wavefront-moe := DecodeElasticWavefrontMoeExports)))

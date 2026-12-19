@@ -1,0 +1,44 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Declarative Yuanxu Build role for `Reasoning.evolution`.
+(import (only-in :clan/poo/object .def .o))
+
+(.def Build
+  defbuild-script:
+  (.o spec:
+      '("ascent-evolution-federation-oracle"
+        "engine"
+        "ensemble-federation"
+        "gossip-scoring"
+        "overclock-pareto"
+        "reasoning-sync-governor"
+        "regime-markov-predictor"
+        "self-evolution-loop"
+        "epistemic-memory-evolution"
+        "epistemic-dsl-sexpr-codec"
+        "epistemic-dsl-self-evolution"
+        "federated-strategy-gossip"
+        "regime-champion-memory"
+        "transport-interface"
+        "wave-window-meter"
+        "workload-feedback-mutator"
+        "features/event-driven-wire-guard/types"
+        "features/reasoning-sync-governor/types"
+        "types"
+        "features/event-driven-wire-guard/objects"
+        "features/event-driven-wire-guard/interface"
+        "ensemble-wire"
+        "disagg-cluster"
+        "capacity-rebalance"
+        "failover-migration"
+        "lineage-replay-guard"
+        "epoch-quorum-consensus"
+        "prefix-directory"
+        "speculative-mesh"
+        "federation-meta-governance"
+        "features/reasoning-sync-governor/objects"
+        "objects"
+        "features/reasoning-sync-governor/interface"
+        "interface")))

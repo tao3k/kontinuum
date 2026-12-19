@@ -1,0 +1,33 @@
+{
+  "name": "epistemic-delta-sediment-holo",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-alg",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "ics_delta_chunk_interwave_holo_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-delta-sediment-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/temporal-causality/epistemic-delta-sediment-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "delta-sediment-interwave-and-endogenous-corner",
+      "predicate": "deltaChainDepth >= 1 and multiChunkHydrations >= 1 and interWaveHoloTransfers >= 1 and endogenousAutoCommits >= 1",
+      "mode": "reach"
+    },
+    {
+      "name": "delta-sediment-interwave-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "delta-sediment-historical-rewrite-and-cross-tenant-counterexample"
+    }
+  ]
+}

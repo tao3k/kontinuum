@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-emmu-idwr-scheme-contracts-mesh-safety",
+  "description": "Adversarial attack claiming an unknown contract symbol or truncated u32vector was admitted by the IDWR contracts mesh.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "contractCount": 37,
+        "admittedCount": 0,
+        "rejectedCount": 0,
+        "invalidInputAcceptedObserved": false,
+        "meshSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_invalid_contract_or_short_vector_bypass",
+      "state": {
+        "contractCount": 37,
+        "admittedCount": 1,
+        "rejectedCount": 0,
+        "invalidInputAcceptedObserved": true,
+        "meshSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

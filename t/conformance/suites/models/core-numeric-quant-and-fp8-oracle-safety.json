@@ -1,0 +1,36 @@
+{
+  "name": "core-numeric-quant-and-fp8-oracle-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/core_numeric_quant_and_fp8_oracle_safety_spec.qnt",
+  "main": "core_numeric_quant_and_fp8_oracle_safety_spec",
+  "sources": [
+    "models/oracles/core-oracles.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextCol >= scaleCols * blockCol or nextRope > headDim) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "core-numeric-quant-and-2d-fp8-oracle-corner",
+      "predicate": "ropeDim >= 4 and colIdx >= 4 and finiteInputs and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-nan-negative-eps-or-oob-fp8-scale-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "nan-logit-negative-eps-or-oob-fp8-scale-bypass",
+      "traceFile": "dev/proofs/attacks/core-numeric-quant-and-fp8-oracle-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

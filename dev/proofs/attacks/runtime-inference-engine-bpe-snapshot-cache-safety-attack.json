@@ -1,0 +1,31 @@
+{
+  "schema": "leanpoo.attack-trace.v1",
+  "target": "runtime-inference-engine-bpe-snapshot-cache-safety",
+  "description": "Adversarial attack claiming a stale path digest or truncated header bypassed the fail-closed BPE binary snapshot cache.",
+  "steps": [
+    {
+      "step": 0,
+      "action": "init",
+      "state": {
+        "validatedSnapshots": 0,
+        "headerBytes": 32,
+        "fieldsArity": 19,
+        "digestMatched": true,
+        "contractSealed": true,
+        "unsafeObserved": false
+      }
+    },
+    {
+      "step": 1,
+      "action": "buggy_stale_digest_or_corrupt_header",
+      "state": {
+        "validatedSnapshots": 1,
+        "headerBytes": 16,
+        "fieldsArity": 7,
+        "digestMatched": false,
+        "contractSealed": false,
+        "unsafeObserved": true
+      }
+    }
+  ]
+}

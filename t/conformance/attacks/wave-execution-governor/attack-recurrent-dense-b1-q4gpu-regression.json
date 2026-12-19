@@ -1,0 +1,7 @@
+{
+  "name": "recurrent-dense-b1-q4gpu-regression",
+  "description": "RED-NEG-WEG-16: Recurrent dense Q4_0 models claiming min_b=1 on Q4GpuWeightArena must be rejected (must separate to min_b=2).",
+  "steps": [
+    { "op": "q4gpu-min-batch", "hasRecurrent": true, "hasMoe": false, "claimedMinB": 1 }
+  ]
+}

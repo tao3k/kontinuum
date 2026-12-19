@@ -1,0 +1,36 @@
+{
+  "name": "epistemic-merkle-range-hydration-policy",
+  "extends": [
+    "native-gxtest",
+    "ics-spec",
+    "dom-opt",
+    "counterexample-replay"
+  ],
+  "main": "ics_merkle_range_cold_hydration_spec",
+  "sources": [
+    "reasoning/temporal-causality/epistemic-merkle-range-hydration-policy.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Reasoning/epistemic-merkle-range-hydration-policy-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "epistemic-merkle-range-hydration-corner",
+      "predicate": "verifiedSlices > 0 and fullColdReads == 0 and eagerOrgReparses == 0 and merkleTamperErr == 0 and handleLeakErr == 0",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "epistemic-merkle-range-hydration-master-safety",
+      "predicate": "invAll",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "epistemic-merkle-range-hydration-policy-naive-full-read-and-zombie"
+    }
+  ]
+}

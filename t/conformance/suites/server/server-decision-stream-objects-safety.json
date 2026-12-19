@@ -1,0 +1,36 @@
+{
+  "name": "server-decision-stream-objects-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/server_decision_stream_objects_safety_spec.qnt",
+  "main": "server_decision_stream_objects_safety_spec",
+  "sources": [
+    "server/http-plane/features/decision-stream/objects.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (effBad) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "cas-mpsc-and-done-corner",
+      "predicate": "builtinFamilyCount == 4 and not(overflowOrLivelockObserved) and decisionStreamSealed and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-overflow-or-livelock",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "overflow-or-livelock",
+      "traceFile": "dev/proofs/attacks/server-decision-stream-objects-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

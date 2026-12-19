@@ -1,0 +1,36 @@
+{
+  "name": "substrate-isa-caps-port-capability-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/substrate_isa_caps_port_capability_safety_spec.qnt",
+  "main": "substrate_isa_caps_port_capability_safety_spec",
+  "sources": [
+    "std/contracts/substrate-isa-caps-port-capability.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextRole < 1 or nextRole > 15 or nextIsa < 0 or nextThr < 1 or nextKtb < 1 or policyBits != 0) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "substrate-isa-signed-manifest-and-hermetic-corner",
+      "predicate": "roleMask == 15 and policyBits == 0 and isaMask >= 1024 and poolThreads >= 8 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-isa-truncation-forged-manifest-or-policy-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "isa-truncation-forged-manifest-or-nonzero-policy-bypass",
+      "traceFile": "dev/proofs/attacks/substrate-isa-caps-port-capability-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

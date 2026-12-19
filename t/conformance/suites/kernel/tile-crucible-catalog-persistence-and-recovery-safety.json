@@ -1,0 +1,36 @@
+{
+  "name": "tile-crucible-catalog-persistence-and-recovery-safety",
+  "extends": "quint-itf-conformance",
+  "spec": "dev/proofs/quint/tile_crucible_catalog_persistence_and_recovery_safety_spec.qnt",
+  "main": "tile_crucible_catalog_persistence_and_recovery_safety_spec",
+  "sources": [
+    "kernel/tile-crucible/catalog-persistence.ss"
+  ],
+  "fault": {
+    "anchor": "unsafeObserved' = if (nextEpochs <= 0 or nextOps <= 0 or tornReads > 0 or not(pathSafe)) true else unsafeObserved,",
+    "mutant": "unsafeObserved' = true,"
+  },
+  "adversarialGoals": [
+    {
+      "name": "catalog-persistence-seal-and-hot-recovery-corner",
+      "predicate": "epochCount >= 3 and uniqueOps >= 3 and bundleSealed and pathSafe and tornReads == 0 and not(unsafeObserved)",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "zero-path-traversal-epoch-spoof-or-tamper-bypass",
+      "predicate": "invAll",
+      "mode": "refute",
+      "maxSamples": 300,
+      "maxSteps": 20
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "manifest-path-traversal-epoch-spoof-or-module-tamper-bypass",
+      "traceFile": "dev/proofs/attacks/tile-crucible-catalog-persistence-and-recovery-safety-attack.json",
+      "expectRejected": true
+    }
+  ]
+}

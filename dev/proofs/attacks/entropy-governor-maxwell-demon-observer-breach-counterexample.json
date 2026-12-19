@@ -1,0 +1,17 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "target": "shannon-entropy-tree-governor",
+  "kind": "optimization-refinement",
+  "property": "naive-unbounded-observer-and-high-surprisal-wide-probe-worsen-bpat",
+  "leanTheorem": "ShannonEntropyBpatRedBlue.entropy_governor_naive_high_surprisal_wide_probe_refuted",
+  "witness": {
+    "b1Bytes": 2380000000,
+    "highSurprisalBits": 4.2,
+    "obsRatioExcess": 0.40,
+    "expectedLenLow": 1.40,
+    "verifyTau": 1.42,
+    "maxObsFrac": 0.25
+  },
+  "expected": "Maxwell's Demon observer guard rejects excessive observer overhead and entropy governor falls back to B=1 on high-surprisal low-gain waves",
+  "actual": "naive wide verifier launches B=4 on high-surprisal prose (E[L]=1.40 < tau=1.95) and ignores Maxwell's Demon observer overhead, degrading BPAT"
+}

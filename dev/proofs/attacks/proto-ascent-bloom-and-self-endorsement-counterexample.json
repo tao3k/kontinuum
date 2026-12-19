@@ -1,0 +1,19 @@
+{
+  "schema": "leanpoo.counterexample.v1",
+  "kind": "optimization-refinement",
+  "property": "proto-ascent-bloom-and-self-endorsement",
+  "witness": {
+    "entitySlots": [1, 3, 5],
+    "querySlots": [1, 7],
+    "proposer": "agent-alpha",
+    "endorser": "agent-alpha"
+  },
+  "expected": {
+    "bloomSubsumed": false,
+    "selfEndorsementGraduated": false
+  },
+  "actual": {
+    "naiveUncheckedAccept": true
+  },
+  "note": "Lean refuteOptimization disproves missing-slot Bloom match and self-endorsement graduation (proposer == endorser)."
+}

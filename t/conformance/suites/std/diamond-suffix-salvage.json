@@ -1,0 +1,35 @@
+{
+  "name": "diamond-suffix-salvage",
+  "extends": [
+    "native-gxtest",
+    "dom-opt",
+    "dom-bound",
+    "witness-replay"
+  ],
+  "main": "emmu_shortlist_c4_diamond",
+  "spec": "dev/proofs/quint/emmu-shortlist-c4-diamond/emmu_shortlist_c4_diamond.qnt",
+  "sources": [
+    "std/algorithms/diamond-suffix-salvage.ss"
+  ],
+  "implArgs": [
+    "t/yanxu/Std/algorithms/diamond-suffix-salvage-pure-pbt-test.ss"
+  ],
+  "adversarialGoals": [
+    {
+      "name": "emmu-shortlist-diamond-wave-and-single-root-corner",
+      "predicate": "waveSize >= 1 and c4RootVisits == 1 and invAll",
+      "mode": "reach",
+      "maxSamples": 300,
+      "maxSteps": 20
+    },
+    {
+      "name": "emmu-shortlist-diamond-master-safety",
+      "predicate": "invAll"
+    }
+  ],
+  "attackReplays": [
+    {
+      "name": "diamond-suffix-naive-dfs-and-approx-zero-ulp-counterexample"
+    }
+  ]
+}
