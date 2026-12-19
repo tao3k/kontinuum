@@ -72,12 +72,12 @@
             (check (u32vector-ref sp i) => 1))
           (do ((i 480 (+ i 1))) ((= i 512))
             (check (u32vector-ref sp i) => 1)))
-        ;; Final wave [3072..4095] of 4096: last 512 tokens pinned for lossless code/question tail
+        ;; Final wave [3072..4095] of 4096: last 256 tokens pinned for lossless code/question tail (25% density)
         (let ((toks1k (make-s32vector 1024 7)))
           (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks1k 3072 1024 4096 #f)))
             (check ns => 0)
-            (check nt => 512)
-            (do ((i 512 (+ i 1))) ((= i 1024))
+            (check nt => 256)
+            (do ((i 768 (+ i 1))) ((= i 1024))
               (check (u32vector-ref sp i) => 1))))))
 
     (test-case "OOPP wave planner monotonicity, floor preservation, and audit-exact flat lock"

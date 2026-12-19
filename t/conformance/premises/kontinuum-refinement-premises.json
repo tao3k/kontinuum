@@ -904,6 +904,33 @@
         "%scheme-row",
         "ffi-sidecar-spec"
       ]
+    },
+    {
+      "extends": "blocking-premise-base",
+      "name": "prefill-roofline-and-decode-velocity-formal-wiring",
+      "domain": "wavefront-prefill-roofline",
+      "kind": "requireAllTokens",
+      "scope": "acrossFiles",
+      "roots": [
+        "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+        "runtime/wavefront/ple-host-gather.ss",
+        "runtime/wavefront/oopp-wave-planner.ss",
+        "runtime/wavefront/graph-dispatch-encoder.ss",
+        "runtime/wavefront/pre-wired-inram-strided.ss",
+        "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+        "runtime/epistemic-collapse/dflash-block-drafter.ss"
+      ],
+      "suffixes": [".ss"],
+      "requiredTokens": [
+        "ple-parallel-batch-admissible?",
+        "ple-gather-batch!",
+        "oopp-hc-gdn-moe-pyramid-admissible?",
+        "pyramid-hc-gdn-moe",
+        "current-oopp-post-chunk-hook",
+        "graph-tape-patch-oopp-kv-pos!",
+        "dflash-chunk-ground-plan",
+        "dflash-engine-on-prefill-chunk!"
+      ]
     }
   ]
 }

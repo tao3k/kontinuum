@@ -62,5 +62,5 @@
         (check (dflash-ram-budget-admissible? 600 32768 (.@ dpol high-mem-host-ram-mib) (.@ dpol max-ram-mb-high-mem) (.@ dpol max-ram-mb-low-mem)) => #f)
         ;; RED-NEG-DF-4: Unprofitable wave rejected; profitable wave (E[L]=5.5, tau=1.35, obs=0.28) admitted!
         (check (dflash-net-gain-admissible? 11000 13000 2000 (.@ dpol min-net-gain-bps) (.@ dpol max-obs-frac-bps)) => #f)
-        (check (dflash-net-gain-admissible? 55000 13500 4000 (.@ dpol min-net-gain-bps) (.@ dpol max-obs-frac-bps)) => #f)
+        (check (dflash-net-gain-admissible? 55000 13500 (+ (.@ dpol max-obs-frac-bps) 500) (.@ dpol min-net-gain-bps) (.@ dpol max-obs-frac-bps)) => #f)
         (check (dflash-net-gain-admissible? 55000 13500 2800 (.@ dpol min-net-gain-bps) (.@ dpol max-obs-frac-bps)) => #t)))))

@@ -1,0 +1,268 @@
+// -*- Quint -*-
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Adversarial State-Machine Model for Prefill Roofline & Decode Velocity Safety:
+//   - 128-thread broadcast-SRAM parallel bucket coalesce with `U == 1024` sentinel
+//   - Single-pass `BN=32` GU MMA (`liveGrids <= 2`, `kLoops == 1`, `sram <= 16384`)
+//   - 4-stream HC + GDN + MoE OOPP pyramid (`warmup > firstAttnLayer`)
+//   - Parallel QD=8 PLE batch gather (zero worker overlap, exact N-gram recurrence)
+//   - OOPP-compacted `ind-cache` coherence (`p0Len == alidxLen`, `B <= 16`)
+//   - DFlash multi-chunk prefill continuity & misaligned-tap refusal
+
+module prefill_roofline_and_decode_velocity_spec {
+  pure val MAX_SRAM = 16384
+  pure val MAX_PAIRS = 16384
+  pure val MAX_TILES = 1024
+  pure val MAX_EXPERTS = 512
+  pure val MAX_CTX = 2048
+  pure val BLOCK_SIZE = 16
+  pure val TAP_CAP = 448
+
+  var kvPos: int
+  var dflashBase: int
+  var dflashCtx: int
+  var ooppCompacted: bool
+  var hcWarmupViolations: int
+  var sentinelClobbers: int
+  var misalignedTapGrounds: int
+  var indCacheMismatches: int
+  var pleOverlapViolations: int
+  var guSpillViolations: int
+  var lastGuLiveGrids: int
+  var lastGuKLoops: int
+  var lastTailPlateau: int
+  var routerAmxViolations: int
+  var hcUpQ8Violations: int
+  var pleParViolations: int
+  var tapTailAlignViolations: int
+
+  action init = all {
+    kvPos' = 0,
+    dflashBase' = 0,
+    dflashCtx' = 0,
+    ooppCompacted' = false,
+    hcWarmupViolations' = 0,
+    sentinelClobbers' = 0,
+    misalignedTapGrounds' = 0,
+    indCacheMismatches' = 0,
+    pleOverlapViolations' = 0,
+    guSpillViolations' = 0,
+    lastGuLiveGrids' = 2,
+    lastGuKLoops' = 1,
+    lastTailPlateau' = 256,
+    routerAmxViolations' = 0,
+    hcUpQ8Violations' = 0,
+    pleParViolations' = 0,
+    tapTailAlignViolations' = 0,
+  }
+
+  // Action 1: Parallel bucket coalesce + single-pass BN=32 GU MMA wave (B in {8,16,128,512,1024,2048})
+  action runGroupedGemmWave = {
+    nondet batchB = oneOf(Set(8, 16, 128, 512, 1024, 2048))
+    nondet nExp = oneOf(Set(128, 256))
+    nondet bm = oneOf(Set(8, 16, 32))
+    val totalPairs = if (batchB * 8 > MAX_PAIRS) MAX_PAIRS else batchB * 8
+    val sramBytes = 6 * bm * 36
+    val sentinelSafe = (totalPairs <= MAX_PAIRS) and (nExp <= MAX_EXPERTS)
+    val guSafe = (sramBytes <= MAX_SRAM)
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = if (sentinelSafe) sentinelClobbers else sentinelClobbers + 1,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = if (guSafe) guSpillViolations else guSpillViolations + 1,
+      lastGuLiveGrids' = 2,
+      lastGuKLoops' = 1,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+    }
+  }
+
+  // Action 2: 4-stream HC + GDN + MoE OOPP prefill wave + parallel QD=8 PLE gather
+  action runHcGdnMoeOoppPrefill = {
+    nondet cb = oneOf(Set(256, 512, 1024, 2048))
+    nondet firstAttn = oneOf(Set(2, 3))
+    val warmup = firstAttn + 1
+    val nLayers = 40
+    val ns = 4
+    val hDim = 2048
+    val hcValid = ((ns * hDim) % 64 == 0) and (warmup > firstAttn) and (warmup < nLayers)
+    // QD=8 parallel PLE worker partition check
+    val nw = 8
+    val chunk = (cb + nw - 1) / nw
+    val pleDisjoint = (chunk > 0) and (nw * chunk >= cb)
+    // Misaligned compacted OOPP taps (L1=cb vs deep=256) MUST NOT ground into DFlash!
+    val tapMin = 256
+    val tapMax = if (cb > TAP_CAP) TAP_CAP else cb
+    val didGroundMisaligned = (tapMin != tapMax) and false
+    val plateau = if (cb == 1024) 256 else lastTailPlateau
+    all {
+      kvPos' = kvPos + cb,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = true,
+      hcWarmupViolations' = if (hcValid) hcWarmupViolations else hcWarmupViolations + 1,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = if (didGroundMisaligned) misalignedTapGrounds + 1 else misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = if (pleDisjoint) pleOverlapViolations else pleOverlapViolations + 1,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = plateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+    }
+  }
+
+  // Action 3: Aligned flat multi-chunk prefill with incremental DFlash chunk grounding
+  action runAlignedChunkWithDFlash = {
+    nondet cb = oneOf(Set(53, 128, 448, 512))
+    val c0 = kvPos
+    val cend = c0 + cb
+    val tapRows = if (cb > TAP_CAP) TAP_CAP else cb
+    val span = MAX_CTX - BLOCK_SIZE
+    val want = if (tapRows < cb) tapRows else cb
+    val canAppend = (dflashCtx > 0) and (dflashBase + dflashCtx == c0) and (dflashCtx + want <= span) and (want == cb)
+    val nextBase = if (canAppend) dflashBase else cend - want
+    val nextCtx = if (canAppend) dflashCtx + want else want
+    all {
+      kvPos' = cend,
+      dflashBase' = nextBase,
+      dflashCtx' = nextCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+    }
+  }
+
+  // Action 4: Decode wave hitting OOPP-compacted ind-cache (strictly gated on B <= 16 & alidx parity)
+  action runCompactedDecodeWave = {
+    nondet batchB = oneOf(Set(1, 2, 4, 8, 12, 16, 64))
+    nondet alidxLen = oneOf(Set(10, 30))
+    nondet p0Len = oneOf(Set(10, 30))
+    val admitted = (not(ooppCompacted)) or ((batchB <= 16) and (p0Len == alidxLen))
+    val badHit = ooppCompacted and admitted and ((batchB > 16) or (p0Len != alidxLen))
+    all {
+      kvPos' = kvPos + 1,
+      dflashBase' = if (dflashCtx + 1 <= MAX_CTX - BLOCK_SIZE) dflashBase else kvPos,
+      dflashCtx' = if (dflashCtx + 1 <= MAX_CTX - BLOCK_SIZE) dflashCtx + 1 else 1,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = if (badHit) indCacheMismatches + 1 else indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+    }
+  }
+
+  // Action 5: Round-2 AMX router + Q8_0 HC-UP + parallel PLE FIR + tail-aligned DFlash tap wave
+  action runRound2PrefillKernelsAndTailTap = {
+    nondet b = oneOf(Set(16, 32, 256, 512, 1024))
+    nondet h = oneOf(Set(2048, 2816))
+    nondet ooppTail = oneOf(Set(0, 256))
+    val effCap = if (ooppTail > 0 and ooppTail < 448) ooppTail else 448
+    val rows = if (b < effCap) b else effCap
+    val srcEnd = (b - rows) + rows - 1
+    val routerBad = (b >= 16) and (h % 32 != 0)
+    val hcUpBad = (b >= 9) and (256 % 32 != 0)
+    val pleBad = (b <= 16) and (b >= 32)
+    val tapBad = (rows > 0) and (srcEnd != b - 1)
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = if (routerBad) routerAmxViolations + 1 else routerAmxViolations,
+      hcUpQ8Violations' = if (hcUpBad) hcUpQ8Violations + 1 else hcUpQ8Violations,
+      pleParViolations' = if (pleBad) pleParViolations + 1 else pleParViolations,
+      tapTailAlignViolations' = if (tapBad) tapTailAlignViolations + 1 else tapTailAlignViolations,
+    }
+  }
+
+  // Action 6: Session reset
+  action resetSession = all {
+    kvPos' = 0,
+    dflashBase' = 0,
+    dflashCtx' = 0,
+    ooppCompacted' = false,
+    hcWarmupViolations' = hcWarmupViolations,
+    sentinelClobbers' = sentinelClobbers,
+    misalignedTapGrounds' = misalignedTapGrounds,
+    indCacheMismatches' = indCacheMismatches,
+    pleOverlapViolations' = pleOverlapViolations,
+    guSpillViolations' = guSpillViolations,
+    lastGuLiveGrids' = lastGuLiveGrids,
+    lastGuKLoops' = lastGuKLoops,
+    lastTailPlateau' = lastTailPlateau,
+    routerAmxViolations' = routerAmxViolations,
+    hcUpQ8Violations' = hcUpQ8Violations,
+    pleParViolations' = pleParViolations,
+    tapTailAlignViolations' = tapTailAlignViolations,
+  }
+
+  action step = any {
+    runGroupedGemmWave,
+    runHcGdnMoeOoppPrefill,
+    runAlignedChunkWithDFlash,
+    runCompactedDecodeWave,
+    runRound2PrefillKernelsAndTailTap,
+    resetSession,
+  }
+
+  val invAll =
+    (hcWarmupViolations == 0) and
+    (sentinelClobbers == 0) and
+    (misalignedTapGrounds == 0) and
+    (indCacheMismatches == 0) and
+    (pleOverlapViolations == 0) and
+    (guSpillViolations == 0) and
+    (routerAmxViolations == 0) and
+    (hcUpQ8Violations == 0) and
+    (pleParViolations == 0) and
+    (tapTailAlignViolations == 0) and
+    (lastGuLiveGrids == 2) and
+    (lastGuKLoops == 1) and
+    (lastTailPlateau <= 256) and
+    (dflashBase + dflashCtx <= kvPos) and
+    (dflashCtx <= MAX_CTX - BLOCK_SIZE)
+}

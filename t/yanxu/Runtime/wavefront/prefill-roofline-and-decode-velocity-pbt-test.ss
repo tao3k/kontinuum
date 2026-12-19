@@ -1,0 +1,133 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; PBT & AST Regression Guards for `PrefillRooflineAndDecodeVelocitySafety.lean`:
+;;;   1. `mg_moe_coalesce_wave_buckets` parallel 128-thread broadcast-SRAM + `16384` sentinel + `BN=32` grid
+;;;   2. `mg_moe_gu*_camx_wave_*` single-pass `BN=32` (0 `gb/ub` register spill, 0 double K-loop)
+;;;   3. `ple-host-gather` 0-ULP `f16` LUT exactness + `ple-parallel-batch-admissible?`
+;;;   4. `oopp-hc-gdn-moe-pyramid-admissible?` for 4-stream HC + GDN + MoE
+;;;   5. `dflash-chunk-ground-plan` multi-chunk continuity & misaligned-OOPP-tap refusal
+
+(import :std/test
+        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-router-select
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/hc-ssm-pre
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/wavefront/ple-host-gather
+        :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps)
+
+(export prefill-roofline-and-decode-velocity-pbt-test)
+
+(def (%sexp-contains? expr target)
+  (cond
+    ((equal? expr target) #t)
+    ((pair? expr) (or (%sexp-contains? (car expr) target) (%sexp-contains? (cdr expr) target)))
+    (else #f)))
+
+(def (%ref-f16-u16->f32 u16)
+  (let* ((sign (if (= (bitwise-and u16 #x8000) 0) 1.0 -1.0))
+         (exp  (bitwise-and (arithmetic-shift u16 -10) #x1F))
+         (mant (bitwise-and u16 #x3FF)))
+    (cond
+      ((= exp 0) (if (= mant 0) (fl* sign 0.0) (fl* sign (fl* (exact->inexact mant) (flexpt 2.0 -24.0)))))
+      ((= exp 31) (if (= mant 0) (fl* sign +inf.0) +nan.0))
+      (else (fl* sign (fl* (fl+ 1.0 (fl/ (exact->inexact mant) 1024.0)) (flexpt 2.0 (exact->inexact (- exp 15)))))))))
+
+(def prefill-roofline-and-decode-velocity-pbt-test
+  (test-suite "Prefill Roofline & Decode Velocity Formal Guards"
+    (test-case "AST: parallel bucket coalesce (0 tid!=0 early return, 16384 sentinel, BN=32 GU grid)"
+      (let* ((ast    (emit-per-expert-sliced-moe-grouped-gemm-tiles-ast MetalTileLowering.))
+             (coal   (car ast))
+             (gu-q4k (list-ref ast 2))
+             (gu-iq4 (list-ref ast 3)))
+        ;; Must NOT contain serial early-return `(if (!= tid (u 0)) ((return)))`
+        (check (%sexp-contains? coal '(if (!= tid (u 0)) ((return)))) => #f)
+        ;; Must use broadcast-SRAM `s_ids` & sentinel `16384`
+        (check (%sexp-contains? coal '(u 16384)) => #t)
+        (check (%sexp-contains? coal 's_ids) => #t)
+        ;; Must emit `BN=32` indirect GU grid `(+ ff_e (u 31))`
+        (check (%sexp-contains? coal '(+ ff_e (u 31))) => #t)
+        ;; GU kernels must use `(* (field tgid x) (u 32))` and NEVER allocate 4-grid `gb`/`ub` or double-K `st`
+        (check (%sexp-contains? gu-q4k '(* (field tgid x) (u 32))) => #t)
+        (check (%sexp-contains? gu-q4k '(* (field tgid x) (u 64))) => #f)
+        (check (%sexp-contains? gu-q4k 'gb00) => #f)
+        (check (%sexp-contains? gu-q4k 'has_st1) => #f)
+        (check (%sexp-contains? gu-iq4 '(* (field tgid x) (u 32))) => #t)
+        (check (%sexp-contains? gu-iq4 '(* (field tgid x) (u 64))) => #f)
+        (check (%sexp-contains? gu-iq4 'has_st1) => #f)))
+
+    (test-case "PBT: PLE f16 LUT 0-ULP exactness & parallel batch admission"
+      (let ((samples '(0 #x8000 1 #x03FF #x0400 #x3C00 #xBC00 #x7BFF #xFBFF #x7C00 #xFC00 #x7E00)))
+        (for-each
+          (lambda (u)
+            (let ((got (f16-u16->f32 u)) (ref (%ref-f16-u16->f32 u)))
+              (if (flnan? ref)
+                (check (flnan? got) => #t)
+                (check (f32->u32-bits got) => (f32->u32-bits ref)))))
+          samples))
+      ;; Strided sweep across all 65536 f16 patterns
+      (do ((u 0 (+ u 257))) ((>= u 65536))
+        (let ((got (f16-u16->f32 u)) (ref (%ref-f16-u16->f32 u)))
+          (unless (flnan? ref)
+            (check (f32->u32-bits got) => (f32->u32-bits ref)))))
+      ;; Admission refutations (`RED-NEG-PRDV-3A`)
+      (check (ple-parallel-batch-admissible? 1 8 16 80 #t) => #f)
+      (check (ple-parallel-batch-admissible? 1024 8 16 80 #f) => #f)
+      (check (ple-parallel-batch-admissible? 1024 9 16 80 #t) => #f)
+      (check (ple-parallel-batch-admissible? 1024 8 16 80 #t) => #t))
+
+    (test-case "PBT: 4-stream HC+GDN+MoE OOPP pyramid admission"
+      (check (oopp-hc-gdn-moe-pyramid-admissible? 4 2048 40 3 4 #t) => #t)
+      (check (oopp-hc-gdn-moe-pyramid-admissible? 4 2048 40 3 3 #t) => #f)
+      (check (oopp-hc-gdn-moe-pyramid-admissible? 4 2048 40 3 4 #f) => #f)
+      (check (oopp-hc-gdn-moe-pyramid-admissible? 3 20 40 3 4 #t) => #f)
+      (check (oopp-hc-gdn-moe-pyramid-admissible? 1 2048 40 3 4 #t) => #f))
+
+    (test-case "PBT: DFlash multi-chunk prefill continuity & misaligned-tap refusal"
+      ;; 1024 + 53 aligned multi-chunk -> contiguous ctx=501 (refutes tail-only ctx=49!)
+      (let-values (((b1 c1 rs1 g1 r1?) (dflash-chunk-ground-plan 0 0 0 1024 1077 448 448 16 2048)))
+        (check b1 => 576) (check c1 => 448) (check rs1 => 0) (check g1 => 448) (check r1? => #t)
+        (let-values (((b2 c2 rs2 g2 r2?) (dflash-chunk-ground-plan b1 c1 1024 53 1077 53 53 16 2048)))
+          (check b2 => 576) (check c2 => 501) (check rs2 => 0) (check g2 => 53) (check r2? => #f)
+          (check (+ b2 c2) => 1077)))
+      ;; Misaligned compacted OOPP taps (256 != 448) MUST be refused (`g = 0`)
+      (let-values (((_b _c _rs g _r?) (dflash-chunk-ground-plan 0 0 0 1024 1077 256 448 16 2048)))
+        (check g => 0))
+      ;; Early 4K bulk chunk [0, 2048) outside trailing window [2064, 4096) skipped (`g = 0`)
+      (let-values (((_b _c _rs g _r?) (dflash-chunk-ground-plan 0 0 0 2048 4096 448 448 16 2048)))
+        (check g => 0)))
+
+    (test-case "AST + PBT: Round-2 AMX router, Q8_0 HC-up, parallel PLE FIR, and tail-aligned DFlash tap"
+      ;; 1. AMX router kernel exists in batch-router-select AST
+      (let* ((rast (emit-batch-router-select-ast))
+             (rker (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_router_proj_amx_b))) rast)))
+        (check (and rker #t) => #t)
+        (check (%sexp-contains? rker 'simdgroup_float8x8) => #t))
+      ;; 2. Q8_0 HC_UP_MIX compact AMX kernel exists and tile solver selects it at B=1024 (no legacy fallback!)
+      (let* ((hast (emit-compact-hc-amx-tiles-ast))
+             (hker (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_hc_up_camx_m32_q8_0))) hast))
+             (plan (spec-hc-up-plan 8 1024 #t 2048 256)))
+        (check (and hker #t) => #t)
+        (check (and plan (string=? (car plan) "mg_hc_up_camx_m32_q8_0")) => #t))
+      ;; 3. Parallel 3-pass PLE_GATE_CONV kernels exist in hc-ssm-pre AST
+      (let ((past (emit-hc-ssm-pre-ast)))
+        (check (and (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_ple_gate_prep_b))) past) #t) => #t)
+        (check (and (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_ple_conv_fir_b))) past) #t) => #t)
+        (check (and (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_ple_conv_hist_commit_b))) past) #t) => #t))
+      ;; 4. Tail-aligned DFlash tap scatter AST + pure Scheme tail-cap & source-row guards
+      (let* ((dast (emit-dflash-real-ckpt-tiles-ast))
+             (dker (find (lambda (x) (and (pair? x) (eq? (car x) 'kernel) (eq? (cadr x) 'mg_dflash_tap_scatter_f16_b))) dast)))
+        (check (and dker #t) => #t)
+        (check (%sexp-contains? dker '(+ (- B rows) r)) => #t))
+      (check (dflash-effective-tap-cap 448 256) => 256)
+      (check (dflash-effective-tap-cap 448 0) => 448)
+      (check (dflash-effective-tap-cap 448 512) => 448)
+      (check (dflash-tail-aligned-tap-source-row 1024 448 0) => 576)
+      (check (dflash-tail-aligned-tap-source-row 1024 448 447) => 1023)
+      (check (dflash-tail-aligned-tap-source-row 448 256 0) => 192)
+      (check (dflash-tail-aligned-tap-source-row 256 256 0) => 0))))

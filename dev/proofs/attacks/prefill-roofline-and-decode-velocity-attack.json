@@ -1,0 +1,91 @@
+{
+  "catalog-id": "prefill-roofline-and-decode-velocity-attack",
+  "lean-proof": "dev/proofs/lean/Wavefront/PrefillRooflineAndDecodeVelocitySafety.lean",
+  "quint-spec": "dev/proofs/quint/prefill_roofline_and_decode_velocity_spec.qnt",
+  "attacks": [
+    {
+      "id": "RED-NEG-PRDV-1A",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Holding 4 live MMA grids (ga, ua, gb, ub) in BM=16 BN=64 forces register spills and 33% occupancy on Apple M2 GPU; single-pass BN=32 halves live grids to 2."
+    },
+    {
+      "id": "RED-NEG-PRDV-1B",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Running BM=32 GU with st=0..1 executes the entire k0=0..H K-loop and global sA staging twice; single-pass BN=32 guarantees kLoops == 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-1C",
+      "target": "kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles.ss",
+      "theorem": "red_neg_prdv_grouped_gemm_and_sentinel_refuted",
+      "description": "Initializing cur[e]=0 in mg_moe_coalesce_wave_buckets lets truncated experts (when U==1024) overwrite pair_tok[0]; sentinel cur[e]=16384 blocks OOB/clobber writes."
+    },
+    {
+      "id": "RED-NEG-PRDV-2A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_hc_gdn_moe_oopp_refuted",
+      "description": "Compacting 4-stream HC+GDN+MoE at warmup <= firstFullAttnLayer corrupts Layer-0 PLE and first Full-Attention global context; warmup > firstFullAttnLayer is strictly required."
+    },
+    {
+      "id": "RED-NEG-PRDV-2B",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_hc_gdn_moe_oopp_refuted",
+      "description": "Admitting pyramid-hc-gdn-moe without graph-tape-oopp-moe-hook (omh) silently drops In-RAM 1-CB Grouped-GEMM MoE; admission requires omhReady == true."
+    },
+    {
+      "id": "RED-NEG-PRDV-3A",
+      "target": "runtime/wavefront/ple-host-gather.ss",
+      "theorem": "red_neg_prdv_ple_parallel_refuted",
+      "description": "Spawning 8 worker threads on B=1 decode or with closed per-worker ports causes spawn latency regression or shared-port seek race; gated by ple-parallel-batch-admissible?."
+    },
+    {
+      "id": "RED-NEG-PRDV-4A",
+      "target": "runtime/wavefront/pre-wired-inram-strided.ss",
+      "theorem": "red_neg_prdv_oopp_ind_cache_refuted",
+      "description": "Caching OOPP-compacted ind-cache tapes when B > 16 or p0OffsLen != alidxLen corrupts per-layer KV cursor patching; fail-closed gate enforces B <= 16 and exact alidx parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-5A",
+      "target": "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Grounding DFlash only once after a 1024+53 multi-chunk prefill drops the 1024-token prompt and leaves ctx=49; incremental dflash-chunk-ground-plan preserves contiguous ctx=501."
+    },
+    {
+      "id": "RED-NEG-PRDV-5B",
+      "target": "runtime/epistemic-collapse/dflash-config-and-taps.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Grounding a compacted OOPP wave where early tap layers wrote 448 rows and deep layers wrote 256 rows corrupts cross-layer token alignment; tapRowsMin != tapRowsMax strictly returns 0."
+    },
+    {
+      "id": "RED-NEG-PRDV-6A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "red_neg_prdv_dflash_multichunk_and_tail_plateau",
+      "description": "Setting tail-len=512 doubles the deep plateau width on 1024-token tail waves from 256 to 512; restoring tail-len=256 keeps the 256-token active tail lossless at 25% deep width."
+    },
+    {
+      "id": "RED-NEG-PRDV-7A",
+      "target": "kernel/tile-pipeline/features/graph-ast/batch-router-select.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Dispatching mg_router_proj_amx_b on unaligned H%32!=0 or small decode B<16 violates float4 tile alignment; gating strictly on B>=16 and H%32==0 preserves exact FP32 router parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-8A",
+      "target": "kernel/tile-pipeline/features/graph-ast/compact-hc-amx-tiles.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Missing Q8_0 descriptor for hyperconnection-up forces Qwen4-35B onto legacy 15.7 KiB mg_hc_up_mix_b; registering mg_hc_up_camx_m32_q8_0 with LR%32==0 eliminates the fallback."
+    },
+    {
+      "id": "RED-NEG-PRDV-9A",
+      "target": "kernel/tile-pipeline/features/graph-ast/hc-ssm-pre.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Splitting PLE_GATE_CONV into 3 passes at decode B<=16 adds a second pos0 patch and breaks post-OOPP ind-cache np0==na+1 alignment; gating parallel 3-pass FIR strictly on B>=32 preserves both 0-ULP prefill speedup and decode cache parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-10A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles.ss",
+      "theorem": "red_neg_prdv_round2_refuted",
+      "description": "Reading src[0..rows-1] instead of tail slice src[(B-rows)+r] on B=1024, max_rows=448 introduces a 576-token causal position hole and breaks cross-layer alignment under OOPP compaction; tail-aligned indexing + effective OOPP tail cap guarantees exact suffix alignment."
+    }
+  ]
+}
