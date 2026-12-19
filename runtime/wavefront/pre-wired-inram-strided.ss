@@ -40,6 +40,7 @@
                  wavefront-inram-strided-admissible?
                  wavefront-inram-min-verify-gg-batch
                  wavefront-inram-coal-aware-min-verify-gg-batch
+                 wavefront-inram-zero-ulp-coal-ind-admissible?
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -577,16 +578,22 @@
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
                         (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-           ;; Certificate-gated Wave-Union expert-tile density Pareto boundary
-           ;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+           ;; Certificate-gated Wave-Union & 0-ULP lossless zero-shift coalesced indirect
+           ;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound` +
+           ;;  `shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound`):
            ;;   - `BoundedKl` (`wave-union? = fl-eff < 52429`): route `B = 2..16` to coalesced
            ;;     indirect (`mg_moe_ind_coalesce_b` + `zshift` Q4_0/Q4_K, `-25.6%` at `B=8`!).
            ;;   - `ZeroUlpExact` / `ArgmaxInvariant` (`fl-eff >= 52429`): preserve 2-dispatch SRAM
-           ;;     indirect (`B < min-gb`) and Grouped-GEMM (`B >= min-gb`) with zero singleton tax.
+           ;;     indirect for sparse `B = 2..5` (zero singleton overhead), and route `B = 6..16`
+           ;;     onto lossless 0-ULP `zshift` coalesced indirect (eliminating the `93 ms` `B=8`
+           ;;     Grouped-GEMM padding cliff at 100% 0-ULP exactness!).
            (wu?    (fx< fl-eff 52429))
            (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                      coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-           (use-coal-b? (and (not sp?) coal? wu? (fx>= B 2) (fx<= B 16))))
+           (use-coal-b? (and (not sp?) coal?
+                             (if wu?
+                               (and (fx>= B 2) (fx<= B 16))
+                               (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 6)))))
       (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
         (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
       (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)

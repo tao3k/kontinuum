@@ -18,6 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects encode-to-vector)
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/runtime/residency/features/kv-disk-store/store

@@ -20,8 +20,8 @@
         cluster-router-epp-http-fault-count reset-cluster-router-epp-http-fault-count!)
 
 (import (only-in :clan/poo/object .@ .ref)
-        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto proto-prefix-item-match?)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-default-model-id)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
+                 IdwrMeshGatewayFeatures.)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -42,6 +42,30 @@
 (def (cluster-router-epp-http-fault-count) (atomic-fxbox-ref *cluster-router-epp-http-fault-count* (memory-order acquire)))
 (def (reset-cluster-router-epp-http-fault-count!) (atomic-fxbox-set! *cluster-router-epp-http-fault-count* 0 (memory-order release)) (void))
 (def (%cluster-router-epp-http-record-fault-false! _e) (atomic-fxbox-fetch-add! *cluster-router-epp-http-fault-count* 1 (memory-order relaxed)) #f)
+
+(def (%epp-default-model-id fallback)
+  ((.@ (.@ IdwrMeshGatewayFeatures. governed-reload) default-model-id) fallback))
+
+(def (%epp-prefix-item-match? (pfx : :string) (path : :string)) => :boolean
+  (let ((pn (string-length pfx))
+        (sn (string-length path)))
+    (and (fx> sn pn)
+         (http-str-prefix? pfx path)
+         (let ((seg-len (fx- sn pn)))
+           (and (not (and (fx= seg-len 1) (char=? (string-ref path pn) #\.)))
+                (not (and (fx= seg-len 2)
+                          (char=? (string-ref path pn) #\.)
+                          (char=? (string-ref path (fx+ pn 1)) #\.)))
+                (let lp ((i pn))
+                  (if (fx>= i sn)
+                    #t
+                    (let* ((c  (string-ref path i))
+                           (ci (char->integer c)))
+                      (if (or (fx<= ci 32) (fx= ci 127)
+                              (char=? c #\/) (char=? c #\\)
+                              (char=? c #\%) (char=? c #\#) (char=? c #\?))
+                        #f
+                        (lp (fx+ i 1)))))))))))
 
 (def (cluster-router-probe-all-backends r policy model prev-id cache-key bearer-tok)
   (let* ((probe-path (.ref policy 'probe-endpoint))
@@ -231,7 +255,7 @@
       (lambda ()
         (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
           (let* ((obj       (http-json-parse body))
-                 (model     (http-json-extract-str obj "model" (active-serve-default-model-id "qwen4-35b-a3b")))
+                 (model     (http-json-extract-str obj "model" (%epp-default-model-id "qwen4-35b-a3b")))
                  (prev-id   (http-json-extract-str obj "previous_response_id" ""))
                  (cache-key (http-json-extract-str obj "prompt_cache_key" ""))
                  (stream?   (http-json-extract-bool obj "stream" #f))
@@ -382,7 +406,7 @@
     (http-write-json-response conn "403 Forbidden"
       (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
     (let-values (((policy pver) (cluster-router-policy-snapshot r)))
-      (let ((probes (cluster-router-probe-all-backends r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" bearer-tok)))
+      (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "qwen4-35b-a3b") "" "" bearer-tok)))
         (let-values (((healthy sleeping) (cluster-router-update-health-snapshot! r probes)))
           (http-write-json-response conn "200 OK"
             (list->hash-table
@@ -507,7 +531,7 @@
                     (list->hash-table '(("status" . "ok") ("role" . "cluster-router-epp") ("cache_engine" . "emmu-cache")))))
                  ((and (string=? method "GET") (string=? path "/readyz"))
                   (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
-                    (let ((probes (cluster-router-probe-all-backends r policy (active-serve-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token))))
+                    (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token))))
                       (let-values (((h _s) (cluster-router-update-health-snapshot! r probes)))
                         (http-write-json-response conn (if (>= h 1) "200 OK" "503 Service Unavailable")
                           (list->hash-table `(("ready" . ,(>= h 1)) ("healthy_backends" . ,h) ("cache_engine" . "emmu-cache"))))))))
@@ -540,11 +564,11 @@
                  ((and (string=? method "POST") (string=? path "/v1/responses"))
                   (%handle-responses-post! r conn req body bearer))
                  ((and (or (string=? method "GET") (string=? method "DELETE"))
-                       (proto-prefix-item-match? "/v1/responses/" path))
+                       (%epp-prefix-item-match? "/v1/responses/" path))
                   (%handle-responses-item! r conn method (substring path 14 (string-length path)) bearer))
                  ((and (string=? method "GET")
                        (or (string=? path "/v1/protocols")
-                           (proto-prefix-item-match? "/v1/protocols/" path)
+                           (%epp-prefix-item-match? "/v1/protocols/" path)
                            (string=? path "/get_server_info")))
                   (%handle-proxy-passthrough! r conn method path bearer))
                  (else

@@ -25,6 +25,7 @@
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects gen-ids-hit-stop-tail?)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/wire/spec-pipeline

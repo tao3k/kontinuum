@@ -45,6 +45,7 @@
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
                  dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
                  dflash-engine-reset! dflash-engine-clear-telemetry! dflash-engine-rollback-ctx!
+                 dflash-engine-propose-tree!
                  dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
                  dflash-engine-stats)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
@@ -93,6 +94,9 @@
   full-rt-wave-session-release!
   full-rt-wave-session-stats
   full-rt-wave-session-dflash-stats
+  full-rt-wave-session-dflash-active?
+  full-rt-wave-session-warm-prime-dflash!
+  full-rt-wave-session-reset-dflash!
   full-rt-wave-session-rollback-dflash!
   full-rt-wave-session-reset-dflash-telemetry!
   full-rt-wave-session-entropy-gov
@@ -282,6 +286,30 @@
 (def (full-rt-wave-session-dflash-stats prog)
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (and (dflash-block-engine? df) (dflash-engine-stats df))))
+
+(def (full-rt-wave-session-dflash-active? prog) => :boolean
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df) #t)))
+
+;; Zero-cold-start DFlash diffusion warm-prime (`dflashWarmPrimeClosed` in Section 11):
+;; runs 1 throwaway `dflash-engine-propose-tree!` pass during `/v1/models/warm` so all Metal
+;; diffusion PSOs & cached diffusion tapes are hot before Turn-1 Wave-1 (eliminating `99.95 ms` spike).
+(def (full-rt-wave-session-warm-prime-dflash! prog (anchor-tok : :fixnum := 4)) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
+      (let ((ot (make-s32vector 16 0))
+            (op (make-s32vector 16 0)))
+        (dflash-engine-propose-tree! df anchor-tok ot op 12 #t #t))))
+  (void))
+
+;; Full post-warm DFlash reset (`dflashWarmPrimeClosed` in Section 11): clears coordinates,
+;; `tap-rows-min/max/last`, `emp-p-ewma`, and telemetry counters while preserving calibrated `tau(B)`.
+(def (full-rt-wave-session-reset-dflash! prog) => :void
+  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (dflash-block-engine? df)
+      (dflash-engine-reset! df)
+      (dflash-engine-clear-telemetry! df)))
+  (void))
 
 (def (full-rt-wave-session-rollback-dflash! prog (target-pos : :fixnum)) => :void
   (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))

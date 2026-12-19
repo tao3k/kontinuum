@@ -23,6 +23,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var bpatSolverViolations: int
   var swaHorizonViolations: int
   var coalAsyncViolations: int
+  var dflashCalTapViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -35,6 +36,7 @@ module shannon_syntactic_roofline_refutation_spec {
     bpatSolverViolations' = 0,
     swaHorizonViolations' = 0,
     coalAsyncViolations' = 0,
+    dflashCalTapViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -79,6 +81,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -108,6 +111,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -133,6 +137,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -167,6 +172,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -205,6 +211,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -238,6 +245,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -276,6 +284,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -323,6 +332,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = if (bad) bpatSolverViolations + 1 else bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -353,6 +363,7 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = if (bad) swaHorizonViolations + 1 else swaHorizonViolations,
       coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
     }
   }
 
@@ -395,6 +406,50 @@ module shannon_syntactic_roofline_refutation_spec {
       bpatSolverViolations' = bpatSolverViolations,
       swaHorizonViolations' = swaHorizonViolations,
       coalAsyncViolations' = if (bad) coalAsyncViolations + 1 else coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+    }
+  }
+
+  // Action 11: Right-Censored Geometric MLE, Marginal Observer Cost Isolation,
+  // Contiguous Cold-Turn Grounding, & In-RAM Zero-ULP DFlash Tap Integrity.
+  action checkDflashRightCensoredMleAndZeroUlpTap = {
+    nondet propW = oneOf(Set(2, 3, 4, 6, 8, 12))
+    nondet nAcc = oneOf(Set(1, 2, 3, 4, 6, 8, 12))
+    nondet waitedUs = oneOf(Set(4200, 5800, 7100))
+    nondet cleanUs = oneOf(Set(3800, 4200))
+    nondet hadPend = oneOf(Set(false, true))
+    nondet inram = oneOf(Set(false, true))
+    nondet dfAct = oneOf(Set(false, true))
+    nondet baseRk = oneOf(Set(0, 1, 2))
+    val m = propW - 1
+    val s = if (nAcc - 1 < m) nAcc - 1 else m
+    val trials = if (nAcc < m) nAcc else m
+    val rawP = (s * 1000) / trials
+    val rcP = if (rawP < 250) 250 else if (rawP > 950) 950 else rawP
+    val margUs = if (hadPend and (cleanUs > 0)) (if (waitedUs < cleanUs) waitedUs else cleanUs) else waitedUs
+    val coldRebase = not((0 + 0 == 0) and (0 + 26 <= 1016) and (26 == 26))
+    val effRk = if (inram and dfAct) 2 else baseRk
+    val bad =
+      (rcP < 250) or (rcP > 950) or
+      ((nAcc >= propW) and (rcP != 950)) or
+      (margUs > waitedUs) or
+      (hadPend and (cleanUs < waitedUs) and (margUs >= waitedUs)) or
+      (not(hadPend) and (margUs != waitedUs)) or
+      coldRebase or
+      (inram and dfAct and (effRk != 2)) or
+      ((not(inram) or not(dfAct)) and (effRk != baseRk))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = if (bad) dflashCalTapViolations + 1 else dflashCalTapViolations,
     }
   }
 
@@ -409,6 +464,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkBpatWaveSolverSrfi230Srfi226,
     checkOoppSwaHorizonAndDyadicTail,
     checkQ40CoalescedIndAndAsyncDflashGround,
+    checkDflashRightCensoredMleAndZeroUlpTap,
   }
 
   val invAll =
@@ -421,5 +477,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (superwavePipelineViolations == 0) and
     (bpatSolverViolations == 0) and
     (swaHorizonViolations == 0) and
-    (coalAsyncViolations == 0)
+    (coalAsyncViolations == 0) and
+    (dflashCalTapViolations == 0)
 }

@@ -45,6 +45,8 @@
                  pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
                  pre-wired-expert-slab-driver-stats)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-inram-dflash-decode-cert-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -420,12 +422,12 @@
                                                         (full-rt-wave-session-dflash-post-chunk-window prog)))
                                          (model-session-prefill-delta! rt ptoks pb))
                                        (full-rt-wave-session-sync-dflash-prefill! prog 0)
+                                       (full-rt-wave-session-warm-prime-dflash! prog 4)
                                        (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
                                        (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
                                      (lambda ()
                                        (model-session-reset! rt)
-                                       (full-rt-wave-session-rollback-dflash! prog 0)
-                                       (full-rt-wave-session-reset-dflash-telemetry! prog)
+                                       (full-rt-wave-session-reset-dflash! prog)
                                        (set! (graph-tape-encoder-cache-hits tenc-w) 0)
                                        (set! (graph-tape-encoder-cache-misses tenc-w) 0)
                                        (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))))
@@ -816,13 +818,19 @@
                                      (let* ((greedy? (fl<= temp 1e-4))
                                             (eng    (and (not greedy?) (make-decode-engine strat bk)))
                                             (pdrv-d (pre-wired-expert-slab-driver-for-prog prog))
+                                            (inram-d? (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t))
+                                            (df-act?  (full-rt-wave-session-dflash-active? prog))
+                                            (splan   (resolve-idwr-runtime-module-plan
+                                                       inram-strided?: inram-d?
+                                                       oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
                                             (rk->c  (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
-                                            (dec-rk0 (wave-gov-residency-invariant-collapse-cert-rank
-                                                       (and pdrv-d #t) #t 0
-                                                       (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
-                                                              (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                            (base-rk0 (wave-gov-residency-invariant-collapse-cert-rank
+                                                        (and pdrv-d #t) #t 0
+                                                        (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
+                                                               (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                            (dec-rk0 (wavefront-inram-dflash-decode-cert-rank inram-d? df-act? base-rk0))
                                             (wide-uma? (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
-                                                         (or (not pdrv-d) (pre-wired-expert-slab-driver-inram-strided? pdrv-d) (not (pre-wired-pool-state? pl))
+                                                         (or (not pdrv-d) inram-d? (not (pre-wired-pool-state? pl))
                                                              (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) 0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))))
                                             (rec-min (if (gpu-prog-has-recurrent? prog) 1 0))
                                             (ans-rk (fxmax rec-min (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma?) (fxmax dec-rk0 1) dec-rk0)))
@@ -833,9 +841,6 @@
                                             (dec-rk (fxmax rec-min (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0)))
                                             (dec-fl (rk->c dec-rk))
                                             (_sync  (when (and pdrv-d (or (not think-val) (fx> rec-min 0))) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
-                                            (splan   (resolve-idwr-runtime-module-plan
-                                                       inram-strided?: (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t)
-                                                       oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
                                             (dec-sl? (idwr-plan-decouple-slab-cert-bridge? splan think-val dec-rk0))
                                             (pdrv-cb (and (not dec-sl?) pdrv-d (or wide-uma? (fx>= dec-rk0 1)) pdrv-d))
                                             (cb     (and (c4-rewriter-stack? c4)

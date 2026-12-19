@@ -15,6 +15,7 @@
         :tao3k/kontinuum/runtime/inference-engine/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects decode-token-list gen-ids-hit-stop-tail?)
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/epistemic-collapse/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/epistemic-bridge/bridge

@@ -224,6 +224,7 @@
    (last-tap-rows : :fixnum) (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
    (pending-ground-tk : :fixnum)
+   (clean-diff-ms-ewma : :flonum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -322,7 +323,7 @@
                   (f64vector (dflash-init-tau-for-cert ir? 0 8) (dflash-init-tau-for-cert ir? 1 8) (dflash-init-tau-for-cert ir? 2 8)))
                 (%dflash-inram-strided? prog)
                 0.0 0.0 0.0 1.0 0 1 0 0
-                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1
+                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
                 (make-hash-table)))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -932,13 +933,23 @@
                           (when (hash-table? ht)
                             (hash-put! ht ckey (vector cp ci (list->vector (reverse ctx-offs)))))
                           (values cp ci))))))
-        (let ((tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
+        (let* ((had-pend? (fx>= e.pending-ground-tk 0))
+               (tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
           (if (fx< tk 0) -1.0
             (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
               (set! e.pending-ground-tk -1)
               (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
               (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
-              (let ((dt-ms (flmax 0.01 (fl- (%now-ms) t0)))) (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
+              (let* ((waited-ms (flmax 0.01 (fl- (%now-ms) t0)))
+                     (clean-ms  (if (not had-pend?)
+                                  (let ((nxt (if (fl> e.clean-diff-ms-ewma 0.01)
+                                               (fl+ (fl* 0.75 e.clean-diff-ms-ewma) (fl* 0.25 waited-ms))
+                                               waited-ms)))
+                                    (set! e.clean-diff-ms-ewma nxt)
+                                    nxt)
+                                  e.clean-diff-ms-ewma))
+                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms had-pend?)))
+                (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -1047,8 +1058,7 @@
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
-        (let* ((el  (exact->inexact n-acc))
-               (obs (flmax 0.25 (flmin 0.95 (fl/ (fl- el 1.0) el)))))
+        (let ((obs (dflash-right-censored-emp-p n-acc e.last-prop-n)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-q16 (dflash-update-diffusion-cal-q16 e.diff-cal-q16 n-acc e.last-el))
           (set! e.last-prop-n 0)))

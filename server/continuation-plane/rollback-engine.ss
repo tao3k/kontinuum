@@ -13,6 +13,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects decode-token-list)
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/runtime/epistemic-collapse/features/sampler-config/engine

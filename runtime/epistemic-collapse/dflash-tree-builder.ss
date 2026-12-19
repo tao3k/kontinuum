@@ -31,6 +31,8 @@
   shannon-dflash-adaptive-pre-draft-admissible?
   shannon-dflash-dual-regime-warm-prime-complete?
   dflash-next-emp-p-ewma
+  dflash-right-censored-emp-p
+  dflash-marginal-obs-ms
   dflash-linear-cal-el
   dflash-width-admissible?
   dflash-calibrated-diffusion-el
@@ -133,6 +135,29 @@
     prev-emp-p
     (let ((cl (flmax 0.25 (flmin 0.95 obs-p))))
       (fl+ (fl* 0.7 prev-emp-p) (fl* 0.3 cl)))))
+
+;; Exact right-censored geometric MLE (`dflashRightCensoredEmpPMilli` in Section 11):
+;; On a proposed tree/chain of width `prop-width >= 2` (`m = prop-width - 1` draft tokens),
+;; accepting `n-acc` tokens observes `trials = min(m, n-acc)` Bernoulli steps and `s = min(m, n-acc - 1)`
+;; successes; full-wave acceptance (`n-acc >= prop-width`) yields `1.0 -> 0.95` instead of
+;; uncensored `(n-acc - 1)/n-acc` penalizing 100%-accepted `B = 2` waves as `0.50`!
+(def (dflash-right-censored-emp-p (n-acc : :fixnum) (prop-width : :fixnum)) => :flonum
+  (let* ((m      (fxmax 1 (fx- prop-width 1)))
+         (s      (fxmax 0 (fxmin m (fx- n-acc 1))))
+         (trials (fxmax 1 (fxmin m (fxmax 1 n-acc))))
+         (raw    (fl/ (exact->inexact s) (exact->inexact trials))))
+    (flmax 0.25 (flmin 0.95 raw))))
+
+;; Marginal Maxwell's Demon observer cost isolation (`dflashMarginalObsUs` in Section 11):
+;; When `commit-wave!` pipelined async context grounding onto Metal's serial FIFO queue,
+;; `waited-ms` includes sunk `ground(W-1)` latency; bound marginal observer cost by
+;; `min(waited-ms, clean-diff-ms)` when a clean unpipelined diffusion EWMA is available.
+(def (dflash-marginal-obs-ms (waited-ms : :flonum) (clean-diff-ms : :flonum)
+                             (had-pending-async-ground? : :boolean)) => :flonum
+  (let ((w (flmax 0.01 waited-ms)))
+    (if (and had-pending-async-ground? (fl> clean-diff-ms 0.01))
+      (flmin w clean-diff-ms)
+      w)))
 
 ;; Linear net-gain calibration (`dflashLinearCalElQ16`): scales marginal speculative
 ;; gain `(raw-el - 1.0)` ONCE instead of compounding `cal-scale^r` across depth `r`.

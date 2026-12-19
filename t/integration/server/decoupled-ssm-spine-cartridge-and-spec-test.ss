@@ -30,6 +30,7 @@
         :std/os/pid
         :std/sync/atomic
         :tao3k/kontinuum/server/wire/http-json
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects encode-to-vector)
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session

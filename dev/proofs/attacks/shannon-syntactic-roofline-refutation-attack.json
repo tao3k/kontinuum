@@ -141,6 +141,30 @@
       "category": "dflash-async-ground-fifo-hazard-guard",
       "theorem": "shannon_q40_coalesced_ind_and_async_dflash_ground_sound",
       "description": "Synchronously waiting on DFlash context grounding in dflash-engine-commit-wave! adds a redundant 3rd GPU wait bubble (+2.0 ms/wave) on Metal's serial FIFO queue, while blindly making it async without draining pendingGroundTk before subsequent acc_idx host writes causes a host-write/GPU-read race; tracking pendingGroundTk with drain-before-acc-idx-write eliminates both the sync bubble and the race."
+    },
+    {
+      "id": "SHANNON-DFLASH-TRUNCATION-MLE-24",
+      "category": "dflash-right-censored-geometric-mle",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Scoring truncated speculative waves with uncensored (n_acc - 1) / n_acc penalizes 100%-accepted B=2 waves as 0.50 and B=4 waves as 0.75, driving emp_p_ewma down to 0.46 and cal_scale to 0.55 so even p0[1]=0.9994 waves are entropy-blocked into 8..16 wave sleep; exact right-censored geometric MLE (n_acc - 1) / min(prop_w - 1, n_acc) eliminates truncation bias."
+    },
+    {
+      "id": "SHANNON-DFLASH-MARGINAL-OBS-25",
+      "category": "dflash-async-ground-marginal-obs-isolation",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Timing a serial-FIFO waited diffusion pass after an async commit-wave ground includes sunk ground(W-1) latency (+1.5..2.5 ms), inflating c_obs by +50% right after multi-token hits; bounding marginal observer cost by min(waited_ms, clean_diff_ms_ewma) isolates wave W's true Maxwell's Demon observer cost."
+    },
+    {
+      "id": "SHANNON-DFLASH-COLD-REBASE-WARM-26",
+      "category": "dflash-post-warm-pso-and-contiguous-initial-chunk",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Skipping warm diffusion PSO priming causes a 99.95 ms cold spike on Turn-1 Wave-1, and requiring ctx_len > 0 in dflash-chunk-ground-plan forces a spurious rebase (reb=1) on every cold Turn-1 initial chunk (bp=0, cl=0, c0=0); priming diffusion during warm, fully resetting DFlash post-warm, and treating bp+cl=c0 as contiguous eliminate both."
+    },
+    {
+      "id": "SHANNON-INRAM-DFLASH-ZERO-ULP-TAP-27",
+      "category": "inram-dflash-zero-ulp-tap-integrity-and-lossless-coalesced-ind",
+      "theorem": "shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound",
+      "description": "Running BoundedKl expert pruning on 100% In-RAM Strided models with an active DFlash drafter perturbs target residual taps and halves DFlash acceptance (57 -> 29 tokens) while risking code syntax drift; preserving ZeroUlpExact target taps paired with lossless B>=6 Q4_0 zero-shift coalesced indirect eliminates the 93 ms B=8 Grouped-GEMM cliff at 0-ULP exactness."
     }
   ]
 }

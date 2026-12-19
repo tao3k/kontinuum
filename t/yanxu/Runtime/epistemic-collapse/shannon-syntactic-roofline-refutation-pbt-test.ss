@@ -14,6 +14,7 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
+        :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
@@ -44,6 +45,8 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance
+        (only-in :tao3k/kontinuum/server/wire/features/token-codec/objects
+                 TokenCodecExports encode-to-vector decode-token-list gen-ids-hit-stop-tail?)
         (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args))
 
 (export shannon-syntactic-roofline-refutation-pbt-test)
@@ -323,4 +326,45 @@
         (check (car resp) => "200 OK")
         (check (hash-table? bs) => #t)
         (check (hash-table? tel) => #t)
-        (check (fx>= (hash-get tel "waves") 1) => #t)))))
+        (check (fx>= (hash-get tel "waves") 1) => #t)))
+
+    (test-case "Section 11: Right-censored DFlash MLE, marginal observer isolation, cold-chunk contiguity, & In-RAM 0-ULP tap integrity"
+      ;; 1. Right-censored geometric MLE eliminates B=2/4 full-wave truncation poisoning
+      (check (dflash-right-censored-emp-p 2 2) => 0.95)
+      (check (dflash-right-censored-emp-p 4 4) => 0.95)
+      (check (dflash-right-censored-emp-p 8 8) => 0.95)
+      (check (< (abs (- (dflash-right-censored-emp-p 3 4) (/ 2.0 3.0))) 1e-6) => #t)
+      (check (dflash-right-censored-emp-p 1 4) => 0.25)
+      (for-each
+        (lambda (pw)
+          (let lp ((a 1))
+            (when (fx< a pw)
+              (check (<= (dflash-right-censored-emp-p a pw) (dflash-right-censored-emp-p (fx+ a 1) pw)) => #t)
+              (lp (fx+ a 1)))))
+        '(2 3 4 6 8 12))
+      ;; 2. Marginal Maxwell's Demon observer cost removes sunk async-ground inflation
+      (check (< (dflash-marginal-obs-ms 5.8 3.9 #t) 5.8) => #t)
+      (check (dflash-marginal-obs-ms 5.8 3.9 #t) => 3.9)
+      (check (dflash-marginal-obs-ms 3.4 3.9 #t) => 3.4)
+      (check (dflash-marginal-obs-ms 5.8 3.9 #f) => 5.8)
+      ;; 3. Cold initial chunk (bp=0, cl=0, c0=0, cb=26) appends contiguously with rebased?=#f
+      (let-values (((nb nc r0 gn reb?) (dflash-chunk-ground-plan 0 0 0 26 26 26 26 8 1024)))
+        (check nb => 0)
+        (check nc => 26)
+        (check r0 => 0)
+        (check gn => 26)
+        (check reb? => #f))
+      ;; 4. In-RAM Strided + Active DFlash enforces 0-ULP target tap rank=2 and B=6..16 lossless coal-ind
+      (check (wavefront-inram-dflash-decode-cert-rank #t #t 0) => 2)
+      (check (wavefront-inram-dflash-decode-cert-rank #t #f 0) => 0)
+      (check (wavefront-inram-dflash-decode-cert-rank #f #t 0) => 0)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 4 6) => #f)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 6 6) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 8 6) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 16 6) => #t)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #t 17 6) => #f)
+      (check (wavefront-inram-zero-ulp-coal-ind-admissible? #f 8 6) => #f)
+      ;; 5. Canonical Yuanxu Feature `(wire +token-codec)` lifted out of pure `http-json.ss`
+      (check (procedure? encode-to-vector) => #t)
+      (check (procedure? decode-token-list) => #t)
+      (check (procedure? gen-ids-hit-stop-tail?) => #t))))

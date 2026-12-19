@@ -278,7 +278,9 @@
         (if (fx<= want 0)
           (values bp cl 0 0 #f)
           (let ((abs-end (fx+ bp cl)))
-            (if (and (fx> cl 0) (fx= abs-end c0) (fx<= (fx+ cl want) span) (fx= want cb))
+            ;; `dflashChunkContiguousRebase` (Section 11): cold initial chunk `bp = 0, cl = 0, c0 = 0`
+            ;; appends contiguously (`abs-end == c0`) with `rebased? = #f` (eliminating spurious `reb = 1`).
+            (if (and (fx= abs-end c0) (fx<= (fx+ cl want) span) (fx= want cb))
               (values bp (fx+ cl want) (fx- tap-rows-min want) want #f)
               (values (fx- cend want) want (fx- tap-rows-min want) want #t))))))))
 

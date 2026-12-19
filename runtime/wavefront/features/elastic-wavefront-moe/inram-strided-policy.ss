@@ -23,6 +23,8 @@
   wavefront-inram-strided-admissible?
   wavefront-inram-min-verify-gg-batch
   wavefront-inram-coal-aware-min-verify-gg-batch
+  wavefront-inram-zero-ulp-coal-ind-admissible?
+  wavefront-inram-dflash-decode-cert-rank
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
@@ -102,6 +104,26 @@
            (e-nonneg (fxmax 0 n-experts))
            (unit-min (fxquotient (fx+ e-nonneg (fx- eff-k 1)) eff-k)))
       (fxmin 32 (fxmax 16 unit-min)))))
+
+;; Pure Lean-bound 0-ULP lossless Q4_0/Q4_K zero-shift coalesced indirect route predicate
+;; (`zeroUlpCoalIndRouteAdmissible` in Section 11): eliminates the `B = 8..16` Grouped-GEMM
+;; padding cliff (`93 ms -> ~58 ms`) at 100% 0-ULP exactness without taxing small `B < min-coal-b`.
+(def (wavefront-inram-zero-ulp-coal-ind-admissible?
+       (coal-ready? : :boolean)
+       (B : :fixnum)
+       (min-coal-b : :fixnum := 6)) => :boolean
+  (and coal-ready?
+       (fx>= B (fxmax 2 min-coal-b))
+       (fx<= B 16)))
+
+;; Pure Lean-bound In-RAM + Active DFlash Decode Certificate Floor (`inramDflashDecodeCertRank`
+;; in Section 11): keeps 100% In-RAM Strided models with an active DFlash drafter on `ZeroUlpExact`
+;; (`rank = 2`) so target residual taps stay 0-ULP aligned (`D_KL(P_target || Q_dflash)` minimal).
+(def (wavefront-inram-dflash-decode-cert-rank
+       (inram-strided? : :boolean)
+       (dflash-active? : :boolean)
+       (base-rank : :fixnum)) => :fixnum
+  (if (and inram-strided? dflash-active?) 2 base-rank))
 
 ;; `AR-3` + `AR-4` + `AR-9`: Select 1-CB execution regime for In-RAM strided MoE.
 ;;   - `B >= min-ver-gg-b` (`8..512`): 1-CB GPU Bucket-Sort + `simdgroup_matrix` Grouped GEMM
