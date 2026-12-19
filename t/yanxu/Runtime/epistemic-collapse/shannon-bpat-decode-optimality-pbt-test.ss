@@ -46,8 +46,15 @@
                  create-trace-jit-wave-bridge trace-jit-bridge-set-cjk-flags-fn!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
                  trace-jit-bridge-observe-committed!)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compress-core
+                 ics-turn-needs-folding? ics-format-omitted-range-stub)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
+                 ect-stream-create-guard ect-stream-classify-token!
+                 ect-stream-open-think-tok ect-stream-core-close-tok
+                 ect-stream-post-close-ban-toks ect-stream-force-close-ready?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  create-jacobi-device-driver jacobi-device-observe-external-tokens!
+                 jacobi-device-set-post-close-ban-toks! jacobi-device-escape-ood-exhausted?
                  jacobi-device-mtp-roi-admit? jacobi-device-mtp-observe!
                  jacobi-device-set-escape-directive! jacobi-device-set-soft-ban-toks!
                  jacobi-device-escape-active?)
@@ -503,35 +510,68 @@
           (check (pair? b12) => #t)
           (check (car b12) => 1001)
           (check (length b12) => 8))
-        ;; SB-54a (`RED-NEG-SB-59`): Shifting-prefix 4-gram induction loop (`1,A,B,C,D | 2,A,B,C,D | 3,A,B,C`)
-        ;; has NO exact periodicity, yet 4-gram breaker catches follower `1040` on 3rd occurrence (`'()` on 2nd!).
+        ;; SB-54a + SB-56b (`RED-NEG-SB-59`/`RED-NEG-SB-69`): Shifting-prefix 4-gram induction loop
+        ;; requires `hits >= 3` (zero false ban on 2nd copy, catches follower `1040` on 4th copy!).
         (let ((obs2 (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))
-          (cjk-stability-observer-evaluate! obs2 '#s32(2001 1010 1020 1030 1040 2002 1010 1020 1030) 9)
+          (cjk-stability-observer-evaluate! obs2 '#s32(2001 1010 1020 1030 1040 2002 1010 1020 1030 1040 2003 1010 1020 1030) 14)
           (check (cjk-stability-observer-ngram-breaker-tokens obs2) => '())
-          (cjk-stability-observer-evaluate! obs2 '#s32(1040 2003 1010 1020 1030) 5)
+          (cjk-stability-observer-evaluate! obs2 '#s32(1040 2004 1010 1020 1030) 5)
           (check (cjk-stability-observer-ngram-breaker-tokens obs2) => '(1040)))
-        ;; SB-55a (`RED-NEG-SB-63` / `RED-NEG-SB-64`): 1000-turn bounded O(1)-memory horizon ring catches
-        ;; cross-turn Groundhog-Day loops even with fresh per-turn observer, decays cleanly after 64 turns!
+        ;; SB-55a + SB-56b (`RED-NEG-SB-63`/`RED-NEG-SB-69`): 1000-turn bounded O(1)-memory horizon ring
+        ;; NEVER false-bans at `cnt = 2` or `cnt = 3`, catches persistent cross-turn loop at `cnt >= 4`,
+        ;; and decays cleanly after 64 turns!
         (let* ((hr   (create-cjk-horizon-ngram-ring))
                (flg  (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))
                (t1   (create-cjk-stability-observer tok-flags-fn: flg))
-               (t2   (create-cjk-stability-observer tok-flags-fn: flg))
-               (t3   (create-cjk-stability-observer tok-flags-fn: flg)))
+               (t5   (create-cjk-stability-observer tok-flags-fn: flg)))
+          (do ((turn 0 (fx+ turn 1))) ((fx>= turn 3))
+            (let ((ti (create-cjk-stability-observer tok-flags-fn: flg)))
+              (cjk-stability-observer-evaluate! ti '#s32(1101 1102 1103 1104) 4)
+              (cjk-horizon-ngram-ring-observe-observer! hr ti 4)
+              (cjk-horizon-ngram-ring-advance-turn! hr)))
+          ;; At `cnt = 3` (Turn 4), normal multi-turn phrase MUST NOT be false-banned!
+          (cjk-stability-observer-evaluate! t5 '#s32(1101 1102 1103) 3)
+          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t5) => '())
+          ;; On 4th repeat (`cnt = 4`), cross-turn Groundhog-Day loop IS caught!
           (cjk-stability-observer-evaluate! t1 '#s32(1101 1102 1103 1104) 4)
           (cjk-horizon-ngram-ring-observe-observer! hr t1 4)
           (cjk-horizon-ngram-ring-advance-turn! hr)
-          (cjk-stability-observer-evaluate! t2 '#s32(1101 1102 1103 1104) 4)
-          (cjk-horizon-ngram-ring-observe-observer! hr t2 4)
-          (cjk-horizon-ngram-ring-advance-turn! hr)
-          ;; Fresh Turn-3 observer (empty local history!) catches repeated follower `1104` via horizon ring!
-          (cjk-stability-observer-evaluate! t3 '#s32(1101 1102 1103) 3)
-          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t3) => '(1104))
+          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t5) => '(1104))
           ;; Simulate 1000 turns: table stays fixed 2048 slots AND stale topic (>64 turns old) decays cleanly!
           (do ((k 0 (fx+ k 1))) ((fx>= k 1000))
             (cjk-horizon-ngram-ring-advance-turn! hr)
             (cjk-horizon-ngram-ring-observe-4gram! hr (fx+ 3000 k) (fx+ 4000 k) (fx+ 5000 k) (fx+ 6000 k) #t))
           (check (u32vector-length (cjk-horizon-ngram-ring-keys hr)) => 2048)
-          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t3) => '())))
+          (check (cjk-horizon-ngram-ring-query-ban-tokens hr t5) => '())))
+      ;; SB-56a (`RED-NEG-SB-67`): Authoritative ICS prompt integrity — zero premature 640-tok plain folding
+      ;; and zero `L1`/`t0-s29` machine stub pollution in plain-text overflow!
+      (check (ics-turn-needs-folding? "user" "Normal long plain prose inside 8K ring." 1500 1500 5734 640) => #f)
+      (check (ics-turn-needs-folding? "assistant" "Long assistant reply." 1500 6000 5734 640) => #f)
+      (check (ics-turn-needs-folding? "user" "True 10K overflow paste." 6500 6500 5734 640) => #t)
+      (check (ics-turn-needs-folding? "user" "* Root\n:PROPERTIES:\n:ID: r0\n:END:\nBody" 900 1200 2867 640) => #t)
+      (check (ics-format-omitted-range-stub "t0-s29" "t0-s32" 4 #t) => "\n[... 4 earlier passages omitted ...]\n")
+      ;; SB-56c (`RED-NEG-SB-70`): Token-ID reasoning classifier, clause-aligned ThinkTrap close,
+      ;; post-close `<think>` ban tokens, and M19 duplicate `</think>` absorption!
+      (let* ((probe (lambda (th?) (if th? '(10 248068 198) '(10 248068 271 248069 271))))
+             (dec   (lambda (ts) (cond ((equal? ts '(248068)) "<think>")
+                                       ((equal? ts '(248069)) "</think>")
+                                       ((equal? ts '(271)) "\n\n")
+                                       (else "x"))))
+             (g     (ect-stream-create-guard #f #t 1 probe dec reasoning-effort: 1)))
+        (check (ect-stream-open-think-tok g) => 248068)
+        (check (ect-stream-core-close-tok g) => 248069)
+        (check (ect-stream-post-close-ban-toks g) => '(248068 248069))
+        (let-values (((p0 c0 e0) (ect-stream-classify-token! g 100 "plan")))
+          (check p0 => 'reasoning) (check c0 => #f) (check e0 => "plan"))
+        ;; Natural `</think>` drops delimiter token, closes thinking, and absorbs post-close echo/reopen!
+        (let-values (((p1 c1 _e1) (ect-stream-classify-token! g 248069 "</think>")))
+          (check p1 => 'drop) (check c1 => #t))
+        (let-values (((p2 c2 _e2) (ect-stream-classify-token! g 248068 "<think>")))
+          (check p2 => 'drop) (check c2 => #f))
+        (let-values (((p3 c3 _e3) (ect-stream-classify-token! g 248069 "</think>")))
+          (check p3 => 'drop) (check c3 => #f))
+        (let-values (((p4 c4 e4) (ect-stream-classify-token! g 200 "Answer")))
+          (check p4 => 'content) (check c4 => #f) (check e4 => "Answer")))
       ;; SB-53c: Zero-regret online MTP break-even ROI gate (calibration -> 4 neg -> 16 skip -> 1-wave canary -> reset)
       (let ((drv (create-jacobi-device-driver #f #f)))
         ;; Uncalibrated driver MUST NOT admit MTP before live warm B=1 measurement (`RED-NEG-SB-57`)

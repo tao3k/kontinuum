@@ -23,7 +23,8 @@
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-gqa-anchor-split-needed? live-prefill-effective-chunk-cap)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-                 pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?)
+                 pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-gg-batch-cap)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  shannon-bpat-inram-prefill-chunk-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
@@ -82,6 +83,7 @@
    (live-kv-rev : :list) (live-kv-len : :fixnum) (last-clean-pf-len : :fixnum)
    (prefix-slot-id : :fixnum) (prefix-slot-epoch : :fixnum) (prefix-pf-toks : :list)
    (mt-slot-id : :fixnum) (mt-slot-epoch : :fixnum) (mt-pf-toks : :list)
+   (sys-slot-id : :fixnum) (sys-slot-epoch : :fixnum) (sys-pf-toks : :list)
    (eph-tail-nt : :fixnum) (eph-tail-th : :fixnum)
    (prefix-hits : :fixnum) (prefix-saved : :fixnum) (prefix-evictions : :fixnum) (prefix-evict-ack : :fixnum)
    prefix-evict-req-b (evict-hook-id : :symbol) evict-cb-box conv-coord c4-stack trace-jit
@@ -96,7 +98,7 @@
                                 (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
-      '() 0 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
+      '() 0 0 -1 0 '() -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
       (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16) (create-slot-emmu-org-gql-state))))
 
@@ -124,18 +126,35 @@
           ((fx= (:- (car a) :fixnum) (:- (car b) :fixnum)) (lp (cdr a) (cdr b)))
           (else #f))))
 
-(def (full-rt-worker-release-prefix-locked! (st : full-rt-worker-ctx) (count-evict? : :boolean)) => :boolean
+(def (%frt-system-prefix-len rt (turns-str : :string) (think? : :boolean) (pids : :list) (n-pids : :fixnum)) => :fixnum
+  (let ((n (string-length turns-str)))
+    (if (or (fx< n 12) (not (string=? (substring turns-str 0 8) "\x01;system\x02;")))
+      0
+      (let find-next ((i 8 :- :fixnum))
+        (cond
+          ((fx>= i n) 0)
+          ((char=? (string-ref turns-str i) (integer->char 1))
+           (let ((spids (model-session-encode-chat-tokens rt (substring turns-str 0 i) think?)))
+             (if (list? spids) (%frt-lcp-len spids pids (fxmax 0 (fx- n-pids 1))) 0)))
+          (else (find-next (fx+ i 1))))))))
+
+(def (full-rt-worker-release-prefix-locked! (st : full-rt-worker-ctx) (count-evict? : :boolean) (keep-sys? : :boolean := #f)) => :boolean
   (let* ((sid  (full-rt-worker-ctx-prefix-slot-id st))
          (msid (full-rt-worker-ctx-mt-slot-id st))
-         (had? (or (fx>= sid 0) (fx>= msid 0) (fx> (full-rt-worker-ctx-live-kv-len st) 0))))
+         (ssid (if keep-sys? -1 (full-rt-worker-ctx-sys-slot-id st)))
+         (had? (or (fx>= sid 0) (fx>= msid 0) (fx>= ssid 0) (fx> (full-rt-worker-ctx-live-kv-len st) 0))))
     (when (full-rt-worker-ctx-rt st)
       (let ((pool (model-session-gdn-pool (full-rt-worker-ctx-rt st))))
         (when (fx>= sid 0) (%full-rt-span-cleanup-step! "gdn-release-prefix" (lambda () (gdn-pool-release-slot! pool sid))))
-        (when (fx>= msid 0) (%full-rt-span-cleanup-step! "gdn-release-mt" (lambda () (gdn-pool-release-slot! pool msid))))))
+        (when (fx>= msid 0) (%full-rt-span-cleanup-step! "gdn-release-mt" (lambda () (gdn-pool-release-slot! pool msid))))
+        (when (fx>= ssid 0) (%full-rt-span-cleanup-step! "gdn-release-sys" (lambda () (gdn-pool-release-slot! pool ssid))))))
     (set! (full-rt-worker-ctx-prefix-slot-id st) -1)
     (set! (full-rt-worker-ctx-prefix-pf-toks st) '())
     (set! (full-rt-worker-ctx-mt-slot-id st) -1)
     (set! (full-rt-worker-ctx-mt-pf-toks st) '())
+    (unless keep-sys?
+      (set! (full-rt-worker-ctx-sys-slot-id st) -1)
+      (set! (full-rt-worker-ctx-sys-pf-toks st) '()))
     (when (not count-evict?)
       (set! (full-rt-worker-ctx-eph-tail-nt st) -1)
       (set! (full-rt-worker-ctx-eph-tail-th st) -1))
@@ -312,12 +331,16 @@
                           0))
              (clen      (length (full-rt-worker-ctx-prefix-pf-toks w)))
              (mt-len    (length (full-rt-worker-ctx-mt-pf-toks w)))
+             (sys-len   (length (full-rt-worker-ctx-sys-pf-toks w)))
+             (sys-anc   (if (and has-rec? nominal?) (%frt-system-prefix-len rt turns-str think? pids n-pids) 0))
              (pf-ok?    (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
                              (wave-gov-snapshot-kv-coherent? live-ok? live-lcp clen)
                              (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
              (mt-ok?    (and (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
                              (wave-gov-snapshot-kv-coherent? live-ok? live-lcp mt-len)
-                             (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids))))
+                             (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids)))
+             (sys-ok?   (and has-rec? (fx>= (full-rt-worker-ctx-sys-slot-id w) 0) (fx> sys-len 0)
+                             (%frt-prefix? (full-rt-worker-ctx-sys-pf-toks w) pids))))
         (let-values (((reuse-strat reuse-len)
                       (full-rt-select-prefix-reuse-strategy
                         n-pids clen (and pf-ok? (fx= clen (fx- n-pids 1))) pf-ok?
@@ -329,6 +352,23 @@
                  (rl-ack    (full-rt-worker-ctx-prefix-evict-ack w))
                  (rl-evp?   (not (fx= (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b w) (memory-order acquire)) :fixnum) rl-ack)))
                  (best-live (if (or (not kv-reuse-ok?) (eq? reuse-strat 'reset)) 0 (:- reuse-len :fixnum))) (wbox (make-atomic-box 0))
+             (snap-sys!
+                 (lambda ()
+                   (when (and has-rec? nominal? (fx>= sys-anc 64) (fx< sys-anc n-pids)
+                              (chat-context-multiturn-kv-reuse-admissible? (and (gpu-prog-oopp-compacted? prog) #t) n-pids (:- (gpu-prog-max-seq prog) :fixnum)))
+                     (let* ((pool    (model-session-gdn-pool rt))
+                            (old-sys (full-rt-worker-ctx-sys-slot-id w))
+                            (nep     (fx+ (full-rt-worker-ctx-sys-slot-epoch w) 1))
+                            (nsid    (with-catch (lambda (e) (display-exception e (host-console-error-port)) -1)
+                                       (lambda ()
+                                         (gdn-pool-alloc-and-snapshot-async!
+                                           pool -1 nep (list-ref pids sys-anc))))))
+                       (when (fx>= (:- nsid :fixnum) 0)
+                         (when (fx>= old-sys 0)
+                           (%full-rt-span-cleanup-step! "gdn-release-old-sys" (lambda () (gdn-pool-release-slot! pool old-sys))))
+                         (set! (full-rt-worker-ctx-sys-slot-id w) (:- nsid :fixnum))
+                         (set! (full-rt-worker-ctx-sys-slot-epoch w) nep)
+                         (set! (full-rt-worker-ctx-sys-pf-toks w) (reverse (%frt-take-rev pids sys-anc))))))))
              (snap-mt!
                  (lambda ()
                    (when (and has-rec? nominal? (fx> new-anc 0) (fx> n-pids 1)
@@ -357,8 +397,9 @@
                          (prs-lv  (cond ((eq? bp 'nominal) 0) ((eq? bp 'critical) 2) (else 1)))
                          (eff-nom (if inram? (fx<= prs-lv 1) nominal?))
                          (hi-cap  (shannon-bpat-inram-prefill-chunk-cap inram? prs-lv (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum) (and (oopp-prefill-enabled?) #t)))
+                         (gg-cap  (if inram? (pre-wired-expert-slab-driver-gg-batch-cap pdrv-pf) hi-cap))
                          (eff-cap (if inram?
-                                    (if eff-nom (fxmax 64 (fxmin hi-cap (fxmax 64 n-pids))) 64)
+                                    (if eff-nom (fxmax 64 (fxmin (fxmin hi-cap gg-cap) (fxmax 64 n-pids))) 64)
                                     (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap))))
                   (with-prefill-chunk-cap
                     eff-cap
@@ -442,11 +483,35 @@
                                  (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                                  (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                    (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                          ((and sys-ok? kv-reuse-ok? (fx> sys-len best-live))
+                           ;; `SB-56d` (`RED-NEG-SB-71`): Restore ~6 MiB system-boundary GDN snapshot!
+                           (let-values (((rc _rp _re _rt)
+                                         (gdn-pool-restore-slot-async!
+                                           pool (full-rt-worker-ctx-sys-slot-id w) 0
+                                           (full-rt-worker-ctx-sys-slot-epoch w))))
+                             (if (fx= (:- rc :fixnum) 0)
+                               (let ((dpf (fxmax 0 (fx- n-pids sys-len 1))))
+                                 (%frt-ack-super32-rewind! w sys-len)
+                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                 (let-values (((tot sv)
+                                               (model-session-continue-encoded-with-anchor!
+                                                 rt pids sys-len new-anc (and (fx> new-anc sys-len) snap-mt!))))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
+                               (begin
+                                 (full-rt-worker-release-prefix-locked! w #f)
+                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                           (else
-                           (full-rt-worker-release-prefix-locked! w #f)
+                           (full-rt-worker-release-prefix-locked! w #f sys-ok?)
                            (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))))))
+                           (if (and has-rec? nominal? (not sys-ok?) (fx>= sys-anc 64) (fx< sys-anc new-anc))
+                             (let ((sys-sub (reverse (%frt-take-rev pids (fx+ sys-anc 1)))))
+                               (model-session-continue-encoded-with-anchor! rt sys-sub 0 sys-anc snap-sys!)
+                               (let-values (((tot _sv) (model-session-continue-encoded-with-anchor! rt pids sys-anc new-anc snap-mt!)))
+                                 (cons (:- tot :fixnum) 0)))
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                               (cons (:- tot :fixnum) (:- sv :fixnum))))))))))))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))

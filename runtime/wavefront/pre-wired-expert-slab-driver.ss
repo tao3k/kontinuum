@@ -32,7 +32,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -756,10 +756,20 @@
                              (set! (pre-wired-pool-slot-hot? sl) #t) (s32vector-set! e2s e e) (set! plans (cons (cons e e) plans))))
                          (s32vector-set! lv l E) (s32vector-set! hc l E) (%materialize-tier1-binds! drv lay (reverse plans) '())))))))
               (graph-tape-set-policy! tenc (.+ (graph-tape-encoder-policy tenc) (.o tape-cache-max-entries: (wave-gov-tape-cache-target nl (:- (.@ WaveExecutionGovernorSpec. tape-cache-min-entries) :fixnum) (:- (.@ WaveExecutionGovernorSpec. tape-cache-entries-per-layer) :fixnum)))))
-              (%ensure-bk-slot-buf! drv 4096) (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
+              (%ensure-bk-slot-buf! drv 16400) (graph-tape-set-range-submit-hook! tenc (lambda (e os oe b p0 lm akb) (%pool-submit-range! drv e os oe b p0 lm akb)))
               (concurrent-table-set! +pool-drivers-by-prog+ prog drv) #t)))))))
 (def (pre-wired-expert-slab-driver-for-prog prog) (concurrent-table-ref +pool-drivers-by-prog+ prog #f))
 (def (pre-wired-expert-slab-driver-inram-strided? drv) => :boolean (and (pre-wired-expert-slab-driver? drv) (let ((foc (pre-wired-expert-slab-driver-fp-overram drv))) (and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-inram-strided-ctx? (pre-wired-fastpath-overram-ctx-inram-strided (:- foc pre-wired-fastpath-overram-ctx)))))))
+(def (pre-wired-expert-slab-driver-gg-batch-cap drv) => :fixnum
+  (let* ((lays (and (pre-wired-expert-slab-driver? drv) (pre-wired-expert-slab-driver-layers (:- drv pre-wired-expert-slab-driver))))
+         (lay0 (and (vector? lays) (fx> (vector-length lays) 0) (vector-ref lays 0))))
+    (if (not (pre-wired-slab-layer? lay0)) 1024
+      (let* ((l0 (:- lay0 pre-wired-slab-layer))
+             (row (fx* (fxmax 1 (pre-wired-slab-layer-top-k l0)) (fx* (fxmax 1 (pre-wired-slab-layer-H l0)) 4)))
+             (raw (fxquotient 67108864 row)))
+        (let ((p 64))
+          (while (and (fx< p 2048) (fx<= (fx* p 2) raw)) (set! p (fx* p 2)))
+          p)))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))

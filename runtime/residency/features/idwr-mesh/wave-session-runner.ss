@@ -465,10 +465,12 @@
                   -1))
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
+         (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
     ((.@ jl pb-set-escape-directive!) ws '() 0 -1)
+    ((.@ jl pb-set-post-close-ban-toks!) ws (if in-think? '() pc-bans))
     (beg! ws)
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
@@ -558,21 +560,23 @@
                                        (reg    ((.@ ds receipt-regime) rcpt))
                                        (esc?   (or (eq? reg 'rollback-excise-and-ban)
                                                    (eq? reg 'forward-span-mask-and-ban)))
+                                       (ood-exh? ((.@ jl pb-escape-ood-exhausted?) ws))
                                        (stop?  (or (eq? reg 'clean-stop-graceful)
                                                    (eq? reg 'clean-stop-with-closure)
+                                                   (and ood-exh? (not in-think?))
                                                    (and hard? (not esc?))))
-                                       (veto?  (or per? stop? esc?))
+                                       (veto?  (or per? stop? esc? ood-exh?))
                                        (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
-                                  (if esc?
+                                  (if (or esc? (and ood-exh? in-think? (fx>= close-think-tok 0)))
                                     (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
                                            (ftok  (if (and in-think?
-                                                           (fx>= esc-n0 1)
+                                                           (or ood-exh? (fx>= esc-n0 1))
                                                            (fx>= close-think-tok 0)
                                                            (not (memv close-think-tok ban-l)))
                                                     close-think-tok
                                                     -1)))
                                       (set! esc-used (fx+ esc-n0 1))
-                                      ((.@ jl pb-set-escape-directive!) ws ban-l 10 ftok))
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l 3 ftok))
                                     ;; `SB-54a` + `SB-55a`: Proactive zero-extra-wave 4-gram induction-head follower breaker
                                     ;; combining intra-turn 256-tok window + session-persistent O(1) 2048-slot horizon ring
                                     ;; (catches shifting-prefix, p>256 long-paragraph, AND 100/1000-turn Groundhog-Day loops!).
@@ -631,7 +635,9 @@
                                 em (fx+ waves 1) next-dp next-da)))
                         (let ((tk (s32vector-ref acc i)))
                           (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
-                            (set! in-think? #f))
+                            (set! in-think? #f)
+                            (when (pair? pc-bans)
+                              ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans)))
                           (if (memv tk eos-ids)
                             (begin
                               (flush-wave!)

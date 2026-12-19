@@ -236,7 +236,9 @@
           (lp end bend (fx+ k 1) (cons spec acc)))))))
 
 ;; Coalesce contiguous runs of non-L3/L2 folded stubs so 10k-1000M pastes stay `O(max-l3-seeds)`.
-(def (%coalesce-projected-specs (pspecs : :list) (keep-ids : :list) (max-contig : :fixnum)) => :string
+;; Plain-text overflow emits clean neutral omission text (`SB-56a`: zero `L1`/`t0-s29` machine IDs!).
+(def (%coalesce-projected-specs (pspecs : :list) (keep-ids : :list) (max-contig : :fixnum)
+                                (plain? : :boolean := #f)) => :string
   (let ((keep-ht (make-hash-table))
         (cap     (fxmax 1 max-contig)))
     (for-each (lambda (id) (hash-put! keep-ht id #t)) keep-ids)
@@ -248,12 +250,10 @@
                   ((fx<= k cap)
                    (append (map ics-org-element-section-spec-raw-text run-rev) acc))
                   (else
-                   (let* ((ord  (reverse run-rev))
-                          (fid  (ics-org-element-section-spec-id (car ord)))
-                          (lid  (ics-org-element-section-spec-id (car run-rev)))
-                          (stub (string-append "* [Folded L1 Range " fid ".." lid " ("
-                                               (number->string k) " sections archived in EMUU-KV)]\n")))
-                     (cons stub acc))))))))
+                   (let* ((ord (reverse run-rev))
+                          (fid (ics-org-element-section-spec-id (car ord)))
+                          (lid (ics-org-element-section-spec-id (car run-rev))))
+                     (cons (ics-format-omitted-range-stub fid lid k plain?) acc))))))))
       (let lp ((xs pspecs) (run-rev '()) (acc '()))
         (if (null? xs)
           (apply string-append (reverse (flush-run run-rev acc)))
@@ -399,7 +399,7 @@
                                           (length l2-ids)))
                             (pct     (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
                             (ancs    (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
-                            (joined  (%coalesce-projected-specs pspecs mounted max-stub)))
+                            (joined  (%coalesce-projected-specs pspecs mounted max-stub (not (ics-explicit-org-properties-doc? body)))))
                        (hash-put! cache-ht fkey (vector mounted joined folded pct ancs))
                        (ics-branch-mounted-reset! ws ckey mounted)
                        (ics-branch-journal-clear! ws)
@@ -426,7 +426,7 @@
                                      (length l2-ids)))
                        (pct     (ics-babel-gql-compression-receipt-compression-ratio-pct rcpt))
                        (ancs    (ics-babel-gql-compression-receipt-super32-anchor-ids rcpt))
-                       (joined0 (%coalesce-projected-specs pspecs mounted max-stub))
+                       (joined0 (%coalesce-projected-specs pspecs mounted max-stub (not (ics-explicit-org-properties-doc? body))))
                        ;; Preserve trailing user question verbatim inside cached Turn-0 prefix
                        ;; so Turn 2..N replays the exact Turn-1 token sequence (100% KV LCP!).
                        (joined  (if (and is-active-turn? (fx> (string-length qfocus) 0)
@@ -587,7 +587,10 @@
                            (cons (%ingest-turn-into-ics! st i (car rc) (cdr rc) (car ds) (car es)) acc))))))
            (est-tot (let lp ((xs ests) (s 0)) (if (null? xs) s (lp (cdr xs) (fx+ s (car xs))))))
            (clean-wire (if (fx> rewinds 0) (slot-emmu-encode-turns-wire clean-ts) turns-str))
-           (big-doc? (let lp ((xs ests)) (and (pair? xs) (or (fx> (car xs) fthresh) (lp (cdr xs))))))
+           (big-doc? (let lp ((xs clean-ts) (es ests))
+                       (and (pair? xs) (pair? es)
+                            (or (ics-turn-needs-folding? (caar xs) (cdar xs) (car es) est-tot budget fthresh)
+                                (lp (cdr xs) (cdr es))))))
            (tot-est (if (and (procedure? encode-len-fn) (fx<= est-tot budget) (not big-doc?))
                       (fxmax est-tot (:- (encode-len-fn clean-wire) :fixnum))
                       est-tot))
@@ -623,7 +626,7 @@
                           (if (fx> (list-ref ests i) fthresh)
                             s (fx+ s (ics-fast-est-toks (vector-ref eff-bodies i)))))))))
             (do ((i 0 (fx+ i 1))) ((fx>= i nt))
-              (when (fx> (list-ref ests i) fthresh)
+              (when (ics-turn-needs-folding? (car (list-ref clean-ts i)) (vector-ref eff-bodies i) (list-ref ests i) tot-est budget fthresh)
                 (let-values (((fb dstr fcnt pct _ancs mode)
                               (%fold-or-delta-turn-via-ics!
                                 st ws i (fx= i (fx- nt 1))

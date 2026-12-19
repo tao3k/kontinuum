@@ -235,7 +235,8 @@
 
 (def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder) tag
                     (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum) (lm? : :boolean) (akb : :fixnum)
-                    (fl-root : :fixnum := +ir-q16-exact+) (fl-spec : :fixnum := +ir-q16-exact+) (kmin : :fixnum := 0))
+                    (fl-root : :fixnum := +ir-q16-exact+) (fl-spec : :fixnum := +ir-q16-exact+) (kmin : :fixnum := 0)
+                    (bk-buf : :fixnum := -1))
   (let* ((comp? (graph-tape-oopp-compacted? enc))
          (rev   (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                      (object-state-revision (graph-tape-encoder-tape-state enc)))))
@@ -265,7 +266,7 @@
                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (graph-tape-encoder-shortlist-buf-id enc) (graph-tape-encoder-shortlist-len enc)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
-                tokb planb mtmp ooppb))))))
+                tokb planb mtmp ooppb bk-buf))))))
 
 ;; Tape-cached 1-CB All-Layer Grouped-GEMM (`AR-3`, `AR-9`, fused + split-GU!).
 (def (%submit-grouped-gemm-1cb!
@@ -281,7 +282,7 @@
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)) => :fixnum
   (let* ((m    (vector-length lvec))
          (sp?  (pre-wired-inram-strided-ctx-split-gu? ctx))
-         (ckey (%ir-cache-key ctx prog enc 'gg B op-start op-end lm? akb))
+         (ckey (%ir-cache-key ctx prog enc 'gg B op-start op-end lm? akb +ir-q16-exact+ +ir-q16-exact+ 0 bk-slot-buf))
          (ht   (pre-wired-inram-strided-ctx-ind-cache ctx))
          (ent  (and ckey (hash-get ht ckey))))
     (let-values (((tape cur)

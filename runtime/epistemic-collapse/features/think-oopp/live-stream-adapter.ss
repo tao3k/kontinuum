@@ -20,6 +20,15 @@
         (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
+        (only-in :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
+                 ascent-think-post-close-echo-token?)
+        (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/types
+                 think-convergence-decision-force-close-think?)
+        (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
+                 make-certified-shortcircuit-think-policy
+                 make-initial-think-trap-session
+                 think-trap-session-record-step!
+                 think-trap-session-record-shortcircuit!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
                  gpu-prog-sync-forced-span!)
         "policy.ss"
@@ -31,31 +40,76 @@
   ect-stream-create-guard
   ect-stream-prepare-phase-cert!
   ect-stream-observe-token!
+  ect-stream-classify-token!
   ect-stream-in-think-phase?
+  ect-stream-open-think-tok
   ect-stream-core-close-tok
+  ect-stream-post-close-ban-toks
   ect-stream-force-close-ready?
   ect-stream-force-close!
   ect-stream-finalize!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-;; Bounded per-program cache of extracted close-think delimiter token lists.
+;; Bounded per-program cache of `(cons open-think-tok close-toks)`.
 (def +ect-close-delim-cache+ (make-concurrent-table 16 eq? eq?-hash))
 
-(def (%resolve-close-toks prog probe-chat-ids-fn) => :list
+(def (%piece-ws-only? s) => :boolean
+  (if (not (string? s))
+    #f
+    (let sc ((i 0 :- :fixnum) (n (string-length (:- s :string)) :- :fixnum)) => :boolean
+      (if (fx>= i n)
+        #t
+        (let ((c (string-ref (:- s :string) i)))
+          (if (or (char=? c #\space) (char=? c #\newline)
+                  (char=? c #\return) (char=? c #\tab))
+            (sc (fx+ i 1) n)
+            #f))))))
+
+(def (%piece-ends-clause? (s : :string)) => :boolean
+  (let ((n (string-length s)))
+    (let lp ((i (fx- n 1)))
+      (if (fx< i 0)
+        #f
+        (let ((c (string-ref s i)))
+          (cond
+            ((or (char=? c #\space) (char=? c #\tab) (char=? c #\return)) (lp (fx- i 1)))
+            ((or (char=? c #\.) (char=? c #\newline) (char=? c #\;)
+                 (char=? c #\!) (char=? c #\?)
+                 (char=? c #\u3002) (char=? c #\uFF01) (char=? c #\uFF1F) (char=? c #\uFF1B))
+             #t)
+            (else #f)))))))
+
+;; Model-blind extraction of `(open-think-tok . close-toks)` from `(th-ids . nt-ids)`.
+(def (%extract-open-think-tok (th-ids : :list) (nt-ids : :list) decode-fn) => :fixnum
+  (let lp ((a th-ids) (b nt-ids) (shared-rev '()))
+    (if (and (pair? a) (pair? b) (fx= (:- (car a) :fixnum) (:- (car b) :fixnum)))
+      (lp (cdr a) (cdr b) (cons (:- (car a) :fixnum) shared-rev))
+      ;; Scan back up to 4 tokens in shared prefix for an opening tag token (`<think>`, `<|channel>`, etc.)
+      (let sc ((xs shared-rev) (k 4))
+        (if (or (null? xs) (fx<= k 0))
+          -1
+          (let* ((tk (:- (car xs) :fixnum))
+                 (s  (if (procedure? decode-fn) (decode-fn (list tk)) "")))
+            (if (and (string? s) (fx> (string-length s) 0) (char=? (string-ref s 0) #\<))
+              tk
+              (sc (cdr xs) (fx- k 1)))))))))
+
+(def (%resolve-think-delims prog probe-chat-ids-fn decode-fn)
   (let ((hit (concurrent-table-ref +ect-close-delim-cache+ prog #f)))
-    (if (list? hit)
+    (if (pair? hit)
       hit
-      (let ((toks
+      (let ((pair-res
               (if (procedure? probe-chat-ids-fn)
                 (let ((th-ids (probe-chat-ids-fn #t))
                       (nt-ids (probe-chat-ids-fn #f)))
                   (if (and (list? th-ids) (list? nt-ids))
-                    (ect-extract-close-think-tokens th-ids nt-ids)
-                    '()))
-                '())))
-        (concurrent-table-set! +ect-close-delim-cache+ prog toks)
-        toks))))
+                    (cons (%extract-open-think-tok th-ids nt-ids decode-fn)
+                          (ect-extract-close-think-tokens th-ids nt-ids))
+                    (cons -1 '())))
+                (cons -1 '()))))
+        (concurrent-table-set! +ect-close-delim-cache+ prog pair-res)
+        pair-res))))
 
 (def (%core-needle (close-toks : :list) decode-fn) => :list
   (if (or (null? close-toks) (not (procedure? decode-fn)))
@@ -64,15 +118,8 @@
       (if (null? xs)
         close-toks
         (let* ((tk (:- (car xs) :fixnum))
-               (s  (decode-fn (list tk)))
-               (ws? (and (string? s)
-                         (let sc ((i 0) (n (string-length s)))
-                           (or (fx>= i n)
-                               (let ((c (string-ref s i)))
-                                 (and (or (char=? c #\space) (char=? c #\newline)
-                                          (char=? c #\return) (char=? c #\tab))
-                                      (sc (fx+ i 1) n))))))))
-          (if (and ws? (pair? (cdr xs)))
+               (s  (decode-fn (list tk))))
+          (if (and (%piece-ws-only? s) (pair? (cdr xs)))
             (lp (cdr xs))
             (list tk)))))))
 
@@ -85,46 +132,67 @@
        (lp (cdr a) (cdr b)))
       (else #f))))
 
+;; Map OpenAI standard `reasoning_effort` (`0/2=medium, 1=low, 3=high`) to
+;; `(values min-floor soft-budget hard-budget min-stable-k)`.
+(def (%resolve-effort-budgets (effort : :fixnum) max-budget-opt (spec-max : :fixnum))
+  (cond
+    ((and (fixnum? max-budget-opt) (fx= (:- max-budget-opt :fixnum) 0))
+     (values 32 0 0 4))
+    ((and (fixnum? max-budget-opt) (fx> (:- max-budget-opt :fixnum) 0))
+     (let ((b (:- max-budget-opt :fixnum)))
+       (values (fxmin 32 b) b b 3)))
+    ((fx= effort 1) (values 32 96  160  3))
+    ((fx= effort 3) (values 48 512 1024 5))
+    (else           (values 32 (fxmax 128 spec-max) (fxmax 256 (fx* spec-max 4)) 4))))
+
 (defstruct ect-live-stream-guard
   (prog
    (think-enabled?    : :boolean)
    (allow-think-bkl?  : :boolean)
    (caller-rank       : :fixnum)
    (active-rank       : :fixnum)
+   (open-think-tok    : :fixnum)
    (close-toks        : :list)
    (rev-core-needle   : :list)
+   (min-think-floor   : :fixnum)
+   (soft-think-budget : :fixnum)
    (max-think-budget  : :fixnum)
    (think-tokens      : :fixnum)
    (closed?           : :boolean)
    (force-close-req?  : :boolean)
+   (trim-post-nl?     : :boolean)
    (last-tok          : :fixnum)
-   (rev-recent        : :list))
+   (rev-recent        : :list)
+   (trap-session      : :t))
   transparent: #t
   final: #t)
 
 (def (ect-stream-allow-think-bkl?) => :boolean
   (and (.@ (current-epistemic-collapse-think-oopp-spec) allow-think-bkl) #t))
 
-;; Construct a per-turn phase-stratified think-collapse guard.
-;; `max-think-budget-opt = 0` disables forced closing while still keeping
-;; phase-stratified `BoundedKl -> caller-rank` atomic snap-back on natural `</think>`.
+;; Construct a per-turn phase-stratified think-collapse guard backed by
+;; `Runtime.Continuation` `ThinkTrap` Triple-Barrier convergence & `Ascent` `M19` hygiene.
 (def (ect-stream-create-guard
        prog
        (think-enabled? : :boolean)
        (caller-rank : :fixnum)
        probe-chat-ids-fn
        decode-fn
-       max-think-budget-opt: (max-budget-opt #f)) => ect-live-stream-guard
+       max-think-budget-opt: (max-budget-opt #f)
+       reasoning-effort:     (effort : :fixnum := 0)) => ect-live-stream-guard
   (let* ((spec   (current-epistemic-collapse-think-oopp-spec))
          (abkl?  (and (.@ spec allow-think-bkl) #t))
-         (ctoks  (if think-enabled? (%resolve-close-toks prog probe-chat-ids-fn) '()))
+         (delims (if think-enabled? (%resolve-think-delims prog probe-chat-ids-fn decode-fn) (cons -1 '())))
+         (otok   (:- (car delims) :fixnum))
+         (ctoks  (cdr delims))
          (cndl   (if (pair? ctoks) (reverse (%core-needle ctoks decode-fn)) '()))
-         (mbud   (cond
-                   ((fixnum? max-budget-opt) (fxmax 0 (:- max-budget-opt :fixnum)))
-                   (else (fxmax 0 (:- (.@ spec think-max-budget-tokens) :fixnum))))))
-    (make-ect-live-stream-guard
-      prog think-enabled? abkl? caller-rank caller-rank
-      ctoks cndl mbud 0 (not think-enabled?) #f -1 '())))
+         (smax   (fxmax 0 (:- (.@ spec think-max-budget-tokens) :fixnum))))
+    (let-values (((mflr sbud hbud mk) (%resolve-effort-budgets effort max-budget-opt smax)))
+      (let ((tsess (make-initial-think-trap-session
+                     (make-certified-shortcircuit-think-policy (fxmax 32 mflr) (fxmax 3 mk)))))
+        (make-ect-live-stream-guard
+          prog think-enabled? abkl? caller-rank caller-rank
+          otok ctoks cndl mflr sbud hbud 0 (not think-enabled?) #f #f -1 '() tsess)))))
 
 ;; Apply initial phase-stratified certificate to `PreWiredExpertSlabDriver.`.
 (def (ect-stream-prepare-phase-cert! (g : ect-live-stream-guard)) => :fixnum
@@ -138,6 +206,9 @@
   (using (s g :- ect-live-stream-guard)
     (and s.think-enabled? (not s.closed?))))
 
+(def (ect-stream-open-think-tok (g : ect-live-stream-guard)) => :fixnum
+  (ect-live-stream-guard-open-think-tok g))
+
 ;; `SB-55c` (`RED-NEG-SB-66`): Model-blind core `</think>` token ID (skips leading whitespace like `271`).
 (def (ect-stream-core-close-tok (g : ect-live-stream-guard)) => :fixnum
   (using (s g :- ect-live-stream-guard)
@@ -145,15 +216,26 @@
       (:- (car s.rev-core-needle) :fixnum)
       -1)))
 
+;; `SB-56c` (`RED-NEG-SB-70`): Persistent post-close ban tokens (`open-think-tok`, `core-close-tok`).
+(def (ect-stream-post-close-ban-toks (g : ect-live-stream-guard)) => :list
+  (let* ((ot (ect-stream-open-think-tok g))
+         (ct (ect-stream-core-close-tok g)))
+    (cond
+      ((and (fx>= ot 0) (fx>= ct 0) (not (fx= ot ct))) (list ot ct))
+      ((fx>= ot 0) (list ot))
+      ((fx>= ct 0) (list ct))
+      (else '()))))
+
 (def (ect-stream-force-close-ready? (g : ect-live-stream-guard)) => :boolean
   (using (s g :- ect-live-stream-guard)
     (and s.think-enabled? (not s.closed?) s.force-close-req?)))
 
-;; Observe each emitted token during live streaming:
-;;   - Detects natural `</think>` and snaps `pdrv` atomically to `caller-rank`.
-;;   - Signals `force-close-req?` if `think-max-budget` is reached and a valid
-;;     model-blind closing delimiter exists.
-(def (ect-stream-observe-token! (g : ect-live-stream-guard) (tok-id : :fixnum)) => :boolean
+;; Observe each emitted token during live streaming (`SB-56c`):
+;;   - Natural `</think>` / `<channel|>` snaps `pdrv` atomically to `caller-rank` and returns `#t`.
+;;   - Drives `ThinkTrap` Triple-Barrier convergence and clause-aligned closure (`cotShouldClose`)
+;;     so CoT never chops mid-sentence at soft-budget while guaranteeing bounded hard-budget exit.
+(def (ect-stream-observe-token! (g : ect-live-stream-guard) (tok-id : :fixnum)
+                                (piece : :string := "") (low-entropy? : :boolean := #f)) => :boolean
   (using (s g :- ect-live-stream-guard)
     (set! s.last-tok tok-id)
     (if (or (not s.think-enabled?) s.closed?)
@@ -169,18 +251,59 @@
           ((and (pair? s.rev-core-needle) (%rev-starts-with? rrev s.rev-core-needle))
            (set! s.closed? #t)
            (set! s.force-close-req? #f)
+           (set! s.trim-post-nl? #t)
            (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))
            #t)
           (else
-           (let ((act (ect-think-collapse-action
-                        #t #f #f #f nt 0 16 6 s.max-think-budget (length s.close-toks))))
-             (when (fx= act +ect-think-action-force-close+)
+           (let* ((at-bnd? (or (fx= (string-length piece) 0) (%piece-ends-clause? piece)))
+                  (tdec    (and s.trap-session
+                                (think-trap-session-record-step!
+                                  s.trap-session
+                                  (if (or low-entropy? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget)))
+                                    'converged #f))))
+                  (conv?   (and tdec (think-convergence-decision-force-close-think? tdec)))
+                  (hard?   (and (fx> s.max-think-budget 0) (fx>= nt s.max-think-budget)))
+                  (soft?   (and at-bnd?
+                                (fx>= nt s.min-think-floor)
+                                (or conv? (and (fx> s.soft-think-budget 0) (fx>= nt s.soft-think-budget))))))
+             (when (and (pair? s.close-toks) (or hard? soft?))
+               (when s.trap-session
+                 (think-trap-session-record-shortcircuit!
+                   s.trap-session (if hard? 'hard-budget 'clause-converged) nt 0))
                (set! s.force-close-req? #t))
              #f)))))))
 
+;; `SB-56c/e` Token-ID Reasoning Phase Classifier (adapted from vLLM `Qwen4Parser`/`Gemma4Parser`
+;; + `Ascent` `M19` `ascent-think-post-close-echo-token?`, `0`-char HTTP buffer delay!).
+;; Returns `(values phase closed-now? eff-piece)` where `phase` is `'reasoning | 'content | 'drop`.
+(def (ect-stream-classify-token! (g : ect-live-stream-guard) (tok-id : :fixnum)
+                                 (piece : :string) (low-entropy? : :boolean := #f))
+  (using (s g :- ect-live-stream-guard)
+    (let ((ctok (ect-stream-core-close-tok g))
+          (otok s.open-think-tok))
+      (if (or (not s.think-enabled?) s.closed?)
+        ;; Already in CONTENT phase: absorb duplicate `</think>` / `<think>` (`M19` + vLLM Qwen3/4 rule).
+        (if (or (and (fx>= otok 0) (fx= tok-id otok))
+                (ascent-think-post-close-echo-token? #t tok-id ctok piece))
+          (values 'drop #f "")
+          (let ((eff (if (and s.trim-post-nl? (%piece-ws-only? piece))
+                       ""
+                       (begin (set! s.trim-post-nl? #f) piece))))
+            (if (fx= (string-length eff) 0)
+              (values 'drop #f "")
+              (values 'content #f eff))))
+        ;; Currently in REASONING phase: drop redundant `<think>` or closing delimiter token!
+        (let ((closed-now? (ect-stream-observe-token! g tok-id piece low-entropy?)))
+          (cond
+            (closed-now?
+             (values 'drop #t ""))
+            ((and (fx>= otok 0) (fx= tok-id otok))
+             (values 'drop #f ""))
+            (else
+             (values 'reasoning #f piece))))))))
+
 ;; Execute ONE coalesced `R1` forced `</think>` close span (`gpu-prog-sync-forced-span!`),
-;; emit the closing tokens via `on-token-fn`, snap `pdrv` atomically to `caller-rank`,
-;; and return `(values closed-last-tok n-emitted)` (or `(values -1 0)` if inapplicable).
+;; snap `pdrv` atomically to `caller-rank`, and return `(values closed-last-tok n-emitted)`.
 (def (ect-stream-force-close!
        (g : ect-live-stream-guard)
        tenc
@@ -196,9 +319,10 @@
               (s32vector-set! sync-v j (:- (car xs) :fixnum))
               (lp (cdr xs) (fx+ j 1))))
           (gpu-prog-sync-forced-span! s.prog tenc sync-v clen 0)
-          (for-each on-token-fn s.close-toks)
           (set! s.closed? #t)
           (set! s.force-close-req? #f)
+          (set! s.trim-post-nl? #t)
+          (for-each on-token-fn s.close-toks)
           (set! s.active-rank (ect-sync-phase-pdrv-cert! s.prog s.caller-rank #f s.allow-think-bkl?))
           (let ((last-cl (:- (list-ref s.close-toks (fx- clen 1)) :fixnum)))
             (set! s.last-tok last-cl)

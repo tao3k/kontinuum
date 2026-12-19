@@ -37,6 +37,7 @@
   idwr-eff-emit-chunk-pieces!
   idwr-eff-stream-decode-with!
   idwr-eff-stream-decode!
+  current-reasoning-piece-handler
   idwr-eff-full-chat-stream!)
 
 (def (idwr-streaming-emit-admitted? vocab-size prompt-toks toks-gen pieces-emitted
@@ -196,26 +197,34 @@
       (lambda (tid) (gguf-tok-decode-piece tok tid))
       prompt-ids vs streamer total-steps chunk-size headroom-mb)))
 
+(def current-reasoning-piece-handler (make-parameter #f))
+
 (def (idwr-eff-full-chat-stream! plane streamer slot turns-wire max-tokens
                                  (temperature 0.0) (seed 42)
                                  (decode-strategy "tree-spec")
-                                 (enable-thinking? 'inherit))
+                                 (enable-thinking? 'inherit)
+                                 (reasoning-effort 0))
   ;; Real coherent Metal 3 full-model streaming (Gemma-4-26B-A4B / Qwen4-35B-A3B):
   ;; Uses Opcode 27 (`+op-idwr-full-stream+`) barrier-free persistent single-TCP
   ;; cursor (`rpcReconnects == 0`, 0 MB GPU in Coordinator, `active_big <= 1`)!
   (let* ((sess   (.@ plane session))
          (client (atomic-box-ref (.@ sess client-box)))
          (h      (open-remote-moe-full-stream!
-                   client slot turns-wire max-tokens temperature seed decode-strategy enable-thinking?)))
+                   client slot turns-wire max-tokens temperature seed decode-strategy enable-thinking? reasoning-effort))
+         (rh     (current-reasoning-piece-handler)))
     (atomic-box-update! (.@ plane max-active-big-box) (lambda (cur) (max cur 1)))
     (try
       (let lp ()
         (let ((ev (remote-moe-full-stream-next! h)))
-          (if (eq? (car ev) 'token)
-            (begin
-              (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev))
-              (lp))
-            (cdr ev))))
+          (cond
+            ((eq? (car ev) 'token)
+             (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev))
+             (lp))
+            ((eq? (car ev) 'reasoning)
+             (if (procedure? rh)
+               (unless (rh (cadr ev) (caddr ev) (cadddr ev)) (lp))
+               (begin (idwr-eff-emit-piece! streamer (cadr ev) (caddr ev) (cadddr ev)) (lp))))
+            (else (cdr ev)))))
       (finally
         (remote-moe-full-stream-close! h)))))
 

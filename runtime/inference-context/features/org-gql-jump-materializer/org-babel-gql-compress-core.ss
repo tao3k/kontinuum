@@ -24,6 +24,7 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-org-elements-gql
                  agentic-ai-lab-ai-agentic-context-org-elements-select
                  agentic-ai-lab-ai-agentic-context-org-graph-hop-reachable)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         "./org-contract-bridge.ss"
         "./org-babel-graph.ss")
 
@@ -34,6 +35,9 @@
   babel-render-l2-fold-stub
   ics-fold-section-babel-bodies-l2
   ics-format-babel-l1-stub
+  ics-explicit-org-properties-doc?
+  ics-turn-needs-folding?
+  ics-format-omitted-range-stub
   ics-compress-org-babel-gql)
 
 ;; ============================================================================
@@ -366,3 +370,35 @@
               (reverse s32-rev) raw-tot comp-tot omit-b rat-x pct
               (length (ics-org-babel-graph-blocks bgraph)) folded-blk-tot
               (length all-edges) unif-edges 0 bgraph)))))))
+
+;; ============================================================================
+;; 5. Authoritative ICS Prompt-Integrity Folding Admission (`SB-56a`)
+;; ============================================================================
+
+;; True strictly for structured Org documents carrying `:PROPERTIES:` drawers.
+(def (ics-explicit-org-properties-doc? (text : :string)) => :boolean
+  (and (or (and (fx>= (string-length text) 2) (string=? (substring text 0 2) "* "))
+           (let ((p (str-find-sub text "\n* "))) (and (fixnum? p) (fx>= p 0))))
+       (let ((d (str-find-sub text ":PROPERTIES:"))) (and (fixnum? d) (fx>= d 0)))))
+
+;; Authoritative ICS folding admission (`RED-NEG-SB-67`):
+;;   - Never slice or mutate `assistant` turns into synthetic stubs;
+;;   - Plain-text turns inside physical KV `focal-budget` pass through 100% verbatim;
+;;   - Fold strictly on physical overflow (`total-est > focal-budget`) or explicit
+;;     oversized Org `:PROPERTIES:` documents (`turn-est > fold-thresh`).
+(def (ics-turn-needs-folding?
+       (role : :string) (body : :string) (turn-est : :fixnum)
+       (total-est : :fixnum) (focal-budget : :fixnum) (fold-thresh : :fixnum)) => :boolean
+  (and (fx> turn-est fold-thresh)
+       (not (string=? role "assistant"))
+       (or (fx> total-est focal-budget)
+           (ics-explicit-org-properties-doc? body))))
+
+;; Format coalesced folded range without leaking noisy internal IDs (`L1`/`t0-s29`)
+;; into plain-text LLM prose (`RED-NEG-SB-67`).
+(def (ics-format-omitted-range-stub
+       (first-id : :string) (last-id : :string) (count : :fixnum) (plain? : :boolean)) => :string
+  (if plain?
+    (string-append "\n[... " (number->string count) " earlier passages omitted ...]\n")
+    (string-append "* [Folded L1 Range " first-id ".." last-id " ("
+                   (number->string count) " sections archived in EMUU-KV)]\n")))

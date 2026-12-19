@@ -78,7 +78,7 @@
                  mimo-coalescer-prewarm-tapes!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-layers
-                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap
                  pre-wired-slab-layer pre-wired-slab-layer-router-end
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
@@ -325,7 +325,7 @@
                       (for-each
                         (lambda (spec)
                           (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                        '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
+                        '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                     '(0 256 1088))
                   ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`)
                   (when (oopp-prefill-enabled?)
@@ -339,7 +339,7 @@
                               (for-each
                                 (lambda (spec)
                                   (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
-                                '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
+                                '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                             '(0 256 1088)))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
                   ;; Recurrent GDN speculative verify/commit closure (`RED-NEG-PRDV-61A`):
@@ -368,16 +368,18 @@
                             (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
                       (set! (gpu-program-wave-save-recur-in? prog) #f)
                       (set! (gpu-program-wave-gdn-readonly? prog) 0)))
-                  ;; Prefill chunk widths (`lm-last? = #f`) up to `tok-cap` (`16..2048`) plus
-                  ;; compile-only tail-chunk closure (`lm-last? = #t` at `pos in {0, 256}`)
-                  (for-each
-                    (lambda (pb)
-                      (when (fx<= pb tok-cap)
-                        (compile-inram-spec! pb #f #f 0)
-                        (when (fx<= pb 1024)
-                          (compile-inram-spec! pb #f #t 0)
-                          (compile-inram-spec! pb #f #t 256))))
-                    '(16 32 64 128 256 512 1024 2048))
+                  ;; Prefill chunk widths (`lm-last? = #f`) up to `gg-cap` (`1..gg-cap`, capped by
+                  ;; Grouped-GEMM `moe-tmp` scratch ceiling so `B=2048` never falls back to GEMV)
+                  ;; plus compile-only tail-chunk closure (`lm-last? = #t` at `pos in {0, 256}`)
+                  (let ((gg-cap (fxmin tok-cap (pre-wired-expert-slab-driver-gg-batch-cap drv))))
+                    (for-each
+                      (lambda (pb)
+                        (when (fx<= pb gg-cap)
+                          (compile-inram-spec! pb #f #f 0)
+                          (when (and (fx>= pb 16) (fx<= pb 1024))
+                            (compile-inram-spec! pb #f #t 0)
+                            (compile-inram-spec! pb #f #t 256))))
+                      '(1 2 4 8 16 32 64 128 256 512 1024 2048)))
                   ;; O(1) bijective `stage-slot = 0 -> 1` handle-rebind clone for BOTH interior
                   ;; (`run-lm? = #f`) and prefill tail (`run-lm? = #t`, `B >= 16`) chunks (`RED-NEG-PRDV-65A`):
                   ;; eliminates `(nLayers + 1)` Turn-0 double-buffered prefill misses in ~1 ms!

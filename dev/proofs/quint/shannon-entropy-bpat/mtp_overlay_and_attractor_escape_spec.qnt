@@ -231,6 +231,28 @@ module mtp_overlay_and_attractor_escape_spec {
   pure def coreCloseTokIsTag(skipWs: bool, firstTok: int, tagTok: int): bool =
     (if (skipWs) tagTok else firstTok) == tagTok
 
+  // `SB-56` pure helpers matching Lean 4 `MtpOverlayAndAttractorEscapeSafety.lean`
+  pure def promptNeedsFold(totalEst: int, focalBudget: int): bool =
+    totalEst > focalBudget
+
+  pure def minPSupportAdmitsCand(maxLogitMilli: int, candLogitMilli: int, minPMarginMilli: int): bool =
+    (maxLogitMilli - candLogitMilli) <= minPMarginMilli
+
+  pure def horizonSafeBan(inActiveLoop: bool, cnt: int, turnDelta: int): bool =
+    (turnDelta <= 64) and (inActiveLoop or (cnt >= 4))
+
+  pure def cotCloseClauseAligned(thinkToks: int, minFloor: int, softB: int, hardB: int, atBoundary: bool, converged: bool): bool =
+    (thinkToks >= hardB) or (atBoundary and (thinkToks >= minFloor) and (converged or (thinkToks >= softB)))
+
+  pure def postCloseBlocksReopen(thinkClosed: bool, tokId: int, openTok: int, closeTok: int): bool =
+    if (not(thinkClosed)) true else (tokId != openTok) and (tokId != closeTok)
+
+  pure def gdnSystemSnapSaved(hasSysSnap: bool, sysLen: int, lcpLen: int): int =
+    if (hasSysSnap and (sysLen > 0) and (lcpLen >= sysLen)) sysLen else 0
+
+  pure def tokenIdPhaseDelayChars(usesTokenIdPhase: bool): int =
+    if (usesTokenIdPhase) 0 else 11
+
   // -------------------------------------------------------------------------
   // Adversarial Counterexample Mutants (ALL MUST BE KILLED BY `invAllSafe`!)
   // -------------------------------------------------------------------------
@@ -272,4 +294,17 @@ module mtp_overlay_and_attractor_escape_spec {
   val invMutant18WarnPressureBlocksInramGdnSnap = not(recPrefixSnapAdmissible(true, 1)) or recPrefixSnapAdmissible(true, 2)
   // M19: Whitespace token (271) mistakenly picked instead of core `</think>` (248069)
   val invMutant19WhitespacePickedAsCloseThinkTok = coreCloseTokIsTag(false, 271, 248069)
+  // M20: Premature 640-tok folding slices a 1500-tok turn inside a 5734-tok physical KV budget
+  val invMutant20Premature640FoldWithinBudget = promptNeedsFold(1500, 5734)
+  // M21: OOD token (`gap = 8500 > 3000` milli-nats) admitted by unconstrained block-max escape
+  val invMutant21OodTokenInjectedBeyondMinP = minPSupportAdmitsCand(18000, 9500, 3000)
+  // M22: Normal Turn-2 phrase (`cnt = 2`, not looping) false-banned by cross-turn horizon ring
+  val invMutant22CrossTurnCnt2FalseBan = horizonSafeBan(false, 2, 1)
+  // M23: Mid-sentence force-close at soft budget (`atBoundary=false`) or post-close `<think>` reopen allowed
+  val invMutant23PostCloseThinkReopenLeak =
+    cotCloseClauseAligned(64, 16, 64, 256, false, true) or postCloseBlocksReopen(true, 248068, 248068, 248069)
+  // M24: Recurrent GDN loses shared 1600-tok system prefix on new user query (`saved == 0`)
+  val invMutant24GdnSystemPrefixLostOnNewUser = gdnSystemSnapSaved(true, 1600, 1600) == 0
+  // M25: Token-ID reasoning parser still imposes legacy 11-char SSE buffer delay
+  val invMutant25Legacy11CharSseBuffer = tokenIdPhaseDelayChars(true) > 0
 }

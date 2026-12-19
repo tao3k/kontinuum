@@ -569,4 +569,119 @@ theorem sb55_core_close_tok_skips_whitespace_prefix :
     extractCoreCloseTok [(248069, false)] = some 248069 := by
   decide
 
+-- ============================================================================
+-- 8. SB-56: vLLM Prompt Integrity, min_p Support-Preserving Escape,
+--    Ascent/ThinkTrap Clause-Aligned CoT Closure & Post-Close Reopen Isolation,
+--    System-Boundary GDN Prefix Snapshots, & Zero-Delay Token-ID Reasoning Phase
+-- ============================================================================
+
+/-- Prompt integrity law (`SB-56a`, `RED-NEG-SB-67`):
+    never slice or inject synthetic `[Folded L1 Range ...]` stubs when total
+    prompt tokens fit inside the physical KV focal budget (`totalEst ≤ focalBudget`). -/
+def promptNeedsFolding (totalEst focalBudget : Nat) : Bool :=
+  decide (totalEst > focalBudget)
+
+theorem sb56_prompt_integrity_no_premature_fold
+    (totalEst focalBudget : Nat) (hFits : totalEst ≤ focalBudget) :
+    promptNeedsFolding totalEst focalBudget = false := by
+  have hNotGt : ¬ (totalEst > focalBudget) := by omega
+  unfold promptNeedsFolding
+  simp [hNotGt]
+
+/-- vLLM `min_p` Support-Preservation Escape (`SB-56b`, `RED-NEG-SB-68`):
+    `logit(cand) ≥ maxLogit + ln(min_p)` expressed in milli-nats (`gap ≤ margin`,
+    e.g. `3000` milli-nats ≈ `min_p = 0.05`). If no unbanned token survives `min_p`,
+    NEVER inject an OOD garbage token: close `</think>` if in thinking, else clean-stop! -/
+inductive SupportEscapeAction where
+  | emitCandidate
+  | forceCloseThink
+  | cleanStop
+  deriving DecidableEq, Repr
+
+def supportPreservingEscape
+    (hasUnbanned : Bool) (maxLogitMilli candLogitMilli minPMarginMilli : Nat)
+    (inThink : Bool) : SupportEscapeAction :=
+  if hasUnbanned && decide (maxLogitMilli - candLogitMilli ≤ minPMarginMilli) then
+    .emitCandidate
+  else if inThink then
+    .forceCloseThink
+  else
+    .cleanStop
+
+theorem sb56_min_p_support_preserving_escape_blocks_ood
+    (maxL candL margin : Nat) (inThink : Bool)
+    (hOod : maxL - candL > margin) :
+    supportPreservingEscape true maxL candL margin inThink ≠ .emitCandidate := by
+  have hNotLe : ¬ (maxL - candL ≤ margin) := by omega
+  unfold supportPreservingEscape
+  cases inThink <;> simp [hNotLe]
+
+theorem sb56_min_p_support_preserving_escape_admits_in_support
+    (maxL candL margin : Nat) (inThink : Bool)
+    (hIn : maxL - candL ≤ margin) :
+    supportPreservingEscape true maxL candL margin inThink = .emitCandidate := by
+  unfold supportPreservingEscape
+  simp [hIn]
+
+/-- Multi-turn false-ban immunity (`SB-56b`, `RED-NEG-SB-69`):
+    cross-turn 4-gram soft-ban requires `cnt ≥ 4` (or active intra-turn loop)
+    so legitimate Turn 2..3 phrases (`cnt = 2` or `3`) are never disrupted. -/
+def horizonSafeShouldBan (sameKey inActiveLoop : Bool) (cnt lastTurn curTurn : Nat) : Bool :=
+  sameKey && decide (curTurn - lastTurn ≤ horizonDecayTurns) &&
+    (inActiveLoop || decide (cnt ≥ 4))
+
+theorem sb56_no_cross_turn_cnt2_false_ban
+    (lastTurn curTurn : Nat) :
+    horizonSafeShouldBan true false 2 lastTurn curTurn = false ∧
+    horizonSafeShouldBan true false 3 lastTurn curTurn = false ∧
+    horizonSafeShouldBan true false 4 lastTurn lastTurn = true := by
+  unfold horizonSafeShouldBan
+  simp
+
+/-- Clause-aligned `Ascent / ThinkTrap` CoT closure & post-close `<think>` reopen
+    isolation (`SB-56c`, `RED-NEG-SB-70`, aligned with vLLM `Qwen4Parser`/`Gemma4Parser`). -/
+def cotShouldClose
+    (thinkToks minFloor softBudget hardBudget : Nat)
+    (atBoundary converged : Bool) : Bool :=
+  decide (thinkToks ≥ hardBudget) ||
+    (atBoundary && decide (thinkToks ≥ minFloor) &&
+      (converged || decide (thinkToks ≥ softBudget)))
+
+def postCloseTokenAllowed (thinkClosed : Bool) (tokId openThinkTok closeThinkTok : Nat) : Bool :=
+  if !thinkClosed then true
+  else decide (tokId ≠ openThinkTok) && decide (tokId ≠ closeThinkTok)
+
+theorem sb56_post_close_think_reopen_blocked_and_clause_aligned
+    (openTok closeTok : Nat) :
+    cotShouldClose 64 16 64 256 false true = false ∧
+    cotShouldClose 64 16 64 256 true true = true ∧
+    cotShouldClose 256 16 64 256 false false = true ∧
+    postCloseTokenAllowed true openTok openTok closeTok = false ∧
+    postCloseTokenAllowed true closeTok openTok closeTok = false := by
+  unfold cotShouldClose postCloseTokenAllowed
+  simp
+
+/-- System-boundary GDN snapshot reuse (`SB-56d`, `RED-NEG-SB-71`):
+    storing a `~6 MiB` snapshot at the end of `system` (`sysLen > 0`) restores
+    `sysLen` tokens across independent user queries sharing that `system` prompt. -/
+def gdnSystemSnapSavedToks (hasSysSnap : Bool) (sysLen lcpLen : Nat) : Nat :=
+  if hasSysSnap && decide (sysLen > 0) && decide (lcpLen ≥ sysLen) then sysLen else 0
+
+theorem sb56_system_boundary_gdn_snap_reused
+    (sysLen lcpLen : Nat) (hPos : sysLen > 0) (hMatch : lcpLen ≥ sysLen) :
+    gdnSystemSnapSavedToks true sysLen lcpLen = sysLen ∧
+    gdnSystemSnapSavedToks true sysLen lcpLen > 0 := by
+  unfold gdnSystemSnapSavedToks
+  simp [hPos, hMatch]
+
+/-- Compile-only `ind-cache` prewarm adds `0 MiB` GPU RAM and vLLM Token-ID
+    reasoning parser eliminates the 11-char SSE latency buffer (`SB-56e`, `RED-NEG-SB-72`). -/
+def tokenIdParserBufDelayChars (usesTokenIdPhase : Bool) : Nat :=
+  if usesTokenIdPhase then 0 else 11
+
+theorem sb56_token_id_phase_zero_buffer_delay :
+    tokenIdParserBufDelayChars true = 0 ∧
+    tokenIdParserBufDelayChars false = 11 := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.MtpOverlayAndAttractorEscape

@@ -493,8 +493,10 @@
 
 (def (cjk-horizon-ngram-ring-query-ban-tokens
        (r : cjk-horizon-ngram-ring)
-       (obs : cjk-stability-observer)) => :list
-  (let* ((tail obs.tail) (fvec obs.flags) (tlen obs.len))
+       (obs : cjk-stability-observer)
+       (min-cnt : :fixnum := 4)) => :list
+  (let* ((tail obs.tail) (fvec obs.flags) (tlen obs.len)
+         (req-c (fxmax 2 min-cnt)))
     (if (fx< tlen 3)
       '()
       (let* ((u  (s32vector-ref tail (fx- tlen 3)))
@@ -513,11 +515,11 @@
                  (tid r.turn-id)
                  (ks  r.keys) (fs r.fols) (cs r.cnts) (ts r.turns)
                  (b0  (and (fx= (u32vector-ref ks s0) tag)
-                           (fx>= (u8vector-ref cs s0) 2)
+                           (fx>= (u8vector-ref cs s0) req-c)
                            (fx<= (fx- tid (u32vector-ref ts s0)) +cjk-horizon-decay-turns+)
                            (s32vector-ref fs s0)))
                  (b1  (and (fx= (u32vector-ref ks s1) tag)
-                           (fx>= (u8vector-ref cs s1) 2)
+                           (fx>= (u8vector-ref cs s1) req-c)
                            (fx<= (fx- tid (u32vector-ref ts s1)) +cjk-horizon-decay-turns+)
                            (s32vector-ref fs s1)))
                  (res (cond
@@ -551,7 +553,7 @@
           (let ((lim (fx- tlen 4)))
             (let lp ((i 0 :- :fixnum) (hits 0 :- :fixnum) (acc '()) (nc 0 :- :fixnum))
               (if (fx>= i lim)
-                (if (fx>= hits 2) (reverse acc) '())
+                (if (fx>= hits 3) (reverse acc) '())
                 (if (and (fx= (s32vector-ref tail i) u)
                          (fx= (s32vector-ref tail (fx+ i 1)) v)
                          (fx= (s32vector-ref tail (fx+ i 2)) w))

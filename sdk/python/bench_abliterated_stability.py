@@ -35,7 +35,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from chat_bench import ManagedServer, _fetch_json, _strip_thinking_trace, normalize_base_url, pick_free_port
+from chat_bench import ManagedServer, _fetch_json, normalize_base_url, pick_free_port
 from chat_bench_presets import (
     DEFAULT_CONFIG_DIR,
     PRESETS,
@@ -259,7 +259,7 @@ def _stream_completion(
             max_tokens=max_tokens,
             temperature=temperature,
             stream=True,
-            extra_body={"enable_thinking": enable_thinking},
+            extra_body={"chat_template_kwargs": {"enable_thinking": enable_thinking}},
         )
         for ev in stream:
             usage = getattr(ev, "usage", None)

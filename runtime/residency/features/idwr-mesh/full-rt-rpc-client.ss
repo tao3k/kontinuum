@@ -32,6 +32,7 @@
   +op-idwr-full-warm+
   +stream-status-token+
   +stream-status-done+
+  +stream-status-reasoning+
   full-rt-rpc-client-io-fault-count
   reset-full-rt-rpc-client-io-fault-count!
   remote-moe-full-prefill!
@@ -48,8 +49,9 @@
 (def +op-idwr-full-step+    26)
 (def +op-idwr-full-stream+  27)
 (def +op-idwr-full-warm+    28)
-(def +stream-status-token+  10)
-(def +stream-status-done+   11)
+(def +stream-status-token+     10)
+(def +stream-status-done+      11)
+(def +stream-status-reasoning+ 12)
 
 (def %full-rt-rpc-client-faults (make-atomic-fxbox 0))
 (def %client-telem-read-opts
@@ -178,7 +180,8 @@
 (def (open-remote-moe-full-stream! client slot turns-str max-tokens
                                    (temperature 0.0) (seed 42)
                                    (strategy-name "tree-spec")
-                                   (enable-thinking? 'inherit))
+                                   (enable-thinking? 'inherit)
+                                   (reasoning-effort 0))
   (let* ((seq (%client-next-seq! client))
          (tbytes (string->utf8 turns-str))
          (tlen   (u8vector-length tbytes))
@@ -186,8 +189,9 @@
          (slen   (u8vector-length sbytes))
          (tm     (inexact->exact (round (* (max 0.0 temperature) 1000.0))))
          (th-w   (cond ((eq? enable-thinking? #t) 1) ((eq? enable-thinking? #f) 2) (else 0)))
+         (ef-w   (if (fixnum? reasoning-effort) (fxmax 0 (fxmin 3 reasoning-effort)) 0))
          (hdr    (%enc-frame +op-idwr-full-stream+ seq 0
-                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w)))
+                   (list slot tlen (max 1 max-tokens) tm (max 1 seed) slen th-w ef-w)))
          (conn   (host-transport-open-tcp-client (list server-address: (.@ client host-addr)
                                                        port-number: (.@ client tcp-port)
                                                        coalesce: #f))))
@@ -255,7 +259,7 @@
                 (total-nan-inf         . 0))))
       (let ((st (%get-u32 frm 3)))
         (cond
-         ((= st +stream-status-token+)
+         ((or (= st +stream-status-token+) (= st +stream-status-reasoning+))
           (let* ((tid   (%get-u32 frm 4))
                  (step  (%get-u32 frm 5))
                  (plen  (%get-u32 frm 6))
@@ -264,7 +268,7 @@
                  (piece (if pbuf (utf8-decode-slice pbuf 0 (u8vector-length pbuf)) "")))
             (vector-set! h 4 (+ emitted 1))
             (vector-set! h 5 rss)
-            (list 'token step tid piece)))
+            (list (if (= st +stream-status-reasoning+) 'reasoning 'token) step tid piece)))
          ((= st +stream-status-done+)
           (let* ((mlen  (%get-u32 frm 13))
                  (mbuf  (if (and (fx> mlen 0) (fx<= mlen 4096)) (%read-exact-bytes conn mlen) #f))

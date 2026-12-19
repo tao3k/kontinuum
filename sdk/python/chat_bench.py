@@ -81,15 +81,6 @@ def _char_display_width(ch: str) -> int:
     return 2 if w in ("W", "F") else 1
 
 
-def _strip_thinking_trace(text: str) -> str:
-    """Remove Gemma-4 `<channel|>` or Qwen-4 `</think>` reasoning prefix before storing turn history."""
-    for marker in ("<channel|>", "</think>"):
-        idx = text.find(marker)
-        if idx >= 0:
-            return text[idx + len(marker):].lstrip("\r\n ")
-    return text
-
-
 def _format_paste_pill(idx: int, text: str) -> str:
     n_chars = len(text)
     n_lines = text.count("\n") + 1
@@ -751,13 +742,12 @@ class _TtftWaitIndicator:
 
 
 class _ThinkingStreamRenderer:
-    """Renders thinking segments (`</think>` / `<channel|>`) with clear visual separation."""
+    """Renders standard OpenAI `reasoning_content` and `content` deltas with clear visual separation."""
 
     def __init__(self, thinking_enabled: bool) -> None:
-        self._in_think = thinking_enabled
+        self._in_think = False
         self._started = False
         self._is_tty = sys.stdout.isatty()
-        self._pending = ""
 
     def emit_reasoning(self, chunk: str) -> None:
         if not chunk:
@@ -776,9 +766,6 @@ class _ThinkingStreamRenderer:
         if not chunk:
             return
         if self._started and self._in_think:
-            if self._pending:
-                sys.stdout.write(self._pending)
-                self._pending = ""
             sys.stdout.write("\n[/Thinking]\033[0m\n" if self._is_tty else "\n[/Thinking]\n")
             self._in_think = False
         elif not self._started:
@@ -787,50 +774,13 @@ class _ThinkingStreamRenderer:
         sys.stdout.write(chunk)
         sys.stdout.flush()
 
-    def emit(self, chunk: str) -> None:
-        if not chunk:
-            return
-        if not self._started:
-            self._started = True
-            if self._in_think:
-                sys.stdout.write("\033[2m[Thinking]\n" if self._is_tty else "[Thinking]\n")
-        if not self._in_think:
-            sys.stdout.write(chunk)
-            sys.stdout.flush()
-            return
-        buf = self._pending + chunk
-        for marker in ("</think>", "<channel|>"):
-            idx = buf.find(marker)
-            if idx >= 0:
-                before = buf[:idx]
-                after = buf[idx + len(marker):].lstrip("\r\n")
-                if before:
-                    sys.stdout.write(before)
-                sys.stdout.write("\n[/Thinking]\033[0m\n" if self._is_tty else "\n[/Thinking]\n")
-                self._in_think = False
-                self._pending = ""
-                if after:
-                    sys.stdout.write(after)
-                sys.stdout.flush()
-                return
-        keep = min(len(buf), 12)
-        flush_part = buf[:-keep] if len(buf) > keep else ""
-        self._pending = buf[len(flush_part):]
-        if flush_part:
-            sys.stdout.write(flush_part)
-            sys.stdout.flush()
-
     def finish(self) -> None:
-        if self._pending:
-            sys.stdout.write(self._pending)
-            self._pending = ""
         if self._started and self._in_think:
             sys.stdout.write("\n[/Thinking]\033[0m" if self._is_tty else "\n[/Thinking]")
             self._in_think = False
         sys.stdout.flush()
 
     def abort(self) -> None:
-        self._pending = ""
         if self._started and self._in_think:
             sys.stdout.write("\n[/Thinking (aborted)]\033[0m" if self._is_tty else "\n[/Thinking (aborted)]")
             self._in_think = False
@@ -863,7 +813,7 @@ def run_turn(
     exact_usage = False
     finish_reason: Optional[str] = None
     extra_stream: Dict[str, Any] = {"stream_options": {"include_usage": True}} if include_usage_opt else {}
-    eb: Dict[str, Any] = {"enable_thinking": enable_thinking}
+    eb: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": enable_thinking}}
     if decode_strategy:
         eb["decode_strategy"] = decode_strategy
     extra_body: Dict[str, Any] = {"extra_body": eb}
@@ -936,7 +886,7 @@ def run_turn(
                     if getattr(ev.choices[0], "finish_reason", None):
                         finish_reason = ev.choices[0].finish_reason
                     d0 = ev.choices[0].delta
-                    r_chunk = getattr(d0, "reasoning_content", None) or ""
+                    r_chunk = getattr(d0, "reasoning_content", None) or getattr(d0, "reasoning", None) or ""
                     c_chunk = d0.content or ""
                     if r_chunk or c_chunk:
                         if first_tok_t is None:
@@ -947,10 +897,7 @@ def run_turn(
                             renderer.emit_reasoning(r_chunk)
                         if c_chunk:
                             chunks.append(c_chunk)
-                            if r_chunk or not renderer._in_think or ("</think>" not in c_chunk and "<channel|>" not in c_chunk):
-                                renderer.emit_content(c_chunk)
-                            else:
-                                renderer.emit(c_chunk)
+                            renderer.emit_content(c_chunk)
                 pt, ct, ok = _extract_usage(ev)
                 if ok:
                     prompt_toks, comp_toks, exact_usage = pt, ct, True
@@ -968,9 +915,14 @@ def run_turn(
             wait_ind.clear()
             if resp.choices:
                 finish_reason = getattr(resp.choices[0], "finish_reason", None)
-            text = (resp.choices[0].message.content or "") if resp.choices else ""
-            chunks.append(text)
-            renderer.emit(text)
+            msg0 = resp.choices[0].message if resp.choices else None
+            r_text = (getattr(msg0, "reasoning_content", None) or getattr(msg0, "reasoning", None) or "") if msg0 else ""
+            text = (msg0.content or "") if msg0 else ""
+            if r_text:
+                renderer.emit_reasoning(r_text)
+            if text:
+                chunks.append(text)
+                renderer.emit_content(text)
             renderer.finish()
             prompt_toks, comp_toks, exact_usage = _extract_usage(resp)
     except KeyboardInterrupt:
@@ -1356,7 +1308,7 @@ def run_chat_session(
             print("[note] output reached max_tokens; type `/max 4096` (or higher) for longer replies.")
         print()
         if not (args.completions and not is_idwr):
-            messages.append({"role": "assistant", "content": _strip_thinking_trace(reply)})
+            messages.append({"role": "assistant", "content": reply})
         tot_turns += 1
         tot_comp_toks += ct
         tot_wall_s += total_s
@@ -1364,7 +1316,7 @@ def run_chat_session(
         if getattr(args, "debug_stability_log", None):
             try:
                 from bench_abliterated_stability import analyze_repetition as _analyze_rep
-                _ans_clean = _strip_thinking_trace(reply)
+                _ans_clean = reply
                 _loop, _lreason, _d3, _d5, _mrep = _analyze_rep(_ans_clean)
                 _root = base_url[:-3] if base_url.endswith("/v1") else base_url
                 _telem = _fetch_json(f"{_root}/v1/telemetry") or {}

@@ -670,6 +670,66 @@
       "violatedCondition": "wave-session-runner takes (car close-toks) = 271 (newline) instead of core </think> (248069) on Qwen4-35B and re-sets in-think?=#t on post-close pass v2",
       "firstPrinciplesConsequence": "Thinking-saddle collapse emits newline instead of </think> and early newline prematurely clears in-think?",
       "requiredInvariant": "Expose core-close-tok (skipping leading whitespace) from think-oopp and initialize wave-session-runner in-think? from (in-think-phase? tg)"
+    },
+    {
+      "law": "SB-56a",
+      "id": "RED-NEG-SB-67",
+      "quintMutant": "invMutant20Premature640FoldWithinBudget",
+      "name": "Premature 640-Token Folding Injects Synthetic [Folded L1 Range t0-s29..t0-s32] Stubs Into In-Budget Prompts",
+      "observable": "totalEst <= focalBudget implies promptNeedsFolding(totalEst, focalBudget) == false",
+      "violatedCondition": "idwr-context-folding slices any single turn > 640 tokens inside an 8192-token KV ring and injects internal machine IDs (L1, t0-s29..t0-s32, EMUU-KV) into user/assistant turns",
+      "firstPrinciplesConsequence": "Multi-turn abliterated chat echoes synthetic L1-s29-s30-s31-s32 metadata stubs and collapses into gibberish",
+      "requiredInvariant": "Preserve vLLM prompt integrity: never fold turns when totalEst <= focalBudget, never fold recent assistant replies, and never emit internal section IDs into LLM prose"
+    },
+    {
+      "law": "SB-56b",
+      "id": "RED-NEG-SB-68",
+      "quintMutant": "invMutant21OodTokenInjectedBeyondMinP",
+      "name": "Unconstrained Block-Max Attractor Escape Injects OOD Garbage Tokens Outside vLLM min_p Support",
+      "observable": "maxLogitMilli - candLogitMilli > minPMarginMilli implies supportPreservingEscape != emitCandidate",
+      "violatedCondition": "Unbanned LM-head block scan picks low-probability OOD subwords when Rank-1/Rank-2 share a reduction block or high-confidence tokens are banned",
+      "firstPrinciplesConsequence": "Forcing a single OOD token into temp=0.0 greedy KV/GDN state drives the hidden state off-manifold (las-t-t-t-t_f_f_f_f logic collapse)",
+      "requiredInvariant": "Enforce vLLM min_p support floor (logit(cand) >= max_logit + ln(min_p)) on every escape; if no unbanned candidate survives, force-close </think> (in thinking) or clean-stop instead of injecting OOD tokens"
+    },
+    {
+      "law": "SB-56b",
+      "id": "RED-NEG-SB-69",
+      "quintMutant": "invMutant22CrossTurnCnt2FalseBan",
+      "name": "Cross-Turn cnt>=2 Horizon 4-Gram Soft-Ban Disrupts Healthy Multi-Turn Prose & Markdown",
+      "observable": "horizonSafeShouldBan(true, false, 2, t0, t1) == false AND horizonSafeShouldBan(true, false, 3, t0, t1) == false",
+      "violatedCondition": "cjk-horizon-ngram-ring soft-bans normal phrases and Markdown patterns on Turn 2..3 after only 2 occurrences across turns",
+      "firstPrinciplesConsequence": "Healthy Turn 2..3 generations suffer false-positive bans that trigger OOD escapes and shatter coherence",
+      "requiredInvariant": "Require cnt >= 4 (or active intra-turn loop) for horizon bans and never ban structural whitespace/punctuation tokens"
+    },
+    {
+      "law": "SB-56c",
+      "id": "RED-NEG-SB-70",
+      "quintMutant": "invMutant23PostCloseThinkReopenLeak",
+      "name": "Mid-Sentence 64-Token Force-Close Without Post-Close <think> Ban Causes Qwen4-35B CoT Re-Entry & Content Leakage",
+      "observable": "cotShouldClose(64, 16, 64, 256, false, true) == false AND postCloseTokenAllowed(true, openTok, openTok, closeTok) == false",
+      "violatedCondition": "think-oopp hard-chops at token 64 mid-sentence with grounded/boundary hardcoded #f and leaves <think> (248068) unbanned on v2",
+      "firstPrinciplesConsequence": "Qwen4-35B immediately re-opens <think> for 1500+ tokens (~95s/turn) and leaks raw thinking into delta.content",
+      "requiredInvariant": "Wire Temporal Causality / Ascent / ThinkTrap clause-aligned convergence + reasoning_effort budgets + M19 post-close <think> token ban and duplicate </think> absorption (vLLM Qwen4Parser/Gemma4Parser)"
+    },
+    {
+      "law": "SB-56d",
+      "id": "RED-NEG-SB-71",
+      "quintMutant": "invMutant24GdnSystemPrefixLostOnNewUser",
+      "name": "Recurrent GDN Models Lose Shared System Prompt Prefix Across Independent User Queries",
+      "observable": "gdnSystemSnapSavedToks(true, sysLen, lcpLen) == sysLen for lcpLen >= sysLen > 0",
+      "violatedCondition": "span-stream.ss only snapshots GDN state at [system+user1] end, forcing full pos=0 re-prefill (5.66s) whenever user2 replaces user1 under the same system prompt",
+      "firstPrinciplesConsequence": "Qwen4-35B pays 5-6s TTFT on every new case or conversation sharing the same system prompt",
+      "requiredInvariant": "Maintain a dedicated ~6 MiB system-boundary GDN snapshot slot for recurrent models and restore it whenever lcp >= sysLen"
+    },
+    {
+      "law": "SB-56e",
+      "id": "RED-NEG-SB-72",
+      "quintMutant": "invMutant25Legacy11CharSseBuffer",
+      "name": "HTTP SSE Hardcoded Tag String Buffer Delays First Token & Cold ind-cache Causes Turn-1 TTFT Spike",
+      "observable": "tokenIdParserBufDelayChars(true) == 0",
+      "violatedCondition": "http-sse.ss buffers 11 chars scanning hardcoded tag strings instead of token-ID reasoning phase, and /warm leaves inram ind-cache cold",
+      "firstPrinciplesConsequence": "Adds 3-4 token streaming delay plus Turn-1 ind-cache compile overhead",
+      "requiredInvariant": "Emit structured token-ID reasoning phase directly from worker (0-char HTTP buffer) and compile-only prewarm inram ind-cache + stage-slot=1 during /warm"
     }
   ]
 }

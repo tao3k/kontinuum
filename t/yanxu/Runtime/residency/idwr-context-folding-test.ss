@@ -186,7 +186,9 @@
           (let-values (((w1 _f1 _m1) (slot-emmu-org-gql-prepare-turns! st (slot-emmu-encode-turns-wire (list (cons "user" big1))) 8192)))
             (check (fx< (string-length w1) 3500) => #t)
             (check (fx>= (str-find-sub w1 "KONT-10K-NEEDLE-8841") 0) => #t)
-            (check (fx>= (str-find-sub w1 "Folded L1 Range") 0) => #t))
+            (check (fx>= (str-find-sub w1 "earlier passages omitted") 0) => #t)
+            (check (str-find-sub w1 "Folded L1 Range") => #f)
+            (check (str-find-sub w1 "EMUU-KV") => #f))
           ;; Turn 2: Follow-up with thinking trace in Turn 1 assistant reply
           (let-values (((w2 _f2 _m2)
                         (slot-emmu-org-gql-prepare-turns!
@@ -328,4 +330,25 @@
           (let-values (((e2 _f2 _m2) (slot-emmu-org-gql-prepare-turns! st t2 8192)))
             (check (fx>= (str-find-sub e2 "林致远") 0) => #t)
             (check (fx>= (str-find-sub e2 "99.98%") 0) => #t))
+          (finally (slot-emmu-org-gql-close! st)))))
+
+    (test-case "EM-14: [SB-56a] In-budget plain-text multi-turn & assistant turns pass verbatim with zero L1/EMUU-KV leakage"
+      (let* ((st (create-slot-emmu-org-gql-state 64))
+             (user1 (%repeat-str "这是一段完整的中文长篇背景说明，包含人物设定、时间线与关键上下文细节，必须保持原文完整无折叠。\n" 45))
+             (asst1 (%repeat-str "这是第一轮助手生成的详细中文长回复，包含完整分析与段落逻辑，绝不能被切分为L1节点。\n" 35))
+             (wire  (slot-emmu-encode-turns-wire
+                      (list (cons "system" "You are a helpful assistant.")
+                            (cons "user" user1)
+                            (cons "assistant" asst1)
+                            (cons "user" "请继续深入展开第二轮分析。")))))
+        (try
+          (let-values (((eff folded mounted) (slot-emmu-org-gql-prepare-turns! st wire 8192)))
+            (let ((parsed (mg-parse-turns-wire eff)))
+              (check folded => 0)
+              (check mounted => 4)
+              (check (cdr (list-ref parsed 1)) => user1)
+              (check (cdr (list-ref parsed 2)) => asst1)
+              (check (str-find-sub eff "Folded L1 Range") => #f)
+              (check (str-find-sub eff "EMUU-KV") => #f)
+              (check (str-find-sub eff "t0-s") => #f)))
           (finally (slot-emmu-org-gql-close! st)))))))

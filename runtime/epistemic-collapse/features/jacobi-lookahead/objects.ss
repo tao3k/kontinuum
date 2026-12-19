@@ -102,11 +102,17 @@
       (pb-entropy-gov := epistemic-wave-session-entropy-gov)
       (pb-attach-dflash! := pb-session-attach-dflash!)
       (pb-set-escape-directive! :=
-        (lambda (ws ban-toks (ttl 10) (force-tok -1))
+        (lambda (ws ban-toks (ttl 3) (force-tok -1))
           (jacobi-device-set-escape-directive! (epistemic-wave-session-jdrv ws) ban-toks ttl force-tok)))
       (pb-set-soft-ban-toks! :=
         (lambda (ws ban-toks)
           (jacobi-device-set-soft-ban-toks! (epistemic-wave-session-jdrv ws) ban-toks)))
+      (pb-set-post-close-ban-toks! :=
+        (lambda (ws ban-toks)
+          (jacobi-device-set-post-close-ban-toks! (epistemic-wave-session-jdrv ws) ban-toks)))
+      (pb-escape-ood-exhausted? :=
+        (lambda (ws)
+          (jacobi-device-escape-ood-exhausted? (epistemic-wave-session-jdrv ws))))
       (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
