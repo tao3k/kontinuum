@@ -289,14 +289,18 @@
          ;; FP32 MMA accumulators double register-to-SRAM epilogue traffic vs FP16 `half`.
          (fp32-epi-pen (if (and mma? (not fp16?)) c.fp32-epilogue-factor 1.0))
          (t-smooth (* (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))) fp32-epi-pen))
-         ;; Little's Law SRAM occupancy penalty based on resident warps/core (`tgs-core * warps`)
-         ;; rather than raw TG count (so 2x 256t/8-warp TGs = 16 warps/core == 4x 128t/4-warp TGs!).
+         ;; Little's Law SRAM occupancy penalty + 4-warp narrow-BN latency-hiding credit:
+         ;; when a single-weight MMA tile fits `>= 4` TGs/core (`sram <= core-sr / 4`),
+         ;; interleaved warp scheduling hides quantized DRAM fetch stalls (`0.94x`).
          (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
          (warps-core (fx* tgs-core warps))
          (min-warps  (fx* min-tgs 4))
-         (occ-pen    (if (and (fx> sram 0) (fx< warps-core min-warps))
-                       (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core)))
-                       1.0))
+         (occ-pen    (cond
+                       ((and (fx> sram 0) (fx< warps-core min-warps))
+                        (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core))))
+                       ((and mma? (fx= d.staged-weights 1) (fx<= bm 8) (fx>= tgs-core 4))
+                        0.94)
+                       (else 1.0)))
          ;; Dual-weight compact-SRAM occupancy calibration: penalizes wide-SRAM
          ;; legacy BK=32 dual-weight tiles (>25% core SRAM).
          (dual-w-pen
@@ -305,10 +309,18 @@
                     (fx< bk 64))
              1.25
              1.0))
-         ;; Grid-Starvation Law (warp-normalized so 256t 8-warp tiles get full credit).
+         ;; Grid-Starvation & Tail-Wave Quantization Law:
+         ;; accounts for partial final GPU wave idleness `(ceil(tot_tgs / cus) * cus) / tot_tgs`
+         ;; on narrow-batch MMA verify waves (`tot_tgs < 8 * cus`).
          (tot-tgs    (fx* pass-x-i pass-w-i))
          (tot-warps  (fx* tot-tgs warps))
          (need-warps (fx* cus min-warps))
+         (wq-pen     (if (and mma? (fx<= bm 8) (fx>= tot-tgs cus) (fx< tot-tgs (fx* cus 8)))
+                       (let ((nw (%cdiv tot-tgs cus)))
+                         (+ 1.0 (* 0.55 (- (/ (exact->inexact (fx* nw cus))
+                                              (exact->inexact (fxmax 1 tot-tgs)))
+                                           1.0))))
+                       1.0))
          (starv-pen
            (cond
              ((fx< tot-tgs cus)
@@ -317,7 +329,7 @@
               (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-warps tot-warps))
                                 (exact->inexact need-warps)))))
              (else 1.0))))
-    (* t-smooth occ-pen dual-w-pen starv-pen))))
+    (* t-smooth occ-pen dual-w-pen starv-pen wq-pen))))
 
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
 (defstruct %tile-engine-catalog-state
