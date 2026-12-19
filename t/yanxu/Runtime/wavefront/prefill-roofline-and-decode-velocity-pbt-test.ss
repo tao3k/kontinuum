@@ -19,6 +19,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles
+        :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
@@ -358,4 +360,42 @@
         (check (idwr-plan-warm-full-splitk? p-leg #t)   => #t)
         (check (cdr (assq 'aux-drafter-kind sum)) => 'native-blk40-mtp)
         (check (cdr (assq 'prefill-chunk-cap sum)) => 2048)
-        (check (cdr (assq 'warm-full-splitk? sum)) => #t)))))
+        (check (cdr (assq 'warm-full-splitk? sum)) => #t)))
+
+    (test-case "Round-8: OOPP Bin-255 Sink Conservation, HC-GDN Router Exactness, OOPP-Aligned MTP Sync, & In-RAM Decoupling"
+      ;; 1. Exclusive bin-255 sink preservation (`RED-NEG-PRDV-41A`) + AST check
+      (check (oopp-mode0-token-bin #t #t 100) => 255)
+      (check (oopp-mode0-token-bin #f #t 100) => 254)
+      (check (oopp-mode0-token-bin #f #f 255) => 253)
+      (check (oopp-mode0-token-bin #f #f 120) => 120)
+      (let ((ast (emit-oopp-pyramid-conv-tiles-ast MetalTileLowering.)))
+        (check (%sexp-contains? ast '(?: is_sp (u 255) (?: b_pin (u 254) b_bn))) => #t))
+      ;; 2. HC+GDN router exactness decoupling (`RED-NEG-PRDV-42A`)
+      (check (oopp-hc-gdn-router-params-sound? #t 3000 8000 4 8 2) => #f)
+      (check (oopp-hc-gdn-router-params-sound? #t 0 8000 4 8 0) => #f)
+      (check (oopp-hc-gdn-router-params-sound? #t 0 10000 8 8 0) => #t)
+      (check (oopp-hc-gdn-router-params-sound? #f 3000 8000 4 8 2) => #t)
+      ;; 3. OOPP-aligned bounded-tail MTP prefill sync window (`RED-NEG-PRDV-43A`)
+      (check (mtp-oopp-final-lslot #t 1081 320) => 319)
+      (check (mtp-oopp-sync-len #t 1080 1081 320 32) => 32)
+      (check (mtp-oopp-src-off #t 1080 1081 320 32) => 287)
+      (check (< (+ (mtp-oopp-src-off #t 1080 1081 320 32)
+                   (mtp-oopp-sync-len #t 1080 1081 320 32))
+                320) => #t)
+      (check (mtp-oopp-final-lslot #f 1081 320) => 1080)
+      (check (mtp-oopp-sync-len #f 1080 1081 320 32) => 32)
+      ;; 4. Declarative In-RAM slab cert-bridge decoupling & DFlash tau priors (`RED-NEG-PRDV-44A`)
+      (let* ((p-inram (resolve-idwr-runtime-module-plan inram-strided?: #t oopp-enabled?: #t))
+             (p-leg   (resolve-idwr-runtime-module-plan inram-strided?: #f oopp-enabled?: #f))
+             (sum     (idwr-plan->summary-alist p-inram)))
+        (check (idwr-plan-decouple-slab-cert-bridge? p-inram #f 0) => #t)
+        (check (idwr-plan-decouple-slab-cert-bridge? p-inram #t 0) => #f)
+        (check (idwr-plan-decouple-slab-cert-bridge? p-inram #f 2) => #f)
+        (check (idwr-plan-decouple-slab-cert-bridge? p-leg   #f 0) => #f)
+        (check (cdr (assq 'decouple-slab-cert-bridge? sum)) => #t)
+        (check (dflash-init-tau-b2 #t) => 1.25)
+        (check (dflash-init-tau-b4 #t) => 1.70)
+        (check (dflash-init-tau-b8 #t) => 2.40)
+        (check (dflash-init-tau-b2 #f) => 1.55)
+        (check (dflash-init-tau-b4 #f) => 2.05)
+        (check (dflash-init-tau-b8 #f) => 2.70)))))

@@ -114,8 +114,15 @@
              (set! s_max (call max s_max sc)))
            (decl float s_mean (/ s_sum (call float (- hi lo))))
            (decl float b_sc (+ (* (f 0.5) s_mean) (* (f 0.5) s_max)))
-           (decl uint bn (?: b_pin (u 255) (call min (u 253) (call uint (* b_sc (f 253.0))))))
+           (decl uint b_bn (call min (u 253) (call uint (* b_sc (f 253.0)))))
+           ;; Reserve `bin 255` EXCLUSIVELY for actually-pinned tokens (`spine_mask[ot] != 0`)
+           ;; (`oopp_bin255_sink_preservation_and_hc_router_sound`): unpinned boundary neighbors
+           ;; sharing a pinned 32-token block get `bin 254` (keeping Super32 contiguity when
+           ;; budget permits while NEVER inflating `hist[255] > pfloor` or evicting Sinks 0..63!).
            (for (decl uint i lo) (< i hi) (++ i)
+             (decl uint ot (ref (ptr-field oopp orig_idx) i))
+             (decl bool is_sp (!= (ref (ptr-field oopp spine_mask) ot) (u 0)))
+             (decl uint bn (?: is_sp (u 255) (?: b_pin (u 254) b_bn)))
              (set! (ref tok_bin i) (call ushort bn))
              (++ (ref hist bn)))))
         ;; Token-level convergence ranking (`mode = 1`: FFN-local compaction with anti-drift streak)

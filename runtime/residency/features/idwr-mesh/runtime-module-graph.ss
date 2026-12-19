@@ -44,6 +44,7 @@
   idwr-plan-decode-cert-floor-rank
   idwr-plan-legacy-slab-reconcile?
   idwr-plan-warm-full-splitk?
+  idwr-plan-decouple-slab-cert-bridge?
   idwr-plan->summary-alist
   IdwrRuntimeModuleGraph.)
 
@@ -99,7 +100,8 @@
           (prewarm-moe-tmp-batch  ,+feature-opt-prio-derived+ ,moe-tmp-b)
           (prewarm-token-cap      ,+feature-opt-prio-default+ 1024)
           (warm-prime-batch       ,+feature-opt-prio-default+ ,(fxmax 64 min-gg))
-          (warm-full-splitk       ,+feature-opt-prio-derived+ #t))
+          (warm-full-splitk       ,+feature-opt-prio-derived+ #t)
+          (decouple-slab-cert-bridge ,+feature-opt-prio-derived+ #t))
         `((inram-no-legacy-slab
             ,(lambda (p) (not (feature-module-plan-option p 'legacy-slab-reconcile #f)))
             "inram-strided forbids legacy Over-RAM slab reconciliation")))
@@ -263,12 +265,25 @@
   (or allow-sync-pack?
       (and (feature-module-plan-option plan 'warm-full-splitk #f) #t)))
 
+;; Pure Lean-bound In-RAM slab cert-bridge decoupling (`inram_decoupled_slab_bridge_and_dflash_tau_priors_sound`):
+;; In-RAM Strided models hold 100% of experts resident in UMA (0 Tier-2 staging copies);
+;; decoupling `slab-drv-opt` in non-thinking `BoundedKl` mode avoids 20-30x benign prose morphs,
+;; `+35` `ind-cache` misses, and `DFlash` canary starvation while keeping thinking/ZeroUlp coupled.
+(def (idwr-plan-decouple-slab-cert-bridge?
+       (plan : feature-module-plan)
+       (thinking? : :boolean := #f)
+       (caller-floor-rank : :fixnum := 0)) => :boolean
+  (and (feature-module-plan-option plan 'decouple-slab-cert-bridge #f)
+       (not thinking?)
+       (fx= caller-floor-rank 0)))
+
 (def (idwr-plan->summary-alist (plan : feature-module-plan)) => :list
   `((enabled-modules . ,(feature-module-plan-enabled-ids plan))
     (aux-drafter-kind . ,(idwr-plan-aux-drafter-kind plan))
     (prefill-chunk-cap . ,(idwr-plan-prefill-chunk-cap plan))
     (warm-prime-batch . ,(idwr-plan-warm-prime-batch plan))
     (warm-full-splitk? . ,(idwr-plan-warm-full-splitk? plan #f))
+    (decouple-slab-cert-bridge? . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
     (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
     (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))))
 
@@ -286,4 +301,5 @@
   decode-cert-floor-rank: idwr-plan-decode-cert-floor-rank
   legacy-slab-reconcile?: idwr-plan-legacy-slab-reconcile?
   warm-full-splitk?:      idwr-plan-warm-full-splitk?
+  decouple-slab-cert-bridge?: idwr-plan-decouple-slab-cert-bridge?
   plan->summary-alist:    idwr-plan->summary-alist)

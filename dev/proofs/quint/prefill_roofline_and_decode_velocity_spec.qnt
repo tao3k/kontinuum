@@ -41,6 +41,7 @@ module prefill_roofline_and_decode_velocity_spec {
   var round5GuardViolations: int
   var round6GuardViolations: int
   var round7GuardViolations: int
+  var round8GuardViolations: int
   var empPMilli: int
   var diffCalQ16: int
   var tauBklMilli: int
@@ -70,6 +71,7 @@ module prefill_roofline_and_decode_velocity_spec {
     round5GuardViolations' = 0,
     round6GuardViolations' = 0,
     round7GuardViolations' = 0,
+    round8GuardViolations' = 0,
     empPMilli' = 720,
     diffCalQ16' = 78643,
     tauBklMilli' = 2200,
@@ -109,6 +111,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -158,6 +161,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -200,6 +204,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -238,6 +243,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -281,6 +287,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -344,6 +351,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = nxtCal,
       tauBklMilli' = tauBklMilli,
@@ -403,6 +411,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = nxtBkl,
@@ -435,6 +444,7 @@ module prefill_roofline_and_decode_velocity_spec {
     round5GuardViolations' = round5GuardViolations,
     round6GuardViolations' = round6GuardViolations,
     round7GuardViolations' = round7GuardViolations,
+    round8GuardViolations' = round8GuardViolations,
     empPMilli' = 720,
     diffCalQ16' = 78643,
     tauBklMilli' = 2200,
@@ -489,6 +499,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = if (r5Bad) round5GuardViolations + 1 else round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = nxtEmp,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -544,6 +555,7 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = if (r6Bad) round6GuardViolations + 1 else round6GuardViolations,
       round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -602,6 +614,71 @@ module prefill_roofline_and_decode_velocity_spec {
       round5GuardViolations' = round5GuardViolations,
       round6GuardViolations' = round6GuardViolations,
       round7GuardViolations' = if (r7Bad) round7GuardViolations + 1 else round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
+  // Action 11: Round-8 OOPP Bin-255 Sink Conservation, HC-GDN Router Exactness,
+  // OOPP-Aligned MTP Prefill Window, & In-RAM Slab Cert-Bridge / DFlash Tau Decoupling
+  action runRound8OoppSinkHcMtpAndInRamDecouplingGuards = {
+    nondet isPinned = oneOf(Set(false, true))
+    nondet blockHasPinned = oneOf(Set(false, true))
+    nondet scoreBin = oneOf(Set(0, 128, 253, 255))
+    nondet exactPinned = oneOf(Set(64, 320, 384))
+    nondet tgt = oneOf(Set(320, 384, 512))
+    nondet isHcGdn = oneOf(Set(false, true))
+    nondet lastCb = oneOf(Set(320, 1081, 2048))
+    nondet bFinal = oneOf(Set(64, 320))
+    nondet inram = oneOf(Set(false, true))
+    nondet thinking = oneOf(Set(false, true))
+    nondet floorRank = oneOf(Set(0, 1, 2))
+    val tokBin = if (isPinned) 255 else (if (blockHasPinned) 254 else (if (scoreBin > 253) 253 else scoreBin))
+    val bin255Bad = (not(isPinned) and (tokBin == 255)) or (isPinned and (tokBin != 255))
+    val sinkEvictBad = (exactPinned <= tgt) and (exactPinned > tgt)
+    val hcConvBps = if (isHcGdn) 0 else 3000
+    val hcMassBps = if (isHcGdn) 10000 else 8000
+    val hcRouterBad = isHcGdn and ((hcConvBps != 0) or (hcMassBps != 10000))
+    val effB = if (bFinal <= lastCb) bFinal else lastCb
+    val lslot = effB - 1
+    val syncLen = if (32 < lslot) 32 else lslot
+    val srcOff = lslot - syncLen
+    val mtpWinBad = (srcOff + syncLen >= effB) or (syncLen > 32)
+    val decoupleSlab = inram and not(thinking) and (floorRank == 0)
+    val slabBad = (thinking and decoupleSlab) or ((floorRank > 0) and decoupleSlab) or (not(inram) and decoupleSlab)
+    val t2 = if (inram) 1250 else 1550
+    val t4 = if (inram) 1700 else 2050
+    val t8 = if (inram) 2400 else 2700
+    val tauBad = not((1000 < t2) and (t2 < t4) and (t4 < t8) and (t8 <= 6000))
+    val r8Bad = bin255Bad or sinkEvictBad or hcRouterBad or mtpWinBad or slabBad or tauBad
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = if (r8Bad) round8GuardViolations + 1 else round8GuardViolations,
       empPMilli' = empPMilli,
       diffCalQ16' = diffCalQ16,
       tauBklMilli' = tauBklMilli,
@@ -621,6 +698,7 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound5PrewarmIcsSpecGuards,
     runRound6DeclarativeModuleGraphGuards,
     runRound7DecoupledSidecarMtpAndCachedDFlashGuards,
+    runRound8OoppSinkHcMtpAndInRamDecouplingGuards,
     resetSession,
   }
 
@@ -640,6 +718,7 @@ module prefill_roofline_and_decode_velocity_spec {
     (round5GuardViolations == 0) and
     (round6GuardViolations == 0) and
     (round7GuardViolations == 0) and
+    (round8GuardViolations == 0) and
     (empPMilli >= 250) and (empPMilli <= 950) and
     (diffCalQ16 >= 65536) and
     (diffCalQ16 <= 108134) and

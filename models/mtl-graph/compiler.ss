@@ -350,8 +350,8 @@
                   (emmu-shortlist-seed-ranked-core! sl-st decode-tok-fn 0.58 0.28 eos-ids)
                   (atomic-box-set! sl-ready-box #t)
                   (sync-sl! '())))
-              ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot]) -> warm blk.40 Prompt KV (B=1 Q5_K, run_lm=0)!
-              (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1))
+              ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot] [src-off]) -> warm blk.40 Prompt KV!
+              (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1) (src-off 0))
                 (when (and (> n-toks 0) (*mtp-prompt-kv-enabled*))
                   (let lp ((off 0))
                     (when (< off n-toks)
@@ -359,7 +359,7 @@
                         (when (< (+ p0 3) max-seq-len)
                           (s32vector-set! tok1-s32 0 (s32vector-ref next-toks-s32 off))
                           (gpu-prog-set-pos! mg p0)
-                          (mg-copy-buf! main-g main-b-h4 (* off CH-bytes) mg b-h4-in 0 CH-bytes)
+                          (mg-copy-buf! main-g main-b-h4 (* (+ src-off off) CH-bytes) mg b-h4-in 0 CH-bytes)
                           (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
                                  (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 p0 0 0) -1))
                                  (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))

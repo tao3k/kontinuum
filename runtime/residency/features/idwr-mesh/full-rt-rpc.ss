@@ -737,7 +737,11 @@
                                             (dec-rk (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0))
                                             (dec-fl (rk->c dec-rk))
                                             (_sync  (when (and pdrv-d (not think-val)) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
-                                            (pdrv-cb (and pdrv-d (or wide-uma? (fx>= dec-rk0 1)) pdrv-d))
+                                            (splan   (resolve-idwr-runtime-module-plan
+                                                       inram-strided?: (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t)
+                                                       oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
+                                            (dec-sl? (idwr-plan-decouple-slab-cert-bridge? splan think-val dec-rk0))
+                                            (pdrv-cb (and (not dec-sl?) pdrv-d (or wide-uma? (fx>= dec-rk0 1)) pdrv-d))
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))

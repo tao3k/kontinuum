@@ -266,6 +266,30 @@
       "target": "runtime/residency/features/idwr-mesh/full-rt-rpc.ss",
       "theorem": "inram_warm_full_splitk_and_hook_order_closure_sound",
       "description": "Coupling slot-prewarm-zero-recompile-tapes! full-splitk? to dense allow-sync-pack? (#f on MoE) and lazily attaching ExactBitplaneLmHeadPruner after /warm leaves pos0=1088 Split-K and shortlist-tagged decode tapes cold on Turn-1 4K (135 misses, +680 ms); decoupling full-splitk? for In-RAM MoE and ensuring hooks/pruner attach before final tape prewarm closes the Turn-1 4K gap."
+    },
+    {
+      "id": "RED-NEG-PRDV-41A",
+      "target": "kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles.ss",
+      "theorem": "oopp_bin255_sink_preservation_and_hc_router_sound",
+      "description": "Promoting all 32 tokens of any block touching spine_mask!=0 into bin 255 inflates hist[255] above pfloor whenever (cb - n_tail) % 32 != 0 (e.g., 344 > 320), causing rightmost tie-break (ties >= tie_skip) to evict Attention Sinks 0..23 on both Qwen4-35B and Gemma4-26B; reserving bin 255 exclusively for spine_mask!=0 and demoting unpinned boundary neighbors to bin 254 guarantees zero Attention Sink evictions."
+    },
+    {
+      "id": "RED-NEG-PRDV-42A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "oopp_bin255_sink_preservation_and_hc_router_sound",
+      "description": "Applying pyramid-moe convergence depth-skip (conv_tau=0.30, allow_skip=1) and non-Spine router mass pruning (mass_thresh=0.80, k_floor=4) to 4-stream Hyper-Connections + recurrent GDN (pyramid-hc-gdn-moe) corrupts HC residual norms and recurrent state S_l into gibberish; decoupling pyramid-hc-gdn-moe to exact full-K routing (conv_bps=0, mass_bps=10000, k_floor=8, max_streak=0) restores 100% coherence while retaining full pyramidal compaction speed."
+    },
+    {
+      "id": "RED-NEG-PRDV-43A",
+      "target": "models/mtl-graph/dsl.ss",
+      "theorem": "mtp_prefill_oopp_compacted_window_sound",
+      "description": "Syncing native blk.N MTP KV over all lastCb uncompacted rows after an OOPP-compacted prefill wave wastes +1.6s of synchronous B=1 loops on TTFT, reads stale pre-compaction Layer-3 hidden states at rows >= bFinal, and sets last-slot=lastCb-1 instead of bFinal-1; bounding MTP prefill sync to the trailing <= 32 contiguous compacted tail rows ending at bFinal-1 cuts sync latency 80x and guarantees exact Layer-39 hidden states."
+    },
+    {
+      "id": "RED-NEG-PRDV-44A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "inram_decoupled_slab_bridge_and_dflash_tau_priors_sound",
+      "description": "Coupling In-RAM Strided slab-drv-opt into EntropyCertificateBridge during non-thinking BoundedKl prose causes 20-30x benign morphs, +35 ind-cache misses, and DFlash canary starvation (35.3 vs 57.9 tok/s), while legacy Over-RAM DFlash tau priors (1.55/2.05/2.70) cold-starve In-RAM B=2..4 proposals (36.7 vs 45.3 tok/s); declaratively decoupling both via inram-strided module options unlocks multiplicative decode velocity while preserving exact protected-span guards."
     }
   ]
 }

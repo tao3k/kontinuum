@@ -47,6 +47,8 @@
   current-oopp-active-tail-cap
   with-six-law-oopp-context
   oopp-hc-gdn-moe-pyramid-admissible?
+  oopp-mode0-token-bin
+  oopp-hc-gdn-router-params-sound?
   (struct-out oopp-layer-desc)
   (struct-out oopp-graph-meta)
   (struct-out oopp-wave-plan)
@@ -92,6 +94,21 @@
        (fx>= nl 4)
        (fx> warmup first-attn-l)
        (fx< warmup nl)))
+
+;; Pure Lean-bound bin assignment mirror (`oopp_bin255_sink_preservation_and_hc_router_sound`):
+;; bin 255 is strictly exclusive to pinned tokens; unpinned boundary neighbors get bin 254.
+(def (oopp-mode0-token-bin (is-pinned? : :boolean) (block-has-pinned? : :boolean) (score-bin : :fixnum)) => :fixnum
+  (cond (is-pinned? 255)
+        (block-has-pinned? 254)
+        (else (fxmin 253 (fxmax 0 score-bin)))))
+
+;; Pure Lean-bound HC+GDN router exactness guard: 4-stream Hyper-Connections + recurrent GDN
+;; decouples from MoE depth-skip and router-mass dropping (`conv=0, mass=10000, k=topK, streak=0`).
+(def (oopp-hc-gdn-router-params-sound?
+       (is-hc-gdn? : :boolean) (conv-bps : :fixnum) (mass-bps : :fixnum)
+       (k-floor : :fixnum) (top-k : :fixnum) (max-streak : :fixnum)) => :boolean
+  (or (not is-hc-gdn?)
+      (and (fx= conv-bps 0) (fx= mass-bps 10000) (fx= k-floor top-k) (fx= max-streak 0))))
 
 (def (with-six-law-oopp-context thunk
        verify-track:         (trk +six-law-track-flat-strict-zero-ulp+)
@@ -470,15 +487,18 @@
                                 (use-bulk? 14)
                                 (py-moe? 24)
                                 (else 24)))
-             (def-stk     (if (or py-moe? py-hc?) 2 1))
+             (def-stk     (if py-moe? 2 (if py-hc? 0 1)))
              (pol         (if use-bulk? BulkWavePyramidPolicy. ConvergenceNoveltyPyramidPolicy.))
              (min-ret     (if use-bulk? 625 2500))
              (warmup      (min (- nl 1) (%clamp-int def-warm 1 8)))
              (ret-bps     (%clamp-int def-ret min-ret 10000))
-             (conv-bps    (%clamp-int (if use-bulk? 3500 3000) 0 5000))
-             (mass-bps    (%clamp-int 8000 8000 10000))
-             (max-streak  (%clamp-int def-stk 1 3))
-             (k-floor     (%clamp-int 4 4 8))
+             ;; `oopp_bin255_sink_preservation_and_hc_router_sound`: decouple 4-stream HC +
+             ;; recurrent GDN (`pyramid-hc-gdn-moe`) from MoE depth-skip & router-mass dropping
+             ;; so HC residual norms and recurrent GDN state `S_l` stay strictly exact.
+             (conv-bps    (if py-hc? 0 (%clamp-int (if use-bulk? 3500 3000) 0 5000)))
+             (mass-bps    (if py-hc? 10000 (%clamp-int 8000 8000 10000)))
+             (max-streak  (if py-hc? 0 (%clamp-int def-stk 1 3)))
+             (k-floor     (if py-hc? 8 (%clamp-int 4 4 8)))
              (align-q     (if use-bulk? 32 64))
              (plat-pct    (%clamp-int def-plat 12 100))
              (plat-end    (max (+ warmup 1) (min nl (quotient (* nl plat-pct) 100))))
@@ -619,11 +639,8 @@
                                            `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8))
                                            `((3 ,H))))
                (unless (and omh (omh enc l op-i cur-B))
-                 (let ((r-imms (and (= op-i rop) (>= cur-B 33)
-                                    (list (if warm? zero-f tau-bits)
-                                          (if (= l 0) (f32->u32-bits 1.0) m-bits)
-                                          k-flr max-stk (if warm? 0 1)))))
-                   (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms))))))
+                 ;; Exact full-K router (`r-imms = #f`) on `pyramid-hc-gdn-moe` preserves 4-stream HC + GDN state.
+                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f)))))
          (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-hc-gdn-moe)
        ;; 4-Stream Hyper-Connections + GDN + Full-Attention + In-RAM 1-CB Grouped-GEMM MoE:
@@ -659,11 +676,8 @@
                  (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
                                            `((0 scratch ,b-h) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
                (unless (and omh (omh enc l op-i cur-B))
-                 (let ((r-imms (and (= op-i rop) (>= cur-B 33)
-                                    (list (if warm? zero-f tau-bits)
-                                          (if (= l 0) (f32->u32-bits 1.0) m-bits)
-                                          k-flr max-stk (if warm? 0 1)))))
-                   (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t r-imms))))))
+                 ;; Exact full-K router (`r-imms = #f`) on `pyramid-hc-gdn-moe` preserves 4-stream HC + GDN state.
+                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f)))))
          (graph-tape-submit-oopp-wave! enc)))
       ((eq? mode 'pyramid-gdn-attn)
        ;; Full Pyramidal Compaction on Hybrid GDN + Attention:

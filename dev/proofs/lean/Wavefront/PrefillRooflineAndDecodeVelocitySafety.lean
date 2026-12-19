@@ -1161,4 +1161,122 @@ theorem inram_warm_full_splitk_and_hook_order_closure_sound :
     warmHookOrderingSound true (derivedWarmFullSplitK true false) true = true := by
   native_decide
 
+-- ============================================================================
+-- 37. Round-8: OOPP Bin-255 Attention-Sink Conservation & HC-GDN Router Exactness
+-- ============================================================================
+
+/-- Pure bin assignment for `mg_oopp_pyramid_rank_b` (`mode == 0`):
+    - Strictly pinned tokens (`isPinned = true`, Attention Sinks / Local Tail / Org Spine)
+      exclusively occupy `bin 255`.
+    - Unpinned neighbors sharing a 32-token boundary block (`blockHasPinned = true && !isPinned`)
+      occupy `bin 254` (preserving contiguous Super32 blocks whenever `tgt > exactPinned`,
+      while NEVER inflating `hist[255]` above `pfloor` or evicting Attention Sinks `0..63`!).
+    - Unpinned non-boundary blocks occupy `0..253` (`min 253 scoreBin`). -/
+def ooppMode0TokenBin (isPinned blockHasPinned : Bool) (scoreBin : Nat) : Nat :=
+  if isPinned then 255
+  else if blockHasPinned then 254
+  else min 253 scoreBin
+
+/-- Under exclusive `bin 255` reservation, `hist[255] = exactPinned ≤ tgt`, so the rightmost
+    tie-break `tie_skip` in `bin 255` is ALWAYS `0` — zero Attention Sinks can ever be evicted! -/
+def ooppBin255EvictedCount (exactPinned tgt : Nat) : Nat :=
+  if exactPinned > tgt then exactPinned - tgt else 0
+
+/-- 4-Stream Hyper-Connections + Recurrent GDN (`pyramid-hc-gdn-moe`) router safety:
+    disables MoE depth-skip (`convBps = 0, maxStreak = 0`) and non-Spine router mass
+    dropping (`massBps = 10000, kFloor = topK`) so HC 4-stream residual norms and GDN
+    recurrent state matrices `S_l` stay strictly exact across compacted layers. -/
+def ooppHcGdnRouterParamsSound (isHcGdn : Bool) (convBps massBps kFloor topK maxStreak : Nat) : Bool :=
+  (!isHcGdn) || (convBps == 0 && massBps == 10000 && kFloor == topK && maxStreak == 0)
+
+theorem oopp_bin255_sink_preservation_and_hc_router_sound (exactPinned tgt scoreBin : Nat) :
+    -- RED-NEG-PRDV-41A: unpinned neighbor in boundary 32-tok block NEVER enters bin 255
+    ooppMode0TokenBin true true scoreBin = 255 ∧
+    ooppMode0TokenBin false true scoreBin = 254 ∧
+    ooppMode0TokenBin false false scoreBin ≤ 253 ∧
+    (exactPinned ≤ tgt → ooppBin255EvictedCount exactPinned tgt = 0) ∧
+    -- RED-NEG-PRDV-42A: HC-GDN rejects conv_tau > 0 or mass_thresh < 10000; accepts exact full-K
+    ooppHcGdnRouterParamsSound true 3000 8000 4 8 2 = false ∧
+    ooppHcGdnRouterParamsSound true 0 8000 4 8 0 = false ∧
+    ooppHcGdnRouterParamsSound true 0 10000 8 8 0 = true := by
+  refine ⟨by simp [ooppMode0TokenBin], by simp [ooppMode0TokenBin], ?_, ?_,
+          by native_decide, by native_decide, by native_decide⟩
+  · simp [ooppMode0TokenBin]
+    exact Nat.min_le_left 253 scoreBin
+  · intro hle
+    unfold ooppBin255EvictedCount
+    have hnot : ¬ (exactPinned > tgt) := by omega
+    simp [hnot]
+
+-- ============================================================================
+-- 38. Round-8: OOPP-Aligned Bounded-Tail Native MTP Prefill Sync Window
+-- ============================================================================
+
+/-- Exact compacted-row window for syncing native `blk.N` MTP KV after prefill:
+    - When `ooppCompacted = true`, `main-b-h4` contains strictly `bFinal` compacted rows
+      `[0 .. bFinal - 1]` whose trailing `min(bFinal, nTail)` rows are contiguous prompt tail tokens.
+    - `finalLslot = bFinal - 1` (NEVER uncompacted `lastCb - 1` stale Layer-3 garbage!),
+    - `syncLen = min(maxSyncCap, min(mc, bFinal - 1))` (bounded `O(1)` TTFT, e.g. `<= 32`),
+    - `srcOff = finalLslot - syncLen` so every copied hidden state `[srcOff .. srcOff + syncLen - 1]`
+      stays strictly within `[0 .. bFinal - 1]`! -/
+def mtpOoppFinalLslot (ooppCompacted : Bool) (lastCb bFinal : Nat) : Nat :=
+  let eff := if ooppCompacted && bFinal > 0 && bFinal ≤ lastCb then bFinal else lastCb
+  if eff > 0 then eff - 1 else 0
+
+def mtpOoppSyncLen (ooppCompacted : Bool) (mc lastCb bFinal maxSyncCap : Nat) : Nat :=
+  let lslot := mtpOoppFinalLslot ooppCompacted lastCb bFinal
+  min maxSyncCap (min mc lslot)
+
+def mtpOoppSrcOff (ooppCompacted : Bool) (mc lastCb bFinal maxSyncCap : Nat) : Nat :=
+  mtpOoppFinalLslot ooppCompacted lastCb bFinal - mtpOoppSyncLen ooppCompacted mc lastCb bFinal maxSyncCap
+
+theorem mtp_prefill_oopp_compacted_window_sound
+    (ooppCompacted : Bool) (mc lastCb bFinal maxSyncCap : Nat) :
+    -- RED-NEG-PRDV-43A: OOPP compacted (lastCb=1081, bFinal=320) targets lslot=319, syncLen<=32, srcOff+syncLen<=319
+    mtpOoppFinalLslot true 1081 320 = 319 ∧
+    mtpOoppSyncLen true 1080 1081 320 32 = 32 ∧
+    mtpOoppSrcOff true 1080 1081 320 32 = 287 ∧
+    (bFinal > 0 → bFinal ≤ lastCb →
+      mtpOoppSrcOff true mc lastCb bFinal maxSyncCap +
+      mtpOoppSyncLen true mc lastCb bFinal maxSyncCap < bFinal) ∧
+    (mtpOoppSyncLen ooppCompacted mc lastCb bFinal maxSyncCap ≤ maxSyncCap) := by
+  refine ⟨by native_decide, by native_decide, by native_decide, ?_, ?_⟩
+  · intro hb hle
+    simp only [mtpOoppSrcOff, mtpOoppSyncLen, mtpOoppFinalLslot, hb, hle, decide_true, Bool.and_self, ↓reduceIte]
+    omega
+  · unfold mtpOoppSyncLen
+    dsimp only
+    exact Nat.min_le_left _ _
+
+-- ============================================================================
+-- 39. Round-8: Declarative In-RAM Slab Cert-Bridge Decoupling & DFlash `tau` Priors
+-- ============================================================================
+
+/-- Declarative NixOS module option on `inram-strided`:
+    In-RAM Strided models hold 100% of MoE experts resident in UMA (zero Tier-2 staging/evictions).
+    Coupling `slab-drv-opt` into `EntropyCertificateBridge` in non-thinking `BoundedKl` mode
+    causes 20-30x benign prose morphs, `+35` `ind-cache` misses, and `DFlash` canary starvation.
+    Decouple `slab-drv-opt` iff `inramStrided && callerFloorRank == 0 && !thinking`. -/
+def derivedDecoupleSlabCertBridge (inramStrided thinking : Bool) (callerFloorRank : Nat) : Bool :=
+  inramStrided && (!thinking) && (callerFloorRank == 0)
+
+/-- In-RAM Strided `BoundedKl` `DFlash` `tau(B)` initial priors (in milli-units):
+    `(1250, 1700, 2400)` vs legacy Over-RAM `(1550, 2050, 2700)`.
+    Strictly monotonic `1000 < tauB2 < tauB4 < tauB8` and bounded within `[850, 6000]`. -/
+def dflashInitTauB2Milli (inramStrided : Bool) : Nat := if inramStrided then 1250 else 1550
+def dflashInitTauB4Milli (inramStrided : Bool) : Nat := if inramStrided then 1700 else 2050
+def dflashInitTauB8Milli (inramStrided : Bool) : Nat := if inramStrided then 2400 else 2700
+
+theorem inram_decoupled_slab_bridge_and_dflash_tau_priors_sound (inramStrided : Bool) :
+    -- RED-NEG-PRDV-44A: In-RAM non-thinking BoundedKl decouples slab bridge; thinking/ZeroUlp keeps exact coupling
+    derivedDecoupleSlabCertBridge true false 0 = true ∧
+    derivedDecoupleSlabCertBridge true true 0 = false ∧
+    derivedDecoupleSlabCertBridge true false 2 = false ∧
+    derivedDecoupleSlabCertBridge false false 0 = false ∧
+    1000 < dflashInitTauB2Milli inramStrided ∧
+    dflashInitTauB2Milli inramStrided < dflashInitTauB4Milli inramStrided ∧
+    dflashInitTauB4Milli inramStrided < dflashInitTauB8Milli inramStrided ∧
+    dflashInitTauB8Milli inramStrided ≤ 6000 := by
+  cases inramStrided <;> native_decide
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

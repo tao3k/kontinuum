@@ -15,7 +15,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
-                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-cert-kind)
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?)
         "eagle-keg3-codec.ss" "eagle-safetensors-loader.ss" "dflash-tree-builder.ss" "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan dflash-ground-rebase-needed?
                  dflash-prefill-ground-plan dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
@@ -32,6 +33,9 @@
         dflash-warm-splitk-ctx
         dflash-attn-regime-bucket
         dflash-tape-patch-safe?
+        dflash-init-tau-b2
+        dflash-init-tau-b4
+        dflash-init-tau-b8
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
@@ -40,6 +44,19 @@
 ;; instead of triggering a 106ms Metal PSO compile spike on live Wave 0!
 (def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
   (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
+
+;; Pure Lean-bound In-RAM Strided vs Over-RAM `BoundedKl` `DFlash` initial `tau(B)` priors
+;; (`inram_decoupled_slab_bridge_and_dflash_tau_priors_sound`): eliminates Turn-1 cold-start
+;; `eblk` starvation on In-RAM Strided + `SB-29v2` Coalesced-Ind models.
+(def (dflash-init-tau-b2 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.25 1.55))
+(def (dflash-init-tau-b4 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.70 2.05))
+(def (dflash-init-tau-b8 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.40 2.70))
+
+(def (%dflash-inram-strided? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (and (pre-wired-expert-slab-driver? pdrv)
+         (pre-wired-expert-slab-driver-inram-strided? pdrv)
+         #t)))
 
 ;; Pure Lean-bound cached diffusion tape regime & patch bounds (`dflash_cached_tape_patch_exact_sound`):
 ;; strictly separates `ctx < 64` (0), `64 <= ctx < 128` (`nsp = 2`, 1), and `ctx >= 128` (`nsp = 4`, 2).
@@ -192,7 +209,14 @@
                 p-ckv p-att p-fr p-frb p-frpk p-top p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0.72 78643 (f64vector 1.55 1.75 1.60) (f64vector 2.05 2.35 2.55) (f64vector 2.70 3.15 3.45) 0.0 0.0 1.0 0 1 0 0
+                0 0 0 0 0 0 0 0.72 78643
+                (let ((ir? (%dflash-inram-strided? prog)))
+                  (f64vector (dflash-init-tau-b2 ir?) 1.75 1.60))
+                (let ((ir? (%dflash-inram-strided? prog)))
+                  (f64vector (dflash-init-tau-b4 ir?) 2.35 2.55))
+                (let ((ir? (%dflash-inram-strided? prog)))
+                  (f64vector (dflash-init-tau-b8 ir?) 3.15 3.45))
+                0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1
                 (make-hash-table)))))))))
 
@@ -877,9 +901,10 @@
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
     (set! e.cooldown-rem 0) (set! e.consec-blocks 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
-    (f64vector-set! e.tau-b2-by-cert 0 1.55) (f64vector-set! e.tau-b2-by-cert 1 1.75) (f64vector-set! e.tau-b2-by-cert 2 1.60)
-    (f64vector-set! e.tau-b4-by-cert 0 2.05) (f64vector-set! e.tau-b4-by-cert 1 2.35) (f64vector-set! e.tau-b4-by-cert 2 2.55)
-    (f64vector-set! e.tau-b8-by-cert 0 2.70) (f64vector-set! e.tau-b8-by-cert 1 3.15) (f64vector-set! e.tau-b8-by-cert 2 3.45)
+    (let ((ir? (%dflash-inram-strided? e.prog)))
+      (f64vector-set! e.tau-b2-by-cert 0 (dflash-init-tau-b2 ir?)) (f64vector-set! e.tau-b2-by-cert 1 1.75) (f64vector-set! e.tau-b2-by-cert 2 1.60)
+      (f64vector-set! e.tau-b4-by-cert 0 (dflash-init-tau-b4 ir?)) (f64vector-set! e.tau-b4-by-cert 1 2.35) (f64vector-set! e.tau-b4-by-cert 2 2.55)
+      (f64vector-set! e.tau-b8-by-cert 0 (dflash-init-tau-b8 ir?)) (f64vector-set! e.tau-b8-by-cert 1 3.15) (f64vector-set! e.tau-b8-by-cert 2 3.45))
     (set! e.last-obs-ms 0.0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
