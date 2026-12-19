@@ -23,7 +23,9 @@
         (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects
                  CjkStabilityPolicy. admissible-cjk-stability-policy?
                  create-cjk-stability-observer cjk-stability-observer-evaluate!
+                 cjk-stability-observer-rollback! cjk-stability-observer-tail-len
                  cjk-stability-observer-early-saddle-tokens
+                 cjk-stability-observer-paragraph-loop-tokens
                  cjk-stability-observer-ngram-breaker-tokens
                  create-cjk-horizon-ngram-ring cjk-horizon-ngram-ring-advance-turn!
                  cjk-horizon-ngram-ring-observe-4gram! cjk-horizon-ngram-ring-observe-observer!
@@ -493,23 +495,39 @@
       (let* ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))
         (cjk-stability-observer-evaluate! obs '#s32(2001 2002 2003 2004 2005 2006) 6)
         (check (cjk-stability-observer-early-saddle-tokens obs) => '())
-        ;; 2-repeat CJK bigram `[3001 3002 3001 3002]` triggers early escape ban-set `[3001 3002]`!
+        ;; Early-saddle recurrence: `p = 2` requires 3 repeats (`6` toks) so natural CJK ABAB
+        ;; or short examples NEVER false-trigger on 2 repeats, while 3 repeats triggers single-token `(3001)`.
         (cjk-stability-observer-evaluate! obs '#s32(3001 3002 3001 3002) 4)
-        (check (cjk-stability-observer-early-saddle-tokens obs) => '(3001 3002))
-        ;; SB-53d: 2-repeat ASCII markdown bullet `[10 42 32 42 10 42 32 42]` MUST NOT false-trigger early saddle!
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        (cjk-stability-observer-evaluate! obs '#s32(3001 3002) 2)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(3001))
+        ;; Observer rollback on multi-token veto cleanly removes phantom dropped tokens.
+        (let ((len0 (cjk-stability-observer-tail-len obs)))
+          (cjk-stability-observer-rollback! obs 2)
+          (check (cjk-stability-observer-tail-len obs) => (fx- len0 2))
+          (check (cjk-stability-observer-early-saddle-tokens obs) => '()))
+        ;; 68-token paragraph attractor (`p=68 > 64`) caught at token #10 of copy #2
+        ;; with minimal-perturbation single-token bifurcation `(5010)`.
+        (let* ((obs-p (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0))))
+               (p68   (make-s32vector 68 0))
+               (p10   (make-s32vector 10 0)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i 68)) (s32vector-set! p68 i (fx+ 5000 i)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i 10)) (s32vector-set! p10 i (fx+ 5000 i)))
+          (cjk-stability-observer-evaluate! obs-p p68 68)
+          (check (cjk-stability-observer-paragraph-loop-tokens obs-p) => '())
+          (cjk-stability-observer-evaluate! obs-p p10 10)
+          (check (cjk-stability-observer-paragraph-loop-tokens obs-p) => '(5010)))
+        ;; 2-repeat ASCII markdown bullet MUST NOT false-trigger early saddle.
         (cjk-stability-observer-evaluate! obs '#s32(10 42 32 42 10 42 32 42) 8)
         (check (cjk-stability-observer-early-saddle-tokens obs) => '())
-        ;; SB-55c: 4-repeat ASCII loop `-L-L-L-L` (`[45 76] x 4`, e.g. `[Thinking]D-L-L-L-L-L-L`) MUST trigger early saddle!
+        ;; 4-repeat ASCII loop triggers single-token bifurcation `(45)`.
         (cjk-stability-observer-evaluate! obs '#s32(45 76 45 76 45 76 45 76) 8)
-        (check (cjk-stability-observer-early-saddle-tokens obs) => '(45 76))
-        ;; SB-54a (`RED-NEG-SB-58`): Period p=12 clause loop `[1001..1012] x 2` MUST return `1001` (`tail[tlen-12]`) as head!
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(45))
+        ;; Period p=12 clause loop `[1001..1012] x 2` returns single-token `(1001)`.
         (cjk-stability-observer-evaluate!
           obs '#s32(1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 1011 1012
                     1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 1011 1012) 24)
-        (let ((b12 (cjk-stability-observer-early-saddle-tokens obs)))
-          (check (pair? b12) => #t)
-          (check (car b12) => 1001)
-          (check (length b12) => 8))
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(1001))
         ;; SB-54a + SB-56b (`RED-NEG-SB-59`/`RED-NEG-SB-69`): Shifting-prefix 4-gram induction loop
         ;; requires `hits >= 3` (zero false ban on 2nd copy, catches follower `1040` on 4th copy!).
         (let ((obs2 (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))

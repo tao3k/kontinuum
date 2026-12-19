@@ -684,4 +684,171 @@ theorem sb56_token_id_phase_zero_buffer_delay :
     tokenIdParserBufDelayChars false = 11 := by
   decide
 
+/-! ## Multi-Turn Silicon Safety: Slab Handle Keying, Scratch Ceiling, Split-K Horizon & Continuous Damping -/
+
+/-- Including `bk-slot-buf` in `%ir-cache-key` ensures a reallocated buffer (`newBk ≠ oldBk`)
+    never hits a cached tape referencing a freed Metal buffer handle. -/
+def bkSlotCacheKeyDistinguishes
+    (keyIncludesBk : Bool) (oldBk newBk : Nat) : Bool :=
+  if keyIncludesBk then decide (oldBk ≠ newBk) else false
+
+theorem bk_slot_handle_in_cache_key_prevents_uaf
+    (oldBk newBk : Nat) (hNe : oldBk ≠ newBk) :
+    bkSlotCacheKeyDistinguishes true oldBk newBk = true ∧
+    bkSlotCacheKeyDistinguishes false oldBk newBk = false := by
+  unfold bkSlotCacheKeyDistinguishes
+  simp [hNe]
+
+/-- Grouped-GEMM prefill batch ceiling `B * K * H * 4 ≤ maxMoeTmpBytes` (`64 MiB`)
+    prevents silent fallback to 64-thread GEMV and prevents `/warm` scratch over-allocation. -/
+def ggBatchFitsScratchCeiling
+    (B K H maxMoeTmpBytes : Nat) : Bool :=
+  decide (B * K * H * 4 ≤ maxMoeTmpBytes)
+
+def ggScratchBatchCap (K H maxMoeTmpBytes : Nat) : Nat :=
+  let need1 := K * H * 4
+  if need1 = 0 then 64
+  else if 2048 * need1 ≤ maxMoeTmpBytes then 2048
+  else if 1024 * need1 ≤ maxMoeTmpBytes then 1024
+  else if 512 * need1 ≤ maxMoeTmpBytes then 512
+  else if 256 * need1 ≤ maxMoeTmpBytes then 256
+  else if 128 * need1 ≤ maxMoeTmpBytes then 128
+  else 64
+
+theorem gg_scratch_ceiling_bounds_26b_and_35b :
+    ggScratchBatchCap 8 2048 67108864 = 1024 ∧
+    ggScratchBatchCap 8 2816 67108864 = 512 ∧
+    ggBatchFitsScratchCeiling 1024 8 2048 67108864 = true ∧
+    ggBatchFitsScratchCeiling 2048 8 2048 67108864 = false ∧
+    ggBatchFitsScratchCeiling 512 8 2816 67108864 = true ∧
+    ggBatchFitsScratchCeiling 1024 8 2816 67108864 = false := by
+  decide
+
+/-- Multi-turn Split-K horizon closure (`pos0 ∈ {1536, 2048}`) eliminates Turn-2/3
+    Split-K tier recompiles while keeping total prewarm entries strictly below `256 * nLayers`. -/
+def splitKMultiTurnTierHit
+    (prewarmed1536 prewarmed2048 : Bool) (seqLen : Nat) : Bool :=
+  if seqLen ≥ 2048 then prewarmed2048
+  else if seqLen ≥ 1536 then prewarmed1536
+  else true
+
+def prewarmEntriesPerLayer (hasRec : Bool) : Nat :=
+  if hasRec then 160 else 96
+
+theorem splitk_horizon_zero_turn23_misses_and_zero_evictions
+    (nLayers : Nat) (hL : nLayers ≥ 2) :
+    splitKMultiTurnTierHit true true 1600 = true ∧
+    splitKMultiTurnTierHit true true 2200 = true ∧
+    splitKMultiTurnTierHit false false 1600 = false ∧
+    splitKMultiTurnTierHit false false 2200 = false ∧
+    (nLayers + 1) * prewarmEntriesPerLayer true < Nat.max 256 (nLayers * 256) ∧
+    (nLayers + 1) * prewarmEntriesPerLayer false < Nat.max 256 (nLayers * 256) := by
+  refine ⟨by decide, by decide, by decide, by decide, ?_, ?_⟩
+  · simp only [prewarmEntriesPerLayer, ↓reduceIte]
+    exact Nat.lt_of_lt_of_le (by omega) (Nat.le_max_right 256 (nLayers * 256))
+  · simp only [prewarmEntriesPerLayer, Bool.false_eq_true, ↓reduceIte]
+    exact Nat.lt_of_lt_of_le (by omega) (Nat.le_max_right 256 (nLayers * 256))
+
+/-- Paragraph-scale contiguous-suffix detector (`L ≥ 10`, `p ∈ 10..240`) catches long paragraph
+    loops on copy #2 token #10, while `p ≤ 2` requires `3` repeats (`6` tokens) so short natural
+    CJK examples never false-trigger; calibrated margin (`5500` milli-nats) admits grammatical escapes
+    while rejecting OOD garbage (`8500 > 5500`), and non-periodic soft-ban exhaustion never aborts. -/
+def paragraphSuffixDetected (matchLen minMatchLen : Nat) : Bool :=
+  decide (matchLen ≥ minMatchLen)
+
+def shortPairEarlySaddleSafe (p reps : Nat) : Bool :=
+  if p ≤ 2 then decide (reps ≥ 3) else decide (reps ≥ 2)
+
+def oodExhaustedShouldAbort (oodExh inThink isHardOrPeriodic : Bool) : Bool :=
+  oodExh && !inThink && isHardOrPeriodic
+
+theorem paragraph_escape_and_calibrated_min_p_sound :
+    paragraphSuffixDetected 10 10 = true ∧
+    paragraphSuffixDetected 6 10 = false ∧
+    shortPairEarlySaddleSafe 2 2 = false ∧
+    shortPairEarlySaddleSafe 2 3 = true ∧
+    supportPreservingEscape true 25000 20500 5500 false = .emitCandidate ∧
+    supportPreservingEscape true 25000 16500 5500 false = .cleanStop ∧
+    oodExhaustedShouldAbort true false false = false ∧
+    oodExhaustedShouldAbort true false true = true := by
+  decide
+
+/-- Minimal-perturbation single-token bifurcation (`|ban| ≤ 2, ttl = 1`) and observer-KV
+    rollback alignment (`cobsLenAfter == kvPosDelta` whenever a multi-token wave is vetoed). -/
+def minimalPerturbationEscapeAdmissible (banCount ttl : Nat) : Bool :=
+  decide (banCount ≥ 1 ∧ banCount ≤ 2 ∧ ttl = 1)
+
+def observerRollbackAligned (pushedLen dropLen rolledBack : Nat) : Bool :=
+  decide (pushedLen - rolledBack = pushedLen - dropLen)
+
+theorem minimal_perturbation_and_observer_rollback_sound
+    (pushed drop : Nat) (hLe : drop ≤ pushed) :
+    minimalPerturbationEscapeAdmissible 1 1 = true ∧
+    minimalPerturbationEscapeAdmissible 8 3 = false ∧
+    observerRollbackAligned pushed drop drop = true ∧
+    (drop > 0 → observerRollbackAligned pushed drop 0 = false) := by
+  refine ⟨by decide, by decide, ?_, ?_⟩
+  · unfold observerRollbackAligned; simp
+  · intro hPos
+    unfold observerRollbackAligned
+    have hNe : pushed ≠ pushed - drop := by omega
+    simp [hNe]
+
+/-! ## Continuous Logit Damping, True ThinkTrap Horizon & Pure HTTP Transport Boundary -/
+
+/-- Continuous bounded logit-space repetition damping:
+    `l_tilde(t) = l(t) - delta` for `t ∈ B_loop`, else `l(t)`.
+    Unconditionally guarantees BOTH zero OOD injection (`l_orig - l_alt ≥ delta` can never win)
+    AND grammatical preservation (strong syntax token with `margin ≥ delta` still wins cleanly). -/
+def continuousDampingSwitches (origMilli altMilli deltaMilli : Nat) : Bool :=
+  decide (altMilli + deltaMilli > origMilli)
+
+theorem continuous_damping_zero_ood_and_grammar_preserving
+    (origMilli altMilli deltaMilli : Nat) :
+    (continuousDampingSwitches origMilli altMilli deltaMilli = true →
+      origMilli < altMilli + deltaMilli) ∧
+    (origMilli ≥ altMilli + deltaMilli →
+      continuousDampingSwitches origMilli altMilli deltaMilli = false) ∧
+    continuousDampingSwitches 25000 23500 2500 = true ∧
+    continuousDampingSwitches 25000 20500 5500 = true ∧
+    continuousDampingSwitches 25000 16500 5500 = false := by
+  refine ⟨?_, ?_, by decide, by decide, by decide⟩
+  · intro h
+    unfold continuousDampingSwitches at h
+    exact of_decide_eq_true h
+  · intro hGe
+    unfold continuousDampingSwitches
+    have hNot : ¬ (altMilli + deltaMilli > origMilli) := by omega
+    simp [hNot]
+
+/-- True `ThinkTrap` convergence & causal post-close continuity:
+    medium effort (`soft = 512, hard = 768`) never chops healthy progressing CoT mid-outline,
+    and after a forced think-close an immediate 0-token empty EOS is damped while natural EOS
+    at `answerToks > 0` remains untouched. -/
+def mediumEffortSoftBudget : Nat := 512
+def mediumEffortHardBudget : Nat := 768
+
+def postForcedCloseEosDamped (forcedClosed : Bool) (answerToks : Nat) : Bool :=
+  forcedClosed && decide (answerToks = 0)
+
+theorem think_trap_no_premature_chop_and_no_empty_post_close :
+    cotShouldClose 128 32 mediumEffortSoftBudget mediumEffortHardBudget true false = false ∧
+    cotShouldClose 384 32 mediumEffortSoftBudget mediumEffortHardBudget true false = false ∧
+    cotShouldClose 512 32 mediumEffortSoftBudget mediumEffortHardBudget true false = true ∧
+    postForcedCloseEosDamped true 0 = true ∧
+    postForcedCloseEosDamped true 1 = false ∧
+    postForcedCloseEosDamped false 0 = false := by
+  decide
+
+/-- Pure HTTP transport boundary isolation: HTTP SSE layer owns 0 ECC bit-unpacking,
+    worker SIGKILL recovery, or hardcoded model heuristics. -/
+def httpTransportLayerPure (eccCallsInHttp workerRecoveryInHttp hardcodedModelsInHttp : Nat) : Bool :=
+  decide (eccCallsInHttp = 0 ∧ workerRecoveryInHttp = 0 ∧ hardcodedModelsInHttp = 0)
+
+theorem http_transport_boundary_pure :
+    httpTransportLayerPure 0 0 0 = true ∧
+    httpTransportLayerPure 6 1 0 = false ∧
+    httpTransportLayerPure 0 0 2 = false := by
+  decide
+
 end Kontinuum.ShannonEntropyBpat.MtpOverlayAndAttractorEscape

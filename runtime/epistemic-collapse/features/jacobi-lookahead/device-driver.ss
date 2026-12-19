@@ -206,17 +206,17 @@
           (lp (cdr xs) acc n)
           (lp (cdr xs) (cons tk acc) (fx+ n 1)))))))
 
-;; `SB-51..52` + `SB-56b`: Arm surgical local escape directive (capped at 6 tokens, ttl <= 4).
+;; Arm minimal-perturbation single-step bifurcation (capped at <= 2 tokens, default ttl = 1).
 (def (jacobi-device-set-escape-directive! (drv : jacobi-device-driver)
                                           (ban-toks : :list)
-                                          (ttl : :fixnum := 3)
+                                          (ttl : :fixnum := 1)
                                           (force-tok : :fixnum := -1)) => :void
   (using (d drv :- jacobi-device-driver)
     (let ((merged (if (pair? ban-toks)
-                    (%merge-ban-toks ban-toks (if (fx> d.escape-ban-ttl 0) d.escape-ban-toks '()) 6)
+                    (%merge-ban-toks ban-toks (if (fx> d.escape-ban-ttl 0) d.escape-ban-toks '()) 2)
                     '())))
       (set! d.escape-ban-toks merged)
-      (set! d.escape-ban-ttl (if (or (pair? merged) (fx>= force-tok 0)) (fxmax 1 (fxmin 4 ttl)) 0))
+      (set! d.escape-ban-ttl (if (or (pair? merged) (fx>= force-tok 0)) (fxmax 1 (fxmin 2 ttl)) 0))
       (set! d.escape-force-tok force-tok)
       (set! d.escape-ood-exhausted? #f)))
   (void))
@@ -289,14 +289,16 @@
               (set! d.mtp-skip-rem 16)))))))
   (void))
 
-;; `SB-51` + `SB-56b` (`RED-NEG-SB-68`, vLLM `min_p` Support-Preserving Escape):
-;; Scans `blk_val` (`b2`) & `blk_idx` (`b3`) tracking BOTH `max-all-v` and best unbanned `(best-t, best-v)`.
-;; Admits `best-t` strictly iff `max-all-v - best-v <= max-gap` (e.g. `3.0` nats ≈ `min_p = 0.05`);
-;; returns `-2` when no unbanned candidate survives the `min_p` support floor (ZERO OOD injection!).
-(def (%pick-unbanned-lm-block-tok prog (tenc : graph-tape-encoder) (nops : :fixnum)
-                                  (ban-toks : :list) (fallback-tok : :fixnum)
-                                  (max-gap : :flonum := 3.0)) => :fixnum
-  (if (or (fx<= nops 0) (null? ban-toks))
+;; Continuous Bounded Logit-Space Repetition Damping:
+;;   l_tilde(t) = l(t) - delta  if t in damp-toks, else l(t)
+;;   t_hat      = argmax_t l_tilde(t)
+;; Unconditionally guarantees BOTH zero OOD injection (any alternate beating a damped token
+;; satisfies max_logit - l(alt) < delta) AND grammatical preservation (a strong syntax token
+;; with margin >= delta still wins cleanly without mid-sentence truncation).
+(def (%damp-lm-block-tok prog (tenc : graph-tape-encoder) (nops : :fixnum)
+                         (damp-toks : :list) (fallback-tok : :fixnum)
+                         (delta : :flonum := 5.5)) => :fixnum
+  (if (or (fx<= nops 0) (null? damp-toks) (fl<= delta 0.0))
     fallback-tok
     (let ((meta (make-u32vector 40 0)))
       (gpu-prog-read-op prog (fx- nops 1) meta)
@@ -314,19 +316,18 @@
                  (idxs    (make-u32vector nb 0)))
             (gpu-prog-read-f32! prog b2 0 vals nb)
             (gpu-prog-read-u32! prog b3 0 idxs nb)
-            (let lp ((i 0 :- :fixnum) (best-t -1 :- :fixnum) (best-v -1.0e30 :- :flonum) (max-all -1.0e30 :- :flonum))
+            (let lp ((i 0 :- :fixnum) (best-t fallback-tok :- :fixnum) (best-s -1.0e30 :- :flonum))
               (if (fx>= i nb)
-                (if (and (fx>= best-t 0)
-                         (or (fl<= max-gap 0.0) (fl<= (fl- max-all best-v) max-gap)))
-                  best-t
-                  -2)
-                (let* ((tk (u32vector-ref idxs i))
-                       (vv (f32vector-ref vals i))
+                best-t
+                (let* ((tk   (u32vector-ref idxs i))
+                       (vv   (f32vector-ref vals i))
                        (fin? (and (fx>= tk 0) (fx< tk V) (flfinite? vv)))
-                       (nmax (if (and fin? (fl> vv max-all)) vv max-all)))
-                  (if (and fin? (fl> vv best-v) (not (memv tk ban-toks)))
-                    (lp (fx+ i 1) tk vv nmax)
-                    (lp (fx+ i 1) best-t best-v nmax)))))))))))
+                       (sc   (if fin?
+                               (if (memv tk damp-toks) (fl- vv delta) vv)
+                               -1.0e30)))
+                  (if (and fin? (fl> sc best-s))
+                    (lp (fx+ i 1) tk sc)
+                    (lp (fx+ i 1) best-t best-s)))))))))))
 
 (def (jacobi-device-driver-reset! (drv : jacobi-device-driver)
                                  (init-budget : :fixnum := 3)) => :void
@@ -557,6 +558,8 @@
            (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
            (t-s32    d.toks-scratch)
            (p-s32    d.pars-scratch))
+      ;; Clear stale OOD exhaustion at every wave start.
+      (set! d.escape-ood-exhausted? #f)
       (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
         (s32vector-set! t-s32 i (s32vector-ref v-toks i))
         (s32vector-set! p-s32 i (s32vector-ref v-pars i)))
@@ -643,30 +646,33 @@
                     (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
                     (values 0 1 0 0))
                   (begin
-                    ;; `SB-51..52` + `SB-56b/c`: Support-preserving (`min_p`) attractor escape & post-close `<think>` ban!
+                    ;; Continuous bounded logit-space causal damping & structural tag barrier.
                     (when esc-act?
                       (let* ((orig    (s32vector-ref preds 0))
                              (pc-hit? (and (pair? d.post-close-ban-toks) (memv orig d.post-close-ban-toks)))
-                             (eff-ban (append d.post-close-ban-toks d.escape-ban-toks d.soft-ban-toks)))
+                             (eff-ban (append d.post-close-ban-toks d.escape-ban-toks d.soft-ban-toks))
+                             (hard-e? (fx> d.escape-ban-ttl 0)))
                         (cond
                           ((fx>= d.escape-force-tok 0)
                            (s32vector-set! preds 0 d.escape-force-tok)
                            (set! d.escape-force-tok -1)
                            (set! d.escape-count (fx+ d.escape-count 1)))
                           (pc-hit?
-                           ;; `SB-56c`: Block post-close `<think>`/`</think>` reopen/echo (allow up to 8.0 nats).
-                           (let ((rep (%pick-unbanned-lm-block-tok prog tenc nops eff-ban orig 8.0)))
+                           ;; Structural barrier for post-close reasoning tags and empty-answer post-forced-close EOS.
+                           (let ((rep (%damp-lm-block-tok prog tenc nops eff-ban orig 12.0)))
                              (when (and (fx>= rep 0) (not (fx= rep orig)))
                                (s32vector-set! preds 0 rep))))
                           ((and (pair? eff-ban) (memv orig eff-ban))
-                           ;; `SB-56b`: Strict vLLM `min_p = 0.05` (`3.0` nats) support preservation — ZERO OOD injection!
-                           (let ((rep (%pick-unbanned-lm-block-tok prog tenc nops eff-ban orig 3.0)))
-                             (cond
-                               ((and (fx>= rep 0) (not (fx= rep orig)))
-                                (s32vector-set! preds 0 rep)
-                                (set! d.escape-count (fx+ d.escape-count 1)))
-                               ((and (fx= rep -2) (fx> d.escape-ban-ttl 0))
-                                (set! d.escape-ood-exhausted? #t)))))))
+                           ;; Continuous bounded damping: 5.5 nats on confirmed periodic attractor,
+                           ;; 2.5 nats on soft induction-head match (unconditionally OOD-free and grammar-safe).
+                           (let* ((delta (if hard-e? 5.5 2.5))
+                                  (rep   (%damp-lm-block-tok prog tenc nops eff-ban orig delta)))
+                             (if (and (fx>= rep 0) (not (fx= rep orig)))
+                               (begin
+                                 (s32vector-set! preds 0 rep)
+                                 (set! d.escape-count (fx+ d.escape-count 1)))
+                               (when hard-e?
+                                 (set! d.escape-ood-exhausted? #t)))))))
                       (set! d.soft-ban-toks '())
                       (when (fx> d.escape-ban-ttl 0)
                         (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))

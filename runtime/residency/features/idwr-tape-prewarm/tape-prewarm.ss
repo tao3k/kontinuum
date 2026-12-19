@@ -267,9 +267,11 @@
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-prewired) :fixnum)
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-monolithic) :fixnum)))
              (pre-cap (inram-prewarm-batch-cap inram? 1024 leg-cap))
+             ;; Cap `/warm` `moe-tmp-buf` allocation by `gg-batch-cap` (`<= 64 MiB`).
+             (mt-cap  (if inram? (fxmin pre-cap (pre-wired-expert-slab-driver-gg-batch-cap drv)) pre-cap))
              (tok-cap (if (and inram? (oopp-prefill-enabled?)) (fxmax 2048 pre-cap) pre-cap))
              (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
-             (need-mt (fx* pre-cap 8 mh 4))
+             (need-mt (fx* mt-cap 8 mh 4))
              (lay0    (:- (vector-ref lays 0) pre-wired-slab-layer))
              (cs32    (and (certified-super32-bank? cs32-opt) (:- cs32-opt certified-super32-bank)))
              (ncmp    0))
@@ -327,10 +329,21 @@
                           (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
                         '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                     '(0 256 1088))
+                  ;; Multi-turn Split-K horizon closure (`pos=1536` non-recurrent, `pos=2048` all In-RAM)
+                  ;; while staying strictly below the 256 entries/layer tape-cache cap.
+                  (let ((sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                    (for-each
+                      (lambda (pos-h)
+                        (for-each
+                          (lambda (spec)
+                            (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
+                          '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t))))
+                      sk-horizons))
                   ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`)
                   (when (oopp-prefill-enabled?)
                     (oopp-prewarm-psos! prog)
-                    (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                    (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t))
+                          (sk-horizons (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
                       (dynamic-wind
                         (lambda () (gpu-prog-set-oopp-compacted! prog #t))
                         (lambda ()
@@ -340,7 +353,14 @@
                                 (lambda (spec)
                                   (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
                                 '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (5 #f #t) (6 #f #t) (7 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
-                            '(0 256 1088)))
+                            '(0 256 1088))
+                          (for-each
+                            (lambda (pos-h)
+                              (for-each
+                                (lambda (spec)
+                                  (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
+                                '((1 #f #t) (2 #f #t) (4 #f #t) (8 #f #t))))
+                            sk-horizons))
                         (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
                   ;; Recurrent GDN speculative verify/commit closure (`RED-NEG-PRDV-61A`):
                   ;; eliminates 3*(nLayers+1) Turn-0 cold sub-range misses on Qwen4-35B (`123` misses!).

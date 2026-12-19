@@ -466,6 +466,8 @@
          (in-think? (and (fx>= close-think-tok 0)
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
+         (forced-closed? #f)
+         (ans-emitted    0)
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
@@ -518,7 +520,9 @@
                               (if (not stab)
                                 (values n-acc #f)
                                 (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
-                                       (sad-tk ((.@ cjkf early-saddle-tokens) cobs))
+                                       (sad-tk0 ((.@ cjkf early-saddle-tokens) cobs))
+                                       (par-tk  ((.@ cjkf paragraph-loop-tokens) cobs))
+                                       (sad-tk  (if (pair? sad-tk0) sad-tk0 par-tk))
                                        (sad?   (pair? sad-tk))
                                        (per?   (or ((.@ cjkf verdict-any-periodic?) verd) sad?))
                                        (hard?  ((.@ cjkf verdict-hard-stop?) verd))
@@ -561,27 +565,37 @@
                                        (esc?   (or (eq? reg 'rollback-excise-and-ban)
                                                    (eq? reg 'forward-span-mask-and-ban)))
                                        (ood-exh? ((.@ jl pb-escape-ood-exhausted?) ws))
+                                       ;; Only halt on OOD exhaustion when a confirmed hard/periodic loop cannot escape.
                                        (stop?  (or (eq? reg 'clean-stop-graceful)
                                                    (eq? reg 'clean-stop-with-closure)
-                                                   (and ood-exh? (not in-think?))
+                                                   (and ood-exh? (not in-think?)
+                                                        (or hard? per? (fx>= esc-n0 2)))
                                                    (and hard? (not esc?))))
                                        (veto?  (or per? stop? esc? ood-exh?))
                                        (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
+                                  (when (and veto? (fx> (fx- n-acc cap-n) 0))
+                                    ;; Rewind observer in lockstep with KV/DFlash so dropped tokens never cascade.
+                                    ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
                                   (if (or esc? (and ood-exh? in-think? (fx>= close-think-tok 0)))
                                     (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
+                                           ;; Inside thinking, let continuous damping escape first; only force
+                                           ;; closing delimiter if loop persists (`esc-n0 >= 2`) or OOD-exhausted.
                                            (ftok  (if (and in-think?
-                                                           (or ood-exh? (fx>= esc-n0 1))
+                                                           (or ood-exh? (fx>= esc-n0 2))
                                                            (fx>= close-think-tok 0)
                                                            (not (memv close-think-tok ban-l)))
                                                     close-think-tok
                                                     -1)))
                                       (set! esc-used (fx+ esc-n0 1))
-                                      ((.@ jl pb-set-escape-directive!) ws ban-l 3 ftok))
+                                      (when (fx>= ftok 0)
+                                        (set! forced-closed? #t))
+                                      ;; Minimal-perturbation single-step bifurcation (`|ban| = 1, ttl = 1`).
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l 1 ftok))
                                     ;; `SB-54a` + `SB-55a`: Proactive zero-extra-wave 4-gram induction-head follower breaker
                                     ;; combining intra-turn 256-tok window + session-persistent O(1) 2048-slot horizon ring
                                     ;; (catches shifting-prefix, p>256 long-paragraph, AND 100/1000-turn Groundhog-Day loops!).
                                     (begin
-                                      (when hring ((.@ cjkf horizon-observe-obs!) hring cobs n-acc))
+                                      (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
                                       (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
                                              (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
                                              (all-sb (cond ((null? hr-ban) ng-ban)
@@ -636,8 +650,11 @@
                         (let ((tk (s32vector-ref acc i)))
                           (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
                             (set! in-think? #f)
-                            (when (pair? pc-bans)
-                              ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans)))
+                            (let ((eff-pc (if (and forced-closed? (fx= ans-emitted 0) (pair? eos-ids))
+                                            (append pc-bans eos-ids)
+                                            pc-bans)))
+                              (when (pair? eff-pc)
+                                ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc))))
                           (if (memv tk eos-ids)
                             (begin
                               (flush-wave!)
@@ -649,6 +666,11 @@
                               (vector em (fx+ waves 1) next-dp next-da
                                       (flmax 0.01 (fl- (%now-ms) t0))))
                             (begin
+                              (when (and (not in-think?)
+                                         (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
+                                (when (and forced-closed? (fx= ans-emitted 0))
+                                  ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans))
+                                (set! ans-emitted (fx+ ans-emitted 1)))
                               (emit-token! tk)
                               (if (or (broken-fn) (stop-check-fn))
                                 (begin

@@ -133,7 +133,8 @@
       (else #f))))
 
 ;; Map OpenAI standard `reasoning_effort` (`0/2=medium, 1=low, 3=high`) to
-;; `(values min-floor soft-budget hard-budget min-stable-k)`.
+;; non-destructive safety ceilings `(values min-floor soft-budget hard-budget min-stable-k)`.
+;; Medium allows natural reasoning completion (~200..400 toks) without mid-outline chopping.
 (def (%resolve-effort-budgets (effort : :fixnum) max-budget-opt (spec-max : :fixnum))
   (cond
     ((and (fixnum? max-budget-opt) (fx= (:- max-budget-opt :fixnum) 0))
@@ -141,9 +142,9 @@
     ((and (fixnum? max-budget-opt) (fx> (:- max-budget-opt :fixnum) 0))
      (let ((b (:- max-budget-opt :fixnum)))
        (values (fxmin 32 b) b b 3)))
-    ((fx= effort 1) (values 32 96  160  3))
-    ((fx= effort 3) (values 48 512 1024 5))
-    (else           (values 32 (fxmax 128 spec-max) (fxmax 256 (fx* spec-max 4)) 4))))
+    ((fx= effort 1) (values 32 192  320  3))
+    ((fx= effort 3) (values 48 1024 1536 5))
+    (else           (values 32 (fxmax 512 spec-max) (fxmax 768 (fx* spec-max 8)) 4))))
 
 (defstruct ect-live-stream-guard
   (prog

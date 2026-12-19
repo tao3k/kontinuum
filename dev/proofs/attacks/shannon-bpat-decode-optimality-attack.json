@@ -730,6 +730,86 @@
       "violatedCondition": "http-sse.ss buffers 11 chars scanning hardcoded tag strings instead of token-ID reasoning phase, and /warm leaves inram ind-cache cold",
       "firstPrinciplesConsequence": "Adds 3-4 token streaming delay plus Turn-1 ind-cache compile overhead",
       "requiredInvariant": "Emit structured token-ID reasoning phase directly from worker (0-char HTTP buffer) and compile-only prewarm inram ind-cache + stage-slot=1 during /warm"
+    },
+    {
+      "law": "SB-57a",
+      "id": "RED-NEG-SB-73",
+      "quintMutant": "invMutant26BkSlotStaleHandleCrash",
+      "name": "Omitting bk-slot-buf From %ir-cache-key Causes Multi-Turn -63 Use-After-Free Metal Tape Crash",
+      "observable": "bkSlotCacheKeyDistinguishes(true, oldBk, newBk) == true for oldBk != newBk",
+      "violatedCondition": "bk-slot-buf dynamically frees and reallocates when B*K exceeds initial 4096 u32s while %ir-cache-key omits bk-slot-buf, causing subsequent ind-cache hits to submit freed Metal buffer handles (-9 -> -63)",
+      "firstPrinciplesConsequence": "Multi-turn prefill/decode crashes with worker exception -63 immediately after any turn crossing B > 512",
+      "requiredInvariant": "Pre-size bk-slot-buf >= 16400 u32s AND include bk-slot-buf handle in %ir-cache-key for all grouped-GEMM 1-CB tapes"
+    },
+    {
+      "law": "SB-57b",
+      "id": "RED-NEG-SB-74",
+      "quintMutant": "invMutant27GgScratchCeilingOverflow",
+      "name": "Prefill Chunk B Exceeding 64 MiB moe-tmp Ceiling Silently Falls Back to GEMV and Triggers -53 Metal Watchdog Kill",
+      "observable": "ggScratchBatchCap(8, 2048, 67108864) == 1024 AND ggScratchBatchCap(8, 2816, 67108864) == 512",
+      "violatedCondition": "In-RAM prefill submits B=2048 on H=2048, K=8 (128 MiB > 64 MiB) or B=1024 on H=2816, K=8 (88 MiB > 64 MiB), silently falling back from Grouped-GEMM MMA to 64-thread GEMV in a single command buffer or over-allocating moe-tmp during /warm",
+      "firstPrinciplesConsequence": "Single Metal command buffer exceeds macOS GPU watchdog limit (-3 -> -53) and kills Turn-3+ long-context prefill",
+      "requiredInvariant": "Cap BOTH live inram prefill eff-cap and /warm moe-tmp allocation by pre-wired-expert-slab-driver-gg-batch-cap (B * K * H * 4 <= 64 MiB)"
+    },
+    {
+      "law": "SB-57c",
+      "id": "RED-NEG-SB-75",
+      "quintMutant": "invMutant28SplitKMultiTurnHorizonMiss",
+      "name": "Multi-Turn Split-K Crossing pos0=1536 and pos0=2048 Triggers +130m/+162m Tape Cache Miss Cliffs",
+      "observable": "splitKMultiTurnTierHit(true, true, 1600) == true AND splitKMultiTurnTierHit(true, true, 2200) == true AND perLayerEntries < 256",
+      "violatedCondition": "In-RAM tape prewarm stops at pos0=1088 while Split-K selects distinct (P_ex, P_mid) tiers at pos0=1536 and pos0=2048",
+      "firstPrinciplesConsequence": "Turn 2 and Turn 3 incur 4-5 full-model tape recompiles (+130m..+162m misses), inflating multi-turn TTFT and jitter",
+      "requiredInvariant": "Prewarm Split-K pos0=1536 (non-recurrent) and pos0=2048 decode widths {1, 2, 4, 8} while preserving total entries < 256 * nLayers"
+    },
+    {
+      "law": "SB-57d",
+      "id": "RED-NEG-SB-76",
+      "quintMutant": "invMutant29ParagraphOrCalibratedMinPFailure",
+      "name": "68-Token Paragraph Loops Evade p<=64 Saddle Scan While Tight 3.0-Nat min_p & Unconditional OOD Abort Halt Clean Prose Mid-Sentence",
+      "observable": "paragraphSuffixDetected(10, 10) == true AND shortPairEarlySaddleSafe(2, 2) == false AND minPSupportAdmits(25000, 20500, 5500) == true AND minPSupportAdmits(25000, 16500, 5500) == false AND oodExhaustedShouldAbort(true, false, false) == false",
+      "violatedCondition": "early-saddle scans only p <= 64 full 2*p copies (missing 68-token paragraphs until copy #5) while firing on p=2 reps=2 (4 tokens) and aborting the turn on 3.0-nat OOD exhaustion",
+      "firstPrinciplesConsequence": "Gemma-4-26B repeats 68-token paragraphs 5 times on Turn 3 and prematurely halts mid-sentence on Turn 2 at short illustrative quotes",
+      "requiredInvariant": "Detect contiguous suffix matches L >= 10 across p in 10..240 on copy #2, require reps >= 3 for p <= 2, calibrate min_p escape margin to 5.5 nats (still rejecting >= 8.5-nat OOD garbage), and only abort on OOD exhaustion during an active hard/periodic loop"
+    },
+    {
+      "law": "SB-57e",
+      "id": "RED-NEG-SB-77",
+      "quintMutant": "invMutant30CarpetBombOrUnrolledObserver",
+      "name": "Carpet-Bombing 8 Tokens for ttl=3 Waves and Unrolled cobs Tail After Multi-Token Veto Cause Turn 3/4 Logic Collapse",
+      "observable": "minimalPerturbationEscapeAdmissible(1, 1) == true AND minimalPerturbationEscapeAdmissible(8, 3) == false AND observerRollbackAligned(pushed, drop, drop) == true",
+      "violatedCondition": "early-saddle bans up to 8 common CJK words for ttl=3 consecutive waves (driving live_h_ewma from 1.40 to 3.40), stale escape-ood-exhausted? latches across waves, and wave-session-runner rolls back gpu-prog/dflash on multi-token veto without rolling back cobs.tail",
+      "firstPrinciplesConsequence": "Multi-turn Gemma-4-26B turns collapse at 27-39 chars with live_h_ewma=3.40 and 4 back-to-back vetoes in 31 waves (proven in .cache/test.org)",
+      "requiredInvariant": "Restrict attractor escape to minimal-perturbation single-token bifurcation (|ban| <= 2, ttl = 1), clear escape-ood-exhausted? at every wave start, and roll back cjk-stability-observer by drop = n-acc - cap-n whenever a multi-token wave is vetoed"
+    },
+    {
+      "law": "SB-58a",
+      "id": "RED-NEG-SB-78",
+      "quintMutant": "invMutant31ContinuousDampingOodOrStuck",
+      "name": "Discontinuous Hard-Ban + OOD Abort Replaces Continuous Logit Damping and Causes Either OOD Injection or Syntax Collapse",
+      "observable": "continuousDampingSwitches(25000, 23500, 2500) == true AND continuousDampingSwitches(25000, 16500, 5500) == false",
+      "violatedCondition": "Applying -inf hard ban with discontinuous min_p cutoff either forces OOD garbage or aborts valid syntax mid-sentence",
+      "firstPrinciplesConsequence": "Abliterated turns either collapse into high-entropy garbage or prematurely halt on grammatical punctuation",
+      "requiredInvariant": "Use continuous bounded logit damping l_tilde(t) = l(t) - delta * 1[t in B] (deltaSoft=2.5, deltaHard=5.5, deltaTag=12.0 nats) directly on LM-head block logits, unconditionally preventing OOD selection beyond delta while preserving strong syntax tokens"
+    },
+    {
+      "law": "SB-58b",
+      "id": "RED-NEG-SB-79",
+      "quintMutant": "invMutant32PrematureCotChopOrEmptyPostClose",
+      "name": "Premature 128-Token CoT Force-Close Spills Outline Into Answer and Forced Close Without Empty-EOS Damping Yields 0-Char Answer",
+      "observable": "cotShouldClose(256, 32, 512, 768, true, false) == false AND postForcedCloseEosDamped(true, 0) == true AND postForcedCloseEosDamped(true, 1) == false",
+      "violatedCondition": "live-stream-adapter feeds fake 'converged at token 128 mid-outline (Qwen4 leaks outline into Answer and breaks Turn 2) and forced <channel|> close lets Gemma-4 emit immediate 0-char EOS",
+      "firstPrinciplesConsequence": "Multi-turn reasoning/answer boundary corrupts KV history across turns and produces empty 0-char answers after forced think close",
+      "requiredInvariant": "Use non-destructive ThinkTrap ceilings (low=192/320, medium=512/768, high=1024/1536), never fake 'converged below soft budget, and damp immediate 0-char EOS for 1 step after a forced think close (leaving natural EOS at answerToks > 0 untouched)"
+    },
+    {
+      "law": "SB-58c",
+      "id": "RED-NEG-SB-80",
+      "quintMutant": "invMutant33HttpTransportPollutedWithSessionLogic",
+      "name": "HTTP SSE Layer Embeds ECC Bit-Unpacking, Worker SIGKILL Recovery, and Inference Session Orchestration",
+      "observable": "httpTransportLayerPure(0, 0, 0) == true",
+      "violatedCondition": "server/delimited-control/http-sse.ss directly invokes idwr-ecc-*, compiles stratum-graph wire, manages worker OS proc-box SIGKILL resurrection, and duplicates streaming/non-streaming execution",
+      "firstPrinciplesConsequence": "HTTP transport layer becomes tightly coupled to inference internals, preventing clean modular evolution across models and features",
+      "requiredInvariant": "Extract all worker liveness, request compilation, ECC tiering, commit-barrier execution, and telemetry recording into chat-session-orchestrator.ss so http-sse.ss remains a pure HTTP/1.1 + OpenAI SSE transport adapter"
     }
   ]
 }

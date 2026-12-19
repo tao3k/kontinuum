@@ -27,6 +27,7 @@
         "http-session-routes"
         "http-proof-routes"
         "features/http-sse/adapter"
+        "chat-session-orchestrator"
         "http-sse"
         "serve"
         "cli"

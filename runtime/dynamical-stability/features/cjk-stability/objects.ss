@@ -44,12 +44,14 @@
   validate-cjk-stability-policy!
   create-cjk-stability-observer
   cjk-stability-observer-reset!
+  cjk-stability-observer-rollback!
   cjk-stability-observer-push!
   cjk-stability-observer-tail-len
   cjk-stability-observer-cjk-density-pct
   cjk-stability-observer-clause-breaks
   cjk-stability-observer-evaluate!
   cjk-stability-observer-early-saddle-tokens
+  cjk-stability-observer-paragraph-loop-tokens
   cjk-stability-observer-ngram-breaker-tokens
   (struct-out cjk-horizon-ngram-ring)
   create-cjk-horizon-ngram-ring
@@ -198,6 +200,25 @@
   (set! obs.consec-long-per 0)
   (set! obs.consec-short-per 0)
   obs)
+
+;; Rewind `obs.tail` by `drop` rejected tokens whenever a multi-token speculative
+;; wave is vetoed (`drop = n-acc - cap-n > 0`), preventing phantom unemitted tokens
+;; from cascading into back-to-back false vetoes.
+(def (cjk-stability-observer-rollback! (obs : cjk-stability-observer) (drop : :fixnum)) => :fixnum
+  (let* ((d    (fxmin (fxmax 0 drop) obs.len))
+         (fvec obs.flags)
+         (nlen (fx- obs.len d)))
+    (when (fx> d 0)
+      (do ((i nlen (fx+ i 1))) ((fx>= i obs.len))
+        (let ((m (u8vector-ref fvec i)))
+          (when (%flag-is-cjk? m)
+            (set! obs.cjk-count (fxmax 0 (fx- obs.cjk-count 1))))
+          (when (%flag-is-clause-end? m)
+            (set! obs.clause-breaks (fxmax 0 (fx- obs.clause-breaks 1))))))
+      (set! obs.len nlen)
+      (set! obs.consec-long-per 0)
+      (set! obs.consec-short-per 0))
+    obs.len))
 
 (def (cjk-stability-observer-tail-len (obs : cjk-stability-observer)) => :fixnum
   obs.len)
@@ -362,7 +383,8 @@
   (let* ((tail obs.tail)
          (fvec obs.flags)
          (tlen obs.len)
-         (max-p (fxmin 64 (fxquotient tlen 2)))
+         ;; Scan up to `long-max-period` (`96`) so long paragraph cycles never evade.
+         (max-p (fxmin (cjk-stability-policy-long-max-period obs.policy) (fxquotient tlen 2)))
          (mostly-ideo? (lambda (base p)
                          (let ck ((i 0 :- :fixnum) (cnt 0 :- :fixnum))
                            (if (fx>= i p)
@@ -384,12 +406,12 @@
                                                     (s32vector-ref tail (fx+ base (fx+ i p))))
                                                (cmp (fx+ i 1)))
                                               (else #f))))))))
-               ;; `SB-53d` + `SB-54a` + `SB-55c`:
-               ;;  - `p = 1`: 3 consecutive identical tokens
-               ;;  - `p in 2..8`: 2 repeats if `>= 50%` CJK ideographs, OR 4 repeats for ASCII (`-L-L-L-L` inside `<think>`, zero bullet false positives!)
-               ;;  - `p in 9..64`: 2 repeats exact clause/sentence
+               ;; Early-saddle recurrence thresholds:
+               ;;  - `p <= 2`: require 3 repeats (`>= 3..6` toks) so natural CJK ABAB / short examples never false-trigger
+               ;;  - `p in 3..8`: 2 repeats if `>= 50%` CJK ideographs, OR 4 repeats for ASCII
+               ;;  - `p in 9..long-max-period`: 2 repeats exact clause/paragraph
                (hit? (cond
-                       ((fx= p 1) (same-span? 3))
+                       ((fx<= p 2) (same-span? 3))
                        ((fx>= p 9) (same-span? 2))
                        (else
                         (or (and (fx<= (fx* p 2) tlen)
@@ -397,8 +419,39 @@
                                  (same-span? 2))
                             (same-span? 4))))))
           (if hit?
-            (%dedup-tail-slice tail (fx- tlen p) p 8)
+            ;; Minimal-perturbation single-token bifurcation: return only the next predicted cycle token.
+            (list (s32vector-ref tail (fx- tlen p)))
             (try-p (fx+ p 1))))))))
+
+;; O(W) zero-alloc paragraph-scale contiguous-suffix detector (`L_min = 10` tokens across
+;; `p in 10..240`). Catches long paragraph attractors at token #10 of copy #2 and returns
+;; only the single next predicted continuation token `tail[i + 1]`.
+(def (cjk-stability-observer-paragraph-loop-tokens
+       (obs : cjk-stability-observer)
+       (min-match : :fixnum := 10)) => :list
+  (let* ((tail obs.tail)
+         (tlen obs.len)
+         (mlen (fxmax 8 min-match)))
+    (if (fx< tlen (fx* mlen 2))
+      '()
+      (let* ((s0  (fx- tlen mlen))
+             (lim (fx- s0 1))
+             (t-end (s32vector-ref tail (fx- tlen 1))))
+        (let scan ((i lim :- :fixnum))
+          (if (fx< i (fx- mlen 1))
+            '()
+            (if (and (fx= (s32vector-ref tail i) t-end)
+                     (let cmp ((k 1 :- :fixnum))
+                       (cond
+                         ((fx>= k mlen) #t)
+                         ((fx= (s32vector-ref tail (fx- i k))
+                               (s32vector-ref tail (fx- (fx- tlen 1) k)))
+                          (cmp (fx+ k 1)))
+                         (else #f))))
+              ;; Matched contiguous suffix of length `mlen` ending at `i` (`p = tlen - 1 - i >= mlen`)!
+              ;; Return strictly the single next predicted continuation token `tail[i + 1]`.
+              (list (s32vector-ref tail (fx+ i 1)))
+              (scan (fx- i 1)))))))))
 
 ;; `SB-55a` (`RED-NEG-SB-63` / `RED-NEG-SB-64`): Fixed-size O(1)-memory (`2048` slots, `<= 64 KiB`)
 ;; session-persistent 2-probe 4-gram horizon ring with `64`-turn epoch decay.
@@ -592,8 +645,10 @@
   config-desc->policy:    config-desc->cjk-stability-policy
   create-observer:        create-cjk-stability-observer
   reset-observer!:        cjk-stability-observer-reset!
+  rollback-observer!:     cjk-stability-observer-rollback!
   evaluate-wave!:         cjk-stability-observer-evaluate!
   early-saddle-tokens:    cjk-stability-observer-early-saddle-tokens
+  paragraph-loop-tokens:  cjk-stability-observer-paragraph-loop-tokens
   ngram-breaker-tokens:   cjk-stability-observer-ngram-breaker-tokens
   create-horizon-ring:    create-cjk-horizon-ngram-ring
   horizon-advance-turn!:  cjk-horizon-ngram-ring-advance-turn!
@@ -614,8 +669,10 @@
       (config-desc->policy := config-desc->cjk-stability-policy)
       (create-observer := create-cjk-stability-observer)
       (reset-observer! := cjk-stability-observer-reset!)
+      (rollback-observer! := cjk-stability-observer-rollback!)
       (evaluate-wave! := cjk-stability-observer-evaluate!)
       (early-saddle-tokens := cjk-stability-observer-early-saddle-tokens)
+      (paragraph-loop-tokens := cjk-stability-observer-paragraph-loop-tokens)
       (ngram-breaker-tokens := cjk-stability-observer-ngram-breaker-tokens)
       (create-horizon-ring := create-cjk-horizon-ngram-ring)
       (horizon-advance-turn! := cjk-horizon-ngram-ring-advance-turn!)

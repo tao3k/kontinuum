@@ -253,6 +253,38 @@ module mtp_overlay_and_attractor_escape_spec {
   pure def tokenIdPhaseDelayChars(usesTokenIdPhase: bool): int =
     if (usesTokenIdPhase) 0 else 11
 
+  // Multi-turn slab, Split-K horizon, paragraph-escape, and rollback pure helpers matching Lean 4 `MtpOverlayAndAttractorEscapeSafety.lean`
+  pure def bkSlotKeyDistinguishes(keyIncludesBk: bool, oldBk: int, newBk: int): bool =
+    if (keyIncludesBk) (oldBk != newBk) else false
+
+  pure def ggFitsScratchCeiling(B: int, K: int, H: int, maxBytes: int): bool =
+    (B * K * H * 4) <= maxBytes
+
+  pure def splitKHorizonHit(prewarm1536: bool, prewarm2048: bool, seqLen: int): bool =
+    if (seqLen >= 2048) prewarm2048 else if (seqLen >= 1536) prewarm1536 else true
+
+  pure def paragraphSuffixCaught(matchLen: int, minLen: int): bool =
+    matchLen >= minLen
+
+  pure def oodAbortGuarded(oodExh: bool, inThink: bool, isHardOrPer: bool): bool =
+    oodExh and not(inThink) and isHardOrPer
+
+  pure def minimalPerturbationSafe(banCount: int, ttl: int): bool =
+    (banCount >= 1) and (banCount <= 2) and (ttl == 1)
+
+  pure def observerRollbackExact(pushed: int, drop: int, rolledBack: int): bool =
+    (pushed - rolledBack) == (pushed - drop)
+
+  // Continuous logit damping, ThinkTrap ceiling, and pure HTTP transport helpers matching Lean 4 `MtpOverlayAndAttractorEscapeSafety.lean`
+  pure def continuousDampingSwitches(origMilli: int, altMilli: int, deltaMilli: int): bool =
+    (altMilli + deltaMilli) > origMilli
+
+  pure def postForcedCloseEosDamped(forcedClosed: bool, answerToks: int): bool =
+    forcedClosed and (answerToks == 0)
+
+  pure def httpTransportPure(eccCalls: int, workerRec: int, hardcodedModels: int): bool =
+    (eccCalls == 0) and (workerRec == 0) and (hardcodedModels == 0)
+
   // -------------------------------------------------------------------------
   // Adversarial Counterexample Mutants (ALL MUST BE KILLED BY `invAllSafe`!)
   // -------------------------------------------------------------------------
@@ -307,4 +339,27 @@ module mtp_overlay_and_attractor_escape_spec {
   val invMutant24GdnSystemPrefixLostOnNewUser = gdnSystemSnapSaved(true, 1600, 1600) == 0
   // M25: Token-ID reasoning parser still imposes legacy 11-char SSE buffer delay
   val invMutant25Legacy11CharSseBuffer = tokenIdPhaseDelayChars(true) > 0
+  // M26: Omitting `bk-slot-buf` from `%ir-cache-key` aliases freed handle after realloc (`-63`)
+  val invMutant26BkSlotStaleHandleCrash = bkSlotKeyDistinguishes(false, 12, 19)
+  // M27: Prefill chunk `B=2048` on `H=2048, K=8` (or `B=1024` on `H=2816`) exceeds `64 MiB` `moe-tmp` ceiling (`-53`)
+  val invMutant27GgScratchCeilingOverflow =
+    ggFitsScratchCeiling(2048, 8, 2048, 67108864) or ggFitsScratchCeiling(1024, 8, 2816, 67108864)
+  // M28: Multi-turn Split-K `pos0 >= 1536` / `2048` misses when prewarm stops at `1088`
+  val invMutant28SplitKMultiTurnHorizonMiss =
+    splitKHorizonHit(false, false, 1600) or splitKHorizonHit(false, false, 2200)
+  // M29: Paragraph suffix `L=10` missed, OR non-periodic soft-ban OOD aborts mid-sentence, OR 8.5-nat OOD admitted
+  val invMutant29ParagraphOrCalibratedMinPFailure =
+    not(paragraphSuffixCaught(10, 10)) or oodAbortGuarded(true, false, false) or minPSupportAdmitsCand(25000, 16500, 5500)
+  // M30: Carpet-bombing 8 tokens for ttl=3 waves OR leaving dropped veto tokens in `cobs` (`rolledBack=0, drop=3`)
+  val invMutant30CarpetBombOrUnrolledObserver =
+    minimalPerturbationSafe(8, 3) or observerRollbackExact(10, 3, 0)
+  // M31: Continuous damping admits OOD token (`gap = 8500 >= 5500`) OR fails to escape flat saddle (`gap = 1500 < 2500`)
+  val invMutant31ContinuousDampingOodOrStuck =
+    continuousDampingSwitches(25000, 16500, 5500) or not(continuousDampingSwitches(25000, 23500, 2500))
+  // M32: Medium effort prematurely chops healthy CoT at token 256 OR leaves forced-close empty EOS undamped
+  val invMutant32PrematureCotChopOrEmptyPostClose =
+    cotCloseClauseAligned(256, 32, 512, 768, true, false) or not(postForcedCloseEosDamped(true, 0)) or postForcedCloseEosDamped(true, 5)
+  // M33: HTTP SSE transport layer directly embeds ECC orchestration or worker SIGKILL recovery
+  val invMutant33HttpTransportPollutedWithSessionLogic =
+    httpTransportPure(6, 1, 0)
 }

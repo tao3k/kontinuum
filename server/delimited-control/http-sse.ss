@@ -12,8 +12,7 @@
 ;;;     - `POST /v1/chat/completions` (SSE + commit barrier + disconnect abort + SIGKILL heal + `stream: false` + auto `"tools"`)
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
-(import (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-command-line host-process-handle-status)
-        (only-in :tao3k/kontinuum/std/ops/clock now-epoch-s)
+(import (only-in :tao3k/kontinuum/std/ops/clock now-epoch-s)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
                  host-http-server-make-static-mux host-http-server-start! host-http-server-stop!
                  host-http-request-method host-http-request-target host-http-request-header
@@ -21,27 +20,24 @@
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+        (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+                 adaptive-desktop-headroom-mib darwin-vm-pressure-probe)
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
-        :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
         :tao3k/kontinuum/server/wire/route-contract
         (except-in :tao3k/kontinuum/server/wire/features/route-dispatch/interface Feature)
-        :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
-        :tao3k/kontinuum/server/delimited-control/stratum-graph-wire
-        :tao3k/kontinuum/server/delimited-control/epistemic-collapse-gateway
+        :tao3k/kontinuum/server/delimited-control/chat-session-orchestrator
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes
-        (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-port-close!)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
-                 atomic-box-update! atomic-box-update/old! atomic-box-try-set-once! atomic-box-take!))
+                 atomic-box-try-set-once! atomic-box-take!))
 
 (export
   idwr-openai-sse-admitted?
@@ -207,157 +203,9 @@
 (def (%with-serialized-big-admission! gw thunk)
   (delimited-gateway-with-serialized-admission! gw thunk))
 
-(def (%ensure-worker-alive! gw)
-  ;; Pre-first-byte OS SIGKILL self-healing guard for `/v1/chat/completions` & `/v1/models/warm`:
-  ;; Probes the Worker socket (with one immediate retry for transient accept startup races);
-  ;; if dead, closes the parent pipe BEFORE reaping (`SB-28a`, zero parent-pipe EOF deadlock!)
-  ;; and cold-boots a fresh Worker OS PID transparently!
-  (let* ((sess   (.@ gw session))
-         (eng    (.@ gw search-eng))
-         (client (atomic-box-ref (.@ sess client-box)))
-         (probe! (lambda ()
-                   (and client
-                        (with-catch %http-sse-record-fault-false!
-                          (lambda () (pair? (remote-moe-stats client)))))))
-         (alive? (or (probe!) (probe!))))
-    (unless alive?
-      (let ((old-proc (atomic-box-take! (.@ sess proc-box)))
-            (new-port (atomic-box-update/old! (.@ eng next-port-box) (lambda (cur) (+ cur 1)))))
-        (when old-proc
-          ;; `SB-28a`: Close parent stdin pipe FIRST so worker EOF watchdog exits cleanly before reap!
-          (with-catch %http-sse-record-fault! (lambda () (host-port-close! old-proc)))
-          (with-catch %http-sse-record-fault! (lambda () (host-process-handle-status old-proc))))
-        (atomic-box-take! (.@ sess client-box))
-        (session-open-worker! sess (car (host-process-command-line)) new-port)
-        (atomic-box-update! (.@ eng crashes-recovered-box) (lambda (cur) (+ cur 1)))
-        (atomic-box-set! (.@ eng resumed-ok-box) 1)))))
-
-(def (%extract-chat-turns-wire req fallback-body)
-  ;; Serialize OpenAI `messages` array into `\x01<role>\x02<content>` wire format
-  ;; for `model-session-begin-chat!`. Falls back to `prompt` or raw string.
-  (let ((msgs (and (hash-table? req) (hash-get req "messages"))))
-    (cond
-     ((and (list? msgs) (pair? msgs))
-      (let lp ((ms msgs) (acc '()))
-        (if (null? ms)
-          (let ((out (apply string-append (reverse acc))))
-            (if (> (string-length out) 0) out fallback-body))
-          (let* ((m (car ms))
-                 (role (if (hash-table? m) (http-json-string m "role" "user") "user"))
-                 (content (if (hash-table? m) (http-json-string m "content" "") "")))
-            (lp (cdr ms)
-                (cons (string-append (string (integer->char 1)) role
-                                     (string (integer->char 2)) content) acc))))))
-     ((and (hash-table? req) (string? (hash-get req "prompt")))
-      (hash-get req "prompt"))
-     (else fallback-body))))
-
-;; Parse OpenAI / vLLM standard `reasoning_effort` (`none`/`off` -> -1 disable thinking; `low`=1, `medium`=2, `high`=3).
-(def (%parse-reasoning-effort req ctk) => :fixnum
-  (let* ((raw (or (and (hash-table? req) (hash-get req "reasoning_effort"))
-                  (and (hash-table? ctk) (hash-get ctk "reasoning_effort"))))
-         (s   (if (string? raw) (string-downcase raw) "")))
-    (cond
-      ((or (string=? s "none") (string=? s "off")) -1)
-      ((string=? s "low")    1)
-      ((string=? s "medium") 2)
-      ((string=? s "high")   3)
-      (else                  0))))
-
-(def (%handle-nonstream-chat! gw conn req turns-wire slot model-id max-toks temp strategy think? effort-w ecc-tier ecc-mode ecc-meta)
-  (let* ((plane  (.@ gw plane))
-         (strm   (.@ gw streamer))
-         (pieces (make-atomic-box '()))
-         (r-pcs  (make-atomic-box '()))
-         (_res
-           (parameterize ((current-reasoning-piece-handler
-                            (lambda (_step _tid piece)
-                              (atomic-box-update! r-pcs (lambda (cur) (cons piece cur)))
-                              #f)))
-             (with-token-stream-handler
-               strm
-               (lambda (_step _tid piece)
-                 (atomic-box-update! pieces (lambda (cur) (cons piece cur))))
-               (lambda (_step _tid _piece) #f)
-               (lambda ()
-                 (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy think? effort-w)))))
-         (text   (apply string-append (reverse (atomic-box-ref pieces))))
-         (r-txt  (apply string-append (reverse (atomic-box-ref r-pcs))))
-         (ntoks  (+ (length (atomic-box-ref pieces)) (length (atomic-box-ref r-pcs))))
-         (val    (let ((p (assq 'value _res))) (and p (cdr p))))
-         (gv     (lambda (k d) (let ((p (and (list? val) (assq k val)))) (if p (cdr p) d))))
-         (ptoks  (gv 'prompt-tokens-encoded 0))
-         (ctoks  (gv 'tokens-generated ntoks))
-         (wvs    (gv 'waves 0))
-         (dprop  (gv 'draft-proposed 0))
-         (dacc   (gv 'draft-accepted 0))
-         (atau   (gv 'avg-tau 0.0))
-         (esc?   (and (or (eq? ecc-tier 'tier-one-oopp-nodecode) (eq? ecc-tier 'tier-two-mimo-dark-slot))
-                      (fx> wvs 0)))
-         (fr     (if (or (eq? (gv 'finish-reason 'stop) 'length) (>= ctoks max-toks))
-                   "length"
-                   "stop"))
-         (ccode  (inexact->exact (round (* atau 100.0))))
-         (lsav   (fxquotient (fxmax 0 ccode) 1000))
-         (dres?  (fx= (fxmodulo (fxmodulo (fxmax 0 ccode) 1000) 100) 10))
-         (accel  (gv 'acceleration #f))
-         (max-ab (atomic-box-ref (.@ plane max-active-big-box))))
-    (when (hash-table? accel)
-      (atomic-box-set! (.@ gw last-accel-telem-atomic) accel (memory-order release)))
-    (idwr-ecc-record-tier-outcome! ecc-tier wvs ecc-meta esc? ccode)
-    (idwr-ecc-observe-completion! req turns-wire slot temp think? ecc-mode text fr esc?)
-    (let ((msg-h (if (fx> (string-length r-txt) 0)
-                   (hash ("role" "assistant")
-                         ("reasoning_content" r-txt)
-                         ("content" text))
-                   (hash ("role" "assistant")
-                         ("content" text)))))
-        (http-send-json! conn "200 OK"
-          (hash ("id" "chatcmpl-kont")
-                ("object" "chat.completion")
-                ("created" (now-epoch-s))
-                ("model" model-id)
-                ("choices" (list (hash ("index" 0)
-                                       ("message" msg-h)
-                                       ("finish_reason" fr))))
-            ("usage" (hash ("prompt_tokens" ptoks)
-                           ("completion_tokens" ctoks)
-                           ("total_tokens" (+ ptoks ctoks))))
-            ("decode_telemetry"
-             (hash ("strategy" strategy)
-                   ("waves" wvs)
-                   ("draft_proposed" dprop)
-                   ("draft_accepted" dacc)
-                   ("avg_tau" atau)
-                   ("worker_decode_ms" (gv 'elapsed-ms 0))
-                   ("worker_rss_mb" (gv 'end-rss-mb 0))))
-            ("epistemic_collapse"
-             (hash ("tier" (if esc? "tier4-plas-wavefront" (symbol->string ecc-tier)))
-                   ("gpu_decode_waves" wvs)
-                   ("fano_escalated" esc?)
-                   ("winner_prob_bp" dprop)
-                   ("margin_bp" dacc)
-                   ("depth_layers_saved" lsav)
-                   ("zero_recompute_resumed" dres?)
-                   ("world_epoch" (idwr-ecc-world-epoch))))
-            ("active_big_max" max-ab))))))
-
-(def (%valid-chat-messages? req)
-  (if (not (hash-key? req "messages"))
-    #t
-    (let ((msgs (hash-get req "messages")))
-      (and (list? msgs)
-           (let lp ((xs msgs))
-             (cond
-              ((null? xs) #t)
-              ((hash-table? (car xs))
-               (let ((r (rc-opt-string (car xs) "role" "user"))
-                     (c (rc-opt-string (car xs) "content" "")))
-                 (if (rc-any-invalid? (list r c))
-                   #f
-                   (lp (cdr xs)))))
-              (else #f)))))))
-
+;; Pure HTTP/1.1 + OpenAI SSE transport handler:
+;; Validates OpenAI wire fields and delegates ALL session/ECC/worker execution to
+;; `chat-session-orchestrator.ss`, emitting strictly standard OpenAI JSON / SSE frames.
 (def (%handle-sse-chat! gw conn body)
   (let ((req (http-parse-json-strict body)))
     (if (not req)
@@ -371,17 +219,9 @@
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
              (ctk      (and (hash-table? req) (hash-get req "chat_template_kwargs")))
-             (effort-r (%parse-reasoning-effort req ctk))
+             (effort-r (chat-session-parse-reasoning-effort req ctk))
              (effort-w (fxmax 0 effort-r))
-             (think?   (cond
-                         ((fx= effort-r -1) #f)
-                         ((and (hash-table? ctk) (hash-key? ctk "thinking"))
-                          (rc-opt-bool ctk "thinking" (delimited-gateway-enable-thinking-default gw)))
-                         ((and (hash-table? ctk) (hash-key? ctk "enable_thinking"))
-                          (rc-opt-bool ctk "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
-                         ((and (hash-table? req) (hash-key? req "enable_thinking"))
-                          (rc-opt-bool req "enable_thinking" (delimited-gateway-enable-thinking-default gw)))
-                         (else (delimited-gateway-enable-thinking-default gw))))
+             (think?   (chat-session-resolve-thinking-flag gw req ctk effort-r))
              (prompt-v (rc-opt-string req "prompt" "")))
         (cond
          ((eq? temp 'invalid)
@@ -389,165 +229,91 @@
             (hash ("error" "invalid-temperature")
                   ("detail" "temperature must be a finite real in [0.0, 2.0]"))))
          ((or (rc-any-invalid? (list m-str raw-max strategy stream? think? prompt-v))
-              (not (%valid-chat-messages? req)))
+              (not (chat-session-valid-messages? req)))
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-chat-parameter"))))
          (else
-          (let-values (((sg-ok? turns-wire dred-ids sg-err sg-detail)
-                        (idwr-compile-request-turns-wire-with-defeats! req body)))
-            (when (pair? dred-ids) (idwr-ecc-revoke-fact-ids! dred-ids))
-            (if (not sg-ok?)
+          (let-values (((ok? err-code err-detail plan)
+                        (chat-session-prepare-chat-request! gw req body m-str strategy temp)))
+            (cond
+             ((not ok?)
               (http-send-json! conn "400 Bad Request"
-                (hash ("error" sg-err) ("detail" sg-detail)))
-              (let-values (((_is-compact? slot model-id)
-                            (delimited-gateway-resolve-model-slot gw m-str body))
-                           ((ecc-ok? ecc-tier eff-strategy ecc-mode ecc-meta ecc-err ecc-det)
-                            (idwr-ecc-extract-request-plan req strategy temp)))
-                (cond
-                 ((not ecc-ok?)
-                  (http-send-json! conn "400 Bad Request" (hash ("error" ecc-err) ("detail" ecc-det))))
-                 ((idwr-ecc-waterfill-request? req)
-                  (idwr-ecc-handle-waterfill-request!
-                    conn req model-id
-                    (lambda (p-wire p-strat)
-                      (%with-serialized-big-admission! gw
-                        (lambda ()
-                          (%ensure-worker-alive! gw)
-                          (let* ((ps (make-atomic-box '()))
-                                 (rs (with-token-stream-handler (.@ gw streamer)
-                                       (lambda (_s _t pc) (atomic-box-update! ps (lambda (c) (cons pc c))))
-                                       (lambda (_s _t _p) #f)
-                                       (lambda () (idwr-eff-full-chat-stream! (.@ gw plane) (.@ gw streamer) slot p-wire 16 0.0 42 p-strat #f))))
-                                 (vl (let ((p (assq 'value rs))) (and p (cdr p))))
-                                 (g  (lambda (k d) (let ((p (and (list? vl) (assq k vl)))) (if p (cdr p) d)))))
-                            (values (apply string-append (reverse (atomic-box-ref ps))) (g 'draft-proposed 0) (g 'draft-accepted 0) (g 'waves 0))))))
-                    http-send-json!))
-                 ((idwr-ecc-try-l0-short-circuit!
-                    conn req turns-wire slot model-id temp think? stream? ecc-mode
-                    http-send-json! http-send-sse-json! http-send-sse-done! http-send-sse-delta!) (void))
-                 (else
-                (let* ((max-toks      (max 1 (min 65536 raw-max)))
-                       (stream-false? (not stream?)))
-              (%with-serialized-big-admission! gw
-              (lambda ()
-                (%ensure-worker-alive! gw)
-                (if stream-false?
-                  (%handle-nonstream-chat! gw conn req turns-wire slot model-id max-toks temp eff-strategy think? effort-w ecc-tier ecc-mode ecc-meta)
-                  (let* ((plane         (.@ gw plane))
-                         (strm          (.@ gw streamer))
-                         (disconn?      (make-atomic-box #f))
-                         (headers-sent? (make-atomic-box #f))
-                         (sent-cnt      (make-atomic-box 0))
-                         (prompt-cnt    (make-atomic-box 0))
-                         (comp-cnt      (make-atomic-box 0))
-                         (waves-cnt     (make-atomic-box 0))
-                         (pieces-rev    (make-atomic-box '()))
-                         (fin-rsn       (make-atomic-box "stop"))
-                         (send-sse-headers!
-                           (lambda ()
-                             (when (and (not (atomic-box-ref disconn?))
-                                        (atomic-box-try-set-once! headers-sent? #t))
-                               (with-catch
-                                 (lambda (_e) (%http-sse-record-fault! _e) (atomic-box-try-set-once! disconn? #t))
-                                 (lambda () (http-begin-sse! conn)))))))
-                    (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
-                      (send-sse-headers!))
-                    (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
-                    (unless (atomic-box-ref disconn?)
-                      (let ((sres
-                              (with-catch
-                                (lambda (e)
-                                  (if (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'error) 'send-http-500-json)
-                                    (raise e)
-                                    (begin
-                                      (%http-sse-record-fault! e)
-                                      (unless (atomic-box-ref disconn?)
-                                        (with-catch %http-sse-record-fault!
-                                          (lambda ()
-                                            (let ((emsg (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
-                                              (http-send-sse-json! conn
-                                                (hash ("error" (hash ("message" emsg) ("type" "server_error"))))))
-                                            (http-send-sse-done! conn))))
-                                      (atomic-box-try-set-once! disconn? #t)
-                                      #f)))
-                                (lambda ()
-                                  (with-idwr-commit-barrier
-                                    (lambda ()
-                                      (parameterize ((current-reasoning-piece-handler
-                                                       (lambda (step _tid piece)
-                                                         (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'token) 'send-200-and-chunk)
-                                                           (send-sse-headers!))
-                                                         (unless (atomic-box-ref disconn?)
-                                                           (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
-                                                           (with-catch
-                                                             (lambda (_e)
-                                                               (atomic-box-try-set-once! disconn? #t)
-                                                               (let ((sent-n (max 1 step)) (delta (max 0 (- max-toks (+ step 1)))))
-                                                                 (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
-                                                                 (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
-                                                                 (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
-                                                             (lambda () (http-send-sse-reasoning-delta! conn "chatcmpl-kont" piece model-id))))
-                                                         (atomic-box-ref disconn?))))
-                                        (with-token-stream-handler
-                                          strm
-                                          (lambda (step _tid piece)
-                                            (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'token) 'send-200-and-chunk)
-                                              (send-sse-headers!))
-                                            (unless (atomic-box-ref disconn?)
-                                              (atomic-box-update! sent-cnt (lambda (cur) (+ cur 1)))
-                                              (atomic-box-update! pieces-rev (lambda (cur) (cons piece cur)))
-                                              (with-catch
-                                                (lambda (_e)
-                                                  (atomic-box-try-set-once! disconn? #t)
-                                                  (let ((sent-n (max 1 step))
-                                                        (delta  (max 0 (- max-toks (+ step 1)))))
-                                                    (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1)
-                                                    (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)
-                                                    (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)))
-                                                (lambda ()
-                                                  (http-send-sse-delta! conn "chatcmpl-kont" piece model-id)))))
-                                          (lambda (_step _tid _piece) (atomic-box-ref disconn?))
-                                          (lambda ()
-                                            (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 eff-strategy think? effort-w))))))))))
-                        (let* ((val (and (list? sres) (let ((p (assq 'value sres))) (and p (cdr p)))))
-                               (acc (and (list? val) (let ((p (assq 'acceleration val))) (and p (cdr p)))))
-                               (ptk (and (list? val) (let ((p (assq 'prompt-tokens-encoded val))) (and p (cdr p)))))
-                               (ctk (and (list? val) (let ((p (assq 'tokens-generated val))) (and p (cdr p)))))
-                               (wvc (and (list? val) (let ((p (assq 'waves val))) (and p (cdr p)))))
-                               (wfr (and (list? val) (let ((p (assq 'finish-reason val))) (and p (cdr p))))))
-                          (when (fixnum? ptk) (atomic-box-set! prompt-cnt ptk))
-                          (when (fixnum? ctk) (atomic-box-set! comp-cnt ctk))
-                          (when (fixnum? wvc) (atomic-box-set! waves-cnt wvc))
-                          (when (hash-table? acc)
-                            (atomic-box-set! (.@ gw last-accel-telem-atomic) acc (memory-order release)))
-                          (when (or (eq? wfr 'length) (>= (max (atomic-box-ref sent-cnt) (atomic-box-ref comp-cnt)) max-toks))
-                            (atomic-box-set! fin-rsn "length")))))
-                  (unless (atomic-box-ref disconn?)
-                    (let* ((wvs  (atomic-box-ref waves-cnt))
-                           (esc? (and (or (eq? ecc-tier 'tier-one-oopp-nodecode) (eq? ecc-tier 'tier-two-mimo-dark-slot))
-                                      (fx> wvs 0)))
-                           (txt  (apply string-append (reverse (atomic-box-ref pieces-rev)))))
-                      (idwr-ecc-record-tier-outcome! ecc-tier wvs ecc-meta esc?)
-                      (idwr-ecc-observe-completion! req turns-wire slot temp think? ecc-mode txt (atomic-box-ref fin-rsn) esc?))
-                    (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'done) 'send-200-empty-done)
-                      (send-sse-headers!))
-                    (unless (atomic-box-ref disconn?)
-                      (with-catch %http-sse-record-fault!
-                        (lambda ()
-                          (let* ((pt (atomic-box-ref prompt-cnt))
-                                 (ct (max (atomic-box-ref sent-cnt) (atomic-box-ref comp-cnt))))
-                            (http-send-sse-json! conn
-                              (hash ("id" "chatcmpl-kont")
-                                    ("object" "chat.completion.chunk")
-                                    ("created" (now-epoch-s))
-                                    ("model" model-id)
-                                    ("choices" (list (hash ("index" 0)
-                                                           ("delta" (hash))
-                                                           ("finish_reason" (atomic-box-ref fin-rsn)))))
-                                    ("usage" (hash ("prompt_tokens" pt)
-                                                   ("completion_tokens" ct)
-                                                   ("total_tokens" (+ pt ct)))))))
-                          (http-send-sse-done! conn)))))))))))))))))))))
+                (hash ("error" err-code) ("detail" err-detail))))
+             ((chat-session-waterfill-request? req)
+              (chat-session-handle-waterfill!
+                gw conn req plan %with-serialized-big-admission! http-send-json! %http-sse-record-fault!))
+             ((chat-session-try-l0-short-circuit!
+                conn req plan temp think? stream?
+                http-send-json! http-send-sse-json! http-send-sse-done! http-send-sse-delta!)
+              (void))
+             (else
+              (let ((max-toks (max 1 (min 65536 raw-max)))
+                    (model-id (chat-session-plan-model-id plan)))
+                (%with-serialized-big-admission! gw
+                  (lambda ()
+                    (if (not stream?)
+                      (http-send-json! conn "200 OK"
+                        (chat-session-execute-nonstream!
+                          gw req plan max-toks temp think? effort-w %http-sse-record-fault!))
+                      (let* ((disconn?      (make-atomic-box #f))
+                             (headers-sent? (make-atomic-box #f))
+                             (send-headers!
+                               (lambda ()
+                                 (when (and (not (atomic-box-ref disconn?))
+                                            (atomic-box-try-set-once! headers-sent? #t))
+                                   (with-catch
+                                     (lambda (e) (%http-sse-record-fault! e) (atomic-box-try-set-once! disconn? #t))
+                                     (lambda () (http-begin-sse! conn))))))
+                             (emit-chunk!
+                               (lambda (send-fn piece)
+                                 (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'token) 'send-200-and-chunk)
+                                   (send-headers!))
+                                 (if (atomic-box-ref disconn?)
+                                   #f
+                                   (with-catch
+                                     (lambda (_e) (atomic-box-try-set-once! disconn? #t) #f)
+                                     (lambda () (send-fn conn "chatcmpl-kont" piece model-id) #t))))))
+                        (unless (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'pre-open) 'defer-headers)
+                          (send-headers!))
+                        (unless (atomic-box-ref disconn?)
+                          (let-values (((pt ct fr)
+                                        (chat-session-execute-stream!
+                                          gw req plan max-toks temp think? effort-w
+                                          (lambda (piece) (emit-chunk! http-send-sse-reasoning-delta! piece))
+                                          (lambda (piece) (emit-chunk! http-send-sse-delta! piece))
+                                          (lambda () (atomic-box-ref disconn?))
+                                          (lambda (e)
+                                            (if (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'error) 'send-http-500-json)
+                                              (raise e)
+                                              (begin
+                                                (%http-sse-record-fault! e)
+                                                (unless (atomic-box-ref disconn?)
+                                                  (with-catch %http-sse-record-fault!
+                                                    (lambda ()
+                                                      (let ((emsg (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
+                                                        (http-send-sse-json! conn
+                                                          (hash ("error" (hash ("message" emsg) ("type" "server_error"))))))
+                                                      (http-send-sse-done! conn))))
+                                                (atomic-box-try-set-once! disconn? #t))))
+                                          %http-sse-record-fault!)))
+                            (unless (atomic-box-ref disconn?)
+                              (when (eq? (sse-stream-header-action (atomic-box-ref headers-sent?) 'done) 'send-200-empty-done)
+                                (send-headers!))
+                              (unless (atomic-box-ref disconn?)
+                                (with-catch %http-sse-record-fault!
+                                  (lambda ()
+                                    (http-send-sse-json! conn
+                                      (hash ("id" "chatcmpl-kont")
+                                            ("object" "chat.completion.chunk")
+                                            ("created" (now-epoch-s))
+                                            ("model" model-id)
+                                            ("choices" (list (hash ("index" 0)
+                                                                   ("delta" (hash))
+                                                                   ("finish_reason" fr))))
+                                            ("usage" (hash ("prompt_tokens" pt)
+                                                           ("completion_tokens" ct)
+                                                           ("total_tokens" (+ pt ct))))))
+                                    (http-send-sse-done! conn)))))))))))))))))))))
 
 (def (dispatch-openai-sse-parsed-request! gw conn rl bd auth-hdr)
   (with-catch
@@ -584,16 +350,8 @@
                                   (delimited-gateway-resolve-model-slot gw m-str bd)))
                       (%with-serialized-big-admission! gw
                         (lambda ()
-                          (%ensure-worker-alive! gw)
-                          (let* ((client (atomic-box-ref (.@ (.@ gw session) client-box)))
-                                 (res    (delimited-http-warm-remote-model! client slot)))
-                            (http-send-json! conn "200 OK"
-                              (hash ("status" "warm")
-                                    ("model" model-id)
-                                    ("slot" (cdr (assq 'active-slot res)))
-                                    ("vocab_size" (cdr (assq 'vocab-size res)))
-                                    ("warm_ms" (cdr (assq 'warm-ms res)))
-                                    ("worker_rss_mb" (cdr (assq 'rss-mb res))))))))))))
+                          (http-send-json! conn "200 OK"
+                            (chat-session-warm-model! gw slot model-id %http-sse-record-fault!))))))))
                ((delimited-gateway-handle-config-route! gw rl bd auth-hdr)
                 => (lambda (res)
                      (http-send-json! conn (car res) (cdr res))))
@@ -606,7 +364,7 @@
                ((rc-http-request-line-match? rl "GET" "/v1/sessions/audit")
                 (handle-http-session-audit! gw conn rl bd))
                ((rc-http-request-line-match? rl "POST" "/v1/sessions/rollback-verified")
-                (idwr-ecc-revoke-world-epoch!)
+                (chat-session-revoke-world-epoch!)
                 (handle-http-session-rollback-verified! gw conn bd))
                ((rc-http-request-line-match? rl "POST" "/v1/proof-cache/save")
                 (handle-http-proof-cache-save! gw conn bd))
@@ -619,7 +377,7 @@
                ((rc-http-request-line-match? rl "POST" "/v1/sessions/diff-snapshots")
                 (handle-http-session-diff-snapshots! gw conn bd))
                ((rc-http-request-line-match? rl "POST" "/v1/sessions/reverify-cone")
-                (idwr-ecc-revoke-world-epoch!)
+                (chat-session-revoke-world-epoch!)
                 (handle-http-session-reverify-cone! gw conn bd %with-serialized-big-admission!))
                ((rc-http-request-line-match? rl "POST" "/v1/sessions/save")
                 (handle-http-session-save! gw conn bd))
@@ -673,13 +431,7 @@
                ((rc-http-request-line-match? rl "POST" "/v1/park")
                 (%with-serialized-big-admission! gw
                   (lambda ()
-                    (let ((pl (.@ gw plane)))
-                      (with-idwr-control-plane pl
-                        (lambda () (idwr-eff-tool-suspend! pl (lambda () 'parked))))
-                      (http-send-json! conn "200 OK"
-                        (hash ("parked" #t)
-                              ("active_big" 0)
-                              ("worker_rss_mb" (atomic-box-ref (.@ pl tool-park-rss-box)))))))))
+                    (http-send-json! conn "200 OK" (chat-session-park! gw)))))
                (else
                 (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))
 
