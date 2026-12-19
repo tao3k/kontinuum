@@ -33,8 +33,8 @@
       (check (.@ HeadroomOverclockEngine. prefill-cold-union-cap) => 8)
       (check (.@ HeadroomOverclockEngine. think-min-bkl-residency-pct) => 26)
       (check (.@ HeadroomOverclockEngine. bkl-single-cb-min-cap-pct) => 36)
-      (check (.@ HeadroomOverclockEngine. mtp-min-avail-mib) => 24576)
-      (check (.@ HeadroomOverclockEngine. mtp-rollout-cap) => 3)
+      (check (.@ HeadroomOverclockEngine. mtp-min-avail-mib) => 6144)
+      (check (.@ HeadroomOverclockEngine. mtp-rollout-cap) => 2)
       (check (.@ HeadroomOverclockEngine. unique-anchor-suffix-enabled) => #t)
       ;; Fail-closed rejections for out-of-range burst / warn > normal / invalid MTP
       (check (throws? (lambda () (validate-headroom-overclock-preset! (.call HeadroomOverclockEngine. .derive '((moe-burst-normal . 64)))))) => #t)

@@ -83,7 +83,7 @@
 (def (%expected-gg-dn-name (dt : :fixnum))
   (case dt ((2) "mg_moe_dn_camx_wave_q4_0") ((6) "mg_moe_dn_camx_wave_q5_0")
            ((8) "mg_moe_dn_camx_wave_q8_0") ((12) "mg_moe_dn_camx_wave_q4_k")
-           ((13) "mg_moe_dn_camx_wave_q5_k") (else #f)))
+           ((13) "mg_moe_dn_camx_wave_q5_k") ((14) "mg_moe_dn_camx_wave_q6_k") (else #f)))
 
 (def (%add-unique (x : :string) (xs : :list))
   (if (member x xs) xs (cons x xs)))

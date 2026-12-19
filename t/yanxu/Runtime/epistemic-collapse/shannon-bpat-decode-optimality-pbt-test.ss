@@ -22,7 +22,14 @@
                  cjk-stability-verdict-cjk-density-pct)
         (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/objects
                  CjkStabilityPolicy. admissible-cjk-stability-policy?
-                 create-cjk-stability-observer cjk-stability-observer-evaluate!)
+                 create-cjk-stability-observer cjk-stability-observer-evaluate!
+                 cjk-stability-observer-early-saddle-tokens)
+        (only-in :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
+                 inram-warm-prime-batch)
+        (only-in :tao3k/kontinuum/models/mtl-graph/compiler
+                 mtp-uma-compile-admissible?)
+        (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
+                 HeadroomOverclockEngine. MoeHeadroomOverclockPolicy.)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
                  full-rt-feature-enabled?)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
@@ -35,6 +42,10 @@
                  create-trace-jit-wave-bridge trace-jit-bridge-set-cjk-flags-fn!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
                  trace-jit-bridge-observe-committed!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+                 create-jacobi-device-driver jacobi-device-observe-external-tokens!
+                 jacobi-device-mtp-roi-admit? jacobi-device-mtp-observe!
+                 jacobi-device-set-escape-directive! jacobi-device-escape-active?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  ShannonBpatDecodeOptimalityPolicy.
                  shannon-bpat-observer-admissible?
@@ -448,4 +459,61 @@
       (check (shannon-bpat-resident-breaker-avail 2964 32768 10 1 3808) => 2964)
       (check (shannon-bpat-resident-breaker-avail 2964 32768 10 2 3808) => 2964)
       (check (shannon-bpat-resident-breaker-avail 1024 32768 10 0 3808) => 1024)
-      (check (shannon-bpat-resident-breaker-avail 2964 32768 7 0 3808) => 2964))))
+      (check (shannon-bpat-resident-breaker-avail 2964 32768 7 0 3808) => 2964))
+
+    (test-case "SB-48..52: MTP overlay headroom, swap-free warm-prime, and early saddle attractor escape"
+      ;; SB-48 + SB-53b: 32 GiB headroom policy admits 1.2 GiB mmapped companion MTP (`<= 6144 MiB`), rejects OOM (`2048 MiB`), caps rollout at `2`
+      (let ((base-mib (:- (.@ HeadroomOverclockEngine. mtp-min-avail-mib) :fixnum))
+            (moe-mib  (:- (.@ MoeHeadroomOverclockPolicy. mtp-min-avail-mib) :fixnum))
+            (moe-rcap (:- (.@ MoeHeadroomOverclockPolicy. mtp-rollout-cap) :fixnum)))
+        (check (fx<= base-mib 6144) => #t)
+        (check (fx<= moe-mib 4096) => #t)
+        (check moe-rcap => 2)
+        (check (mtp-uma-compile-admissible? #t #f 16384 base-mib) => #t)
+        (check (mtp-uma-compile-admissible? #t #f 2048  base-mib) => #f))
+      ;; SB-49a: Swap-free warm-prime clamps tight 21.3 GiB model to B=8 while keeping wide 16.8 GiB at B=64/320
+      (check (inram-warm-prime-batch #t 8 #t 21327 18194) => 8)
+      (check (inram-warm-prime-batch #t 8 #f 16800 22000) => 64)
+      (check (inram-warm-prime-batch #t 8 #t 16800 22000) => 320)
+      (check (inram-warm-prime-batch #f 8 #f 21327 18194) => 4)
+      ;; SB-51: Early refusal-boundary saddle diagnosis catches 2-repeat CJK phrase BEFORE 4-repeat hard-stop,
+      ;; returning the exact cycling token IDs to mask on the next B=1 wave (`'()` on healthy prose!)
+      (let* ((obs (create-cjk-stability-observer tok-flags-fn: (lambda (t) (if (fx>= t 1000) +CJK-FLAG-IDEOGRAPH+ 0)))))
+        (cjk-stability-observer-evaluate! obs '#s32(2001 2002 2003 2004 2005 2006) 6)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '())
+        ;; 2-repeat CJK bigram `[3001 3002 3001 3002]` triggers early escape ban-set `[3001 3002]`!
+        (cjk-stability-observer-evaluate! obs '#s32(3001 3002 3001 3002) 4)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '(3001 3002))
+        ;; SB-53d: 2-repeat ASCII markdown bullet `[10 42 32 42 10 42 32 42]` MUST NOT false-trigger early saddle!
+        (cjk-stability-observer-evaluate! obs '#s32(10 42 32 42 10 42 32 42) 8)
+        (check (cjk-stability-observer-early-saddle-tokens obs) => '()))
+      ;; SB-53c: Zero-regret online MTP break-even ROI gate (calibration -> 4 neg -> 16 skip -> 1-wave canary -> reset)
+      (let ((drv (create-jacobi-device-driver #f #f)))
+        ;; Uncalibrated driver MUST NOT admit MTP before live warm B=1 measurement (`RED-NEG-SB-57`)
+        ;; Cold-tape Wave 0 (`cold-tape? = #t`, 134 ms compile) MUST NEVER poison `base-b1-us` or set `b1-cal?`!
+        (check (jacobi-device-mtp-roi-admit? drv) => #f)
+        (jacobi-device-observe-external-tokens! drv 1 '#s32(2) 1 134000.0 #t)
+        (check (jacobi-device-mtp-roi-admit? drv) => #f)
+        (jacobi-device-observe-external-tokens! drv 2 '#s32(3) 1 32000.0 #f)
+        (check (jacobi-device-mtp-roi-admit? drv) => #t)
+        ;; 3 slow waves + 1 lucky wave (`31ms`) still leaves EWMA `> 1.02 * 32ms` -> enters 16-wave cooldown!
+        (jacobi-device-mtp-observe! drv 2 90000.0 #f)
+        (jacobi-device-mtp-observe! drv 2 90000.0 #f)
+        (jacobi-device-mtp-observe! drv 2 90000.0 #f)
+        (jacobi-device-mtp-observe! drv 3 93000.0 #f)
+        (do ((k 0 (fx+ k 1))) ((fx>= k 16))
+          (check (jacobi-device-mtp-roi-admit? drv) => #f))
+        ;; Wave 17 is a single-wave canary probe: if still slow -> immediately re-enters 16-wave cooldown!
+        (check (jacobi-device-mtp-roi-admit? drv) => #t)
+        (jacobi-device-mtp-observe! drv 2 90000.0 #f)
+        (check (jacobi-device-mtp-roi-admit? drv) => #f)
+        ;; Drain remaining 15 skips, then a positive-ROI wave (`75ms / 3 = 25ms <= 1.05 * 32ms`) resets streak!
+        (do ((k 0 (fx+ k 1))) ((fx>= k 15))
+          (check (jacobi-device-mtp-roi-admit? drv) => #f))
+        (check (jacobi-device-mtp-roi-admit? drv) => #t)
+        (jacobi-device-mtp-observe! drv 3 75000.0 #f)
+        (check (jacobi-device-mtp-roi-admit? drv) => #t)
+        ;; Escape directive arming flag prevents `direct-b1` from bypassing `SB-51..52` unbanned argmax
+        (check (jacobi-device-escape-active? drv) => #f)
+        (jacobi-device-set-escape-directive! drv '(3001) 2 -1)
+        (check (jacobi-device-escape-active? drv) => #t)))))

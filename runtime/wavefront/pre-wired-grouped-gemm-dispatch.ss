@@ -72,6 +72,7 @@
     ((fx= dt +split-ggml-q8-0+) "mg_moe_dn_camx_wave_q8_0")
     ((fx= dt +split-ggml-q4-k+) "mg_moe_dn_camx_wave_q4_k")
     ((fx= dt +split-ggml-q5-k+) "mg_moe_dn_camx_wave_q5_k")
+    ((fx= dt 14)                "mg_moe_dn_camx_wave_q6_k")
     (else #f)))
 
 (defstruct pre-wired-grouped-gemm-ctx

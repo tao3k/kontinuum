@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Quint Formal Specification for SB-48..52:
+//   - Companion GGUF overlay non-clobber & tight-UMA MTP admission (`SB-48`)
+//   - Swap-free In-RAM warm-prime batching & recurrent certificate floor (`SB-49`)
+//   - Coalesced BF16 multi-vector weight passes & Q6_K Grouped-GEMM coverage (`SB-50`)
+//   - Zero-kernel-fork block-reduction attractor escape & thinking-saddle collapse (`SB-51..52`)
+
+module mtp_overlay_and_attractor_escape_spec {
+  pure def overlayMergePreservesPrimary(primaryPresent: bool, primaryVal: int, overlayVal: int): int =
+    if (primaryPresent) primaryVal else overlayVal
+
+  pure def mtpOverlayAdmissible(hasMtp: bool, inram: bool, overlayMib: int, effAvailMib: int, minAvailMib: int): bool =
+    hasMtp and overlayMib <= 2048 and ((effAvailMib >= minAvailMib) or (inram and effAvailMib >= 4096))
+
+  pure def warmPrimeBatch(inram: bool, minGg: int, fileMib: int, effAvailMib: int): int =
+    if (not(inram)) 4
+    else if (fileMib + 4096 <= effAvailMib) (if (minGg > 64) minGg else 64)
+    else (if (minGg > 4) minGg else 4)
+
+  pure def effectiveRecurrentCertRank(inram: bool, hasRec: bool, reqRank: int): int = {
+    val fl = if (hasRec) 1 else 0
+    val wr = if (inram and reqRank > fl) reqRank else if (inram) fl else reqRank
+    if (wr > fl) wr else fl
+  }
+
+  pure def bf16Passes(coalesced: bool, batchB: int): int =
+    if (coalesced and batchB >= 1 and batchB <= 4) 1 else batchB
+
+  pure def ggAllReady(hasQ4K: bool, hasQ6K: bool, hasQ4KPso: bool, hasQ6KPso: bool): bool =
+    (not(hasQ4K) or hasQ4KPso) and (not(hasQ6K) or hasQ6KPso)
+
+  pure val MAX_STEPS = 12
+  pure val MAX_ESCAPES = 3
+  pure val CLOSE_THINK_TOK = 151668
+
+  var totalSteps: int
+  var escapesUsed: int
+  var stopped: bool
+  var inThinking: bool
+  var banTok: int            // -1 when empty, >= 0 when active
+  var banTtl: int            // remaining decay waves
+  var lastEmittedTok: int
+  var headKernelForks: int
+  var extraFwdWaves: int
+  var lastMeasure: int
+  var measureDecreased: bool
+
+  pure def curMeasure(ts: int, eu: int, st: bool): int =
+    (MAX_STEPS - ts) + (MAX_ESCAPES - eu) + (if (st) 0 else 1)
+
+  action init = all {
+    totalSteps' = 0,
+    escapesUsed' = 0,
+    stopped' = false,
+    inThinking' = true,
+    banTok' = -1,
+    banTtl' = 0,
+    lastEmittedTok' = 10,
+    headKernelForks' = 0,
+    extraFwdWaves' = 0,
+    lastMeasure' = curMeasure(0, 0, false) + 1,
+    measureDecreased' = true,
+  }
+
+  // Healthy step (`0-ULP` untouched, ban decays if active)
+  action stepHealthy = all {
+    not(stopped),
+    totalSteps < MAX_STEPS,
+    val nextTs = totalSteps + 1
+    val nextTtl = if (banTtl > 0) banTtl - 1 else 0
+    val nextBan = if (nextTtl == 0) -1 else banTok
+    val mNow = curMeasure(totalSteps, escapesUsed, stopped)
+    val mNxt = curMeasure(nextTs, escapesUsed, false)
+    all {
+      totalSteps' = nextTs,
+      escapesUsed' = escapesUsed,
+      stopped' = false,
+      inThinking' = inThinking,
+      banTok' = nextBan,
+      banTtl' = nextTtl,
+      lastEmittedTok' = 42,
+      headKernelForks' = headKernelForks,
+      extraFwdWaves' = extraFwdWaves,
+      lastMeasure' = mNxt,
+      measureDecreased' = (mNxt < mNow),
+    }
+  }
+
+  // Tier-1 boundary-saddle attractor escape (`SB-51..52a`):
+  // bans cycling token `99` and emits unbanned runner-up `42` (or `</think>` on persistent thinking saddle!)
+  action stepEscapeSaddle = all {
+    not(stopped),
+    totalSteps < MAX_STEPS,
+    escapesUsed < MAX_ESCAPES,
+    val nextEu = escapesUsed + 1
+    val collapseThink = inThinking and escapesUsed >= 1
+    val emitted = if (collapseThink) CLOSE_THINK_TOK else 42
+    val mNow = curMeasure(totalSteps, escapesUsed, stopped)
+    val mNxt = curMeasure(totalSteps, nextEu, false)
+    all {
+      totalSteps' = totalSteps,
+      escapesUsed' = nextEu,
+      stopped' = false,
+      inThinking' = if (collapseThink) false else inThinking,
+      banTok' = 99,
+      banTtl' = 4,
+      lastEmittedTok' = emitted,
+      headKernelForks' = headKernelForks,
+      extraFwdWaves' = extraFwdWaves,
+      lastMeasure' = mNxt,
+      measureDecreased' = (mNxt < mNow),
+    }
+  }
+
+  // Tier-2 bounded stop when escape budget exhausted or maxSteps reached
+  action stepBoundedStop = all {
+    not(stopped),
+    (escapesUsed >= MAX_ESCAPES) or (totalSteps >= MAX_STEPS),
+    val mNow = curMeasure(totalSteps, escapesUsed, stopped)
+    val mNxt = curMeasure(totalSteps, escapesUsed, true)
+    all {
+      totalSteps' = totalSteps,
+      escapesUsed' = escapesUsed,
+      stopped' = true,
+      inThinking' = inThinking,
+      banTok' = -1,
+      banTtl' = 0,
+      lastEmittedTok' = lastEmittedTok,
+      headKernelForks' = headKernelForks,
+      extraFwdWaves' = extraFwdWaves,
+      lastMeasure' = mNxt,
+      measureDecreased' = (mNxt < mNow),
+    }
+  }
+
+  action stepStutterStopped = all {
+    stopped,
+    totalSteps' = totalSteps,
+    escapesUsed' = escapesUsed,
+    stopped' = stopped,
+    inThinking' = inThinking,
+    banTok' = banTok,
+    banTtl' = banTtl,
+    lastEmittedTok' = lastEmittedTok,
+    headKernelForks' = headKernelForks,
+    extraFwdWaves' = extraFwdWaves,
+    lastMeasure' = lastMeasure,
+    measureDecreased' = true,
+  }
+
+  action step = any {
+    stepHealthy,
+    stepEscapeSaddle,
+    stepBoundedStop,
+    stepStutterStopped,
+  }
+
+  // Master safety & liveness invariant across SB-48..52
+  val invAllSafe = and {
+    // SB-48: Primary non-clobber & 32 GiB MTP admission + OOM rejection
+    overlayMergePreservesPrimary(true, 100, 999) == 100,
+    overlayMergePreservesPrimary(false, 0, 999) == 999,
+    mtpOverlayAdmissible(true, true, 1280, 16384, 6144),
+    not(mtpOverlayAdmissible(true, true, 1280, 2048, 6144)),
+    // SB-49: Swap-free warm-prime & recurrent cert floor >= 1
+    warmPrimeBatch(true, 8, 21327, 18194) == 8,
+    warmPrimeBatch(true, 8, 16800, 22000) == 64,
+    effectiveRecurrentCertRank(true, true, 0) >= 1,
+    // SB-50: Coalesced BF16 & Q6_K Grouped-GEMM coverage
+    bf16Passes(true, 4) == 1,
+    bf16Passes(true, 4) < bf16Passes(false, 4),
+    ggAllReady(true, true, true, true),
+    not(ggAllReady(true, true, true, false)),
+    // SB-51..52: Zero kernel forks, zero extra forward waves, banned token never emitted,
+    //            strict measure descent, and bounded escapes/steps.
+    headKernelForks == 0,
+    extraFwdWaves == 0,
+    escapesUsed <= MAX_ESCAPES,
+    totalSteps <= MAX_STEPS,
+    (banTok >= 0) implies (lastEmittedTok != banTok),
+    measureDecreased,
+    // SB-53a..d: Small-batch shexp (B=2..4), zero-regret MTP ROI gate, & CJK early-saddle guard
+    not(mtpRoiAdmit(false, 0)),
+    mtpRoiAdmit(true, 0),
+    not(mtpRoiAdmit(true, 16)),
+    mtpRoiNextSkip(3, true) == 16,
+    mtpRoiNextSkip(3, false) == 0,
+    not(earlySaddleMostlyIdeo(0, 4)),
+    earlySaddleMostlyIdeo(2, 2),
+    not(mtpRoiCalB1Done(false, true)),
+    mtpRoiCalB1Done(false, false),
+  }
+
+  pure def mtpRoiCalB1Done(prevCal: bool, coldTape: bool): bool =
+    if (coldTape) prevCal else true
+
+  pure def mtpRoiAdmit(b1Cal: bool, skipRem: int): bool =
+    b1Cal and (skipRem == 0)
+
+  pure def mtpRoiNextSkip(negStreak: int, isNeg: bool): int =
+    if (isNeg and (negStreak + 1 >= 4)) 16 else 0
+
+  pure def earlySaddleMostlyIdeo(ideoCnt: int, p: int): bool =
+    (ideoCnt * 2) >= p
+
+  // -------------------------------------------------------------------------
+  // Adversarial Counterexample Mutants (ALL MUST BE KILLED BY `invAllSafe`!)
+  // -------------------------------------------------------------------------
+  // M1: Overlay clobbers primary tensor
+  val invMutant1OverlayClobber = overlayMergePreservesPrimary(true, 100, 999) == 999
+  // M2: Admit MTP under OOM (`2048 MiB` free)
+  val invMutant2MtpUnderOom = mtpOverlayAdmissible(true, true, 1280, 2048, 6144)
+  // M3: Run B=64 warm-prime on tight 21.3 GiB model with 18.2 GiB free (swap storm!)
+  val invMutant3WarmPrimeSwapStorm = warmPrimeBatch(true, 8, 21327, 18194) == 64
+  // M4: Allow recurrent GDN to drop to BoundedKl (`rank 0`)
+  val invMutant4RecurrentBoundedKl = effectiveRecurrentCertRank(true, true, 0) == 0
+  // M5: Legacy 4x BF16 re-reads at B=4
+  val invMutant5Bf16Uncoalesced = bf16Passes(true, 4) == 4
+  // M6: Claim Grouped-GEMM ready without Q6_K PSO on mixed Q4_K+Q6_K model
+  val invMutant6MissingQ6KPso = ggAllReady(true, true, true, false)
+  // M7: Escape wave emits the banned cycling token (`lastEmittedTok == banTok`)
+  val invMutant7EmitBannedTok = not((banTok >= 0) implies (lastEmittedTok != banTok))
+  // M8: Escape overflows `MAX_ESCAPES`
+  val invMutant8EscapeOverflow = not(escapesUsed <= MAX_ESCAPES)
+  // M9: Uncalibrated MTP bypasses live B=1 baseline calibration
+  val invMutant9UncalibratedMtpBypass = mtpRoiAdmit(false, 0)
+  // M10: ASCII markdown bullets false-trigger early CJK saddle collapse
+  val invMutant10AsciiBulletEarlySaddle = earlySaddleMostlyIdeo(0, 4)
+  // M11: Cold-tape Wave 0 (134ms compile) poisons live B=1 baseline calibration
+  val invMutant11ColdTapeB1Poison = mtpRoiCalB1Done(false, true)
+}

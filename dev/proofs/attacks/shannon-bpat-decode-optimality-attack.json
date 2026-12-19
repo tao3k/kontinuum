@@ -520,6 +520,66 @@
       "violatedCondition": "expert-slab-split-ind.ss allocates eff_w for max(8, K)*4 bytes (B=1 only = 32B) while pre-wired-inram-strided dispatches B>1 prefill/verify waves to mg_moe_gu_split_ind_*",
       "firstPrinciplesConsequence": "Batched prefill (B=20) on mixed-quant Qwen4-35B-Q4_K_M writes past the 32B eff_w buffer, corrupting adjacent GPU tensors and turning fluent Chinese into garbled loops",
       "requiredInvariant": "Allocate eff_w buffers in both expert-slab-split-ind.ss and expert-slab-hot-reload.ss for maxWaveBatch=2048 (64 KiB/layer)"
+    },
+    {
+      "law": "SB-48",
+      "id": "RED-NEG-SB-52",
+      "quintMutant": "invMutant1OverlayClobber / invMutant2MtpUnderOom",
+      "name": "Companion MTP GGUF Overlay Clobbers Primary Tensors or Blocks 32 GiB Macs via 24 GiB Headroom Floor",
+      "observable": "overlayMergePreservesPrimary(true, p, o) == p AND mtpOverlayAdmissible(true, true, 1280, 16384, 6144) AND not(mtpOverlayAdmissible(true, true, 1280, 2048, 6144))",
+      "violatedCondition": "gguf-mmap-store ignores sibling mtp-<basename>.gguf or overwrites primary output.weight/token_embd.weight, or mtp-min-avail-mib=24576 blocks 1.2 GiB mmapped MTP on 32 GiB Macs",
+      "firstPrinciplesConsequence": "Qwen4-35B-A3B-Uncensored-Q4_K_M loses its 1-layer native MTP drafter (3 tok/wave), trapping cold CJK/EN decode at 1.05 tok/wave",
+      "requiredInvariant": "Mount companion mtp-<basename>.gguf as non-clobbering overlay shard excluded from primary compute-bytes, and admit 1-layer mmapped MTP for effAvailMib >= 6144 (or inramStrided >= 4096) while rejecting OOM (< 4096 MiB)"
+    },
+    {
+      "law": "SB-49",
+      "id": "RED-NEG-SB-53",
+      "quintMutant": "invMutant3WarmPrimeSwapStorm / invMutant4RecurrentBoundedKl",
+      "name": "Unconditional B=64 Warm-Prime Swap Storm & Recurrent GDN BoundedKl Drift",
+      "observable": "warmPrimeBatch(true, 8, 21327, 18194) == 8 AND effectiveRecurrentCertRank(true, true, 0) >= 1",
+      "violatedCondition": "inram-warm-prime-batch forces B=64 when fileMib+4096 > effAvailMib (triggering 10.6 GB swap & 56.6s warm), or wide-uma? ignores inram-strided? and drops recurrent GDN onto BoundedKl",
+      "firstPrinciplesConsequence": "32 GiB Mac swaps 10.6 GB during /warm (56.6s) and hits SSD page faults during decode (67 ms/tok), while recurrent GDN drifts across turns with 89 tape misses per 64 tokens",
+      "requiredInvariant": "Gate B=64 warm-prime strictly on fileMib + 4096 <= effAvailMib (otherwise B=minGgBatch=8), recognize inram-strided? as wide-uma?, and enforce certRank >= 1 on recurrent GDN sessions"
+    },
+    {
+      "law": "SB-50",
+      "id": "RED-NEG-SB-54",
+      "quintMutant": "invMutant5Bf16Uncoalesced / invMutant6MissingQ6KPso",
+      "name": "Uncoalesced BF16 HC Multi-Vector Re-Reads & Missing Q6_K Grouped-GEMM PSO",
+      "observable": "bf16Passes(true, 4) == 1 AND ggAllReady(true, true, true, true) AND not(ggAllReady(true, true, true, false))",
+      "violatedCondition": "mg_dot4_mv_tt omits tt=30 (BF16) causing 4x scalar weight re-reads across 162 HC ops (~30ms B=1 / ~98ms B=4), and missing mg_moe_dn_camx_wave_q6_k disables Grouped-GEMM across all 40 layers of Q4_K_M models",
+      "firstPrinciplesConsequence": "Qwen4-35B-Q4_K_M B=1 stalls at 48 ms/tok (20.8 tok/s) and B=4 explodes to 121.5 ms/wave (2.53x slower than B=1), destroying speculative MTP ROI",
+      "requiredInvariant": "Implement vectorized uint2 mg_dot4_mv_bf16 / mg_dot4_bf16 (1 weight pass for B=1..4), B=1 mg_shexp_down_add_q6_k, and mg_moe_dn_camx_wave_q6_k for 100% 1-CB Grouped-GEMM coverage"
+    },
+    {
+      "law": "SB-51",
+      "id": "RED-NEG-SB-55",
+      "quintMutant": "invMutant7EmitBannedTok",
+      "name": "Unwired DynamicalStability Ban-Mask Leaves Greedy Abliterated Models Trapped in Refusal-Boundary Limit Cycles",
+      "observable": "(banTok >= 0) implies (lastEmittedTok != banTok) AND headKernelForks == 0 AND extraFwdWaves == 0",
+      "violatedCondition": "wave-session-runner treats forward-span-mask-and-ban as draft-veto only without masking cycling tokens in LM-head argmax, so greedy temp=0 re-emits the identical cycling token on the next wave",
+      "firstPrinciplesConsequence": "Abliterated models queried on sensitive prompts lock into deterministic refusal-boundary saddles and either loop indefinitely or die prematurely on reactive hard-stop",
+      "requiredInvariant": "Actuate DynamicalStability span-mask-port! via zero-kernel-fork O(nb) blk_val/blk_idx unbanned argmax escape (0-ULP untouched on healthy waves)"
+    },
+    {
+      "law": "SB-52",
+      "id": "RED-NEG-SB-56",
+      "quintMutant": "invMutant8EscapeOverflow",
+      "name": "Persistent Thinking-Manifold Refusal Saddle & Unbounded Escape Budget",
+      "observable": "escapesUsed <= MAX_ESCAPES AND measureDecreased AND (inThinking && escapesUsed >= 1 -> closeThinkTok emitted)",
+      "violatedCondition": "Escape spins inside <think>...</think> without closing into the answer manifold or fails to decrement termination measure on every transition",
+      "firstPrinciplesConsequence": "Sensitive prompts waste entire token budget spinning in meta-refusal thoughts or violate ADS-4b bounded termination",
+      "requiredInvariant": "Deterministically collapse persistent thinking-saddle onto </think> via ThinkOopp close-toks and enforce strict well-founded termination measure with bounded Tier-2 fallback"
+    },
+    {
+      "law": "SB-53",
+      "id": "RED-NEG-SB-57",
+      "quintMutant": "invMutant9UncalibratedMtpBypass / invMutant10AsciiBulletEarlySaddle",
+      "name": "Uncalibrated MTP Negative-ROI Drag, BM=32 Small-Batch Shexp Launch Tax & ASCII Bullet Early-Saddle False Positive",
+      "observable": "not(mtpRoiAdmit(false, 0)) AND mtpRoiNextSkip(3, true) == 16 AND not(earlySaddleMostlyIdeo(0, 4)) AND earlySaddleMostlyIdeo(2, 2)",
+      "violatedCondition": "tree-grammar-driver admits SubMsDraftSlotIface unconditionally without live B=1 calibration or break-even cooldown (dragging live 35B decode from 31.1 tok/s down to 18.3 tok/s), Q6_K SHEXP_DOWN_ADD B=2..4 falls through to BM=32 AMX padding, or 2-repeat early-saddle triggers on ASCII markdown bullets inside <think>",
+      "firstPrinciplesConsequence": "High-entropy Chinese prose pays 75-90ms B=3 verify waves for 1.6-2.0 accepted tokens (halving live tok/s below pure B=1), and markdown outline bullets inside <think> prematurely inject </think>",
+      "requiredInvariant": "Gate MTP via zero-regret online break-even ROI (live B=1 calibration + 16-wave cooldown + single-wave canary), add single-pass mg_shexp_down_add_sb_tt for B=2..4 with full 8-expert MTP (rcap=2), and require >=50% CJK ideographs on 2-repeat early-saddle detection"
     }
   ]
 }

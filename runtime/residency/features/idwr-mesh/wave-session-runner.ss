@@ -444,8 +444,14 @@
          (s32b  (and (c4-rewriter-stack? c4-opt)
                      (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
                        (and (super32-layer-bank? b) b))))
+         (close-think-tok
+                (let ((ct (and tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt))))
+                  (if (and (pair? ct) (fixnum? (car ct))) (:- (car ct) :fixnum) -1)))
+         (in-think? (fx>= close-think-tok 0))
+         (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms)))
+    ((.@ jl pb-set-escape-directive!) ws '() 0 -1)
     (beg! ws)
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
@@ -493,7 +499,9 @@
                               (if (not stab)
                                 (values n-acc #f)
                                 (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
-                                       (per?   ((.@ cjkf verdict-any-periodic?) verd))
+                                       (sad-tk ((.@ cjkf early-saddle-tokens) cobs))
+                                       (sad?   (pair? sad-tk))
+                                       (per?   (or ((.@ cjkf verdict-any-periodic?) verd) sad?))
                                        (hard?  ((.@ cjkf verdict-hard-stop?) verd))
                                        (uniq16 ((.@ cjkf verdict-uniq16) verd))
                                        (sper0  ((.@ cjkf verdict-sustained-periods) verd))
@@ -507,17 +515,22 @@
                                                      (else 64)))
                                        ;; `ADS-DF-4b` + `ADS-SPEC-1` + `SB-34b`: Healthy diverse CJK/EN prose
                                        ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
-                                       (rec?   (stability-loop-evidence-sound?
-                                                 per? fresh? exh? d-obs 6 uniq16 6))
+                                       (rec?   (or sad?
+                                                   (stability-loop-evidence-sound?
+                                                     per? fresh? exh? d-obs 6 uniq16 6)))
                                        (prog?  (and (not per?) (or (fx< emitted 16) (fx>= uniq16 6))))
                                        (spec0  (fxmax 0 (fx- n-acc 1)))
+                                       ;; `SB-51..52`: Feed early saddle onset (`sper = 1`) into Tier-1 escape
+                                       ;; (`forward-span-mask-and-ban`) BEFORE escalating to Tier-2 hard-stop!
+                                       (esc-n0 esc-used)
+                                       (sper-ev (if (and hard? (fx>= esc-n0 2)) (fxmax 3 sper0) (if rec? 1 0)))
                                        (ev     ((.@ ds make-evidence)
                                                 #f                  ;; legal-close?
                                                 #f                  ;; eos-hazard-active?
                                                 exh?                ;; innovation-exhausted? (real sensor!)
                                                 rec?                ;; centered-recurrence?
                                                 prog?               ;; ast-cursor-advanced? (real lexical diversity!)
-                                                (if (fx> sper0 0) sper0 (if rec? 1 0)) ;; sustained-loop-periods
+                                                sper-ev             ;; sustained-loop-periods
                                                 emitted             ;; recurrence-origin
                                                 #t))                ;; has-matching-gdn-snap?
                                        (rcpt   ((.@ ds step-wave!)
@@ -526,13 +539,23 @@
                                                 periodic-draft-span?: per?
                                                 raw-draft-len: spec0))
                                        (reg    ((.@ ds receipt-regime) rcpt))
+                                       (esc?   (or (eq? reg 'rollback-excise-and-ban)
+                                                   (eq? reg 'forward-span-mask-and-ban)))
                                        (stop?  (or (eq? reg 'clean-stop-graceful)
                                                    (eq? reg 'clean-stop-with-closure)
-                                                   hard?))
-                                       (veto?  (or per? stop?
-                                                   (eq? reg 'rollback-excise-and-ban)
-                                                   (eq? reg 'forward-span-mask-and-ban)))
+                                                   (and hard? (not esc?))))
+                                       (veto?  (or per? stop? esc?))
                                        (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
+                                  (when esc?
+                                    (let* ((ban-l (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
+                                           (ftok  (if (and in-think?
+                                                           (fx>= esc-n0 1)
+                                                           (fx>= close-think-tok 0)
+                                                           (not (memv close-think-tok ban-l)))
+                                                    close-think-tok
+                                                    -1)))
+                                      (set! esc-used (fx+ esc-n0 1))
+                                      ((.@ jl pb-set-escape-directive!) ws ban-l 4 ftok)))
                                   (when (fx> cap-n 1)
                                     ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
                                   (when veto?
@@ -578,6 +601,8 @@
                             (lp (s32vector-ref acc (fx- eff-n 1))
                                 em (fx+ waves 1) next-dp next-da)))
                         (let ((tk (s32vector-ref acc i)))
+                          (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
+                            (set! in-think? #f))
                           (if (memv tk eos-ids)
                             (begin
                               (flush-wave!)

@@ -105,11 +105,14 @@
 
 (def (inram-warm-prime-batch (inram-strided? : :boolean)
                              (min-gg-batch : :fixnum := 8)
-                             (oopp-enabled? : :boolean := #f)) => :fixnum
+                             (oopp-enabled? : :boolean := #f)
+                             (file-mib : :fixnum := 0)
+                             (eff-avail-mib : :fixnum := 32768)) => :fixnum
   (cond
-    ((and inram-strided? oopp-enabled?) (fxmax 320 min-gg-batch))
-    (inram-strided?                     (fxmax 64 min-gg-batch))
-    (else                               4)))
+    ((not inram-strided?) 4)
+    ((fx> (fx+ file-mib 4096) eff-avail-mib) (fxmax 4 min-gg-batch))
+    (oopp-enabled?                           (fxmax 320 min-gg-batch))
+    (else                                    (fxmax 64 min-gg-batch))))
 
 (def %slot-prewarm-faults (make-atomic-fxbox 0))
 (def (slot-prewarm-fault-count) => :fixnum

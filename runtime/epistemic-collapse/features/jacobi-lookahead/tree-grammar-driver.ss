@@ -384,14 +384,15 @@
   (void))
 
 (def (%pb-finish-b1-step! (s : epistemic-wave-session) (cur-tok : :fixnum)
-                          (out-accepted : :s32vector) (nt : :fixnum) (t0 : :flonum)) => :void
+                          (out-accepted : :s32vector) (nt : :fixnum) (t0 : :flonum)
+                          (cold-tape? : :boolean := #f)) => :void
   (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
     (s32vector-set! out-accepted 0 nt)
     (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
     (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1))
     (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt 1 out-accepted 1))
     (%pb-record-emitted! s cur-tok out-accepted 1)
-    (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us)
+    (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us cold-tape?)
     (entropy-governor-observe-wave!
       s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs)
     (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
@@ -642,45 +643,40 @@
                      (df-hw   (if has-r? 8 16))
                      (df-cd?  (and df-on? (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)))
                      (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
-                     (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em)))
-              (let-values (((v-n br-cnt g-nodes df-used?)
-                            (cond ((and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))) (values ec-n ec-br 0 #f))
-                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin) tj-pre?)) (values fed-n fed-br 0 #f))
+                     (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em))
+                     (mtp-ok? (and (not turn-0?) slot (SubMsDraftSlotIface? slot) (jacobi-device-mtp-roi-admit? d))))
+              (let-values (((v-n br-cnt g-nodes draft-src)
+                            (cond ((and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))) (values ec-n ec-br 0 'other))
+                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not df-on?) (fx>= fed-n df-smin) tj-pre?)) (values fed-n fed-br 0 'other))
                                   ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                    (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
-                                     (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 #f)))
-                                  ;; Single-Authority Cooldown + Zero-Phantom-Obs + Buffer-Immutable Fallback:
-                                  ;; `dflash-block-drafter` is the sole cooldown owner (`<= 8` waves), reports
-                                  ;; `last-obs-ms = 0.0` on cooldown skips, and never clobbers `v-toks-buf` when rejected.
+                                     (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 'other)))
                                   (df-on?
                                    (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (fxmin df-vcap df-hw) room) df-br? #f)))
                                      (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
                                      (if (fx<= dn 1)
-                                       (cond ((fx> ec-n 1) (values ec-n ec-br 0 #f))
-                                             ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0 #f))
-                                             (else (values 1 0 0 #f)))
-                                       (values dn dbr 0 #t))))
-                                  ((and slot (SubMsDraftSlotIface? slot))
+                                       (cond ((fx> ec-n 1) (values ec-n ec-br 0 'other))
+                                             ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (values fed-n fed-br 0 'other))
+                                             (else (values 1 0 0 'none)))
+                                       (values dn dbr 0 'dflash))))
+                                  (mtp-ok?
                                    (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
-                                     (values vn br gn #f)))
-                                  (turn-0? (values 1 0 0 #f))
+                                     (values vn br gn 'mtp)))
+                                  (turn-0? (values 1 0 0 'none))
                                   ((and s.grammar-opt (not s.grammar-hard-r1?))
                                    (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? s.grammar-opt #f budget)))
-                                     (values vn br gn #f)))
+                                     (values vn br gn 'other)))
                                   ((and (not has-m?) (entropy-governor-admit-cold-probe? s.entropy-gov 3 2 hot? #f))
                                    (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 4 6) room) has-r? #f #f 0)))
-                                     (values vn br gn #f)))
-                                  (else (values 1 0 0 #f)))))
+                                     (values vn br gn 'other)))
+                                  (else (values 1 0 0 'none)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
-                ;; Check if we are in pure incompressible `B=1` prose.
-                ;; On MoE models (`has-m?`), suppress `B=2` canary waves while `budget == 0`
-                ;; (avoiding Coupon-Collector penalty and premature sparse-KV flushes —
-                ;; the 8K Suffix Tree wakes up automatically on any `L >= 3` verbatim hit!).
                 (let* ((c-int      (jacobi-lookahead-planner-canary-interval planner))
                        (c-cnt      (jacobi-lookahead-planner-waves-since-shrink planner))
                        (canary-due? (and (not has-m?) (fx> (jacobi-lookahead-planner-max-lookahead-slots planner) 0)
                                          (fx= budget 0) (fx>= (fx+ c-cnt 1) c-int)))
-                       (pure-b1?   (and (fx= v-n 1) (fx= budget 0) (not canary-due?))))
+                       (pure-b1?   (and (fx= v-n 1) (not (jacobi-device-escape-active? d))
+                                        (or (fx= budget 0) (and slot (not mtp-ok?))) (not canary-due?))))
                   (cond
                     ;; Regime 3a: Campaign 2B `MoECertifiedSparseDriver.` on MoE pure prose!
                     ((and pure-b1? s.moe-sparse-opt
@@ -705,25 +701,26 @@
                            (%pb-finish-b1-step! s cur-tok out-accepted nt t0)
                            (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
                            (values 1 0 'cegar-b1)))))
-                    ;; Regime 3c: Direct Zero-Overhead `B=1` Fast-Path (uses 1-CB fused
-                    ;; `ExactBitplaneLmHeadPruner.` when `Q6_K` pruner is attached -> `0-ULP` exact!)
+                    ;; Regime 3c: Direct zero-overhead `B=1` fast-path (`ExactBitplaneLmHeadPruner.` when attached).
                     (pure-b1?
                      (pb-session-flush! s)
                      (let* ((seed s.step-seed)
+                            (tm0  (graph-tape-encoder-cache-misses tenc))
                             (rc   (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4
                                                       (jacobi-device-driver-pruner-opt d))))
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
                          (begin
-                           (%pb-finish-b1-step! s cur-tok out-accepted (u32vector-ref s.meta4 0) t0)
+                           (%pb-finish-b1-step! s cur-tok out-accepted (u32vector-ref s.meta4 0) t0
+                                                (fx> (graph-tape-encoder-cache-misses tenc) tm0))
                            (values 1 0 'direct-b1)))))
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else
                      (pb-session-flush! s)
                      (let* ((eff-cap (cond
                                        (tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room))
-                                       (df-used? (dflash-aligned-verify-cap wave-cap v-n df-hw room))
+                                       ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
                                        (else wave-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
                             (tm0     (graph-tape-encoder-cache-misses tenc)))
@@ -736,6 +733,7 @@
                            ;; so `tau(B)` is never inflated by drafter KV grounding (`UnbiasedWaveLatencyAccounting`).
                            (let* ((t-ver-us   (flmax 1.0 (fl- (%now-us) t0)))
                                   (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
+                              (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us cold-tape?))
                              (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                              (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
                              (when s.eagle-opt

@@ -1,0 +1,383 @@
+/-
+  SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+  SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+  Formal Safety, Zero-ULP Exactness & Liveness Proofs for:
+    - SB-48: Companion GGUF Overlay Non-Clobber & Tight-UMA MTP Admission
+    - SB-49: Swap-Free In-RAM Warm-Prime Batching & Recurrent Certificate Floor
+    - SB-50: Coalesced BF16 Multi-Vector Reads & Q6_K Grouped-GEMM Full Coverage
+    - SB-51: Zero-Kernel-Fork Block-Reduction Attractor Escape (`blk_val/blk_idx`)
+    - SB-52: Thinking-Saddle Phase Collapse & Bounded Two-Tier Escape Liveness
+  Zero `sorry`, zero `axiom`.
+-/
+
+namespace Kontinuum.ShannonEntropyBpat.MtpOverlayAndAttractorEscape
+
+/-! ## SB-48: Companion GGUF Overlay Non-Clobber & Tight-UMA MTP Admission -/
+
+/-- Overlay merge rule: primary tensor bindings are NEVER overwritten by a companion
+    overlay shard (`mtp-<basename>.gguf`); only missing keys are added. -/
+def overlayMergeKey (primaryPresent overlayPresent : Bool) (primaryVal overlayVal : Nat) : Option Nat :=
+  if primaryPresent then some primaryVal
+  else if overlayPresent then some overlayVal
+  else none
+
+/-- Compute-byte budget invariance: companion overlay shards are excluded from main
+    model `computeBytes` so UMA / In-RAM admission never regresses when an MTP overlay is mounted. -/
+def overlayComputeBytes (primaryComputeBytes _overlayShardBytes : Nat) : Nat :=
+  primaryComputeBytes
+
+/-- Tight-UMA 1-layer mmapped companion MTP compile admission (`SB-48`):
+    admits zero-extra-RAM 1-layer MTP (`overlayMib <= 2048`) when `effAvailMib >= minAvailMib`
+    (with `minAvailMib <= 6144` on 32 GiB unified memory) or `inramStrided && effAvailMib >= 4096`. -/
+def mtpOverlayCompileAdmissible
+    (hasMtpTensor : Bool)
+    (inramStrided : Bool)
+    (overlayMib effAvailMib minAvailMib : Nat) : Bool :=
+  hasMtpTensor &&
+  (overlayMib ≤ 2048) &&
+  ((effAvailMib ≥ minAvailMib) || (inramStrided && (effAvailMib ≥ 4096)))
+
+theorem sb48_overlay_never_clobbers_primary
+    (overlayPresent : Bool) (primaryVal overlayVal : Nat) :
+    overlayMergeKey true overlayPresent primaryVal overlayVal = some primaryVal := by
+  simp [overlayMergeKey]
+
+theorem sb48_overlay_exposes_missing_mtp_tensor (overlayVal : Nat) :
+    overlayMergeKey false true 0 overlayVal = some overlayVal := by
+  simp [overlayMergeKey]
+
+theorem sb48_overlay_preserves_compute_bytes (p o : Nat) :
+    overlayComputeBytes p o = p := rfl
+
+theorem sb48_mtp_overlay_admission_32gib_and_oom_counterexample :
+    -- 32 GiB Mac running Qwen4-35B-Q4_K_M (`inram=true`, `effAvail=16384 MiB`, `overlay=1280 MiB`)
+    mtpOverlayCompileAdmissible true true 1280 16384 6144 = true ∧
+    -- Tight clean headroom (`effAvail=4608 MiB`, `inram=true`) still admits 1.2 GiB mmapped MTP
+    mtpOverlayCompileAdmissible true true 1280 4608 6144 = true ∧
+    -- Counterexample `[RED-NEG-SB-52]`: OOM headroom (`effAvail=2048 MiB`) MUST deny MTP compile
+    mtpOverlayCompileAdmissible true true 1280 2048 6144 = false ∧
+    -- Counterexample: oversized non-1-layer overlay (`4096 MiB`) MUST be denied
+    mtpOverlayCompileAdmissible true true 4096 16384 6144 = false := by
+  decide
+
+/-! ## SB-49: Swap-Free In-RAM Warm-Prime & Recurrent Certificate Exactness -/
+
+/-- Physics-based warm-prime batch selector (`SB-49a`):
+    runs full `B = max(64, minGgBatch)` warm-prime ONLY when `fileMib + 4096 <= effAvailMib`
+    (guaranteed zero-swap headroom); otherwise primes at `minGgBatch` (`8`) so all Grouped-GEMM
+    PSOs compile with zero 10 GB macOS swap storm. -/
+def inramWarmPrimeBatch
+    (inramStrided : Bool)
+    (minGgBatch fileMib effAvailMib : Nat) : Nat :=
+  if !inramStrided then 4
+  else if fileMib + 4096 ≤ effAvailMib then max 64 minGgBatch
+  else max 4 minGgBatch
+
+/-- Effective decode certificate rank (`SB-49b`):
+    1. In-RAM strided models have `100%` resident experts (`wideUma = true`), regardless of
+       legacy Tier-1 pool cap.
+    2. Recurrent GDN models NEVER drop to `BoundedKl` (`rank 0`); minimum rank is `1` (`ArgmaxInvariant`). -/
+def effectiveDecodeCertRank
+    (inramStrided hasRecurrent : Bool)
+    (requestedRank : Nat) : Nat :=
+  let floorRank := if hasRecurrent then 1 else 0
+  let wideRank  := if inramStrided then max requestedRank floorRank else requestedRank
+  max wideRank floorRank
+
+theorem sb49a_swap_free_warm_prime_bounds :
+    -- Gemma-4-26B (`16800 MiB`) with `22000 MiB` free -> full `B = 64` warm-prime
+    inramWarmPrimeBatch true 8 16800 22000 = 64 ∧
+    -- Qwen4-35B (`21327 MiB`) with `18194 MiB` free -> swap-free `B = 8` Grouped-GEMM prime
+    inramWarmPrimeBatch true 8 21327 18194 = 8 ∧
+    -- Non-In-RAM slab pool -> `B = 4`
+    inramWarmPrimeBatch false 8 21327 18194 = 4 := by
+  decide
+
+theorem sb49a_tight_ram_never_exceeds_min_gg
+    (minGgBatch fileMib effAvailMib : Nat)
+    (hTight : ¬ (fileMib + 4096 ≤ effAvailMib))
+    (hGg : 4 ≤ minGgBatch) :
+    inramWarmPrimeBatch true minGgBatch fileMib effAvailMib = minGgBatch := by
+  simp [inramWarmPrimeBatch, hTight, Nat.max_eq_right hGg]
+
+theorem sb49b_recurrent_never_bounded_kl
+    (inramStrided : Bool) (requestedRank : Nat) :
+    effectiveDecodeCertRank inramStrided true requestedRank ≥ 1 := by
+  unfold effectiveDecodeCertRank
+  exact Nat.le_max_right _ 1
+
+/-! ## SB-50: Coalesced BF16 Multi-Vector Reads & Q6_K Grouped-GEMM Coverage -/
+
+/-- Number of full BF16 weight matrix DRAM passes per wave of batch `B` (`1 <= B <= 4`):
+    legacy scalar fallback performs `B` passes; vectorized `mg_dot4_mv_bf16` performs `1`. -/
+def bf16WeightPasses (coalescedMv : Bool) (batchB : Nat) : Nat :=
+  if coalescedMv && (batchB ≥ 1) && (batchB ≤ 4) then 1 else batchB
+
+/-- All-layer Grouped-GEMM readiness for mixed-quant `Q4_K` + `Q6_K` MoE models (`SB-50b`). -/
+def groupedGemmAllLayersReady
+    (hasQ4KLayers hasQ6KLayers hasQ4KPso hasQ6KPso : Bool) : Bool :=
+  (!hasQ4KLayers || hasQ4KPso) && (!hasQ6KLayers || hasQ6KPso)
+
+theorem sb50a_bf16_mv_strictly_fewer_passes (B : Nat) (hLo : 2 ≤ B) (hHi : B ≤ 4) :
+    bf16WeightPasses true B < bf16WeightPasses false B := by
+  have h1 : 1 ≤ B := Nat.le_trans (by decide) hLo
+  simp [bf16WeightPasses, h1, hHi]
+  omega
+
+theorem sb50b_q6k_camx_unlocks_mixed_quant_grouped_gemm :
+    -- Before SB-50 (`hasQ6KPso = false`): 20x Q4_K + 20x Q6_K Qwen4-35B had 0% Grouped-GEMM
+    groupedGemmAllLayersReady true true true false = false ∧
+    -- After SB-50 (`mg_moe_dn_camx_wave_q6_k` added): 100% Grouped-GEMM coverage
+    groupedGemmAllLayersReady true true true true = true := by
+  decide
+
+/-! ## SB-51 & SB-52: Zero-Kernel-Fork Attractor Escape & Two-Tier Bounded Liveness -/
+
+/-- Block-reduction candidate `(tokId, logitQ8)` scanned from already-computed `blk_val/blk_idx`. -/
+structure BlockCand where
+  tokId   : Nat
+  logitQ8 : Int
+  deriving DecidableEq, Repr
+
+/-- Deterministic `O(nb)` scan over `blk_val/blk_idx` excluding `banSet` (`headKernelForks = 0`,
+    `extraForwardWaves = 0`). Returns `none` iff every candidate is banned. -/
+def pickBestUnbanned (banSet : List Nat) : List BlockCand → Option BlockCand
+  | [] => none
+  | c :: rest =>
+    let tailBest := pickBestUnbanned banSet rest
+    if banSet.contains c.tokId then
+      tailBest
+    else
+      match tailBest with
+      | none => some c
+      | some tb => if c.logitQ8 ≥ tb.logitQ8 then some c else some tb
+
+/-- Complete escape token selection (`SB-51` + `SB-52a`):
+    1. Healthy wave (`banSet = []` or `argmaxTok ∉ banSet`): returns `argmaxTok` with 0 readbacks (`0-ULP`!).
+    2. Persistent saddle inside `<think>...</think>` (`inThinking = true`, `escapesUsed >= 1`,
+       `closeThinkTok` available and unbanned): collapses thinking phase cleanly into answer manifold!
+    3. Boundary-saddle escape: selects highest-logit unbanned block candidate from `blk_val/blk_idx`. -/
+def selectEscapeToken
+    (argmaxTok : Nat)
+    (banSet : List Nat)
+    (inThinking : Bool)
+    (escapesUsed : Nat)
+    (closeThinkTok : Option Nat)
+    (cands : List BlockCand) : Nat :=
+  if !banSet.contains argmaxTok then
+    argmaxTok
+  else if inThinking && decide (escapesUsed ≥ 1) then
+    match closeThinkTok with
+    | some ct =>
+      if !banSet.contains ct then ct
+      else match pickBestUnbanned banSet cands with
+           | some c => c.tokId
+           | none => argmaxTok
+    | none =>
+      match pickBestUnbanned banSet cands with
+      | some c => c.tokId
+      | none => argmaxTok
+  else
+    match pickBestUnbanned banSet cands with
+    | some c => c.tokId
+    | none => argmaxTok
+
+theorem sb51_healthy_wave_strict_zero_ulp
+    (argmaxTok : Nat) (inThinking : Bool) (escapesUsed : Nat)
+    (closeThinkTok : Option Nat) (cands : List BlockCand) :
+    selectEscapeToken argmaxTok [] inThinking escapesUsed closeThinkTok cands = argmaxTok := by
+  simp [selectEscapeToken]
+
+theorem sb51_unbanned_argmax_strict_zero_ulp
+    (argmaxTok : Nat) (banSet : List Nat) (inThinking : Bool) (escapesUsed : Nat)
+    (closeThinkTok : Option Nat) (cands : List BlockCand)
+    (hNotBanned : banSet.contains argmaxTok = false) :
+    selectEscapeToken argmaxTok banSet inThinking escapesUsed closeThinkTok cands = argmaxTok := by
+  unfold selectEscapeToken
+  rw [hNotBanned]
+  rfl
+
+theorem sb51_pick_best_unbanned_not_in_ban_set
+    (banSet : List Nat) (cands : List BlockCand) (c : BlockCand)
+    (hPick : pickBestUnbanned banSet cands = some c) :
+    banSet.contains c.tokId = false := by
+  induction cands generalizing c with
+  | nil => simp [pickBestUnbanned] at hPick
+  | cons hd tl ih =>
+    unfold pickBestUnbanned at hPick
+    cases hBan : banSet.contains hd.tokId
+    · rw [hBan] at hPick
+      cases hTail : pickBestUnbanned banSet tl with
+      | none =>
+        rw [hTail] at hPick
+        simp at hPick
+        rw [← hPick]
+        exact hBan
+      | some tb =>
+        rw [hTail] at hPick
+        by_cases hGe : hd.logitQ8 ≥ tb.logitQ8
+        · simp [hGe] at hPick
+          rw [← hPick]
+          exact hBan
+        · simp [hGe] at hPick
+          rw [← hPick]
+          exact ih tb hTail
+    · rw [hBan] at hPick
+      exact ih c hPick
+
+theorem sb52a_thinking_saddle_collapses_to_close_think :
+    -- Inside `<think>` after 1 escape, cycling token `99` is banned -> deterministically emits `</think>` (`151668`)!
+    selectEscapeToken 99 [99] true 1 (some 151668) [⟨99, 1200⟩, ⟨42, 950⟩] = 151668 ∧
+    -- Outside `<think>` (or first escape), emits highest-logit unbanned candidate (`42`, logit `950` > `17`, logit `800`)!
+    selectEscapeToken 99 [99] false 0 (some 151668) [⟨99, 1200⟩, ⟨17, 800⟩, ⟨42, 950⟩] = 42 := by
+  decide
+
+/-- Two-tier attractor-escape state machine (`SB-52b`):
+    proves strict well-founded termination AND non-premature escape before halt. -/
+structure EscapeState where
+  totalSteps       : Nat
+  escapesUsed      : Nat
+  stopped          : Bool
+  headKernelForks  : Nat
+  extraFwdWaves    : Nat
+  deriving DecidableEq, Repr
+
+def escapeMeasure (maxSteps maxEscapes : Nat) (s : EscapeState) : Nat :=
+  (maxSteps - s.totalSteps) + (maxEscapes - s.escapesUsed) + (if s.stopped then 0 else 1)
+
+def stepEscapeGovernor
+    (maxSteps maxEscapes : Nat)
+    (saddleDetected : Bool)
+    (s : EscapeState) : EscapeState :=
+  if s.stopped then s
+  else if s.totalSteps ≥ maxSteps then
+    { s with stopped := true }
+  else if saddleDetected then
+    if s.escapesUsed < maxEscapes then
+      { s with escapesUsed := s.escapesUsed + 1 }
+    else
+      { s with stopped := true }
+  else
+    { s with totalSteps := s.totalSteps + 1 }
+
+theorem sb52b_escape_strict_termination_measure
+    (maxSteps maxEscapes : Nat) (saddleDetected : Bool) (s : EscapeState)
+    (hAlive : s.stopped = false)
+    (hSteps : s.totalSteps ≤ maxSteps)
+    (hEsc : s.escapesUsed ≤ maxEscapes) :
+    escapeMeasure maxSteps maxEscapes (stepEscapeGovernor maxSteps maxEscapes saddleDetected s) <
+    escapeMeasure maxSteps maxEscapes s := by
+  cases s with
+  | mk ts eu st fk ex =>
+    simp only at hAlive hSteps hEsc
+    subst hAlive
+    unfold stepEscapeGovernor escapeMeasure
+    by_cases hMax : ts ≥ maxSteps
+    · simp [hMax]
+    · by_cases hSad : saddleDetected = true
+      · by_cases hEscLt : eu < maxEscapes
+        · simp [hMax, hSad, hEscLt]; omega
+        · simp [hMax, hSad, hEscLt]
+      · have hSadF : saddleDetected = false := Bool.eq_false_iff.mpr hSad
+        simp [hMax, hSadF]; omega
+
+theorem sb52b_zero_kernel_forks_and_zero_extra_waves_preserved
+    (maxSteps maxEscapes : Nat) (saddleDetected : Bool) (s : EscapeState)
+    (hForks : s.headKernelForks = 0)
+    (hExtra : s.extraFwdWaves = 0) :
+    (stepEscapeGovernor maxSteps maxEscapes saddleDetected s).headKernelForks = 0 ∧
+    (stepEscapeGovernor maxSteps maxEscapes saddleDetected s).extraFwdWaves = 0 := by
+  unfold stepEscapeGovernor
+  split
+  · exact ⟨hForks, hExtra⟩
+  · split
+    · exact ⟨hForks, hExtra⟩
+    · split
+      · split <;> exact ⟨hForks, hExtra⟩
+      · exact ⟨hForks, hExtra⟩
+
+theorem sb52b_non_premature_escape_before_halt
+    (maxSteps maxEscapes : Nat) (s : EscapeState)
+    (hAlive : s.stopped = false)
+    (hRoom : s.totalSteps < maxSteps)
+    (hEscRoom : s.escapesUsed < maxEscapes) :
+    (stepEscapeGovernor maxSteps maxEscapes true s).stopped = false ∧
+    (stepEscapeGovernor maxSteps maxEscapes true s).escapesUsed = s.escapesUsed + 1 := by
+  have hNotMax : ¬ (s.totalSteps ≥ maxSteps) := by omega
+  simp [stepEscapeGovernor, hAlive, hNotMax, hEscRoom]
+
+-- ============================================================================
+-- 5. SB-53a..d: Small-Batch Shexp Kernel, Zero-Regret MTP ROI Gate, & CJK Early-Saddle
+-- ============================================================================
+
+def shexpSmallBatchAdmissible (B : Nat) : Bool :=
+  decide (B ≥ 2 ∧ B ≤ 4)
+
+/-- Zero-regret online MTP Break-Even ROI Gate (`SB-53c`):
+    requires live `B=1` calibration (`b1Cal = true`), enters a 16-wave pure-`B=1`
+    cooldown after 4 negative waves (`negStreak := 3` for single-wave canary re-probe),
+    and resets `negStreak := 0` immediately on any positive-ROI wave. -/
+structure MtpRoiState where
+  b1Cal     : Bool
+  baseB1Us  : Nat
+  negStreak : Nat
+  skipRem   : Nat
+  deriving DecidableEq, Repr
+
+def mtpRoiAdmit (s : MtpRoiState) : Bool :=
+  s.b1Cal && decide (s.skipRem = 0)
+
+def mtpRoiTickSkip (s : MtpRoiState) : MtpRoiState :=
+  if s.skipRem > 0 then { s with skipRem := s.skipRem - 1 } else s
+
+def mtpRoiObserve (s : MtpRoiState) (nAcc totalWUs : Nat) (coldTape : Bool) : MtpRoiState :=
+  if coldTape || !s.b1Cal || nAcc = 0 then s
+  else if totalWUs * 100 > 105 * s.baseB1Us * nAcc then
+    let ns := s.negStreak + 1
+    if ns ≥ 4 then { s with skipRem := 16, negStreak := 3 }
+    else { s with negStreak := ns }
+  else
+    { s with negStreak := 0 }
+
+theorem sb53c_uncalibrated_never_admits_mtp (b1Us ns sk : Nat) :
+    mtpRoiAdmit ⟨false, b1Us, ns, sk⟩ = false := by
+  simp [mtpRoiAdmit]
+
+theorem sb53c_four_negative_waves_enter_16_wave_cooldown (b1Us totalWUs nAcc : Nat)
+    (hPos : nAcc > 0)
+    (hSlow : totalWUs * 100 > 105 * b1Us * nAcc) :
+    mtpRoiObserve ⟨true, b1Us, 3, 0⟩ nAcc totalWUs false = ⟨true, b1Us, 3, 16⟩ := by
+  have hNe : nAcc ≠ 0 := by omega
+  simp [mtpRoiObserve, hNe, hSlow]
+
+theorem sb53c_positive_wave_resets_neg_streak (b1Us ns totalWUs nAcc : Nat)
+    (hPos : nAcc > 0)
+    (hFast : totalWUs * 100 ≤ 105 * b1Us * nAcc) :
+    (mtpRoiObserve ⟨true, b1Us, ns, 0⟩ nAcc totalWUs false).negStreak = 0 := by
+  have hNe : nAcc ≠ 0 := by omega
+  have hNotGt : ¬ (totalWUs * 100 > 105 * b1Us * nAcc) := by omega
+  simp [mtpRoiObserve, hNe, hNotGt]
+
+/-- `SB-53d`: 2-repeat early saddle requires majority CJK ideographs (`2 * ideoCnt ≥ p`),
+    preventing false positives on ASCII markdown bullets (`*   **`) inside `<think>`. -/
+def earlySaddleMostlyIdeo (ideoCnt p : Nat) : Bool :=
+  decide (ideoCnt * 2 ≥ p)
+
+def mtpRoiCalibrateB1 (s : MtpRoiState) (wUs : Nat) (coldTape : Bool) : MtpRoiState :=
+  if coldTape then s
+  else if s.b1Cal then { s with baseB1Us := (3 * s.baseB1Us + wUs) / 4 }
+  else { s with b1Cal := true, baseB1Us := wUs }
+
+theorem sb53e_cold_tape_never_poisons_b1_baseline (s : MtpRoiState) (wUs : Nat) :
+    mtpRoiCalibrateB1 s wUs true = s := by
+  simp [mtpRoiCalibrateB1]
+
+theorem sb53_small_batch_and_cjk_early_saddle :
+    shexpSmallBatchAdmissible 3 = true ∧
+    shexpSmallBatchAdmissible 32 = false ∧
+    earlySaddleMostlyIdeo 0 4 = false ∧
+    earlySaddleMostlyIdeo 2 2 = true := by
+  decide
+
+end Kontinuum.ShannonEntropyBpat.MtpOverlayAndAttractorEscape

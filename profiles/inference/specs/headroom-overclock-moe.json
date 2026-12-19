@@ -12,6 +12,6 @@
   "think-min-bkl-residency-pct": 26,
   "bkl-single-cb-min-cap-pct": 28,
   "mtp-min-avail-mib": 4096,
-  "mtp-rollout-cap": 3,
+  "mtp-rollout-cap": 2,
   "unique-anchor-suffix-enabled": true
 }

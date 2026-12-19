@@ -33,7 +33,7 @@
                  current-enable-thinking? model-session-encode-text model-session-encode-chat-tokens
                  model-session-decode-tokens->string model-session-prefill-delta!)
         :tao3k/kontinuum/runtime/epistemic-collapse/types
-        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq gpu-program-weight-dtypes gpu-program-n-weights)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves gpu-prog-run-step!)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -85,7 +85,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
                  residency-circuit-breaker? residency-breaker circuit-breaker-state circuit-breaker-refresh-host-telemetry! circuit-breaker-metrics)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
-                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
+                 host-hw-available-ram-bytes host-os-detailed-memory-telemetry host-memory-telemetry-effective-avail-mib host-memory-telemetry-swap-used-mib host-memory-telemetry-kernel-pressure-level)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists? host-storage-path-expand host-transport-open-tcp-client)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-error-port)
@@ -360,7 +360,10 @@
                                                 has-nextn-mtp?: (and (model-session-mtp-draft-fn rt) #t)
                                                 avail-ram-mib: (%live-avail-ram-mb)
                                                 pressure-level: prs))
-                                      (pb     (idwr-plan-warm-prime-batch pplan))
+                                      (st-p   (pre-wired-expert-slab-driver-stats pdrv))
+                                      (f-mb   (let ((p (and (list? st-p) (assq 'model-file-mib st-p)))) (if (and p (fixnum? (cdr p))) (cdr p) 0)))
+                                      (av-mb  (host-memory-telemetry-effective-avail-mib (host-os-detailed-memory-telemetry)))
+                                      (pb     (fxmin (idwr-plan-warm-prime-batch pplan) (inram-warm-prime-batch #t 8 (and (oopp-prefill-enabled?) #t) f-mb av-mb)))
                                       (ptoks  (make-s32vector pb 1)))
                                  (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                    (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
@@ -370,7 +373,8 @@
                                                       (full-rt-wave-session-dflash-post-chunk-hook prog)))
                                        (model-session-prefill-delta! rt ptoks pb))
                                      (full-rt-wave-session-sync-dflash-prefill! prog 0)
-                                     (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f))
+                                     (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
+                                     (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
                                    (lambda ()
                                      (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
                                      (set! (graph-tape-encoder-cache-hits tenc-w) 0)
@@ -728,15 +732,16 @@
                                                        (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
                                                               (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
                                             (wide-uma? (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
-                                                         (or (not pdrv-d) (not (pre-wired-pool-state? pl))
+                                                         (or (not pdrv-d) (pre-wired-expert-slab-driver-inram-strided? pdrv-d) (not (pre-wired-pool-state? pl))
                                                              (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) 0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))))
-                                            (ans-rk (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma?) (fxmax dec-rk0 1) dec-rk0))
+                                            (rec-min (if (gpu-prog-has-recurrent? prog) 1 0))
+                                            (ans-rk (fxmax rec-min (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma?) (fxmax dec-rk0 1) dec-rk0)))
                                             (tg     (%feat think-oopp create-stream-guard prog think-val ans-rk
                                                       (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
                                                       (lambda (toks) (model-session-decode-tokens->string rt toks))))
-                                            (dec-rk (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0))
+                                            (dec-rk (fxmax rec-min (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0)))
                                             (dec-fl (rk->c dec-rk))
-                                            (_sync  (when (and pdrv-d (not think-val)) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
+                                            (_sync  (when (and pdrv-d (or (not think-val) (fx> rec-min 0))) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
                                             (splan   (resolve-idwr-runtime-module-plan
                                                        inram-strided?: (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t)
                                                        oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))

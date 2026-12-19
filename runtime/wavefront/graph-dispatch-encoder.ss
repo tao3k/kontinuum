@@ -518,9 +518,11 @@
          (cond
            (sp-p (%emit-btg! enc col sp-p (%ceil-div u0 (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
                              bufs `((4 ,u0) (5 ,u1) (6 ,B)) 184 (plan-tm sp)))
-           ((and (= B 1) (memv tt '(8 13)))
-            (%emit-tg! enc (%pso enc 0 (if (= tt 13) "mg_shexp_down_add_q5_k" "mg_shexp_down_add_q8_0"))
+           ((and (= B 1) (memv tt '(8 13 14)))
+            (%emit-tg! enc (%pso enc 0 (case tt ((13) "mg_shexp_down_add_q5_k") ((14) "mg_shexp_down_add_q6_k") (else "mg_shexp_down_add_q8_0")))
                        (%ceil-div u0 16) 1 1 128 1 1 bufs `((4 ,u0) (5 ,u1))))
+           ((and (<= B mv4-max) (%pso enc 1 "mg_shexp_down_add_sb_tt"))
+            (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_sb_tt") (%ceil-div u0 16) 1 128 bufs `((4 ,u0) (5 ,u1) (6 ,B) (7 ,tt)) 184))
            ((= tt 8) (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_b_q8_0") (%ceil-div u0 64) (%ceil-div B 32) 128 bufs `((4 ,u0) (5 ,u1) (6 ,B)) 184 32))
            (else (%emit-btg! enc col (%pso enc 1 "mg_shexp_down_add_b_tt") (%ceil-div u0 64) (%ceil-div B 32) 128 bufs `((4 ,u0) (5 ,u1) (6 ,B) (7 ,tt)) 184 32)))))
       ((12) ;; HC_GROUP_RMSNORM

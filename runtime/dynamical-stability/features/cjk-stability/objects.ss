@@ -49,6 +49,7 @@
   cjk-stability-observer-cjk-density-pct
   cjk-stability-observer-clause-breaks
   cjk-stability-observer-evaluate!
+  cjk-stability-observer-early-saddle-tokens
   create-cjk-stability-token-stopper
   CjkStability.
   CjkStabilityExports
@@ -337,6 +338,54 @@
       (make-cjk-stability-verdict
         sp? lp? cp? any-p? hard? uniq16 dens brks sper))))
 
+;; SB-51: Early refusal-boundary saddle diagnosis (`extraForwardWaves == 0`, `headKernelForks == 0`):
+;; detects emerging period-`p` (`1 <= p <= 8`) cycle onset BEFORE a 4-repeat hard-stop ruins output,
+;; returning up to 4 deduplicated cycling token IDs to mask on the next `B=1` escape wave (`'()` if healthy).
+(def (%dedup-tail-slice (tail : :s32vector) (start : :fixnum) (cnt : :fixnum) (cap : :fixnum)) => :list
+  (let lp ((i 0 :- :fixnum) (acc '()) (n 0 :- :fixnum))
+    (if (or (fx>= i cnt) (fx>= n cap))
+      (reverse acc)
+      (let ((tk (s32vector-ref tail (fx+ start i))))
+        (if (memv tk acc)
+          (lp (fx+ i 1) acc n)
+          (lp (fx+ i 1) (cons tk acc) (fx+ n 1)))))))
+
+(def (cjk-stability-observer-early-saddle-tokens (obs : cjk-stability-observer)) => :list
+  (let* ((tail obs.tail)
+         (fvec obs.flags)
+         (tlen obs.len)
+         (mostly-ideo? (lambda (base p)
+                         (let ck ((i 0 :- :fixnum) (cnt 0 :- :fixnum))
+                           (if (fx>= i p)
+                             (and (fx> cnt 0) (fx>= (fx* cnt 2) p))
+                             (ck (fx+ i 1)
+                                 (if (not (fx= (fxand (u8vector-ref fvec (fx+ base i)) +CJK-FLAG-IDEOGRAPH+) 0))
+                                   (fx+ cnt 1) cnt)))))))
+    (let try-p ((p 1 :- :fixnum))
+      (if (fx> p 8)
+        '()
+        (let* ((need-reps (cond ((fx= p 1) 3)
+                                ((fx<= p 4) 2)
+                                (else 2)))
+               (total (fx* p need-reps)))
+          (if (fx> total tlen)
+            (try-p (fx+ p 1))
+            (let* ((base (fx- tlen total))
+                   (span (fx* p (fx- need-reps 1)))
+                   ;; `SB-53d`: For 2-repeat short periods (`p in 2..8`), require `>= 50%` CJK ideograph
+                   ;; density so ASCII markdown bullets (`\n    *   **`) inside `<think>` NEVER false-trigger!
+                   (elig? (or (fx>= need-reps 3)
+                              (mostly-ideo? base p))))
+              (if (and elig?
+                       (let cmp ((i 0 :- :fixnum))
+                         (cond ((fx>= i span) #t)
+                               ((fx= (s32vector-ref tail (fx+ base i))
+                                     (s32vector-ref tail (fx+ base (fx+ i p))))
+                                (cmp (fx+ i 1)))
+                               (else #f))))
+                (%dedup-tail-slice tail (fx- tlen p) p 4)
+                (try-p (fx+ p 1))))))))))
+
 ;; Lightweight single-token stopper for sampled (`temp > 0`) turns across ALL uncensored profiles.
 (def (create-cjk-stability-token-stopper
        policy:       (policy (proto->cjk-stability-policy CjkStabilityPolicy.))
@@ -367,6 +416,7 @@
   create-observer:        create-cjk-stability-observer
   reset-observer!:        cjk-stability-observer-reset!
   evaluate-wave!:         cjk-stability-observer-evaluate!
+  early-saddle-tokens:    cjk-stability-observer-early-saddle-tokens
   create-token-stopper:   create-cjk-stability-token-stopper)
 
 (def CjkStabilityExports
@@ -382,6 +432,7 @@
       (create-observer := create-cjk-stability-observer)
       (reset-observer! := cjk-stability-observer-reset!)
       (evaluate-wave! := cjk-stability-observer-evaluate!)
+      (early-saddle-tokens := cjk-stability-observer-early-saddle-tokens)
       (create-token-stopper := create-cjk-stability-token-stopper)
       (verdict-any-periodic? := cjk-stability-verdict-any-periodic?)
       (verdict-long-periodic? := cjk-stability-verdict-long-periodic?)

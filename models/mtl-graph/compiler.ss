@@ -54,16 +54,15 @@
 
 (def *mtp-concat-order* (make-parameter 0))
 (def *mtp-shortlist-cap* (make-parameter 4096))
-(def *mtp-rollout-cap* (make-parameter 1))
+(def *mtp-rollout-cap* (make-parameter 0))
 (def *mtp-force-compile-on-tight-uma* (make-parameter #f))
 (def *mtp-shared-mmap-min-avail-mib* (make-parameter #f))
-(def +mtp-tight-uma-min-avail-mib+ 24576)
+(def +mtp-tight-uma-min-avail-mib+ 4096)
 (def (mtp-uma-compile-admissible? (pre-wired? : :boolean)
                                   (force? : :boolean)
                                   (eff-avail-mib : :fixnum)
                                   (min-avail-mib : :fixnum := +mtp-tight-uma-min-avail-mib+)) => :boolean
   (or (not pre-wired?) force? (fx>= eff-avail-mib min-avail-mib)))
-
 ;; Pure decoupled sidecar MTP path resolution (`decoupled_sidecar_mtp_mmap_and_quant_sound`):
 ;; given `dir/Model.gguf`, returns `dir/mtp-Model.gguf` (model-blind, zero hardcodes).
 (def (resolve-decoupled-mtp-sidecar-path (primary-path : :string))
@@ -86,7 +85,7 @@
 ;; 1-to-1 with Lean `resolveMtpSourceKind`: 2=embedded, 1=independent sidecar, 0=none.
 (def (resolve-mtp-source-kind (main-has-nextn? : :boolean) (sidecar-exists? : :boolean)) => :fixnum
   (cond (main-has-nextn? 2) (sidecar-exists? 1) (else 0)))
-(def *mtp-draft-topk* (make-parameter 4))
+(def *mtp-draft-topk* (make-parameter 0))
 (def *mtp-prompt-kv-enabled* (make-parameter #t))
 
 ;; -------------------------------------------------------------------------
@@ -265,7 +264,7 @@
                        (lslot  (atomic-box-ref last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
                        (rc0    (*mtp-rollout-cap*))
-                       (rcap   (if (fx> rc0 1) rc0 (active-headroom-mtp-rollout-cap)))
+                       (rcap   (if (fx> rc0 0) rc0 (active-headroom-mtp-rollout-cap)))
                        (dakb   (*mtp-draft-topk*))
                        (cap    (min max-n (min (max 1 rcap) room))))
                   (if (<= cap 0)
@@ -285,6 +284,7 @@
                                    (rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
                                    (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 pcur 1 dakb) -1))
                                    (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                   (_rl (gpu-prog-release-tickets! mg))
                                    (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 1 1 out1-s32 st4) -1))
                                    (ok? (and (= rc2 0) (= (u32vector-ref st4 0) 0)))
                                    (nxt (s32vector-ref out1-s32 0)))
@@ -320,6 +320,7 @@
                               (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
                                      (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 np0 0 dakb) -1))
                                      (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                     (_rl (gpu-prog-release-tickets! mg))
                                      (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
                                 (if (= rc2 0) 1 0)))
                             0)))
@@ -363,6 +364,7 @@
                           (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
                                  (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 p0 0 0) -1))
                                  (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                 (_rl (gpu-prog-release-tickets! mg))
                                  (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
                             (when (= rc2 0)
                               (let ((np (+ p0 1)))

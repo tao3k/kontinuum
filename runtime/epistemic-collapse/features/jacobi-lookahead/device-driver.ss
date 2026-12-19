@@ -47,6 +47,10 @@
   jacobi-device-read-moe-row-stats!
   moe-causal-cone-zero-drop-mask
   jacobi-device-set-quotient!
+  jacobi-device-set-escape-directive!
+  jacobi-device-escape-active?
+  jacobi-device-mtp-roi-admit?
+  jacobi-device-mtp-observe!
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
 
@@ -114,7 +118,19 @@
    ;; `0` = probe native B=1, `1` = probe pruner B=1, `2` = settled (`pruner-roi-ok?`).
    (pruner-roi-state : :fixnum)
    (pruner-native-us : :fixnum)
-   (pruner-roi-ok?   : :boolean))
+   (pruner-roi-ok?   : :boolean)
+   ;; `SB-51..52` Zero-Kernel-Fork Block-Reduction Attractor Escape (`0-ULP` untouched on healthy waves):
+   (escape-ban-toks  : :t)
+   (escape-ban-ttl   : :fixnum)
+   (escape-force-tok : :fixnum)
+   (escape-count     : :fixnum)
+   ;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate (`<= 1/17` worst-case canary overhead):
+   (b1-cal?          : :boolean)
+   (mtp-eff-us       : :flonum)
+   (mtp-obs-cnt      : :fixnum)
+   (mtp-canary?      : :boolean)
+   (mtp-skip-rem     : :fixnum)
+   (mtp-roi-skips    : :fixnum))
   transparent: #t
   final: #t)
 
@@ -142,7 +158,8 @@
       cbuf (make-u32vector 129 0) (make-u32vector 4 0)
       (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f)))
+      baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() 0 -1 0
+      #f 0.0 0 #f 0 0)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 ;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
@@ -174,6 +191,104 @@
   (set! (jacobi-device-driver-quotient-opt drv) quotient-opt)
   (void))
 
+;; `SB-51..52`: Arm zero-kernel-fork boundary-saddle escape directive for the next `ttl` waves.
+;; Strictly dormant (`ban-toks = '()`, `ttl = 0`, `force-tok = -1`) on healthy generations (`0-ULP`).
+(def (jacobi-device-set-escape-directive! (drv : jacobi-device-driver)
+                                          (ban-toks : :list)
+                                          (ttl : :fixnum := 4)
+                                          (force-tok : :fixnum := -1)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (set! d.escape-ban-toks (if (pair? ban-toks) ban-toks '()))
+    (set! d.escape-ban-ttl (if (or (pair? ban-toks) (fx>= force-tok 0)) (fxmax 1 (fxmin 16 ttl)) 0))
+    (set! d.escape-force-tok force-tok))
+  (void))
+
+(def (jacobi-device-escape-active? (drv : jacobi-device-driver)) => :boolean
+  (using (d drv :- jacobi-device-driver)
+    (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0))))
+
+(def (%observe-b1-us! (d : jacobi-device-driver) (w-us : :flonum) (cold-tape? : :boolean := #f)) => :void
+  (when (not cold-tape?)
+    (let ((wu (flmax 1.0 w-us)))
+      (if d.b1-cal?
+        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 wu)))
+        (begin
+          (set! d.base-b1-us wu)
+          (set! d.b1-cal? #t)))))
+  (void))
+
+;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate:
+;; Requires warm `B=1` baseline calibration (`cold-tape? = #f`) before admitting MTP;
+;; tracks EWMA `mtp-eff-us` (`total-w-us / n-acc`) so single lucky waves cannot mask
+;; negative mean ROI, enters 16-wave pure-`B=1` cooldown when `mtp-eff-us > 1.02 * base-b1-us`
+;; after 4 observations, and uses a single-wave canary probe (`<= 1/17` worst-case regret).
+(def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean
+  (using (d drv :- jacobi-device-driver)
+    (cond
+      ((not d.b1-cal?) #f)
+      ((fx> d.mtp-skip-rem 0)
+       (set! d.mtp-skip-rem (fx- d.mtp-skip-rem 1))
+       (set! d.mtp-roi-skips (fx+ d.mtp-roi-skips 1))
+       (when (fx= d.mtp-skip-rem 0) (set! d.mtp-canary? #t))
+       #f)
+      (else #t))))
+
+(def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
+                                 (total-w-us : :flonum) (cold-tape? : :boolean)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (when (and (not cold-tape?) d.b1-cal? (fx> n-acc 0))
+      (let ((eff-us    (fl/ (flmax 1.0 total-w-us) (exact->inexact n-acc)))
+            (thresh-us (fl* 1.02 d.base-b1-us)))
+        (if d.mtp-canary?
+          (begin
+            (set! d.mtp-canary? #f)
+            (if (fl<= eff-us thresh-us)
+              (begin
+                (set! d.mtp-eff-us eff-us)
+                (set! d.mtp-obs-cnt 1))
+              (set! d.mtp-skip-rem 16)))
+          (let ((cnt (fx+ d.mtp-obs-cnt 1)))
+            (set! d.mtp-eff-us
+              (if (fx= d.mtp-obs-cnt 0) eff-us
+                (fl+ (fl* 0.75 d.mtp-eff-us) (fl* 0.25 eff-us))))
+            (set! d.mtp-obs-cnt cnt)
+            (when (and (fx>= cnt 4) (fl> d.mtp-eff-us thresh-us))
+              (set! d.mtp-skip-rem 16)))))))
+  (void))
+
+;; `SB-51`: Zero-kernel-fork (`headKernelForks = 0`, `extraForwardWaves = 0`) block-reduction
+;; unbanned argmax over `blk_val` (`b2`) & `blk_idx` (`b3`) of op `nops - 1` (`+mg-op-lm-head-argmax+`).
+(def (%pick-unbanned-lm-block-tok prog (tenc : graph-tape-encoder) (nops : :fixnum)
+                                  (ban-toks : :list) (fallback-tok : :fixnum)) => :fixnum
+  (if (or (fx<= nops 0) (null? ban-toks))
+    fallback-tok
+    (let ((meta (make-u32vector 40 0)))
+      (gpu-prog-read-op prog (fx- nops 1) meta)
+      (let* ((opk (u32vector-ref meta 0))
+             (b2  (u32vector-ref meta 3))
+             (b3  (u32vector-ref meta 4))
+             (V   (gpu-prog-vocab-size prog)))
+        (if (or (not (fx= opk +mg-op-lm-head-argmax+)) (fx< b2 0) (fx< b3 0) (fx<= V 0))
+          fallback-tok
+          (let* ((cap-nb  (fxquotient (fxmin (gpu-prog-buf-byte-size prog b2)
+                                             (gpu-prog-buf-byte-size prog b3)) 4))
+                 (last-nb (graph-tape-encoder-last-lm-nb tenc))
+                 (nb      (fxmin cap-nb (fxmax 1 (if (fx> last-nb 0) last-nb (fxquotient (fx+ V 15) 16)))))
+                 (vals    (make-f32vector nb 0.0))
+                 (idxs    (make-u32vector nb 0)))
+            (gpu-prog-read-f32! prog b2 0 vals nb)
+            (gpu-prog-read-u32! prog b3 0 idxs nb)
+            (let lp ((i 0 :- :fixnum) (best-t -1 :- :fixnum) (best-v -1.0e30 :- :flonum))
+              (if (fx>= i nb)
+                (if (fx>= best-t 0) best-t fallback-tok)
+                (let ((tk (u32vector-ref idxs i))
+                      (vv (f32vector-ref vals i)))
+                  (if (and (fx>= tk 0) (fx< tk V)
+                           (flfinite? vv) (fl> vv best-v)
+                           (not (memv tk ban-toks)))
+                    (lp (fx+ i 1) tk vv)
+                    (lp (fx+ i 1) best-t best-v)))))))))))
+
 (def (jacobi-device-driver-reset! (drv : jacobi-device-driver)
                                  (init-budget : :fixnum := 3)) => :void
   (using (d drv :- jacobi-device-driver)
@@ -188,7 +303,17 @@
     (set! d.confined-drops 0)
     (set! d.causal-exact-rows 0)
     (set! d.causal-blocked-rows 0)
-    (set! d.last-wave-ncmp? #f))
+    (set! d.last-wave-ncmp? #f)
+    (set! d.escape-ban-toks '())
+    (set! d.escape-ban-ttl 0)
+    (set! d.escape-force-tok -1)
+    (set! d.escape-count 0)
+    (set! d.b1-cal? #f)
+    (set! d.mtp-eff-us 0.0)
+    (set! d.mtp-obs-cnt 0)
+    (set! d.mtp-canary? #f)
+    (set! d.mtp-skip-rem 0)
+    (set! d.mtp-roi-skips 0))
   (void))
 
 ;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
@@ -236,7 +361,8 @@
                                             (root-tok : :fixnum)
                                             (emitted : :s32vector)
                                             (n-emit : :fixnum)
-                                            (wave-us : :flonum)) => :void
+                                            (wave-us : :flonum)
+                                            (cold-tape? : :boolean := #f)) => :void
   (using (d drv :- jacobi-device-driver)
     (when (fx> n-emit 0)
       (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-tok))
@@ -246,7 +372,7 @@
       (do ((i 0 (fx+ i 1))) ((fx>= i n-emit))
         (%push-hist-and-harvest! d (s32vector-ref emitted i)))
       (when (fx= n-emit 1)
-        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 (flmax 1.0 wave-us)))))
+        (%observe-b1-us! d wave-us cold-tape?))
       (jacobi-observe-wave-outcome! d.planner n-emit (flmax 1.0 wave-us) d.base-b1-us '#s32() 0 -1)
       (let ((slot (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
         (when (and slot (SubMsDraftSlotIface? slot))
@@ -383,8 +509,9 @@
            (pos0     (gpu-prog-pos prog))
            (max-seq  (gpu-prog-max-seq prog))
            (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
-           (v-clamped (fxmax 1 (fxmin v-n seq-cap)))
-           (fpl      (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1))))
+           (esc-act? (or (fx>= d.escape-force-tok 0) (fx> d.escape-ban-ttl 0)))
+           (v-clamped (if esc-act? 1 (fxmax 1 (fxmin v-n seq-cap))))
+           (fpl      (if esc-act? 0 (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1)))))
            (t-s32    d.toks-scratch)
            (p-s32    d.pars-scratch))
       (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
@@ -398,7 +525,7 @@
       ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
       ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
       ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
-      (let* ((direct-v? (or (fx> v-clamped 16) (fx> fpl 0)
+      (let* ((direct-v? (or esc-act? (fx> v-clamped 16) (fx> fpl 0)
                             (and d.has-rec? v-chain? (fx> v-clamped 8))))
              (plan      (if direct-v?
                           #f
@@ -411,12 +538,13 @@
              (stage-p   (if direct-v? p-s32 (jacobi-wave-plan-slot-parents plan)))
              (st        d.kv-tree)
              (t0        (%now-us))
+             (tm0       (if tenc (graph-tape-encoder-cache-misses tenc) 0))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
              ;; `SB-3` + `SB-42a` Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
              ;; state 0 = native `B=1` baseline; state 1 = 1-wave cold pruner warmup (populates
              ;; `ind-cache` & Metal PSOs, NOT judged so cold compile never permanently disables
              ;; pruner!); state 2 = warm steady-state pruner probe; state 3 = latched ROI decision.
-             (prn-elig? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
+             (prn-elig? (and (not esc-act?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                              (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
              (use-prn?  (and prn-elig?
@@ -471,7 +599,24 @@
                     (gpu-prog-set-pos! prog pos0)
                     (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
                     (values 0 1 0 0))
-                  ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
+                  (begin
+                    ;; `SB-51..52`: Actuate zero-kernel-fork attractor escape strictly when armed
+                    ;; AND (`force-tok >= 0` OR greedy `preds[0]` hit `escape-ban-toks`); `0-ULP` untouched otherwise!
+                    (when esc-act?
+                      (cond
+                        ((fx>= d.escape-force-tok 0)
+                         (s32vector-set! preds 0 d.escape-force-tok)
+                         (set! d.escape-force-tok -1)
+                         (set! d.escape-count (fx+ d.escape-count 1)))
+                        ((and (pair? d.escape-ban-toks) (memv (s32vector-ref preds 0) d.escape-ban-toks))
+                         (let ((rep (%pick-unbanned-lm-block-tok prog tenc nops d.escape-ban-toks (s32vector-ref preds 0))))
+                           (s32vector-set! preds 0 rep)
+                           (set! d.escape-count (fx+ d.escape-count 1)))))
+                      (when (fx> d.escape-ban-ttl 0)
+                        (set! d.escape-ban-ttl (fx- d.escape-ban-ttl 1))
+                        (when (fx<= d.escape-ban-ttl 0)
+                          (set! d.escape-ban-toks '()))))
+                    ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
                   ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
                   ;; Default (`quotient-opt = #f`): strict bit-exact `0-ULP`; opt-in
                   ;; `canonical-quotient-zero-ulp`: idempotent `N(y_d) == y_d == N(y_t)`.
@@ -509,7 +654,7 @@
                                       0))
                            (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
                       (when (fx= eff-n 1)
-                        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 w-us)))
+                        (%observe-b1-us! d w-us (and tenc (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
                         (when prn-elig?
                           (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
                             (cond
@@ -567,7 +712,7 @@
                       (set! d.tokens-committed (fx+ d.tokens-committed n-acc))
                       (set! d.j-slots-total (fx+ d.j-slots-total eff-jn))
                       (set! d.confined-drops (fx+ d.confined-drops w-drops))
-                      (values n-acc 0 eff-jn w-drops))))))))))))
+                      (values n-acc 0 eff-jn w-drops)))))))))))))
 
 (def (jacobi-device-driver-stats (drv : jacobi-device-driver)) => :list
   (using (d drv :- jacobi-device-driver)
@@ -587,6 +732,8 @@
         (roi-canaries     . ,(jacobi-roi-snapshot-roi-canary-count roi))
         (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
         (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))
+        (attractor-escapes . ,d.escape-count)
+        (mtp-roi-skips     . ,d.mtp-roi-skips)
         (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
                                   (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
 

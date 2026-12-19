@@ -142,6 +142,7 @@
     "mg_moe_dn_camx_wave_q5_0"
     "mg_moe_dn_camx_wave_q4_k"
     "mg_moe_dn_camx_wave_q5_k"
+    "mg_moe_dn_camx_wave_q6_k"
     "mg_moe_dn_camx_wave_q8_0"
     "mg_moe_reduce_k_f32"
     "mg_dflash_bf16_to_q4_0"
@@ -167,6 +168,7 @@
     "mg_gdn_recurrence_c16_b"
     "mg_hc_down_sb_tt"
     "mg_hc_down_inject_b_tt"
+    "mg_shexp_down_add_sb_tt"
     "mg_shexp_down_add_b_tt"))
 
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)

@@ -32,6 +32,7 @@
   gguf-mmap-store-tensor-span
   gguf-mmap-store-total-bytes
   gguf-mmap-store-cold-lookup-bytes
+  gguf-mmap-store-overlay-bytes
   gguf-mmap-store-compute-bytes
   gguf-mmap-store-read-bytes! gguf-mmap-store-fault-count reset-gguf-mmap-store-fault-count!)
 
@@ -172,7 +173,7 @@
       (str-prefix? "tokenizer.ggml.scores" k)
       (str-prefix? "tokenizer.ggml.token_type" k)))
 
-(def (%parse-shard! port fsize si parse-meta? metas tensors)
+(def (%parse-shard! port fsize si parse-meta? metas tensors (no-clobber? #f))
   (let* ((c     (%fcur-make port fsize))
          (magic (%fcur-u32 c))
          (ver   (%fcur-u32 c))
@@ -248,7 +249,8 @@
                 (lambda (p)
                   (let ((r (cdr p)))
                     (set! (gguf-tensor-rec-abs-off r) (+ (gguf-tensor-rec-abs-off r) data-off))
-                    (hash-put! tensors (car p) r)))
+                    (unless (and no-clobber? (hash-key? tensors (car p)))
+                      (hash-put! tensors (car p) r))))
                 added)
               #t)))))))
 
@@ -257,7 +259,7 @@
          (p (fxmax 0 (fx- 5 (string-length s)))))
     (string-append (make-string p #\0) s)))
 
-(def (%open-one-shard path si parse-meta? metas tensors)
+(def (%open-one-shard path si parse-meta? metas tensors (no-clobber? #f))
   (with-catch
     %gguf-mmap-store-record-fault-false!
     (lambda ()
@@ -265,14 +267,39 @@
              (port  (and (>= fsize 128) (host-storage-open-input-file path))))
         (if (not port)
           #f
-          (if (not (%parse-shard! port fsize si parse-meta? metas tensors))
+          (if (not (%parse-shard! port fsize si parse-meta? metas tensors no-clobber?))
             (begin (host-port-close-input! port) #f)
             (make-gguf-file-shard path fsize port (make-completion-fifo-gate 'gguf-shard))))))))
+
+;; Derive sibling companion MTP overlay path (`<dir>/mtp-<basename>`), returning `#f` if absent.
+(def (%companion-mtp-overlay-path (primary-path : :string))
+  (let* ((n (string-length primary-path))
+         (slash (let lp ((i (fx- n 1)))
+                  (cond ((fx< i 0) -1)
+                        ((char=? (string-ref primary-path i) #\/) i)
+                        (else (lp (fx- i 1))))))
+         (dir  (if (fx>= slash 0) (substring primary-path 0 (fx+ slash 1)) ""))
+         (base (if (fx>= slash 0) (substring primary-path (fx+ slash 1) n) primary-path)))
+    (and (fx> (string-length base) 5)
+         (not (str-prefix? "mtp-" base))
+         (let ((cand (string-append dir "mtp-" base)))
+           (and (with-catch (lambda (_) #f)
+                  (lambda () (>= (host-file-info-size (host-storage-file-info cand #t)) 128)))
+                cand)))))
+
+(def (%path-is-mtp-overlay? (path : :string)) => :boolean
+  (let* ((n (string-length path))
+         (slash (let lp ((i (fx- n 1)))
+                  (cond ((fx< i 0) -1)
+                        ((char=? (string-ref path i) #\/) i)
+                        (else (lp (fx- i 1))))))
+         (base (if (fx>= slash 0) (substring path (fx+ slash 1) n) path)))
+    (str-prefix? "mtp-" base)))
 
 (def (gguf-mmap-store-open (primary-path : :string))
   (let* ((metas   (make-hash-table))
          (tensors (make-hash-table))
-         (sh0     (%open-one-shard primary-path 0 #t metas tensors)))
+         (sh0     (%open-one-shard primary-path 0 #t metas tensors #f)))
     (if (not sh0)
       #f
       (let ((shards (list sh0))
@@ -286,9 +313,15 @@
                 (let slp ((k 2))
                   (when (fx<= k total)
                     (let* ((sp (string-append pre "-" (%pad5 k) "-of-" (%pad5 total) ".gguf"))
-                           (sh (%open-one-shard sp (length shards) #f metas tensors)))
+                           (sh (%open-one-shard sp (length shards) #f metas tensors #f)))
                       (when sh (set! shards (append shards (list sh)))))
                     (slp (fx+ k 1))))))))
+        ;; `SB-48`: Auto-mount sibling companion MTP overlay (`mtp-<basename>.gguf`) strictly
+        ;; non-clobbering (`no-clobber? = #t`), adding only missing `blk.L.nextn.*` tensors.
+        (let ((mtp-ov (%companion-mtp-overlay-path primary-path)))
+          (when (and mtp-ov (fx< (length shards) +max-shards+))
+            (let ((sh (%open-one-shard mtp-ov (length shards) #f metas tensors #t)))
+              (when sh (set! shards (append shards (list sh)))))))
         (make-gguf-mmap-store (list->vector shards) metas tensors)))))
 
 (def (gguf-mmap-store-total-bytes store)
@@ -315,10 +348,26 @@
         (gguf-tensor-rec-n-bytes te)
         0))))
 
-;; GPU-swept compute weight bytes (`total - cold-lookup`; `SB-4`).
+;; Companion overlay shard bytes (`mtp-*.gguf`), excluded from primary `compute-bytes` (`SB-48`).
+(def (gguf-mmap-store-overlay-bytes store)
+  (if (not (gguf-mmap-store? store))
+    0
+    (let* ((shs (gguf-mmap-store-shards store))
+           (n   (vector-length shs)))
+      (let lp ((i 1) (acc 0))
+        (if (fx>= i n)
+          acc
+          (let ((sh (vector-ref shs i)))
+            (lp (fx+ i 1)
+                (if (and (gguf-file-shard? sh) (%path-is-mtp-overlay? (gguf-file-shard-path sh)))
+                  (+ acc (gguf-file-shard-fsize sh))
+                  acc))))))))
+
+;; GPU-swept compute weight bytes (`total - cold-lookup - overlay`; `SB-4` / `SB-48`).
 (def (gguf-mmap-store-compute-bytes store)
   (max 0 (- (gguf-mmap-store-total-bytes store)
-            (gguf-mmap-store-cold-lookup-bytes store))))
+            (gguf-mmap-store-cold-lookup-bytes store)
+            (gguf-mmap-store-overlay-bytes store))))
 
 (def (gguf-mmap-store-close! store)
   (when (gguf-mmap-store? store)
