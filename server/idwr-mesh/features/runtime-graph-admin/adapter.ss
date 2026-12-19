@@ -15,6 +15,9 @@
 ;;; keeps `runtime/` free of HTTP status codes and wire serialization.
 
 (export
+  (struct-out idwr-runtime-graph-wire-snapshot)
+  make-idwr-runtime-graph-wire-snapshot/checked
+  runtime-graph-plan->wire-snapshot
   runtime-graph-plan->wire-hash
   runtime-graph-hot-reload-verdict->http
   coordinator-runtime-graph-status-response
@@ -22,7 +25,9 @@
 
 (import (only-in :clan/poo/object .@ .has? object?)
         :std/sync/atomic
+        :std/list/walist
         (only-in :tao3k/kontinuum/std/protocols/syntax
+                 defprotocol-snapshot
                  eval-feature-module-graph
                  feature-module-plan
                  feature-module-plan?
@@ -34,6 +39,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-gpu-working-set-cap-mib)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
                  +idwr-cold-topology-options+
@@ -58,6 +64,12 @@
                  idwr-plan-prewarm-oopp-compacted?
                  idwr-plan-legacy-slab-reconcile?
                  idwr-plan-stratum2-regime
+                 idwr-plan-elastic-vmm-pool?
+                 idwr-plan-vmm-lend-free-kv?
+                 idwr-plan-bpat-cold-miss-prune?
+                 idwr-plan-cold-tail-simd-max-load
+                 idwr-plan-online-gamma-fit?
+                 idwr-plan-cbf-min-os-headroom-mib
                  idwr-plan-hot-core-mib
                  idwr-plan-staging-mib
                  idwr-plan-cbf-margin-mib)
@@ -66,29 +78,74 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
+;; Strongly-typed, fail-closed `defprotocol-snapshot` for runtime-module-graph wire JSON
+;; (strictly owned inside server feature adapter `runtime-graph-admin`, ZERO manual key drift!).
+(defprotocol-snapshot idwr-runtime-graph-wire-snapshot
+  ((ok?                         "ok"                           boolean?)
+   (enabled-modules             "enabled_modules"              list?)
+   (aux-drafter-kind            "aux_drafter_kind"             symbol?)
+   (prefill-chunk-cap           "prefill_chunk_cap"            fixnum?)
+   (warm-prime-batch            "warm_prime_batch"             fixnum?)
+   (effective-warm-prime-batch  "effective_warm_prime_batch"   fixnum?)
+   (oopp-compile-only-prewarm?  "oopp_compile_only_prewarm"    boolean?)
+   (min-verify-gg-batch         "min_verify_gg_batch"          fixnum?)
+   (fisher-boundary-cap         "fisher_boundary_cap"          fixnum?)
+   (fisher-middle-cap           "fisher_middle_cap"            fixnum?)
+   (warm-full-splitk?           "warm_full_splitk"             boolean?)
+   (decouple-slab-cert-bridge?  "decouple_slab_cert_bridge"    boolean?)
+   (prewarm-oopp-compacted?     "prewarm_oopp_compacted"       boolean?)
+   (legacy-slab-reconcile?      "legacy_slab_reconcile"        boolean?)
+   (stratum2-regime             "stratum2_regime"              symbol?)
+   (elastic-vmm-pool?           "elastic_vmm_pool"             boolean?)
+   (vmm-lend-free-kv?           "vmm_lend_free_kv"             boolean?)
+   (bpat-cold-miss-prune?       "bpat_cold_miss_prune"         boolean?)
+   (cold-tail-simd-max-load     "cold_tail_host_simd_max_load" fixnum?)
+   (online-gamma-fit?           "online_gamma_concurrency_fit" boolean?)
+   (cbf-min-os-headroom-mib     "cbf_min_os_headroom_mib"      fixnum?)
+   (stratum2-hot-core-mib       "stratum2_hot_core_mib"        fixnum?)
+   (stratum2-staging-mib        "stratum2_staging_mib"         fixnum?)
+   (engram-resident-mib         "engram_resident_mib"          fixnum?)
+   (emuu-cap-mib                "emuu_cap_mib"                 fixnum?)
+   (cbf-margin-mib              "cbf_margin_mib"               fixnum?)
+   (cold-topology-options       "cold_topology_options"        list?))
+  invariant: (lambda (s)
+               (and (fx>= (idwr-runtime-graph-wire-snapshot-engram-resident-mib s) 0)
+                    (fx>= (idwr-runtime-graph-wire-snapshot-cold-tail-simd-max-load s) 0)
+                    (fx>= (idwr-runtime-graph-wire-snapshot-cbf-margin-mib s) 0))))
+
+(def (runtime-graph-plan->wire-snapshot (plan : feature-module-plan)) => idwr-runtime-graph-wire-snapshot
+  (make-idwr-runtime-graph-wire-snapshot/checked
+    (feature-module-plan-assertions-ok? plan)
+    (map symbol->string (feature-module-plan-enabled-ids plan))
+    (idwr-plan-aux-drafter-kind plan)
+    (idwr-plan-prefill-chunk-cap plan)
+    (idwr-plan-warm-prime-batch plan)
+    (idwr-plan-effective-warm-prime-batch plan)
+    (idwr-plan-oopp-compile-only-prewarm? plan)
+    (idwr-plan-min-verify-gg-batch plan)
+    (idwr-plan-fisher-boundary-cap plan)
+    (idwr-plan-fisher-middle-cap plan)
+    (idwr-plan-warm-full-splitk? plan #f)
+    (idwr-plan-decouple-slab-cert-bridge? plan #f 0)
+    (idwr-plan-prewarm-oopp-compacted? plan)
+    (idwr-plan-legacy-slab-reconcile? plan)
+    (idwr-plan-stratum2-regime plan)
+    (idwr-plan-elastic-vmm-pool? plan)
+    (idwr-plan-vmm-lend-free-kv? plan)
+    (idwr-plan-bpat-cold-miss-prune? plan)
+    (idwr-plan-cold-tail-simd-max-load plan)
+    (idwr-plan-online-gamma-fit? plan)
+    (idwr-plan-cbf-min-os-headroom-mib plan)
+    (idwr-plan-hot-core-mib plan)
+    (idwr-plan-staging-mib plan)
+    (:- (feature-module-plan-option plan 'engram-resident-mib 0) :fixnum)
+    (:- (feature-module-plan-option plan 'emuu-cap-mib 0) :fixnum)
+    (idwr-plan-cbf-margin-mib plan)
+    (map symbol->string +idwr-cold-topology-options+)))
+
 (def (runtime-graph-plan->wire-hash (plan : feature-module-plan))
-  (list->hash-table
-    `(("ok"                       . ,(feature-module-plan-assertions-ok? plan))
-      ("enabled_modules"          . ,(map symbol->string (feature-module-plan-enabled-ids plan)))
-      ("aux_drafter_kind"         . ,(symbol->string (idwr-plan-aux-drafter-kind plan)))
-      ("prefill_chunk_cap"        . ,(idwr-plan-prefill-chunk-cap plan))
-      ("warm_prime_batch"         . ,(idwr-plan-warm-prime-batch plan))
-      ("effective_warm_prime_batch" . ,(idwr-plan-effective-warm-prime-batch plan))
-      ("oopp_compile_only_prewarm"  . ,(idwr-plan-oopp-compile-only-prewarm? plan))
-      ("min_verify_gg_batch"        . ,(idwr-plan-min-verify-gg-batch plan))
-      ("fisher_boundary_cap"        . ,(idwr-plan-fisher-boundary-cap plan))
-      ("fisher_middle_cap"          . ,(idwr-plan-fisher-middle-cap plan))
-      ("warm_full_splitk"         . ,(idwr-plan-warm-full-splitk? plan #f))
-      ("decouple_slab_cert_bridge" . ,(idwr-plan-decouple-slab-cert-bridge? plan #f 0))
-      ("prewarm_oopp_compacted"   . ,(idwr-plan-prewarm-oopp-compacted? plan))
-      ("legacy_slab_reconcile"    . ,(idwr-plan-legacy-slab-reconcile? plan))
-      ("stratum2_regime"          . ,(symbol->string (idwr-plan-stratum2-regime plan)))
-      ("stratum2_hot_core_mib"    . ,(idwr-plan-hot-core-mib plan))
-      ("stratum2_staging_mib"     . ,(idwr-plan-staging-mib plan))
-      ("engram_resident_mib"      . ,(:- (feature-module-plan-option plan 'engram-resident-mib 0) :fixnum))
-      ("emuu_cap_mib"             . ,(:- (feature-module-plan-option plan 'emuu-cap-mib 0) :fixnum))
-      ("cbf_margin_mib"           . ,(idwr-plan-cbf-margin-mib plan))
-      ("cold_topology_options"    . ,(map symbol->string +idwr-cold-topology-options+)))))
+  (let ((snap (runtime-graph-plan->wire-snapshot plan)))
+    (list->hash-table (walist->list {:json snap}))))
 
 ;; Total Lean-bound domain-verdict -> HTTP wire response mapping (`server_purity_and_adapter_isolation_sound`):
 ;; owns all HTTP status lines (`200`/`422`/`503`) strictly in the server feature adapter layer.
@@ -190,9 +247,14 @@
                           d)))
             (tel      (host-os-detailed-memory-telemetry))
             (live-uma (fxmax 2048 (host-memory-telemetry-total-ram-mib tel)))
+            (live-av  (fxmax 0 (host-memory-telemetry-effective-avail-mib tel)))
             (live-gc  (fxmax 0 (host-memory-telemetry-gpu-working-set-cap-mib tel)))
             (uma-mib  (gfix "uma_ceiling_mib" (cur-opt 'uma-ceiling-mib live-uma)))
+            (avail-mb (gfix "avail_ram_mib"   live-av))
+            (d-swaps  (gfix "delta_swapouts"  0))
             (os-fl    (gfix "os_floor_mib"    (cur-opt 'os-floor-mib (adaptive-os-floor-mib uma-mib live-gc))))
+            (cbf-os   (gfix "cbf_min_os_headroom_mib" 0))
+            (ct-max   (gfix "cold_tail_host_simd_max_load" 0))
             (sp-mib   (gfix "spine_mib"       (cur-opt 'spine-mib (adaptive-ratio-mib uma-mib 800))))
             (em-mib   (gfix "emuu_cap_mib"    (cur-opt 'emuu-cap-mib (adaptive-emuu-cap-mib uma-mib))))
             (rt-mib   (gfix "routed_full_mib" (cur-opt 'routed-full-mib (adaptive-ratio-mib uma-mib 5000))))
@@ -202,8 +264,10 @@
             (top-k    (gfix "top_k"           8))
             (auto-ir? (four-stratum-use-inram? uma-mib os-fl sp-mib em-mib rt-mib))
             (ir?      (gbool "inram_strided" auto-ir?))
+            (el?      (gbool "elastic_vmm_pool" (cur-en? 'elastic-overram-vmm-pool #f)))
             (specs    (build-idwr-runtime-module-specs
                         inram-strided?: ir?
+                        elastic-vmm-pool?: el?
                         oopp-enabled?: (gbool "oopp_enabled" (cur-en? 'oopp-prefill #t))
                         prewarm-enabled?: (gbool "prewarm_enabled" (cur-en? 'idwr-tape-prewarm #t))
                         ics-enabled?: (gbool "ics_enabled" (cur-en? 'idwr-context-folding #t))
@@ -211,8 +275,12 @@
                         has-nextn-mtp?: (gbool "has_nextn_mtp" (cur-en? 'native-blk40-mtp #f))
                         has-dflash-ckpt?: (gbool "has_dflash_ckpt" (cur-en? 'dflash-speculation #f))
                         abliterated?: (gbool "abliterated" (cur-en? 'dynamical-stability #f))
+                        avail-ram-mib: avail-mb
+                        delta-swapouts: d-swaps
                         uma-ceiling-mib: uma-mib
                         os-floor-mib: os-fl
+                        cbf-min-os-headroom-mib: (if (fx> cbf-os 0) cbf-os #f)
+                        cold-tail-host-simd-max-load: ct-max
                         spine-mib: sp-mib
                         emuu-cap-mib: em-mib
                         routed-full-mib: rt-mib

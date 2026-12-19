@@ -592,14 +592,20 @@
                          (if (fx>= i (vector-length node)) h (lp (fx+ i 1) (walk (vector-ref node i) h)))))
                       (else hits)))))))
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/runtime-module-graph.ss"
-                                        '(32768 24576 19200 6144 200000 4608)) => '())
+                                        '(32768 24576 19200 6144 4096 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/mesh-gateway-routes.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/features/runtime-graph-admin/adapter.ss"
-                                        '(32768 24576 19200 6144 200000 4608)) => '())
+                                        '(32768 24576 19200 6144 4096 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/features/dynamic-config-admin/adapter.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/features/emmu-admin/adapter.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "server/idwr-mesh/worker-process.ss"
+                                        '(32768 24576 19200 6144 200000 4608)) => '())
+        (check (scan-file-for-forbidden "runtime/epistemic-collapse/dflash-config-and-taps.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/residency/features/idwr-mesh/full-rt-rpc.ss"
                                         '(32768 19200 6144 200000 4608)) => '())
@@ -627,7 +633,8 @@
                                      (if (eof-object? ln) (apply string-append (reverse acc)) (lp (cons ln acc)))))))))
                     (and (str-find-sub txt needle) #t)))))
           (check (json-contains? "runtime/wavefront/batch-continuation-policy.json" "32768") => #f)
-          (check (json-contains? "runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json" "200000") => #f))))
+          (check (json-contains? "runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json" "200000") => #f)
+          (check (json-contains? "runtime/epistemic-collapse/features/jacobi-lookahead/specs/dflash-drafter-default.json" "24576") => #f))))
 
     (test-case "Round-11: In-RAM Cert-Invariant DFlash Tau & Adaptive Four-Stratum Over-RAM Regime (RED-NEG-PRDV-56A..60A)"
       ;; 1. In-RAM Strided collapses ALL cert ranks (0/1/2) to shared lane 0 (`1.70 < 2.55`),
@@ -737,9 +744,11 @@
                      (else (lp (cdr xs))))))))
         (check (any-imp-has? gw-imps "runtime-module-graph") => #f)
         (check (any-imp-has? gw-imps "runtime/config/dynamic-config") => #f)
+        (check (any-imp-has? gw-imps "tao3k/kontinuum/runtime/") => #f)
         (check (any-imp-has? gw-imps "std/protocols/syntax") => #f)
         (check (any-imp-has? gw-imps "host-os-probe-port-capability") => #f)
         (check (any-imp-has? gw-imps "server/idwr-mesh/features/dynamic-config-admin/adapter") => #t)
+        (check (any-imp-has? gw-imps "server/idwr-mesh/features/emmu-admin/adapter") => #t)
         ;; 2. Static Source-AST Runtime Domain HTTP-Purity Gate (`RED-NEG-PRDV-67A`):
         ;;    `runtime/residency/features/idwr-mesh/runtime-module-graph.ss` MUST NOT define/export
         ;;    `idwr-plan->json-hash` or embed HTTP status codes `422` / `503`!
@@ -782,4 +791,100 @@
         (check (%sexp-contains? ast 'lv_cut) => #t)
         (check (%sexp-contains? ast 'c_cut) => #t)
         (check (%sexp-contains? ast 'r_cut) => #t)
-        (check (%sexp-contains? ast 0.9995) => #t)))))
+        (check (%sexp-contains? ast 0.9995) => #t)))
+
+    (test-case "Round-14: DFlash Single-Read Split-K Top-2/Entropy Merge, Zero-Runtime-Import Server Core & Adaptive RAM (RED-NEG-PRDV-70A..73A)"
+      ;; 1. Adaptive Split-K count covers all K_fr in [1..65536] with S in [1..32] & <= 8 regs/thread (`RED-NEG-PRDV-70A`)
+      (for-each
+        (lambda (kfr)
+          (let* ((s     (dflash-topk-splitk-count kfr))
+                 (clen  (fxquotient (fx+ kfr (fx- s 1)) s))
+                 (regs  (fxquotient (fx+ clen 255) 256)))
+            (check (and (fx>= s 1) (fx<= s 32)) => #t)
+            (check (fx>= (fx* s clen) kfr) => #t)
+            (check (fx<= regs 8) => #t)))
+        '(256 2048 2049 8192 16384 32768 65536))
+      (check (dflash-topk-splitk-count 32768) => 16)
+      ;; 2. Tile-AST structural verification for `DFlashBlockTopKSplitKOp.` & `DFlashBlockTopKMergeOp.` (`RED-NEG-PRDV-70A..71A`)
+      (let ((sk-ast ((.@ DFlashBlockTopKSplitKOp. .emit-ast) MetalTileLowering.))
+            (mg-ast ((.@ DFlashBlockTopKMergeOp. .emit-ast) MetalTileLowering.)))
+        (check (%sexp-contains? sk-ast 'mg_dflash_topk_splitk_b) => #t)
+        (check (%sexp-contains? sk-ast 'rv0) => #t)
+        (check (%sexp-contains? sk-ast 'rv7) => #t)
+        (check (%sexp-contains? sk-ast 'lv_cut) => #t)
+        (check (%sexp-contains? mg-ast 'mg_dflash_topk_merge_b) => #t)
+        (check (%sexp-contains? mg-ast 'sTopM) => #t)
+        (check (%sexp-contains? mg-ast 'dm) => #t))
+      ;; 3. Continuous proportional adaptive DFlash RAM budget (`RED-NEG-PRDV-73A`): zero 24576 binary cliff!
+      (let ((b8  (dflash-adaptive-max-ram-mb 8192))
+            (b16 (dflash-adaptive-max-ram-mb 16384))
+            (b24 (dflash-adaptive-max-ram-mb 24576))
+            (b32 (dflash-adaptive-max-ram-mb 32768))
+            (b64 (dflash-adaptive-max-ram-mb 65536)))
+        (check (fx= b8 128) => #t)
+        (check (fx< b8 b16) => #t)
+        (check (fx< b16 b24) => #t)
+        (check (fx< b24 b32) => #t)
+        (check (fx<= b32 512) => #t)
+        (check (fx= b64 512) => #t)
+        (check (fx= (dflash-effective-max-ram-mb 16384) b16) => #t)))
+
+    (test-case "Round-15: 3-State Elastic VMM Pool, Cold-Byte BPAT Pruning, Apex Minimax Split & Typed Protocol Snapshot (RED-NEG-PRDV-74A..78A)"
+      ;; 1. 3-State Stratum-2 Continuum + EMUU-KV Constant-State Lending + delta-swapouts==0 CBF (`RED-NEG-PRDV-74A`)
+      (let* ((el-specs (build-idwr-runtime-module-specs
+                         inram-strided?: #f elastic-vmm-pool?: #t ics-enabled?: #t
+                         uma-ceiling-mib: 16384 os-floor-mib: 3072 avail-ram-mib: 9000
+                         delta-swapouts: 0 spine-mib: 2200 emuu-cap-mib: 160 routed-full-mib: 24000))
+             (no-ics   (build-idwr-runtime-module-specs
+                         inram-strided?: #f elastic-vmm-pool?: #t ics-enabled?: #f
+                         uma-ceiling-mib: 16384 os-floor-mib: 3072 avail-ram-mib: 9000
+                         delta-swapouts: 0 spine-mib: 2200 emuu-cap-mib: 160 routed-full-mib: 24000))
+             (swap-bad (build-idwr-runtime-module-specs
+                         inram-strided?: #f elastic-vmm-pool?: #t ics-enabled?: #t
+                         uma-ceiling-mib: 16384 os-floor-mib: 3072 avail-ram-mib: 9000
+                         delta-swapouts: 1 spine-mib: 2200 emuu-cap-mib: 160 routed-full-mib: 24000)))
+        (let-values (((ok-el plan-el) (eval-feature-module-graph el-specs))
+                     ((ok-ni _pni)    (eval-feature-module-graph no-ics))
+                     ((ok-sw _psw)    (eval-feature-module-graph swap-bad)))
+          (check ok-el => #t)
+          (check ok-ni => #f)
+          (check ok-sw => #f)
+          (check (idwr-plan-stratum2-regime plan-el) => 'elastic-overram-vmm-pool)
+          (check (idwr-plan-elastic-vmm-pool? plan-el) => #t)
+          (check (idwr-plan-vmm-lend-free-kv? plan-el) => #t)
+          (check (idwr-plan-bpat-cold-miss-prune? plan-el) => #t)
+          (check (idwr-plan-legacy-slab-reconcile? plan-el) => #f)
+          (check (idwr-plan-cbf-min-os-headroom-mib plan-el) => 3072)
+          (check (fx> (idwr-plan-cold-tail-simd-max-load plan-el) 0) => #t)
+          ;; Checked `defprotocol-snapshot` + wire hash round-trip (`RED-NEG-PRDV-78A`)
+          (let* ((snap (runtime-graph-plan->wire-snapshot plan-el))
+                 (wh   (runtime-graph-plan->wire-hash plan-el)))
+            (check (idwr-runtime-graph-wire-snapshot? snap) => #t)
+            (check (hash-get wh "stratum2_regime") => "elastic-overram-vmm-pool")
+            (check (hash-get wh "elastic_vmm_pool") => #t)
+            (check (hash-get wh "bpat_cold_miss_prune") => #t)
+            (check (hash-get wh "cbf_min_os_headroom_mib") => 3072))))
+      ;; EMUU-KV constant-state lending prevents BigRabbit 30K concurrency collapse
+      (check (emuu-kv-lend-mib 2048 160) => 1888)
+      (check (fx> (elastic-pool-concurrency-cap 4096 160) (elastic-pool-concurrency-cap 4096 1024)) => #t)
+      ;; 2. Residency-Aware Marginal Cold-Byte BPAT Tree Pruning (`RED-NEG-PRDV-75A`):
+      ;;    Depth-0 anchor ALWAYS admitted (0-ULP); hot free-rider admitted; sglang#50336 cold-DMA pruned!
+      (check (shannon-bpat-marginal-cold-expert-admissible? 0 100 2000 200 16 2 500000 10300) => #t)
+      (check (shannon-bpat-marginal-cold-expert-admissible? 2 4000 2000 200 0 2 500000 10300) => #t)
+      (check (shannon-bpat-marginal-cold-expert-admissible? 2 4000 2000 200 8 2 500000 10300) => #f)
+      ;; 3. Apex/AdaOffload Adaptive Token-Load Minimax Offload Split & Trident Zero-`.item()` (`RED-NEG-PRDV-76A..77A`)
+      (check (shannon-bpat-cold-tail-host-simd-admissible? 1 #f 220 1330 15) => #t)
+      (check (shannon-bpat-cold-tail-host-simd-admissible? 1 #t 220 1330 15) => #f)
+      (check (shannon-bpat-cold-tail-host-simd-admissible? 8 #f 220 1330 15) => #f)
+      (check (shannon-bpat-adaptive-cold-tail-max-load 220 1330 15) => 6)
+      (check (shannon-bpat-trident-zero-item-sync-count #t 8) => 1)
+      (check (fx< (shannon-bpat-trident-zero-item-sync-count #t 8)
+                  (shannon-bpat-trident-zero-item-sync-count #f 8)) => #t)
+      ;; 4. Live HTTP adapter dry-run for `elastic_vmm_pool` via shared `Server.DelimitedControl` route
+      (let ((el-http (delimited-gateway-handle-config-route! #f
+                       "POST /v1/admin/config/runtime-graph/plan HTTP/1.1"
+                       "{\"uma_ceiling_mib\":16384,\"os_floor_mib\":3072,\"avail_ram_mib\":9000,\"delta_swapouts\":0,\"spine_mib\":2200,\"emuu_cap_mib\":160,\"routed_full_mib\":24000,\"inram_strided\":false,\"elastic_vmm_pool\":true,\"cold_tail_host_simd_max_load\":3}"
+                       "")))
+        (check (car el-http) => "200 OK")
+        (check (hash-get (cdr el-http) "stratum2_regime") => "elastic-overram-vmm-pool")
+        (check (hash-get (cdr el-http) "cold_tail_host_simd_max_load") => 3)))))

@@ -33,6 +33,8 @@
   DFlashFrSpecPackQ4GpuOp.
   DFlashFrSpecPackQ6KToQ4GpuOp.
   DFlashBlockTopKEntropyOp.
+  DFlashBlockTopKSplitKOp.
+  DFlashBlockTopKMergeOp.
   +dflash-block-op-catalog+
   emit-dflash-block-diffusion-tiles-ast)
 
@@ -793,6 +795,211 @@
            (set! (ref out_meta (+ mb (u 2))) h_bits)
            (set! (ref out_meta (+ mb (u 3))) (- m (ref sTopV (int 1)))))))))
 
+;; 8b. Single-Read Register-Resident Split-K Stage 1 (`mg_dflash_topk_splitk_b`):
+;;     `gx = n_splits` (`S = clamp(cdiv(K_fr, 2048), 1, 32)`), `gy = B_d`, `bx = 256`.
+;;     Proven by `dflash_splitk_partitioned_entropy_merge_exact_sound`:
+;;       - Lifts GPU occupancy `16x` (`128` TGs vs `8` TGs at `K_fr=32768, B_d=8`) with ZERO hardcoded core counts.
+;;       - Loads each chunk (`<= 2048` logits = `<= 8` floats/thread) ONCE into registers `rv0..rv7` (2x less DRAM traffic).
+;;       - Applies exact interior-guarded monotone softcap inverse cutoff `m_s - 30 <= M - 30` strictly from registers.
+(.def (DFlashBlockTopKSplitKOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-parallel-topk-splitk
+  op-kind: 'dflash-reduce dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
+  bm: 16 bn: 32 bk: 256 bank-pad: 0 warps: 8 min-batch: 4 max-batch: 16
+  sram-bytes: 2144 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_topk_splitk_b"
+  .emit-ast:
+    (lambda (L)
+      (let* ((rs '(0 1 2 3 4 5 6 7))
+             (rvs (lambda (k) (%df-sym "rv" k))))
+        (tile-kernel-2d-tid L 'mg_dflash_topk_splitk_b
+          ((ro float logits 0) (rw float part_f32 1) (rw uint part_u32 2)
+           (const uint K_fr 3) (const uint Bd 4) (const uint n_splits 5) (const float softcap 6))
+          (decl uint s (gid-x))
+          (decl uint r (gid-y))
+          (if (or (>= s n_splits) (>= r Bd)) ((return)))
+          (decl uint chunk_len (/ (- (+ K_fr n_splits) (u 1)) n_splits))
+          (decl uint c0 (* s chunk_len))
+          (decl uint c1 (call min K_fr (+ c0 chunk_len)))
+          (decl ulong pslot (+ (* (call ulong r) (call ulong n_splits)) (call ulong s)))
+          (decl ulong pb (* pslot (ul 6)))
+          (decl ulong ib (* pslot (ul 2)))
+          (if (>= c0 c1)
+            ((if (== tid (u 0))
+               ((set! (ref part_f32 pb) (neg (f 1e+30)))
+                (set! (ref part_f32 (+ pb (ul 1))) (neg (f 1e+30)))
+                (set! (ref part_f32 (+ pb (ul 2))) (neg (f 1e+30)))
+                (set! (ref part_f32 (+ pb (ul 3))) (neg (f 1e+30)))
+                (set! (ref part_f32 (+ pb (ul 4))) (f 0.0))
+                (set! (ref part_f32 (+ pb (ul 5))) (f 0.0))
+                (set! (ref part_u32 ib) (u 4294967295))
+                (set! (ref part_u32 (+ ib (ul 1))) (u 4294967295))))
+             (return)))
+          (decl ulong lbase (* (call ulong r) (call ulong K_fr)))
+          (local-array float sV 256)
+          (local-array uint  sI 256)
+          (local-array float sZ 8)
+          (local-array float sE 8)
+          (local-array float sTopRaw 2)
+          (local-array uint  sTopIdx 2)
+          (local-array float sTopSc 2)
+          (decl float v0 (neg (f 1e+30))) (decl uint i0 (u 4294967295))
+          (decl float v1 (neg (f 1e+30))) (decl uint i1 (u 4294967295))
+          (for-unroll (u rs)
+            (decl float ,(rvs u) (neg (f 1e+30))))
+          ;; Pass 1 (ONLY global DRAM read): load <= 8 logits/thread into registers & find local Top-2
+          (for-unroll (u rs)
+            (scope
+              (decl uint idx (+ (+ c0 tid) (u ,(* u 256))))
+              (if (< idx c1)
+                ((decl float v (ref logits (+ lbase (call ulong idx))))
+                 (set! ,(rvs u) v)
+                 (if (> v v0)
+                   ((set! v1 v0) (set! i1 i0) (set! v0 v) (set! i0 idx))
+                   ((if (> v v1) ((set! v1 v) (set! i1 idx)))))))))
+          (for (decl uint k (u 0)) (< k (u 2)) (++ k)
+            (set! (ref sV tid) v0)
+            (set! (ref sI tid) i0)
+            (barrier)
+            (for (decl uint st (u 128)) (> st (u 0)) (set! st (shr st (u 1)))
+              (if (< tid st)
+                ((decl float rv (ref sV (+ tid st)))
+                 (decl uint  ri (ref sI (+ tid st)))
+                 (if (or (> rv (ref sV tid)) (and (== rv (ref sV tid)) (< ri (ref sI tid))))
+                   ((set! (ref sV tid) rv) (set! (ref sI tid) ri)))))
+              (barrier))
+            (decl float wv (ref sV (int 0)))
+            (decl uint  wi (ref sI (int 0)))
+            (if (== tid (u 0))
+              ((decl float wv_sc (?: (> softcap (f 0.0))
+                                     (* softcap (call tanh (call clamp (/ wv softcap) (neg (f 20.0)) (f 20.0))))
+                                     wv))
+               (set! (ref sTopRaw k) wv)
+               (set! (ref sTopIdx k) wi)
+               (set! (ref sTopSc k) wv_sc)))
+            (if (and (== i0 wi) (== v0 wv))
+              ((set! v0 v1) (set! i0 i1) (set! v1 (neg (f 1e+30))) (set! i1 (u 4294967295))))
+            (barrier))
+          (decl float ms (ref sTopSc (int 0)))
+          (decl float c_cut (- ms (f 30.0)))
+          (decl float lv_cut (neg (f 1e+30)))
+          (if (> softcap (f 0.0))
+            ((decl float lim (* softcap (f 0.9995)))
+             (if (and (> c_cut (neg lim)) (< c_cut lim))
+               ((decl float r_cut (/ c_cut softcap))
+                (set! lv_cut (* (* (f 0.5) softcap) (call log (/ (+ (f 1.0) r_cut) (- (f 1.0) r_cut))))))))
+            ((set! lv_cut c_cut)))
+          ;; Pass 2 (100% register-resident, ZERO second global DRAM read!)
+          (decl float zl (f 0.0)) (decl float el (f 0.0))
+          (for-unroll (u rs)
+            (scope
+              (decl uint idx (+ (+ c0 tid) (u ,(* u 256))))
+              (if (and (< idx c1) (> ,(rvs u) lv_cut))
+                ((decl float cv (?: (> softcap (f 0.0))
+                                    (* softcap (call tanh (call clamp (/ ,(rvs u) softcap) (neg (f 20.0)) (f 20.0))))
+                                    ,(rvs u)))
+                 (decl float x (- cv ms))
+                 (if (> x (neg (f 30.0)))
+                   ((decl float ex (call exp x)) (+= zl ex) (+= el (* ex x))))))))
+          (set! zl (warp-sum zl))
+          (set! el (warp-sum el))
+          (if (== lane (u 0)) ((set! (ref sZ sg) zl) (set! (ref sE sg) el)))
+          (barrier)
+          (if (== tid (u 0))
+            ((decl float Zs (f 0.0)) (decl float Es (f 0.0))
+             (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= Zs (ref sZ w)) (+= Es (ref sE w)))
+             (set! (ref part_f32 pb) (ref sTopRaw (int 0)))
+             (set! (ref part_f32 (+ pb (ul 1))) (ref sTopRaw (int 1)))
+             (set! (ref part_f32 (+ pb (ul 2))) ms)
+             (set! (ref part_f32 (+ pb (ul 3))) (ref sTopSc (int 1)))
+             (set! (ref part_f32 (+ pb (ul 4))) Zs)
+             (set! (ref part_f32 (+ pb (ul 5))) Es)
+             (set! (ref part_u32 ib) (ref sTopIdx (int 0)))
+             (set! (ref part_u32 (+ ib (ul 1))) (ref sTopIdx (int 1)))))))))
+
+;; 8c. Partitioned Exact Shannon Entropy + Top-2 Merge Stage 2 (`mg_dflash_topk_merge_b`):
+;;     `gx = B_d`, `bx = 32` (1 warp per row for `n_splits <= 32`):
+;;     Merges exact global Top-2 (including same-chunk runner-up) and applies exact shift law:
+;;       `Z = sum_s Z_s * exp(m_s - M)`, `E = sum_s exp(m_s - M) * (E_s + Z_s * (m_s - M))`.
+(.def (DFlashBlockTopKMergeOp. self [TileOpBase.])
+  op-family: 'dflash-block-diffusion
+  feature-name: 'dflash-parallel-draft
+  impl-name: 'dflash-parallel-topk-merge
+  op-kind: 'dflash-reduce dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_dflash"
+  bm: 16 bn: 2 bk: 32 bank-pad: 0 warps: 1 min-batch: 4 max-batch: 16
+  sram-bytes: 400 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_dflash_topk_merge_b"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'mg_dflash_topk_merge_b
+        ((ro float part_f32 0) (ro uint part_u32 1) (ro uint frspec_ids 2)
+         (rw uint out_toks 3) (rw float out_meta 4)
+         (const uint K_fr 5) (const uint Bd 6) (const uint n_splits 7))
+        (decl uint r (gid-x))
+        (if (>= r Bd) ((return)))
+        (local-array float sV 32)
+        (local-array uint  sI 32)
+        (local-array float sM 32)
+        (local-array float sTopM 2)
+        (decl float rv0 (neg (f 1e+30))) (decl float rv1 (neg (f 1e+30)))
+        (decl float ms  (neg (f 1e+30))) (decl float m1s (neg (f 1e+30)))
+        (decl float Zs  (f 0.0))         (decl float Es  (f 0.0))
+        (decl uint  ci0 (u 4294967295))  (decl uint  ci1 (u 4294967295))
+        (if (< tid n_splits)
+          ((decl ulong pslot (+ (* (call ulong r) (call ulong n_splits)) (call ulong tid)))
+           (decl ulong pb (* pslot (ul 6)))
+           (decl ulong ib (* pslot (ul 2)))
+           (set! rv0 (ref part_f32 pb))
+           (set! rv1 (ref part_f32 (+ pb (ul 1))))
+           (set! ms  (ref part_f32 (+ pb (ul 2))))
+           (set! m1s (ref part_f32 (+ pb (ul 3))))
+           (set! Zs  (ref part_f32 (+ pb (ul 4))))
+           (set! Es  (ref part_f32 (+ pb (ul 5))))
+           (set! ci0 (ref part_u32 ib))
+           (set! ci1 (ref part_u32 (+ ib (ul 1))))))
+        (decl float m_cur ms)
+        (for (decl uint k (u 0)) (< k (u 2)) (++ k)
+          (set! (ref sV tid) rv0)
+          (set! (ref sI tid) ci0)
+          (set! (ref sM tid) m_cur)
+          (barrier)
+          (for (decl uint st (u 16)) (> st (u 0)) (set! st (shr st (u 1)))
+            (if (< tid st)
+              ((decl float rv (ref sV (+ tid st)))
+               (decl uint  ri (ref sI (+ tid st)))
+               (if (or (> rv (ref sV tid)) (and (== rv (ref sV tid)) (< ri (ref sI tid))))
+                 ((set! (ref sV tid) rv)
+                  (set! (ref sI tid) ri)
+                  (set! (ref sM tid) (ref sM (+ tid st)))))))
+            (barrier))
+          (decl float wv (ref sV (int 0)))
+          (decl uint  wi (ref sI (int 0)))
+          (decl float wm (ref sM (int 0)))
+          (if (== tid (u 0))
+            ((set! (ref sTopM k) wm)
+             (set! (ref out_toks (+ (shl r (u 1)) k)) (?: (< wi K_fr) (ref frspec_ids wi) (u 0)))))
+          (if (and (== ci0 wi) (== rv0 wv))
+            ((set! rv0 rv1) (set! ci0 ci1) (set! m_cur m1s)
+             (set! rv1 (neg (f 1e+30))) (set! ci1 (u 4294967295)) (set! m1s (neg (f 1e+30)))))
+          (barrier))
+        (decl float M (ref sTopM (int 0)))
+        (decl float dm (- ms M))
+        (decl float sc (?: (and (< tid n_splits) (> Zs (f 0.0)) (> dm (neg (f 30.0)))) (call exp dm) (f 0.0)))
+        (decl float Z (warp-sum (* Zs sc)))
+        (decl float E (warp-sum (* sc (+ Es (* Zs dm)))))
+        (if (== tid (u 0))
+          ((decl float invZ (?: (> Z (f 0.0)) (/ (f 1.0) Z) (f 0.0)))
+           (decl float p0 invZ)
+           (decl float p1 (* (call exp (- (ref sTopM (int 1)) M)) invZ))
+           (decl float h_nats (?: (> Z (f 0.0)) (- (call log Z) (/ E Z)) (f 0.0)))
+           (decl float h_bits (* (call max (f 0.0) h_nats) (f 1.44269504)))
+           (decl uint mb (shl r (u 2)))
+           (set! (ref out_meta mb) p0)
+           (set! (ref out_meta (+ mb (u 1))) p1)
+           (set! (ref out_meta (+ mb (u 2))) h_bits)
+           (set! (ref out_meta (+ mb (u 3))) (- M (ref sTopM (int 1)))))))))
+
 (def +dflash-block-op-catalog+
   (list
     DFlashBlockSeedOp.
@@ -811,7 +1018,9 @@
     (.cc DFlashFrSpecBlockCoalescedOp. dtype-sym: 'q8_0 qname: "q8_0")
     DFlashFrSpecPackQ4GpuOp.
     DFlashFrSpecPackQ6KToQ4GpuOp.
-    DFlashBlockTopKEntropyOp.))
+    DFlashBlockTopKEntropyOp.
+    DFlashBlockTopKSplitKOp.
+    DFlashBlockTopKMergeOp.))
 
 (def (emit-dflash-block-diffusion-tiles-ast (L MetalTileLowering.))
   (map (lambda (op) ((.@ op .emit-ast) L)) +dflash-block-op-catalog+))

@@ -39,6 +39,11 @@
                  parse-worker-cli-args worker-parent-eof-should-stop?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
                  host-os-port-footprint-kb host-process-exit!)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-swap-used-mib)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-spawn/name)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
@@ -285,8 +290,12 @@
                                                         (host-port-write-subu8vector! rep 0 +moe-rpc-frame-bytes+ conn)
                                                         (force-output conn)))
                                                      ((and (not eng) (fx= op +op-moe-vm-telemetry+))
-                                                      (let* ((rss-mb (quotient (host-os-port-footprint-kb) 1024))
-                                                             (rep (%encode-rpc-frame op seq 1 (list 32768 16384 0 rss-mb 0))))
+                                                      (let* ((mem      (host-os-detailed-memory-telemetry))
+                                                             (tot-mib  (host-memory-telemetry-total-ram-mib mem))
+                                                             (avail-mb (host-memory-telemetry-effective-avail-mib mem))
+                                                             (swap-mb  (host-memory-telemetry-swap-used-mib mem))
+                                                             (rss-mb   (quotient (host-os-port-footprint-kb) 1024))
+                                                             (rep      (%encode-rpc-frame op seq 1 (list tot-mib avail-mb swap-mb rss-mb 0))))
                                                         (host-port-write-subu8vector! rep 0 +moe-rpc-frame-bytes+ conn)
                                                         (force-output conn)))
                                                      ((and (not eng) (%full-rt-op? op))

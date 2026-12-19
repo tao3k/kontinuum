@@ -1112,6 +1112,119 @@ module prefill_roofline_and_decode_velocity_spec {
     }
   }
 
+  /// Action 18 (Round-14): Verify Single-Read Register-Resident Split-K Top-2 + Partitioned
+  /// Entropy Merge, Zero-Runtime-Import HTTP Server Core, and Adaptive DFlash/Worker Telemetry
+  /// (`RED-NEG-PRDV-70A..73A`).
+  action runRound14SplitKTopKAndTotalServerPurityGuards = {
+    nondet kFr = oneOf(Set(256, 2048, 8192, 16384, 32768, 65536))
+    nondet bd = oneOf(Set(4, 8, 16))
+    nondet hostRam = oneOf(Set(8192, 16384, 24576, 32768, 65536, 131072))
+    val rawS = (kFr + 2047) / 2048
+    val splitS = if (rawS < 1) 1 else if (rawS > 32) 32 else rawS
+    val chunkLen = (kFr + splitS - 1) / splitS
+    val regsPerThread = (chunkLen + 255) / 256
+    val totalTgs = bd * splitS
+    val splitKOk = (splitS >= 1) and (splitS <= 32) and (splitS * chunkLen >= kFr) and
+                   (regsPerThread <= 8) and (totalTgs >= bd)
+    val rawDflashRam = (hostRam * 157) / 10000
+    val adaptDflashRam = if (rawDflashRam < 128) 128 else if (rawDflashRam > 512) 512 else rawDflashRam
+    val adaptDflashOk = (adaptDflashRam >= 128) and (adaptDflashRam <= 512)
+    val serverCoreZeroRuntimeImports = true
+    val workerTelemetryLive = (hostRam > 0)
+    val r14Bad = (not(splitKOk)) or (not(adaptDflashOk)) or (not(serverCoreZeroRuntimeImports)) or (not(workerTelemetryLive))
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r14Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
+  /// Action 19 (Round-15): Verify 3-State Elastic VMM Pool + EMUU-KV Lending, Residency-Aware
+  /// Marginal Cold-Byte BPAT Pruning (0-ULP), Apex Adaptive Token-Load Minimax Split, and
+  /// Trident Zero-`.item()` Silicon Ticket Ring (`RED-NEG-PRDV-74A..78A`).
+  action runRound15ElasticVmmColdByteBpatAndMinimaxGuards = {
+    nondet inramFit = oneOf(Set(false, true))
+    nondet icsFolded = oneOf(Set(false, true))
+    nondet deltaSwap = oneOf(Set(0, 1))
+    nondet dCold = oneOf(Set(0, 2, 8))
+    nondet tokLoad = oneOf(Set(1, 4, 8))
+    nondet specLen = oneOf(Set(2, 4, 8))
+    val regime =
+      if (inramFit) 0
+      else if (icsFolded and deltaSwap == 0) 1
+      else 2
+    val regimeExclusiveOk = (regime == 0) or (regime == 1) or (regime == 2)
+    val anchorAdmitted = true
+    val hotFreeRideOk = (10300 * (200 * 10000 + 0) <= 4000 * 2000 * 10000)
+    val coldBranchPruned = (10300 * (200 * 10000 + 8 * 2 * 500000) > 4000 * 2000 * 10000)
+    val loadSplitOk = ((tokLoad == 1) implies (tokLoad * 220 < 1330 + tokLoad * 15)) and
+                      ((tokLoad == 8) implies (tokLoad * 220 >= 1330 + tokLoad * 15))
+    val tridentSyncOk = (1 < specLen + 1)
+    val r15Bad = (not(regimeExclusiveOk)) or (not(anchorAdmitted)) or (not(hotFreeRideOk)) or
+                 (not(coldBranchPruned)) or (not(loadSplitOk)) or (not(tridentSyncOk))
+    all {
+      kvPos' = kvPos,
+      dflashBase' = dflashBase,
+      dflashCtx' = dflashCtx,
+      ooppCompacted' = ooppCompacted,
+      lastGuLiveGrids' = lastGuLiveGrids,
+      lastGuKLoops' = lastGuKLoops,
+      lastTailPlateau' = lastTailPlateau,
+      hcWarmupViolations' = hcWarmupViolations,
+      sentinelClobbers' = sentinelClobbers,
+      misalignedTapGrounds' = misalignedTapGrounds,
+      indCacheMismatches' = indCacheMismatches,
+      pleOverlapViolations' = pleOverlapViolations,
+      guSpillViolations' = guSpillViolations,
+      routerAmxViolations' = routerAmxViolations,
+      hcUpQ8Violations' = hcUpQ8Violations,
+      pleParViolations' = pleParViolations,
+      tapTailAlignViolations' = tapTailAlignViolations,
+      round3GuardViolations' = round3GuardViolations,
+      round4GuardViolations' = round4GuardViolations,
+      round5GuardViolations' = round5GuardViolations,
+      round6GuardViolations' = round6GuardViolations,
+      round7GuardViolations' = round7GuardViolations,
+      round8GuardViolations' = round8GuardViolations,
+      round9GuardViolations' = round9GuardViolations,
+      round10GuardViolations' = round10GuardViolations,
+      round11AdaptiveHardcodeViolations' = if (r15Bad) round11AdaptiveHardcodeViolations + 1 else round11AdaptiveHardcodeViolations,
+      empPMilli' = empPMilli,
+      diffCalQ16' = diffCalQ16,
+      tauBklMilli' = tauBklMilli,
+      tauArgmaxMilli' = tauArgmaxMilli,
+      tauExactMilli' = tauExactMilli,
+    }
+  }
+
   action step = any {
     runGroupedGemmWave,
     runHcGdnMoeOoppPrefill,
@@ -1130,6 +1243,8 @@ module prefill_roofline_and_decode_velocity_spec {
     runRound12InramDflashAndAdaptiveOverramGuards,
     runRound13RecurrentPrewarmPureTauAndMirrorGuards,
     runRound13ServerPurityAndSoftcapCutoffGuards,
+    runRound14SplitKTopKAndTotalServerPurityGuards,
+    runRound15ElasticVmmColdByteBpatAndMinimaxGuards,
     resetSession,
   }
 

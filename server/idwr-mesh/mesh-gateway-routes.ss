@@ -21,8 +21,8 @@
 (import (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/server/idwr-mesh/features/dynamic-config-admin/adapter
                  dynamic-config-admin-handle-route!)
-        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
-        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/emmu-admin/adapter
+                 emmu-admin-handle-route!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
         :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor
         :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress
@@ -75,152 +75,10 @@
 (def (mesh-gateway-handle-dynamic-config-route! gw rl body auth)
   (dynamic-config-admin-handle-route! gw rl body auth))
 
-;; Exception-safe, input-validated EMMU route dispatcher returning `(status-line . json-hash)` or `#f`.
+;; Pure HTTP server route delegation into `Server.IdwrMesh` feature `emmu-admin`
+;; (ZERO direct `:tao3k/kontinuum/runtime/` imports inside HTTP server core).
 (def (mesh-gateway-handle-emmu-route! gw rl obj req-dom)
-  (cond
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/fork")
-    (let* ((psid (http-json-extract-str obj "parent_session_id" "default-8d-session"))
-           (csid (http-json-extract-str obj "child_session_id" "fork-8d-session")))
-      (if (not (and (mesh-gateway-id-safe? psid) (mesh-gateway-id-safe? csid)))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id"))))
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda () (emmu-cache-fork-session! (.@ gw emmu-cache) psid csid req-dom))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (list->hash-table
-                `(("ok"                     . #t)
-                  ("cache_engine"           . "emmu-cache")
-                  ("child_session_id"       . ,(%req-key res 'child-session))
-                  ("slot_idx"               . ,(%req-key res 'slot-idx))
-                  ("epoch_gen"              . ,(%req-key res 'epoch-gen))
-                  ("parent_cap_gen"         . ,(%req-key res 'parent-cap-gen))
-                  ("h_spine"                . ,(%req-key res 'h-spine-hex))
-                  ("emmu_cache_native_only" . 1))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res)))))))
-
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/park")
-    (let ((sid (http-json-extract-str obj "session_id" "default-8d-session")))
-      (if (not (mesh-gateway-id-safe? sid))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id"))))
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda () (emmu-cache-park-session! (.@ gw emmu-cache) sid req-dom))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (list->hash-table
-                `(("ok"                     . #t)
-                  ("cache_engine"           . "emmu-cache")
-                  ("phase"                  . "symbolic")
-                  ("dedup_hits"             . ,(%req-key res 'dedup-hits))
-                  ("dedup_saved_bytes"      . ,(%req-key res 'dedup-saved-bytes))
-                  ("live_entries"           . ,(%req-key res 'live-entries))
-                  ("emmu_cache_native_only" . 1))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res)))))))
-
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/recall")
-    (let ((sid (http-json-extract-str obj "session_id" "default-8d-session")))
-      (if (not (mesh-gateway-id-safe? sid))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id"))))
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda () (emmu-cache-recall-session! (.@ gw emmu-cache) sid req-dom))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (list->hash-table
-                `(("ok"                     . #t)
-                  ("cache_engine"           . "emmu-cache")
-                  ("phase"                  . "liquid")
-                  ("restore_syscalls"       . ,(%req-key res 'restore-syscalls))
-                  ("h_spine"                . ,(%req-key res 'h-spine-hex))
-                  ("emmu_cache_native_only" . 1))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res)))))))
-
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/compact")
-    (let ((sid (http-json-extract-str obj "retract_session_id" "fork-8d-session")))
-      (if (not (mesh-gateway-id-safe? sid))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id"))))
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda () (emmu-cache-compact-session! (.@ gw emmu-cache) sid req-dom))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (list->hash-table
-                `(("ok"                . #t)
-                  ("cache_engine"      . "emmu-cache")
-                  ("generation"        . ,(%req-key res 'generation))
-                  ("live_entries"      . ,(%req-key res 'live-entries))
-                  ("retracted_entries" . ,(%req-key res 'retracted-entries)))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res)))))))
-
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/feedback")
-    (let* ((sid (http-json-extract-str obj "session_id" "default-8d-session"))
-           (vrd (http-json-extract-str obj "verdict" "absorb")))
-      (cond
-       ((not (mesh-gateway-id-safe? sid))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id")))))
-       ((not (mesh-gateway-verdict-valid? vrd))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_feedback_verdict")))))
-       (else
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda ()
-                        (if (string=? vrd "reject")
-                          (emmu-feedback-reject-rollback! (.@ gw emmu-cache) (.@ gw emmu-feedback) sid req-dom)
-                          (emmu-feedback-absorb! (.@ gw emmu-cache) (.@ gw emmu-feedback) sid req-dom)))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (if (string=? (%req-key res 'verdict) "reject")
-                (list->hash-table
-                  `(("ok"                     . #t)
-                    ("cache_engine"           . "emmu-cache")
-                    ("verdict"                . "reject")
-                    ("dred_epoch"             . ,(%req-key res 'dred-epoch))
-                    ("firewall_rollbacks"     . ,(%req-key res 'firewall-rollbacks))
-                    ("restore_syscalls"       . ,(%req-key res 'restore-syscalls))
-                    ("restored_h_spine"       . ,(%req-key res 'restored-h-spine-hex))
-                    ("emmu_cache_native_only" . 1)))
-                (list->hash-table
-                  `(("ok"                     . #t)
-                    ("cache_engine"           . "emmu-cache")
-                    ("verdict"                . "absorb")
-                    ("epoch_gen"              . ,(%req-key res 'epoch-gen))
-                    ("anchor_unique"          . ,(%req-key res 'anchor-unique))
-                    ("novel_unique"           . ,(%req-key res 'novel-unique))
-                    ("disk_gguf_reads"        . 0)
-                    ("h_spine"                . ,(%req-key res 'h-spine-hex))
-                    ("emmu_cache_native_only" . 1)))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res))))))))
-
-   ((http-rl-match? rl "POST" "/v1/8d/emmu/super32-prune")
-    (let ((sid (http-json-extract-str obj "session_id" "default-8d-session")))
-      (if (not (mesh-gateway-id-safe? sid))
-        (cons "400 Bad Request" (list->hash-table '(("ok" . #f) ("error" . "invalid_session_id"))))
-        (let* ((res (mesh-gateway-with-gpu-lock gw
-                      (lambda () (emmu-feedback-super32-prune! (.@ gw emmu-cache) (.@ gw emmu-feedback) sid req-dom 0.0))))
-               (code (%req-key res 'status)))
-          (if (%req-key res 'ok)
-            (cons "200 OK"
-              (list->hash-table
-                `(("ok"                     . #t)
-                  ("cache_engine"           . "emmu-cache")
-                  ("scanned"                . ,(%req-key res 'scanned))
-                  ("eligible"               . ,(%req-key res 'eligible))
-                  ("kept"                   . ,(%req-key res 'kept))
-                  ("pruned"                 . ,(%req-key res 'pruned))
-                  ("sink_local_kept"        . ,(%req-key res 'sink-local-kept))
-                  ("iso_excluded"           . ,(%req-key res 'iso-excluded))
-                  ("neon_scalar_parity"     . ,(%req-key res 'neon-scalar-parity))
-                  ("emmu_cache_native_only" . 1))))
-            (cons (if (= code 403) "403 Forbidden" "400 Bad Request")
-                  (mesh-gateway-error-hash res)))))))
-
-   (else #f)))
+  (emmu-admin-handle-route! gw rl obj req-dom))
 
 (def (mesh-gateway-handle-chat-route! gw conn rl obj bearer req-dom eff-quota)
   (let ((slp (standard-sleep-check-503! gw)))

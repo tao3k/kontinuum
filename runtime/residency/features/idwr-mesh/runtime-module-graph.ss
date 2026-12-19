@@ -62,6 +62,8 @@
   four-stratum-fisher-layer-caps
   four-stratum-warm-prime-batch
   oopp-compile-only-prewarm-required?
+  emuu-kv-lend-mib
+  elastic-pool-concurrency-cap
   idwr-runtime-graph-hot-reload-decision
   build-idwr-runtime-module-specs
   resolve-idwr-runtime-module-plan
@@ -86,6 +88,12 @@
   idwr-plan-warm-full-splitk?
   idwr-plan-decouple-slab-cert-bridge?
   idwr-plan-stratum2-regime
+  idwr-plan-elastic-vmm-pool?
+  idwr-plan-vmm-lend-free-kv?
+  idwr-plan-bpat-cold-miss-prune?
+  idwr-plan-cold-tail-simd-max-load
+  idwr-plan-online-gamma-fit?
+  idwr-plan-cbf-min-os-headroom-mib
   idwr-plan-hot-core-mib
   idwr-plan-staging-mib
   idwr-plan-cbf-margin-mib
@@ -301,6 +309,14 @@
        (warm-pb : :fixnum) (tail-len : :fixnum := +idwr-oopp-tail-len+)) => :boolean
   (and inram? oopp? (fx<= warm-pb tail-len)))
 
+;; Pure Lean-bound EMUU-KV constant-state lending & BigRabbit concurrency capacity
+;; (`three_state_elastic_vmm_pool_and_emuu_lending_sound`).
+(def (emuu-kv-lend-mib (linear-kv-mib : :fixnum) (folded-emuu-mib : :fixnum)) => :fixnum
+  (fxmax 0 (fx- (fxmax 0 linear-kv-mib) (fxmax 0 folded-emuu-mib))))
+
+(def (elastic-pool-concurrency-cap (pool-mib : :fixnum) (state-per-req-mib : :fixnum)) => :fixnum
+  (fxquotient (fxmax 0 pool-mib) (fxmax 1 state-per-req-mib)))
+
 ;; Pure Lean-bound domain hot-reload-check decision (`live_runtime_graph_hot_reload_diff_sound`):
 ;; returns `'no-active-plan | 'candidate-rejected | 'cold-option-tainted | 'hot-reload-safe`.
 (def (idwr-runtime-graph-hot-reload-decision
@@ -345,6 +361,7 @@
 ;; and derived via dimensionless ratios (`constant_hardcode_always_refuted`).
 (def (build-idwr-runtime-module-specs
        inram-strided?:    (inram? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? : :boolean := #f)
        oopp-enabled?:     (oopp? : :boolean := #t)
        prewarm-enabled?:  (prewarm? : :boolean := #t)
        ics-enabled?:      (ics? : :boolean := #t)
@@ -354,6 +371,7 @@
        mtp-slice-mmap?:   (mtp-slice? : :boolean := #t)
        avail-ram-mib:     (avail-opt #f)
        swap-used-mib:     (swap-mib : :fixnum := 0)
+       delta-swapouts:    (delta-swaps : :fixnum := 0)
        pressure-level:    (prs : :fixnum := 0)
        abliterated?:      (ablit? : :boolean := #f)
        mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
@@ -362,6 +380,8 @@
        uma-ceiling-mib:   (uma-opt #f)
        gpu-cap-mib:       (gcap-opt #f)
        os-floor-mib:      (os-floor-opt #f)
+       cbf-min-os-headroom-mib: (cbf-os-opt #f)
+       cold-tail-host-simd-max-load: (cold-tail-max : :fixnum := 0)
        spine-mib:         (spine-opt #f)
        emuu-cap-mib:      (emuu-opt #f)
        routed-full-mib:   (routed-opt #f)
@@ -402,7 +422,16 @@
                              (fx< prs 2)
                              (fx>= avail-mib eff-mtp-min)))
            (dflash-on?  (and jacobi? has-df? (not mtp-on?)))
-           (legacy-on?  (not inram?))
+           (elastic-on? (and (not inram?) elastic-pool?))
+           (legacy-on?  (and (not inram?) (not elastic-on?)))
+           ;; Adaptive CBF OS floor & cold-tail SIMD max-load (ZERO hardcoded 4096 or 1!):
+           ;; explicit caller overrides take explicit priority over adaptive derived defaults.
+           (eff-cbf-os  (if (and (fixnum? cbf-os-opt) (fx> (:- cbf-os-opt :fixnum) 0))
+                          (:- cbf-os-opt :fixnum)
+                          os-floor))
+           (eff-ct-load (if (fx> cold-tail-max 0)
+                          cold-tail-max
+                          (fxmax 1 (fxmin 8 (fxquotient (fxmax 1 (:- (quotient (+ sbytes 524287) 524288) :fixnum)) 1)))))
            (warm-pb     (cond
                           ((and inram? oopp?) (fxmax 320 min-gg))
                           (inram?             (fxmax 64 min-gg))
@@ -418,7 +447,7 @@
       (list
       ;; 1. Core In-RAM Zero-Copy Contiguous Strided 1-CB MoE
       (make-feature-module-spec
-        'inram-strided inram? '() '(legacy-overram-slab)
+        'inram-strided inram? '() '(elastic-overram-vmm-pool legacy-overram-slab)
         `((legacy-slab-reconcile  ,+feature-opt-prio-derived+ #f)
           (decode-cert-floor-rank ,+feature-opt-prio-derived+ 0)
           (prefill-chunk-cap      ,+feature-opt-prio-default+ 1024)
@@ -431,9 +460,39 @@
             ,(lambda (p) (not (feature-module-plan-option p 'legacy-slab-reconcile #f)))
             "inram-strided forbids legacy Over-RAM slab reconciliation")))
 
-      ;; 2. Legacy Over-RAM Two-Tier Slab Driver (mutually exclusive with inram-strided)
+      ;; 1b. Elastic Over-RAM VMM Expert Pool (3-state Stratum-2 continuum, BigRabbit + EMUU-KV lending +
+      ;;     0-ULP cold-byte BPAT tree pruning + Apex/AdaOffload adaptive cold-tail Host SIMD split;
+      ;;     strictly adaptive OS headroom & `delta-swapouts == 0`, ZERO hardcoded 4096!).
       (make-feature-module-spec
-        'legacy-overram-slab legacy-on? '() '(inram-strided)
+        'elastic-overram-vmm-pool elastic-on? '(idwr-context-folding) '(inram-strided legacy-overram-slab)
+        `((legacy-slab-reconcile        ,+feature-opt-prio-derived+ #f)
+          (vmm-lend-free-kv-to-experts  ,+feature-opt-prio-derived+ #t)
+          (expert-capsule-coalesce-kb   ,+feature-opt-prio-default+ 16)
+          (bpat-cold-miss-prune-tree    ,+feature-opt-prio-derived+ #t)
+          (cold-tail-host-simd-max-load ,(if (fx> cold-tail-max 0) +feature-opt-prio-explicit+ +feature-opt-prio-derived+)
+                                        ,eff-ct-load)
+          (online-gamma-concurrency-fit ,+feature-opt-prio-default+ #t)
+          (cbf-min-os-headroom-mib      ,(if (and (fixnum? cbf-os-opt) (fx> (:- cbf-os-opt :fixnum) 0))
+                                           +feature-opt-prio-explicit+ +feature-opt-prio-derived+)
+                                        ,eff-cbf-os)
+          (decode-cert-floor-rank       ,+feature-opt-prio-default+ 0)
+          (prefill-chunk-cap            ,+feature-opt-prio-default+ ,pf-cap)
+          (prewarm-moe-tmp-batch        ,+feature-opt-prio-default+ 64)
+          (prewarm-token-cap            ,+feature-opt-prio-default+ 64)
+          (warm-prime-batch             ,+feature-opt-prio-default+ 4))
+        `((cbf-zero-delta-swap-guard
+            ,(lambda (p)
+               (and (fx= delta-swaps 0)
+                    (fx>= avail-mib
+                          (:- (feature-module-plan-option p 'cbf-min-os-headroom-mib os-floor) :fixnum))))
+            "elastic-overram-vmm-pool requires delta_swapouts == 0 and live avail >= adaptive CBF OS headroom")
+          (bpat-tree-requires-context-folding
+            ,(lambda (p) (feature-module-plan-enabled? p 'idwr-context-folding))
+            "elastic-overram-vmm-pool requires idwr-context-folding to bound per-request state")))
+
+      ;; 2. Legacy Over-RAM Two-Tier Slab Driver (mutually exclusive with inram-strided & elastic-overram-vmm-pool)
+      (make-feature-module-spec
+        'legacy-overram-slab legacy-on? '() '(inram-strided elastic-overram-vmm-pool)
         `((legacy-slab-reconcile  ,+feature-opt-prio-default+ #t)
           (decode-cert-floor-rank ,+feature-opt-prio-default+ 1)
           (prefill-chunk-cap      ,+feature-opt-prio-default+ ,pf-cap)
@@ -537,14 +596,18 @@
           (stratum2-regime        ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
-                (if (four-stratum-use-inram?
-                      (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
-                      (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
-                      (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
-                      (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
-                      (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum))
-                  'inram-strided
-                  'overram-capsule-ring))))
+                (cond
+                  ((four-stratum-use-inram?
+                     (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
+                     (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
+                     (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
+                     (:- (feature-module-plan-option p 'emuu-cap-mib emuu-m) :fixnum)
+                     (:- (feature-module-plan-option p 'routed-full-mib routed-m) :fixnum))
+                   'inram-strided)
+                  ((feature-module-plan-enabled? p 'elastic-overram-vmm-pool)
+                   'elastic-overram-vmm-pool)
+                  (else
+                   'overram-capsule-ring)))))
           (stratum2-staging-mib   ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
@@ -626,6 +689,7 @@
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? : :boolean := #f)
        oopp-enabled?:     (oopp? : :boolean := #t)
        prewarm-enabled?:  (prewarm? : :boolean := #t)
        ics-enabled?:      (ics? : :boolean := #t)
@@ -635,6 +699,7 @@
        mtp-slice-mmap?:   (mtp-slice? : :boolean := #t)
        avail-ram-mib:     (avail-opt #f)
        swap-used-mib:     (swap-mib : :fixnum := 0)
+       delta-swapouts:    (delta-swaps : :fixnum := 0)
        pressure-level:    (prs : :fixnum := 0)
        abliterated?:      (ablit? : :boolean := #f)
        mtp-min-avail-mib: (mtp-min : :fixnum := +idwr-decoupled-mtp-kv-floor-mib+)
@@ -643,6 +708,8 @@
        uma-ceiling-mib:   (uma-opt #f)
        gpu-cap-mib:       (gcap-opt #f)
        os-floor-mib:      (os-floor-opt #f)
+       cbf-min-os-headroom-mib: (cbf-os-opt #f)
+       cold-tail-host-simd-max-load: (cold-tail-max : :fixnum := 0)
        spine-mib:         (spine-opt #f)
        emuu-cap-mib:      (emuu-opt #f)
        routed-full-mib:   (routed-opt #f)
@@ -656,6 +723,7 @@
   (eval-feature-module-graph!
     (build-idwr-runtime-module-specs
       inram-strided?: inram?
+      elastic-vmm-pool?: elastic-pool?
       oopp-enabled?: oopp?
       prewarm-enabled?: prewarm?
       ics-enabled?: ics?
@@ -665,6 +733,7 @@
       mtp-slice-mmap?: mtp-slice?
       avail-ram-mib: avail-opt
       swap-used-mib: swap-mib
+      delta-swapouts: delta-swaps
       pressure-level: prs
       abliterated?: ablit?
       mtp-min-avail-mib: mtp-min
@@ -673,6 +742,8 @@
       uma-ceiling-mib: uma-opt
       gpu-cap-mib: gcap-opt
       os-floor-mib: os-floor-opt
+      cbf-min-os-headroom-mib: cbf-os-opt
+      cold-tail-host-simd-max-load: cold-tail-max
       spine-mib: spine-opt
       emuu-cap-mib: emuu-opt
       routed-full-mib: routed-opt
@@ -748,6 +819,25 @@
 (def (idwr-plan-stratum2-regime (plan : feature-module-plan)) => :symbol
   (:- (feature-module-plan-option plan 'stratum2-regime 'overram-capsule-ring) :symbol))
 
+(def (idwr-plan-elastic-vmm-pool? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'elastic-overram-vmm-pool))
+
+(def (idwr-plan-vmm-lend-free-kv? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'vmm-lend-free-kv-to-experts #f) #t))
+
+(def (idwr-plan-bpat-cold-miss-prune? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'bpat-cold-miss-prune-tree #f) #t))
+
+(def (idwr-plan-cold-tail-simd-max-load (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cold-tail-host-simd-max-load 0) :fixnum))
+
+(def (idwr-plan-online-gamma-fit? (plan : feature-module-plan)) => :boolean
+  (and (feature-module-plan-option plan 'online-gamma-concurrency-fit #f) #t))
+
+(def (idwr-plan-cbf-min-os-headroom-mib (plan : feature-module-plan)) => :fixnum
+  (:- (feature-module-plan-option plan 'cbf-min-os-headroom-mib
+        (feature-module-plan-option plan 'os-floor-mib 0)) :fixnum))
+
 (def (idwr-plan-hot-core-mib (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'stratum2-hot-core-mib 0) :fixnum))
 
@@ -777,6 +867,12 @@
     (prewarm-oopp-compacted? . ,(idwr-plan-prewarm-oopp-compacted? plan))
     (legacy-slab-reconcile? . ,(idwr-plan-legacy-slab-reconcile? plan))
     (stratum2-regime . ,(idwr-plan-stratum2-regime plan))
+    (elastic-vmm-pool? . ,(idwr-plan-elastic-vmm-pool? plan))
+    (vmm-lend-free-kv? . ,(idwr-plan-vmm-lend-free-kv? plan))
+    (bpat-cold-miss-prune? . ,(idwr-plan-bpat-cold-miss-prune? plan))
+    (cold-tail-host-simd-max-load . ,(idwr-plan-cold-tail-simd-max-load plan))
+    (online-gamma-concurrency-fit? . ,(idwr-plan-online-gamma-fit? plan))
+    (cbf-min-os-headroom-mib . ,(idwr-plan-cbf-min-os-headroom-mib plan))
     (stratum2-hot-core-mib . ,(idwr-plan-hot-core-mib plan))
     (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
     (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))))

@@ -39,6 +39,7 @@
         dflash-effective-cert-rank
         dflash-init-tau-for-cert
         dflash-pure-verify-wave-ms
+        dflash-topk-splitk-count
         dflash-engine-observe-cert-tau!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot DFlashBlockDrafter.)
 
@@ -47,6 +48,11 @@
 ;; is provably invariant to DFlash draft and stash-flush GPU sync durations.
 (def (dflash-pure-verify-wave-ms (t-ver0-us : :flonum) (t-ver1-us : :flonum)) => :flonum
   (flmax 1.0 (fl/ (flmax 0.0 (fl- t-ver1-us t-ver0-us)) 1000.0)))
+
+;; Pure Lean-bound adaptive Split-K chunk count (`dflash_splitk_partitioned_entropy_merge_exact_sound`):
+;; `S = clamp(cdiv(K_fr, 2048), 1, 32)` (ZERO hardcoded GPU core count; <= 8 regs/thread for K_fr <= 65536).
+(def (dflash-topk-splitk-count (k-fr : :fixnum)) => :fixnum
+  (fxmax 1 (fxmin 32 (fxquotient (fx+ (fxmax 1 k-fr) 2047) 2048))))
 
 ;; Pure Lean-bound Split-K DFlash warm-prime context length (`inram_prewarm_closure_sound`):
 ;; primes `p-bidir-sw-amx-sk` + `p-bidir-sw-sk-red` (`ctx >= 64`) during load/warm
@@ -138,6 +144,7 @@
    (blk-qkv-bid : :fixnum) (blk-attn-bid : :fixnum) (blk-proj-bid : :fixnum) (blk-ffn-bid : :fixnum)
    (split-o-bid : :fixnum) (split-ml-bid : :fixnum)
    (frspec-ids-bid : :fixnum) (fr-q4gpu-bid : :fixnum) (logits-bid : :fixnum)
+   (splitk-f32-bid : :fixnum) (splitk-u32-bid : :fixnum)
    (cbn-val-bid : :fixnum) (cbn-idx-bid : :fixnum) (cbn-n-blks : :fixnum)
    (out-toks-bid : :fixnum) (out-meta-bid : :fixnum)
    (p-tap : :fixnum) (p-concat : :fixnum) (p-ctx-concat : :fixnum) (p-embed : :fixnum)
@@ -145,6 +152,7 @@
    (p-pack-q4gpu : :fixnum) (p-q4-lin-m8 : :fixnum) (p-q4-lin-m16 : :fixnum)
    (p-q4-glu-m8 : :fixnum) (p-q4-glu-m16 : :fixnum) (p-ctx-kv : :fixnum) (p-bidir : :fixnum)
    (p-frspec : :fixnum) (p-frspec-blk : :fixnum) (p-frspec-pack : :fixnum) (p-topk : :fixnum)
+   (p-topk-sk : :fixnum) (p-topk-mg : :fixnum)
    (p-bf16-q4 : :fixnum) (p-f32-q4 : :fixnum) (p-tap-sc : :fixnum) (p-gather : :fixnum) (p-ckv-f16 : :fixnum)
    (p-bidir-sw : :fixnum) (p-bidir-sw-amx : :fixnum)
    (p-bidir-sw-amx-sk : :fixnum) (p-bidir-sw-sk-red : :fixnum)
@@ -205,7 +213,9 @@
                (p-ql8 (%pso1 prog "mg_qmm_q4gpu_m8")) (p-ql16 (%pso1 prog "mg_qmm_q4gpu_m16"))
                (p-qg8 (%pso1 prog "mg_glu_q4gpu_m8")) (p-qg16 (%pso1 prog "mg_glu_q4gpu_m16"))
                (p-ckv (%pso1 prog "mg_dflash_ctx_kv_write_b")) (p-att (%pso1 prog "mg_dflash_bidir_attn_b"))
-               (p-top (%pso1 prog "mg_dflash_block_topk_entropy_b")) (p-b2q (%pso1 prog "mg_dflash_bf16_to_q4_0"))
+               (p-top (%pso1 prog "mg_dflash_block_topk_entropy_b"))
+               (p-tsk (%pso1 prog "mg_dflash_topk_splitk_b")) (p-tmg (%pso1 prog "mg_dflash_topk_merge_b"))
+               (p-b2q (%pso1 prog "mg_dflash_bf16_to_q4_0"))
                (p-f2q (%pso1 prog "mg_dflash_f32_to_q4_0")) (p-tsc (%pso1 prog "mg_dflash_tap_scatter_f16_b"))
                (p-gth (%pso1 prog "mg_dflash_gather_f16_to_f32_b")) (p-ck16 (%pso1 prog "mg_dflash_ctx_kv_write_f16_b"))
                (p-asw (%pso1 prog "mg_dflash_bidir_attn_sw_f16_b"))
@@ -232,11 +242,13 @@
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0)
                 -1 -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd H) 4) 0) -1 -1 -1 fr-bid -1
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd kfr) 4) 0))
+                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 24) 0))
+                (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 8) 0))
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1)
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1) nblks
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 2) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 4) 4) 0)
                 p-tap p-cat p-ccat p-emb p-seed p-norm p-qkn p-lin p-glu p-pk4 p-ql8 p-ql16 p-qg8 p-qg16
-                p-ckv p-att p-fr p-frb p-frpk p-top p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
+                p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0.72 78643
@@ -804,11 +816,29 @@
                                            `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
                                              (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
                               (set! ci (fx+ ci 1))
-                              (%pack2d! tape ci e.p-topk bd 1 256
-                                        `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                                        `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
-                                          (6 ,(u32s->u8v-le (list (if use-q4l? tp.lm-softcap 0))))))
-                              (set! ci (fx+ ci 1)))))
+                              (let ((n-sk (dflash-topk-splitk-count e.K-fr))
+                                    (sc-u (if use-q4l? tp.lm-softcap 0)))
+                                (if (and (fx> n-sk 1)
+                                         (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
+                                         (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0))
+                                  (begin
+                                    (%pack2d! tape ci e.p-topk-sk n-sk bd 256
+                                              `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
+                                              `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
+                                                (5 ,(u32s->u8v-le (list n-sk))) (6 ,(u32s->u8v-le (list sc-u)))))
+                                    (set! ci (fx+ ci 1))
+                                    (%pack2d! tape ci e.p-topk-mg bd 1 32
+                                              `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
+                                                (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
+                                              `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
+                                                (7 ,(u32s->u8v-le (list n-sk)))))
+                                    (set! ci (fx+ ci 1)))
+                                  (begin
+                                    (%pack2d! tape ci e.p-topk bd 1 256
+                                              `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+                                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
+                                                (6 ,(u32s->u8v-le (list sc-u)))))
+                                    (set! ci (fx+ ci 1))))))))
                         (let* ((nb (fx* ci +dev-disp-bytes+))
                                (cp (make-u8vector nb 0)))
                           (subu8vector-move! tape 0 nb cp 0)

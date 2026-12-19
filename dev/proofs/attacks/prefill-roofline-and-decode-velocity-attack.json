@@ -440,6 +440,60 @@
       "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
       "theorem": "dflash_monotone_softcap_cutoff_exact_sound",
       "description": "Computing atanh((m - 30) / softcap) without an interior domain guard |c_cut| < 0.9995 * softcap risks NaN/Inf at the +/-1 pole when m - 30 <= -softcap; failing back to lv_cut = -1e30 outside the interior domain guarantees pole-free lossless evaluation for every softcap > 0."
+    },
+    {
+      "id": "RED-NEG-PRDV-70A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_splitk_partitioned_entropy_merge_exact_sound",
+      "description": "Running mg_dflash_block_topk_entropy_b with only gx = Bd (8 TGs) and 2 global DRAM passes over K_fr=32768 logits leaves >55% of GPU cores idle and doubles DRAM traffic; adaptive 2-stage Split-K (S = clamp(cdiv(K_fr, 2048), 1, 32)) launches 128 TGs with <= 8 register-resident floats/thread, reading logits ONCE from global memory with 100% vocabulary coverage."
+    },
+    {
+      "id": "RED-NEG-PRDV-71A",
+      "target": "kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles.ss",
+      "theorem": "dflash_splitk_partitioned_entropy_merge_exact_sound",
+      "description": "Merging partitioned chunk Shannon entropy moments without applying the exact shift term E = sum_s exp(m_s - M) * (E_s + Z_s * (m_s - M)) corrupts H_bits when chunks have distinct local maxima; applying the exact shift identity plus conservative chunk cutoff m_s - 30 <= M - 30 achieves exact 0-ULP Top-2 and Shannon entropy parity."
+    },
+    {
+      "id": "RED-NEG-PRDV-72A",
+      "target": "server/idwr-mesh/mesh-gateway-routes.ss",
+      "theorem": "zero_runtime_import_server_core_and_adaptive_dflash_budget_sound",
+      "description": "Keeping direct runtime/emmu-kv imports and /v1/8d/emmu/* route adapter logic inside server/idwr-mesh/mesh-gateway-routes.ss leaves HTTP server core coupled to runtime internals; extracting emmu-admin into server/idwr-mesh/features/emmu-admin/ achieves literally ZERO :tao3k/kontinuum/runtime/ imports in mesh-gateway-routes.ss, permanently locked by the Static Source-AST Purity Gate."
+    },
+    {
+      "id": "RED-NEG-PRDV-73A",
+      "target": "server/idwr-mesh/worker-process.ss",
+      "theorem": "zero_runtime_import_server_core_and_adaptive_dflash_budget_sound",
+      "description": "Fabricating hardcoded 32768/16384 MiB memory telemetry in worker-process.ss (+op-moe-vm-telemetry+) or gating DFlash RAM budget on a hardcoded 24576 MiB binary cliff in dflash-config-and-taps.ss violates the Adaptive-Only Constitutional Principle; live OS telemetry probing and continuous proportional RAM scaling eliminate every machine-tier literal."
+    },
+    {
+      "id": "RED-NEG-PRDV-74A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "three_state_elastic_vmm_pool_and_emuu_lending_sound",
+      "description": "Restricting Over-RAM execution to static legacy-overram-slab or gating elastic-overram-vmm-pool on hardcoded 4096 MiB OS floor or fragile historical swap_used == 0 fails either on non-32G hosts or macOS residual swap; elevating Stratum-2 to a mutually exclusive 3-state continuum with EMUU-KV constant-state lending, adaptive OS floor, and delta_swapouts == 0 CBF prevents BigRabbit concurrency collapse."
+    },
+    {
+      "id": "RED-NEG-PRDV-75A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "shannon_bpat_marginal_cold_byte_pruning_zero_ulp_sound",
+      "description": "Expanding speculative draft trees without charging marginal cold-expert DMA bytes triggers sglang#50336 cold-expert I/O amplification, whereas biasing target router gates like S2-MoE destroys 0-ULP fidelity (KL=0.026..0.065); cross-multiplied residency-aware cold-byte BPAT pruning admits depth-0 anchors and hot free-riders while pruning cold-DMA branches pre-verify with 0-ULP target integrity."
+    },
+    {
+      "id": "RED-NEG-PRDV-76A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "apex_token_load_minimax_split_and_trident_zero_item_sound",
+      "description": "Fetching a 1.8 MiB cold expert over PCIe/NVMe into GPU transient slots for a single edge token (or hardcoding max-load = 1 regardless of hardware speeds) wastes DMA bandwidth and evicts hot experts; adaptive Apex/AdaOffload token-load minimax splitting routes low-load non-promoted cold tails to Host SIMD under the GPU wave shadow while preserving GPU DMA for hot-promoted and high-load experts."
+    },
+    {
+      "id": "RED-NEG-PRDV-77A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "apex_token_load_minimax_split_and_trident_zero_item_sound",
+      "description": "Performing per-token host .item() synchronizations inside a speculative verify loop incurs Trident's 574.5 us/cycle host stall; silicon coherent ticket-ring wave completion reduces host syncs strictly from specLen+1 to 1."
+    },
+    {
+      "id": "RED-NEG-PRDV-78A",
+      "target": "server/idwr-mesh/features/runtime-graph-admin/adapter.ss",
+      "theorem": "server_purity_and_adapter_isolation_sound",
+      "description": "Mounting runtime-module-graph snapshots directly inside pure HTTP server core (mesh-gateway-routes.ss) or hand-assembling unchecked JSON keys risks wire drift and layer contamination; emitting a defprotocol-snapshot checked wire struct strictly inside server/idwr-mesh/features/runtime-graph-admin/adapter.ss preserves zero runtime imports in HTTP server core and enforces typed schema contracts."
     }
   ]
 }

@@ -16,4 +16,4 @@
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots
                          formal-requirements: impl.formal-requirements))
-  features: '(sparse-pager host-simd-fabric host-os-governor epoch-burst gguf-tokenizer dynamical-stability runtime-graph-admin dynamic-config-admin))
+  features: '(sparse-pager host-simd-fabric host-os-governor epoch-burst gguf-tokenizer dynamical-stability runtime-graph-admin dynamic-config-admin emmu-admin))

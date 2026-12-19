@@ -54,9 +54,9 @@
 
     (test-case "DF-1..4: DFlash JSON prototype host-RAM cap & AR-7 net-gain refutations"
       (let ((dpol DFlashDrafterPolicy.))
-        ;; RED-NEG-DF-1: 290 MiB Gemma-4 DFlash admitted on 32 GiB, rejected on 16 GiB
+        ;; RED-NEG-DF-1: 290 MiB Gemma-4 DFlash admitted on 32 GiB (512 MiB cap), rejected on 16 GiB (257 MiB adaptive cap)
         (check (dflash-effective-max-ram-mb 32768) => 512)
-        (check (dflash-effective-max-ram-mb 16384) => 128)
+        (check (dflash-effective-max-ram-mb 16384) => 257)
         (check (dflash-ram-budget-admissible? 290 32768 (.@ dpol high-mem-host-ram-mib) (.@ dpol max-ram-mb-high-mem) (.@ dpol max-ram-mb-low-mem)) => #t)
         (check (dflash-ram-budget-admissible? 290 16384 (.@ dpol high-mem-host-ram-mib) (.@ dpol max-ram-mb-high-mem) (.@ dpol max-ram-mb-low-mem)) => #f)
         (check (dflash-ram-budget-admissible? 600 32768 (.@ dpol high-mem-host-ram-mib) (.@ dpol max-ram-mb-high-mem) (.@ dpol max-ram-mb-low-mem)) => #f)

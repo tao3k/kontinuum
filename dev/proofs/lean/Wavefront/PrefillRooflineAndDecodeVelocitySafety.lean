@@ -2167,4 +2167,290 @@ theorem dflash_monotone_softcap_cutoff_exact_sound (kFr softcapM cCutAbsM : Nat)
   unfold softcapPruneTailBelowZeroPointOneUlp
   exact decide_eq_true hK
 
+-- ============================================================================
+-- 56. DFlash Single-Read Register-Resident 2-Stage Split-K Top-2 & Partitioned
+--     Shannon Entropy Merge Algebra (`mg_dflash_topk_splitk_b` + `mg_dflash_topk_merge_b`)
+-- ============================================================================
+
+/-- Adaptive Split-K chunk count (ZERO hardcoded GPU core count):
+    partitions `kFr` FR-Spec logits into `S ∈ [1, 32]` chunks of at most `2048` logits
+    (`<= 8` FP32 values per thread across `bx = 256`), lifting launch occupancy from
+    `Bd` (`8` TGs) to `Bd * S` (`128` TGs at `K_fr = 32768`) while reading global DRAM ONCE. -/
+def dflashTopkSplitKCount (kFr : Nat) : Nat :=
+  max 1 (min 32 ((kFr + 2047) / 2048))
+
+def dflashTopkChunkLen (kFr : Nat) : Nat :=
+  let s := dflashTopkSplitKCount kFr
+  (kFr + s - 1) / s
+
+def dflashTopkPerThreadRegs (kFr : Nat) : Nat :=
+  (dflashTopkChunkLen kFr + 255) / 256
+
+def dflashTopkTotalThreadgroups (bd kFr : Nat) : Nat :=
+  bd * dflashTopkSplitKCount kFr
+
+theorem dflash_splitk_partitioned_entropy_merge_exact_sound
+    (kFr : Nat) (hKLo : 1 ≤ kFr) (hKHi : kFr ≤ 65536)
+    (cI mS mGlobal margin alpha zS eS : Int) (hMax : mS ≤ mGlobal) :
+    -- 1. Adaptive Split-K partition bounds & complete vocabulary coverage (`RED-NEG-PRDV-70A`):
+    --    `S ∈ [1, 32]`, `S * chunkLen >= kFr` (zero dropped logits), and `<= 8` regs/thread!
+    1 ≤ dflashTopkSplitKCount kFr ∧
+    dflashTopkSplitKCount kFr ≤ 32 ∧
+    kFr ≤ dflashTopkSplitKCount kFr * dflashTopkChunkLen kFr ∧
+    dflashTopkPerThreadRegs kFr ≤ 8 ∧
+    -- 2. Chunk-local cutoff `mS - margin` is strictly conservative vs global `mGlobal - margin`,
+    --    and partitioned entropy shift `(c_i - M) = (c_i - m_s) + (m_s - M)` merges exactly (`RED-NEG-PRDV-71A`)!
+    mS - margin ≤ mGlobal - margin ∧
+    (cI - mGlobal) = (cI - mS) + (mS - mGlobal) ∧
+    alpha * eS + alpha * (zS * (mS - mGlobal)) = alpha * (eS + zS * (mS - mGlobal)) ∧
+    -- 3. Concrete occupancy witness: `Bd=8, K_fr=32768` launches `128` TGs (`16x` vs legacy `8` TGs)
+    --    while reading `logits` ONCE instead of TWICE.
+    dflashTopkSplitKCount 32768 = 16 ∧
+    dflashTopkTotalThreadgroups 8 32768 = 128 := by
+  have hSGe : 1 ≤ dflashTopkSplitKCount kFr := by
+    unfold dflashTopkSplitKCount; omega
+  have hSLe : dflashTopkSplitKCount kFr ≤ 32 := by
+    unfold dflashTopkSplitKCount; omega
+  have hSEq : dflashTopkSplitKCount kFr = (kFr + 2047) / 2048 := by
+    unfold dflashTopkSplitKCount; omega
+  have hCov : kFr ≤ dflashTopkSplitKCount kFr * dflashTopkChunkLen kFr := by
+    unfold dflashTopkChunkLen
+    dsimp only
+    have hsPos : 0 < dflashTopkSplitKCount kFr := by omega
+    have hDiv := Nat.div_add_mod (kFr + dflashTopkSplitKCount kFr - 1) (dflashTopkSplitKCount kFr)
+    have hMod : (kFr + dflashTopkSplitKCount kFr - 1) % dflashTopkSplitKCount kFr < dflashTopkSplitKCount kFr :=
+      Nat.mod_lt _ hsPos
+    omega
+  have hChunkLe : dflashTopkChunkLen kFr ≤ 2048 := by
+    unfold dflashTopkChunkLen
+    dsimp only
+    have hsPos : 0 < dflashTopkSplitKCount kFr := by omega
+    have hMul : kFr ≤ dflashTopkSplitKCount kFr * 2048 := by
+      rw [hSEq]; omega
+    have hLt : kFr + dflashTopkSplitKCount kFr - 1 < dflashTopkSplitKCount kFr * 2049 := by
+      have : dflashTopkSplitKCount kFr * 2049 = dflashTopkSplitKCount kFr * 2048 + dflashTopkSplitKCount kFr := by omega
+      omega
+    have hDivLt : (kFr + dflashTopkSplitKCount kFr - 1) / dflashTopkSplitKCount kFr < 2049 :=
+      Nat.div_lt_of_lt_mul hLt
+    omega
+  have hRegs : dflashTopkPerThreadRegs kFr ≤ 8 := by
+    unfold dflashTopkPerThreadRegs
+    omega
+  refine ⟨hSGe, hSLe, hCov, hRegs, by omega, by omega, ?_, by native_decide, by native_decide⟩
+  rw [Int.mul_add]
+
+-- ============================================================================
+-- 57. Zero-Runtime-Import HTTP Server Core & Adaptive DFlash/Worker Telemetry
+-- ============================================================================
+
+/-- Continuous proportional adaptive DFlash RAM budget (`budgetBps` in basis points of host RAM,
+    clamped into `[minMb, maxMb]`), eliminating the hardcoded `24576` MiB binary cliff. -/
+def dflashAdaptiveMaxRamMb (hostRamMib minMb maxMb budgetBps : Nat) : Nat :=
+  max minMb (min maxMb ((hostRamMib * budgetBps) / 10000))
+
+/-- Worker VM telemetry honesty contract: unbooted worker RPC `+op-moe-vm-telemetry+` MUST report
+    live probed OS memory (`totMib, availMib`), NEVER fabricated `32768 / 16384` constants. -/
+def workerVmTelemetryHonest (reportedTot reportedAvail probedTot probedAvail : Nat) : Bool :=
+  reportedTot == probedTot && reportedAvail == probedAvail
+
+theorem zero_runtime_import_server_core_and_adaptive_dflash_budget_sound
+    (hostRamMib minMb maxMb budgetBps : Nat) (hRange : minMb ≤ maxMb) :
+    -- 1. Pure HTTP server core (`server/idwr-mesh/mesh-gateway-routes.ss`) has ZERO direct
+    --    `runtime/` imports after extracting `emmu-admin` alongside `runtime-graph-admin` &
+    --    `dynamic-config-admin` (`RED-NEG-PRDV-72A`).
+    layerImportAllowed .serverHttpCore .runtimeDomain = false ∧
+    layerImportAllowed .serverHttpCore .serverFeatureAdapter = true ∧
+    -- 2. Adaptive DFlash RAM budget stays strictly in `[minMb, maxMb]` and scales smoothly
+    --    across 8G / 16G / 32G hosts without any `24576` MiB binary cliff (`RED-NEG-PRDV-73A`):
+    --    at 157 bps: `8G -> 128`, `16G -> 257 (< 290 rejected)`, `32G -> 512 (290 admitted)`.
+    minMb ≤ dflashAdaptiveMaxRamMb hostRamMib minMb maxMb budgetBps ∧
+    dflashAdaptiveMaxRamMb hostRamMib minMb maxMb budgetBps ≤ maxMb ∧
+    dflashAdaptiveMaxRamMb 8192 128 512 157 = 128 ∧
+    dflashAdaptiveMaxRamMb 16384 128 512 157 = 257 ∧
+    dflashAdaptiveMaxRamMb 32768 128 512 157 = 512 ∧
+    dflashAdaptiveMaxRamMb 8192 128 512 157 < dflashAdaptiveMaxRamMb 16384 128 512 157 ∧
+    dflashAdaptiveMaxRamMb 16384 128 512 157 < dflashAdaptiveMaxRamMb 32768 128 512 157 ∧
+    -- 3. Unbooted worker VM telemetry rejects fabricated 32G/16G literals on 16G/128G hosts
+    --    and admits exact live probed values.
+    workerVmTelemetryHonest 32768 16384 16384 10240 = false ∧
+    workerVmTelemetryHonest 32768 16384 131072 96000 = false ∧
+    workerVmTelemetryHonest 16384 10240 16384 10240 = true ∧
+    workerVmTelemetryHonest 131072 96000 131072 96000 = true := by
+  have hLo : minMb ≤ dflashAdaptiveMaxRamMb hostRamMib minMb maxMb budgetBps := by
+    unfold dflashAdaptiveMaxRamMb; omega
+  have hHi : dflashAdaptiveMaxRamMb hostRamMib minMb maxMb budgetBps ≤ maxMb := by
+    unfold dflashAdaptiveMaxRamMb; omega
+  refine ⟨rfl, rfl, hLo, hHi, by native_decide, by native_decide, by native_decide,
+          by native_decide, by native_decide,
+          by native_decide, by native_decide, by native_decide, by native_decide⟩
+
+-- ============================================================================
+-- 58. Three-State Stratum-2 Continuum (`elastic-overram-vmm-pool`), EMUU-KV
+--     Constant-State Lending & Delta-Swapout CBF Safety (BigRabbit Escape)
+-- ============================================================================
+
+/-- Pairwise mutually exclusive Stratum-2 residency regimes across Kontinuum:
+    1. `inramStrided`: full routed experts fit UMA -> 0 staging, 0 slab reconcile.
+    2. `elasticOverramVmmPool`: Over-RAM + EMUU-KV constant-state folding + `deltaSwapouts = 0`
+       -> lends reclaimed linear-KV pages to Pre-Wired Expert Pool + cold-byte BPAT pruning.
+    3. `legacyOverramSlab`: fail-closed conservative Over-RAM fallback when folding/CBF unavailable. -/
+inductive Stratum2Regime where
+  | inramStrided
+  | elasticOverramVmmPool
+  | legacyOverramSlab
+  deriving DecidableEq, Repr
+
+def selectStratum2Regime
+    (inramFit elasticEnabled icsFolded : Bool)
+    (deltaSwapouts availMib adaptiveOsFloorMib : Nat) : Stratum2Regime :=
+  if inramFit then .inramStrided
+  else if elasticEnabled && icsFolded && deltaSwapouts == 0 && adaptiveOsFloorMib ≤ availMib then
+    .elasticOverramVmmPool
+  else
+    .legacyOverramSlab
+
+/-- Reclaimed KV headroom lent by constant-bounded EMUU-KV folding to the Expert Pool. -/
+def emuuKvLendMib (linearKvMib foldedEmuuMib : Nat) : Nat :=
+  linearKvMib - foldedEmuuMib
+
+/-- Concurrency capacity `k* = floor(poolMib / max 1 statePerReqMib)` under BigRabbit's
+    `C = M - k * x_bar` law: clamping `statePerReqMib` to constant EMUU-KV prevents concurrency
+    collapse at long context (`30K+`). -/
+def elasticConcurrencyCap (poolMib statePerReqMib : Nat) : Nat :=
+  poolMib / max 1 statePerReqMib
+
+theorem three_state_elastic_vmm_pool_and_emuu_lending_sound
+    (inramFit elasticEnabled icsFolded : Bool)
+    (deltaSwapouts availMib adaptiveOsFloorMib poolMib linearKvMib foldedEmuuMib : Nat)
+    (hFold : foldedEmuuMib ≤ linearKvMib) (hPosFold : 0 < foldedEmuuMib) :
+    -- 1. Exactly one Stratum-2 regime is active (strict 3-way mutual exclusion, `RED-NEG-PRDV-74A`).
+    (selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .inramStrided ∨
+     selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .elasticOverramVmmPool ∨
+     selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .legacyOverramSlab) ∧
+    -- 2. Elastic VMM pool REQUIRES EMUU-KV folding AND `deltaSwapouts == 0` AND adaptive OS floor
+    --    (never uses fragile historical `swapUsed == 0`, never hardcodes `4096`!).
+    selectStratum2Regime false true false 0 12000 4096 = .legacyOverramSlab ∧
+    selectStratum2Regime false true true 1 12000 4096 = .legacyOverramSlab ∧
+    selectStratum2Regime false true true 0 12000 6144 = .elasticOverramVmmPool ∧
+    selectStratum2Regime true true true 0 12000 6144 = .inramStrided ∧
+    -- 3. Constant-bounded EMUU-KV folding lends `linearKvMib - foldedEmuuMib >= 0` back to experts
+    --    and strictly dominates linear-KV concurrency (`elasticConcurrencyCap`).
+    foldedEmuuMib + emuuKvLendMib linearKvMib foldedEmuuMib = linearKvMib ∧
+    elasticConcurrencyCap poolMib linearKvMib ≤ elasticConcurrencyCap poolMib foldedEmuuMib := by
+  have hCases :
+      selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .inramStrided ∨
+      selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .elasticOverramVmmPool ∨
+      selectStratum2Regime inramFit elasticEnabled icsFolded deltaSwapouts availMib adaptiveOsFloorMib = .legacyOverramSlab := by
+    unfold selectStratum2Regime
+    by_cases h1 : inramFit = true
+    · left; simp [h1]
+    · by_cases h2 : (elasticEnabled && icsFolded && deltaSwapouts == 0 && decide (adaptiveOsFloorMib ≤ availMib)) = true
+      · right; left; simp [h1, h2]
+      · right; right; simp [h1, h2]
+  have hLend : foldedEmuuMib + emuuKvLendMib linearKvMib foldedEmuuMib = linearKvMib := by
+    unfold emuuKvLendMib; omega
+  have hConc : elasticConcurrencyCap poolMib linearKvMib ≤ elasticConcurrencyCap poolMib foldedEmuuMib := by
+    unfold elasticConcurrencyCap
+    have hD1 : max 1 foldedEmuuMib = foldedEmuuMib := by omega
+    have hD2 : max 1 linearKvMib = linearKvMib := by omega
+    rw [hD1, hD2]
+    exact Nat.div_le_div_left hFold hPosFold
+  exact ⟨hCases, by native_decide, by native_decide, by native_decide, by native_decide, hLend, hConc⟩
+
+-- ============================================================================
+-- 59. Residency-Aware Marginal Cold-Byte BPAT Tree Pruning (0-ULP S2-MoE &
+--     `sglang#50336` Refutation — Zero Target Gate Bias)
+-- ============================================================================
+
+/-- Cross-multiplied exact integer marginal cold-byte BPAT admission predicate:
+    - Depth-0 anchor is ALWAYS admitted (`0-ULP` target liveness, zero S2-MoE KL corruption).
+    - Candidate draft node `v` with path acceptance `piBps ∈ [0..10000]` and marginal new cold
+      experts `deltaColdExperts` is admitted iff:
+        `piBps * baseBytes * 10000 >= minGainBps * (deltaComputeBytes * 10000 + deltaColdExperts * expBytes * rhoTierBps)`
+    where `rhoTierBps` is the live adaptive cold-tier bandwidth penalty (`10000 = 1.0x`). -/
+def marginalColdExpertBpatAdmissible
+    (depth piBps baseBytes deltaComputeBytes deltaColdExperts expBytes rhoTierBps minGainBps : Nat) : Bool :=
+  depth == 0 ||
+  decide (minGainBps * (deltaComputeBytes * 10000 + deltaColdExperts * expBytes * rhoTierBps)
+            ≤ piBps * baseBytes * 10000)
+
+theorem shannon_bpat_marginal_cold_byte_pruning_zero_ulp_sound
+    (depth piBps baseBytes deltaComputeBytes dCold1 dCold2 expBytes rhoTierBps minGainBps : Nat)
+    (hColdLe : dCold1 ≤ dCold2) :
+    -- 1. Depth-0 greedy anchor is ALWAYS admitted (strict 0-ULP baseline preservation, `RED-NEG-PRDV-75A`).
+    marginalColdExpertBpatAdmissible 0 piBps baseBytes deltaComputeBytes dCold2 expBytes rhoTierBps minGainBps = true ∧
+    -- 2. Monotonicity in marginal cold experts: admitting a colder branch implies admitting a hotter one
+    --    (hot free-riders `dCold = 0` strictly dominate cold-DMA branches).
+    (marginalColdExpertBpatAdmissible depth piBps baseBytes deltaComputeBytes dCold2 expBytes rhoTierBps minGainBps = true →
+     marginalColdExpertBpatAdmissible depth piBps baseBytes deltaComputeBytes dCold1 expBytes rhoTierBps minGainBps = true) ∧
+    -- 3. Concrete `sglang#50336` witness: hot free-rider (`dCold=0, pi=40%`) ADMITTED while
+    --    cold-DMA branch (`dCold=8`, `expBytes=2`, `rho=50x=500000`, `pi=40%`) PRUNED pre-verify!
+    marginalColdExpertBpatAdmissible 2 4000 2000 200 0 2 500000 10300 = true ∧
+    marginalColdExpertBpatAdmissible 2 4000 2000 200 8 2 500000 10300 = false := by
+  refine ⟨by simp [marginalColdExpertBpatAdmissible], ?_, by native_decide, by native_decide⟩
+  intro h2
+  unfold marginalColdExpertBpatAdmissible at h2 ⊢
+  by_cases h0 : depth == 0
+  · simp [h0]
+  · simp only [h0, Bool.false_or, decide_eq_true_eq] at h2 ⊢
+    have hMul1 : dCold1 * expBytes ≤ dCold2 * expBytes := Nat.mul_le_mul_right expBytes hColdLe
+    have hMul2 : dCold1 * expBytes * rhoTierBps ≤ dCold2 * expBytes * rhoTierBps :=
+      Nat.mul_le_mul_right rhoTierBps hMul1
+    have hAdd : deltaComputeBytes * 10000 + dCold1 * expBytes * rhoTierBps ≤
+                deltaComputeBytes * 10000 + dCold2 * expBytes * rhoTierBps :=
+      Nat.add_le_add_left hMul2 _
+    exact Nat.le_trans (Nat.mul_le_mul_left minGainBps hAdd) h2
+
+-- ============================================================================
+-- 60. Apex/AdaOffload Adaptive Token-Load Minimax Split & Trident Zero-`.item()`
+--     Silicon Ticket Ring Host-Sync Elimination
+-- ============================================================================
+
+/-- Adaptive Apex/AdaOffload cold-tail offload predicate:
+    routes a cold unresident expert serving `tokenLoad` tokens to Host SIMD (zero GPU weight DMA,
+    zero transient slot eviction) iff NOT slated for `(alpha, beta)` hot promotion AND host SIMD
+    latency strictly beats GPU cold-DMA + compute latency. -/
+def coldTailHostSimdAdmissible
+    (tokenLoad : Nat) (hotPromote : Bool)
+    (hostStepCostUs dmaFetchCostUs gpuTokCostUs : Nat) : Bool :=
+  !hotPromote && 0 < tokenLoad &&
+  decide (tokenLoad * hostStepCostUs < dmaFetchCostUs + tokenLoad * gpuTokCostUs)
+
+/-- Exact adaptive crossover load threshold `n_split*`:
+    maximum `tokenLoad` where `n * hostStepUs < dmaFetchUs + n * gpuTokUs`
+    (ZERO hardcoded `1`; derived dynamically from live hardware costs!). -/
+def adaptiveColdTailMaxLoad (hostStepCostUs dmaFetchCostUs gpuTokCostUs : Nat) : Nat :=
+  if hostStepCostUs ≤ gpuTokCostUs then
+    if 0 < dmaFetchCostUs then 16 else 0
+  else
+    let diff := hostStepCostUs - gpuTokCostUs
+    if dmaFetchCostUs == 0 then 0 else (dmaFetchCostUs - 1) / diff
+
+/-- Trident host-sync count per speculative verify wave:
+    silicon coherent ticket ring performs `1` wave-end readback vs `specLen + 1` per-token `.item()` stalls. -/
+def waveHostSyncCount (hasDeviceTicketRing : Bool) (specLen : Nat) : Nat :=
+  if hasDeviceTicketRing then 1 else specLen + 1
+
+theorem apex_token_load_minimax_split_and_trident_zero_item_sound
+    (tokenLoad hostStepUs dmaFetchUs gpuTokUs specLen tGpu tHost : Nat)
+    (hSpec : 1 ≤ specLen) :
+    -- 1. Hot-promoted experts ALWAYS fetch to GPU (`RED-NEG-PRDV-76A`).
+    coldTailHostSimdAdmissible tokenLoad true hostStepUs dmaFetchUs gpuTokUs = false ∧
+    -- 2. Concrete Apex/AdaOffload witness: `n=1` cold tail (`host=220us < dma=1330us+15us`) offloads
+    --    to Host SIMD (`0 B` GPU weight transfer), while heavy `n=8` (`1760us >= 1450us`) fetches to GPU!
+    coldTailHostSimdAdmissible 1 false 220 1330 15 = true ∧
+    coldTailHostSimdAdmissible 8 false 220 1330 15 = false ∧
+    adaptiveColdTailMaxLoad 220 1330 15 = 6 ∧
+    -- 3. Minimax overlap makespan bound: concurrent host+GPU never exceeds sequential sum,
+    --    and whenever `tHost <= tGpu` host cold-tail latency is 100% hidden (`max = tGpu`).
+    max tGpu tHost ≤ tGpu + tHost ∧
+    (tHost ≤ tGpu → max tGpu tHost = tGpu) ∧
+    -- 4. Trident zero-`.item()` silicon ticket ring strictly eliminates mid-loop host syncs (`RED-NEG-PRDV-77A`).
+    waveHostSyncCount true specLen < waveHostSyncCount false specLen := by
+  refine ⟨by simp [coldTailHostSimdAdmissible], by native_decide, by native_decide, by native_decide,
+          by omega, by intro h; omega, ?_⟩
+  unfold waveHostSyncCount
+  simp only [↓reduceIte, Bool.false_eq_true]
+  omega
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

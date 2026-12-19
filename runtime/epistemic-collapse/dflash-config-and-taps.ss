@@ -33,6 +33,7 @@
 (export
   DFlashDrafterContract
   DFlashDrafterPolicy.
+  dflash-adaptive-max-ram-mb
   dflash-effective-max-ram-mb
   dflash-ram-budget-admissible?
   dflash-net-gain-admissible?
@@ -73,7 +74,8 @@
   (ProtoRecord
     (list (list 'max-ram-mb-high-mem   ProtoInteger 512)
           (list 'max-ram-mb-low-mem    ProtoInteger 128)
-          (list 'high-mem-host-ram-mib ProtoInteger 24576)
+          (list 'high-mem-host-ram-mib ProtoInteger 0)
+          (list 'ram-budget-bps        ProtoInteger 157)
           (list 'default-block-size    ProtoInteger 16)
           (list 'default-max-ctx       ProtoInteger 1024)
           (list 'default-frspec-k      ProtoInteger 16384)
@@ -86,19 +88,40 @@
 (def DFlashDrafterPolicy.
   (json-proto DFlashDrafterContract "./features/jacobi-lookahead/specs/dflash-drafter-default.json"))
 
+;; Pure continuous proportional adaptive DFlash RAM budget (`dflashAdaptiveMaxRamMb`):
+;; eliminates hardcoded 24 GiB binary cliffs by scaling smoothly across arbitrary hosts
+;; (`clamp(floor(host_ram_mib * budget_bps / 10000), min_mb, max_mb)`).
+(def (dflash-adaptive-max-ram-mb (host-ram-mib : :fixnum)
+                                 (min-mb : :fixnum := 128)
+                                 (max-mb : :fixnum := 512)
+                                 (budget-bps : :fixnum := 157)) => :fixnum
+  (let* ((lo  (fxmax 1 min-mb))
+         (hi  (fxmax lo max-mb))
+         (rm  (fxmax 0 host-ram-mib))
+         (raw (quotient (* rm (fxmax 1 budget-bps)) 10000)))
+    (fxmax lo (fxmin hi raw))))
+
 ;; Pure policy predicate (`DF-1`): host-RAM-aware draft budget cap.
+;; When `high-mem-host-ram-mib == 0` (adaptive default), scales continuously via
+;; `dflash-adaptive-max-ram-mb`; positive explicit overrides remain honored verbatim.
 (def (dflash-effective-max-ram-mb (host-ram-mib : :fixnum := -1)) => :fixnum
   (let* ((pol  DFlashDrafterPolicy.)
          (rmib (if (fx>= host-ram-mib 0)
                  host-ram-mib
-                 (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry)))))
-    (if (fx>= rmib (:- (.@ pol high-mem-host-ram-mib) :fixnum))
-      (:- (.@ pol max-ram-mb-high-mem) :fixnum)
-      (:- (.@ pol max-ram-mb-low-mem) :fixnum))))
+                 (host-memory-telemetry-total-ram-mib (host-os-detailed-memory-telemetry))))
+         (hi   (:- (.@ pol max-ram-mb-high-mem) :fixnum))
+         (lo   (:- (.@ pol max-ram-mb-low-mem) :fixnum))
+         (thr  (:- (.@ pol high-mem-host-ram-mib) :fixnum))
+         (bps  (:- (.@ pol ram-budget-bps) :fixnum)))
+    (if (fx> thr 0)
+      (if (fx>= rmib thr) hi lo)
+      (dflash-adaptive-max-ram-mb rmib lo hi bps))))
 
 (def (dflash-ram-budget-admissible? (ram-mb : :fixnum) (host-ram-mib : :fixnum)
                                     (high-mem-mib : :fixnum) (cap-hi : :fixnum) (cap-lo : :fixnum)) => :boolean
-  (let ((cap (if (fx>= host-ram-mib high-mem-mib) cap-hi cap-lo)))
+  (let ((cap (if (fx> high-mem-mib 0)
+               (if (fx>= host-ram-mib high-mem-mib) cap-hi cap-lo)
+               (dflash-adaptive-max-ram-mb host-ram-mib cap-lo cap-hi))))
     (and (fx> ram-mb 0) (fx<= ram-mb cap))))
 
 ;; Pure AR-7 / DF-4 net-gain guard (bps arithmetic matching Lean 4 proof).

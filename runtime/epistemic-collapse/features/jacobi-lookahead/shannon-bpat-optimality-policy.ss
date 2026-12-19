@@ -62,6 +62,10 @@
   shannon-bpat-live-tape-prewarm-covers?
   shannon-bpat-utf8-flush-safe-emit-len
   shannon-bpat-cjk-short-ideograph-loop?
+  shannon-bpat-marginal-cold-expert-admissible?
+  shannon-bpat-cold-tail-host-simd-admissible?
+  shannon-bpat-adaptive-cold-tail-max-load
+  shannon-bpat-trident-zero-item-sync-count
   shannon-bpat-achieves-gain?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -418,3 +422,62 @@
   => :boolean
   (and (fx> wave-cost-bps 0)
        (>= (* eff-tok-bps 10000) (* target-gain-bps wave-cost-bps))))
+
+;; Residency-Aware Marginal Cold-Byte BPAT Tree Pruning (`shannon_bpat_marginal_cold_byte_pruning_zero_ulp_sound`):
+;; Refutes `sglang#50336` cold-expert I/O explosion during draft-tree expansion while preserving
+;; strict 0-ULP target routing (unlike S2-MoE's KL=0.026..0.065 gate bias).
+;; Depth-0 anchor is ALWAYS admitted; candidate node `v` with path acceptance `pi-bps` (0..10000)
+;; and `delta-cold-experts` newly woken cold experts is admitted iff:
+;;   `pi-bps * base-bytes * 10000 >= min-gain-bps * (delta-compute-bytes * 10000 + delta-cold-experts * exp-bytes * rho-tier-bps)`.
+(def (shannon-bpat-marginal-cold-expert-admissible?
+       (depth : :fixnum)
+       (pi-bps : :fixnum)
+       (base-bytes : :integer)
+       (delta-compute-bytes : :integer)
+       (delta-cold-experts : :fixnum)
+       (exp-bytes : :integer)
+       (rho-tier-bps : :fixnum)
+       (min-gain-bps : :fixnum := (:- (.@ ShannonBpatDecodeOptimalityPolicy. min-bpat-gain-bps) :fixnum)))
+  => :boolean
+  (or (fx<= depth 0)
+      (let* ((dc  (max 0 delta-compute-bytes))
+             (dm  (max 0 delta-cold-experts))
+             (eb  (max 0 exp-bytes))
+             (rho (max 0 rho-tier-bps))
+             (lhs (* (max 0 pi-bps) (max 0 base-bytes) 10000))
+             (rhs (* (max 0 min-gain-bps) (+ (* dc 10000) (* dm eb rho)))))
+        (>= lhs rhs))))
+
+;; Adaptive Apex/AdaOffload Token-Load Minimax Offload Split (`apex_token_load_minimax_split_and_trident_zero_item_sound`):
+;; Routes a cold unresident expert serving `token-load` edge tokens to Host SIMD (zero GPU DMA,
+;; zero transient slot eviction) iff NOT slated for `(alpha, beta)` hot promotion AND host SIMD
+;; strictly beats GPU cold-DMA + compute latency.
+(def (shannon-bpat-cold-tail-host-simd-admissible?
+       (token-load : :fixnum)
+       (hot-promote? : :boolean)
+       (host-step-cost-us : :fixnum)
+       (dma-fetch-cost-us : :fixnum)
+       (gpu-tok-cost-us : :fixnum)) => :boolean
+  (and (not hot-promote?)
+       (fx> token-load 0)
+       (< (* token-load (max 0 host-step-cost-us))
+          (+ (max 0 dma-fetch-cost-us) (* token-load (max 0 gpu-tok-cost-us))))))
+
+;; Exact adaptive crossover load threshold `n_split*` (ZERO hardcoded `1`; derived dynamically from live hardware costs).
+(def (shannon-bpat-adaptive-cold-tail-max-load
+       (host-step-cost-us : :fixnum)
+       (dma-fetch-cost-us : :fixnum)
+       (gpu-tok-cost-us : :fixnum)) => :fixnum
+  (let ((hs (fxmax 0 host-step-cost-us))
+        (dm (fxmax 0 dma-fetch-cost-us))
+        (gt (fxmax 0 gpu-tok-cost-us)))
+    (cond
+      ((fx<= hs gt) (if (fx> dm 0) 16 0))
+      ((fx= dm 0) 0)
+      (else (fxquotient (fx- dm 1) (fx- hs gt))))))
+
+;; Trident Zero-`.item()` Silicon Ticket Ring host-sync count (`1` wave-end readback vs `spec-len + 1` per-token stalls).
+(def (shannon-bpat-trident-zero-item-sync-count
+       (has-device-ticket-ring? : :boolean)
+       (spec-len : :fixnum)) => :fixnum
+  (if has-device-ticket-ring? 1 (fx+ (fxmax 0 spec-len) 1)))
