@@ -150,7 +150,12 @@
     "mg_dflash_gather_f16_to_f32_b"
     "mg_dflash_ctx_kv_write_f16_b"
     "mg_dflash_bidir_attn_sw_f16_b"
-    "mg_dflash_cbn_reduce_top2_b"))
+    "mg_dflash_cbn_reduce_top2_b"
+    "mg_router_proj_amx_b"
+    "mg_hc_up_camx_m32_q8_0"
+    "mg_ple_gate_prep_b"
+    "mg_ple_conv_fir_b"
+    "mg_ple_conv_hist_commit_b"))
 
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
 

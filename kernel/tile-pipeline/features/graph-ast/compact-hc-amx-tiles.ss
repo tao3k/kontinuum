@@ -199,8 +199,45 @@
                (decl float acc (?: (== ci (u 0)) term (+ (ref x xidx) term)))
                (set! (ref x xidx) (?: (== (+ ci (u 1)) ns) (* acc inv_ns) acc))))))))))
 
+(def (%emit-hc-up-camx-q8 L)
+  (tile-kernel-2d-tid L 'mg_hc_up_camx_m32_q8_0
+    ((ro uchar W_up 0) (ro float act 1) (ro float hh 2) (rw float x 3)
+     (const uint H 4) (const uint LR 5) (const uint ns 6) (const uint B 7))
+    (decl uint n0 (* (gid-x) (u 64)))
+    (decl uint b0 (* (gid-y) (u 32)))
+    (if (or (>= n0 H) (>= b0 B)) ((return)))
+    (decl uint CH (* ns H))
+    (decl uint bm (call min (u 32) (- B b0)))
+    (decl uint nb (shr LR (int 5)))
+    (decl float inv_ns (/ (f 1.0) (call float ns)))
+    (local-array half sA (* 32 +chc-stride+))
+    (local-array half sB (* 64 +chc-stride+))
+    (splice (emit-mma-grid-decls L +chc-grid+ accs?: #f))
+    (splice (emit-cmoe-sa-coords L 32))
+    (decl uint b_r (shr tid (int 1)))
+    (decl uint b_h (bit-and tid (u 1)))
+    (for (decl uint ci (u 0)) (< ci ns) (++ ci)
+      (splice (emit-mma-grid-decls L +chc-grid+ coords?: #f))
+      (decl uint c_off (* ci H))
+      (decl (gptr-ro uchar) Wc (+ W_up (* (* (call ulong c_off) (call ulong nb)) (ul 34))))
+      (for (decl uint k0 (u 0)) (< k0 LR) (+= k0 (u 32))
+        (splice (%chc-k-step L 'act 'LR
+                  (emit-cmoe-w32-2t "q8_0" L 'Wc '(+ n0 b_r) 'H 'nb 'k0 'b_h `(+ sB (* b_r (u ,+chc-stride+)))))))
+      (splice
+        (%chc-two-pass-epilogue L
+          (tile-ir-stmts L
+            (if (< (+ n0 c) H)
+              ((decl uint bb (+ (+ b0 r_base) r))
+               (decl ulong xidx (+ (* (call ulong bb) (call ulong H)) (call ulong (+ n0 c))))
+               (decl float term
+                     (* (call mg_sig (ref sC i))
+                        (ref hh (+ (+ (* (call ulong bb) (call ulong CH)) (call ulong c_off)) (call ulong (+ n0 c))))))
+               (decl float acc (?: (== ci (u 0)) term (+ (ref x xidx) term)))
+               (set! (ref x xidx) (?: (== (+ ci (u 1)) ns) (* acc inv_ns) acc))))))))))
+
 (def (emit-compact-hc-amx-tiles-ast (lowering MetalTileLowering.))
   (list
     (%emit-hc-dn-camx lowering)
     (%emit-shexp-dn-camx lowering)
-    (%emit-hc-up-camx lowering)))
+    (%emit-hc-up-camx lowering)
+    (%emit-hc-up-camx-q8 lowering)))

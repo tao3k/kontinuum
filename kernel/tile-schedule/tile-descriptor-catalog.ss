@@ -202,6 +202,13 @@
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
+        requires-half-staging?: #t uses-matrix-engine?: #t)
+      (make-algebraic-tile-descriptor
+        'compact-hyperconnection-mma 'zero-stot-compact-hc-up-mma-q8
+        'compact-sram-mma 'hyperconnection-up 'q8_0 "mg_hc_up_camx_m32_q8_0"
+        32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
+        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Shared-Expert DOWN_ADD (`Q8_0`)

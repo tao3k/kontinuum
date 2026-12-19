@@ -134,9 +134,11 @@
         (if (>= idx tot) ((return)))
         (decl uint r (/ idx H))
         (decl uint c (- idx (* r H)))
+        (decl uint src_r (+ (- B rows) r))
+        (decl ulong src_off (+ (* (call ulong src_r) (call ulong H)) (call ulong c)))
         (decl ulong dst_off (+ (* (call ulong r) (call ulong (* M H)))
                                (call ulong (+ (* tap_idx H) c))))
-        (set! (ref dst_f16 dst_off) (call half (ref src idx))))))
+        (set! (ref dst_f16 dst_off) (call half (ref src src_off))))))
 
 ;; 3. Exact Accepted-Path / Sequential FP16 -> FP32 Gather (`mg_dflash_gather_f16_to_f32_b`):
 ;;    `gx = ceil(MH / 256)`, `gy = n_rows`, `bx = 256`: gathers `acc_nodes[r]` (`use_idx != 0`)
