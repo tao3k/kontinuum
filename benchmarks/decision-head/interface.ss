@@ -27,4 +27,4 @@
       exports:
       (.o suite: impl.DecisionHeadBenchmarkSuite.
           scenarios: (impl.list-decision-head-scenarios)))
-  features: '())
+  features: (.o))

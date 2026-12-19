@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Declarative Model Graph Interface for `Models.MtlGraph`.
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "registry.ss" reg.))
 (export MtlGraph)
 
 (.def MtlGraph
-  identity: 'models-mtl-graph
+  identity: 'mtl-graph
   tags: '(kontinuum
           kontinuum.layer.models
           kontinuum.cap.mtl-graph)
@@ -27,6 +27,4 @@
           model-session-reset!:            reg.model-session-reset!
           model-session-begin-chat!:       reg.model-session-begin-chat!
           model-session-next-piece!:       reg.model-session-next-piece!))
-  features: '())
-
-(force-object MtlGraph)
+  features: (.o))

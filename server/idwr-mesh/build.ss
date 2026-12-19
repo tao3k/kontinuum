@@ -13,6 +13,7 @@
         "cluster-router-epp-scoring"
         "mesh-emmu-escape"
         "mesh-gateway-codec"
+        "features/gateway-state-bridge/adapter"
         "mesh-gateway-state"
         "multitenant-paged-stress"
         "online-compaction-stress"

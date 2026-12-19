@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Reference Oracle Interface for `Models.Oracles`.
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "core-oracles.ss" co.))
 (export ModelsOracles)
 
 (.def ModelsOracles
-  identity: 'models-oracles
+  identity: 'oracles
   tags: '(kontinuum
           kontinuum.layer.models
           kontinuum.cap.reference-oracles)
@@ -26,6 +26,4 @@
           oracle-f16-pack:             co.oracle-f16-pack
           oracle-fp8-e4m3-to-f32:      co.oracle-fp8-e4m3-to-f32
           oracle-fp8-e4m3-pack:        co.oracle-fp8-e4m3-pack))
-  features: '())
-
-(force-object ModelsOracles)
+  features: (.o))

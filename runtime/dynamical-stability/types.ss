@@ -131,6 +131,7 @@
                wavefront-bridge: [Object]
                cjk-stability:    [Object]
                module:           [Object])
+       identity: 'runtime/dynamical-stability-prototypes
        sealed: #t))
 
 (define-type DynamicalStabilityScopeType
@@ -145,4 +146,5 @@
                scoped-epistemic-admit?: [ProcedureType]
                enable-dynamical-stability: [ProcedureType]
                prototypes:             [DynamicalStabilityPrototypesType])
+       identity: 'runtime/dynamical-stability-scope
        sealed: #t))

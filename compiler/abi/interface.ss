@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Stateless Compiler Interface for `Compiler.Abi`.
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "spec-tables.ss" spec.)
         (prefix-in "c-ast.ss" cast.))
 (export CompilerAbi)
 
 (.def CompilerAbi
-  identity: 'compiler-abi
+  identity: 'abi
   tags: '(kontinuum
           kontinuum.layer.compiler
           kontinuum.cap.abi-spec-tables)
@@ -27,6 +27,4 @@
           lookup-dtype-capability-spec:  spec.lookup-dtype-capability-spec
           c-header->c-tree:              cast.c-header->c-tree
           render-c-ast:                  cast.render-c-ast))
-  features: '())
-
-(force-object CompilerAbi)
+  features: (.o))

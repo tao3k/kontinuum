@@ -96,11 +96,6 @@
         :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
-        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
-                 dynamic-config-runtime?
-                 dynamic-config-domain-ids
-                 dynamic-config-active-gen
-                 dynamic-config-active-desc)
         (only-in :tao3k/kontinuum/profiles/config/dynamical-stability
                  dynamical-stability-desc?
                  dynamical-stability-desc-enabled
@@ -108,11 +103,15 @@
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile
                  model-profile-abliterated?)
-        (only-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/objects
-                 stability-wavefront-bridge?
-                 create-stability-wavefront-bridge
-                 stability-bridge-sync-config-desc!
-                 stability-bridge-stats)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
+                 gateway-bridge-dynamic-config-runtime?
+                 gateway-bridge-dynamic-config-has-domain?
+                 gateway-bridge-dynamic-config-active-gen
+                 gateway-bridge-dynamic-config-active-desc
+                 gateway-bridge-stability-bridge?
+                 gateway-bridge-create-stability-bridge
+                 gateway-bridge-stability-sync-config-desc!
+                 gateway-bridge-stability-stats)
         (only-in :tao3k/kontinuum/std/ops/event-latch-ops
                  create-event-latch
                  event-latch-wait-predicate!)
@@ -235,14 +234,14 @@
 
 (def (mesh-gateway-stability-enabled? ctrl) => :boolean
   (and (atomic-box-ref (mesh-gateway-ctrl-stability-enabled-ab ctrl) (memory-order acquire))
-       (stability-wavefront-bridge? (mesh-gateway-stability-bridge ctrl))
+       (gateway-bridge-stability-bridge? (mesh-gateway-stability-bridge ctrl))
        #t))
 
 (def (mesh-gateway-stability-config-gen ctrl) => :fixnum
   (atomic-fxbox-ref (mesh-gateway-ctrl-stability-config-gen-af ctrl) (memory-order acquire)))
 
 (def (mesh-gateway-attach-stability-bridge! ctrl br (enabled? #t)) => :boolean
-  (if (not (stability-wavefront-bridge? br))
+  (if (not (gateway-bridge-stability-bridge? br))
     #f
     (begin
       (atomic-box-set! (mesh-gateway-ctrl-stability-bridge-ab ctrl) br (memory-order release))
@@ -252,23 +251,21 @@
 ;; Sync opt-in `'dynamical-stability` domain from attached `dynamic-config-runtime` (`ADS-8`).
 (def (mesh-gateway-sync-stability-config! ctrl) => :boolean
   (let ((rt (mesh-gateway-dynamic-config ctrl)))
-    (if (or (not (dynamic-config-runtime? rt))
-            (not (memq 'dynamical-stability (dynamic-config-domain-ids rt))))
+    (if (not (gateway-bridge-dynamic-config-has-domain? rt 'dynamical-stability))
       #f
-      (let ((cur-gen (dynamic-config-active-gen rt 'dynamical-stability))
+      (let ((cur-gen (gateway-bridge-dynamic-config-active-gen rt 'dynamical-stability))
             (old-gen (mesh-gateway-stability-config-gen ctrl)))
         (if (fx<= cur-gen old-gen)
           #f
           (and (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
                  (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
-                        (cur-gen2 (if (and (dynamic-config-runtime? rt2)
-                                           (memq 'dynamical-stability (dynamic-config-domain-ids rt2)))
-                                    (dynamic-config-active-gen rt2 'dynamical-stability)
+                        (cur-gen2 (if (gateway-bridge-dynamic-config-has-domain? rt2 'dynamical-stability)
+                                    (gateway-bridge-dynamic-config-active-gen rt2 'dynamical-stability)
                                     -1))
                         (old-gen2 (mesh-gateway-stability-config-gen ctrl)))
-                   (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
+                   (if (or (not (gateway-bridge-dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
                      #f
-                     (let ((desc (dynamic-config-active-desc rt2 'dynamical-stability)))
+                     (let ((desc (gateway-bridge-dynamic-config-active-desc rt2 'dynamical-stability)))
                        (when (dynamical-stability-desc? desc)
                          (let* ((auto-ab? (and (dynamical-stability-desc-auto-enable-abliterated desc)
                                                (let lp ((ms (mesh-gateway-active-models ctrl)))
@@ -280,8 +277,8 @@
                                 (en? (or (dynamical-stability-desc-enabled desc) auto-ab?)))
                            (if en?
                              (let ((br (or (mesh-gateway-stability-bridge ctrl)
-                                           (create-stability-wavefront-bridge))))
-                               (when (stability-bridge-sync-config-desc! br desc)
+                                           (gateway-bridge-create-stability-bridge))))
+                               (when (gateway-bridge-stability-sync-config-desc! br desc)
                                  (atomic-box-set! (mesh-gateway-ctrl-stability-bridge-ab ctrl) br (memory-order release))
                                  (atomic-box-set! (mesh-gateway-ctrl-stability-enabled-ab ctrl) #t (memory-order release))))
                              (atomic-box-set! (mesh-gateway-ctrl-stability-enabled-ab ctrl) #f (memory-order release)))))
@@ -295,17 +292,19 @@
   (let* ((stab-synced? (mesh-gateway-sync-stability-config! ctrl))
          (rt (mesh-gateway-dynamic-config ctrl))
          (models-synced?
-           (if (not (dynamic-config-runtime? rt))
+           (if (not (gateway-bridge-dynamic-config-runtime? rt))
              #f
-             (let ((cur-gen (dynamic-config-active-gen rt 'models))
+             (let ((cur-gen (gateway-bridge-dynamic-config-active-gen rt 'models))
                    (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
                (if (fx<= cur-gen old-gen)
                  #f
                  (and (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
                         (let* ((rt2      (mesh-gateway-dynamic-config ctrl))
-                               (cur-gen2 (if (dynamic-config-runtime? rt2) (dynamic-config-active-gen rt2 'models) -1))
+                               (cur-gen2 (if (gateway-bridge-dynamic-config-runtime? rt2)
+                                           (gateway-bridge-dynamic-config-active-gen rt2 'models)
+                                           -1))
                                (old-gen2 (mesh-gateway-dynamic-config-gen ctrl)))
-                          (if (or (not (dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
+                          (if (or (not (gateway-bridge-dynamic-config-runtime? rt2)) (fx<= cur-gen2 old-gen2))
                             #f
                             (let ((next-models (mesh-gateway-models-from-dynamic-config
                                                  rt2 path-bindings (mesh-gateway-active-models ctrl))))
@@ -320,7 +319,7 @@
     (or models-synced? stab-synced?)))
 
 (def (mesh-gateway-attach-dynamic-config! ctrl rt (path-bindings '())) => :boolean
-  (if (not (dynamic-config-runtime? rt))
+  (if (not (gateway-bridge-dynamic-config-runtime? rt))
     #f
     (begin
       (atomic-box-set! (mesh-gateway-ctrl-dynamic-config-ab ctrl) rt (memory-order release))
@@ -699,8 +698,8 @@
       (stability-enabled        . ,(mesh-gateway-stability-enabled? ctrl))
       (stability-config-gen     . ,(mesh-gateway-stability-config-gen ctrl))
       ,@(let ((br (mesh-gateway-stability-bridge ctrl)))
-          (if (stability-wavefront-bridge? br)
-            (let* ((st (stability-bridge-stats br))
+          (if (gateway-bridge-stability-bridge? br)
+            (let* ((st (gateway-bridge-stability-stats br))
                    (g  (lambda (k d) (let ((p (assq k st))) (if p (cdr p) d)))))
               `((stability-waves            . ,(g 'waves-observed 0))
                 (stability-rollbacks        . ,(g 'rollbacks-count 0))

@@ -20,6 +20,8 @@
   runtime-graph-plan->wire-snapshot
   runtime-graph-plan->wire-hash
   runtime-graph-hot-reload-verdict->http
+  runtime-graph-apply-verdict->http
+  runtime-graph-rollback-verdict->http
   coordinator-runtime-graph-status-response
   runtime-graph-admin-try-http-route!)
 
@@ -48,9 +50,13 @@
                  adaptive-emuu-cap-mib
                  adaptive-ratio-mib
                  four-stratum-use-inram?
+                 elastic-vmm-optimal-concurrency
                  active-idwr-runtime-module-plan
                  active-idwr-runtime-module-plan-gen
+                 active-idwr-runtime-module-plan-history-depth
                  idwr-runtime-graph-hot-reload-check
+                 idwr-runtime-graph-apply!
+                 idwr-runtime-graph-rollback!
                  idwr-plan-aux-drafter-kind
                  idwr-plan-prefill-chunk-cap
                  idwr-plan-warm-prime-batch
@@ -107,11 +113,14 @@
    (engram-resident-mib         "engram_resident_mib"          fixnum?)
    (emuu-cap-mib                "emuu_cap_mib"                 fixnum?)
    (cbf-margin-mib              "cbf_margin_mib"               fixnum?)
+   (elastic-concurrency-cap     "elastic_concurrency_cap"      fixnum?)
+   (history-depth               "history_depth"                fixnum?)
    (cold-topology-options       "cold_topology_options"        list?))
   invariant: (lambda (s)
                (and (fx>= (idwr-runtime-graph-wire-snapshot-engram-resident-mib s) 0)
                     (fx>= (idwr-runtime-graph-wire-snapshot-cold-tail-simd-max-load s) 0)
-                    (fx>= (idwr-runtime-graph-wire-snapshot-cbf-margin-mib s) 0))))
+                    (fx>= (idwr-runtime-graph-wire-snapshot-cbf-margin-mib s) 0)
+                    (fx>= (idwr-runtime-graph-wire-snapshot-history-depth s) 0))))
 
 (def (runtime-graph-plan->wire-snapshot (plan : feature-module-plan)) => idwr-runtime-graph-wire-snapshot
   (make-idwr-runtime-graph-wire-snapshot/checked
@@ -141,6 +150,11 @@
     (:- (feature-module-plan-option plan 'engram-resident-mib 0) :fixnum)
     (:- (feature-module-plan-option plan 'emuu-cap-mib 0) :fixnum)
     (idwr-plan-cbf-margin-mib plan)
+    (elastic-vmm-optimal-concurrency
+      (fx+ (idwr-plan-hot-core-mib plan) (idwr-plan-cbf-margin-mib plan))
+      (fxmax 1 (:- (feature-module-plan-option plan 'emuu-cap-mib 1) :fixnum))
+      64)
+    (active-idwr-runtime-module-plan-history-depth)
     (map symbol->string +idwr-cold-topology-options+)))
 
 (def (runtime-graph-plan->wire-hash (plan : feature-module-plan))
@@ -181,6 +195,58 @@
                ("error" . "cold_option_tainted")
                ("cold_option_tainted" . ,(map symbol->string tainted-keys))))))))
 
+;; Total Lean-bound optimistic-CAS `apply!` verdict -> HTTP wire mapping:
+;; `applied -> 200`, `gen-conflict -> 409`, `candidate-rejected / cold-option-tainted -> 422`, `no-active-plan -> 503`.
+(def (runtime-graph-apply-verdict->http
+       (verdict : :symbol) (active-gen : :fixnum) payload (tainted-keys : :list))
+  (case verdict
+    ((applied)
+     (let ((h (runtime-graph-plan->wire-hash payload)))
+       (hash-put! h "applied" #t)
+       (hash-put! h "active_gen" active-gen)
+       (cons "200 OK" h)))
+    ((gen-conflict)
+     (cons "409 Conflict"
+           (list->hash-table
+             `(("ok" . #f)
+               ("applied" . #f)
+               ("active_gen" . ,active-gen)
+               ("error" . "expected_gen_conflict")))))
+    ((no-active-plan)
+     (cons "503 Service Unavailable"
+           (list->hash-table
+             '(("ok" . #f) ("applied" . #f) ("error" . "no_active_runtime_plan")))))
+    ((candidate-rejected)
+     (cons "422 Unprocessable Entity"
+           (list->hash-table
+             `(("ok" . #f)
+               ("applied" . #f)
+               ("active_gen" . ,active-gen)
+               ("error" . "runtime_module_graph_rejected")
+               ("detail" . ,(with-output-to-string (lambda () (write payload))))))))
+    (else
+     (cons "422 Unprocessable Entity"
+           (list->hash-table
+             `(("ok" . #f)
+               ("applied" . #f)
+               ("active_gen" . ,active-gen)
+               ("error" . "cold_option_tainted")
+               ("cold_option_tainted" . ,(map symbol->string tainted-keys))))))))
+
+;; Total Lean-bound O(1) `rollback!` verdict -> HTTP wire mapping: `rolled-back -> 200`, `no-history -> 409`.
+(def (runtime-graph-rollback-verdict->http (verdict : :symbol) (active-gen : :fixnum) payload)
+  (if (eq? verdict 'rolled-back)
+    (let ((h (runtime-graph-plan->wire-hash payload)))
+      (hash-put! h "rolled_back" #t)
+      (hash-put! h "active_gen" active-gen)
+      (cons "200 OK" h))
+    (cons "409 Conflict"
+          (list->hash-table
+            `(("ok" . #f)
+              ("rolled_back" . #f)
+              ("active_gen" . ,active-gen)
+              ("error" . "no_rollback_history"))))))
+
 ;; Pure Lean-bound two-process coordinator `runtime-graph/status` response builder
 ;; (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
 ;; serves `200 OK` from in-process active plan OR mirrored remote worker `"runtime_graph"`
@@ -206,12 +272,14 @@
            (list->hash-table
              '(("ok" . #f) ("error" . "no_active_runtime_plan") ("has_active_plan" . #f)))))))
 
-;; Shared HTTP adapter for `/v1/admin/config/runtime-graph/{status,plan,hot-reload-check}`.
+;; Shared HTTP adapter for BOTH `/v1/admin/config/runtime-graph/{status,plan,apply,rollback,hot-reload-check}`
+;; AND `/v1/idwr/module-graph/{status,plan,apply,rollback}`.
 ;; Caller is responsible for admin authorization prior to invocation; returns `(status-line . wire-hash)` or `#f`.
 (def (runtime-graph-admin-try-http-route! gw (method : :string) (path : :string) body)
   (cond
     ((and (string=? method "GET")
-          (string=? path "/v1/admin/config/runtime-graph/status"))
+          (or (string=? path "/v1/admin/config/runtime-graph/status")
+              (string=? path "/v1/idwr/module-graph/status")))
      (let* ((cur (active-idwr-runtime-module-plan))
             (gen (active-idwr-runtime-module-plan-gen))
             (rem (and (not (feature-module-plan? cur))
@@ -221,10 +289,20 @@
                         (and (hash-table? ac) (hash-get ac "runtime_graph"))))))
        (coordinator-runtime-graph-status-response cur gen rem)))
     ((and (string=? method "POST")
+          (or (string=? path "/v1/admin/config/runtime-graph/rollback")
+              (string=? path "/v1/idwr/module-graph/rollback")))
+     (let-values (((verdict gen payload) (idwr-runtime-graph-rollback!)))
+       (runtime-graph-rollback-verdict->http verdict gen payload)))
+    ((and (string=? method "POST")
           (or (string=? path "/v1/admin/config/runtime-graph/plan")
-              (string=? path "/v1/admin/config/runtime-graph/hot-reload-check")))
+              (string=? path "/v1/admin/config/runtime-graph/apply")
+              (string=? path "/v1/admin/config/runtime-graph/hot-reload-check")
+              (string=? path "/v1/idwr/module-graph/plan")
+              (string=? path "/v1/idwr/module-graph/apply")))
      (let* ((hr?      (string=? path "/v1/admin/config/runtime-graph/hot-reload-check"))
-            (cur      (and hr? (active-idwr-runtime-module-plan)))
+            (apply?   (or (string=? path "/v1/admin/config/runtime-graph/apply")
+                          (string=? path "/v1/idwr/module-graph/apply")))
+            (cur      (and (or hr? apply?) (active-idwr-runtime-module-plan)))
             (obj      (if (and (string? body) (fx> (string-length body) 0))
                         (with-catch (lambda (_e) (make-hash-table)) (lambda () (http-json-parse body)))
                         (make-hash-table)))
@@ -288,16 +366,23 @@
                         n-layers: n-lays
                         n-experts: n-exps
                         top-k: top-k)))
-       (if hr?
-         (let-values (((verdict gen payload tainted) (idwr-runtime-graph-hot-reload-check specs)))
-           (runtime-graph-hot-reload-verdict->http verdict gen payload tainted))
-         (let-values (((ok? plan) (eval-feature-module-graph specs)))
-           (if ok?
-             (cons "200 OK" (runtime-graph-plan->wire-hash plan))
-             (cons "422 Unprocessable Entity"
-                   (list->hash-table
-                     `(("ok" . #f)
-                       ("error" . "runtime_module_graph_rejected")
-                       ("detail" . ,(with-output-to-string
-                                      (lambda () (write (feature-module-plan-error-reason plan)))))))))))))
+       (cond
+         (apply?
+          (let ((exp-gen (gfix "expected_gen" 0))
+                (allow-c (gbool "allow_cold_switch" #f)))
+            (let-values (((verdict gen payload tainted) (idwr-runtime-graph-apply! specs exp-gen allow-c)))
+              (runtime-graph-apply-verdict->http verdict gen payload tainted))))
+         (hr?
+          (let-values (((verdict gen payload tainted) (idwr-runtime-graph-hot-reload-check specs)))
+            (runtime-graph-hot-reload-verdict->http verdict gen payload tainted)))
+         (else
+          (let-values (((ok? plan) (eval-feature-module-graph specs)))
+            (if ok?
+              (cons "200 OK" (runtime-graph-plan->wire-hash plan))
+              (cons "422 Unprocessable Entity"
+                    (list->hash-table
+                      `(("ok" . #f)
+                        ("error" . "runtime_module_graph_rejected")
+                        ("detail" . ,(with-output-to-string
+                                       (lambda () (write (feature-module-plan-error-reason plan))))))))))))))
     (else #f)))

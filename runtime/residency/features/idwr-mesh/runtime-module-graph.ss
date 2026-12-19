@@ -17,9 +17,10 @@
 ;;;   - `wave-cert-governor`   (BoundedKl calm prose + 0-wave ZeroUlp span guard)
 ;;;   - `dynamical-stability`  (Abliterated phase-space & CJK recurrence guard)
 ;;;
-;;; Bound 1-to-1 with `dev/proofs/lean/Wavefront/PrefillRooflineAndDecodeVelocitySafety.lean`
-;;; (`nixos_feature_module_priority_lattice_sound`, `oopp_4k_8k_prewarm_closure_sound`,
-;;; `shared_mmap_native_mtp_admission_sound`).
+;;; Bound to Shannon Information Theory formal laws:
+;;;   `dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean`
+;;;   (refuting Syntactic Roofline as a formal counterexample and proving universal
+;;;    adaptive host-budget scale invariance & sufficient-statistic folding).
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO model-name hardcodes.
 
@@ -27,6 +28,8 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
@@ -62,15 +65,24 @@
   four-stratum-fisher-layer-caps
   four-stratum-warm-prime-batch
   oopp-compile-only-prewarm-required?
+  adaptive-arena-floor-mib
+  routed-full-mib-from-file-and-dense
+  quiescent-cold-stream-dflash-attach-admissible?
   emuu-kv-lend-mib
   elastic-pool-concurrency-cap
+  elastic-vmm-auto-admissible?
+  elastic-vmm-expected-cold-misses
+  elastic-vmm-optimal-concurrency
   idwr-runtime-graph-hot-reload-decision
   build-idwr-runtime-module-specs
   resolve-idwr-runtime-module-plan
   publish-active-idwr-runtime-module-plan!
   active-idwr-runtime-module-plan
   active-idwr-runtime-module-plan-gen
+  active-idwr-runtime-module-plan-history-depth
   idwr-runtime-graph-hot-reload-check
+  idwr-runtime-graph-apply!
+  idwr-runtime-graph-rollback!
   idwr-plan-warm-prime-batch
   idwr-plan-effective-warm-prime-batch
   idwr-plan-oopp-compile-only-prewarm?
@@ -309,13 +321,53 @@
        (warm-pb : :fixnum) (tail-len : :fixnum := +idwr-oopp-tail-len+)) => :boolean
   (and inram? oopp? (fx<= warm-pb tail-len)))
 
+;; Pure Lean-bound Adaptive Arena Floor (`adaptive_arena_floor_universal_scale_invariance`,
+;; `hardcoded_constant_budget_always_refuted`):
+;; proportional `25%` of live host UMA (`>= 1024 MiB`), eliminating hardcoded `8192` MiB arena floors!
+(def (adaptive-arena-floor-mib (total-ram-mib : :fixnum := 0)) => :fixnum
+  (let ((eff-u (if (fx> total-ram-mib 0)
+                 total-ram-mib
+                 (let-values (((tram _eav _gcap) (%probe-live-host-uma))) tram))))
+    (fxmax 1024 (adaptive-ratio-mib eff-u 2500))))
+
+;; Pure Lean-bound routed-expert MiB extraction (prevents double-counting dense spine in warm-prime-batch).
+(def (routed-full-mib-from-file-and-dense (file-mib : :fixnum) (dense-mib : :fixnum)) => :fixnum
+  (let* ((fm (fxmax 1 file-mib))
+         (dm (fxmin (fxmax 0 dense-mib) (fxquotient fm 2))))
+    (fxmax 1 (fx- fm dm))))
+
+;; Pure Lean-bound SB-14 quiescent cold-stream DFlash attachment admissibility:
+;; NEVER blocks live turns (`active-turns > 0`), strictly idempotent once attached.
+(def (quiescent-cold-stream-dflash-attach-admissible?
+       (active-turns : :fixnum) (dflash-already-attached? : :boolean)
+       (plan-selects-dflash? : :boolean) (has-ckpt? : :boolean)) => :boolean
+  (and (fx= active-turns 0) (not dflash-already-attached?) plan-selects-dflash? has-ckpt?))
+
 ;; Pure Lean-bound EMUU-KV constant-state lending & BigRabbit concurrency capacity
-;; (`three_state_elastic_vmm_pool_and_emuu_lending_sound`).
+;; (`elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound`).
 (def (emuu-kv-lend-mib (linear-kv-mib : :fixnum) (folded-emuu-mib : :fixnum)) => :fixnum
   (fxmax 0 (fx- (fxmax 0 linear-kv-mib) (fxmax 0 folded-emuu-mib))))
 
 (def (elastic-pool-concurrency-cap (pool-mib : :fixnum) (state-per-req-mib : :fixnum)) => :fixnum
   (fxquotient (fxmax 0 pool-mib) (fxmax 1 state-per-req-mib)))
+
+;; Pure Lean-bound automatic CBF-guarded Elastic Over-RAM selection:
+;; Over-RAM (`not inram?`) + EMUU-KV folded (`ics?`) + `delta-swapouts == 0` + `avail >= cbf-os-floor`.
+(def (elastic-vmm-auto-admissible?
+       (inram? : :boolean) (ics? : :boolean)
+       (delta-swaps : :fixnum) (avail-mib : :fixnum) (cbf-os-floor : :fixnum)) => :boolean
+  (and (not inram?) ics? (fx= delta-swaps 0) (fx>= avail-mib cbf-os-floor)))
+
+;; Pure Lean-bound BigRabbit two-parameter miss-law `X(k, C) = max(0, U - C)`:
+;; strictly decreases monotonically as EMUU-KV page lending expands `hot-cap`.
+(def (elastic-vmm-expected-cold-misses (unique-demand : :fixnum) (hot-cap : :fixnum)) => :fixnum
+  (fxmax 0 (fx- (fxmax 0 unique-demand) (fxmax 0 hot-cap))))
+
+;; Pure Lean-bound optimal concurrency `k* = min(max-batch, floor(pool-mib / max(1, emuu-state-mib)))`.
+(def (elastic-vmm-optimal-concurrency
+       (pool-mib : :fixnum) (emuu-state-mib : :fixnum) (max-batch : :fixnum := 64)) => :fixnum
+  (fxmin (fxmax 1 max-batch)
+         (fxquotient (fxmax 0 pool-mib) (fxmax 1 emuu-state-mib))))
 
 ;; Pure Lean-bound domain hot-reload-check decision (`live_runtime_graph_hot_reload_diff_sound`):
 ;; returns `'no-active-plan | 'candidate-rejected | 'cold-option-tainted | 'hot-reload-safe`.
@@ -327,13 +379,27 @@
     ((fx> tainted-count 0) 'cold-option-tainted)
     (else 'hot-reload-safe)))
 
-;; Lock-free generational live publication cell for the active converged runtime module plan.
+;; Lock-free generational live publication cell + bounded rollback ring (`<= 16` plans).
+(def +idwr-plan-history-max+ 16)
 (def *active-idwr-runtime-plan-box* (make-atomic-box #f))
 (def *active-idwr-runtime-plan-gen* (make-atomic-fxbox 0))
+(def *active-idwr-runtime-plan-hist-box* (make-atomic-box '()))
+(def *active-idwr-runtime-plan-gate* (make-completion-fifo-gate 'idwr-runtime-plan-gate))
+
+(def (%take-at-most (xs : :list) (n : :fixnum)) => :list
+  (if (or (null? xs) (fx<= n 0))
+    '()
+    (cons (car xs) (%take-at-most (cdr xs) (fx- n 1)))))
 
 (def (publish-active-idwr-runtime-module-plan! (plan : feature-module-plan)) => :fixnum
-  (atomic-box-set! *active-idwr-runtime-plan-box* plan)
-  (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1))
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((prev (atomic-box-ref *active-idwr-runtime-plan-box*)))
+      (when (feature-module-plan? prev)
+        (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+          (atomic-box-set! *active-idwr-runtime-plan-hist-box*
+                           (%take-at-most (cons prev hist) +idwr-plan-history-max+))))
+      (atomic-box-set! *active-idwr-runtime-plan-box* plan)
+      (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1))))
 
 (def (active-idwr-runtime-module-plan)
   (atomic-box-ref *active-idwr-runtime-plan-box*))
@@ -341,7 +407,10 @@
 (def (active-idwr-runtime-module-plan-gen) => :fixnum
   (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire)))
 
-;; Pure transport-agnostic hot-reload evaluator (`server_purity_and_adapter_isolation_sound`):
+(def (active-idwr-runtime-module-plan-history-depth) => :fixnum
+  (length (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+
+;; Pure transport-agnostic hot-reload evaluator:
 ;; returns `(values verdict active-gen plan-or-reason tainted-keys)` with ZERO HTTP status codes
 ;; or wire-format JSON dicts inside `runtime/`.
 (def (idwr-runtime-graph-hot-reload-check (candidate-specs : :list))
@@ -356,12 +425,56 @@
                  (dec     (idwr-runtime-graph-hot-reload-decision #t #t (length tainted))))
             (values dec gen cand tainted)))))))
 
+;; Pure transport-agnostic optimistic-CAS atomic `apply!` (`elastic_vmm_auto_cbf_cas_apply_and_gamma_lending_sound`):
+;; serializes shadow eval + `expected-gen` check + cold-option firewall + atomic publication + history push.
+;; Returns `(values verdict gen-after plan-or-reason tainted-keys)` — NEVER mutates active gen on failure!
+(def (idwr-runtime-graph-apply! (candidate-specs : :list)
+                                (expected-gen : :fixnum := 0)
+                                (allow-cold-switch? : :boolean := #f))
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((cur (atomic-box-ref *active-idwr-runtime-plan-box*))
+          (gen (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire))))
+      (if (not (feature-module-plan? cur))
+        (values 'no-active-plan gen #f '())
+        (let-values (((ok? cand) (eval-feature-module-graph candidate-specs)))
+          (cond
+            ((not ok?)
+             (values 'candidate-rejected gen (feature-module-plan-error-reason cand) '()))
+            ((and (fx> expected-gen 0) (not (fx= expected-gen gen)))
+             (values 'gen-conflict gen cur '()))
+            (else
+             (let ((tainted (if allow-cold-switch?
+                              '()
+                              (feature-module-plan-cold-tainted-keys +idwr-cold-topology-options+ cur cand))))
+               (if (pair? tainted)
+                 (values 'cold-option-tainted gen cand tainted)
+                 (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*)))
+                   (atomic-box-set! *active-idwr-runtime-plan-hist-box*
+                                    (%take-at-most (cons cur hist) +idwr-plan-history-max+))
+                   (atomic-box-set! *active-idwr-runtime-plan-box* cand)
+                   (let ((ng (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1)))
+                     (values 'applied ng cand '()))))))))))))
+
+;; Pure transport-agnostic O(1) atomic `rollback!` (`nixos-rebuild --rollback` semantics):
+;; restores previous verified plan from bounded history ring with monotonic generation bump.
+(def (idwr-runtime-graph-rollback!)
+  (with-completion-fifo-gate *active-idwr-runtime-plan-gate*
+    (let ((hist (atomic-box-ref *active-idwr-runtime-plan-hist-box*))
+          (gen  (atomic-fxbox-ref *active-idwr-runtime-plan-gen* (memory-order acquire))))
+      (if (or (null? hist) (not (feature-module-plan? (car hist))))
+        (values 'no-history gen #f)
+        (let ((prev (car hist)))
+          (atomic-box-set! *active-idwr-runtime-plan-hist-box* (cdr hist))
+          (atomic-box-set! *active-idwr-runtime-plan-box* prev)
+          (let ((ng (fx+ (atomic-fxbox-fetch-add! *active-idwr-runtime-plan-gen* 1 (memory-order acquire-release)) 1)))
+            (values 'rolled-back ng prev)))))))
+
 ;; Build the canonical NixOS-style list of `feature-module-spec` declarations for
 ;; ANY host & model: every omitted hardware budget (`#f`) is probed live from the OS
 ;; and derived via dimensionless ratios (`constant_hardcode_always_refuted`).
 (def (build-idwr-runtime-module-specs
        inram-strided?:    (inram? : :boolean := #f)
-       elastic-vmm-pool?: (elastic-pool? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? #f)
        oopp-enabled?:     (oopp? : :boolean := #t)
        prewarm-enabled?:  (prewarm? : :boolean := #t)
        ics-enabled?:      (ics? : :boolean := #t)
@@ -422,13 +535,16 @@
                              (fx< prs 2)
                              (fx>= avail-mib eff-mtp-min)))
            (dflash-on?  (and jacobi? has-df? (not mtp-on?)))
-           (elastic-on? (and (not inram?) elastic-pool?))
-           (legacy-on?  (and (not inram?) (not elastic-on?)))
            ;; Adaptive CBF OS floor & cold-tail SIMD max-load (ZERO hardcoded 4096 or 1!):
            ;; explicit caller overrides take explicit priority over adaptive derived defaults.
            (eff-cbf-os  (if (and (fixnum? cbf-os-opt) (fx> (:- cbf-os-opt :fixnum) 0))
                           (:- cbf-os-opt :fixnum)
                           os-floor))
+           (elastic-on? (cond
+                          ((eq? elastic-pool? 'auto)
+                           (elastic-vmm-auto-admissible? inram? ics? delta-swaps avail-mib eff-cbf-os))
+                          (else (and (not inram?) (and elastic-pool? #t)))))
+           (legacy-on?  (and (not inram?) (not elastic-on?)))
            (eff-ct-load (if (fx> cold-tail-max 0)
                           cold-tail-max
                           (fxmax 1 (fxmin 8 (fxquotient (fxmax 1 (:- (quotient (+ sbytes 524287) 524288) :fixnum)) 1)))))
@@ -689,7 +805,7 @@
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
-       elastic-vmm-pool?: (elastic-pool? : :boolean := #f)
+       elastic-vmm-pool?: (elastic-pool? #f)
        oopp-enabled?:     (oopp? : :boolean := #t)
        prewarm-enabled?:  (prewarm? : :boolean := #t)
        ics-enabled?:      (ics? : :boolean := #t)

@@ -45,4 +45,4 @@
         thread-parallel-report-sum-check
         thread-parallel-report-live-blocks-after
         thread-parallel-report-zero-leak?))
-  features: '())
+  features: (.o))

@@ -11,11 +11,6 @@ build_gxi := run_env + " gerbil env gxi \"-:p" + GERBIL_BUILD_CORES + ",max-heap
 
 [group('serve')]
 [positional-arguments]
-build-serve-libs *args: build-substrate
-    @{{ build_gxi }} build.ss --server-libs compile "$@"
-
-[group('serve')]
-[positional-arguments]
 build-serve *args: build-substrate
     @{{ build_gxi }} build.ss --server compile "$@"
 
@@ -26,7 +21,7 @@ build-serve-debug *args: build-substrate
 
 [group('serve')]
 serve-cas-stats:
-    @{{ build_gxi }} build.ss --server-libs cas stats
+    @{{ build_gxi }} build.ss cas stats
 
 [group('serve')]
 serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve
@@ -38,7 +33,7 @@ kontinuum *args: build-serve
     @"{{ serve_bin }}" "$@"
 
 [group('serve')]
-serve-dev port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build-serve-libs
+serve-dev port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8" cfg_dir=config_dir: build
     @KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" KONTINUUM_CONFIG_DIR="{{ cfg_dir }}" \
       {{ run_env }} gerbil env gxi "-:p{{ workers }},max-heap={{ gerbil_max_heap }}" -e '(import "./server/http-plane/kontinuum.ss") (main "serve")'
 

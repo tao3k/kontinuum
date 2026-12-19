@@ -373,8 +373,10 @@
 ;; Direct fail-closed `/v1/admin/config/*` execution bridged into `Runtime.config`.
 (def (%handle-config-route-direct! gw rl body (auth-header ""))
   (let-values (((method path) (%parse-request-line-method-path rl)))
-    (if (not (and (fx>= (string-length path) 16)
-                  (string=? (substring path 0 16) "/v1/admin/config")))
+    (if (not (or (and (fx>= (string-length path) 16)
+                      (string=? (substring path 0 16) "/v1/admin/config"))
+                 (and (fx>= (string-length path) 21)
+                      (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
       #f
       (let ((expected (and (object? gw) (.has? gw admin-token) (.@ gw admin-token))))
         (if (not (%admin-token-authorized? expected auth-header))
@@ -490,8 +492,10 @@
 ;; back to direct execution for lightweight unstarted test instances.
 (def (delimited-gateway-handle-config-route! gw rl body (auth-header ""))
   (let-values (((_method path) (%parse-request-line-method-path rl)))
-    (if (not (and (fx>= (string-length path) 16)
-                  (string=? (substring path 0 16) "/v1/admin/config")))
+    (if (not (or (and (fx>= (string-length path) 16)
+                      (string=? (substring path 0 16) "/v1/admin/config"))
+                 (and (fx>= (string-length path) 21)
+                      (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
       #f
       (let* ((ab   (%gw-config-actor-box gw))
              (peer (and ab (atomic-box-ref ab (memory-order acquire)))))

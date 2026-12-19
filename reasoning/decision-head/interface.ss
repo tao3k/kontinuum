@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Reasoning Interface for `Reasoning.DecisionHead`.
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "decision-head.ss" dh.))
 (export DecisionHead)
@@ -26,6 +26,4 @@
           decision-head-info:               dh.decision-head-info
           decision-head-prefix-cache-new:   dh.decision-head-prefix-cache-new
           decision-head-handoff-stats:      dh.decision-head-handoff-stats))
-  features: '())
-
-(force-object DecisionHead)
+  features: (.o))

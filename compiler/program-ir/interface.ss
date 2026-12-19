@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Stateless Compiler Interface for `Compiler.ProgramIr`.
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "core.ss" core.))
 (export ProgramIr)
@@ -27,6 +27,4 @@
           branch-rollback-valid?:           core.branch-rollback-valid?
           rollout-receipt-valid?:           core.rollout-receipt-valid?
           verify-candidate-builtin:         core.verify-candidate-builtin))
-  features: '())
-
-(force-object ProgramIr)
+  features: (.o))

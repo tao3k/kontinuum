@@ -41,8 +41,10 @@
   (let* ((parts  (string-split rl #\space))
          (method (if (pair? parts) (car parts) ""))
          (path   (if (and (pair? parts) (pair? (cdr parts))) (cadr parts) "")))
-    (if (not (and (fx>= (string-length path) 16)
-                  (string=? (substring path 0 16) "/v1/admin/config")))
+    (if (not (or (and (fx>= (string-length path) 16)
+                      (string=? (substring path 0 16) "/v1/admin/config"))
+                 (and (fx>= (string-length path) 21)
+                      (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
       #f
       (let ((is-admin? (and (list? auth)
                             (let ((p (assoc 'is-admin auth)))

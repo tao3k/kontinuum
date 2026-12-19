@@ -44,6 +44,7 @@
   id: tao3k/kontinuum#cjk-shortlist-quota)
 
 (define-type (CjkShortlistQuotaType @ Type.)
+  identity: 'std/cjk-shortlist-quota
   .element?: cjk-shortlist-quota?)
 
 (define-type StdCjkCodecProtoType
@@ -53,6 +54,7 @@
                classify-utf8-token:     [ProcedureType]
                token-flags-from-utf8:   [ProcedureType]
                plan-shortlist-quota:    [ProcedureType])
+       identity: 'std/cjk-codec-proto
        sealed: #t))
 
 (define-type StdCjkScopeType
@@ -65,4 +67,5 @@
                token-flags-from-utf8:   [ProcedureType]
                plan-shortlist-quota:    [ProcedureType]
                codec:                   [StdCjkCodecProtoType])
+       identity: 'std/cjk-scope
        sealed: #t))

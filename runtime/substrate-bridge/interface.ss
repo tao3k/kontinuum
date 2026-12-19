@@ -20,4 +20,4 @@
   core: (.o admissions: (.o)
             scope-contract: SubstrateBridgeScopeType
             exports: SubstrateBridgeExports.)
-  features: '())
+  features: (.o))

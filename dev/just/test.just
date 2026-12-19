@@ -9,16 +9,15 @@
 test *args:
     @if [ "$#" -eq 0 ]; then {{ run_env }} gerbil test t/yanxu/...; else {{ run_env }} gerbil test "$@"; fi
 
-# Fast inner-loop targeted mount compile + `gerbil test` (skips unrelated mounts & server relink).
+# Fast inner-loop CAS incremental build + `gerbil test`.
 [group('test')]
 [positional-arguments]
-dev-test mounts *args:
-    @just build-mounts "{{ mounts }}"
+dev-test *args: build
     @{{ run_env }} gerbil test "$@"
 
 [group('test')]
 [positional-arguments]
-test-server-unit *args: build-serve-libs
+test-server-unit *args: build
     @if [ "$#" -eq 0 ]; then {{ run_env }} gerbil test t/integration/server/...; else {{ run_env }} gerbil test "$@"; fi
 
 [group('test')]
@@ -28,7 +27,7 @@ test-e2e *args: build-serve
 
 [group('test')]
 [positional-arguments]
-verify-fast *args: build-serve-libs verify-portable-c11
+verify-fast *args: build verify-portable-c11
     @if [ "$#" -eq 0 ]; then {{ run_env }} gerbil test t/integration/server/...; else {{ run_env }} gerbil test "$@"; fi
 
 [group('test')]

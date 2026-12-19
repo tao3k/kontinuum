@@ -302,10 +302,12 @@
     export: CompilerSource
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (abi)
     (ascent-scheduler)
     (contract-decoder)
     (extension-registry)
     (graph-ir)
+    (program-ir)
     (evolution)
     (stratum-graph-kv
       +compiler-sync-governor)
@@ -317,6 +319,7 @@
     export: ReasoningSource
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (decision-head)
     (evidence)
     (lineage)
     (temporal-causality)

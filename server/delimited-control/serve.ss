@@ -27,12 +27,13 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile model-profile-checkpoint-relpath)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
-                 bootstrap-serve-dynamic-config! active-serve-model-profile-ids)
-        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle +worker-pipe-arm-byte+)
+        (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/adapter
+                 +delimited-serve-worker-pipe-arm-byte+
+                 delimited-serve-bootstrap-dynamic-config!
+                 delimited-serve-active-model-profile-ids
+                 delimited-serve-make-lazy-gguf-tokenizer)
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
         :tao3k/kontinuum/server/idwr-mesh/worker-session
-        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
@@ -74,7 +75,7 @@
   #f)
 
 (def (%send-fast-models! resp)
-  (let* ((ids (active-serve-model-profile-ids))
+  (let* ((ids (delimited-serve-active-model-profile-ids))
          (items (map (lambda (pid)
                        (hash ("id" (symbol->string pid))
                              ("object" "model")
@@ -130,7 +131,7 @@
         (wait-ready))))
   (with-catch %record-serve-fault!
     (lambda ()
-      (let ((arm (make-u8vector 1 +worker-pipe-arm-byte+)))
+      (let ((arm (make-u8vector 1 +delimited-serve-worker-pipe-arm-byte+)))
         (host-port-write-subu8vector! arm 0 1 proc)
         (force-output proc)))))
 
@@ -167,25 +168,9 @@
                              (%discover-first-gguf-in-dir sub))))
              (or hit (lp (cdr entries))))))))
 
-(def (%make-lazy-gguf-tokenizer path)
-  (let ((tok-box (make-atomic-box #f)))
-    (values
-      (lambda ()
-        (atomic-box-get-or-init!
-          tok-box
-          (lambda ()
-            (unless (and (string? path) (host-storage-file-exists? path))
-              (error "delimited-serve: lazy tokenizer GGUF unavailable" path))
-            (open-gguf-bpe-tokenizer path))
-          gguf-tok-close!))
-      (lambda ()
-        (let ((t (atomic-box-take! tok-box)))
-          (when t
-            (gguf-tok-close! t)))))))
-
 (def (%resolve-active-profile-gguf-under-root model-root family-prefix)
   (and (string? model-root)
-       (let lp ((xs (active-serve-model-profile-ids)))
+       (let lp ((xs (delimited-serve-active-model-profile-ids)))
          (if (null? xs)
            #f
            (let* ((raw (car xs))
@@ -207,8 +192,8 @@
                      (%discover-gguf-under-root model-root "gemma")))
          (q-path (or (%resolve-active-profile-gguf-under-root model-root "qwen")
                      (%discover-gguf-under-root model-root "qwen"))))
-    (let-values (((tok-g close-tok-g!) (%make-lazy-gguf-tokenizer g-path))
-                 ((tok-q close-tok-q!) (%make-lazy-gguf-tokenizer q-path)))
+    (let-values (((tok-g close-tok-g!) (delimited-serve-make-lazy-gguf-tokenizer g-path))
+                 ((tok-q close-tok-q!) (delimited-serve-make-lazy-gguf-tokenizer q-path)))
       (let* ((sess  (make-worker-session-controller wport))
              (_     (begin
                       (atomic-box-set! (.@ sess proc-box) worker-proc)
@@ -256,7 +241,7 @@
   ;; so `--model-root` CLI invocations never leave the worker registry empty.
   (when (and (string? model-root) (fx> (string-length model-root) 0))
     (host-env-set! "KONTINUUM_MODELS_ROOT" model-root))
-  (bootstrap-serve-dynamic-config! config-dir)
+  (delimited-serve-bootstrap-dynamic-config! config-dir)
   (let* ((wport       (fx+ hport 1))
          (worker-proc (%spawn-worker-proc! wport))
          (worker-rdy  (make-completion 'delimited-serve-worker-ready))

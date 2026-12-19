@@ -68,7 +68,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook oopp-prefill-enabled?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook oopp-prefill-enabled? oopp-prewarm-psos!)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -228,6 +228,67 @@
             (let ((tt (vector-ref wd i)))
               (lp (fx+ i 1) (if (memv tt acc) acc (cons tt acc))))))))))
 
+(def (%live-arena-floor-mb) => :fixnum
+  (adaptive-arena-floor-mib))
+
+(def %full-rt-last-swap-mib-box (make-atomic-fxbox -1))
+
+(def (%live-delta-swapouts (cur-swp : :fixnum)) => :fixnum
+  (let ((prev (atomic-fxbox-swap! %full-rt-last-swap-mib-box cur-swp (memory-order acquire-release))))
+    (if (fx< prev 0) 0 (fxmax 0 (fx- cur-swp prev)))))
+
+(def (%resolve-and-publish-slot-module-plan! rt pdrv mname gguf)
+  (let* ((inram? (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+         (mprof  (and (string? mname) (resolve-model-profile (string->symbol mname))))
+         (dfdir  (and mprof (model-profile-dflash-dir mprof)))
+         (mroot  (and (string? gguf)
+                      (path-directory (path-strip-trailing-directory-separator (path-directory gguf)))))
+         (dfp    (and dfdir mroot
+                      (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
+         (plan   (let-values (((swp0 prs0) (%live-swap-pressure)))
+                   (let* ((dswp0 (%live-delta-swapouts swp0))
+                          (tel0  (host-os-detailed-memory-telemetry))
+                          (tram0 (fxmax 2048 (host-memory-telemetry-total-ram-mib tel0)))
+                          (gcap0 (host-memory-telemetry-gpu-working-set-cap-mib tel0))
+                          (av0   (host-memory-telemetry-effective-avail-mib tel0))
+                          (st0   (and pdrv (pre-wired-expert-slab-driver-stats pdrv)))
+                          (fm0   (let ((p (and (list? st0) (assq 'model-file-mib st0))))
+                                   (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))
+                          (dm0   (and pdrv
+                                      (fxmax 1 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes pdrv) 1048575) 1048576) :fixnum))))
+                          (rm0   (and fm0 (routed-full-mib-from-file-and-dense fm0 (if dm0 dm0 0))))
+                          (lays0 (and pdrv (pre-wired-expert-slab-driver-layers pdrv)))
+                          (nl0   (if (and (vector? lays0) (fx> (vector-length lays0) 0)) (vector-length lays0) 1))
+                          (lay00 (and (vector? lays0) (fx> (vector-length lays0) 0) (vector-ref lays0 0)))
+                          (ne0   (if lay00 (pre-wired-slab-layer-n-experts lay00) 1))
+                          (tk0   (if lay00 (pre-wired-slab-layer-top-k lay00) 1))
+                          (sb0   (if lay00
+                                   (max 1 (+ (pre-wired-slab-layer-gu-stride lay00)
+                                             (pre-wired-slab-layer-up-stride lay00)
+                                             (pre-wired-slab-layer-dn-stride lay00)))
+                                   2097152))
+                          (p     (resolve-idwr-runtime-module-plan
+                                   inram-strided?: (or (not pdrv) inram?)
+                                   elastic-vmm-pool?: 'auto
+                                   oopp-enabled?: (and (oopp-prefill-enabled?) #t)
+                                   has-nextn-mtp?: (and (model-session-mtp-draft-fn rt) #t)
+                                   has-dflash-ckpt?: (and dfp #t)
+                                   avail-ram-mib: av0
+                                   swap-used-mib: swp0
+                                   delta-swapouts: dswp0
+                                   pressure-level: prs0
+                                   uma-ceiling-mib: tram0
+                                   gpu-cap-mib: gcap0
+                                   spine-mib: dm0
+                                   routed-full-mib: rm0
+                                   n-layers: nl0
+                                   n-experts: ne0
+                                   top-k: tk0
+                                   slice-bytes: sb0)))
+                     (publish-active-idwr-runtime-module-plan! p)
+                     p))))
+    (values plan dfp)))
+
 (def (%ensure-slot-backend-locked! (st : full-rt-worker-ctx) strat (use-span? : :boolean)
                                    (allow-sync-pack? : :boolean := #f))
   (or (full-rt-worker-ctx-backend st)
@@ -241,16 +302,17 @@
         (let* ((tenc (make-metal-tape-encoder prog))
                (c4   (create-c4-rewriter-stack))
                (avail (%live-avail-ram-mb))
+               (afloor (%live-arena-floor-mb))
                ;; Unpublished new backend has 0 active turns on it; heavy dense arena still
                ;; defers when `allow-sync-pack? = #f` while lightweight `Super32`/`HoloMoE` attach once.
                (_4d  (let-values (((swp prs) (%live-swap-pressure)))
                        (c4-rewriter-stack-attach-live-four-dim!
-                         c4 prog tenc avail 8192 allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)
+                         c4 prog tenc avail afloor allow-sync-arena-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)
                        (rewriter-stack-upgrade-deferred-arena!
-                         c4 prog tenc 0 avail 8192 allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
+                         c4 prog tenc 0 avail afloor allow-sync-pack?: allow-sync-pack? swap-used-mb: swp pressure-level: prs)))
                (pool (%feat idwr-natural-fork ensure-pool! (full-rt-worker-ctx-mimo-gdn-pool st)))
                (act  (make-metal-wave-actuator prog))
-               (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail 8192))
+               (_prn (%feat idwr-natural-fork enable-pruner! act 0 avail afloor))
                (inram-b? (let ((pd (pre-wired-expert-slab-driver-for-prog prog)))
                            (and pd (pre-wired-expert-slab-driver-inram-strided? pd))))
                (full-sk? (or inram-b? allow-sync-pack?))
@@ -308,49 +370,8 @@
                 (residency-wave-guard-ensure-host-circuit-breaker!)
                 (let* ((rt0   (full-rt-worker-ctx-rt st)) (prog0 (model-session-graph rt0)) (pdrv0 (pre-wired-expert-slab-driver-for-prog prog0))
                        (inram0? (and pdrv0 (pre-wired-expert-slab-driver-inram-strided? pdrv0) #t))
-                       (mname (car (cdr entry))) (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
-                       (dfdir (and mprof (model-profile-dflash-dir mprof)))
-                       (mroot (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
-                       (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
-                       (wplan (let-values (((swp0 prs0) (%live-swap-pressure)))
-                                (let* ((tel0  (host-os-detailed-memory-telemetry))
-                                       (tram0 (fxmax 2048 (host-memory-telemetry-total-ram-mib tel0)))
-                                       (gcap0 (host-memory-telemetry-gpu-working-set-cap-mib tel0))
-                                       (av0   (host-memory-telemetry-effective-avail-mib tel0))
-                                       (st0   (and pdrv0 (pre-wired-expert-slab-driver-stats pdrv0)))
-                                       (fm0   (let ((p (and (list? st0) (assq 'model-file-mib st0))))
-                                                (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))
-                                       (dm0   (and pdrv0
-                                                (fxmax 1 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes pdrv0) 1048575) 1048576) :fixnum))))
-                                       (rm0   (and fm0 (fxmax 1 (fx- fm0 (if dm0 (fxmin dm0 (fxquotient fm0 2)) 0)))))
-                                       (lays0 (and pdrv0 (pre-wired-expert-slab-driver-layers pdrv0)))
-                                       (nl0   (if (and (vector? lays0) (fx> (vector-length lays0) 0)) (vector-length lays0) 1))
-                                       (lay00 (and (vector? lays0) (fx> (vector-length lays0) 0) (vector-ref lays0 0)))
-                                       (ne0   (if lay00 (pre-wired-slab-layer-n-experts lay00) 1))
-                                       (tk0   (if lay00 (pre-wired-slab-layer-top-k lay00) 1))
-                                       (sb0   (if lay00
-                                                (max 1 (+ (pre-wired-slab-layer-gu-stride lay00)
-                                                          (pre-wired-slab-layer-up-stride lay00)
-                                                          (pre-wired-slab-layer-dn-stride lay00)))
-                                                2097152))
-                                       (plan  (resolve-idwr-runtime-module-plan
-                                                inram-strided?: (or (not pdrv0) inram0?)
-                                                oopp-enabled?: (and (oopp-prefill-enabled?) #t)
-                                                has-nextn-mtp?: (and (model-session-mtp-draft-fn rt0) #t)
-                                                has-dflash-ckpt?: (and dfp #t)
-                                                avail-ram-mib: av0
-                                                swap-used-mib: swp0
-                                                pressure-level: prs0
-                                                uma-ceiling-mib: tram0
-                                                gpu-cap-mib: gcap0
-                                                spine-mib: dm0
-                                                routed-full-mib: rm0
-                                                n-layers: nl0
-                                                n-experts: ne0
-                                                top-k: tk0
-                                                slice-bytes: sb0)))
-                                  (publish-active-idwr-runtime-module-plan! plan)
-                                  plan))))
+                       (mname (car (cdr entry))))
+                  (let-values (((wplan dfp) (%resolve-and-publish-slot-module-plan! rt0 pdrv0 mname gguf)))
                   ;; NixOS declarative aux-drafter exclusivity (`shared_mmap_native_mtp_admission_sound`):
                   ;; attaches DFlash ONLY when the converged module graph selects `'dflash-speculation`.
                   (when (and dfp (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
@@ -367,9 +388,9 @@
                         (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
                                full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
                                gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
-                               pruner-enabled?: #t))))))
+                               pruner-enabled?: #t)))))))
                 (let-values (((swp prs) (%live-swap-pressure)))
-                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) 8192 swp prs)
+                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) (%live-arena-floor-mb) swp prs)
                   (unless was-warm? (set! prefetch-gguf gguf))
                   (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt)))
                     (when (string? prefetch-gguf)
@@ -378,61 +399,32 @@
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
                            ;; Declarative OOPP+In-RAM warm prime (`oopp_4k_8k_prewarm_closure_sound`):
-                           ;; primes `B=320 > tailLen(256)` when OOPP is enabled (else `B=64`) so
-                           ;; OOPP pyramidal compaction PSOs, `B>=128` AMX packed-F16 PSOs, all MoE
-                           ;; experts, and post-OOPP `comp?=#t` decode tape fault during `/warm`
-                           ;; instead of inverting Turn-1 4K TTFT > 8K TTFT!
+                           ;; reuses unified `%resolve-and-publish-slot-module-plan!` (exact `routed-full-mib`)
+                           ;; and explicitly runs zero-submit `oopp-prewarm-psos!` whenever tight UMA clamps
+                           ;; `effective-warm-prime-batch <= 256` (`warmOoppPsoClosureSatisfied`).
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
                              (%full-rt-rpc-step! "warm-prime-oopp" (lambda ()
-                               (let* ((tenc-w (make-metal-tape-encoder prog))
-                                      (st-p   (pre-wired-expert-slab-driver-stats pdrv))
-                                      (f-mb   (let ((p (and (list? st-p) (assq 'model-file-mib st-p)))) (and p (fixnum? (cdr p)) (fx> (cdr p) 0) (cdr p))))
-                                      (tel-p  (host-os-detailed-memory-telemetry))
-                                      (tram-p (fxmax 2048 (host-memory-telemetry-total-ram-mib tel-p)))
-                                      (gcap-p (host-memory-telemetry-gpu-working-set-cap-mib tel-p))
-                                      (av-mb  (host-memory-telemetry-effective-avail-mib tel-p))
-                                      (dm-p   (fxmax 1 (:- (quotient (+ (pre-wired-expert-slab-driver-dense-bytes pdrv) 1048575) 1048576) :fixnum)))
-                                      (lays-p (pre-wired-expert-slab-driver-layers pdrv))
-                                      (nl-p   (if (and (vector? lays-p) (fx> (vector-length lays-p) 0)) (vector-length lays-p) 1))
-                                      (lay-p0 (and (vector? lays-p) (fx> (vector-length lays-p) 0) (vector-ref lays-p 0)))
-                                      (ne-p   (if lay-p0 (pre-wired-slab-layer-n-experts lay-p0) 1))
-                                      (tk-p   (if lay-p0 (pre-wired-slab-layer-top-k lay-p0) 1))
-                                      (sb-p   (if lay-p0
-                                                (max 1 (+ (pre-wired-slab-layer-gu-stride lay-p0)
-                                                          (pre-wired-slab-layer-up-stride lay-p0)
-                                                          (pre-wired-slab-layer-dn-stride lay-p0)))
-                                                2097152))
-                                      (pplan  (resolve-idwr-runtime-module-plan
-                                                inram-strided?: #t
-                                                oopp-enabled?: (and (oopp-prefill-enabled?) #t)
-                                                has-nextn-mtp?: (and (model-session-mtp-draft-fn rt) #t)
-                                                avail-ram-mib: av-mb
-                                                pressure-level: prs
-                                                uma-ceiling-mib: tram-p
-                                                gpu-cap-mib: gcap-p
-                                                spine-mib: dm-p
-                                                routed-full-mib: f-mb
-                                                n-layers: nl-p
-                                                n-experts: ne-p
-                                                top-k: tk-p
-                                                slice-bytes: sb-p))
-                                      (pb     (idwr-plan-effective-warm-prime-batch pplan))
-                                      (ptoks  (make-s32vector pb 1)))
-                                 (do ((i 0 (fx+ i 1))) ((fx>= i pb))
-                                   (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
-                                 (dynamic-wind void
-                                   (lambda ()
-                                     (parameterize ((current-oopp-post-chunk-hook
-                                                      (full-rt-wave-session-dflash-post-chunk-hook prog)))
-                                       (model-session-prefill-delta! rt ptoks pb))
-                                     (full-rt-wave-session-sync-dflash-prefill! prog 0)
-                                     (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
-                                     (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
-                                   (lambda ()
-                                     (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
-                                     (set! (graph-tape-encoder-cache-hits tenc-w) 0)
-                                     (set! (graph-tape-encoder-cache-misses tenc-w) 0)
-                                     (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))
+                               (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
+                                 (when (idwr-plan-oopp-compile-only-prewarm? pplan)
+                                   (oopp-prewarm-psos! prog))
+                                 (let* ((tenc-w (make-metal-tape-encoder prog))
+                                        (pb     (idwr-plan-effective-warm-prime-batch pplan))
+                                        (ptoks  (make-s32vector pb 1)))
+                                   (do ((i 0 (fx+ i 1))) ((fx>= i pb))
+                                     (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
+                                   (dynamic-wind void
+                                     (lambda ()
+                                       (parameterize ((current-oopp-post-chunk-hook
+                                                        (full-rt-wave-session-dflash-post-chunk-hook prog)))
+                                         (model-session-prefill-delta! rt ptoks pb))
+                                       (full-rt-wave-session-sync-dflash-prefill! prog 0)
+                                       (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
+                                       (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
+                                     (lambda ()
+                                       (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)
+                                       (set! (graph-tape-encoder-cache-hits tenc-w) 0)
+                                       (set! (graph-tape-encoder-cache-misses tenc-w) 0)
+                                       (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))))
                           (pdrv
                            (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                   (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))
@@ -625,6 +617,14 @@
                    (strat     (with-catch (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (resolve-decode-strategy "tree-spec"))
                                           (lambda () (resolve-decode-strategy strat-nm)))))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              ;; Ensure `IdwrRuntimeModuleGraph.` is published even for cold `/v1/chat/completions`
+              ;; traffic that skipped `/v1/models/warm` (`RED-NEG-PRDV-83A`, O(1) Scheme math).
+              (when (not (active-idwr-runtime-module-plan))
+                (let* ((rt-c   (full-rt-worker-ctx-rt st))
+                       (prog-c (and rt-c (model-session-graph rt-c)))
+                       (pdrv-c (and prog-c (pre-wired-expert-slab-driver-for-prog prog-c))))
+                  (when rt-c
+                    (%resolve-and-publish-slot-module-plan! rt-c pdrv-c slot-pid gguf))))
               (let ((bk (%ensure-slot-backend-locked! st strat use-span?)))
               ;; `CB-ATOM-1` + `SB-31a/c`: Refresh an `'open` breaker BEFORE snapshot-denying
               ;; so cleared spikes self-heal into `'half-open`; emit structured telemetry on denial.
@@ -895,13 +895,33 @@
                               (force-output conn)))
                             (when (fx= (release-turn-once!) 0)
                               (%feat idwr-natural-fork maybe-preload-quiescent!)
+                              ;; SB-14-sound quiescent DFlash parity for cold `/v1/chat/completions` clients
+                              ;; that never called `/v1/models/warm` (`quiescentColdStreamDflashAttachAdmissible`):
+                              ;; zero live Turn-0 TTFT penalty, full Split-K DFlash on Turn-1+!
+                              (when (not (full-rt-wave-session-dflash-stats prog))
+                                (%full-rt-rpc-step! "quiescent-dflash" (lambda ()
+                                  (let-values (((qplan qdfp)
+                                                (%resolve-and-publish-slot-module-plan!
+                                                  rt (pre-wired-expert-slab-driver-for-prog prog) slot-pid gguf)))
+                                    (when (quiescent-cold-stream-dflash-attach-admissible?
+                                            0
+                                            (and (full-rt-wave-session-dflash-stats prog) #t)
+                                            (eq? (idwr-plan-aux-drafter-kind qplan) 'dflash-speculation)
+                                            (and qdfp #t))
+                                      (full-rt-wave-session-ensure-dflash!
+                                        prog (make-metal-tape-encoder prog) qdfp rt slot-pid))))))
                               (let-values (((swp prs) (%live-swap-pressure)))
-                                (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) 8192 swp prs)
-                                (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog)))
-                                  (when (and pdrv-q (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q)) (wave-gov-quiescent-promote-admissible? #t 0 prs))
-                                    (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4))))
-                              (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                                (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb 8192 %live-swap-pressure)))))))))))))))
+                                (let ((af (%live-arena-floor-mb)))
+                                  (%feat idwr-span-stream upgrade-arena-locked! st 0 (%live-avail-ram-mb) af swp prs)
+                                  (let ((pdrv-q (pre-wired-expert-slab-driver-for-prog prog))
+                                        (ap     (active-idwr-runtime-module-plan)))
+                                    (when (and pdrv-q
+                                               (not (pre-wired-expert-slab-driver-inram-strided? pdrv-q))
+                                               (or (not ap) (idwr-plan-legacy-slab-reconcile? ap))
+                                               (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                      (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
+                                  (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
+                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure)))))))))))))))))
               (finally (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal

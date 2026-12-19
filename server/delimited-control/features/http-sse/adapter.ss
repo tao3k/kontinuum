@@ -6,13 +6,25 @@
 ;;; (`server/delimited-control/features/http-sse/adapter.ss`).
 ;;;
 ;;; Architectural Responsibility Boundary:
-;;;   Keeps `server/delimited-control/http-sse.ss` pure HTTP/SSE server transport
-;;;   and dispatch (ZERO direct `:tao3k/kontinuum/runtime/*` imports across all
-;;;   five HTTP server core modules). All thin runtime bridges — `EpistemicEngine.`
-;;;   POO base inheritance, C/runtime admission verdicts, and remote full-warm RPC —
-;;;   are isolated cleanly inside this feature module.
+;;;   Keeps `server/delimited-control/http-sse.ss` and `server/delimited-control/serve.ss`
+;;;   pure HTTP/SSE server transport, entrypoint, and dispatch (ZERO direct
+;;;   `:tao3k/kontinuum/runtime/*` imports across all eight HTTP server core modules).
+;;;   All thin runtime bridges — `EpistemicEngine.` POO base inheritance, runtime
+;;;   admission verdicts, remote full-warm RPC, dynamic-config bootstrap, worker-pipe
+;;;   arm byte, and lazy GGUF tokenizer lifecycle — are isolated cleanly inside this
+;;;   feature module.
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
+        (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
+                 atomic-box-get-or-init! atomic-box-take!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 bootstrap-serve-dynamic-config! active-serve-model-profile-ids)
+        (only-in :tao3k/kontinuum/runtime/residency/features/prompt-prefix-cache/prefix-lifecycle
+                 +worker-pipe-arm-byte+)
+        :tao3k/kontinuum/runtime/wavefront/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc-client
@@ -26,7 +38,11 @@
   idwr-http-tool-loop-admitted?
   idwr-http-resilient-search-admitted?
   idwr-http-chat-resilience-admitted?
-  delimited-http-warm-remote-model!)
+  delimited-http-warm-remote-model!
+  +delimited-serve-worker-pipe-arm-byte+
+  delimited-serve-bootstrap-dynamic-config!
+  delimited-serve-active-model-profile-ids
+  delimited-serve-make-lazy-gguf-tokenizer)
 
 (.def (IdwrOpenAiSseGatewayBase. self [EpistemicEngine.])
   engine-id: 'idwr-openai-sse-gateway
@@ -68,3 +84,27 @@
 
 (def (delimited-http-warm-remote-model! client slot)
   (remote-moe-full-warm! client slot))
+
+(def +delimited-serve-worker-pipe-arm-byte+ +worker-pipe-arm-byte+)
+
+(def (delimited-serve-bootstrap-dynamic-config! config-dir)
+  (bootstrap-serve-dynamic-config! config-dir))
+
+(def (delimited-serve-active-model-profile-ids)
+  (active-serve-model-profile-ids))
+
+(def (delimited-serve-make-lazy-gguf-tokenizer path)
+  (let ((tok-box (make-atomic-box #f)))
+    (values
+      (lambda ()
+        (atomic-box-get-or-init!
+          tok-box
+          (lambda ()
+            (unless (and (string? path) (host-storage-file-exists? path))
+              (error "delimited-serve: lazy tokenizer GGUF unavailable" path))
+            (open-gguf-bpe-tokenizer path))
+          gguf-tok-close!))
+      (lambda ()
+        (let ((t (atomic-box-take! tok-box)))
+          (when t
+            (gguf-tok-close! t)))))))

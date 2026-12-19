@@ -405,7 +405,7 @@ class ManagedServer:
         if use_dev:
             if self.toolchain_home is None:
                 raise FileNotFoundError(
-                    f"Missing AOT binary `{self.serve_bin}` and Actor-Fanout `gxi` (run `just build-serve-libs`)"
+                    f"Missing AOT binary `{self.serve_bin}` and Actor-Fanout `gxi` (run `just build`)"
                 )
             gxi = str(self.toolchain_home / "bin" / "gxi")
             cmd = [
@@ -420,7 +420,7 @@ class ManagedServer:
 
         if not self.serve_bin.is_file():
             raise FileNotFoundError(
-                f"Missing server binary: {self.serve_bin} (run `just build-serve` or `just build-serve-libs`)"
+                f"Missing server binary: {self.serve_bin} (run `just build-serve` or `just build`)"
             )
         label = f"{model_rel} [aot, backend={self.env.get('KONTINUUM_BACKEND')}, spec={self.env.get('KONTINUUM_SELF_SPEC')}]"
         if self.serve_bin.name == "kontinuum":
@@ -988,6 +988,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--serve-bin", default=None, help=f"Path to unified `kontinuum` binary (default: {DEFAULT_SERVE_BIN})")
     p.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help=f"Dynamic config directory maintained for `kontinuum` (default: {DEFAULT_CONFIG_DIR})")
     p.add_argument("--serve-dev", action="store_true", help="Force Actor-Fanout `gxi` dev mode (server/http-plane/kontinuum.ss)")
+    p.add_argument("--no-warm", action="store_true", help="Skip /v1/models/warm before single-turn --prompt benchmark (cold-start test)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
     p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
@@ -1064,6 +1065,21 @@ def run_chat_session(
     if args.prompt is not None:
         if is_idwr and args.completions:
             print("[note] IDWR SSE gateway serves /v1/chat/completions; ignoring --completions", file=sys.stderr)
+        if is_idwr and not getattr(args, "no_warm", False) and model:
+            t_w0 = time.perf_counter()
+            try:
+                wbody = json.dumps({"model": model}).encode("utf-8")
+                wreq = urllib.request.Request(
+                    f"{base_url.rstrip('/')}/models/warm",
+                    data=wbody,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(wreq, timeout=180) as _wresp:
+                    _wresp.read()
+                print(f"[warm] model={model} ready in {time.perf_counter() - t_w0:.2f}s", flush=True)
+            except Exception as _wexc:
+                print(f"[warm deferred: {_wexc}]", file=sys.stderr, flush=True)
         messages.append({"role": "user", "content": args.prompt})
         reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
             client,

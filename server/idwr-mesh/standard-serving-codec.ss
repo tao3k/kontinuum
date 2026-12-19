@@ -31,8 +31,8 @@
         standard-protocol-validate-response-request
         standard-serving-codec-sealed?)
 
-(import (only-in :tao3k/kontinuum/runtime/config/cli-bridge
-                 active-serve-default-model-id)
+(import (only-in :tao3k/kontinuum/server/idwr-mesh/features/gateway-state-bridge/adapter
+                 gateway-bridge-default-model-id)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -139,7 +139,7 @@
 ;; Resolve active default model identifier lock-free from the mounted POO
 ;; `ModelCatalog` dynamic config snapshot.
 (def (standard-default-model-id)
-  (let ((mid (active-serve-default-model-id "")))
+  (let ((mid (gateway-bridge-default-model-id "")))
     (if (and (string? mid) (fx> (string-length mid) 0))
       mid
       "qwen4-35b-a3b")))
