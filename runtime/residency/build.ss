@@ -399,6 +399,7 @@
         "features/idwr-span-stream/interface"
         "features/idwr-mesh/worker-acceleration-telemetry"
         "features/idwr-mesh/full-rt-rpc-client"
+        "features/idwr-mesh/runtime-module-graph"
         "features/idwr-mesh/full-rt-feature-assembly"
         "features/idwr-mesh/wave-session-runner"
         "features/idwr-mesh/full-rt-rpc"

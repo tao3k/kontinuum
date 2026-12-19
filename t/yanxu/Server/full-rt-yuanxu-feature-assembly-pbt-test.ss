@@ -36,12 +36,15 @@
           (check (feature-assembly-enabled? FullRtWorkerFeatures. slot) => #t)
           (check (.slot? FullRtWorkerFeatures. slot) => #t))
         '(idwr-context-folding idwr-tape-prewarm idwr-natural-fork
-          idwr-nodecode-collapse idwr-span-stream think-oopp jacobi-lookahead))
+          idwr-nodecode-collapse idwr-span-stream think-oopp jacobi-lookahead
+          dynamical-stability cjk-stability))
+      (check (object? (.@ FullRtWorkerFeatures. module-graph)) => #t)
       (let ((host (make-full-rt-direct-host '())))
         (check (eq? (.@ host features) FullRtWorkerFeatures.) => #t)
         (check (equal? (.@ host enabled-features)
                        '(idwr-context-folding idwr-tape-prewarm idwr-natural-fork
-                         idwr-nodecode-collapse idwr-span-stream think-oopp jacobi-lookahead))
+                         idwr-nodecode-collapse idwr-span-stream think-oopp jacobi-lookahead
+                         dynamical-stability cjk-stability))
                => #t)))
 
     (test-case "FA-2: NixOS-style enable?: #f cleanly omits disabled Yuanxu feature"
@@ -94,7 +97,8 @@
         (check (hash-table? ht) => #t)
         (check (equal? (hash-get ht "yuanxu_features")
                        '("idwr-context-folding" "idwr-tape-prewarm" "idwr-natural-fork"
-                         "idwr-nodecode-collapse" "idwr-span-stream" "think-oopp" "jacobi-lookahead"))
+                         "idwr-nodecode-collapse" "idwr-span-stream" "think-oopp" "jacobi-lookahead"
+                         "dynamical-stability" "cjk-stability"))
                => #t)))
 
     (test-case "FA-5: Cross-feature cohesion exports & wave_session telemetry"

@@ -883,4 +883,172 @@ theorem inram_indcache_recurrent_key_and_save_flag_sound (nops : Nat) :
   refine ⟨by simp [inramRecurrentSaveFlag], by simp [inramRecurrentSaveFlag],
           by native_decide, by native_decide, by native_decide⟩
 
+-- ============================================================================
+-- 30. Round-6: NixOS-Style Declarative Feature Module Composition & Priority Lattice
+-- ============================================================================
+
+/-- NixOS option priority lattice: `default (0) < derived (1) < explicit (2) < force (3)`. -/
+def mergeOptionPrioVal (p1 v1 p2 v2 : Nat) : Option (Nat × Nat) :=
+  if p1 > p2 then some (p1, v1)
+  else if p2 > p1 then some (p2, v2)
+  else if v1 == v2 then some (p1, v1)
+  else none
+
+/-- Declarative feature module graph soundness:
+    every enabled module's required dependencies are enabled, no two conflicting
+    modules are simultaneously enabled, and In-RAM strided forbids legacy Over-RAM slab reconcile. -/
+def featureModuleGraphAdmissible
+    (inram oopp prewarm ics jacobi mtp dflash legacySlab : Bool)
+    (warmPrimeB prefillCap moeTmpCap availMib mtpMinMib : Nat)
+    (prewarmCompacted : Bool) : Bool :=
+  -- Dependency closure: prewarm & jacobi rely on core pipeline; mtp/dflash require jacobi
+  (!mtp || jacobi) &&
+  (!dflash || jacobi) &&
+  -- Mutual exclusion: native blk.40 MTP conflicts with DFlash; In-RAM conflicts with legacy Over-RAM slab
+  !(mtp && dflash) &&
+  !(inram && legacySlab) &&
+  -- Coupled 4K/8K prewarm closure: In-RAM + OOPP + Prewarm must prime > tailLen(256) and prewarm comp?=#t
+  (!(inram && oopp && prewarm) || (warmPrimeB > 256 && prewarmCompacted)) &&
+  -- Bounded scratch vs super-wave prefill cap (and ICS ring floor)
+  (moeTmpCap ≤ 1024) &&
+  (prefillCap ≤ 2048) &&
+  (!ics || prefillCap ≥ 64) &&
+  -- Shared-mmap MTP UMA headroom
+  (!mtp || (availMib ≥ mtpMinMib && mtpMinMib ≥ 4096))
+
+theorem nixos_feature_module_priority_lattice_sound (p1 v1 p2 v2 : Nat) :
+    (p2 > p1 → mergeOptionPrioVal p1 v1 p2 v2 = some (p2, v2)) ∧
+    (p1 = p2 → v1 = v2 → mergeOptionPrioVal p1 v1 p2 v2 = some (p1, v1)) ∧
+    (p1 = p2 → v1 ≠ v2 → mergeOptionPrioVal p1 v1 p2 v2 = none) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hgt
+    have hnot : ¬ (p1 > p2) := by omega
+    simp [mergeOptionPrioVal, hnot, hgt]
+  · intro hp hv
+    subst hp; subst hv
+    simp [mergeOptionPrioVal]
+  · intro hp hne
+    subst hp
+    have hbeq : (v1 == v2) = false := beq_false_of_ne hne
+    simp [mergeOptionPrioVal, hbeq]
+
+-- ============================================================================
+-- 31. Round-6: 4K/8K Prewarm & `ooppCompacted` Inversion Closure
+-- ============================================================================
+
+def derivedWarmPrimeBatch (inramStrided ooppEnabled : Bool) (minGgBatch : Nat) : Nat :=
+  if inramStrided && ooppEnabled then max 320 minGgBatch
+  else if inramStrided then max 64 minGgBatch
+  else 4
+
+def derivedPrewarmOoppCompacted (inramStrided ooppEnabled : Bool) : Bool :=
+  inramStrided && ooppEnabled
+
+def derivedInramPrefillChunkCap (inramStrided ooppEnabled : Bool) (pressureLevel defaultCap : Nat) : Nat :=
+  if inramStrided then
+    if pressureLevel ≤ 1 then
+      if ooppEnabled then 2048 else 1024
+    else 64
+  else
+    if pressureLevel == 0 then defaultCap else 64
+
+def derivedPrewarmMoeTmpBatch (inramStrided : Bool) (prefillCap legacyCap : Nat) : Nat :=
+  if inramStrided then max legacyCap (min 1024 prefillCap)
+  else legacyCap
+
+theorem oopp_4k_8k_prewarm_closure_sound (minGgBatch prefillCap legacyCap defaultCap : Nat) :
+    derivedWarmPrimeBatch true true minGgBatch > 256 ∧
+    derivedPrewarmOoppCompacted true true = true ∧
+    derivedInramPrefillChunkCap true true 0 defaultCap = 2048 ∧
+    derivedInramPrefillChunkCap true true 1 defaultCap = 2048 ∧
+    derivedInramPrefillChunkCap true true 2 defaultCap = 64 ∧
+    derivedInramPrefillChunkCap true false 0 defaultCap = 1024 ∧
+    (legacyCap ≤ 1024 → derivedPrewarmMoeTmpBatch true prefillCap legacyCap ≤ 1024) := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, rfl, ?_⟩
+  · simp only [derivedWarmPrimeBatch, Bool.and_self, ite_true]; omega
+  · intro hleg
+    simp only [derivedPrewarmMoeTmpBatch, ite_true]; omega
+
+-- ============================================================================
+-- 32. Round-6: Shared-Mmap Native `blk.40` MTP Admission & Drafter Exclusivity
+-- ============================================================================
+
+def sharedMmapMtpMinAvailMib : Nat := 4096
+
+def resolveAuxiliaryDrafterKind (hasNextnMtp hasDflashCkpt : Bool) (availMib minAvailMib : Nat) : Nat :=
+  -- 2 = native-blk40-mtp, 1 = dflash-speculation, 0 = none
+  if hasNextnMtp && availMib ≥ minAvailMib && minAvailMib ≥ sharedMmapMtpMinAvailMib then 2
+  else if hasDflashCkpt then 1
+  else 0
+
+theorem shared_mmap_native_mtp_admission_sound (hasDflashCkpt : Bool) (availMib minAvailMib : Nat) :
+    (resolveAuxiliaryDrafterKind true hasDflashCkpt availMib minAvailMib = 2 →
+      availMib ≥ sharedMmapMtpMinAvailMib) ∧
+    (resolveAuxiliaryDrafterKind true true 10000 4096 = 2) ∧
+    (resolveAuxiliaryDrafterKind false true 10000 4096 = 1) ∧
+    (resolveAuxiliaryDrafterKind true false 2048 4096 = 0) := by
+  refine ⟨?_, by native_decide, by native_decide, by native_decide⟩
+  intro h
+  unfold resolveAuxiliaryDrafterKind at h
+  by_cases hcond : (true && decide (availMib ≥ minAvailMib) && decide (minAvailMib ≥ sharedMmapMtpMinAvailMib)) = true
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+    omega
+  · have hf : (true && decide (availMib ≥ minAvailMib) && decide (minAvailMib ≥ sharedMmapMtpMinAvailMib)) = false :=
+      Bool.eq_false_iff.mpr hcond
+    simp only [hf, Bool.false_eq_true, ↓reduceIte] at h
+    cases hasDflashCkpt <;> simp at h
+
+/-- `[RED-NEG-PRDV-31A..34A]`: Concrete Round-6 adversarial counterexamples refuted. -/
+theorem red_neg_prdv_round6_refuted :
+    -- RED-NEG-PRDV-31A: equal-priority conflicting option fails closed; missing dependency rejected
+    mergeOptionPrioVal 1 1024 1 2048 = none ∧
+    mergeOptionPrioVal 0 512 1 2048 = some (1, 2048) ∧
+    featureModuleGraphAdmissible true true true true false true false false 320 2048 1024 10000 4096 true = false ∧
+    -- RED-NEG-PRDV-32A: B=64 prime or comp?=#f prewarm rejected when In-RAM + OOPP enabled
+    featureModuleGraphAdmissible true true true true true false true false 64 2048 1024 10000 4096 false = false ∧
+    featureModuleGraphAdmissible true true true true true false true false 320 2048 1024 10000 4096 true = true ∧
+    -- RED-NEG-PRDV-33A: moeTmpCap > 1024 rejected while prefillCap = 2048 with moeTmpCap = 1024 admitted
+    featureModuleGraphAdmissible true true true true true false true false 320 2048 2048 10000 4096 true = false ∧
+    -- RED-NEG-PRDV-34A: simultaneous MTP + DFlash or low-UMA MTP rejected; Qwen4 MTP @ 10 GiB admitted
+    featureModuleGraphAdmissible true true true true true true true false 320 2048 1024 10000 4096 true = false ∧
+    featureModuleGraphAdmissible true true true true true true false false 320 2048 1024 2048 4096 true = false ∧
+    featureModuleGraphAdmissible true true true true true true false false 320 2048 1024 10000 4096 true = true := by
+  native_decide
+
+-- ============================================================================
+-- 33. Round-6 Silicon Reflection: Decoupled Per-Tensor `bit-62` MMap MTP & Anti-Sliver Tail Split
+-- ============================================================================
+
+/-- Decoupled `bit-62` per-tensor zero-copy MMap slice binding (`gpu-prog-bind-file-slice!`):
+    maps strictly the `~22` MTP tensors (`sliceSumMib`) instead of registering the whole
+    multi-shard GGUF (`wholeFileMib`, e.g., 34 GiB including 14 GiB cold PLE) into `MTLResidencySet`. -/
+def mtpResidencyWiredMib (sliceIsolatedMmap : Bool) (wholeFileMib mtpSliceMib : Nat) : Nat :=
+  if sliceIsolatedMmap then mtpSliceMib else wholeFileMib
+
+def decoupledMtpAdmissible (sliceIsolatedMmap : Bool) (availMib kvScratchMib : Nat) : Bool :=
+  sliceIsolatedMmap && availMib ≥ kvScratchMib
+
+/-- Avoid splitting `1025..1280` into a tiny `1..256`-token sliver + `1024` tail wave
+    (which wastes an entire extra 30-layer full-weight forward pass = ~600-800 ms). -/
+def ooppTailSplitWaves (lastChunk : Nat) : Nat :=
+  if lastChunk > 1280 then 2 else 1
+
+def ooppTailSplitLeadingSliver (lastChunk : Nat) : Nat :=
+  if lastChunk > 1280 then lastChunk - 1024 else lastChunk
+
+theorem silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound (lastChunk : Nat) :
+    mtpResidencyWiredMib true 34816 512 = 512 ∧
+    mtpResidencyWiredMib false 34816 512 = 34816 ∧
+    decoupledMtpAdmissible true 2048 256 = true ∧
+    decoupledMtpAdmissible false 14000 256 = false ∧
+    (lastChunk ≤ 1280 → ooppTailSplitWaves lastChunk = 1) ∧
+    (lastChunk > 1280 → ooppTailSplitLeadingSliver lastChunk > 256) := by
+  refine ⟨by native_decide, by native_decide, by native_decide, by native_decide, ?_, ?_⟩
+  · intro hle
+    have hnot : ¬ (lastChunk > 1280) := by omega
+    simp [ooppTailSplitWaves, hnot]
+  · intro hgt
+    simp only [ooppTailSplitLeadingSliver, hgt, ite_true]
+    omega
+
 end Kontinuum.Wavefront.PrefillRooflineAndDecodeVelocity

@@ -26,6 +26,8 @@
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-inram-strided?)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  shannon-bpat-inram-prefill-chunk-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+                 oopp-prefill-enabled?)
         "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "../idwr-context-folding/context-folding.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
@@ -349,9 +351,12 @@
                          (bp      (residency-wave-budget-pressure budget))
                          (prs-lv  (cond ((eq? bp 'nominal) 0) ((eq? bp 'critical) 2) (else 1)))
                          (eff-nom (if inram? (fx<= prs-lv 1) nominal?))
-                         (hi-cap  (shannon-bpat-inram-prefill-chunk-cap inram? prs-lv (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum))))
+                         (hi-cap  (shannon-bpat-inram-prefill-chunk-cap inram? prs-lv (:- (.@ ChatWaveConvergenceSpec. prefill-chunk-cap-prewired) :fixnum) (and (oopp-prefill-enabled?) #t)))
+                         (eff-cap (if inram?
+                                    (if eff-nom (fxmax 64 (fxmin hi-cap (fxmax 64 n-pids))) 64)
+                                    (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap))))
                   (with-prefill-chunk-cap
-                    (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap)
+                    eff-cap
                     (lambda ()
                       (let ((pool (model-session-gdn-pool rt)))
                         (slot-spine-slab-ledger-maybe-spill-branch!

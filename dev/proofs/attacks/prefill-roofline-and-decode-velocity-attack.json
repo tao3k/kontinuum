@@ -206,6 +206,42 @@
       "target": "runtime/wavefront/pre-wired-inram-strided.ss",
       "theorem": "inram_indcache_recurrent_key_and_save_flag_sound",
       "description": "Omitting (save-recur-in?, gdn-readonly, last-plan-linear?) from %ir-cache-key and passing hardcoded 0 to gpu-prog-submit-tape! causes recurrent GDN speculative readonly-verify tapes (gdn-ro=1) to alias onto commit tapes (gdn-ro=0) and skips saving pre-wave GDN state S, corrupting Qwen4-35B output under multi-token speculation; partitioning ind-cache by all 3 recurrent/linear flags and forwarding save-recur-in restores 0-ULP GDN exactness."
+    },
+    {
+      "id": "RED-NEG-PRDV-31A",
+      "target": "std/protocols/syntax.ss",
+      "theorem": "nixos_feature_module_priority_lattice_sound",
+      "description": "Flat feature assemblies lacking declarative requires/conflicts/option-priority resolution allow mutually conflicting runtime features to co-activate or silently overwrite shared options; enforcing a strict NixOS option priority lattice (default < derived < explicit < force) with fail-closed equal-priority conflict detection and dependency closure prevents silent misconfiguration."
+    },
+    {
+      "id": "RED-NEG-PRDV-32A",
+      "target": "runtime/residency/features/idwr-tape-prewarm/tape-prewarm.ss",
+      "theorem": "oopp_4k_8k_prewarm_closure_sound",
+      "description": "Running /warm with B=64 <= tailLen(256) and comp?=#f only leaves OOPP pyramidal compaction PSOs and comp?=#t decode tapes cold until Turn-1 4K, causing 167-170 cold misses and inverting 4K TTFT > 8K TTFT; coupling idwr-tape-prewarm with inram-strided and oopp-prefill forces B=320 OOPP warm-prime and comp?=#t tape prewarming."
+    },
+    {
+      "id": "RED-NEG-PRDV-33A",
+      "target": "runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy.ss",
+      "theorem": "oopp_4k_8k_prewarm_closure_sound",
+      "description": "Hardcoding prefill chunk cap to 1024 under In-RAM + OOPP leaves 9-14% raw 4K/8K prefill throughput unrealized, while inflating moe-tmp-buf to B=2048 bloats scratch to 176 MiB; decoupling prefill token batch cap (2048) from bounded moe-tmp scratch (<= 1024) unlocks 1,749-1,867 tok/s raw 4K/8K prefill within UMA bounds."
+    },
+    {
+      "id": "RED-NEG-PRDV-34A",
+      "target": "runtime/residency/features/idwr-mesh/runtime-module-graph.ss",
+      "theorem": "shared_mmap_native_mtp_admission_sound",
+      "description": "Uncoordinated aux drafters risk running native MTP and DFlash simultaneously; declarative module coupling enforces strict mutual exclusion between native MTP and DFlash while bounding MTP headroom."
+    },
+    {
+      "id": "RED-NEG-PRDV-35A",
+      "target": "models/mtl-graph/compiler.ss",
+      "theorem": "silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound",
+      "description": "Resetting current-gpu-prog-bind-weight-hook to #f inside %compile-hc-mtp-graph! falls back to non-bit-62 whole-file mmap chunking in metal_device_actuator.m, registering all 34 GiB of Qwen4-35B (including 14 GiB cold PLE tensors) into mg's MTLResidencySet and causing +4.85 GiB swap thrash; binding every MTP tensor via bit-62 per-tensor zero-copy slice (gpu-prog-bind-file-slice!) decouples MTP residency strictly to its ~22 active tensors with zero whole-file wiring."
+    },
+    {
+      "id": "RED-NEG-PRDV-36A",
+      "target": "runtime/wavefront/oopp-wave-planner.ss",
+      "theorem": "silicon_reflection_decoupled_mmap_mtp_and_antisliver_sound",
+      "description": "Splitting tail chunks > 1024 (such as 1081 folded ICS tokens) into (57, 1024) wastes an entire extra 30-layer GPU forward pass (~600-800 ms) on a 57-token sliver, while prewarming comp?=#t only at pos0=0 leaves pos0=1088 Split-K decode tapes cold (201 misses on Turn-1 4K); raising tail split threshold to 1280 and prewarming comp?=#t across pos0 in {0, 256, 1088} eliminates both bottlenecks."
     }
   ]
 }

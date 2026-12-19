@@ -25,9 +25,12 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+        :tao3k/kontinuum/std/protocols/syntax
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-tape-prewarm/tape-prewarm
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding
-        :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork)
+        :tao3k/kontinuum/runtime/residency/features/idwr-natural-fork/natural-fork
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph)
 
 (export prefill-roofline-and-decode-velocity-pbt-test)
 
@@ -251,4 +254,67 @@
       ;; 5. Recurrent GDN `ind-cache` save_recur_in propagation (`RED-NEG-PRDV-30A`)
       (check (inram-recurrent-save-flag #t 520 520) => 1)
       (check (inram-recurrent-save-flag #f 520 520) => 0)
-      (check (inram-recurrent-save-flag #t 400 520) => 0))))
+      (check (inram-recurrent-save-flag #t 400 520) => 0))
+
+    (test-case "Round-6: NixOS-style feature module graph, 4K/8K OOPP prewarm closure, & shared-mmap MTP exclusivity"
+      ;; 1. Priority lattice merge & equal-priority fail-closed conflict (`RED-NEG-PRDV-31A`)
+      (let-values (((ok? mp mv) (feature-option-merge-prio +feature-opt-prio-default+ 512 +feature-opt-prio-derived+ 2048)))
+        (check ok? => #t) (check mp => +feature-opt-prio-derived+) (check mv => 2048))
+      (let-values (((ok? _p _v) (feature-option-merge-prio +feature-opt-prio-derived+ 1024 +feature-opt-prio-derived+ 2048)))
+        (check ok? => #f))
+      ;; Missing dependency & conflicting enabled modules rejected fail-closed
+      (let-values (((ok1? p1)
+                    (eval-feature-module-graph
+                      (list (make-feature-module-spec 'a #t '(b) '() '() '())
+                            (make-feature-module-spec 'b #f '() '() '() '())))))
+        (check ok1? => #f)
+        (check (car (feature-module-plan-error-reason p1)) => 'missing-required-module))
+      (let-values (((ok2? p2)
+                    (eval-feature-module-graph
+                      (list (make-feature-module-spec 'mtp #t '() '(dflash) '() '())
+                            (make-feature-module-spec 'dflash #t '() '(mtp) '() '())))))
+        (check ok2? => #f)
+        (check (car (feature-module-plan-error-reason p2)) => 'conflicting-modules-enabled))
+      ;; 2. 4K/8K OOPP + In-RAM prewarm closure (`RED-NEG-PRDV-32A` & `RED-NEG-PRDV-33A`)
+      (let ((gemma-plan (resolve-idwr-runtime-module-plan
+                          inram-strided?: #t oopp-enabled?: #t
+                          has-nextn-mtp?: #f has-dflash-ckpt?: #t
+                          avail-ram-mib: 10000 pressure-level: 0 abliterated?: #t)))
+        (check (feature-module-plan-assertions-ok? gemma-plan) => #t)
+        (check (idwr-plan-warm-prime-batch gemma-plan) => 320)
+        (check (idwr-plan-prewarm-oopp-compacted? gemma-plan) => #t)
+        (check (idwr-plan-prefill-chunk-cap gemma-plan) => 2048)
+        (check (idwr-plan-prewarm-moe-tmp-batch gemma-plan) => 1024)
+        (check (idwr-plan-legacy-slab-reconcile? gemma-plan) => #f)
+        (check (idwr-plan-decode-cert-floor-rank gemma-plan) => 0)
+        (check (idwr-plan-aux-drafter-kind gemma-plan) => 'dflash-speculation)
+        (check (feature-module-plan-enabled? gemma-plan 'dynamical-stability) => #t))
+      ;; 3. Decoupled `bit-62` per-tensor MMap native blk.40 MTP admission & mutual exclusion (`RED-NEG-PRDV-34A..35A`)
+      (let ((qwen-plan (resolve-idwr-runtime-module-plan
+                         inram-strided?: #t oopp-enabled?: #t
+                         has-nextn-mtp?: #t has-dflash-ckpt?: #t mtp-slice-mmap?: #t
+                         avail-ram-mib: 2048 swap-used-mib: 8100 pressure-level: 0 abliterated?: #t)))
+        (check (feature-module-plan-assertions-ok? qwen-plan) => #t)
+        (check (idwr-plan-aux-drafter-kind qwen-plan) => 'native-blk40-mtp)
+        (check (feature-module-plan-enabled? qwen-plan 'native-blk40-mtp) => #t)
+        (check (feature-module-plan-enabled? qwen-plan 'dflash-speculation) => #f)
+        (check (idwr-plan-mtp-min-avail-mib qwen-plan) => 256))
+      ;; Unisolated whole-file mmap MTP (`mtp-slice-mmap? = #f`) or critical pressure fails closed (`RED-NEG-PRDV-35A`)
+      (let ((no-slice (resolve-idwr-runtime-module-plan
+                        inram-strided?: #t oopp-enabled?: #t
+                        has-nextn-mtp?: #t has-dflash-ckpt?: #f mtp-slice-mmap?: #f
+                        avail-ram-mib: 14000 pressure-level: 0)))
+        (check (idwr-plan-aux-drafter-kind no-slice) => 'none)
+        (check (feature-module-plan-enabled? no-slice 'native-blk40-mtp) => #f)
+        (check (idwr-plan-mtp-min-avail-mib no-slice) => 24576))
+      ;; 4. Anti-sliver OOPP tail split (`RED-NEG-PRDV-36A`): 1081 folded ICS tokens stay in 1 wave!
+      (check (oopp-split-tail-chunks '(1081)) => '(1081))
+      (check (oopp-split-tail-chunks '(1280)) => '(1280))
+      (check (oopp-split-tail-chunks '(1536)) => '(512 1024))
+      ;; 5. Pure helper parity: `inram-warm-prime-batch` and `shannon-bpat-inram-prefill-chunk-cap`
+      (check (inram-warm-prime-batch #t 8 #t) => 320)
+      (check (inram-warm-prime-batch #t 8 #f) => 64)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512 #t) => 2048)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 1 512 #t) => 2048)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 2 512 #t) => 64)
+      (check (shannon-bpat-inram-prefill-chunk-cap #t 0 512 #f) => 1024))))

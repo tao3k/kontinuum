@@ -35,6 +35,17 @@
         apply-yuanxu-feature
         feature-assembly-enabled?
         feature-assembly-enabled-list
+        +feature-opt-prio-default+
+        +feature-opt-prio-derived+
+        +feature-opt-prio-explicit+
+        +feature-opt-prio-force+
+        (struct-out feature-module-spec)
+        (struct-out feature-module-plan)
+        feature-option-merge-prio
+        eval-feature-module-graph
+        eval-feature-module-graph!
+        feature-module-plan-enabled?
+        feature-module-plan-option
         protocol-pipeline-short-circuit
         protocol-pipeline-reject
         protocol-pipeline-result-tag
@@ -233,6 +244,153 @@
        (object? host)
        (.slot? host slot-name)
        #t))
+
+;; -------------------------------------------------------------------------
+;; 5. NixOS-Style Declarative Feature Module Graph & Priority Option Lattice
+;; -------------------------------------------------------------------------
+;;
+;; Universal, domain-agnostic module-composition algebra bound 1-to-1 with
+;; `nixos_feature_module_priority_lattice_sound` (`default < derived < explicit < force`):
+;;   - Every module declares `(id enable? requires conflicts options assertions)`.
+;;   - `eval-feature-module-graph` verifies duplicate-ID rejection, `requires`
+;;     transitive closure, `conflicts` mutual exclusion, deterministic priority-
+;;     lattice option merging (failing closed on equal-priority unequal values),
+;;     and post-convergence cross-module `assertions`.
+(def +feature-opt-prio-default+  0)
+(def +feature-opt-prio-derived+  1)
+(def +feature-opt-prio-explicit+ 2)
+(def +feature-opt-prio-force+    3)
+
+(defstruct feature-module-spec
+  ((id         : :symbol)
+   (enable?    : :boolean)
+   (requires   : :list)   ;; list of symbol module ids
+   (conflicts  : :list)   ;; list of symbol module ids
+   (options    : :list)   ;; list of `(opt-key prio value)`
+   (assertions : :list))  ;; list of `(assert-id pred-fn msg)` where `(pred-fn plan) -> boolean`
+  transparent: #t
+  final: #t)
+
+(defstruct feature-module-plan
+  ((enabled-ids    : :list)
+   (options-ht     : :t)       ;; eq hash-table: opt-key -> `(prio . value)`
+   (assertions-ok? : :boolean)
+   (error-reason   : :t))      ;; `#f` when ok, or structured diagnostic list on fail-closed reject
+  transparent: #t
+  final: #t)
+
+;; Deterministic NixOS option priority merge (1-to-1 with Lean `mergeOptionPrioVal`).
+;; Returns `(values ok? merged-prio merged-val)`. Equal priority with unequal values
+;; fails closed (`ok? = #f`) rather than silently taking last-writer-wins!
+(def (feature-option-merge-prio (p1 : :fixnum) v1 (p2 : :fixnum) v2)
+  (cond
+    ((fx> p1 p2)    (values #t p1 v1))
+    ((fx> p2 p1)    (values #t p2 v2))
+    ((equal? v1 v2) (values #t p1 v1))
+    (else           (values #f p1 v1))))
+
+(def (feature-module-plan-enabled? (plan : feature-module-plan) (mod-id : :symbol)) => :boolean
+  (and (memq mod-id (feature-module-plan-enabled-ids plan)) #t))
+
+(def (feature-module-plan-option (plan : feature-module-plan) (opt-key : :symbol) (fallback #f))
+  (let* ((ht  (feature-module-plan-options-ht plan))
+         (ent (and (hash-table? ht) (hash-get ht opt-key))))
+    (if (pair? ent) (cdr ent) fallback)))
+
+;; Evaluate a list of `feature-module-spec` structs into a converged `feature-module-plan`.
+;; Returns `(values ok? plan)`; any duplicate id, missing dependency, enabled conflict,
+;; equal-priority option collision, or failed assertion returns `ok? = #f` with diagnostic.
+(def (eval-feature-module-graph (modules : :list))
+  (let ((by-id   (make-hash-table-eq))
+        (en-set  (make-hash-table-eq))
+        (en-rev  '())
+        (opts-ht (make-hash-table-eq))
+        (err     #f))
+    ;; 1. Index modules & reject duplicate IDs
+    (let lp ((xs modules))
+      (when (and (pair? xs) (not err))
+        (let ((m (car xs)))
+          (if (not (feature-module-spec? m))
+            (set! err (list 'invalid-module-spec m))
+            (let ((id (feature-module-spec-id (:- m feature-module-spec))))
+              (if (hash-key? by-id id)
+                (set! err (list 'duplicate-module-id id))
+                (begin
+                  (hash-put! by-id id m)
+                  (when (feature-module-spec-enable? (:- m feature-module-spec))
+                    (hash-put! en-set id #t)
+                    (set! en-rev (cons id en-rev)))
+                  (lp (cdr xs)))))))))
+    ;; 2. Check `requires` closure and `conflicts` mutual exclusion across enabled modules
+    (when (not err)
+      (let lp ((xs modules))
+        (when (and (pair? xs) (not err))
+          (let ((m (:- (car xs) feature-module-spec)))
+            (when (feature-module-spec-enable? m)
+              (let ((id (feature-module-spec-id m)))
+                (for-each
+                  (lambda (req)
+                    (when (and (not err) (not (hash-key? en-set req)))
+                      (set! err (list 'missing-required-module id req))))
+                  (feature-module-spec-requires m))
+                (for-each
+                  (lambda (cfl)
+                    (when (and (not err) (hash-key? en-set cfl))
+                      (set! err (list 'conflicting-modules-enabled id cfl))))
+                  (feature-module-spec-conflicts m)))))
+          (lp (cdr xs)))))
+    ;; 3. Merge enabled modules' options via strict priority lattice
+    (when (not err)
+      (let lp ((xs modules))
+        (when (and (pair? xs) (not err))
+          (let ((m (:- (car xs) feature-module-spec)))
+            (when (feature-module-spec-enable? m)
+              (let ((id (feature-module-spec-id m)))
+                (for-each
+                  (lambda (entry)
+                    (when (not err)
+                      (if (not (and (list? entry) (fx= (length entry) 3)
+                                    (symbol? (car entry)) (fixnum? (cadr entry))))
+                        (set! err (list 'invalid-option-entry id entry))
+                        (let* ((k   (car entry))
+                               (p   (:- (cadr entry) :fixnum))
+                               (v   (caddr entry))
+                               (cur (hash-get opts-ht k)))
+                          (if (not cur)
+                            (hash-put! opts-ht k (cons p v))
+                            (let-values (((ok? mp mv) (feature-option-merge-prio (:- (car cur) :fixnum) (cdr cur) p v)))
+                              (if ok?
+                                (hash-put! opts-ht k (cons mp mv))
+                                (set! err (list 'equal-priority-option-conflict id k p (cdr cur) v)))))))))
+                  (feature-module-spec-options m)))))
+          (lp (cdr xs)))))
+    ;; 4. Evaluate cross-module assertions over the converged plan
+    (let ((plan (make-feature-module-plan (reverse en-rev) opts-ht (not err) err)))
+      (when (not err)
+        (let lp ((xs modules))
+          (when (and (pair? xs) (not err))
+            (let ((m (:- (car xs) feature-module-spec)))
+              (when (feature-module-spec-enable? m)
+                (let ((id (feature-module-spec-id m)))
+                  (for-each
+                    (lambda (asrt)
+                      (when (not err)
+                        (if (not (and (list? asrt) (fx= (length asrt) 3) (procedure? (cadr asrt))))
+                          (set! err (list 'invalid-assertion-spec id asrt))
+                          (unless ((cadr asrt) plan)
+                            (set! err (list 'assertion-failed id (car asrt) (caddr asrt)))))))
+                    (feature-module-spec-assertions m)))))
+            (lp (cdr xs)))))
+      (if err
+        (values #f (make-feature-module-plan (reverse en-rev) opts-ht #f err))
+        (values #t plan)))))
+
+(def (eval-feature-module-graph! (modules : :list)) => feature-module-plan
+  (let-values (((ok? plan) (eval-feature-module-graph modules)))
+    (unless ok?
+      (error "eval-feature-module-graph!: declarative feature graph rejected"
+             (feature-module-plan-error-reason plan)))
+    plan))
 
 (defsyntax (def-feature-assembly stx)
   (syntax-case stx ()

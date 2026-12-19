@@ -28,6 +28,7 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/model-graph-contract
         :tao3k/kontinuum/runtime/wavefront/device-program
+        (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store gguf-mmap-store-tensor-span)
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -39,6 +40,7 @@
 (export
   *mtp-rollout-cap*
   *mtp-force-compile-on-tight-uma*
+  *mtp-shared-mmap-min-avail-mib*
   mtp-uma-compile-admissible?
   compile-model-proto->builder
   compile-model-sparse-residency-controller
@@ -49,6 +51,7 @@
 (def *mtp-shortlist-cap* (make-parameter 4096))
 (def *mtp-rollout-cap* (make-parameter 1))
 (def *mtp-force-compile-on-tight-uma* (make-parameter #f))
+(def *mtp-shared-mmap-min-avail-mib* (make-parameter #f))
 (def +mtp-tight-uma-min-avail-mib+ 24576)
 (def (mtp-uma-compile-admissible? (pre-wired? : :boolean)
                                   (force? : :boolean)
@@ -88,8 +91,17 @@
               (list N CH lr) (list (/ 1.0 (exact->inexact ns))))
     (mg-emit! g +mg-op-hc-up-mix+ (list b-act b-hh b-x) (list w-up) (list H lr ns))))
 
-;; Compile a zero-extra-RAM 1-layer native HC+FullAttn+MoE MTP predictor (e.g. Qwen4 `blk.40`)
-;; sharing the main session's mmapped `store` and compiled Metal PSOs.
+;; Decoupled `bit-62` per-tensor zero-copy MMap slice bind hook for native MTP (`RED-NEG-PRDV-35A`):
+;; maps STRICTLY each active MTP tensor's exact page-aligned byte span (`gpu-prog-bind-file-slice!`),
+;; NEVER triggering whole-file `MTLResidencySet` mapping of the entire 34 GiB multi-shard GGUF!
+(def (%mtp-slice-isolated-bind-hook prog tensor-name)
+  (let-values (((path off gt nb) (gguf-mmap-store-tensor-span (gpu-program-store prog) tensor-name)))
+    (if (or (not path) (<= nb 0))
+      -1
+      (gpu-prog-record-weight-dtype! prog (gpu-prog-bind-file-slice! prog path off nb) gt))))
+
+;; Compile a zero-whole-file-wiring 1-layer native HC+FullAttn+MoE MTP predictor (e.g. Qwen4 `blk.40`)
+;; sharing the main session's mmapped `store` via `bit-62` per-tensor slices and compiled Metal PSOs.
 (def (%compile-hc-mtp-graph! store main-g main-b-h4 mtp-layer max-seq-len
                              H ns hc-lr n-q n-kv hd rot-dim rope-base eps
                              n-experts top-k moe-ffn sh-ffn vocab-size eos-ids)
@@ -100,7 +112,7 @@
                (mg-has-tensor? store (t "nextn.hnorm.weight"))
                (mg-has-tensor? store (t "nextn.hc_head_norm.weight"))
                (mg-has-tensor? store (t "attn_q.weight")))
-      (parameterize ((current-gpu-prog-bind-weight-hook #f))
+      (parameterize ((current-gpu-prog-bind-weight-hook %mtp-slice-isolated-bind-hook))
       (let* ((mg         (gpu-prog-create store max-seq-len))
              (_          (when mg (.call (active-graph-pipeline-profile) .stage-libraries! mg)))
              (CH         (* ns H))
@@ -495,8 +507,11 @@
     (mg-set-output! g b-logits b-out-tok b-out-val vocab-size)
     (let ((all-eos (cons eos-id (.@ proto eos-ids))))
       (when (and (> nextn 0)
-                 (let ((pw?     (and (current-gpu-prog-bind-weight-hook) #t))
-                       (min-mb  (active-headroom-mtp-min-avail-mib)))
+                 (let* ((pw?     (and (current-gpu-prog-bind-weight-hook) #t))
+                        (ov-mb   (*mtp-shared-mmap-min-avail-mib*))
+                        (min-mb  (if (and (fixnum? ov-mb) (fx>= ov-mb 256))
+                                   ov-mb
+                                   (active-headroom-mtp-min-avail-mib))))
                    (mtp-uma-compile-admissible?
                      pw?
                      (*mtp-force-compile-on-tight-uma*)

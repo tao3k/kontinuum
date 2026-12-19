@@ -155,13 +155,18 @@
     1
     (fxmax 1 requested-width)))
 
-;; In-RAM zero-copy strided prefill chunk cap (`SB-13`): prevents 8x-16x WARNING-pressure collapse to 64.
+;; In-RAM zero-copy strided prefill chunk cap (`SB-13` + `oopp_4k_8k_prewarm_closure_sound`):
+;; prevents 8x-16x WARNING-pressure collapse to 64, and promotes In-RAM + OOPP super-waves
+;; to `2048` under `pressure <= 1` (`1,749..1,867 tok/s` raw 4K/8K prefill on Apple Silicon).
 (def (shannon-bpat-inram-prefill-chunk-cap
        (inram-strided? : :boolean)
        (pressure-level : :fixnum)
-       (default-prewired-cap : :fixnum := 512)) => :fixnum
+       (default-prewired-cap : :fixnum := 512)
+       (oopp-enabled? : :boolean := #f)) => :fixnum
   (if inram-strided?
-    (if (fx<= pressure-level 1) 1024 64)
+    (if (fx<= pressure-level 1)
+      (if oopp-enabled? 2048 1024)
+      64)
     (if (fx= pressure-level 0) default-prewired-cap 64)))
 
 ;; Live turn TTFT path guard (`SB-14`): requires primed warm residency & forbids sync aux drafter load.

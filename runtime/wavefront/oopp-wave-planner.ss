@@ -754,15 +754,17 @@
                             (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan)))
                           0)))))))))))))
 
-;; Keep the active tail wave <= 1024 tokens so earlier bulk waves run at B=2048
-;; super-wave throughput while the final question-tail wave retains crisp 25% density.
+;; Keep the active tail wave <= 1280 tokens (`silicon_reflection_swap_mtp_and_antisliver_sound`):
+;; earlier bulk waves run at B=2048 super-wave throughput while `1025..1280`-token prompts
+;; (e.g., 1081 folded ICS tokens) execute in ONE single 1-CB OOPP wave instead of splitting
+;; into a tiny `57`-token sliver + `1024` wave (~600-800 ms saved per turn!).
 (def (oopp-split-tail-chunks chunks)
   (if (null? chunks)
     '()
     (let lp ((xs chunks) (acc '()))
       (if (null? (cdr xs))
         (let ((last-c (car xs)))
-          (if (> last-c 1024)
+          (if (> last-c 1280)
             (reverse (cons 1024 (cons (- last-c 1024) acc)))
             (reverse (cons last-c acc))))
         (lp (cdr xs) (cons (car xs) acc))))))

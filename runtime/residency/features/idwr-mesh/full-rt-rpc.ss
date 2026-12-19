@@ -14,7 +14,9 @@
 ;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
 (import :std/sync/atomic (only-in :tao3k/kontinuum/std/ops/completion-gate with-completion-fifo-gate)
-        (only-in :clan/poo/object .o .@ .call) "full-rt-feature-assembly.ss"
+        (only-in :clan/poo/object .o .@ .call) "full-rt-feature-assembly.ss" "runtime-module-graph.ss"
+        (only-in :tao3k/kontinuum/models/mtl-graph/compiler *mtp-shared-mmap-min-avail-mib*)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl model-session-mtp-draft-fn)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects active-graph-pipeline-profile)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
@@ -65,7 +67,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in "../idwr-tape-prewarm/tape-prewarm.ss" inram-warm-prime-batch)
-        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-post-chunk-hook oopp-prefill-enabled?)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
                  full-rt-worker-ctx full-rt-worker-ctx-rt full-rt-worker-ctx-rt-set!
@@ -196,7 +198,16 @@
              (t2      (host-storage-path-expand "tokenizer.json" gdir))
              (tokp    (cond ((host-storage-file-exists? t1) t1) ((host-storage-file-exists? t2) t2) (else #f)))
              (max-seq (%resolve-session-max-seq))
-             (new-rt  (if tokp (open-model-session gguf max-seq tokp) (open-model-session gguf max-seq))))
+             (open-plan (let-values (((swp prs) (%live-swap-pressure)))
+                          (resolve-idwr-runtime-module-plan
+                            inram-strided?: #t
+                            oopp-enabled?: (and (oopp-prefill-enabled?) #t)
+                            has-nextn-mtp?: #t
+                            avail-ram-mib: (%live-avail-ram-mb)
+                            swap-used-mib: swp
+                            pressure-level: prs)))
+             (new-rt  (parameterize ((*mtp-shared-mmap-min-avail-mib* (idwr-plan-mtp-min-avail-mib open-plan)))
+                        (if tokp (open-model-session gguf max-seq tokp) (open-model-session gguf max-seq)))))
         (unless new-rt (error "open-model-session failed" gguf))
         (set! (full-rt-worker-ctx-rt st) new-rt)
         (set! (full-rt-worker-ctx-active-slot st) slot)
@@ -292,12 +303,23 @@
                 (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
                 (residency-wave-guard-ensure-host-circuit-breaker!)
                 (let* ((rt0   (full-rt-worker-ctx-rt st)) (prog0 (model-session-graph rt0)) (pdrv0 (pre-wired-expert-slab-driver-for-prog prog0))
+                       (inram0? (and pdrv0 (pre-wired-expert-slab-driver-inram-strided? pdrv0) #t))
                        (mname (car (cdr entry))) (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
                        (dfdir (and mprof (model-profile-dflash-dir mprof)))
                        (mroot (path-directory (path-strip-trailing-directory-separator (path-directory gguf))))
-                       (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot)))))
-                  ;; SB-18 + SB-28b: Fault-isolated DFlash warm attachment BEFORE backend C4/prewarm.
-                  (when (and dfp (or (not pdrv0) (pre-wired-expert-slab-driver-inram-strided? pdrv0)))
+                       (dfp   (and dfdir (host-storage-path-expand "model.safetensors" (host-storage-path-expand dfdir mroot))))
+                       (wplan (let-values (((swp0 prs0) (%live-swap-pressure)))
+                                (resolve-idwr-runtime-module-plan
+                                  inram-strided?: (or (not pdrv0) inram0?)
+                                  oopp-enabled?: (and (oopp-prefill-enabled?) #t)
+                                  has-nextn-mtp?: (and (model-session-mtp-draft-fn rt0) #t)
+                                  has-dflash-ckpt?: (and dfp #t)
+                                  avail-ram-mib: (%live-avail-ram-mb)
+                                  swap-used-mib: swp0
+                                  pressure-level: prs0))))
+                  ;; NixOS declarative aux-drafter exclusivity (`shared_mmap_native_mtp_admission_sound`):
+                  ;; attaches DFlash ONLY when the converged module graph selects `'dflash-speculation`.
+                  (when (and dfp (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
                     (%full-rt-rpc-step! "warm-dflash" (lambda ()
                       (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname))))
                   (%ensure-slot-backend-locked! st strat #f
@@ -311,20 +333,30 @@
                              (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; In-RAM 1-CB Grouped-GEMM prime (`inram_prewarm_closure_sound`):
-                           ;; primes `B=64` diverse tokens in `/warm` so ALL 128/256 MoE experts,
-                           ;; Grouped-GEMM PSOs, and Metal ResidencySet fault before Turn-1 live TTFT,
-                           ;; then resets KV + DFlash + tape stats cleanly inside `dynamic-wind`.
+                           ;; Declarative OOPP+In-RAM warm prime (`oopp_4k_8k_prewarm_closure_sound`):
+                           ;; primes `B=320 > tailLen(256)` when OOPP is enabled (else `B=64`) so
+                           ;; OOPP pyramidal compaction PSOs, `B>=128` AMX packed-F16 PSOs, all MoE
+                           ;; experts, and post-OOPP `comp?=#t` decode tape fault during `/warm`
+                           ;; instead of inverting Turn-1 4K TTFT > 8K TTFT!
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                             (%full-rt-rpc-step! "warm-prime64" (lambda ()
+                             (%full-rt-rpc-step! "warm-prime-oopp" (lambda ()
                                (let* ((tenc-w (make-metal-tape-encoder prog))
-                                      (pb     (inram-warm-prime-batch #t 8))
+                                      (pplan  (resolve-idwr-runtime-module-plan
+                                                inram-strided?: #t
+                                                oopp-enabled?: (and (oopp-prefill-enabled?) #t)
+                                                has-nextn-mtp?: (and (model-session-mtp-draft-fn rt) #t)
+                                                avail-ram-mib: (%live-avail-ram-mb)
+                                                pressure-level: prs))
+                                      (pb     (idwr-plan-warm-prime-batch pplan))
                                       (ptoks  (make-s32vector pb 1)))
                                  (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                    (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
                                  (dynamic-wind void
                                    (lambda ()
-                                     (model-session-prefill-delta! rt ptoks pb)
+                                     (parameterize ((current-oopp-post-chunk-hook
+                                                      (full-rt-wave-session-dflash-post-chunk-hook prog)))
+                                       (model-session-prefill-delta! rt ptoks pb))
+                                     (full-rt-wave-session-sync-dflash-prefill! prog 0)
                                      (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f))
                                    (lambda ()
                                      (model-session-reset! rt) (full-rt-wave-session-rollback-dflash! prog 0)

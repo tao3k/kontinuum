@@ -29,15 +29,18 @@
         (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/wavefront-bridge/interface
                    (Feature DynamicalStabilityFeature))
         (rename-in :tao3k/kontinuum/runtime/dynamical-stability/features/cjk-stability/interface
-                   (Feature CjkStabilityFeature)))
+                   (Feature CjkStabilityFeature))
+        "runtime-module-graph.ss")
 
 (export
   FullRtWorkerFeatures.
+  IdwrRuntimeModuleGraph.
   full-rt-enabled-features
   full-rt-feature-enabled?)
 
 (def-feature-assembly FullRtWorkerFeatures.
-  base: (.o (role := 'idwr-full-rt-worker))
+  base: (.o (role := 'idwr-full-rt-worker)
+            (module-graph := IdwrRuntimeModuleGraph.))
   enable:
     ((idwr-context-folding   IdwrContextFoldingFeature   #t)
      (idwr-tape-prewarm      IdwrTapePrewarmFeature      #t)

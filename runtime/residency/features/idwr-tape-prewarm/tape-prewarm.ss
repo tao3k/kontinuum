@@ -30,7 +30,10 @@
                  gpu-program-stage-slot gpu-prog-set-stage-slot! gpu-prog-runtime-bufs
                  gpu-program-last-plan-linear? gpu-program-last-plan-linear?-set!
                  gpu-program-wave-save-recur-in? gpu-program-wave-save-recur-in?-set!
-                 gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!)
+                 gpu-program-wave-gdn-readonly? gpu-program-wave-gdn-readonly?-set!
+                 gpu-prog-oopp-compacted? gpu-prog-set-oopp-compacted!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+                 oopp-prefill-enabled?)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  prefill-audit-exact? set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
@@ -101,10 +104,12 @@
     legacy-cap))
 
 (def (inram-warm-prime-batch (inram-strided? : :boolean)
-                             (min-gg-batch : :fixnum := 8)) => :fixnum
-  (if inram-strided?
-    (fxmax 64 min-gg-batch)
-    4))
+                             (min-gg-batch : :fixnum := 8)
+                             (oopp-enabled? : :boolean := #f)) => :fixnum
+  (cond
+    ((and inram-strided? oopp-enabled?) (fxmax 320 min-gg-batch))
+    (inram-strided?                     (fxmax 64 min-gg-batch))
+    (else                               4)))
 
 (def %slot-prewarm-faults (make-atomic-fxbox 0))
 (def (slot-prewarm-fault-count) => :fixnum
@@ -205,12 +210,13 @@
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-prewired) :fixnum)
                         (:- (.@ WaveExecutionGovernorSpec. prewarm-max-batch-monolithic) :fixnum)))
              (pre-cap (inram-prewarm-batch-cap inram? 1024 leg-cap))
+             (tok-cap (if (and inram? (oopp-prefill-enabled?)) (fxmax 2048 pre-cap) pre-cap))
              (mh      (let ((m (gpu-program-max-moe-h prog))) (if (fx> m 0) m 4096)))
              (need-mt (fx* pre-cap 8 mh 4))
              (lay0    (:- (vector-ref lays 0) pre-wired-slab-layer))
              (cs32    (and (certified-super32-bank? cs32-opt) (:- cs32-opt certified-super32-bank)))
              (ncmp    0))
-        (gpu-prog-ensure-batch-capacity! prog pre-cap)
+        (gpu-prog-ensure-batch-capacity! prog tok-cap)
         (when (fx> need-mt (gpu-program-moe-tmp-bytes prog))
           (let ((old (gpu-program-moe-tmp-buf prog)) (nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
             (set! (gpu-program-moe-tmp-buf prog) nb) (set! (gpu-program-moe-tmp-bytes prog) need-mt)
@@ -257,12 +263,28 @@
                           (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
                         '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
                     '(0 256 1088))
-                  ;; Prefill chunk widths (`lm-last? = #f`) up to `pre-cap` (`64..1024`)
+                  ;; OOPP-compacted (`comp? = #t`) decode/verify closure (`RED-NEG-PRDV-36A`):
+                  ;; prewarm across ALL `pos-h in {0, 256, 1088}` so `pos >= 1024` Split-K
+                  ;; `comp? = #t` decode waves incur ZERO Turn-1 4K cold tape misses!
+                  (when (oopp-prefill-enabled?)
+                    (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                      (dynamic-wind
+                        (lambda () (gpu-prog-set-oopp-compacted! prog #t))
+                        (lambda ()
+                          (for-each
+                            (lambda (pos-h)
+                              (for-each
+                                (lambda (spec)
+                                  (compile-inram-spec! (car spec) (cadr spec) (caddr spec) pos-h))
+                                '((1 #f #t) (1 #t #t) (2 #f #t) (3 #f #t) (4 #f #t) (6 #f #t) (8 #f #t) (12 #f #t) (16 #f #t))))
+                            '(0 256 1088)))
+                        (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))
+                  ;; Prefill chunk widths (`lm-last? = #f`) up to `tok-cap` (`16..2048`)
                   (for-each
                     (lambda (pb)
-                      (when (fx<= pb pre-cap)
+                      (when (fx<= pb tok-cap)
                         (compile-inram-spec! pb #f #f 0)))
-                    '(16 32 64 128 256 512 1024)))
+                    '(16 32 64 128 256 512 1024 2048)))
                 (for-each
                   (lambda (spec)
                     (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))
