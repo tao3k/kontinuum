@@ -144,12 +144,67 @@
 (def (%wptr base (idx : :fixnum) (stride : :fixnum))
   (if (fx= idx 0) base `(+ ,base (int ,(fx* idx stride)))))
 
+;; Zero-copy `nZ(R, C) == zN(C, R)` L1 V-reuse PV K-loop (Lean 4 Theorem 13):
+;; Loads P from L2 `WS_probs` into `l1_a -> l0a_buf` while reusing already-resident
+;; `l1_b` (K_nope viewed as transposed fractal-zN V) directly via `MTE1 -> l0b_buf`
+;; with ZERO HBM `MTE2` reload of V and exact linear `SetFlag`/`WaitFlag` conservation.
+(def (%emit-pv-nz-zn-reuse-kloop L (kt : :fixnum) (br : :fixnum) (hd : :fixnum) (tk : :fixnum)
+                                 p-ws-sym y-out-sym)
+  (let* ((gm-p   (make-checked-npu-tile-desc 'gm  'row-major  br tk 2))
+         (gm-y   (make-checked-npu-tile-desc 'gm  'row-major  br hd 4))
+         (l1-a   (make-checked-npu-tile-desc 'l1  'fractal-nz br tk 2))
+         (l1-v   (make-checked-npu-tile-desc 'l1  'fractal-zn tk hd 2))
+         (l0a-d  (make-checked-npu-tile-desc 'l0a 'fractal-zz br tk 2))
+         (l0b-d  (make-checked-npu-tile-desc 'l0b 'fractal-zn tk hd 2))
+         (l0c-d  (make-checked-npu-tile-desc 'l0c 'fractal-nz br hd 4))
+         (a-b    (fx* br (fx* tk 2)))
+         (v-b    (fx* tk (fx* hd 2)))
+         (y-b    (fx* br (fx* hd 4)))
+         (steps
+           (let lp ((ki 0) (acc '()))
+             (if (fx>= ki kt)
+               (apply append (reverse acc))
+               (let* ((sl    (fxmodulo ki 2))
+                      (init? (fx= ki 0))
+                      (st    (append
+                               (if (fx>= ki 2)
+                                 (list (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_MTE2 sl)) '())
+                               (list (.call L .tile-dma-copy l1-a gm-p 'l1_a p-ws-sym a-b)
+                                     (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 sl)
+                                     (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 sl))
+                               (if (fx>= ki 2)
+                                 (list (.call L .pipe-flag-wait 'PIPE_M 'PIPE_MTE1 sl)) '())
+                               (list (.call L .tile-dma-copy l0a-d l1-a 'l0a_buf 'l1_a a-b)
+                                     ;; Zero-copy nZ->zN L1 alias: reuse `l1_b` directly, 0 MTE2 reload!
+                                     (.call L .tile-dma-copy l0b-d l1-v 'l0b_buf 'l1_b v-b))
+                               (if (fx< (fx+ ki 2) kt)
+                                 (list (.call L .pipe-flag-set 'PIPE_MTE1 'PIPE_MTE2 sl)) '())
+                               (list (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M sl)
+                                     (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M sl)
+                                     (.call L .tile-mma (cons l0c-d 'l0c_acc)
+                                            (cons l0a-d 'l0a_buf) (cons l0b-d 'l0b_buf)
+                                            br tk hd init?))
+                               (if (fx< (fx+ ki 2) kt)
+                                 (list (.call L .pipe-flag-set 'PIPE_M 'PIPE_MTE1 sl)) '()))))
+                 (lp (fx+ ki 1) (cons st acc)))))))
+    (append steps
+            (list (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
+                  (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
+                  (.call L .tile-dma-copy gm-y l0c-d y-out-sym 'l0c_acc y-b)))))
+
 ;; Multi-Wave 2-Pass Attention Super-Tile (`AIC QK^T <-> AIV Online-Softmax <-> AIC PV`):
-;; Mechanically certified by Lean 4 Theorems 17a & 17b:
+;; Mechanically certified by Lean 4 Theorems 17a, 17b & 21:
 ;;   - `WS_scores[0..1]` (`qkRaw: fid 0/1`, `qkWar: fid 2/3`)
 ;;   - `WS_probs[0..1]`  (`pvRaw: fid 4/5`, `pvWar: fid 6/7`)
-;;   - Zero deadlock, zero WAR clobber, 0-ULP FP32 L0C accumulation for EVERY `W >= 1`.
-(def (emit-npu-attention-super-wave-ast op L k-tiles: (k-opt #f) wave-tiles: (w-opt #f))
+;;   - When `staggered?: #t` and `W >= 2`, AIC overlaps `QK^T(w+1)` with AIV
+;;     `Online-Softmax(w)` (Theorem 21) and reuses L1 `K_nope` as `V` via zero-copy
+;;     `nZ(R,C) == zN(C,R)` when `reuse-nz-zn?: #t` (Theorem 13).
+(def (emit-npu-attention-super-wave-ast
+       op L
+       k-tiles:      (k-opt #f)
+       wave-tiles:   (w-opt #f)
+       staggered?:   (staggered? #t)
+       reuse-nz-zn?: (reuse-nz-zn? #t))
   (if (not (%npu-bulk-lowering? L))
     (.call op .emit-ast L)
     (let* ((br      (%align-16 (if (.has? op sram-q-rows) (.@ op sram-q-rows) 16)))
@@ -171,32 +226,78 @@
            (a-elems (fxmax (fx* br tk-qk) (fx* br tk-pv)))
            (b-elems (fxmax (fx* bc tk-qk) (fx* hd tk-pv)))
            (c-elems (fxmax s-elems o-elems))
+           (mk-qk   (lambda (wi)
+                      (let* ((wsl  (fxmodulo wi 2))
+                             (ws-s (%wptr 'WS_scores wsl s-elems)))
+                        (.call STileLang. .emit-kloop L kt br bc tk-qk
+                               a-gm-sym: 'Q b-gm-sym: 'KV_in c-out-sym: ws-s
+                               disaggregated?: #f))))
+           (mk-pv   (lambda (wi)
+                      (let* ((wsl  (fxmodulo wi 2))
+                             (ws-p (%wptr 'WS_probs wsl s-elems))
+                             (y-p  (%wptr 'Y wi o-elems)))
+                        (if reuse-nz-zn?
+                          (%emit-pv-nz-zn-reuse-kloop L kt br hd tk-pv ws-p y-p)
+                          (.call STileLang. .emit-kloop L kt br hd tk-pv
+                                 a-gm-sym: ws-p b-gm-sym: 'KV_in c-out-sym: y-p
+                                 disaggregated?: #f)))))
            (aic-waves
-             (let lp ((wi 0) (acc '()))
-               (if (fx>= wi wt)
-                 (apply append (reverse acc))
-                 (let* ((wsl  (fxmodulo wi 2))
-                        (ws-s (%wptr 'WS_scores wsl s-elems))
-                        (ws-p (%wptr 'WS_probs  wsl s-elems))
-                        (y-p  (%wptr 'Y wi o-elems))
-                        (qk-l (.call STileLang. .emit-kloop L kt br bc tk-qk
-                                     a-gm-sym: 'Q b-gm-sym: 'KV_in c-out-sym: ws-s
-                                     disaggregated?: #f))
-                        (pv-l (.call STileLang. .emit-kloop L kt br hd tk-pv
-                                     a-gm-sym: ws-p b-gm-sym: 'KV_in c-out-sym: y-p
-                                     disaggregated?: #f))
-                        (w-st (append
-                                (if (fx> wi 0) (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)) '())
-                                (if (fx>= wi 2) (list (.call L .cross-core-flag-wait 2 (fx+ 2 wsl))) '())
-                                qk-l
-                                (list (.call L .cross-core-flag-set  2 wsl)
-                                      (.call L .pipe-flag-set  'PIPE_FIX 'PIPE_M 0)
-                                      (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)
-                                      (.call L .cross-core-flag-wait 2 (fx+ 4 wsl)))
-                                pv-l
-                                (if (fx< (fx+ wi 2) wt) (list (.call L .cross-core-flag-set 2 (fx+ 6 wsl))) '())
-                                (if (fx< (fx+ wi 1) wt) (list (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_M 0)) '()))))
-                   (lp (fx+ wi 1) (cons w-st acc))))))
+             (if (and staggered? (fx>= wt 2))
+               ;; Paradigm-4 Wave-Staggered Pipeline (Theorem 21):
+               ;;   Prologue: QK^T(0) -> set qkRaw[0]
+               ;;   Steady w=1..W-1: QK^T(w) [overlaps Softmax(w-1)!] -> set qkRaw[w%2]
+               ;;                    -> wait pvRaw[(w-1)%2] -> PV(w-1) -> set pvWar[(w-1)%2]
+               ;;   Epilogue: wait pvRaw[(W-1)%2] -> PV(W-1)
+               (let* ((prol
+                        (append (mk-qk 0)
+                                (list (.call L .cross-core-flag-set 2 0)
+                                      (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_M 0))))
+                      (steady
+                        (let lp ((wi 1) (acc '()))
+                          (if (fx>= wi wt)
+                            (apply append (reverse acc))
+                            (let* ((wsl  (fxmodulo wi 2))
+                                   (prev (fx- wi 1))
+                                   (psl  (fxmodulo prev 2))
+                                   (st   (append
+                                           (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0))
+                                           (if (fx>= wi 2)
+                                             (list (.call L .cross-core-flag-wait 2 (fx+ 2 wsl))) '())
+                                           (mk-qk wi)
+                                           (list (.call L .cross-core-flag-set  2 wsl)
+                                                 (.call L .pipe-flag-set  'PIPE_FIX 'PIPE_M 0)
+                                                 (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)
+                                                 (.call L .cross-core-flag-wait 2 (fx+ 4 psl)))
+                                           (mk-pv prev)
+                                           (if (fx< (fx+ prev 2) wt)
+                                             (list (.call L .cross-core-flag-set 2 (fx+ 6 psl))) '())
+                                           (list (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_M 0)))))
+                              (lp (fx+ wi 1) (cons st acc))))))
+                      (epil
+                        (let* ((last-w (fx- wt 1))
+                               (lsl    (fxmodulo last-w 2)))
+                          (append
+                            (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)
+                                  (.call L .cross-core-flag-wait 2 (fx+ 4 lsl)))
+                            (mk-pv last-w)))))
+                 (append prol steady epil))
+               ;; Serialized intra-wave fallback (`W=1` or explicit `staggered?: #f`)
+               (let lp ((wi 0) (acc '()))
+                 (if (fx>= wi wt)
+                   (apply append (reverse acc))
+                   (let* ((wsl  (fxmodulo wi 2))
+                          (w-st (append
+                                  (if (fx> wi 0) (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)) '())
+                                  (if (fx>= wi 2) (list (.call L .cross-core-flag-wait 2 (fx+ 2 wsl))) '())
+                                  (mk-qk wi)
+                                  (list (.call L .cross-core-flag-set  2 wsl)
+                                        (.call L .pipe-flag-set  'PIPE_FIX 'PIPE_M 0)
+                                        (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0)
+                                        (.call L .cross-core-flag-wait 2 (fx+ 4 wsl)))
+                                  (mk-pv wi)
+                                  (if (fx< (fx+ wi 2) wt) (list (.call L .cross-core-flag-set 2 (fx+ 6 wsl))) '())
+                                  (if (fx< (fx+ wi 1) wt) (list (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_M 0)) '()))))
+                     (lp (fx+ wi 1) (cons w-st acc)))))))
            (aiv-waves
              (let lp ((wi 0) (acc '()))
                (if (fx>= wi wt)

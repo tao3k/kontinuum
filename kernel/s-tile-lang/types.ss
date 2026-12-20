@@ -36,6 +36,7 @@
 (export TileLoweringType
         SimtTileLoweringType
         BulkPipeTileLoweringType
+        TargetPhysicsContract
         NpuPhysicsContract
         STileLangFacadeContract
         TileLayoutType
@@ -218,6 +219,18 @@
                        (.call BulkPipeTileLoweringType .element? x))
                  #t #f)))
 
+;; Universal Target Physics contract covering ALL 5 S-Tile-Lang backends.
+(define-type (TargetPhysicsContract @ Type.)
+  .element?: (lambda (x)
+               (if (and (object? x)
+                        (.has? x profile-id)    (symbol? (.@ x profile-id))
+                        (.has? x device-class)  (symbol? (.@ x device-class))
+                        (.has? x hbm-bw-gbps)   (real? (.@ x hbm-bw-gbps))   (> (.@ x hbm-bw-gbps) 0)
+                        (.has? x matrix-tflops) (real? (.@ x matrix-tflops)) (> (.@ x matrix-tflops) 0)
+                        (.has? x vec-tflops)    (real? (.@ x vec-tflops))    (> (.@ x vec-tflops) 0)
+                        (.has? x sram-bytes)    (fixnum? (.@ x sram-bytes))  (fx> (.@ x sram-bytes) 0))
+                 #t #f)))
+
 ;; Strong NPU Physics prototype contract (mirrors Lean 4 Theorem 16c `NpuPhysicsWellFormed`).
 (define-type (NpuPhysicsContract @ Type.)
   .element?: (lambda (x)
@@ -245,11 +258,18 @@
                                        ascend:      [SimtTileLoweringType]
                                        ascend-pipe: [BulkPipeTileLoweringType]
                                        vulkan:      [SimtTileLoweringType]))]
-               physics:  [(.cc (Record base:        [NpuPhysicsContract]
+               physics:  [(.cc (Record base:        [TargetPhysicsContract]
+                                       simt-base:   [TargetPhysicsContract]
+                                       npu-base:    [NpuPhysicsContract]
+                                       metal-apple: [TargetPhysicsContract]
+                                       cuda-hopper: [TargetPhysicsContract]
+                                       rocm-cdna:   [TargetPhysicsContract]
+                                       vulkan:      [TargetPhysicsContract]
                                        ascend-910b: [NpuPhysicsContract]
                                        ascend-910c: [NpuPhysicsContract]
                                        tpu-v5e:     [NpuPhysicsContract]
                                        xdna2:       [NpuPhysicsContract]))]
+               algebra:  [Object]
                schedules:[Object])
        identity: 's-tile-lang/facade))
 
@@ -289,7 +309,7 @@
 
 (for-each force-object
           (list SimtTileLoweringType BulkPipeTileLoweringType TileLoweringType
-                NpuPhysicsContract STileLangFacadeContract
+                TargetPhysicsContract NpuPhysicsContract STileLangFacadeContract
                 TileLayoutType CoopCopyPlanType MmaWarpGridType
                 RegisterStreamPlanType OnlineAttentionPlanType ChunkRecurrentPlanType
                 STileLangScopeType))

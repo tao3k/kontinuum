@@ -23,6 +23,8 @@
         "pipe-gantt.ss"
         "npu-pareto.ss"
         "npu-shadow-firewall.ss"
+        "pipe-session.ss"
+        "algebra.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -42,6 +44,8 @@
   (import: "pipe-gantt.ss")
   (import: "npu-pareto.ss")
   (import: "npu-shadow-firewall.ss")
+  (import: "pipe-session.ss")
+  (import: "algebra.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -66,11 +70,32 @@
                 ascend:      AscendTileLowering.
                 ascend-pipe: AscendPipeTileLowering.
                 vulkan:      VulkanTileLowering.)
-  physics:  (.o base:        NpuPhysicsBase.
+  physics:  (.o base:        TargetPhysicsBase.
+                simt-base:   SimtPhysicsBase.
+                npu-base:    NpuPhysicsBase.
+                metal-apple: MetalAppleSiliconPhysics.
+                cuda-hopper: CudaHopperPhysics.
+                rocm-cdna:   RocmCdnaPhysics.
+                vulkan:      VulkanSubgroupPhysics.
                 ascend-910b: Ascend910BPhysics.
                 ascend-910c: Ascend910CPhysics.
                 tpu-v5e:     TpuV5ePhysics.
                 xdna2:       Xdna2Physics.)
+  algebra:  (.o layouts: (.o base:           TileLayoutBase.
+                             row-major-1d:   RowMajor1DLayout.
+                             row-major-2d:   RowMajor2DStridedLayout.
+                             swizzled-smem:  SwizzledSharedLayout.
+                             fractal-nz:     FractalNZLayout.
+                             fractal-zn:     FractalZNLayout.
+                             fractal-zz:     FractalZZLayout.
+                             sub512-fixpipe: Sub512BFixpipeLayout.
+                             l2-aligned-512: L2Aligned512BLayout.)
+                ops:     (.o base:           AlgebraicOpBase.
+                             bilinear-attn:  BilinearAttentionOp.
+                             mla-attn:       MlaLatentAttentionOp.
+                             chunked-wy-gdn: AssociativeRecurrentScanOp.
+                             quant-mlp:      QuantizedFusedMlpOp.
+                             epistemic-wave: EpistemicSparseWaveOp.))
   schedules:(.o base:        NpuScheduleBase.
                 db1:         SingleBuffer1Mixin.
                 db2:         DoubleBuffer2Mixin.
@@ -86,9 +111,11 @@
   .compose-schedule:        compose-npu-schedule
   .resolve:           resolve-tile-lowering
   .resolve-npu:       resolve-npu-tile-lowering
-  .resolve-physics:   resolve-npu-physics
-  .all-backends:      all-tile-lowerings
-  .all-physics:       all-npu-physics-profiles
+  .resolve-physics:          resolve-npu-physics
+  .resolve-target-physics:   resolve-target-physics
+  .all-backends:             all-tile-lowerings
+  .all-physics:              all-npu-physics-profiles
+  .all-target-physics:       all-target-physics-profiles
   .tile-desc:         make-checked-npu-tile-desc
   .dma-pipe:          npu-pipe-for-route
   .emit-kloop:              emit-npu-pingpong-kloop-stmts
@@ -108,6 +135,17 @@
   .evaluate-abba-gate: evaluate-npu-abba-gate
   .resolve-knowledge-ledger: resolve-npu-knowledge-ledger
   .admit-npu-shadow-candidate: admit-npu-shadow-candidate
+  .stagger-ub-offset:        npu-stagger-ub-offset
+  .allocate-staggered-ub:    allocate-staggered-ub-layout
+  .make-l1-nz-zn-alias:      make-l1-nz-zn-alias
+  .uflag-safe?:              npu-uflag-safe?
+  .l2-512b-aligned?:         npu-l2-fixpipe-line-aligned?
+  .synthesize-pipe-session:  synthesize-pipe-session
+  .algebraic-admissible?:    algebraic-rewrite-admissible?
+  .plan-layout-transition:   resolve-layout-transition/cached
+  .rewrite-algebraic-op:     resolve-algebraic-rewrite/cached
+  .compile-super-wave-layer: compile-super-wave-layer
+  .benchmark-layer:          benchmark-layer-vs-baseline
   .audit-npu-cst:
     (lambda (tree (db 2) (budgets +c-npu-910b-sram-pools-bytes+))
       (analyze-c-tree-resources tree

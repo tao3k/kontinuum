@@ -49,6 +49,9 @@
   DispatchMachineProfileBase.
   UnifiedWorkstationProfile.
   DiscreteAcceleratorProfile.
+  AscendNpuProfile.
+  Ascend910BProfile.
+  Ascend910CProfile.
   RmsNormStageOp.
   SwiGluStageOp.
   DenseFp16LinearOp.
@@ -110,6 +113,22 @@
   unified-memory?: #f
   max-sram-bytes:  65536
   max-live-mmas:   16)
+
+(.def (AscendNpuProfile. self [DiscreteAcceleratorProfile.])
+  profile-class:   'ascend-npu
+  unified-memory?: #f
+  max-sram-bytes:  180224
+  max-live-mmas:   16)
+
+(.def (Ascend910BProfile. self [AscendNpuProfile.])
+  profile-class:   'ascend-910b
+  max-sram-bytes:  196608
+  max-live-mmas:   16)
+
+(.def (Ascend910CProfile. self [AscendNpuProfile.])
+  profile-class:   'ascend-910c
+  max-sram-bytes:  180224
+  max-live-mmas:   32)
 
 ;; Specialized Operator Prototypes for Binary Fusion & Dual-Track Dispatch
 (.def (RmsNormStageOp. self [TileOpBase.])
@@ -183,7 +202,7 @@
     ;; MUST satisfy `TileOpContract` and disjoint linear DPS port aliasing.
     (.defmethod (fuse-op-pair (producer (prototype TileOpBase.))
                               (consumer (prototype TileOpBase.)))
-      qualifier: 'around
+      (qualifier around)
       (let ((fused (call-next-method)))
         (when fused
           (unless (and (element? TileOpContract fused)
@@ -233,6 +252,21 @@
         'portable-tile-ast
         'vendor-blas-primitive))
 
+    ;; Ascend NPU + Bulk-Pipe lowering -> zero-TPipe Bare-CCE super-wave track
+    (.defmethod (select-execution-track (op      (prototype TileOpBase.))
+                                        (backend (prototype AscendBackendTarget.))
+                                        (profile (prototype AscendNpuProfile.)))
+      'ascend-bare-cce-super-wave)
+
+    ;; Ascend NPU + dense FP16 linear -> Bare-CCE super-wave for fused/small-batch,
+    ;; vendor BLAS only for un-fused large-batch GEMM (eliminating TPipe launch floor!)
+    (.defmethod (select-execution-track (op      (prototype DenseFp16LinearOp.))
+                                        (backend (prototype AscendBackendTarget.))
+                                        (profile (prototype AscendNpuProfile.)))
+      (if (and (.@ op identity-prologue?) (null? (.@ op transforms)) (fx> (.@ op bm) 32))
+        'vendor-blas-primitive
+        'ascend-bare-cce-super-wave))
+
     ;; Ternary dispatch: Explicit Residency Tier Migration Effects (SrcTier x DstTier x Quant)
     (.defmethod (plan-tier-migration (src   (prototype ResidencyTierProtoBase.))
                                      (dst   (prototype ResidencyTierProtoBase.))
@@ -244,6 +278,11 @@
     (.defmethod (plan-tier-migration (src   (prototype ColdBitplaneTier.))
                                      (dst   (prototype HotGpuTier.))
                                      (quant (prototype QuantQ2Lm64.)))
+      'emmu/stream-bitplane-unpack)
+
+    (.defmethod (plan-tier-migration (src   (prototype ColdBitplaneTier.))
+                                     (dst   (prototype HotGpuTier.))
+                                     (quant (prototype QuantQ4_0.)))
       'emmu/stream-bitplane-unpack)
 
     (.defmethod (plan-tier-migration (src   (prototype WarmUmaTier.))

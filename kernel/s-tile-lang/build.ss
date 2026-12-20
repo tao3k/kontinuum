@@ -23,6 +23,8 @@
         "pipe-gantt"
         "npu-pareto"
         "npu-shadow-firewall"
+        "pipe-session"
+        "algebra"
         "types"
         "objects"
         "interface")))

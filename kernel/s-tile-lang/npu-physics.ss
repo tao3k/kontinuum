@@ -16,30 +16,118 @@
         "receipt-base.ss")
 
 (export
+  TargetPhysicsBase.
+  SimtPhysicsBase.
+  MetalAppleSiliconPhysics.
+  CudaHopperPhysics.
+  RocmCdnaPhysics.
+  VulkanSubgroupPhysics.
   NpuPhysicsBase.
   Ascend910BPhysics.
   Ascend910CPhysics.
   TpuV5ePhysics.
   Xdna2Physics.
+  all-target-physics-profiles
   all-npu-physics-profiles
+  resolve-target-physics
   resolve-npu-physics
   npu-physics-profile->hash)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(.def (NpuPhysicsBase. self [])
+;; Universal backend-agnostic hardware physics root for all 5 S-Tile-Lang targets.
+(.def (TargetPhysicsBase. self [])
+  profile-id:               'target-generic
+  device-class:             'generic
+  hbm-bw-gbps:              800.0
+  matrix-tflops:            100.0
+  vec-tflops:               20.0
+  sram-bytes:               65536
+  baseline-launch-floor-us: 2.0
+  fused-launch-floor-us:    1.0
+  microarch-cliff-factor:   1.0)
+
+;; GPU / SIMT hardware physics family (Metal, CUDA, ROCm, Vulkan)
+(.def (SimtPhysicsBase. self [TargetPhysicsBase.])
+  profile-id:               'simt-generic
+  device-class:             'gpu
+  warp-width:               32
+  sram-bytes:               32768
+  smem-bank-penalty:        1.85
+  baseline-launch-floor-us: 2.2
+  fused-launch-floor-us:    1.1
+  microarch-cliff-factor:   1.25)
+
+(.def (MetalAppleSiliconPhysics. self [SimtPhysicsBase.])
+  profile-id:               'metal-apple-silicon
+  hbm-bw-gbps:              546.0
+  matrix-tflops:            54.0
+  vec-tflops:               27.0
+  sram-bytes:               32768
+  baseline-launch-floor-us: 2.5
+  fused-launch-floor-us:    1.2
+  microarch-cliff-factor:   1.20)
+
+(.def (CudaHopperPhysics. self [SimtPhysicsBase.])
+  profile-id:               'cuda-hopper
+  hbm-bw-gbps:              3350.0
+  matrix-tflops:            989.0
+  vec-tflops:               67.0
+  sram-bytes:               232448
+  baseline-launch-floor-us: 2.4
+  fused-launch-floor-us:    1.1
+  microarch-cliff-factor:   1.30)
+
+(.def (RocmCdnaPhysics. self [SimtPhysicsBase.])
+  profile-id:               'rocm-cdna
+  warp-width:               64
+  hbm-bw-gbps:              5300.0
+  matrix-tflops:            1307.0
+  vec-tflops:               163.0
+  sram-bytes:               65536
+  baseline-launch-floor-us: 2.8
+  fused-launch-floor-us:    1.2
+  microarch-cliff-factor:   1.30)
+
+(.def (VulkanSubgroupPhysics. self [SimtPhysicsBase.])
+  profile-id:               'vulkan-subgroup
+  hbm-bw-gbps:              400.0
+  matrix-tflops:            40.0
+  vec-tflops:               16.0
+  sram-bytes:               32768
+  baseline-launch-floor-us: 3.0
+  fused-launch-floor-us:    1.4
+  microarch-cliff-factor:   1.25)
+
+(.def (NpuPhysicsBase. self [TargetPhysicsBase.])
   profile-id:         'npu-generic
+  device-class:       'npu
   sram-pools-bytes:   +c-npu-910b-sram-pools-bytes+
+  sram-bytes:         (.@ self ub-static-hang-cap-bytes)
   hbm-bw-gbps:        1600.0
   l2-bw-gbps:         6400.0
   l1-bw-gbps:         8000.0
   ub-bw-gbps:         6400.0
   cube-tflops:        280.0
+  matrix-tflops:      (.@ self cube-tflops)
   vec-tflops:         35.0
   aic-to-aiv-ratio:   2
   flag-sync-us:       0.004
   cross-core-sync-us: 0.08
-  pipe-all-drain-us:  0.45)
+  pipe-all-drain-us:  0.45
+  ;; Empirical NPU microarchitecture laws (L1 Dynamic Config `.cc` overridable;
+  ;; Ascend 910C defaults acknowledge iKernel, HITSZ 2026).
+  l2-write-line-bytes:         512
+  l2-sub512-rmw-factor:        1.667
+  ub-bank-groups:              4
+  ub-same-bank-penalty:        1.94
+  dma-2d-strided-cliff-factor: 3.54
+  ub-static-hang-cap-bytes:    180224
+  bare-cce-launch-floor-us:    0.85
+  tpipe-launch-floor-us:       1.80
+  baseline-launch-floor-us:    (.@ self tpipe-launch-floor-us)
+  fused-launch-floor-us:       (.@ self bare-cce-launch-floor-us)
+  microarch-cliff-factor:      (.@ self l2-sub512-rmw-factor))
 
 (.def (Ascend910BPhysics. self [NpuPhysicsBase.])
   profile-id:         'ascend-910b
@@ -72,7 +160,11 @@
   ub-bw-gbps:         4800.0
   cube-tflops:        197.0
   vec-tflops:         25.0
-  aic-to-aiv-ratio:   1)
+  aic-to-aiv-ratio:   1
+  l2-sub512-rmw-factor:        1.0
+  ub-same-bank-penalty:        1.0
+  dma-2d-strided-cliff-factor: 1.5
+  ub-static-hang-cap-bytes:    1048576)
 
 (.def (Xdna2Physics. self [NpuPhysicsBase.])
   profile-id:         'xdna2
@@ -83,10 +175,32 @@
   ub-bw-gbps:         1536.0
   cube-tflops:        50.0
   vec-tflops:         12.0
-  aic-to-aiv-ratio:   1)
+  aic-to-aiv-ratio:   1
+  l2-sub512-rmw-factor:        1.0
+  ub-same-bank-penalty:        1.0
+  dma-2d-strided-cliff-factor: 1.8
+  ub-static-hang-cap-bytes:    65536)
 
 (def (all-npu-physics-profiles)
   (list Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.))
+
+(def (all-target-physics-profiles)
+  (list MetalAppleSiliconPhysics. CudaHopperPhysics. RocmCdnaPhysics.
+        VulkanSubgroupPhysics. Ascend910BPhysics. Ascend910CPhysics.
+        TpuV5ePhysics. Xdna2Physics.))
+
+(def (resolve-target-physics profile-id (override #f))
+  (let* ((psym (cond ((object? profile-id) #f)
+                     ((symbol? profile-id) profile-id)
+                     ((string? profile-id) (string->symbol profile-id))
+                     (else (error "resolve-target-physics: profile-id must be symbol, string, or physics object" profile-id)))))
+    (cond
+      ((object? profile-id) profile-id)
+      ((eq? psym 'metal-apple-silicon) MetalAppleSiliconPhysics.)
+      ((eq? psym 'cuda-hopper)         CudaHopperPhysics.)
+      ((eq? psym 'rocm-cdna)           RocmCdnaPhysics.)
+      ((eq? psym 'vulkan-subgroup)     VulkanSubgroupPhysics.)
+      (else (resolve-npu-physics profile-id override)))))
 
 (def (%merge-sram-override base-pools ov)
   (if (not (npu-config-obj? ov))
@@ -154,7 +268,19 @@
           ("aic_to_aiv_ratio"   (.@ phys aic-to-aiv-ratio))
           ("flag_sync_us"       (.@ phys flag-sync-us))
           ("cross_core_sync_us" (.@ phys cross-core-sync-us))
-          ("pipe_all_drain_us"  (.@ phys pipe-all-drain-us)))))
+          ("pipe_all_drain_us"  (.@ phys pipe-all-drain-us))
+          ("l2_write_line_bytes"         (.@ phys l2-write-line-bytes))
+          ("l2_sub512_rmw_factor"        (.@ phys l2-sub512-rmw-factor))
+          ("ub_bank_groups"              (.@ phys ub-bank-groups))
+          ("ub_same_bank_penalty"        (.@ phys ub-same-bank-penalty))
+          ("dma_2d_strided_cliff_factor" (.@ phys dma-2d-strided-cliff-factor))
+          ("ub_static_hang_cap_bytes"    (.@ phys ub-static-hang-cap-bytes))
+          ("bare_cce_launch_floor_us"    (.@ phys bare-cce-launch-floor-us))
+          ("tpipe_launch_floor_us"       (.@ phys tpipe-launch-floor-us)))))
 
 (for-each force-object
-          (list NpuPhysicsBase. Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.))
+          (list TargetPhysicsBase. SimtPhysicsBase.
+                MetalAppleSiliconPhysics. CudaHopperPhysics.
+                RocmCdnaPhysics. VulkanSubgroupPhysics.
+                NpuPhysicsBase. Ascend910BPhysics. Ascend910CPhysics.
+                TpuV5ePhysics. Xdna2Physics.))

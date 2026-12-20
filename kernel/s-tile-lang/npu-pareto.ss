@@ -60,7 +60,8 @@
        (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
        (db0 : :fixnum) (disagg0? : :boolean)
        (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
-       (qdt : :symbol) epilogue-vec physics)
+       (qdt : :symbol) epilogue-vec physics
+       microarch-exact?: (mexact? : :boolean := #f))
   (let* ((full-k     (fxmax 1 (%ceil-div k0 tk0)))
          (kt0        (fxmin 16 full-k))
          (k-scale    (fl/ (exact->inexact full-k) (exact->inexact kt0)))
@@ -94,9 +95,17 @@
          (bneck      (analyze-cst-npu-bottleneck gantt))
          (adm?       (and ulp-ok? pipe-ok? sram-ok? (.@ gantt admitted?)))
          (sim-us     (exact->inexact (.@ gantt total-us)))
-         (tile-us    (fl/ sim-us (exact->inexact sim-w)))
+         (l2-line    (if (.has? physics l2-write-line-bytes) (.@ physics l2-write-line-bytes) 512))
+         (row-bytes  (fx* tn0 4))
+         (l2-ok?     (fx= (fxmodulo row-bytes l2-line) 0))
+         (rmw-f      (if (and mexact? (not l2-ok?) (.has? physics l2-sub512-rmw-factor))
+                       (exact->inexact (.@ physics l2-sub512-rmw-factor))
+                       1.0))
+         (rm-m       (fxmodulo tm0 128))
+         (uflag-ok?  (not (and (fx>= rm-m 1) (fx<= rm-m 112))))
+         (tile-us    (fl/ (fl* sim-us rmw-f) (exact->inexact sim-w)))
          (wave-us    (if adm?
-                       (%round-3 (fl* wave-scale (fl* k-scale sim-us)))
+                       (%round-3 (fl* wave-scale (fl* k-scale (fl* sim-us rmw-f))))
                        0.0))
          (why        (cond
                        (adm? 'admitted)
@@ -121,6 +130,8 @@
         pipe-safe?: pipe-ok?
         zero-ulp-safe?: ulp-ok?
         sram-safe?: sram-ok?
+        l2-512b-aligned?: l2-ok?
+        uflag-safe?: uflag-ok?
         sram-high-water-bytes: (npu-sram-pool-report-pool-usage-bytes pool-rep)
         sram-overflow-pools: (npu-sram-pool-report-overflow-pools pool-rep)
         bottleneck: bneck)))
@@ -193,7 +204,8 @@
                               (else (%pareto-sym epi-raw 'silu))))
                (tiles   (%pareto-get spec "candidate_tiles" 'candidate-tiles +default-npu-pareto-tile-lattice+))
                (dbs     (%pareto-get spec "double_buffers" 'double-buffers '(1 2)))
-               (dmodes  (%pareto-get spec "disaggregation_modes" 'disaggregation-modes '(#f #t))))
+               (dmodes  (%pareto-get spec "disaggregation_modes" 'disaggregation-modes '(#f #t)))
+               (mexact? (eq? (%pareto-get spec "microarch_exact" 'microarch-exact? #f) #t)))
           (if (not (and (fixnum? m0) (fx>= m0 16)
                         (fixnum? n0) (fx>= n0 16)
                         (fixnum? k0) (fx>= k0 16)
@@ -216,7 +228,8 @@
                                      (lp-db (cdr ds) acc3)
                                      (let ((c (%evaluate-candidate
                                                 tm tn tk db (car ms)
-                                                m0 n0 k0 qdt epi-vec physics)))
+                                                m0 n0 k0 qdt epi-vec physics
+                                                microarch-exact?: mexact?)))
                                        (lp-dm (cdr ms) (cons c acc3))))))))))))
                    (admitted (filter (lambda (c) (.@ c admitted?)) cands))
                    (win-obj  (%select-pareto-min cands))

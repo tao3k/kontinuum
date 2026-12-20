@@ -62,6 +62,7 @@
   STileLangNpuPipeFormalUnit.
   STileLangNpuThreeStageRingFormalUnit.
   STileLangPooAlgebraFormalUnit.
+  STileLangParadigmFourFormalUnit.
   STileLangNpuBulkPipeQuintUnit.
   formal-cas-node-path
   formal-cas-disk-hit?
@@ -246,6 +247,13 @@
   family:      'lean
   role:        'suite
   proof-files: '("dev/proofs/lean/STileLangPooAlgebraLaw.lean"))
+
+(.def (STileLangParadigmFourFormalUnit. self [FormalProofUnitBase.])
+  unit-id:     's-tile-lang-paradigm-four-laws
+  node-id:     'lean/STileLangParadigmFourLaws
+  family:      'lean
+  role:        'suite
+  proof-files: '("dev/proofs/lean/STileLangParadigmFourLaws.lean"))
 
 (.def (STileLangNpuBulkPipeQuintUnit. self [FormalProofUnitBase.])
   unit-id:     's-tile-lang-npu-bulk-pipe-safety
