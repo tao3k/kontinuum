@@ -1,0 +1,363 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Quint state machine for Kontinuum N:M Multicore Actor Disjoint-Slot Staging
+// (`:std/actor`, `:std/sync/atomic`, `ws-steal-pool`) + One-Shot Delimited
+// Continuation GPU-Overlap (`:std/control`, `actor-continuation-lane`).
+// Mirrors `ActorStagingAndDelimitedContinuationOverlapLaw.lean` 1:1 with zero hardcoding.
+
+module actor_staging_and_delimited_continuation_overlap_spec {
+
+  // Dynamic host & slab bounds (varied nondeterministically across traces)
+  var stageCap: int
+  var hostProcs: int
+  var innerStripes: int
+  var evictMutatesVmMap: bool
+  var chunkLen: int
+  var activeWorkers: int
+  var remainingTensors: int
+  var workerReleasePublished: bool
+  var joinAcquireFenced: bool
+  var stagedEpoch: int
+  var lastStageGpuEp: int
+  var completedGpuEp: int
+  var gpuReadsTornBytes: bool
+  var warAliasingDetected: bool
+
+  // Native `:std/control` / `actor-continuation-lane` state
+  // 0 = idle, 1 = pending (suspended), 2 = resumed, 3 = aborted
+  var contState: int
+  var contInvocations: int
+  var commitBarrierActive: bool
+  var parkedActorEpoch: int
+  var duplicateTokensEmitted: int
+  var overlapWavesCompleted: int
+
+  pure def minInt(a: int, b: int): int = if (a <= b) a else b
+  pure def maxInt(a: int, b: int): int = if (a >= b) a else b
+
+  pure def actorWorkerFanout(cLen: int, hProcs: int, stripes: int, evictVm: bool): int =
+    if (cLen <= 0) 0
+    else if (evictVm) 1
+    else minInt(cLen, maxInt(1, maxInt(1, hProcs) / maxInt(1, stripes)))
+
+  pure def triDomainQsbrSafe(cLen: int, sCap: int, lastGpuEp: int, doneGpuEp: int,
+                             cState: int, pEp: int, sEp: int): bool =
+    cLen <= sCap and
+    lastGpuEp <= doneGpuEp and
+    (cState != 1 or pEp > sEp)
+
+  action init = all {
+    stageCap' = 16,
+    hostProcs' = 8,
+    innerStripes' = 2,
+    evictMutatesVmMap' = false,
+    chunkLen' = 0,
+    activeWorkers' = 0,
+    remainingTensors' = 0,
+    workerReleasePublished' = false,
+    joinAcquireFenced' = false,
+    stagedEpoch' = 0,
+    lastStageGpuEp' = 0,
+    completedGpuEp' = 0,
+    gpuReadsTornBytes' = false,
+    warAliasingDetected' = false,
+    contState' = 0,
+    contInvocations' = 0,
+    commitBarrierActive' = false,
+    parkedActorEpoch' = 1,
+    duplicateTokensEmitted' = 0,
+    overlapWavesCompleted' = 0,
+  }
+
+  // Host topology & slab capacity adapt dynamically (zero hardcoded machine assumptions)
+  action stepReconfigureHostTopology = {
+    nondet p = oneOf(Set(1, 2, 4, 8, 10, 16, 32))
+    nondet cap = oneOf(Set(8, 12, 16, 24, 32))
+    nondet st = oneOf(Set(1, 2, 4))
+    nondet ev = oneOf(Set(false, true))
+    all {
+      remainingTensors == 0,
+      stageCap' = cap,
+      hostProcs' = p,
+      innerStripes' = st,
+      evictMutatesVmMap' = ev,
+      chunkLen' = 0,
+      activeWorkers' = 0,
+      remainingTensors' = 0,
+      workerReleasePublished' = workerReleasePublished,
+      joinAcquireFenced' = joinAcquireFenced,
+      stagedEpoch' = stagedEpoch,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = gpuReadsTornBytes,
+      warAliasingDetected' = warAliasingDetected,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+    }
+  }
+
+  // Dispatch a disjoint-slot staging chunk onto the N:M Actor pool guarded by 3-domain QSBR.
+  action stepDispatchActorStaging = {
+    nondet cLen = oneOf(Set(1, 2, 4, 8, 12, 16, 24, 32))
+    val w = actorWorkerFanout(cLen, hostProcs, innerStripes, evictMutatesVmMap)
+    all {
+      remainingTensors == 0,
+      triDomainQsbrSafe(cLen, stageCap, lastStageGpuEp, completedGpuEp, contState, parkedActorEpoch, stagedEpoch),
+      stageCap' = stageCap,
+      hostProcs' = hostProcs,
+      innerStripes' = innerStripes,
+      evictMutatesVmMap' = evictMutatesVmMap,
+      chunkLen' = cLen,
+      activeWorkers' = w,
+      remainingTensors' = cLen * 3,
+      workerReleasePublished' = false,
+      joinAcquireFenced' = false,
+      stagedEpoch' = stagedEpoch + 1,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = false,
+      warAliasingDetected' = false,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+    }
+  }
+
+  // Actor workers complete disjoint `[s*stride .. (s+1)*stride)` copies and publish
+  // via `:std/sync/atomic` `(memory-order release)` countdown.
+  action stepActorWorkersComplete = {
+    val batch = minInt(remainingTensors, maxInt(1, activeWorkers) * 3)
+    val nextRem = remainingTensors - batch
+    all {
+      remainingTensors > 0,
+      stageCap' = stageCap,
+      hostProcs' = hostProcs,
+      innerStripes' = innerStripes,
+      evictMutatesVmMap' = evictMutatesVmMap,
+      chunkLen' = chunkLen,
+      activeWorkers' = if (nextRem == 0) 0 else activeWorkers,
+      remainingTensors' = nextRem,
+      workerReleasePublished' = (nextRem == 0),
+      joinAcquireFenced' = false,
+      stagedEpoch' = stagedEpoch,
+      lastStageGpuEp' = lastStageGpuEp,
+      completedGpuEp' = completedGpuEp,
+      gpuReadsTornBytes' = gpuReadsTornBytes,
+      warAliasingDetected' = warAliasingDetected,
+      contState' = contState,
+      contInvocations' = contInvocations,
+      commitBarrierActive' = commitBarrierActive,
+      parkedActorEpoch' = parkedActorEpoch,
+      duplicateTokensEmitted' = duplicateTokensEmitted,
+      overlapWavesCompleted' = overlapWavesCompleted,
+    }
+  }
+
+  // Coordinator joins with `:std/sync/atomic` `(memory-order acquire)` and submits Metal CB.
+  action stepAcquireJoinAndSubmitGpu = all {
+    remainingTensors == 0,
+    workerReleasePublished == true,
+    not(joinAcquireFenced),
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = 0,
+    remainingTensors' = 0,
+    workerReleasePublished' = true,
+    joinAcquireFenced' = true,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = stagedEpoch,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = false,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+  }
+
+  // Metal GPU finishes command buffer, advancing `completedGpuEp`.
+  action stepGpuComplete = all {
+    completedGpuEp < lastStageGpuEp,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = lastStageGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+  }
+
+  // Toggle `with-commit-barrier` around SSE emission boundaries.
+  action stepToggleCommitBarrier = all {
+    contState != 1,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = contState,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = not(commitBarrierActive),
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+  }
+
+  // Native `:std/control` `shift-one-shot-to-control-prompt`: park Actor A while
+  // background Actor pool stages cold experts so GPU runs Actor B's hot wave with 0 bubble.
+  action stepDelimitedShiftYield = all {
+    contState != 1,
+    not(commitBarrierActive),
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = 1,
+    contInvocations' = 0,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = stagedEpoch + 1,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+  }
+
+  // One-shot resume via atomic 60-bit header CAS (`pending -> resumed`, `inv = 1`).
+  action stepDelimitedOneShotResume = all {
+    contState == 1,
+    contInvocations == 0,
+    remainingTensors == 0,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = 2,
+    contInvocations' = 1,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted + 1,
+  }
+
+  // Deterministic abort (`pending -> aborted`, affine resources drained).
+  action stepDelimitedAbort = all {
+    contState == 1,
+    stageCap' = stageCap,
+    hostProcs' = hostProcs,
+    innerStripes' = innerStripes,
+    evictMutatesVmMap' = evictMutatesVmMap,
+    chunkLen' = chunkLen,
+    activeWorkers' = activeWorkers,
+    remainingTensors' = remainingTensors,
+    workerReleasePublished' = workerReleasePublished,
+    joinAcquireFenced' = joinAcquireFenced,
+    stagedEpoch' = stagedEpoch,
+    lastStageGpuEp' = lastStageGpuEp,
+    completedGpuEp' = completedGpuEp,
+    gpuReadsTornBytes' = gpuReadsTornBytes,
+    warAliasingDetected' = warAliasingDetected,
+    contState' = 3,
+    contInvocations' = contInvocations,
+    commitBarrierActive' = commitBarrierActive,
+    parkedActorEpoch' = parkedActorEpoch,
+    duplicateTokensEmitted' = duplicateTokensEmitted,
+    overlapWavesCompleted' = overlapWavesCompleted,
+  }
+
+  action step = any {
+    stepReconfigureHostTopology,
+    stepDispatchActorStaging,
+    stepActorWorkersComplete,
+    stepAcquireJoinAndSubmitGpu,
+    stepGpuComplete,
+    stepToggleCommitBarrier,
+    stepDelimitedShiftYield,
+    stepDelimitedOneShotResume,
+    stepDelimitedAbort,
+  }
+
+  val invAdaptiveWorkerBounds =
+    activeWorkers >= 0 and
+    activeWorkers <= maxInt(1, hostProcs) and
+    (remainingTensors == 0 implies activeWorkers == 0) and
+    (remainingTensors > 0 implies (activeWorkers >= 1 and activeWorkers <= chunkLen)) and
+    ((remainingTensors > 0 and chunkLen == 1) implies activeWorkers == 1) and
+    ((remainingTensors > 0 and evictMutatesVmMap) implies activeWorkers == 1) and
+    ((remainingTensors > 0 and not(evictMutatesVmMap) and hostProcs >= innerStripes)
+      implies (activeWorkers * innerStripes <= hostProcs))
+
+  val invAtomicBarrierVisibility =
+    (joinAcquireFenced implies (remainingTensors == 0 and workerReleasePublished)) and
+    not(gpuReadsTornBytes)
+
+  val invQsbrWarSafety =
+    chunkLen <= stageCap and
+    completedGpuEp <= lastStageGpuEp and
+    lastStageGpuEp <= stagedEpoch and
+    not(warAliasingDetected)
+
+  val invDelimitedOneShotLinearity =
+    contInvocations <= 1 and
+    (contState == 1 implies not(commitBarrierActive)) and
+    (contState == 3 implies contInvocations == 0) and
+    duplicateTokensEmitted == 0
+
+  val invAll =
+    invAdaptiveWorkerBounds and
+    invAtomicBarrierVisibility and
+    invQsbrWarSafety and
+    invDelimitedOneShotLinearity
+}

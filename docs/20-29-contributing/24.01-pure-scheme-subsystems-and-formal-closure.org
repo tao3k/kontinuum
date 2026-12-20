@@ -43,14 +43,29 @@ ASCENT/CEGAR deep-thinking schedulers, Byte-DFA, and EMMU residency governors).
 Category 24 (scheme-engine) subsystems MUST remain 100% pure Gerbil Scheme (< 800L per module, zero embedded LLM loops, zero raw mutexes on hot paths) and close SysML v2 + Lean 4 / Quint + Red-Blue mutant gates.
 #+end_invariant
 
-1. *100% Pure-Scheme Control & Data-Structure Plane*: Zero FFI imports in
-   =server/=, =reasoning/=, or =compiler/=; cross-plane boundaries are sealed by
-   POO contracts such as
+1. *No-Python, 100% Pure-Scheme Control & Execution Plane (Thin Blind GPU-C Boundary Only)*:
+   Zero Python in the inference engine or control plane; C/Objective-C exists
+   solely as the blind GPU/hardware actuator boundary in =csrc/backends/=. Zero
+   FFI imports in =server/=, =reasoning/=, or =compiler/=; cross-plane boundaries
+   are sealed by POO contracts such as
    [[file:../../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]].
-2. *Lock-Free Concurrency & < 800L Module Ceiling*: Raw =mutex-lock!= on hot
-   inference or scheduling paths is prohibited (use Seqlock, 128B-padded SPSC
-   rings, QSBR epochs, or disjoint-slice SMP fanout). Every =.ss= file MUST stay
-   under 800 lines.
+2. *Scheme-Native Core Triad (N:M Green-Thread Actors + Delimited Continuations + POO Hash-Memoized Prototypes)*:
+   - *N:M Green-Thread Actors & =:std/sync/atomic=*: Express concurrency strictly
+     through Gerbil's ultra-lightweight N:M Actor model (=:std/actor=,
+     =ws-steal-pool=, =layer-residency-pipeline=) and explicit atomic memory
+     orders (=release -> acquire=). Never fan out concurrent VM-map mutations
+     (=MADV_DONTNEED= -> XNU =vm_map= exclusive write-lock cliff) or oversubscribe
+     nested actuator stripes (=W_outer * innerStripes <= hostProcs=); overlap
+     Layer =L= GPU execution with a single-writer latest-wins green-thread Actor
+     for Layer =L+1= pre-advise.
+   - *Native Delimited Continuations (=:std/control= / =actor-continuation-lane=)*:
+     Suspend cold-miss or backpressured Actors in O(1) register time via
+     =shift-one-shot-to-control-prompt= (zero tensor copy, zero GPU bubble,
+     protected by =with-commit-barrier=). Zero retired =fiber= nomenclature.
+   - *Lock-Free Concurrency & < 800L Module Ceiling*: Raw =mutex-lock!= on hot
+     inference or scheduling paths is prohibited (use Seqlock, 128B-padded SPSC
+     rings, QSBR epochs, or disjoint-slice Actor fan-out). Every =.ss= file MUST
+     stay under 800 lines.
 3. *Three-Layer Mechanized Formal Closure*: Every L4 protocol or invariant MUST
    bind a SysML v2 requirement in [[file:../../project.sysml][project.sysml]], a
    Quint state-machine spec (=dev/proofs/quint/=), a Lean 4 theorem

@@ -15,9 +15,22 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool :tao3k/kontinuum/std/lease/belady-moe-envelope-residency
         :tao3k/kontinuum/std/lease/expert-grouped-decode-convergence :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure :tao3k/kontinuum/std/lease/tight-moe-shared-cut-nodecode
-        :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible?)
+        :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-short-fpv-single-cb-admissible?
+                 slab-calm-cbf-extra-reserve-mib)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
+        (only-in :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
+                 empirical-bayes-beta-lcb-bp
+                 schmitt-core-admitted?)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 actor-staging-worker-fanout
+                 actor-staging-copy-inner-stripes)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
+                 host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
@@ -33,7 +46,7 @@
   pre-wired-transient-set-scope-hooks!
   pre-wired-transient-arm-shift-boost! pre-wired-transient-clear-shift-armed! pre-wired-transient-reset-prefill-hist!
   pre-wired-transient-layer-live-hot pre-wired-transient-begin-wave! pre-wired-transient-plan-layer-wave!
-  pre-wired-transient-stage-chunk! pre-wired-transient-mark-stage-submitted! pre-wired-transient-advise-next-layer!
+  pre-wired-transient-stage-chunk! pre-wired-transient-mark-stage-submitted! pre-wired-transient-advise-next-layer! pre-wired-transient-collect-next-layer-advises!
   pre-wired-transient-snapshot-affinity pre-wired-transient-prewarm-affinity!
   pre-wired-transient-chunk-by-n pre-wired-transient-sort-freq-desc
   pre-wired-transient-build-8args pre-wired-transient-pack-grouped-tiles! pre-wired-transient-pack-legacy-bks!
@@ -237,8 +250,11 @@
 ;; so prefill NEVER evicts decode-warm Hot-Core experts!
 (def (%find-coldest-quiesced-slot
        (li : :fixnum)
+       (n-layers : :fixnum)
        (slots : :vector)
        (dtv-l : :s32vector)
+       (phv-l : :s32vector)
+       (cur-tick : :fixnum)
        (is-prefill? : :boolean)
        (base-cap : :fixnum)
        (cap : :fixnum)
@@ -246,27 +262,42 @@
        (comp-ep : :fixnum)
        (reserved : :list)
        vfn)
-  (let lp ((s (fxmax 0 (fxmin base-cap cap))) (best -1) (bp 999999) (bf 999999) (bt 0))
-    (if (fx>= s cap)
-      (values best bf)
-      (if (memv s reserved)
-        (lp (fx+ s 1) best bp bf bt)
-        (let* ((sl (:- (vector-ref slots s) pre-wired-pool-slot))
-               (e  (pre-wired-pool-slot-expert-id sl)))
-          (cond
-            ((fx< e 0) (lp (fx+ s 1) best bp bf bt))
-            ((and is-prefill? (not (fx= (s32vector-ref dtv-l e) 0)))
-             (lp (fx+ s 1) best bp bf bt))
-            ((fx>= (pre-wired-pool-slot-pinned-wave-epoch sl) wave-ep)
-             (lp (fx+ s 1) best bp bf bt))
-            ((fx> (pre-wired-pool-slot-last-gpu-epoch sl) comp-ep)
-             (lp (fx+ s 1) best bp bf bt))
-            (else
-             (let ((vp (if vfn (:- (vfn li s e is-prefill?) :fixnum) 0)))
-               (if (fx< vp 0)
-                 (lp (fx+ s 1) best bp bf bt)
-                 (let ((f (pre-wired-pool-slot-freq sl))
-                       (t (pre-wired-pool-slot-last-used-tick sl)))
+  (let ((tick-div (fxmax 1 (fx* cap (fxmax 1 n-layers)))))
+    (let lp ((s (fxmax 0 (fxmin base-cap cap))) (best -1) (bp 999999) (bf 999999) (bt 0))
+      (if (fx>= s cap)
+        (values best bf)
+        (if (memv s reserved)
+          (lp (fx+ s 1) best bp bf bt)
+          (let* ((sl (:- (vector-ref slots s) pre-wired-pool-slot))
+                 (e  (pre-wired-pool-slot-expert-id sl)))
+            (cond
+              ((fx< e 0) (lp (fx+ s 1) best bp bf bt))
+              ((and is-prefill? (not (fx= (s32vector-ref dtv-l e) 0)))
+               (lp (fx+ s 1) best bp bf bt))
+              ((fx>= (pre-wired-pool-slot-pinned-wave-epoch sl) wave-ep)
+               (lp (fx+ s 1) best bp bf bt))
+              ((fx> (pre-wired-pool-slot-last-gpu-epoch sl) comp-ep)
+               (lp (fx+ s 1) best bp bf bt))
+              (else
+               (let* ((f  (pre-wired-pool-slot-freq sl))
+                      (t  (pre-wired-pool-slot-last-used-tick sl))
+                      (vp (if vfn
+                            (:- (vfn li s e is-prefill?) :fixnum)
+                            (if is-prefill?
+                              0
+                              ;; Zero-tensor Empirical-Bayes Beta-LCB + Schmitt Core + S2a Consensus:
+                              ;;   0 = Halo (evict first!), 1 = single-source Core, 2 = S2a Consensus Core!
+                              (let* ((ph     (s32vector-ref phv-l e))
+                                     (dt     (s32vector-ref dtv-l e))
+                                     (a0     (fxmin 4 (fxmax 1 ph)))
+                                     (misses (fxmin 256 (fxquotient (fxmax 0 (fx- cur-tick t)) tick-div)))
+                                     (lcb    (empirical-bayes-beta-lcb-bp a0 1 f misses 256))
+                                     (core?  (schmitt-core-admitted? #t lcb 5000 3500))
+                                     (cons?  (and core? (fx> ph 0) (fx> dt 0)))
+                                     (stratum (cond (cons? 2) (core? 1) (else 0))))
+                                (fx+ (fx* stratum 10001) lcb))))))
+                 (if (fx< vp 0)
+                   (lp (fx+ s 1) best bp bf bt)
                    (if (or (fx< best 0)
                            (fx< vp bp)
                            (and (fx= vp bp)
@@ -422,7 +453,10 @@
                 (set! bind-plans (cons (cons e free-s) bind-plans))
                 (set! res-e (cons e res-e)))
               ;; Tier-1 full: rate-capped + multi-wave persistence gate with Base-Core protection.
-              (let-values (((vic vf) (%find-coldest-quiesced-slot li slots dtv-l pf? bcap cap wave-ep comp reserved vfn)))
+              (let-values (((vic vf) (%find-coldest-quiesced-slot
+                                       li (pre-wired-transient-staging-n-layers stg)
+                                       slots dtv-l phv-l (pre-wired-pool-state-tick-counter pool)
+                                       pf? bcap cap wave-ep comp reserved vfn)))
                 (let* ((vic-sl  (and (fx>= vic 0) (:- (vector-ref slots vic) pre-wired-pool-slot)))
                        (vic-e   (if vic-sl (pre-wired-pool-slot-expert-id vic-sl) -1))
                        (vic-dt? (and (fx>= vic-e 0) (not (fx= (s32vector-ref dtv-l vic-e) 0))))
@@ -496,7 +530,9 @@
       (values (reverse res-e) (reverse trans-e) (reverse bind-plans) (reverse unbind-sl)))))
 
 ;; Stage `<= stage-cap` transient cold experts into the pre-wired shared staging slab
-;; using parallel GCD `gpu-prog-copy-mmap-to-buf!` (`BE-1b` WAR-race-free guard!).
+;; via SRFI-230 N:M Multicore Actor disjoint-slot fan-out (`ws-steal-pool`) when
+;; `chunk-len >= 2` and 0-overhead inline fast path when `chunk-len <= 1`
+;; (`BE-1b` + 3-domain QSBR WAR-race-free guard!).
 ;; Populates and returns `stage-e2s` (`eid -> 0..stage-cap-1 | -1`).
 (def (pre-wired-transient-stage-chunk!
        (stg : pre-wired-transient-staging)
@@ -522,16 +558,40 @@
       (error "pre-wired-transient-stage-chunk!: BE-1b staging WAR race or overflow"
              cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
     (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
-    (let ((ev? (pre-wired-transient-staging-evict-cold-mmap? stg)))
-      (let lp ((xs chunk-eids) (s 0))
-        (when (pair? xs)
-          (let ((e (:- (car xs) :fixnum)))
-            (let ((rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
-                  (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
-              (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
-                (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2)))
-            (s32vector-set! e2s e s) (set! (pre-wired-transient-staging-stage-copies stg) (fx+ (pre-wired-transient-staging-stage-copies stg) 1))
-            (lp (cdr xs) (fx+ s 1))))))
+    (when (fx> cnt 0)
+      (let* ((ev?   (pre-wired-transient-staging-evict-cold-mmap? stg))
+             (eids  (make-vector cnt 0))
+             (procs (fxmax 1 (host-os-port-processor-count)))
+             (stripes (actor-staging-copy-inner-stripes (max fgs fds)))
+             (eff-w (actor-staging-worker-fanout cnt procs stripes ev?)))
+        (let fill ((xs chunk-eids) (s 0))
+          (when (pair? xs)
+            (let ((e (:- (car xs) :fixnum)))
+              (vector-set! eids s e)
+              (s32vector-set! e2s e s)
+              (fill (cdr xs) (fx+ s 1)))))
+        (let ((stage-slot!
+               (lambda (s)
+                 (let* ((e   (:- (vector-ref eids s) :fixnum))
+                        (rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs ev?))
+                        (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds ev?)))
+                   (when (or (not (fx= rc1 0)) (not (fx= rc2 0)))
+                     (error "pre-wired-transient-stage-chunk!: mmap-to-buf staging copy failed" e s rc1 rc2))))))
+          (if (fx<= eff-w 1)
+            (let lp ((s 0))
+              (when (fx< s cnt)
+                (stage-slot! s)
+                (lp (fx+ s 1))))
+            (default-ws-pool-for-each-range!
+              eff-w cnt
+              (lambda (_tid _scratch lo hi)
+                (let lp ((s lo))
+                  (when (fx< s hi)
+                    (stage-slot! s)
+                    (lp (fx+ s 1)))))
+              1)))
+        (set! (pre-wired-transient-staging-stage-copies stg)
+          (fx+ (pre-wired-transient-staging-stage-copies stg) cnt))))
     e2s))
 
 (def (pre-wired-transient-mark-stage-submitted!
@@ -580,6 +640,53 @@
                 (set! (pre-wired-transient-staging-madvise-prefetches stg)
                   (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
                 (lp (cdr xs) (fx+ issued 1))))))))))
+
+;; Pure single-threaded collector returning an immutable list of `(path off len)`
+;; tuples for `L -> L+1` `MADV_WILLNEED` so a single-writer green-thread VM-map
+;; Actor can execute the kernel advises 100% off the main thread with ZERO shared
+;; mutable Scheme state (`pool`/`stg`/`advised-seen-u8`) and ZERO `d->lock` contention!
+(def (pre-wired-transient-collect-next-layer-advises!
+       (stg : pre-wired-transient-staging)
+       (pool : pre-wired-pool-state)
+       (li : :fixnum)
+       (top1-eid : :fixnum)
+       (next-gu-path : :string)
+       (next-gu-base : :integer)
+       (next-dn-path : :string)
+       (next-dn-base : :integer)
+       (next-up-path : :t := #f)
+       (next-up-base : :integer := 0)
+       (next-up-stride : :integer := 0)) => :list
+  (let* ((pk    (pre-wired-transient-staging-prefetch-k stg))
+         (nli   (fx+ li 1))
+         (gs    (pre-wired-transient-layer-gu-stride stg nli))
+         (ds    (pre-wired-transient-layer-dn-stride stg nli))
+         (preds (if (and (fx>= top1-eid 0) (fx< nli (pre-wired-transient-staging-n-layers stg)))
+                  (pre-wired-pool-corouter-predict pool li top1-eid)
+                  '()))
+         (seen  (pre-wired-transient-staging-advised-seen-u8 stg))
+         (E     (pre-wired-transient-staging-n-experts stg))
+         (has-up? (and (string? next-up-path) (fx> (string-length (:- next-up-path :string)) 0) (> next-up-stride 0))))
+    (let lp ((xs preds) (issued 0) (acc '()))
+      (if (or (null? xs) (fx>= issued pk))
+        (reverse acc)
+        (let* ((e   (:- (car xs) :fixnum))
+               (idx (fx+ (fx* nli E) e)))
+          (if (or (fx>= (pre-wired-pool-lookup-slot pool nli e) 0)
+                  (and (fx>= idx 0) (fx< idx (u8vector-length seen))
+                       (not (fx= (u8vector-ref seen idx) 0))))
+            (lp (cdr xs) issued acc)
+            (begin
+              (when (and (fx>= idx 0) (fx< idx (u8vector-length seen)))
+                (u8vector-set! seen idx 1))
+              (set! (pre-wired-transient-staging-madvise-prefetches stg)
+                (fx+ (pre-wired-transient-staging-madvise-prefetches stg) 1))
+              (let* ((a1 (cons (vector next-gu-path (+ next-gu-base (* e gs)) gs) acc))
+                     (a2 (cons (vector next-dn-path (+ next-dn-base (* e ds)) ds) a1))
+                     (a3 (if has-up?
+                           (cons (vector (:- next-up-path :string) (+ next-up-base (* e next-up-stride)) next-up-stride) a2)
+                           a2)))
+                (lp (cdr xs) (fx+ issued 1) a3)))))))))
 
 ;; Law 38 (`HC-1d`): Capture compact Top-K decode-affinity expert signature per layer (`<= 8` / layer).
 (def (pre-wired-transient-snapshot-affinity
@@ -740,11 +847,15 @@
          (margin (let ((pct (fxquotient (fx* (fxmax 0 tram) 5) 100)))
                    (if (fx>= tram 12288) (fxmin 2048 (fxmax 512 pct)) pct)))
          (hcap   (host-uma-effective-cap-mib HostUmaCrossProcessGuard. tel))
+         (xres   (slab-calm-cbf-extra-reserve-mib
+                   (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib)
+                   press swp
+                   (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)))
          (sbud   (live-adaptive-envelope-budget-mib
                    tram eavail margin hcap um2a-fl press swp
                    (:- (.@ ChatWaveConvergenceSpec. envelope-clean-share-pct) :fixnum)
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
-                   (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib))
+                   (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) xres)
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
          (be-bud (overram-consistent-be-cap-budget-mib sbud um2a-fl hcap))
          (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))

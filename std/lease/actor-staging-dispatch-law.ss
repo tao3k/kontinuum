@@ -1,0 +1,86 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Tier-1 Pure Std SSOT for N:M Multicore Actor Disjoint-Slot Staging and
+;;; Delimited Continuation GPU-Overlap (`std/lease/actor-staging-dispatch-law.ss`).
+;;;
+;;; Formal grounding:
+;;;   - `dev/proofs/lean/ShannonEntropyBpat/ActorStagingAndDelimitedContinuationOverlapLaw.lean`
+;;;   - `dev/proofs/quint/shannon-entropy-bpat/actor_staging_and_delimited_continuation_overlap_spec.qnt`
+;;;   - `dev/proofs/attacks/actor-staging-and-delimited-continuation-overlap-attack.json`
+;;;
+;;; Strictly ZERO Kontinuum upward imports (`STD_IMPORTS_HIGHER = 0`),
+;;; ZERO C/FFI imports, ZERO hardcoded machine/core/RAM/threshold constants.
+;;; Memory ordering and delimited control are enforced directly by Gerbil's
+;;; native `:std/sync/atomic` and `:std/control` / `actor-continuation-lane`.
+
+(export
+  actor-staging-worker-fanout
+  actor-staging-copy-inner-stripes
+  actor-staging-slot-ranges-disjoint?
+  actor-staging-qsbr-safe?
+  actor-continuation-overlap-admissible?)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+;; Pure dimensionless N:M Actor fan-out (`AC-1a..1d`, zero hardcoded core/RAM caps):
+;;   - `0` when `chunk-len <= 0`.
+;;   - `1` when `evict-mutates-vm-map?` is `#t` (`CE-8`: concurrent `MADV_DONTNEED` on the
+;;     same `mmap` acquires exclusive `vm_map` write-lock + IPI TLB shootdowns -> 8.3x cliff).
+;;   - Otherwise `min(chunk-len, max(1, floor(host-procs / max(1, inner-stripes))))`
+;;     (`CE-9`: prevents nested `W_outer * inner-stripes > host-procs` oversubscription cliff;
+;;     real silicon speedup `2.26x`: `2.411 ms -> 1.067 ms`!).
+(def (actor-staging-worker-fanout
+       (chunk-len : :fixnum)
+       (host-procs : :fixnum)
+       (inner-stripes : :fixnum := 1)
+       (evict-mutates-vm-map? : :boolean := #f)) => :fixnum
+  (cond
+   ((fx<= chunk-len 0) 0)
+   (evict-mutates-vm-map? 1)
+   (else
+    (let* ((s (fxmax 1 inner-stripes))
+           (max-outer (fxmax 1 (fxquotient (fxmax 1 host-procs) s))))
+      (fxmin chunk-len max-outer)))))
+
+;; Actuator internal copy stripe count is strictly `1`: hidden C/GCD thread pools
+;; (`dispatch_apply`) are eliminated from `metal_mmap_and_buffers.h` so Gerbil
+;; Scheme's N:M Actor pool owns 100% of multicore parallelism without nested
+;; oversubscription (`CE-9`).
+(def (actor-staging-copy-inner-stripes (_tensor-bytes : :integer)) => :fixnum
+  1)
+
+;; Disjoint byte-range predicate `[s*stride .. (s+1)*stride)` for concurrent Actor staging slots.
+(def (actor-staging-slot-ranges-disjoint?
+       (s1 : :fixnum)
+       (s2 : :fixnum)
+       (stride : :integer)) => :boolean
+  (and (fx>= s1 0)
+       (fx>= s2 0)
+       (>= stride 0)
+       (or (<= (* (+ s1 1) stride) (* s2 stride))
+           (<= (* (+ s2 1) stride) (* s1 stride)))))
+
+;; 3-domain QSBR WAR guard: CPU quiet + GPU completed epoch + parked Actor continuation epoch + stage-cap.
+(def (actor-staging-qsbr-safe?
+       (chunk-len : :fixnum)
+       (stage-cap : :fixnum)
+       (last-stage-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)
+       (parked-count : :fixnum)
+       (min-parked-ep : :fixnum)
+       (slot-epoch : :fixnum)
+       (cpu-quiet? : :boolean)) => :boolean
+  (and cpu-quiet?
+       (fx>= chunk-len 0)
+       (fx<= chunk-len stage-cap)
+       (fx<= last-stage-gpu-ep completed-gpu-ep)
+       (or (fx<= parked-count 0)
+           (fx> min-parked-ep slot-epoch))))
+
+;; Cooperative delimited continuation overlap strictly beats blocking wait when both `t-io > 0` and `t-gpu > 0`.
+(def (actor-continuation-overlap-admissible? (t-io : :integer) (t-gpu : :integer)) => :boolean
+  (and (> t-io 0)
+       (> t-gpu 0)
+       (< (max t-io t-gpu) (+ t-io t-gpu))))

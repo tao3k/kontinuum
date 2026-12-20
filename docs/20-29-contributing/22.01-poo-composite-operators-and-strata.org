@@ -44,16 +44,23 @@ writing raw GPU shaders or C11 headers.
 Category 22 (poo-composition) contributors MUST assemble composite neural blocks via native :clan/poo/object (.def, .o bind-these: #f, .mix) without adding C11/GPU shader code or v1/v2 compatibility shims.
 #+end_invariant
 
-1. *Pure Native =:clan/poo/object= Algebra*: Construct composite operators via
-   =.def=, =.o=, =(:: @ ParentProto.)=, and =.mix= following
-   [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]
+1. *Pure Native =:clan/poo/object= Algebra (Lazy & Hash-Memoized Core)*:
+   Construct composite operators and runtime residency prototypes via =.def=,
+   =.o=, =(:: @ ParentProto.)=, and =.mix= following
+   [[file:../../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]],
+   [[file:../../runtime/wavefront/layer-residency-pipeline.ss::WaveLayerResidency.][WaveLayerResidency.]],
    and [[file:../../kernel/tile-pipeline/graph-pipeline-objects.ss][graph-pipeline-objects.ss]].
+   Leverage POO's built-in lazy slot evaluation and O(1) hash-table memoization
+   for hot runtime descriptors with selective per-layer epoch invalidation
+   (isomorphic to =LeanPoo.Proof.closePending=), eliminating imperative per-wave
+   recomputation and global cache flushes.
 2. *Lexical Slot Hygiene*: When constructing a POO object inside a =let= scope
    where local variables share slot names, pass =bind-these: #f= as the first
    argument to =(.o bind-these: #f ...)= to avoid cyclic self-reference.
-3. *Zero Compatibility Shims & Module Budget*: Evolve prototypes directly in
-   place (never add `v1`/`v2` adapter wrappers) and keep every =.ss= module
-   strictly under 800 lines.
+3. *Zero Compatibility Shims, No Python, Thin Blind GPU-C Boundary*: Evolve
+   prototypes directly in place (never add =v1=/=v2= adapter wrappers or Python
+   runtime loops; C/Objective-C is strictly confined to the blind GPU/hardware
+   actuator in =csrc/backends/=) and keep every =.ss= module strictly under 800 lines.
 
 ** 22.01.20 Authoring Pattern & POO Implementation
 :PROPERTIES:

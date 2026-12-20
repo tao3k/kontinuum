@@ -27,7 +27,8 @@
         "device-program.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-split-moe-ops.ss"
-        "pre-wired-expert-slab-driver.ss")
+        "pre-wired-expert-slab-driver.ss"
+        (only-in "layer-residency-pipeline.ss" current-silence-warm-yield?-fn))
 
 (export
   expert-fnv64-string
@@ -536,7 +537,10 @@
             (not (nd11-warm-base-core-admissible? nl cap bcap bcap (fx* 2 (fx* nl bcap)) #f)))
       (values 0 0)
       (begin
-        (do ((li 0 (fx+ li 1))) ((fx>= li nl))
+        (do ((li 0 (fx+ li 1)))
+            ((or (fx>= li nl)
+                 (let ((yf (current-silence-warm-yield?-fn)))
+                   (and (procedure? yf) (yf)))))
           (let* ((lay    (:- (vector-ref lays li) pre-wired-slab-layer))
                  (gs     (pre-wired-slab-layer-gu-stride lay))
                  (ds     (pre-wired-slab-layer-dn-stride lay))

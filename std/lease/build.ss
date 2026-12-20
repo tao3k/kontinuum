@@ -37,6 +37,8 @@
         "online-expert-residency-convergence"
         "temporal-scope-expert-quota"
         "entropy-weighted-layer-quota"
+        "lexicographic-lcb-tiering"
+        "actor-staging-dispatch-law"
         "emmu-kv-followup-closure"
         "persistent-branch-kv-packstore-closure"
         "hierarchical-emmu-kv-folding-closure"

@@ -525,7 +525,7 @@
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms))
-         (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0)
+         (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0) (sp-regs '())
          (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
          (log-decode-timing!
            (lambda (em wv)
@@ -541,6 +541,13 @@
                    " b1=" (number->string b1-cnt) "/" (number->string (inexact->exact (round b1-ms))) "ms"
                    " eblk=" (number->string eb-cnt) "/" (number->string (inexact->exact (round eb-ms))) "ms"
                    " spec=" (number->string sp-cnt) "/" (number->string (inexact->exact (round sp-ms))) "ms"
+                   (if (pair? sp-regs)
+                     (string-append " sp_regs=" (let lp-r ((xs (reverse sp-regs)) (acc ""))
+                                                  (if (null? xs) acc
+                                                    (lp-r (cdr xs)
+                                                          (string-append acc (if (fx> (string-length acc) 0) "," "")
+                                                                         (symbol->string (car xs)))))))
+                     "")
                    " stab=" (number->string (inexact->exact (round stab-ms))) "ms"
                    " emit=" (number->string (inexact->exact (round emit-ms))) "ms"
                    " poll=" (number->string (inexact->exact (round poll-ms))) "ms"
@@ -605,7 +612,8 @@
                     ((eq? _reg 'direct-b1)
                      (set! b1-cnt (fx+ b1-cnt 1)) (set! b1-ms (fl+ b1-ms dms)))
                     (else
-                     (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms)))))
+                     (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms))
+                     (when (fx<= sp-cnt 6) (set! sp-regs (cons _reg sp-regs))))))
                 (when bslv
                   (let ((w-us (fxmax 1 (inexact->exact (round (fl* (flmax 0.001 (fl- tw1 tw0)) 1000.0))))))
                     (bf-leave! bslv)

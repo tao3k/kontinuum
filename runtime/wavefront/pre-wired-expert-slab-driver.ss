@@ -21,6 +21,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib host-memory-telemetry-gpu-working-set-cap-mib
@@ -31,7 +32,7 @@
                  wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-fisher-layer-caps)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss"
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
@@ -92,7 +93,8 @@
    (hr-rows-exact : :fixnum) (hr-renorm-writes : :fixnum)
    (staging : :t) (split-up : :t)
    (be-prefill-pruned : :fixnum) (be-env-cap : :fixnum) (be-safe-budget-mib : :fixnum)
-   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t) (fp-overram : :t) (shared-chunk-mode? : :boolean))
+   (eg-grouped-waves : :fixnum) (eg-grouped-tiles : :fixnum) (grouped-gemm : :t) (fp-overram : :t) (shared-chunk-mode? : :boolean)
+   (layer-cache : :t) (prefetch-actor : :t))
   transparent: #t)
 
 (def (pre-wired-expert-slab-driver-create prog store (gguf-path : :string := "")) => pre-wired-expert-slab-driver
@@ -101,7 +103,7 @@
     -1 -1 0 (make-u32vector 512 0) (make-u32vector 1024 +slot-absent-u32+)
     (make-u8vector (* 128 +dev-disp-bytes+) 0) 128 0 0 0 0 0 0 #f
     'zero-ulp-exact 0 +hr-q16-one+ (make-f32vector 512 0.0) (make-f32vector 8 0.0) 0 0 0 0 0
-    #f #f 0 0 0 0 0 #f #f #f))
+    #f #f 0 0 0 0 0 #f #f #f #f #f))
 
 (def (pre-wired-expert-slab-driver-set-certificate! (drv : pre-wired-expert-slab-driver) cert) => :fixnum
   (let* ((c  (coerce-information-certificate cert))
@@ -225,7 +227,11 @@
             (s32vector-set! gwv slot gwid) (when sp? (s32vector-set! uwv slot uwid)) (s32vector-set! dwv slot dwid)
             (if sp? (pre-wired-split-sync-ind-bind! (pre-wired-expert-slab-driver-split-up drv) prog li slot eid gwid uwid dwid) (pre-wired-transient-sync-ind-bind! stg prog li slot eid gwid dwid))
             (set! (pre-wired-expert-slab-driver-slice-binds drv) (fx+ (pre-wired-expert-slab-driver-slice-binds drv) (if sp? 3 2)))))
-        bind-plans)))
+        bind-plans))
+    (when (and (or (pair? bind-plans) (pair? unbind-slots))
+               (wave-layer-residency-cache? (pre-wired-expert-slab-driver-layer-cache drv)))
+      (wave-layer-residency-cache-invalidate-layer!
+        (:- (pre-wired-expert-slab-driver-layer-cache drv) wave-layer-residency-cache) li)))
   (void))
 
 (def (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay bind-plans unbind-slots) => :void
@@ -549,6 +555,7 @@
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder) (lvec : :vector)
        (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum)
        (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum)) => :fixnum
+  (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv)))
   (let* ((prog (pre-wired-expert-slab-driver-prog drv)) (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
          (lm?  (not (fx= run-lmhead 0))) (m (vector-length lvec)) (lay0 (:- (vector-ref lvec 0) pre-wired-slab-layer))
@@ -619,13 +626,56 @@
                                (%submit-layer-batch-two-tier!
                                  drv enc lay B ids ws tail-end pos0 (and last? lm?) akb)))))
                     (when (and next-lay (fx>= top1-0 0))
-                      (let ((sp-nxt? (pre-wired-slab-layer-split-gu? next-lay)) (sup (pre-wired-expert-slab-driver-split-up drv)))
-                        (pre-wired-transient-advise-next-layer!
-                          stg pool li top1-0
-                          (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
-                          (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)
-                          (and sp-nxt? (lambda (nli e) (pre-wired-split-up-advise-expert! prog sup (pre-wired-slab-layer-up-path next-lay) (pre-wired-slab-layer-up-base-off next-lay) nli e))))))
-                    (lp (fx+ idx 1) tk-C tk-B top1-0)))))))))
+                      (let* ((nli     (pre-wired-slab-layer-layer-idx next-lay))
+                             (sp-nxt? (pre-wired-slab-layer-split-gu? next-lay))
+                             (sup     (pre-wired-expert-slab-driver-split-up drv))
+                             (lcache  (pre-wired-expert-slab-driver-layer-cache drv))
+                             (pactor  (pre-wired-expert-slab-driver-prefetch-actor drv))
+                             (advise?
+                               (if (wave-layer-residency-cache? lcache)
+                                 (let ((nproto
+                                         (wave-layer-residency-cache-ref!
+                                           (:- lcache wave-layer-residency-cache) nli
+                                           (lambda ()
+                                             (make-wave-layer-residency
+                                               nli
+                                               (pre-wired-slab-layer-n-experts next-lay)
+                                               (pre-wired-pool-layer-cap pool nli)
+                                               (pre-wired-transient-layer-live-hot stg nli)
+                                               (pre-wired-transient-staging-stage-cap stg)
+                                               (fxmax 1 (host-os-port-processor-count))
+                                               (pre-wired-slab-layer-gu-stride next-lay)
+                                               (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0)
+                                               (pre-wired-slab-layer-dn-stride next-lay)
+                                               (pre-wired-transient-staging-evict-cold-mmap? stg)
+                                               (pre-wired-transient-staging-prefetch-k stg))))))
+                                   (.@ nproto prefetch-admissible?))
+                                 #t)))
+                        ;; Hardware-C `d->lock` is now unlocked BEFORE `madvise` (`CE-PL-6`),
+                        ;; and ranges are collected strictly single-threaded into an immutable
+                        ;; list (`0` Scheme data race!), so the single-writer green-thread VM-map
+                        ;; Actor executes `L -> L+1` `MADV_WILLNEED` in true zero-conflict overlap
+                        ;; with Metal GPU Layer `L`!
+                        (when advise?
+                          (let ((ranges
+                                  (pre-wired-transient-collect-next-layer-advises!
+                                    stg pool li top1-0
+                                    (pre-wired-slab-layer-gu-path next-lay) (pre-wired-slab-layer-gu-base-off next-lay)
+                                    (pre-wired-slab-layer-dn-path next-lay) (pre-wired-slab-layer-dn-base-off next-lay)
+                                    (and sp-nxt? (pre-wired-slab-layer-up-path next-lay))
+                                    (if sp-nxt? (pre-wired-slab-layer-up-base-off next-lay) 0)
+                                    (if sp-nxt? (pre-wired-slab-layer-up-stride next-lay) 0))))
+                            (when (pair? ranges)
+                              (let ((run-ranges!
+                                      (lambda ()
+                                        (for-each
+                                          (lambda (r)
+                                            (gpu-prog-advise-file-range! prog (vector-ref r 0) (vector-ref r 1) (vector-ref r 2)))
+                                          ranges))))
+                                (if (layer-prefetch-actor? pactor)
+                                  (layer-prefetch-actor-publish! (:- pactor layer-prefetch-actor) run-ranges!)
+                                  (run-ranges!))))))))
+                    (lp (fx+ idx 1) tk-C tk-B top1-0))))))))))
 
 ;; Finalize Two-Tier Belady Envelope & Single-CB Indirect MoE Driver.
 (def (pre-wired-expert-slab-driver-finalize!
@@ -762,6 +812,8 @@
                          (pre-wired-pool-certificate-reason cert) (pre-wired-pool-certificate-wired-total-mib cert)
                          (pre-wired-pool-certificate-um2a-wired-budget-mib cert))))
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
+              (set! (pre-wired-expert-slab-driver-layer-cache drv) (wave-layer-residency-cache-create nl))
+              (set! (pre-wired-expert-slab-driver-prefetch-actor drv) (layer-prefetch-actor-create))
               (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
@@ -849,6 +901,9 @@
 (def (pre-wired-expert-slab-driver-close! drv) => :void
   (when (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
     (set! (pre-wired-expert-slab-driver-closed? drv) #t)
+    (when (layer-prefetch-actor? (pre-wired-expert-slab-driver-prefetch-actor drv))
+      (layer-prefetch-actor-close! (:- (pre-wired-expert-slab-driver-prefetch-actor drv) layer-prefetch-actor))
+      (set! (pre-wired-expert-slab-driver-prefetch-actor drv) #f))
     (let ((prog (pre-wired-expert-slab-driver-prog drv)) (tenc (pre-wired-expert-slab-driver-tenc drv)) (pool (pre-wired-expert-slab-driver-pool drv)) (stg (pre-wired-expert-slab-driver-staging drv)) (lays (pre-wired-expert-slab-driver-layers drv)))
       (when tenc (graph-tape-clear-range-submit-hook! tenc) (graph-tape-clear-oopp-moe-hook! tenc))
       (when prog
@@ -870,6 +925,8 @@
     (let ((pool (pre-wired-expert-slab-driver-pool drv)) (stg (pre-wired-expert-slab-driver-staging drv)))
       (append
         (if (pre-wired-pool-state? pool) (pre-wired-pool-stats (:- pool pre-wired-pool-state)) '())
+        (if (wave-layer-residency-cache? (pre-wired-expert-slab-driver-layer-cache drv)) (wave-layer-residency-cache-stats (:- (pre-wired-expert-slab-driver-layer-cache drv) wave-layer-residency-cache)) '())
+        (if (layer-prefetch-actor? (pre-wired-expert-slab-driver-prefetch-actor drv)) (layer-prefetch-actor-stats (:- (pre-wired-expert-slab-driver-prefetch-actor drv) layer-prefetch-actor)) '())
         (if (pre-wired-transient-staging? stg) (pre-wired-transient-staging-stats (:- stg pre-wired-transient-staging)) '()) (pre-wired-split-ind-stats (pre-wired-expert-slab-driver-split-up drv)) (pre-wired-grouped-gemm-stats (pre-wired-expert-slab-driver-grouped-gemm drv)) (pre-wired-fastpath-overram-stats (pre-wired-expert-slab-driver-fp-overram drv))
         (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'stats #f))) (if hk (hk drv) '()))
         (list (cons 'backing-mode 'two-tier-belady-envelope) (cons 'anonymous-pool-bytes (if (pre-wired-transient-staging? stg) (* (pre-wired-transient-staging-staging-mib (:- stg pre-wired-transient-staging)) 1048576) 0))

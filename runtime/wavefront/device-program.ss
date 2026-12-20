@@ -51,7 +51,7 @@
   +default-lean-batch-cap+
   gpu-prog-free-buf!
   gpu-prog-bind-weight! gpu-prog-bind-file-slice! gpu-prog-bind-file-shared-slice! gpu-prog-unbind-weight-slice!
-  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
+  gpu-prog-record-weight-dtype! gpu-prog-advise-file-range! gpu-prog-evict-file-range! gpu-prog-bind-mmap-handle! gpu-prog-copy-mmap-to-buf! gpu-prog-write-handle-gpu-addr! current-gpu-prog-bind-weight-hook
   gpu-prog-bind-ple!
   gpu-prog-append-op!
   gpu-prog-set-output!
@@ -394,6 +394,7 @@
 (def (gpu-prog-bind-file-shared-slice! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off byte-len) -1))
 (def (gpu-prog-unbind-weight-slice! prog wid) (if (and prog (>= wid 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" wid (bitwise-ior #x2000000000000000 1)) -1))
 (def (gpu-prog-advise-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8000000000000000 byte-len)) -1))
+(def (gpu-prog-evict-file-range! prog file-path byte-off byte-len) (if (and prog (string? file-path) (> byte-len 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path byte-off (bitwise-ior #x8400000000000000 byte-len)) -1))
 (def (gpu-prog-write-handle-gpu-addr! prog dst-buf-id slot-idx src-handle) (if (and prog (>= dst-buf-id 0) (>= slot-idx 0)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) "" (bitwise-ior (arithmetic-shift dst-buf-id 32) (bitwise-and slot-idx #xFFFFFFFF)) (bitwise-ior #x0800000000000000 (bitwise-and src-handle #xFFFFFFFF))) -1))
 (def (gpu-prog-bind-mmap-handle! prog file-path) (if (and prog (string? file-path)) (blind-gpu-dev-bind-file-range! (gpu-program-dev prog) file-path 0 #x1000000000000000) -1))
 (def (gpu-prog-copy-mmap-to-buf! prog mmap-idx src-off dst-buf dst-off nb (evict-cold? #f)) (if (and prog (>= mmap-idx 0) (>= dst-buf 0)) (blind-gpu-dev-copy-buf! (gpu-program-dev prog) (bitwise-ior (if evict-cold? #xC0000000 #x80000000) mmap-idx) src-off (gpu-program-dev prog) dst-buf dst-off nb) -1))

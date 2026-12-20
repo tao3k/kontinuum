@@ -107,6 +107,7 @@
         "pre-wired-grouped-gemm-dispatch"
         "pre-wired-inram-strided"
         "pre-wired-overram-and-fastpath"
+        "layer-residency-pipeline"
         "pre-wired-expert-slab-driver"
         "entropy-certificate-bridge"
         "expert-overlay-loader"

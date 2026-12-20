@@ -12,11 +12,30 @@
 ;;; expert tensor allocations.
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/lease/belady-moe-envelope-residency belady-staging-write-safe?)
+        (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+                 actor-staging-worker-fanout
+                 actor-staging-copy-inner-stripes)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
+        (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!
+                 default-ws-pool-submit-async!
+                 ws-pool-await-async!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 kont-actor-scheduler
+                 kont-actor-scheduler?
+                 actor-exec-actor-yield!)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
         "epistemic-collapse-moe-fastpath.ss"
         "pre-wired-transient-staging.ss"
-        "expert-slab-split-ind.ss")
+        "expert-slab-split-ind.ss"
+        (only-in "layer-residency-pipeline.ss"
+                 current-layer-prefetch-actor
+                 layer-prefetch-actor
+                 layer-prefetch-actor?
+                 layer-prefetch-actor-enqueue-evict!))
 
 (export
   +split-ggml-q4-0+
@@ -36,6 +55,7 @@
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
   pre-wired-split-stage-chunk-with-preadvise!
+  pre-wired-split-stage-chunk-overlap-actor!
   pre-wired-split-up-advise-expert!
   pre-wired-split-resolve-layer-psos
   pre-wired-split-build-4args
@@ -195,8 +215,12 @@
         (gpu-prog-advise-file-range! prog up-path (+ up-base-off (* eid fus)) fus))))
   (void))
 
-;; Batch-parallel 3-tensor `MADV_WILLNEED` pre-advise (`QD = 1 -> QD = 12..32` NVMe overlap)
-;; immediately before copying a multi-expert cold staging chunk into Tier-2 buffers.
+;; Unified 1-pass 3-tensor (`gate` + `up` + `down`) N:M Multicore Actor staging
+;; with batch-parallel `MADV_WILLNEED` pre-advise:
+;;   - Uses Gerbil's native Chase-Lev Actor pool (`ws-steal-pool` + `:std/sync/atomic`)
+;;     with dimensionless `actor-staging-worker-fanout(cnt, host-procs)` (zero hardcoding!).
+;;   - Every Actor worker writes strictly disjoint Tier-2 byte ranges `[s*stride .. (s+1)*stride)`
+;;     across `gate`, `up`, and `down` under `BE-1b` + 3-domain QSBR WAR guard.
 (def (pre-wired-split-stage-chunk-with-preadvise!
        (stg : pre-wired-transient-staging)
        sup-opt
@@ -207,8 +231,9 @@
        (li : :fixnum)
        (chunk-eids : :list)
        (completed-epoch : :fixnum)) => :s32vector
-  (let ((cnt (length chunk-eids))
-        (sc  (pre-wired-transient-staging-stage-cap stg)))
+  (let* ((cnt (length chunk-eids))
+         (sc  (pre-wired-transient-staging-stage-cap stg))
+         (has-up? (and sp? (pre-wired-split-up-staging? sup-opt))))
     (when (ect-moe-stage-chunk-preadvise? cnt sc)
       (let ((prog (pre-wired-transient-staging-prog stg))
             (fgs  (pre-wired-transient-layer-gu-stride stg li))
@@ -218,15 +243,112 @@
             (let ((e (:- e-raw :fixnum)))
               (gpu-prog-advise-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
               (gpu-prog-advise-file-range! prog dn-path (+ dn-base-off (* e fds)) fds)
-              (when (and sp? (pre-wired-split-up-staging? sup-opt))
+              (when has-up?
                 (pre-wired-split-up-advise-expert! prog sup-opt up-path up-base-off li e))))
           chunk-eids)))
-    (let ((s (pre-wired-transient-stage-chunk!
-               stg gu-base-off dn-base-off chunk-eids completed-epoch layer-idx: li)))
-      (when (and sp? (pre-wired-split-up-staging? sup-opt))
-        (pre-wired-split-up-staging-stage-chunk!
-          stg (:- sup-opt pre-wired-split-up-staging) up-base-off li chunk-eids))
-      s)))
+    (if (not has-up?)
+      (pre-wired-transient-stage-chunk!
+        stg gu-base-off dn-base-off chunk-eids completed-epoch layer-idx: li)
+      (let* ((stg-up (:- sup-opt pre-wired-split-up-staging))
+             (prog   (pre-wired-transient-staging-prog stg))
+             (mi     (pre-wired-transient-staging-mmap-idx stg))
+             (sgu    (pre-wired-transient-staging-stage-gu-buf stg))
+             (sdn    (pre-wired-transient-staging-stage-dn-buf stg))
+             (sup    (pre-wired-split-up-staging-stage-up-buf stg-up))
+             (gs     (pre-wired-transient-staging-gu-stride stg))
+             (ds     (pre-wired-transient-staging-dn-stride stg))
+             (us     (pre-wired-split-up-staging-up-stride stg-up))
+             (fgs    (if (fx>= li 0) (pre-wired-transient-layer-gu-stride stg li) gs))
+             (fds    (if (fx>= li 0) (pre-wired-transient-layer-dn-stride stg li) ds))
+             (uv     (pre-wired-split-up-staging-layer-up-strides stg-up))
+             (fus    (if (and (fx>= li 0) (fx< li (vector-length uv))) (vector-ref uv li) us))
+             (E      (pre-wired-transient-staging-n-experts stg))
+             (e2s    (pre-wired-transient-staging-stage-e2s stg)))
+        (unless (belady-staging-write-safe?
+                  cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch)
+          (error "pre-wired-split-stage-chunk-with-preadvise!: BE-1b staging WAR race or overflow"
+                 cnt sc (pre-wired-transient-staging-last-stage-gpu-ep stg) completed-epoch))
+        (do ((e 0 (fx+ e 1))) ((fx>= e E)) (s32vector-set! e2s e -1))
+        (when (fx> cnt 0)
+          (let* ((ev?       (pre-wired-transient-staging-evict-cold-mmap? stg))
+                 (ev-actor  (current-layer-prefetch-actor))
+                 (decouple? (and ev? (fx>= cnt 2) (layer-prefetch-actor? ev-actor)))
+                 (copy-ev?  (and ev? (not decouple?)))
+                 (eids      (make-vector cnt 0))
+                 (procs     (fxmax 1 (host-os-port-processor-count)))
+                 (stripes   (actor-staging-copy-inner-stripes (max fgs (max fus fds))))
+                 (eff-w     (actor-staging-worker-fanout cnt procs stripes copy-ev?)))
+            (let fill ((xs chunk-eids) (s 0))
+              (when (pair? xs)
+                (let ((e (:- (car xs) :fixnum)))
+                  (vector-set! eids s e)
+                  (s32vector-set! e2s e s)
+                  (fill (cdr xs) (fx+ s 1)))))
+            (let ((stage-3tensors!
+                   (lambda (s)
+                     (let* ((e   (:- (vector-ref eids s) :fixnum))
+                            (rc1 (gpu-prog-copy-mmap-to-buf! prog mi (+ gu-base-off (* e fgs)) sgu (* s gs) fgs copy-ev?))
+                            (rc2 (gpu-prog-copy-mmap-to-buf! prog mi (+ up-base-off (* e fus)) sup (* s us) fus copy-ev?))
+                            (rc3 (gpu-prog-copy-mmap-to-buf! prog mi (+ dn-base-off (* e fds)) sdn (* s ds) fds copy-ev?)))
+                       (when (or (not (fx= rc1 0)) (not (fx= rc2 0)) (not (fx= rc3 0)))
+                         (error "pre-wired-split-stage-chunk-with-preadvise!: 3-tensor mmap-to-buf copy failed"
+                                e s rc1 rc2 rc3))))))
+              (if (fx<= eff-w 1)
+                (let lp ((s 0))
+                  (when (fx< s cnt)
+                    (stage-3tensors! s)
+                    (lp (fx+ s 1))))
+                (default-ws-pool-for-each-range!
+                  eff-w cnt
+                  (lambda (_tid _scratch lo hi)
+                    (let lp ((s lo))
+                      (when (fx< s hi)
+                        (stage-3tensors! s)
+                        (lp (fx+ s 1)))))
+                  1)))
+            ;; `PL-5` Two-Phase Decoupled Async Eviction: offload serialized `MADV_DONTNEED`
+            ;; onto the single-writer green-thread VM-map Actor (`0 ms` critical-path tax,
+            ;; `0` `CE-8` `vm_map_lock` contention, `0` `d->lock` contention, `ΔSwapouts = 0`!).
+            (when decouple?
+              (layer-prefetch-actor-enqueue-evict!
+                (:- ev-actor layer-prefetch-actor)
+                (lambda ()
+                  (let elp ((s 0))
+                    (when (fx< s cnt)
+                      (let ((e (:- (vector-ref eids s) :fixnum)))
+                        (gpu-prog-evict-file-range! prog gu-path (+ gu-base-off (* e fgs)) fgs)
+                        (gpu-prog-evict-file-range! prog up-path (+ up-base-off (* e fus)) fus)
+                        (gpu-prog-evict-file-range! prog dn-path (+ dn-base-off (* e fds)) fds))
+                      (elp (fx+ s 1)))))))
+            (set! (pre-wired-transient-staging-stage-copies stg)
+              (fx+ (pre-wired-transient-staging-stage-copies stg) cnt))))
+        e2s))))
+
+;; Cooperative delimited-continuation (`actor-continuation-lane`) + async Actor pool
+;; (`default-ws-pool-submit-async!`) overlap dispatcher:
+;; When called inside a `kont-actor-scheduler` prompt outside any active `with-commit-barrier`,
+;; submits the disjoint-slot staging wave asynchronously onto the N:M Actor pool and suspends
+;; the caller's one-shot delimited continuation (`actor-exec-actor-yield!`) so another ready
+;; Actor executes its Tier-1 GPU wave with zero GPU bubble; otherwise joins cleanly via
+;; `ws-pool-await-async!`.
+(def (pre-wired-split-stage-chunk-overlap-actor!
+       (sched-opt : :t)
+       (n-items : :fixnum)
+       (worker-fn : :procedure)) => :fixnum
+  (let* ((procs (fxmax 1 (host-os-port-processor-count)))
+         (eff-w (actor-staging-worker-fanout n-items procs)))
+    (cond
+     ((fx<= n-items 0) 0)
+     ((fx<= eff-w 1)
+      (worker-fn 0 #f 0 n-items)
+      1)
+     ((and (kont-actor-scheduler? sched-opt)
+           (fx= (current-commit-barrier-depth) 0))
+      (let ((h (default-ws-pool-submit-async! eff-w n-items worker-fn 1)))
+        (actor-exec-actor-yield! (:- sched-opt kont-actor-scheduler) 'cold-expert-staging h)
+        (ws-pool-await-async! h)))
+     (else
+      (default-ws-pool-for-each-range! eff-w n-items worker-fn 1)))))
 
 (def (pre-wired-split-resolve-layer-psos prog (split-gu? : :boolean) (gu-type : :fixnum) (dn-type : :fixnum))
   (if (not split-gu?)

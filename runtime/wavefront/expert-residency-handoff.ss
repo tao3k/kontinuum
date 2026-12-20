@@ -15,6 +15,10 @@
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
+        (only-in :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
+                 empirical-bayes-beta-lcb-bp
+                 schmitt-core-admitted?
+                 schmitt-halo-handoff-swap-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-handoff-midturn-swap-admissible? live-handoff-free-fill-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
@@ -22,7 +26,8 @@
         "epistemic-collapse-moe-fastpath.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
-        "expert-overlay-loader.ss")
+        "expert-overlay-loader.ss"
+        (only-in "layer-residency-pipeline.ss" current-silence-warm-yield?-fn))
 
 (export
   expert-apply-shift-dynamic-decay!
@@ -58,25 +63,38 @@
               (set! cnt (fx+ cnt 1)))))))))
 
 (def (%find-coldest-handoff-victim
-       (slots : :vector) (bcap : :fixnum) (cap : :fixnum)
+       (slots : :vector) (n-layers : :fixnum) (dtv-l : :s32vector) (phv-l : :s32vector)
+       (cur-tick : :fixnum) (bcap : :fixnum) (cap : :fixnum)
        (comp-ep : :fixnum) (next-wep : :fixnum) (reserved : :list))
-  (let ((lim (fxmin cap (vector-length slots))))
-    (let lp ((s (fxmax 0 (fxmin bcap lim))) (best -1) (bf 999999) (bt 0))
+  (let* ((lim (fxmin cap (vector-length slots)))
+         (tick-div (fxmax 1 (fx* lim (fxmax 1 n-layers)))))
+    (let lp ((s (fxmax 0 (fxmin bcap lim))) (best -1) (bp 999999) (bf 999999) (bt 0) (bhalo? #f))
       (if (fx>= s lim)
-        (values best bf)
+        (values best bf bhalo?)
         (if (memv s reserved)
-          (lp (fx+ s 1) best bf bt)
+          (lp (fx+ s 1) best bp bf bt bhalo?)
           (let* ((sl (:- (vector-ref slots s) pre-wired-pool-slot))
                  (e  (pre-wired-pool-slot-expert-id sl)))
             (if (or (fx< e 0)
                     (fx> (pre-wired-pool-slot-last-gpu-epoch sl) comp-ep)
                     (fx>= (pre-wired-pool-slot-pinned-wave-epoch sl) next-wep))
-              (lp (fx+ s 1) best bf bt)
-              (let ((f (pre-wired-pool-slot-freq sl))
-                    (t (pre-wired-pool-slot-last-used-tick sl)))
-                (if (or (fx< best 0) (victim-colder-than? f t bf bt))
-                  (lp (fx+ s 1) s f t)
-                  (lp (fx+ s 1) best bf bt))))))))))
+              (lp (fx+ s 1) best bp bf bt bhalo?)
+              (let* ((f  (pre-wired-pool-slot-freq sl))
+                     (t  (pre-wired-pool-slot-last-used-tick sl))
+                     (ph (s32vector-ref phv-l e))
+                     (dt (s32vector-ref dtv-l e))
+                     (a0 (fxmin 4 (fxmax 1 ph)))
+                     (ms (fxmin 256 (fxquotient (fxmax 0 (fx- cur-tick t)) tick-div)))
+                     (lcb (empirical-bayes-beta-lcb-bp a0 1 f ms 256))
+                     (core? (schmitt-core-admitted? #t lcb 5000 3500))
+                     (cons? (and core? (fx> ph 0) (fx> dt 0)))
+                     (stratum (cond (cons? 2) (core? 1) (else 0)))
+                     (vp (fx+ (fx* stratum 10001) lcb)))
+                (if (or (fx< best 0)
+                        (fx< vp bp)
+                        (and (fx= vp bp) (victim-colder-than? f t bf bt)))
+                  (lp (fx+ s 1) s vp f t (not core?))
+                  (lp (fx+ s 1) best bp bf bt bhalo?))))))))))
 
 ;; Run right before Decode Wave 0 after prefill completes:
 ;;   Pass A: Zero-eviction fill of FREE dynamic slots `[bcap .. cap - 1]` from prefill histogram.
@@ -122,10 +140,11 @@
                    (phv-l  (:- (vector-ref phvv li) :s32vector))
                    (live-n (s32vector-ref live-v li))
                    (over?  (pre-wired-transient-staging-evict-cold-mmap? stg))
+                   (eff-max-sw (if over? (fxmin 2 max-sw) max-sw))
                    (free-budget (if (fx>= live-n lcap) 0 (ect-moe-prefill-handoff-free-fill-cap live-n lcap over?)))
                    (eff-adv (if (or over? (fx>= live-n lcap)) 0 max-adv))
-                   (cands  (if (and (fx>= live-n lcap) (not allow-sw?)) '()
-                             (expert-extract-top-candidates phv-l E min-hits (fx+ (fxmax free-budget (fxmax 8 max-sw)) eff-adv))))
+                   (cands  (if (and (fx>= live-n lcap) (not (or allow-sw? armed?))) '()
+                             (expert-extract-top-candidates phv-l E min-hits (fx+ (fxmax free-budget (fxmax 8 eff-max-sw)) eff-adv))))
                    (binds  '()) (unb '()) (res '())
                    (fills  0) (swaps 0) (advs 0))
               (for-each
@@ -155,14 +174,22 @@
                              (set! fills (fx+ fills 1))
                              (set! (pre-wired-transient-staging-handoff-fills stg)
                                (fx+ (pre-wired-transient-staging-handoff-fills stg) 1))))
-                          ((and allow-sw? (fx< swaps max-sw))
-                           (let-values (((vic vf) (%find-coldest-handoff-victim slots lbcap lcap comp-ep next-wep res)))
+                          ((and (or allow-sw? armed?) (fx< swaps eff-max-sw))
+                           (let-values (((vic vf vhalo?)
+                                         (%find-coldest-handoff-victim
+                                           slots nl dtv-l phv-l (pre-wired-pool-state-tick-counter pool)
+                                           lbcap lcap comp-ep next-wep res)))
                              (if (and (fx>= vic 0)
                                       (let ((vsl (:- (vector-ref slots vic) pre-wired-pool-slot)))
-                                        (prefill-handoff-swap-admissible?
-                                          armed? vic lbcap lcap swaps max-sw hits min-hits vf max-vf
-                                          (pre-wired-pool-slot-last-gpu-epoch vsl) comp-ep
-                                          (pre-wired-pool-slot-pinned-wave-epoch vsl) next-wep)))
+                                        (or (and allow-sw?
+                                                 (prefill-handoff-swap-admissible?
+                                                   armed? vic lbcap lcap swaps eff-max-sw hits min-hits vf max-vf
+                                                   (pre-wired-pool-slot-last-gpu-epoch vsl) comp-ep
+                                                   (pre-wired-pool-slot-pinned-wave-epoch vsl) next-wep))
+                                            (schmitt-halo-handoff-swap-admissible?
+                                              armed? vhalo? vic lbcap lcap swaps eff-max-sw hits min-hits
+                                              (pre-wired-pool-slot-last-gpu-epoch vsl) comp-ep
+                                              (pre-wired-pool-slot-pinned-wave-epoch vsl) next-wep))))
                                (let* ((vsl   (:- (vector-ref slots vic) pre-wired-pool-slot))
                                       (old-e (pre-wired-pool-slot-expert-id vsl))
                                       (tk    (fx+ (pre-wired-pool-state-tick-counter pool) 1))
@@ -239,7 +266,11 @@
                                (pre-wired-slab-layer-dn-stride l0)))
                           0))
                (max-fill (if (fx> lay0-sb 0) (ect-moe-quiescent-free-fill-cap max-per-layer nl lay0-sb) 0)))
-          (do ((li 0 (fx+ li 1))) ((fx>= li nl) tot)
+          (do ((li 0 (fx+ li 1)))
+              ((or (fx>= li nl)
+                   (let ((yf (current-silence-warm-yield?-fn)))
+                     (and (procedure? yf) (yf))))
+               tot)
             (let* ((lay   (:- (vector-ref lays li) pre-wired-slab-layer))
                    (slots (:- (vector-ref (pre-wired-pool-state-layers-vec pool) li) :vector))
                    (lcap  (vector-length slots))
@@ -247,6 +278,7 @@
                    (e2s   (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector))
                    (gfreq (:- (vector-ref (pre-wired-transient-staging-ghost-freq-vec stg) li) :s32vector))
                    (dtv-l (:- (vector-ref (pre-wired-transient-staging-decode-touch-vec stg) li) :s32vector))
+                   (phv-l (:- (vector-ref (pre-wired-transient-staging-prefill-hist-vec stg) li) :s32vector))
                    (wtc-l (:- (vector-ref (pre-wired-transient-staging-wave-touch-cnt-vec stg) li) :s32vector))
                    (cands '()))
               (let ((live-n0 (s32vector-ref live-v li)))
@@ -276,8 +308,16 @@
                           (set! (pre-wired-transient-staging-hot-core-fills stg) (fx+ (pre-wired-transient-staging-hot-core-fills stg) 1))
                           (set! res (cons fs res)) (set! binds (cons (cons e fs) binds)) (set! fills-d (fx+ fills-d 1)))
                         (when (fx< rems-d max-per-layer)
-                          (let-values (((vic vf) (%find-coldest-handoff-victim slots lbcap lcap comp-ep next-wep res)))
-                            (when (and (fx>= vic 0) (fx>= gf (fx+ vf hyst)))
+                          (let-values (((vic vf vhalo?)
+                                        (%find-coldest-handoff-victim
+                                          slots nl dtv-l phv-l (pre-wired-pool-state-tick-counter pool)
+                                          lbcap lcap comp-ep next-wep res)))
+                            (let* ((wtc-e    (s32vector-ref wtc-l e))
+                                   (cand-lcb (empirical-bayes-beta-lcb-bp 2 1 (fxmax wtc-e gf) 2 256))
+                                   (schmitt-ok? (and vhalo?
+                                                     (fx>= wtc-e 3)
+                                                     (schmitt-core-admitted? #f cand-lcb 5000 3500))))
+                              (when (and (fx>= vic 0) (or (fx>= gf (fx+ vf hyst)) schmitt-ok?))
                               (let* ((sl (:- (vector-ref slots vic) pre-wired-pool-slot))
                                      (old-e (pre-wired-pool-slot-expert-id sl))
                                      (tk (fx+ (pre-wired-pool-state-tick-counter pool) 1)))
@@ -291,7 +331,7 @@
                                 (s32vector-set! gfreq e 0) (s32vector-set! wtc-l e 0)
                                 (set! (pre-wired-transient-staging-hot-core-promotes stg) (fx+ (pre-wired-transient-staging-hot-core-promotes stg) 1))
                                 (set! res (cons vic res)) (set! unbinds (cons vic unbinds))
-                                (set! binds (cons (cons e vic) binds)) (set! rems-d (fx+ rems-d 1))))))))
+                                (set! binds (cons (cons e vic) binds)) (set! rems-d (fx+ rems-d 1)))))))))
                     (lp (cdr xs))))
                 (when (or (pair? binds) (pair? unbinds))
                   (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay (reverse binds) (reverse unbinds))
