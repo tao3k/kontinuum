@@ -46,6 +46,8 @@
         dflash-init-tau-b16
         dflash-effective-cert-rank
         dflash-asymmetric-tau-lane
+        dflash-unified-asymmetric-tau-lane
+        dflash-prefetch-reuse-admissible?
         dflash-init-tau-for-cert
         dflash-init-tau-for-regime
         dflash-frspec-head-size
@@ -166,6 +168,44 @@
   (if (and inram-strided? (not coal-ready?))
     0
     (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+
+;; Pure Lean-bound Unified Asymmetric Tau Lane (`UnifiedDecodeParityAndGovernanceSafety.lean`):
+;; Under In-RAM Strided + Coalesced Root-Exact Wave-Union, both `BoundedKl (0)` and
+;; `ArgmaxInvariant (1)` execute the identical `u_cap` bounded coalesced MoE kernel
+;; (Row 0 0-ULP exact), so both collapse onto shared lane `0` (eliminating mid-turn
+;; margin-snap tau inflation and false `eblk`), while `ZeroUlpExact (2)` (unbounded
+;; experts) stays strictly isolated on lane `2`. Over-RAM preserves all 3 lanes.
+(def (dflash-unified-asymmetric-tau-lane (inram-strided? : :boolean)
+                                         (coal-ready? : :boolean)
+                                         (cert-rank : :fixnum)) => :fixnum
+  (cond
+    ((and inram-strided? coal-ready?)
+     (if (fx>= cert-rank 2) 2 0))
+    (inram-strided? 0)
+    (else
+     (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))))
+
+;; Pure Lean-bound Async Post-Commit Prefetch Coherence Guard
+;; (`UnifiedDecodeParityAndGovernanceSafety.lean`: `prefetchReuseAdmissible`):
+;; Admits prefetched block diffusion strictly iff valid, ticket live, anchor matches,
+;; context epoch unchanged, pending stash empty, and neither stability veto nor hard escape intervened.
+(def (dflash-prefetch-reuse-admissible?
+       (valid? : :boolean)
+       (pf-anchor : :fixnum)
+       (pf-epoch : :fixnum)
+       (pf-tk : :fixnum)
+       (req-anchor : :fixnum)
+       (req-epoch : :fixnum)
+       (pending-stash : :fixnum)
+       (veto-active? : :boolean)
+       (hard-escape? : :boolean)) => :boolean
+  (and valid?
+       (fx>= pf-tk 0)
+       (fx= pf-anchor req-anchor)
+       (fx= pf-epoch req-epoch)
+       (fx= pending-stash 0)
+       (not veto-active?)
+       (not hard-escape?)))
 
 (def (dflash-init-tau-for-cert (inram-strided? : :boolean) (cert-rank : :fixnum) (width-bucket : :fixnum)) => :flonum
   (let ((eff (dflash-effective-cert-rank inram-strided? cert-rank)))
@@ -360,13 +400,28 @@
    (last-tap-rows : :fixnum) (tap-rows-min : :fixnum) (tap-rows-max : :fixnum)
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
    (pending-ground-tk : :fixnum)
+   (prefetch-valid? : :boolean) (prefetch-anchor : :fixnum) (prefetch-epoch : :fixnum) (prefetch-tk : :fixnum)
+   (prefetch-hits : :fixnum) (prefetch-discards : :fixnum)
    (clean-diff-ms-ewma : :flonum)
    (roi-gate : speculative-roi-gate)
    (roi-backoff-h-mbits : :fixnum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
+(def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
+  (when (fx>= e.prefetch-tk 0)
+    (let ((tk e.prefetch-tk))
+      (set! e.prefetch-tk -1)
+      (set! e.prefetch-valid? #f)
+      (set! e.prefetch-anchor -1)
+      (set! e.prefetch-discards (fx+ e.prefetch-discards 1))
+      (gpu-prog-wait-ticket! e.prog tk)
+      (gpu-prog-release-tickets! e.prog)))
+  (set! e.prefetch-valid? #f)
+  (void))
+
 (def (%dflash-drain-pending-ground! (e : dflash-block-engine)) => :void
+  (%dflash-drain-prefetch! e)
   (when (fx>= e.pending-ground-tk 0)
     (let ((tk e.pending-ground-tk))
       (set! e.pending-ground-tk -1)
@@ -464,7 +519,7 @@
                 (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
                 (%build-frspec-core-set fr-u32 kfr) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
-                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
+                (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 #f -1 0 -1 0 0 0.0
                 (make-speculative-roi-gate-from-policy
                   (if (%dflash-inram-strided? prog) InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))
                 0
@@ -665,6 +720,7 @@
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
 (def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
   (using (e eng :- dflash-block-engine)
+    (%dflash-drain-prefetch! e)
     (when (hash-table? e.diff-tape-cache) (hash-clear! e.diff-tape-cache))
     (let ((n-sl (if (and (fx>= e.frspec-ids-bid 0) (u32vector? ids-u32)) (fxmin e.K-fr (u32vector-length ids-u32)) 0)))
       (if (fx<= n-sl 0) #f
@@ -692,6 +748,7 @@
 ;;   - Unpacked direct LM-head gather mode (`fr-q4gpu-bid < 0`): updates `frspec-ids-bid` directly.
 (def (dflash-engine-refresh-frspec! (eng : dflash-block-engine) ctx-toks) => :void
   (using (e eng :- dflash-block-engine)
+    (%dflash-drain-prefetch! e)
     (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0))
       (cond
         ((fx< e.fr-q4gpu-bid 0)
@@ -892,7 +949,7 @@
 (def (dflash-engine-on-prefill-chunk! (eng : dflash-block-engine) (chunk-c0 : :fixnum) (chunk-cb : :fixnum) (total-pf : :fixnum)) => :fixnum
   (using (e eng :- dflash-block-engine)
     (if (not e.has-weights?) 0
-      (begin (%dflash-flush-stash! e)
+      (begin (%dflash-drain-prefetch! e) (%dflash-flush-stash! e)
         (let-values (((eff-tmin eff-tmax)
                       (dflash-effective-chunk-tap-bounds e.tap-rows-min e.tap-rows-max e.last-tap-rows)))
           (let-values (((nb _nc row-start ground-n rebased?)
@@ -907,7 +964,7 @@
 (def (dflash-engine-sync-prefill-context! (eng : dflash-block-engine)) => :fixnum
   (using (e eng :- dflash-block-engine)
     (if (not e.has-weights?) 0
-      (begin (%dflash-flush-stash! e)
+      (begin (%dflash-drain-prefetch! e) (%dflash-flush-stash! e)
         (let ((kvp (:- (gpu-prog-pos e.prog) :fixnum))
               (tr (if (and (fx> e.tap-rows-min 0) (fx= e.tap-rows-min e.tap-rows-max)) e.tap-rows-min (if (fx> e.tap-rows-max 0) 0 (fxmax 1 e.last-tap-rows)))))
           (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
@@ -987,12 +1044,11 @@
               (unless e.tap-ema-init? (set! e.tap-ema-init? #t))
               d)))))))
 
-;; Shared single-CB parallel block-diffusion forward pass (`B_d in {4, 8, 16}` -> `<= 256 B` readback).
-;; Uses zero-allocation cached diffusion tape keyed by `(bd, attn-regime-bucket, lm-mode)`
-;; (`dflash_cached_tape_patch_exact_sound`), patching ONLY `ctx-len` in-place at recorded offsets.
-(def (%dflash-run-block-diffusion! (e : dflash-block-engine) (anchor-tok : :fixnum)) => :flonum
+;; Shared cached diffusion tape builder/patcher (`dflash_cached_tape_patch_exact_sound`):
+;; writes `anchor-tok` into `tok1-bid` and returns `(values sub-tape sub-ci hit?)`.
+(def (%dflash-prepare-diffusion-tape! (e : dflash-block-engine) (anchor-tok : :fixnum))
   (using (tp e.taps :- eagle-hidden-taps)
-    (let* ((t0 (%now-ms)) (bd e.block-size) (H e.H) (qdim (fx* e.n-q e.hd)) (kvdim (fx* e.n-kv e.hd))
+    (let* ((bd e.block-size) (H e.H) (qdim (fx* e.n-q e.hd)) (kvdim (fx* e.n-kv e.hd))
            (qkv-d (fx+ qdim (fx* 2 kvdim))) (use-q4? e.packed-q4gpu?)
            (has-sk? (and (fx>= e.p-bidir-sw-amx-sk 0) (fx>= e.p-bidir-sw-sk-red 0)
                          (fx>= e.split-o-bid 0) (fx>= e.split-ml-bid 0)
@@ -1003,171 +1059,220 @@
            (hit    (and (hash-table? ht) (hash-get ht ckey))))
       (u32vector-set! e.host-tok1 0 (fxmax 0 (fxmin (fx- tp.vocab-size 1) anchor-tok)))
       (gpu-prog-write-u32! e.prog e.tok1-bid 0 e.host-tok1 1)
-      (let-values (((sub-tape sub-ci)
-                    (if hit
-                      (let* ((u    (:- (vector-ref hit 0) :u8vector))
-                             (ci   (:- (vector-ref hit 1) :fixnum))
-                             (offs (:- (vector-ref hit 2) :vector))
-                             (ulen (u8vector-length u))
-                             (n-o  (vector-length offs)))
-                        (do ((i 0 (fx+ i 1))) ((fx>= i n-o))
-                          (let ((off (:- (vector-ref offs i) :fixnum)))
-                            (when (dflash-tape-patch-safe? ulen off)
-                              (u8-put-u32-le! u off e.ctx-len))))
-                        (values u ci))
-                      (let ((p-qg (if (fx<= bd 8) e.p-q4-glu-m8 e.p-q4-glu-m16))
-                            (tape e.tape-u8) (ci 0) (ctx-offs '()))
-                        (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H 1 1 256 1 1
-                          `((0 ,(%h-w tp.embed-wid)) (1 ,(%h-dev e.emb-tmp-bid)) (2 ,(%h-dev e.tok1-bid)))
-                          `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
-                            (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
-                        (set! ci (fx+ ci 1))
-                        (%pack2d! tape ci e.p-seed bd 1 256
-                                  `((0 ,(%h-dev e.emb-tmp-bid)) (1 ,(%h-dev e.mask-emb-bid)) (2 ,(%h-dev e.blk-h-bid)))
-                                  `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
-                        (set! ci (fx+ ci 1))
-                        (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
-                          (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
-                            (%pack2d! tape ci e.p-norm bd 1 256
-                                      `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-attn)) (3 ,(%h-dev e.blk-norm-bid)))
-                                      `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
-                            (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-qkv e.blk-norm-bid e.blk-qkv-bid qkv-d H bd 0 use-q4?))
-                            (when (and (fx>= lb.wn-q 0) (fx>= e.p-qknorm 0))
-                              (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)))
-                                        `((2 ,(u32s->u8v-le (list e.n-q))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
-                                          (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
-                              (set! ci (fx+ ci 1)))
-                            (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
-                              (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-k)))
-                                        `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
-                                          (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
-                              (set! ci (fx+ ci 1)))
-                            ;; Record exact byte offset of `ctx-len` (4th immediate -> base + 176 + 12 = ci*256 + 188)
-                            (set! ctx-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 188) ctx-offs))
-                            (if e.real-mtap?
-                              (cond
-                                ((and has-sk? (fx> reg 0))
-                                 (let* ((nsp (if (fx>= reg 2) 4 2)) (ntot (fx* (fxquotient e.n-q e.n-kv) bd)))
-                                   (%pack2d! tape ci e.p-bidir-sw-amx-sk (fx* e.n-kv nsp) (%cdiv ntot 8) 256
-                                             `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.split-o-bid)) (4 ,(%h-dev e.split-ml-bid)))
-                                             `((5 ,(u32s->u8v-le (list e.n-q))) (6 ,(u32s->u8v-le (list e.n-kv))) (7 ,(u32s->u8v-le (list e.hd)))
-                                               (8 ,(u32s->u8v-le (list e.ctx-len))) (9 ,(u32s->u8v-le (list bd))) (10 ,(u32s->u8v-le (list lb.win-len)))
-                                               (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list nsp)))))
-                                   (set! ci (fx+ ci 1))
-                                   (%pack2d! tape ci e.p-bidir-sw-sk-red e.n-kv ntot 128
-                                             `((0 ,(%h-dev e.split-o-bid)) (1 ,(%h-dev e.split-ml-bid)) (2 ,(%h-dev e.blk-attn-bid)))
-                                             `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list nsp)))))))
-                                ((and (fx>= e.p-bidir-sw-amx 0) (or (fx= e.hd 128) (fx= e.hd 256)) (fx> e.n-kv 0) (fx= (fxmodulo e.n-q e.n-kv) 0) (fx<= bd 16))
-                                 (%pack2d! tape ci e.p-bidir-sw-amx e.n-kv (%cdiv (fx* (fxquotient e.n-q e.n-kv) bd) 8) 256
-                                           `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
-                                           `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                             (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
-                                (else
-                                 (%pack2d! tape ci e.p-bidir-sw (%cdiv e.n-q 4) bd 128
-                                           `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
-                                           `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                             (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))))
-                              (%pack2d! tape ci e.p-bidir e.n-q bd 256
-                                        `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,(%h-dev e.blk-attn-bid)))
-                                        `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                          (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta)))))
-                            (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-o e.blk-attn-bid e.blk-proj-bid H qdim bd 0 use-q4?))
-                            (%pack2d! tape ci e.p-norm bd 1 256
-                                      `((0 ,(%h-dev e.blk-proj-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-ffn)) (3 ,(%h-dev e.blk-norm-bid)))
-                                      `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(1)))))
-                            (set! ci (fx+ ci 1))
-                            (if (and use-q4? (fx>= p-qg 0))
-                              (%pack2d! tape ci p-qg (%cdiv e.I-d 32) 1 256
-                                        `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                                        `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind)))))
-                              (%pack2d! tape ci e.p-glu (%cdiv e.I-d 4) bd 128
-                                        `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                                        `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))
-                            (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?))))
-                        (%pack2d! tape ci e.p-norm bd 1 256
-                                  `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev e.wn-out-bid)) (3 ,(%h-dev e.blk-norm-bid)))
-                                  `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
-                        (set! ci (fx+ ci 1))
-                        (let* ((m16? (fx> bd 8)) (p-cbn (if m16? e.p-cbn-m16 e.p-cbn-m8))
-                               (cbn-ok? (and e.use-full-vocab? (fx>= e.cbn-val-bid 0) (fx>= p-cbn 0) (fx>= e.p-cbn-red 0))))
-                          (if cbn-ok?
-                            (begin
-                              (%pack2d! tape ci p-cbn e.cbn-n-blks 1 (if m16? 256 128)
-                                        `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.cbn-val-bid)) (3 ,(%h-dev e.cbn-idx-bid)))
-                                        `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                          (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
-                              (set! ci (fx+ ci 1))
-                              (%pack2d! tape ci e.p-cbn-red bd 1 256
-                                        `((0 ,(%h-dev e.cbn-val-bid)) (1 ,(%h-dev e.cbn-idx-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                                        `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
-                              (set! ci (fx+ ci 1)))
-                            (let* ((p-ql (if (fx<= bd 8) e.p-q4-lin-m8 e.p-q4-lin-m16)) (use-q4l? (and (fx>= e.fr-q4gpu-bid 0) (fx>= p-ql 0))))
-                              (cond
-                                (use-q4l?
-                                 (%pack2d! tape ci p-ql (%cdiv e.K-fr 64) 1 256
-                                           `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.logits-bid)))
-                                           `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
-                                             (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
-                                ((fx>= e.p-frspec-blk 0)
-                                 (%pack2d! tape ci e.p-frspec-blk (%cdiv e.K-fr 8) 1 256
-                                           `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                                           `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                             (7 ,(u32s->u8v-le (list tp.lm-softcap))))))
-                                (else
-                                 (%pack2d! tape ci e.p-frspec (%cdiv e.K-fr 4) bd 128
-                                           `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                                           `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                             (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
-                              (set! ci (fx+ ci 1))
-                              (let ((n-sk (dflash-topk-splitk-count e.K-fr))
-                                    (sc-u (if use-q4l? tp.lm-softcap 0)))
-                                (if (and (fx> n-sk 1)
-                                         (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
-                                         (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0))
-                                  (begin
-                                    (%pack2d! tape ci e.p-topk-sk n-sk bd 256
-                                              `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
-                                              `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
-                                                (5 ,(u32s->u8v-le (list n-sk))) (6 ,(u32s->u8v-le (list sc-u)))))
-                                    (set! ci (fx+ ci 1))
-                                    (%pack2d! tape ci e.p-topk-mg bd 1 32
-                                              `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
-                                                (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
-                                              `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
-                                                (7 ,(u32s->u8v-le (list n-sk)))))
-                                    (set! ci (fx+ ci 1)))
-                                  (begin
-                                    (%pack2d! tape ci e.p-topk bd 1 256
-                                              `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
-                                                (6 ,(u32s->u8v-le (list sc-u)))))
-                                    (set! ci (fx+ ci 1))))))))
-                        (let* ((nb (fx* ci +dev-disp-bytes+))
-                               (cp (make-u8vector nb 0)))
-                          (subu8vector-move! tape 0 nb cp 0)
-                          (when (hash-table? ht)
-                            (hash-put! ht ckey (vector cp ci (list->vector (reverse ctx-offs)))))
-                          (values cp ci))))))
-        (let* ((had-pend? (fx>= e.pending-ground-tk 0))
-               (tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
-          (if (fx< tk 0) -1.0
-            (begin (gpu-prog-wait-ticket! e.prog tk) (gpu-prog-release-tickets! e.prog)
-              (set! e.pending-ground-tk -1)
-              (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
-              (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
-              (let* ((waited-ms (flmax 0.01 (fl- (%now-ms) t0)))
-                     (prev-cl   e.clean-diff-ms-ewma)
-                     (jitter?   (and (fl> prev-cl 0.01) (fl> waited-ms (fl* 2.5 prev-cl))))
-                     (clean-ms  (if (and (dflash-clean-obs-update-admissible? (and hit #t) had-pend?)
-                                         (not jitter?))
-                                  (let ((nxt (if (fl> prev-cl 0.01)
-                                               (fl+ (fl* 0.75 prev-cl) (fl* 0.25 waited-ms))
-                                               waited-ms)))
-                                    (set! e.clean-diff-ms-ewma nxt)
-                                    nxt)
-                                  prev-cl))
-                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms (or had-pend? jitter? (not hit)))))
-                (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
+      (if hit
+        (let* ((u    (:- (vector-ref hit 0) :u8vector))
+               (ci   (:- (vector-ref hit 1) :fixnum))
+               (offs (:- (vector-ref hit 2) :vector))
+               (ulen (u8vector-length u))
+               (n-o  (vector-length offs)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i n-o))
+            (let ((off (:- (vector-ref offs i) :fixnum)))
+              (when (dflash-tape-patch-safe? ulen off)
+                (u8-put-u32-le! u off e.ctx-len))))
+          (values u ci #t))
+        (let ((p-qg (if (fx<= bd 8) e.p-q4-glu-m8 e.p-q4-glu-m16))
+              (tape e.tape-u8) (ci 0) (ctx-offs '()))
+          (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H 1 1 256 1 1
+            `((0 ,(%h-w tp.embed-wid)) (1 ,(%h-dev e.emb-tmp-bid)) (2 ,(%h-dev e.tok1-bid)))
+            `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
+              (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
+          (set! ci (fx+ ci 1))
+          (%pack2d! tape ci e.p-seed bd 1 256
+                    `((0 ,(%h-dev e.emb-tmp-bid)) (1 ,(%h-dev e.mask-emb-bid)) (2 ,(%h-dev e.blk-h-bid)))
+                    `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
+          (set! ci (fx+ ci 1))
+          (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
+            (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
+              (%pack2d! tape ci e.p-norm bd 1 256
+                        `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-attn)) (3 ,(%h-dev e.blk-norm-bid)))
+                        `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
+              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-qkv e.blk-norm-bid e.blk-qkv-bid qkv-d H bd 0 use-q4?))
+              (when (and (fx>= lb.wn-q 0) (fx>= e.p-qknorm 0))
+                (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)))
+                          `((2 ,(u32s->u8v-le (list e.n-q))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
+                            (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                (set! ci (fx+ ci 1)))
+              (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
+                (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-k)))
+                          `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
+                            (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                (set! ci (fx+ ci 1)))
+              (set! ctx-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 188) ctx-offs))
+              (if e.real-mtap?
+                (cond
+                  ((and has-sk? (fx> reg 0))
+                   (let* ((nsp (if (fx>= reg 2) 4 2)) (ntot (fx* (fxquotient e.n-q e.n-kv) bd)))
+                     (%pack2d! tape ci e.p-bidir-sw-amx-sk (fx* e.n-kv nsp) (%cdiv ntot 8) 256
+                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.split-o-bid)) (4 ,(%h-dev e.split-ml-bid)))
+                               `((5 ,(u32s->u8v-le (list e.n-q))) (6 ,(u32s->u8v-le (list e.n-kv))) (7 ,(u32s->u8v-le (list e.hd)))
+                                 (8 ,(u32s->u8v-le (list e.ctx-len))) (9 ,(u32s->u8v-le (list bd))) (10 ,(u32s->u8v-le (list lb.win-len)))
+                                 (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list nsp)))))
+                     (set! ci (fx+ ci 1))
+                     (%pack2d! tape ci e.p-bidir-sw-sk-red e.n-kv ntot 128
+                               `((0 ,(%h-dev e.split-o-bid)) (1 ,(%h-dev e.split-ml-bid)) (2 ,(%h-dev e.blk-attn-bid)))
+                               `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list nsp)))))))
+                  ((and (fx>= e.p-bidir-sw-amx 0) (or (fx= e.hd 128) (fx= e.hd 256)) (fx> e.n-kv 0) (fx= (fxmodulo e.n-q e.n-kv) 0) (fx<= bd 16))
+                   (%pack2d! tape ci e.p-bidir-sw-amx e.n-kv (%cdiv (fx* (fxquotient e.n-q e.n-kv) bd) 8) 256
+                             `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                             `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                               (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
+                  (else
+                   (%pack2d! tape ci e.p-bidir-sw (%cdiv e.n-q 4) bd 128
+                             `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                             `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                               (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))))
+                (%pack2d! tape ci e.p-bidir e.n-q bd 256
+                          `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,(%h-dev e.blk-attn-bid)))
+                          `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                            (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta)))))
+              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-o e.blk-attn-bid e.blk-proj-bid H qdim bd 0 use-q4?))
+              (%pack2d! tape ci e.p-norm bd 1 256
+                        `((0 ,(%h-dev e.blk-proj-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-ffn)) (3 ,(%h-dev e.blk-norm-bid)))
+                        `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(1)))))
+              (set! ci (fx+ ci 1))
+              (if (and use-q4? (fx>= p-qg 0))
+                (%pack2d! tape ci p-qg (%cdiv e.I-d 32) 1 256
+                          `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
+                          `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind)))))
+                (%pack2d! tape ci e.p-glu (%cdiv e.I-d 4) bd 128
+                          `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
+                          `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))
+              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?))))
+          (%pack2d! tape ci e.p-norm bd 1 256
+                    `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev e.wn-out-bid)) (3 ,(%h-dev e.blk-norm-bid)))
+                    `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
+          (set! ci (fx+ ci 1))
+          (let* ((m16? (fx> bd 8)) (p-cbn (if m16? e.p-cbn-m16 e.p-cbn-m8))
+                 (cbn-ok? (and e.use-full-vocab? (fx>= e.cbn-val-bid 0) (fx>= p-cbn 0) (fx>= e.p-cbn-red 0))))
+            (if cbn-ok?
+              (begin
+                (%pack2d! tape ci p-cbn e.cbn-n-blks 1 (if m16? 256 128)
+                          `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.cbn-val-bid)) (3 ,(%h-dev e.cbn-idx-bid)))
+                          `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                            (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
+                (set! ci (fx+ ci 1))
+                (%pack2d! tape ci e.p-cbn-red bd 1 256
+                          `((0 ,(%h-dev e.cbn-val-bid)) (1 ,(%h-dev e.cbn-idx-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+                          `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
+                (set! ci (fx+ ci 1)))
+              (let* ((p-ql (if (fx<= bd 8) e.p-q4-lin-m8 e.p-q4-lin-m16)) (use-q4l? (and (fx>= e.fr-q4gpu-bid 0) (fx>= p-ql 0))))
+                (cond
+                  (use-q4l?
+                   (%pack2d! tape ci p-ql (%cdiv e.K-fr 64) 1 256
+                             `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.logits-bid)))
+                             `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
+                               (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
+                  ((fx>= e.p-frspec-blk 0)
+                   (%pack2d! tape ci e.p-frspec-blk (%cdiv e.K-fr 8) 1 256
+                             `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
+                             `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                               (7 ,(u32s->u8v-le (list tp.lm-softcap))))))
+                  (else
+                   (%pack2d! tape ci e.p-frspec (%cdiv e.K-fr 4) bd 128
+                             `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
+                             `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                               (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
+                (set! ci (fx+ ci 1))
+                (let ((n-sk (dflash-topk-splitk-count e.K-fr))
+                      (sc-u (if use-q4l? tp.lm-softcap 0)))
+                  (if (and (fx> n-sk 1)
+                           (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
+                           (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0))
+                    (begin
+                      (%pack2d! tape ci e.p-topk-sk n-sk bd 256
+                                `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
+                                `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
+                                  (5 ,(u32s->u8v-le (list n-sk))) (6 ,(u32s->u8v-le (list sc-u)))))
+                      (set! ci (fx+ ci 1))
+                      (%pack2d! tape ci e.p-topk-mg bd 1 32
+                                `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
+                                  (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
+                                `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
+                                  (7 ,(u32s->u8v-le (list n-sk)))))
+                      (set! ci (fx+ ci 1)))
+                    (begin
+                      (%pack2d! tape ci e.p-topk bd 1 256
+                                `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+                                `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
+                                  (6 ,(u32s->u8v-le (list sc-u)))))
+                      (set! ci (fx+ ci 1))))))))
+          (let* ((nb (fx* ci +dev-disp-bytes+))
+                 (cp (make-u8vector nb 0)))
+            (subu8vector-move! tape 0 nb cp 0)
+            (when (hash-table? ht)
+              (hash-put! ht ckey (vector cp ci (list->vector (reverse ctx-offs)))))
+            (values cp ci #f)))))))
+
+;; Async post-commit block-diffusion prefetch (`UnifiedDecodeParityAndGovernanceSafety.lean`):
+;; queues next-wave block diffusion immediately behind async context grounding on Metal's serial
+;; FIFO queue so host CPU stability/SSE/poll work overlaps with GPU diffusion.
+(def (%dflash-launch-prefetch-async! (e : dflash-block-engine) (anchor-tok : :fixnum)) => :void
+  (%dflash-drain-prefetch! e)
+  (when (and e.has-weights? e.real-mtap? (fx>= anchor-tok 0)
+             (fx= e.pending-stash 0) (fx= e.veto-cooldown-rem 0)
+             (not (speculative-roi-gate-in-cooldown? e.roi-gate))
+             (fx<= (fx+ e.ctx-len e.block-size) e.max-ctx))
+    (let-values (((sub-tape sub-ci _hit?) (%dflash-prepare-diffusion-tape! e anchor-tok)))
+      (let ((tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
+        (when (fx>= tk 0)
+          (set! e.prefetch-valid? #t)
+          (set! e.prefetch-anchor anchor-tok)
+          (set! e.prefetch-epoch e.ctx-epoch)
+          (set! e.prefetch-tk tk)))))
+  (void))
+
+;; Shared single-CB parallel block-diffusion forward pass (`B_d in {4, 8, 16}` -> `<= 256 B` readback).
+;; Reuses an in-flight post-commit prefetched diffusion ticket strictly when
+;; `dflash-prefetch-reuse-admissible?` holds, otherwise drains stale prefetch and runs fresh.
+(def (%dflash-run-block-diffusion! (e : dflash-block-engine) (anchor-tok : :fixnum)) => :flonum
+  (let* ((t0 (%now-ms))
+         (bd e.block-size)
+         (reuse? (dflash-prefetch-reuse-admissible?
+                   e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
+                   anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f)))
+    (if reuse?
+      (let ((tk e.prefetch-tk))
+        (set! e.prefetch-tk -1)
+        (set! e.prefetch-valid? #f)
+        (set! e.prefetch-anchor -1)
+        (set! e.pending-ground-tk -1)
+        (set! e.prefetch-hits (fx+ e.prefetch-hits 1))
+        (gpu-prog-wait-ticket! e.prog tk)
+        (gpu-prog-release-tickets! e.prog)
+        (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
+        (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
+        (let* ((waited-ms (flmax 0.01 (fl- (%now-ms) t0)))
+               (dt-ms     (dflash-marginal-obs-ms waited-ms e.clean-diff-ms-ewma #t)))
+          (set! e.last-draft-ms dt-ms)
+          (set! e.total-blocks (fx+ e.total-blocks 1))
+          dt-ms))
+      (begin
+        (%dflash-drain-prefetch! e)
+        (let-values (((sub-tape sub-ci hit?) (%dflash-prepare-diffusion-tape! e anchor-tok)))
+          (let* ((had-pend? (fx>= e.pending-ground-tk 0))
+                 (tk (gpu-prog-submit-tape! e.prog sub-tape sub-ci)))
+            (if (fx< tk 0) -1.0
+              (begin
+                (gpu-prog-wait-ticket! e.prog tk)
+                (gpu-prog-release-tickets! e.prog)
+                (set! e.pending-ground-tk -1)
+                (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
+                (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
+                (let* ((waited-ms (flmax 0.01 (fl- (%now-ms) t0)))
+                       (prev-cl   e.clean-diff-ms-ewma)
+                       (jitter?   (and (fl> prev-cl 0.01) (fl> waited-ms (fl* 2.5 prev-cl))))
+                       (clean-ms  (if (and (dflash-clean-obs-update-admissible? hit? had-pend?)
+                                           (not jitter?))
+                                    (let ((nxt (if (fl> prev-cl 0.01)
+                                                 (fl+ (fl* 0.75 prev-cl) (fl* 0.25 waited-ms))
+                                                 waited-ms)))
+                                      (set! e.clean-diff-ms-ewma nxt)
+                                      nxt)
+                                    prev-cl))
+                       (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms (or had-pend? jitter? (not hit?)))))
+                  (set! e.last-draft-ms dt-ms)
+                  (set! e.total-blocks (fx+ e.total-blocks 1))
+                  dt-ms)))))))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -1212,7 +1317,7 @@
       (let* ((ir? (%dflash-inram-strided? e.prog))
              (cr? (%dflash-coal-ready? e.prog))
              (_   (%dflash-sync-tau-regime! e ir? cr?))
-             (eff (dflash-asymmetric-tau-lane ir? cr? rk)))
+             (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk)))
         (let-values (((t2 t4 t8 t16)
                       (dflash-monotone-tau-quad
                         (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff)
@@ -1237,7 +1342,7 @@
           (let* ((ir? (%dflash-inram-strided? e.prog))
                  (cr? (%dflash-coal-ready? e.prog))
                  (_   (%dflash-sync-tau-regime! e ir? cr?))
-                 (eff (dflash-asymmetric-tau-lane ir? cr? rk))
+                 (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk))
                  (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
                  (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
             (cond
@@ -1386,7 +1491,8 @@
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
                           (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
 
-(def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum) (acc-nodes #f)) => :void
+(def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum)
+                                 (acc-nodes #f) (next-anchor : :fixnum := -1)) => :void
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
@@ -1399,13 +1505,19 @@
         ((and e.real-mtap? (fx= n-acc 1)
               (or (not acc-nodes) (and (s32vector? acc-nodes) (fx= (s32vector-ref acc-nodes 0) 0)))
               (fx< (fx+ e.ctx-len (fx+ e.pending-stash e.block-size)) e.max-ctx))
+         (%dflash-drain-prefetch! e)
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
            (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
-        ;; Serial FIFO pipelined async context grounding (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
-        ;; submits grounding with `wait?: #f` right onto Metal's serial FIFO queue, cutting the
-        ;; redundant 3rd GPU wait bubble while `pending-ground-tk` guards any subsequent `acc-idx` write.
-        (e.real-mtap? (%dflash-flush-stash! e async?: #t) (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f))
+        ;; Serial FIFO pipelined async context grounding + next-wave diffusion prefetch
+        ;; (`UnifiedDecodeParityAndGovernanceSafety.lean`): queues grounding + diffusion
+        ;; back-to-back asynchronously on Metal's serial FIFO queue so host CPU stability/SSE/poll
+        ;; work executes in parallel with GPU diffusion.
+        (e.real-mtap?
+         (%dflash-flush-stash! e async?: #t)
+         (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f)
+         (when (fx>= next-anchor 0)
+           (%dflash-launch-prefetch-async! e next-anchor)))
         (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
 (def (dflash-engine-clear-telemetry! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
@@ -1416,6 +1528,8 @@
     (set! e.ctx-rebases 0)
     (set! e.loop-vetoes 0)
     (set! e.pre-draft-skips 0)
+    (set! e.prefetch-hits 0)
+    (set! e.prefetch-discards 0)
     (set! e.last-draft-ms 0.0)
     (set! e.last-flush-ms 0.0)
     (set! e.last-obs-ms 0.0)
@@ -1449,6 +1563,7 @@
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)
+      (prefetch-hits . ,e.prefetch-hits) (prefetch-discards . ,e.prefetch-discards)
       (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,(speculative-roi-gate-roi-skips e.roi-gate))
       (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
       (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)

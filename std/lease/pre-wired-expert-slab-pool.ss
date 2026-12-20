@@ -362,10 +362,16 @@
       (error "pre-wired-pool-plan-wave!: wave exceeds cap-per-layer" layer-idx wlen cap))
     (when (fx> wlen (pre-wired-pool-state-max-active-wave-size p))
       (set! (pre-wired-pool-state-max-active-wave-size p) wlen))
-    (let ((wc (fx+ (pre-wired-pool-state-wave-counter p) 1)))
+    (let* ((nl (fxmax 1 (pre-wired-pool-state-n-layers p)))
+           (wc (fx+ (pre-wired-pool-state-wave-counter p) 1)))
       (set! (pre-wired-pool-state-wave-counter p) wc)
-      (when (fx= (fxmodulo wc (fx* age-p (fxmax 1 (pre-wired-pool-state-n-layers p)))) 0)
-        (%age-layer-freqs! slots)))
+      ;; All-layer periodic aging (`UnifiedDecodeParityAndGovernanceSafety.lean`):
+      ;; decay frequencies across EVERY layer `0 .. nl-1` (refuting single-layer
+      ;; aging that left layers `0 .. nl-2` frozen at freq=255 across topic shifts).
+      (when (fx= (fxmodulo wc (fx* age-p nl)) 0)
+        (let ((lvec (pre-wired-pool-state-layers-vec p)))
+          (do ((l 0 (fx+ l 1))) ((fx>= l nl))
+            (%age-layer-freqs! (:- (vector-ref lvec l) :vector))))))
     (let ((hits 0)
           (miss-eids '()))
       ;; Pass 1: Pin ALL hits in `O(1)` per expert BEFORE picking any eviction victim!

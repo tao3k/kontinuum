@@ -579,7 +579,7 @@
               (when (and (fx>= B 1) (fx<= B 16))
                 (let* ((coal? (and (not sp?) tf
                                    (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-                       (certs (if (fx= B 1) '(zero-ulp-exact) '(zero-ulp-exact bounded-kl))))
+                       (certs (if (fx= B 1) '(zero-ulp-exact) '(zero-ulp-exact argmax-invariant bounded-kl))))
                   (for-each
                     (lambda (ck)
                       (let-values (((fl-root fl-spec wu?)

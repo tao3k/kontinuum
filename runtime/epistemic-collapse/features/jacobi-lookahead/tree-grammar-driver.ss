@@ -800,8 +800,9 @@
                                  (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
                              (let ((t-gr0 (%now-us)))
                                (when s.dflash-opt
-                                 (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
-                                   (dflash-engine-commit-wave! s.dflash-opt n-acc acc)))
+                                 (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
+                                       (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1)))
+                                   (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc)))
                                (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
                                  (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
                                  ;; Exact dense/GDN hardware weight sweep & cold-tape-compile isolation:

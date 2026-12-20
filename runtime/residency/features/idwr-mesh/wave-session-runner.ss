@@ -60,7 +60,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
-                 dflash-block-engine-tap-max-rows
+                 dflash-block-engine-tap-max-rows dflash-block-engine-entropy-blocked
                  dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
                  dflash-engine-install-tap-hook! dflash-engine-ground-context!
@@ -693,7 +693,7 @@
          (esc-used  0)
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms))
-         (b1-cnt 0) (b1-ms 0.0) (sp-cnt 0) (sp-ms 0.0)
+         (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0)
          (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
          (log-decode-timing!
            (lambda (em wv)
@@ -705,6 +705,7 @@
                    " waves=" (number->string wv)
                    " tot=" (number->string (inexact->exact (round tot))) "ms"
                    " b1=" (number->string b1-cnt) "/" (number->string (inexact->exact (round b1-ms))) "ms"
+                   " eblk=" (number->string eb-cnt) "/" (number->string (inexact->exact (round eb-ms))) "ms"
                    " spec=" (number->string sp-cnt) "/" (number->string (inexact->exact (round sp-ms))) "ms"
                    " stab=" (number->string (inexact->exact (round stab-ms))) "ms"
                    " emit=" (number->string (inexact->exact (round emit-ms))) "ms"
@@ -751,13 +752,19 @@
                        (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
               (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
             (when bslv (bf-enter! bslv))
-            (let ((tw0 (%now-ms)))
+            (let ((tw0 (%now-ms))
+                  (eb0 (if (dflash-block-engine? df) (dflash-block-engine-entropy-blocked df) 0)))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
-              (let ((tw1 (%now-ms)))
+              (let ((tw1 (%now-ms))
+                    (eb1 (if (dflash-block-engine? df) (dflash-block-engine-entropy-blocked df) 0)))
                 (let ((dms (flmax 0.0 (fl- tw1 tw0))))
-                  (if (eq? _reg 'direct-b1)
-                    (begin (set! b1-cnt (fx+ b1-cnt 1)) (set! b1-ms (fl+ b1-ms dms)))
-                    (begin (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms)))))
+                  (cond
+                    ((and (eq? _reg 'direct-b1) (fx> eb1 eb0))
+                     (set! eb-cnt (fx+ eb-cnt 1)) (set! eb-ms (fl+ eb-ms dms)))
+                    ((eq? _reg 'direct-b1)
+                     (set! b1-cnt (fx+ b1-cnt 1)) (set! b1-ms (fl+ b1-ms dms)))
+                    (else
+                     (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms)))))
                 (when bslv
                   (let ((w-us (fxmax 1 (inexact->exact (round (fl* (flmax 0.001 (fl- tw1 tw0)) 1000.0))))))
                     (bf-leave! bslv)

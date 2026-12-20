@@ -40,6 +40,7 @@
   live-recurrent-split-single-cb-batch-admissible?
   split-ind-row-floor-q16
   live-recurrent-split-checkpointed-mode-b-admissible?
+  overram-linear-checkpointed-mode-b-admissible?
   live-recurrent-split-unbind-order-safe?
   live-recurrent-split-recovery-bounds
   slab-prefill-row-renorm-safe?
@@ -131,6 +132,36 @@
        (or (not has-recurrent?) gated-rec-ready?)
        has-save-res-checkpoint?
        (fx= batch 1)
+       (fx<= cooldown-left 0)
+       (fx> n-experts 0)
+       (fx> top-k 0)
+       (fx>= cap-per-layer top-k)
+       (let ((c-pct (fxmax 25 (fxmin 100 checkpointed-min-pct)))
+             (w-pct (fxmax 25 (fxmin 100 hot-warm-min-pct))))
+         (and (fx>= (fx* cap-per-layer 100) (fx* n-experts c-pct))
+              (fx>= (fx* (fxmax 0 live-hot) 100) (fx* cap-per-layer w-pct))))))
+
+;; Over-RAM Checkpointed Mode-B Superblock admission for `B = 1` AND linear read-only
+;; GDN speculative chains (`2 <= B <= min(max-ind-b, 8)` with `gdn-ro-mode > 0`),
+;; bound 1-to-1 with `UnifiedDecodeParityAndGovernanceSafety.lean`.
+(def (overram-linear-checkpointed-mode-b-admissible?
+       (closed? : :boolean) (has-recurrent? : :boolean)
+       (split-ind-ready? : :boolean) (gated-rec-ready? : :boolean)
+       (has-save-res-checkpoint? : :boolean)
+       (batch : :fixnum) (max-ind-b : :fixnum) (gdn-ro-mode : :fixnum)
+       (cap-per-layer : :fixnum) (n-experts : :fixnum)
+       (top-k : :fixnum) (live-hot : :fixnum) (cooldown-left : :fixnum)
+       (checkpointed-min-pct : :fixnum := 28)
+       (hot-warm-min-pct : :fixnum := 50)) => :boolean
+  (and (not closed?)
+       split-ind-ready?
+       (or (not has-recurrent?) gated-rec-ready?)
+       has-save-res-checkpoint?
+       (fx>= batch 1)
+       (fx<= batch max-ind-b)
+       (or (fx= batch 1)
+           (and (fx<= batch 8)
+                (or (not has-recurrent?) (fx> gdn-ro-mode 0))))
        (fx<= cooldown-left 0)
        (fx> n-experts 0)
        (fx> top-k 0)

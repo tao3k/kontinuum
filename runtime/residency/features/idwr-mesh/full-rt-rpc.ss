@@ -19,6 +19,7 @@
         "runtime-module-graph.ss"
         "full-rt-slot-orchestrator.ss"
         "worker-acceleration-telemetry.ss"
+        "turn-cert-observer.ss"
         "wave-session-runner.ss"
         "full-rt-rpc-client.ss"
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le str-find-sub)
@@ -42,14 +43,11 @@
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  StreamCertGovernancePolicy. resolve-stream-cert-governance
                  stream-cert-governance-config-protect-thinking?
-                 stream-cert-governance-config-protect-code-fence?
-                 make-initial-stream-span-tracker stream-span-tracker-advance stream-span-tracker-protected?)
+                 stream-cert-governance-config-protect-code-fence?)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-begin-turn! topic-lifecycle-commit-turn! topic-lifecycle-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-on-turn-reset! c4-rewriter-stack-sync-hologram-after-prefill!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
-                 entropy-certificate-bridge-reset! entropy-certificate-bridge-set-protected-span!)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ZeroUlpExactCert. ArgmaxInvariantCert. BoundedKlCert.)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
@@ -498,8 +496,8 @@
                                              (gov-cfg (resolve-stream-cert-governance StreamCertGovernancePolicy.))
                                              (span-pt? (and (stream-cert-governance-config-protect-thinking? gov-cfg) (not (%feat think-oopp allow-think-bkl?))))
                                              (span-pc? (stream-cert-governance-config-protect-code-fence? gov-cfg))
-                                             (span-tr-box (make-atomic-box (make-initial-stream-span-tracker (and think-val span-pt?))))
                                              (cb-box (make-atomic-box #f)) (tg-box (make-atomic-box #f)) (ans-cert-box (make-atomic-box #f))
+                                             (cert-obs (create-turn-cert-observer (and think-val #t) span-pt? span-pc? cb-box ans-cert-box))
                                              (emit-token!
                                               (lambda (tok-id)
                                                 (atomic-box-update! emitted-rev (lambda (cur) (cons tok-id cur)))
@@ -509,16 +507,12 @@
                                                   (let-values (((phase cl-now? eff-p)
                                                                 (if tg-cur (think-classify! tg-cur tok-id piece) (values 'content #f piece))))
                                                     (when cl-now?
-                                                      (let ((cb-c (atomic-box-ref cb-box)) (ac (atomic-box-ref ans-cert-box)))
-                                                        (when (and cb-c ac) (entropy-certificate-bridge-reset! cb-c ac))))
+                                                      (turn-cert-observer-on-think-close! cert-obs))
                                                     (unless (atomic-box-ref broken?)
                                                       (when (> plen 0)
-                                                        (let* ((nxt-tr (stream-span-tracker-advance (atomic-box-ref span-tr-box) piece))
-                                                               (cb-cur (atomic-box-ref cb-box)))
-                                                          (atomic-box-set! span-tr-box nxt-tr)
-                                                          (when cb-cur (entropy-certificate-bridge-set-protected-span! cb-cur (stream-span-tracker-protected? nxt-tr span-pt? span-pc?)))
-                                                          (when (and (or (string=? strat-nm "natural-fork") (string=? strat-nm "mimo-fork")) (atomic-box-ref tb-box))
-                                                            (%feat idwr-natural-fork observe-b1-token! (atomic-box-ref tb-box) tok-id piece))))
+                                                        (turn-cert-observer-on-piece! cert-obs piece)
+                                                        (when (and (or (string=? strat-nm "natural-fork") (string=? strat-nm "mimo-fork")) (atomic-box-ref tb-box))
+                                                          (%feat idwr-natural-fork observe-b1-token! (atomic-box-ref tb-box) tok-id piece)))
                                                       (unless (eq? phase 'drop)
                                                         (let ((st-c (if (eq? phase 'reasoning) +stream-status-reasoning+ +stream-status-token+)))
                                                           (if (string=? eff-p piece)

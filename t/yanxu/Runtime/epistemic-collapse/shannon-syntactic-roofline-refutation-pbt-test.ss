@@ -18,6 +18,7 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
                  OverramMtpSpeculativeRoiPolicy.
+                 InramDflashSpeculativeRoiPolicy.
                  make-speculative-roi-gate-from-policy
                  speculative-roi-catastrophic-loss-fast-exit?
                  speculative-roi-gate-observe!
@@ -29,7 +30,8 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
-                 live-recurrent-split-checkpointed-mode-b-admissible?)
+                 live-recurrent-split-checkpointed-mode-b-admissible?
+                 overram-linear-checkpointed-mode-b-admissible?)
         (only-in :clan/poo/object .+ .o .@ object?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
@@ -56,6 +58,7 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/thermodynamic-residency-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-stability-stepper
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-cert-observer
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
         :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
@@ -1053,4 +1056,51 @@
           '(mg_shexp_dn_sx_q5_0_m8 mg_qmm_sx_q5_0_m8)))
       ;; 2. `Q5_0` (`tt=6`) shared-expert-down at `B=8` resolves to `mg_shexp_dn_sx_q5_0_m8` (never BM=32 fallback!)
       (let ((p (spec-shexp-down-plan 6 8 #t 2816 2112)))
-        (check (and p (plan-name p)) => "mg_shexp_dn_sx_q5_0_m8")))))
+        (check (and p (plan-name p)) => "mg_shexp_dn_sx_q5_0_m8")))
+
+    (test-case "Section 29: Unified asymmetric tau lane, async prefetch coherence, all-layer pool aging, & Over-RAM linear Mode-B B=2..8"
+      ;; 1. Unified asymmetric tau lane collapses BoundedKl (0) + ArgmaxInvariant (1) -> lane 0 under In-RAM coalesced Wave-Union,
+      ;;    keeps ZeroUlpExact (2) isolated on lane 2, and preserves full 3-lane isolation under Over-RAM.
+      (check (dflash-unified-asymmetric-tau-lane #t #t 0) => 0)
+      (check (dflash-unified-asymmetric-tau-lane #t #t 1) => 0)
+      (check (dflash-unified-asymmetric-tau-lane #t #t 2) => 2)
+      (check (dflash-unified-asymmetric-tau-lane #f #f 0) => 0)
+      (check (dflash-unified-asymmetric-tau-lane #f #f 1) => 1)
+      (check (dflash-unified-asymmetric-tau-lane #f #f 2) => 2)
+      ;; 2. Async post-commit prefetch reuse guard: admits exact match, rejects stale anchor/epoch/stash/veto/escape.
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 42 3 0 #f #f) => #t)
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 99 3 0 #f #f) => #f)
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 42 4 0 #f #f) => #f)
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 42 3 1 #f #f) => #f)
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 42 3 0 #t #f) => #f)
+      (check (dflash-prefetch-reuse-admissible? #t 42 3 1 42 3 0 #f #t) => #f)
+      ;; 3. In-RAM DFlash ROI policy smoothing resists 3 transient eblk waves (`min-obs = 8`, bounded backoff `4..8`)
+      (let ((g (make-speculative-roi-gate-from-policy InramDflashSpeculativeRoiPolicy.)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 3))
+          (speculative-roi-gate-observe! g #f 1 5.0 0.0 0.0 25.0 #f #t))
+        (check (speculative-roi-gate-skip-rem g) => 0))
+      ;; 4. All-layer periodic pool aging decays EVERY layer `0..nl-1` (refutes single-layer hot-core freeze!)
+      (let* ((pol (.o (:: @ PreWiredExpertSlabPoolPolicy.) (age-period-waves := 8)))
+             (p   (create-pre-wired-pool-state 4 16 2 cap-per-layer: 8 policy: pol)))
+        ;; Saturate layer 0 and layer 3 hot slots to freq=64
+        (let ((s0 (vector-ref (vector-ref (pre-wired-pool-state-layers-vec p) 0) 0))
+              (s3 (vector-ref (vector-ref (pre-wired-pool-state-layers-vec p) 3) 0)))
+          (set! (pre-wired-pool-slot-expert-id s0) 0)
+          (set! (pre-wired-pool-slot-freq s0) 64)
+          (set! (pre-wired-pool-slot-expert-id s3) 0)
+          (set! (pre-wired-pool-slot-freq s3) 64)
+          ;; Drive wc = 8 * 4 = 32 wave-layer plans so periodic aging triggers once
+          (do ((w 1 (fx+ w 1))) ((fx> w 8))
+            (do ((l 0 (fx+ l 1))) ((fx>= l 4))
+              (pre-wired-pool-plan-wave! p l '(1) w)))
+          (check (fx<= (pre-wired-pool-slot-freq s0) 32) => #t)
+          (check (fx<= (pre-wired-pool-slot-freq s3) 32) => #t)))
+      ;; 5. Over-RAM linear Checkpointed Mode-B admits B=1..8 with gdn-ro>0, rejects mutable gdn-ro=0 or B>max-b
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 1 8 0 75 256 8 75 0 28) => #t)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 4 8 1 75 256 8 75 0 28) => #t)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 8 8 1 75 256 8 75 0 28) => #t)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 4 8 0 75 256 8 75 0 28) => #f)
+      (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 9 8 1 75 256 8 75 0 28) => #f)
+      ;; 6. Decoupled `turn-cert-observer` cleanly exported and constructible
+      (check (procedure? create-turn-cert-observer) => #t)
+      (check (procedure? turn-cert-observer-on-piece!) => #t))))

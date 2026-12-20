@@ -89,13 +89,14 @@
   probe-waves: 4)
 
 ;; In-RAM Strided DFlash carries fixed per-wave orchestration overhead calibrated
-;; against steady-state B=1 (~1.12x wall tolerance) and short recovery probes (8..16).
+;; against steady-state B=1 (~1.12x wall tolerance) with 8-wave bimodal smoothing
+;; (`UnifiedDecodeParityAndGovernanceSafety.lean`) and fast 4..8 wave recovery.
 (.def InramDflashSpeculativeRoiPolicy.
-  min-obs:     4
+  min-obs:     8
   margin-bp:   11200
-  min-backoff: 8
-  max-backoff: 16
-  probe-waves: 4)
+  min-backoff: 4
+  max-backoff: 8
+  probe-waves: 2)
 
 (.def SuffixSpeculativeRoiPolicy.
   min-obs:     4
@@ -309,8 +310,10 @@
           ;; Active mode (`mode = 0`): unbiased Renewal-Reward `E[T]/E[N]` (`time-ewma <= thr * toks-ewma`).
           (else
            (let* ((cnt1 (fx+ s.obs-cnt 1))
-                  (te1  (if (fx= s.obs-cnt 0) w-t    (fl+ (fl* 0.75 s.time-ewma) (fl* 0.25 w-t))))
-                  (ke1  (if (fx= s.obs-cnt 0) w-toks (fl+ (fl* 0.75 s.toks-ewma) (fl* 0.25 w-toks))))
+                  (alpha (if (fx>= s.min-obs 8) 0.125 0.25))
+                  (keep  (fl- 1.0 alpha))
+                  (te1  (if (fx= s.obs-cnt 0) w-t    (fl+ (fl* keep s.time-ewma) (fl* alpha w-t))))
+                  (ke1  (if (fx= s.obs-cnt 0) w-toks (fl+ (fl* keep s.toks-ewma) (fl* alpha w-toks))))
                   (eff1 (speculative-roi-gate-renewal-reward-cost te1 ke1)))
              (set! s.time-ewma te1)
              (set! s.toks-ewma ke1)

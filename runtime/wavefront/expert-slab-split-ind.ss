@@ -39,6 +39,7 @@
                  live-recurrent-split-single-cb-batch-admissible?
                  split-ind-row-floor-q16
                  live-recurrent-split-checkpointed-mode-b-admissible?
+                 overram-linear-checkpointed-mode-b-admissible?
                  live-recurrent-split-recovery-bounds
                  ics-bkl-mode-b-max-layer-misses
                  SlabConvergencePolicy.)
@@ -585,13 +586,13 @@
                       B max-b cap E fl-eff cd bkl-p ex-p))
            (ckpt-mode-b?
              (and (not std-ok?)
-                  (fx= B 1)
-                  (live-recurrent-split-checkpointed-mode-b-admissible?
+                  (overram-linear-checkpointed-mode-b-admissible?
                     (expert-slab-split-ind-table-closed? t)
                     (expert-slab-split-ind-table-has-recurrent? t)
                     #t (expert-slab-split-ind-table-gated-rec-ready? t)
                     (fx>= (expert-slab-split-ind-table-save-res-buf t) 0)
-                    B cap E K live-hot cd bkl-p))))
+                    B max-b (:- (gpu-program-wave-gdn-readonly? prog) :fixnum)
+                    cap E K live-hot cd bkl-p))))
       (cond
         ((fx> cd 0)
          (set! (expert-slab-split-ind-table-cooldown-left t) (fx- cd 1)) #f)

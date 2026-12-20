@@ -459,7 +459,7 @@
                   ;; pre-stitches 1-CB indirect/coalesced templates across active decode & verify widths
                   ;; and horizons (including `Super32`/`Split-K` mode tags) so Turn-1 starts at ~100% hit rate.
                   (let ((ind-pos (if fast-warm? '(0 256) '(0 256 1088)))
-                        (ind-bws (if fast-warm? '(1 2 4 8) '(1 2 3 4 5 6 7 8))))
+                        (ind-bws (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16))))
                     (for-each
                       (lambda (pos-h)
                         (for-each
