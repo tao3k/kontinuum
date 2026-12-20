@@ -236,6 +236,7 @@
                        1.65)
                       ((and (eq? fam 'register-specialized-gemv)
                             (not (and (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx<= bm 4)))
+                            (not (and (eq? d.op-kind 'linear)  (eq? dt 'q8_0) (fx<= bm 4)))
                             (fx>= (fx* bm rpw) 16))
                        1.65)
                       (else 1.0)))

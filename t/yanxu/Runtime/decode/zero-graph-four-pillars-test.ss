@@ -48,11 +48,11 @@
           (list LatentMicroPropagatorBase. 'latent-micro-propagator
                 'embedding-free-rls-bigram-propagator-with-persistent-actor-overlap))))
 
-    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (16 Q6_K), Zero-Shift (15) & Coalesced LM-Head (4)"
+    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (16 Q6_K), Zero-Shift (29) & Coalesced LM-Head (4)"
       (for-each
         (lambda (L)
           (check (length (emit-exact-lmhead-pruning-tiles-ast L)) => 16)
-          (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 15)
+          (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 29)
           (check (length (emit-coalesced-lmhead-mma-tiles-ast L)) => 4))
         (all-tile-lowerings))
       (check +q6k-msb3-sb-bytes+ => 128)
@@ -100,7 +100,7 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #t))
                => "mg_glu_pk_v16_f32_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 2 248320 2048 #t #t))
-               => "mg_lmhead_spec_q6_k_m2")
+               => "mg_lmhead_zshift_q6_k_m2")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 8 262144 2816 #t #t))
                => "mg_lmhead_pk_v8_f16_q6_k")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 16 262144 2816 #t #t))

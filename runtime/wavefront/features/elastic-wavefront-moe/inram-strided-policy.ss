@@ -332,10 +332,10 @@
        (fx<= cnt 4)))
 
 ;; Pure Lean-bound Default Paired-K Hot-MoE Zero-Barrier Register Fast-Path Predicate
-;; (`Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 5-7):
-;; routes `cnt == 2` shared experts inside `mg_moe_{gu,down}_ind_hot_pk_f32_{q4_0,q4_k,q5_0,q8_0}`
-;; to the zero-barrier register-hoisted FP32 0-ULP path (eliminating `2*ceil(K/64)` SRAM barriers
-;; and 75% `BM=8` AMX padding waste), keeping Paired-K `BK=64` AMX for `cnt >= 3`.
+;; (`ZeroBarrierMagicBiasDecodeRooflineSafety.lean` Thm 13):
+;; routes `cnt in 2..4` shared experts inside `mg_moe_{gu,down}_ind_hot_pk_f32_{q4_0,q4_k,q5_0,q8_0}`
+;; to the zero-barrier single-unpack magic-bias FP32 0-ULP path (eliminating `2*ceil(K/64)` SRAM
+;; barriers and `50-75%` `BM=8` AMX padding waste), keeping Paired-K `BK=64` AMX for `cnt >= 5`.
 (def (wavefront-coal-hot-pk-reg-fastpath-admissible?
        (dtype : :symbol)
        (cnt : :fixnum)) => :boolean

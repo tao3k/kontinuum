@@ -62,6 +62,7 @@
       (.cc Q6KHoistedLinearOp.  bm: 1 min-batch: 1 max-batch: 1)
       (.cc Q6KHoistedLinearOp.  bm: 2 min-batch: 2 max-batch: 2)
       (.cc Q6KHoistedLmHeadOp.  bm: 1 min-batch: 1 max-batch: 1)
+      (.cc Q6KHoistedLmHeadOp.  bm: 2 min-batch: 2 max-batch: 2)
       Q4KHoistedMoeDownOp.
       NarrowF32GemvOp.)
     +cbn-verify-op-catalog+))

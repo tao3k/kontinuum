@@ -162,8 +162,8 @@
   (append
     ;; LINEAR projections: Compact-SRAM + Register GEMV + sX-half + Ternary LUT
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
-    (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
+    (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_k)           '((2 . 16) (4 . 16) (8 . 8)))
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(bf16)           '((1 . 8)  (2 . 8)  (4 . 8)  (8 . 4)))
     ;; Pure FP32 zshift/spec covers `B=1..4` and hardware coalesced AMX covers `B=5..16` for `q4_0`!
