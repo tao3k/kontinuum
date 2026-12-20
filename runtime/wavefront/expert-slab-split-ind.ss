@@ -42,6 +42,7 @@
                  overram-linear-checkpointed-mode-b-admissible?
                  live-recurrent-split-recovery-bounds
                  ics-bkl-mode-b-max-layer-misses
+                 split-ind-bailout-cooldown
                  SlabConvergencePolicy.)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  fp-lmhead-row-offset)
@@ -685,7 +686,7 @@
                                   ((and (fx= m-hi op-end) (null? (cdr hs)))
                                    (hlp '() hits-n nm bailed?))
                                   ((fx>= nm max-mm)
-                                   (set! (expert-slab-split-ind-table-cooldown-left t) 3)
+                                   (set! (expert-slab-split-ind-table-cooldown-left t) (split-ind-bailout-cooldown hits-n))
                                    (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
                                      (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
                                   ((and (fx< mk e) (fx< m-hi hi))

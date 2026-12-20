@@ -185,7 +185,7 @@
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
            (if (and has-moe? has-rec?)
-             OverramMtpSpeculativeRoiPolicy.
+             OverramFastExitSpeculativeRoiPolicy.
              MtpSpeculativeRoiPolicy.)))))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):

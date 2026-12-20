@@ -18,6 +18,7 @@
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure slab-short-fpv-single-cb-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-adaptive-envelope-cap wave-gov-b1-promotion-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-adaptive-envelope-budget-mib live-active-wave-free-fill-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
         "device-program.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-hot-reload.ss")
@@ -745,12 +746,13 @@
                    (:- (.@ ChatWaveConvergenceSpec. envelope-warn-share-pct) :fixnum)
                    (fx+ (:- (.@ ChatWaveConvergenceSpec. envelope-os-safety-floor-mib) :fixnum) (ect-moe-large-model-reserve-mib nl E sbyte tram dkvmib))
                    (:- (.@ ChatWaveConvergenceSpec. breaker-headroom-mib) :fixnum)))
+         (be-bud (overram-consistent-be-cap-budget-mib sbud um2a-fl hcap))
          (be-cap (let* ((bn (fxmax 4 (fxmin 32 (active-headroom-moe-burst-normal))))
                         (bw (fxmax 2 (fxmin bn (active-headroom-moe-burst-warn))))
                         (bm (cond ((or (fx>= press 2) (fx> swp 0)) 1) ((fx= press 1) bw) (else bn)))
                         (b0 (fx+ (fxmax 0 dkvmib) (fxmax 0 smib))))
-                   (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= sbud b0)) 0
-                     (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- sbud b0) 1048576) (* nl sbyte)))))
+                   (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= be-bud b0)) 0
+                     (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- be-bud b0) 1048576) (* nl sbyte)))))
                        (if (< cl K) 0 (:- cl :fixnum))))))
          (irsc?  (and (not (fixnum? cap-ovr)) (ect-moe-inram-shared-chunk-ok? nl E sbyte (fx+ dkvmib smib) press swp)))
          (raw-c  (cond

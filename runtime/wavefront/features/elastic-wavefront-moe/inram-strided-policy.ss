@@ -33,6 +33,7 @@
   wavefront-dual-bucket-coal-meta-words
   wavefront-coal-hot-reg-fastpath-admissible?
   wavefront-coal-hot-pk-reg-fastpath-admissible?
+  wavefront-coal-hot-pk-sx-stream-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
@@ -343,6 +344,19 @@
            (eq? dtype 'q5_0)
            (eq? dtype 'q8_0))
        (fx= cnt 2)))
+
+;; Pure Lean-bound Coalesced 32-Threads/Row Shared-`sX` Hot-MoE Register-Stream Predicate
+;; (`CoalescedQ4kSxHotMoeDflashWidthAndOverramSlabSafety.lean` Theorems 5-8):
+;; routes `2 <= cnt <= 8` Q4_K GU & Q8_0 DN shared experts inside `mg_moe_{gu,down}_ind_hot_pk_f32_*`
+;; to the 100%-coalesced shared-`sX` register-stream (eliminating 4-threads/row 25% cache-line
+;; uncoalescing in Paired-K `BK=64` AMX while preserving AMX for `cnt >= 9`).
+(def (wavefront-coal-hot-pk-sx-stream-admissible?
+       (dtype : :symbol)
+       (cnt : :fixnum)) => :boolean
+  (and (or (eq? dtype 'q4_k)
+           (eq? dtype 'q8_0))
+       (fx>= cnt 2)
+       (fx<= cnt 8)))
 
 ;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate
 ;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):

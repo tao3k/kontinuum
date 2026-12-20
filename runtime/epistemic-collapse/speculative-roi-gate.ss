@@ -27,6 +27,8 @@
   SpeculativeRoiPolicyContract
   MtpSpeculativeRoiPolicy.
   OverramMtpSpeculativeRoiPolicy.
+  OverramFastExitSpeculativeRoiPolicy.
+  OverramSuffixSpeculativeRoiPolicy.
   DflashSpeculativeRoiPolicy.
   InramDflashSpeculativeRoiPolicy.
   SuffixSpeculativeRoiPolicy.
@@ -80,6 +82,23 @@
   min-backoff: 16
   max-backoff: 128
   probe-waves: 2)
+
+;; Fast-exit Over-RAM policy (`CoalescedQ4kSxHotMoeDflashWidthAndOverramSlabSafety.lean` Thm 17):
+;; bounds steady-state dead-probe overhead strictly below 3% even at `tau = 7.5x` when
+;; Over-RAM multi-token `batch-1cb` is unavailable.
+(.def OverramFastExitSpeculativeRoiPolicy.
+  min-obs:     2
+  margin-bp:   10200
+  min-backoff: 64
+  max-backoff: 256
+  probe-waves: 1)
+
+(.def OverramSuffixSpeculativeRoiPolicy.
+  min-obs:     2
+  margin-bp:   10300
+  min-backoff: 64
+  max-backoff: 256
+  probe-waves: 1)
 
 ;; In-RAM DFlash exhibits bimodal token acceptance (`n_acc in 1..8`); Ratio-of-EWMAs
 ;; eliminates Jensen's Inequality overestimation (`E[T/N] > E[T]/E[N]`), and a 4-wave

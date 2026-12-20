@@ -540,6 +540,9 @@
       (reverse acc)
       (let* ((bm-v (caar xs)) (bn-v (cdar xs)) (lo-v (fx+ prev 1))
              (dt   (.@ q dtype-sym))
+             (sx-q4k? (and (eq? dt 'q4_k)
+                           (or (and (eq? kind 'linear) (fx>= bm-v 2))
+                               (and (eq? kind 'gated-linear-unit) (fx>= bm-v 2) (fx<= bm-v 4)))))
              (ws-v (cond
                      ((and (eq? dt 'q4_0) (fx>= bm-v 4) (or (fx>= bn-v 8) (eq? kind 'gated-linear-unit))) 4)
                      ((and (eq? dt 'q6_k) (memq kind '(linear lm-head))) 4)
@@ -549,6 +552,8 @@
              (nm-v (string-append pso-pfx (.@ q qname) "_m" (number->string bm-v)))
              (op   (.cc (.mix Fp32ZeroUlp. q HoistedGemv1Schedule. ep ZeroShiftHoistedGemvOp.)
                      op-kind: kind bm: bm-v bn: bn-v warps: ws-v
+                     bk: (if sx-q4k? 256 (.@ HoistedGemv1Schedule. bk))
+                     requires-half-staging?: sx-q4k?
                      min-batch: lo-v max-batch: bm-v pso-name: nm-v)))
         (lp (cdr xs) bm-v (cons op acc))))))
 
@@ -556,9 +561,9 @@
   (append
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_0. '((1 . 4) (2 . 8) (4 . 8)))
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_0. '((1 . 4) (2 . 4) (4 . 4)))
-    (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4)))
+    (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_K. '((1 . 4) (2 . 8) (4 . 8) (8 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ5_0. '((1 . 4) (2 . 4)))
-    (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4)))
+    (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4) (8 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ6_K. '((1 . 4) (2 . 4)))
     (%mix-zshift-catalog WarpArgmaxEpilogue.  'lm-head              "mg_lmhead_zshift_"  QuantQ6_K. '((1 . 16)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'hyperconnection-down "mg_hc_down_zshift_" QuantQ8_0. '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))

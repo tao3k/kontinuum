@@ -258,7 +258,12 @@
                                     (jacobi-device-driver-has-rec? jdrv))
       (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 64 0) (make-s32vector 65 0) 0
       (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
-      -1 -1 1 0 0 0 0 0.0 0.0 (make-speculative-roi-gate-from-policy SuffixSpeculativeRoiPolicy.) 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+      -1 -1 1 0 0 0 0 0.0 0.0
+      (make-speculative-roi-gate-from-policy
+        (if (and (jacobi-device-driver-has-moe? jdrv) (jacobi-device-driver-has-rec? jdrv))
+          OverramSuffixSpeculativeRoiPolicy.
+          SuffixSpeculativeRoiPolicy.))
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)

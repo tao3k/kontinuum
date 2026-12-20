@@ -45,6 +45,8 @@
   live-recurrent-split-recovery-bounds
   slab-prefill-row-renorm-safe?
   slab-mode-a-checkpointed-resume-admissible?
+  overram-consistent-be-cap-budget-mib
+  split-ind-bailout-cooldown
   SlabConvergenceContract
   SlabConvergencePolicy.
   ChatWaveConvergenceContract
@@ -210,6 +212,19 @@
   (and (not has-recurrent?)
        (fx>= batch 1) (fx<= batch 16)
        (fx>= miss-layer 0) (fx< miss-layer n-layers)))
+
+;; Pure Lean-bound Over-RAM consistent `be-cap` budget (`overramConsistentBudgetMib`):
+;; matches `eff-b` (`max(sbud, um2a-fl)`) clamped strictly `<= hcap`, preventing transient
+;; load-time `sbud` dips from starving `be-cap` below the 28% Single-CB cliff while
+;; never exceeding the hardware UMA ceiling `hcap`.
+(def (overram-consistent-be-cap-budget-mib
+       (sbud : :fixnum) (um2a-fl : :fixnum) (hcap : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 hcap) (fxmax (fxmax 0 sbud) (fxmax 0 um2a-fl))))
+
+;; Pure Lean-bound non-punitive Split-Ind miss-bailout cooldown (`splitIndBailoutCooldown`):
+;; `0` when at least one superblock hit (avoiding 3-token 120-layer serial stalls), `1` else.
+(def (split-ind-bailout-cooldown (sb-hits : :fixnum)) => :fixnum
+  (if (fx> sb-hits 0) 0 1))
 
 (def SlabConvergenceContract ChatWaveConvergenceContract)
 

@@ -205,7 +205,7 @@
             (p-q88 (spec-qmm-plan 8  8 #t 2816 2112))
             (p-v4  (spec-qmm-plan 14 4 #t 2048 2816))
             (p-p16 (spec-qmm-plan 12 16 #t 2816 4096)))
-        (check (and p-o4  (string=? (car p-o4)  "mg_qmm_pk_v8_f16_q4_k_w4")) => #t)
+        (check (and p-o4  (string=? (car p-o4)  "mg_qmm_zshift_q4_k_m4")) => #t)
         (check (and p-o8  (string=? (car p-o8)  "mg_qmm_pk_v8_f16_q4_k_w4")) => #t)
         (check (and p-q84 (string=? (car p-q84) "mg_qmm_pk_v8_f16_q8_0_w4")) => #t)
         (check (and p-q88 (string=? (car p-q88) "mg_qmm_pk_v8_f16_q8_0_w4")) => #t)

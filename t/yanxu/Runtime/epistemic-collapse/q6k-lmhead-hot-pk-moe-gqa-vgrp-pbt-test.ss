@@ -50,7 +50,7 @@
             (check (%ast-contains-sym? q6lm 'pr3) => #t)
             (check (%ast-contains-sym? q6lm 'ar3) => #t)
             (check (and q4m4 #t) => #t)
-            (check (%ast-contains-sym? q4m4 'w0a) => #t)
+            (check (%ast-contains-sym? q4m4 'sX) => #t)
             (check (and q6pk #t) => #t)
             (check (%ast-contains-sym? q6pk 'qh_a) => #t)
             (check (%ast-contains-sym? q6pk 'qh_b) => #t)))
