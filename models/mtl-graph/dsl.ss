@@ -59,7 +59,7 @@
   register-model-arch! registered-model-arches open-model-session model-session-close! model-session-reset!
   model-session-vocab-size model-session-op-count model-session-arch model-session-graph model-session-eos-ids
   model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-reset! model-session-mtp-prefill-chunk! model-session-ranked-shortlist-core
-  +mtp-oopp-max-sync-cap+ mtp-oopp-final-lslot mtp-oopp-sync-len mtp-oopp-src-off
+  +mtp-oopp-max-sync-cap+ +mtp-batched-prefill-sync-cap+ mtp-effective-sync-cap mtp-oopp-final-lslot mtp-oopp-sync-len mtp-oopp-src-off
   model-session-next-input-tok model-session-last-prompt-ids model-session-decode-token->utf8! model-session-decode-tokens->string
   model-session-hidden-size model-session-read-hidden-f32! model-session-encode-text model-session-encode-chat-tokens
   model-session-forward-hidden! model-session-copy-hidden-to-buf! model-session-blit-hidden-to-buf-async!
@@ -675,6 +675,13 @@
 ;; when `oopp-compacted? = #t`, `main-b-h4` holds strictly `[0 .. b-final - 1]` compacted Layer-N rows;
 ;; bounds sync to trailing `<= 32` contiguous tail rows ending at `b-final - 1` (80x faster TTFT, 0 stale reads!).
 (def +mtp-oopp-max-sync-cap+ 32)
+(def +mtp-batched-prefill-sync-cap+ 256)
+
+;; Pure Lean-bound effective MTP prompt KV sync cap (`mtpEffectiveSyncCap`):
+;; uncompacted prompts sync up to 256 tokens in <=4 batched CBs (`0` KV holes on ChatML!),
+;; while compacted OOPP windows preserve the strict `<= 32` tail safety bound.
+(def (mtp-effective-sync-cap (oopp-compacted? : :boolean)) => :fixnum
+  (if oopp-compacted? +mtp-oopp-max-sync-cap+ +mtp-batched-prefill-sync-cap+))
 
 (def (mtp-oopp-final-lslot (oopp-compacted? : :boolean) (last-cb : :fixnum) (b-final : :fixnum)) => :fixnum
   (let ((eff (if (and oopp-compacted? (fx> b-final 0) (fx<= b-final last-cb)) b-final last-cb)))
@@ -761,9 +768,10 @@
                                                  (lv  (if (fx> nl 0) (u32vector-ref lkv (fx- nl 1)) 0)))
                                             (if (and (fx> lv 0) (fx<= lv last-cb)) lv last-cb))
                                           last-cb))
+                               (ecap    (mtp-effective-sync-cap comp?))
                                (lslot   (mtp-oopp-final-lslot comp? last-cb b-fin))
-                               (slen    (mtp-oopp-sync-len comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
-                               (soff    (mtp-oopp-src-off comp? mc last-cb b-fin +mtp-oopp-max-sync-cap+))
+                               (slen    (mtp-oopp-sync-len comp? mc last-cb b-fin ecap))
+                               (soff    (mtp-oopp-src-off comp? mc last-cb b-fin ecap))
                                (sc0     (max 0 (- (- tot 1) slen))))
                           (if (> slen 0)
                             (let ((min2 (make-s32vector slen 0))

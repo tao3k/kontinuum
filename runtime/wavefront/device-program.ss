@@ -8,6 +8,7 @@
 ;;; talks to hardware only via `BlindGpuDeviceCap.` (`alloc/read/write/copy/pso/submit_tape`).
 
 (import (only-in :clan/poo/object .@)
+        :std/sync/concurrent
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
@@ -69,6 +70,7 @@
   ;; Pure-Scheme wave state, cursors & companion wave-layer hooks
   %ensure-ops-vec! %ensure-recur-scanned! %active-toks-buf %active-plan-buf %active-oopp-buf
   gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq gpu-prog-vocab-size
+  gpu-prog-mtp-warm? gpu-prog-mark-mtp-warm!
   gpu-prog-has-recurrent? gpu-prog-has-ple? gpu-prog-wave-state!
   gpu-prog-runtime-bufs gpu-prog-buf-byte-size gpu-prog-blit-pairs!
   gpu-prog-shared-encoder-cell
@@ -266,8 +268,21 @@
 (def (gpu-prog-shared-tape-encoder! prog create-fn)
   (shared-encoder-cell-get-or-bind! (gpu-program-shared-enc-cell prog) create-fn))
 
+(def +gpu-prog-mtp-warm-table+ (make-concurrent-table 16 eq? eq?-hash))
+
+(def (gpu-prog-mtp-warm? prog) => :boolean
+  (and prog (concurrent-table-ref +gpu-prog-mtp-warm-table+ prog #f) #t))
+
+(def (gpu-prog-mark-mtp-warm! prog (flag : :boolean := #t)) => :void
+  (when prog
+    (if flag
+      (concurrent-table-set! +gpu-prog-mtp-warm-table+ prog #t)
+      (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)))
+  (void))
+
 (def (gpu-prog-close! prog)
   (when (and prog (gpu-program-dev prog))
+    (concurrent-table-delete! +gpu-prog-mtp-warm-table+ prog)
     (ple-host-binding-close! (gpu-program-ple prog))
     (shared-encoder-cell-close! (gpu-program-shared-enc-cell prog))
     (hash-clear! (gpu-program-recur-tape-cache prog))

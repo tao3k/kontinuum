@@ -61,8 +61,12 @@
       (.cc Q4KHoistedGluOp.     bm: 8 min-batch: 5 max-batch: 8)
       (.cc Q6KHoistedLinearOp.  bm: 1 min-batch: 1 max-batch: 1)
       (.cc Q6KHoistedLinearOp.  bm: 2 min-batch: 2 max-batch: 2)
+      (.cc Q6KHoistedLinearOp.  bm: 4 min-batch: 3 max-batch: 4)
+      (.cc Q6KHoistedLinearOp.  bm: 8 min-batch: 5 max-batch: 8)
       (.cc Q6KHoistedLmHeadOp.  bm: 1 min-batch: 1 max-batch: 1)
       (.cc Q6KHoistedLmHeadOp.  bm: 2 min-batch: 2 max-batch: 2)
+      (.cc Q6KHoistedLmHeadOp.  bm: 4 min-batch: 3 max-batch: 4)
+      (.cc Q6KHoistedLmHeadOp.  bm: 8 min-batch: 5 max-batch: 8)
       Q4KHoistedMoeDownOp.
       NarrowF32GemvOp.)
     +cbn-verify-op-catalog+))

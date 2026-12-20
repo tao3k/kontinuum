@@ -640,9 +640,12 @@
 (.def (Q6KHoistedLmHeadOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'lm-head dtype-sym: 'q6_k qname: "q6_k" pso-prefix: "mg_lmhead"
   bm: 1
-  nr: (if (fx<= (.@ self bm) 1) 4 2)
+  ;; Register-budgeted (`nr * bm <= 8` FP32 accs/thread, `bn = 4 * nr >= 4`, zero K-loop barriers):
+  ;;   m1 -> nr=4, bn=16 (4 regs); m2 -> nr=2, bn=8 (4 regs);
+  ;;   m4 -> nr=2, bn=8  (8 regs); m8 -> nr=1, bn=4 (8 regs).
+  nr: (cond ((fx<= (.@ self bm) 1) 4) ((fx<= (.@ self bm) 4) 2) (else 1))
   warps: 4
-  bn: (if (fx<= (.@ self bm) 1) 16 8)
+  bn: (cond ((fx<= (.@ self bm) 1) 16) ((fx<= (.@ self bm) 4) 8) (else 4))
   min-batch: 1 max-batch: 1
   pso-name: (string-append "mg_lmhead_zshift_q6_k_m" (number->string (.@ self bm)))
   .emit-ast:

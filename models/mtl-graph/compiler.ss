@@ -46,6 +46,8 @@
   *mtp-shared-mmap-min-avail-mib*
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
+  mtp-kv-aligned?
+  mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
   compile-model-proto->builder
@@ -73,6 +75,18 @@
 ;; returns `#f`, eliminating both duplicate `(h_P, t_{P+1})` KV writes and `B = 1` stalls!
 (def (mtp-advance-bonus-required? (n-acc : :fixnum) (last-drafted : :fixnum)) => :boolean
   (and (fx> last-drafted 0) (fx> n-acc last-drafted) (fx>= n-acc 2)))
+
+;; Pure Lean-bound Inductive MTP KV Alignment Invariant
+;; (`Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean` Section 3):
+;; MTP `blk.N` KV cache is aligned with `main-g` IFF `main-pos >= 1` and `base-pos + 1 == main-pos`.
+(def (mtp-kv-aligned? (mtp-base-pos : :fixnum) (main-pos : :fixnum)) => :boolean
+  (and (fx>= main-pos 1) (fx= (fx+ mtp-base-pos 1) main-pos)))
+
+(def +mtp-batched-chunk-cap+ 64)
+
+;; Pure Lean-bound Batched Single-CB Prompt KV Sync Count (`chunkCap = 64`).
+(def (mtp-batched-cb-count (slen : :fixnum)) => :fixnum
+  (if (fx<= slen 0) 0 (fxquotient (fx+ slen (fx- +mtp-batched-chunk-cap+ 1)) +mtp-batched-chunk-cap+)))
 ;; Pure decoupled sidecar MTP path resolution (`decoupled_sidecar_mtp_mmap_and_quant_sound`):
 ;; given `dir/Model.gguf`, returns `dir/mtp-Model.gguf` (model-blind, zero hardcodes).
 (def (resolve-decoupled-mtp-sidecar-path (primary-path : :string))
@@ -271,13 +285,14 @@
               ;; 0. draft-fn: (cur-tok max-n) -> list of up to max-n draft tokens
               (lambda (cur-tok max-n)
                 (let* ((base-p (atomic-box-ref base-pos-box))
+                       (main-p (gpu-prog-pos main-g))
                        (lslot  (atomic-box-ref last-slot-box))
                        (room   (max 0 (- max-seq-len base-p 2)))
                        (rc0    (*mtp-rollout-cap*))
                        (rcap   (if (fx> rc0 0) rc0 (active-headroom-mtp-rollout-cap)))
                        (dakb   (*mtp-draft-topk*))
                        (cap    (min max-n (min (max 1 rcap) room))))
-                  (if (<= cap 0)
+                  (if (or (<= cap 0) (not (mtp-kv-aligned? base-p main-p)))
                     '()
                     (begin
                       (gpu-prog-set-pos! mg base-p)
@@ -286,6 +301,7 @@
                       (let lp ((i 0) (tk cur-tok) (acc '()))
                         (if (>= i cap)
                           (begin
+                            (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
                             (atomic-box-set! last-drafted-box i)
                             (reverse acc))
                           (begin
@@ -300,10 +316,12 @@
                                    (nxt (s32vector-ref out1-s32 0)))
                               (if (not ok?)
                                 (begin
+                                  (when (> i 0) (gpu-prog-mark-mtp-warm! main-g #t))
                                   (atomic-box-set! last-drafted-box i)
                                   (reverse acc))
                                 (if (and (pair? eos-ids) (memv nxt eos-ids))
                                   (begin
+                                    (gpu-prog-mark-mtp-warm! main-g #t)
                                     (atomic-box-set! last-drafted-box (+ i 1))
                                     (reverse (cons nxt acc)))
                                   (begin
@@ -362,28 +380,36 @@
                   (emmu-shortlist-seed-ranked-core! sl-st decode-tok-fn 0.58 0.28 eos-ids)
                   (atomic-box-set! sl-ready-box #t)
                   (sync-sl! '())))
-              ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot] [src-off]) -> warm blk.40 Prompt KV!
+              ;; 5. prefill-chunk-fn: (next-toks-s32 n-toks chunk-pos0 [final-lslot] [src-off]) ->
+              ;;    Batched single-CB (`cb <= min(64, batch-cap)`) zero-hole blk.N Prompt KV sync!
               (lambda (next-toks-s32 n-toks chunk-pos0 (final-lslot -1) (src-off 0))
                 (when (and (> n-toks 0) (*mtp-prompt-kv-enabled*))
-                  (let lp ((off 0))
-                    (when (< off n-toks)
-                      (let ((p0 (+ chunk-pos0 off)))
-                        (when (< (+ p0 3) max-seq-len)
-                          (s32vector-set! tok1-s32 0 (s32vector-ref next-toks-s32 off))
-                          (gpu-prog-set-pos! mg p0)
-                          (mg-copy-buf! main-g main-b-h4 (* (+ src-off off) CH-bytes) mg b-h4-in 0 CH-bytes)
-                          (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
-                                 (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 p0 0 0) -1))
-                                 (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
-                                 (_rl (gpu-prog-release-tickets! mg))
-                                 (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
-                            (when (= rc2 0)
-                              (let ((np (+ p0 1)))
-                                (atomic-box-set! base-pos-box np)
-                                (when sl-st
-                                  (set! (emmu-kv-shortlist-state-spine-len sl-st) np)
-                                  (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))
-                        (lp (+ off 1))))))
+                  (let* ((ccap (max 1 (min +mtp-batched-chunk-cap+ (gpu-prog-batch-cap mg))))
+                         (sub-s32 (make-s32vector ccap 0))
+                         (out-s32 (make-s32vector ccap -1)))
+                    (let lp ((off 0))
+                      (when (< off n-toks)
+                        (let* ((p0   (+ chunk-pos0 off))
+                               (room (max 0 (- max-seq-len p0 3)))
+                               (cb   (min ccap (min (- n-toks off) room))))
+                          (when (> cb 0)
+                            (do ((j 0 (+ j 1))) ((>= j cb))
+                              (s32vector-set! sub-s32 j (s32vector-ref next-toks-s32 (+ off j))))
+                            (gpu-prog-set-pos! mg p0)
+                            (mg-copy-buf! main-g main-b-h4 (* (+ src-off off) CH-bytes)
+                                          mg b-h4-in 0 (* cb CH-bytes))
+                            (let* ((rc0 (gpu-prog-begin-wave! mg sub-s32 cb 0 #f))
+                                   (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops cb p0 0 0) -1))
+                                   (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                                   (_rl (gpu-prog-release-tickets! mg))
+                                   (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg cb 0 1 out-s32 st4) -1)))
+                              (when (= rc2 0)
+                                (let ((np (+ p0 cb)))
+                                  (atomic-box-set! base-pos-box np)
+                                  (when sl-st
+                                    (set! (emmu-kv-shortlist-state-spine-len sl-st) np)
+                                    (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))))
+                            (lp (+ off cb))))))))
                 (when (>= final-lslot 0)
                   (atomic-box-set! last-slot-box final-lslot))))))))))))
 

@@ -502,7 +502,10 @@
                                                                            eg (fl/ (exact->inexact (max 1 (- tb1 tb0))) 1000.0))))
                                                                      (unless (%should-yield?)
                                                                        (let ((mf (model-session-mtp-draft-fn rt)))
-                                                                         (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1)))))))))))
+                                                                         (when mf
+                                                                           (let ((c0 (fxmax 0 (fx- (gpu-prog-pos prog) 2))))
+                                                                             (model-session-mtp-prefill-chunk! rt '#s32(10) 1 c0 0)
+                                                                             (mf 10 1))))))))))))
                                                        (lambda ()
                                                          (model-session-reset! rt)
                                                          (set! (graph-tape-encoder-cache-hits tenc-w) 0)
@@ -588,7 +591,20 @@
                                                  (lambda ()
                                                    (model-session-reset! rt)
                                                    (set! (full-rt-worker-ctx-live-kv-rev st) '())
-                                                   (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))))
+                                                   (set! (full-rt-worker-ctx-live-kv-len st) 0))))
+                                             ;; Silence-warm native `blk.N` MTP PSOs & mmap on Over-RAM (`mtpPdrvSilenceWarmAdmissible`):
+                                             ;; eliminates Turn-1 Wave-0 cold `blk.40` PSO stall (`183-2560ms` -> `2.8ms`) while yielding on active turns.
+                                             (let ((mf (model-session-mtp-draft-fn rt)))
+                                               (when (and mf (not (%should-yield?)))
+                                                 (dynamic-wind void
+                                                   (lambda ()
+                                                     (model-session-prefill-delta! rt '#s32(1 2 3 4) 4)
+                                                     (model-session-mtp-prefill-chunk! rt '#s32(2 3 4) 3 0 3)
+                                                     (mf 10 1))
+                                                   (lambda ()
+                                                     (model-session-reset! rt)
+                                                     (set! (full-rt-worker-ctx-live-kv-rev st) '())
+                                                     (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))))
                                     ((not (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                                      (let* ((wtel (host-os-detailed-memory-telemetry))
                                             (wmin (adaptive-ratio-mib (fxmax 2048 (host-memory-telemetry-total-ram-mib wtel)) 2500)))

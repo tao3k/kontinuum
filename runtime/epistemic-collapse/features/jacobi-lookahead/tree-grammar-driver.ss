@@ -30,6 +30,7 @@
                  pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-staging)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
@@ -67,6 +68,8 @@
   mb-pool-query-trigram mb-pool-query-bigram-branches mb-pool-stats
   jacobi-build-multibranch-tree-v!
   mtp-effective-verify-cap
+  mtp-overram-verify-cap
+  mtp-overram-b2-turn-admissible?
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
@@ -87,6 +90,34 @@
                   (has-rec? 8)
                   (else 16))))
     (fxmax 1 (fxmin hw room))))
+
+;; Pure Lean-bound Over-RAM Optimal `B = 2` Native MTP Verify Cap
+;; (`Q6kZeroBarrierMultiRowAndBatchedMtpPrefillSafety.lean` Section 4):
+;; On Over-RAM recurrent MoE (`over-ram? = #t`), bounds native MTP verification strictly
+;; to `B = 2` (1-token draft, `tau(2) = 1.67x < 1 + d1_acc`) while excluding `B = 3` (`2.66x`).
+(def (mtp-overram-verify-cap (has-moe? : :boolean) (has-rec? : :boolean)
+                             (over-ram? : :boolean) (room : :fixnum)) => :fixnum
+  (let ((hw (cond ((and has-moe? has-rec? over-ram?) 2)
+                  ((and has-moe? has-rec?) 3)
+                  (has-rec? 8)
+                  (else 16))))
+    (fxmax 1 (fxmin hw room))))
+
+;; Pure Lean-bound Over-RAM Silence-Warm Native MTP `B = 2` Turn Admission
+;; (`mtpOverRamB2TurnAdmissible` in Lean 4):
+;; Cold-boot Over-RAM (`hot0 < 30%` or unwarmed `blk.N` PSOs) stays strictly locked out;
+;; warm Split-Ind Over-RAM (`hot0 >= 30%` + `mtp-warm?`) admits `B = 2` native MTP cleanly.
+(def (mtp-overram-b2-turn-admissible? (over-ram? : :boolean)
+                                      (split-ind-ready? : :boolean)
+                                      (mtp-warm? : :boolean)
+                                      (mtp-kv-synced? : :boolean)
+                                      (hot0 : :fixnum)
+                                      (n-exp : :fixnum)) => :boolean
+  (if (not over-ram?)
+    #t
+    (and split-ind-ready? mtp-warm? mtp-kv-synced?
+         (fx> n-exp 0)
+         (fx>= (fx* (fxmax 0 hot0) 100) (fx* n-exp 30)))))
 
 ;; ============================================================================
 ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
@@ -392,10 +423,16 @@
                     (pre-wired-transient-layer-live-hot stg 0)
                     0))
            (imp?  (speculative-roi-overram-residency-improved? hot0 n-exp 75))
+           (spl?  (and (pre-wired-expert-slab-driver? pdrv)
+                       (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)))
+           (mwrm? (gpu-prog-mtp-warm? prog))
+           (mimp? (or imp?
+                      (and (SubMsDraftSlotIface? (jacobi-lookahead-planner-sub-ms-slot-opt (jacobi-device-driver-planner d)))
+                           (mtp-overram-b2-turn-admissible? over? spl? mwrm? #t hot0 n-exp))))
            (sx-sk (speculative-roi-gate-skip-rem s.sx-roi-gate))
            (mt-sk (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
-      (jacobi-device-begin-turn-mtp-roi-gate! d over? imp? sx-sk))
+      (jacobi-device-begin-turn-mtp-roi-gate! d over? mimp? (if mimp? 0 sx-sk)))
     (when s.dflash-opt (dflash-engine-reset-roi-gate! s.dflash-opt))
     (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))) (void))
 
@@ -797,8 +834,12 @@
                                            (values dn dbr 0 'dflash))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d))
                                    (set! mtp-admitted? #t)
-                                   (let* ((tm-d0 (%now-us)))
-                                     (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (mtp-effective-verify-cap has-m? has-r? room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
+                                   (let* ((tm-d0 (%now-us))
+                                          (pdrv-m (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+                                          (over-m? (and (pre-wired-expert-slab-driver? pdrv-m)
+                                                        (not (pre-wired-expert-slab-driver-inram-strided? pdrv-m))))
+                                          (mcap   (mtp-overram-verify-cap has-m? has-r? over-m? room)))
+                                     (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf mcap has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
                                        (set! mtp-draft-us (flmax 0.0 (fl- (%now-us) tm-d0)))
                                        (values vn br gn 'mtp))))
                                   (turn-0? (values 1 0 0 'none))

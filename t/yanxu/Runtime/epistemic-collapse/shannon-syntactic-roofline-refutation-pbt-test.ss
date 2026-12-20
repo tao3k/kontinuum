@@ -666,16 +666,17 @@
       (let ((pv1 (spec-qmm-plan 14 1 #t 2048 2816))
             (pv2 (spec-qmm-plan 14 2 #t 2048 2816)))
         (check (and (pair? pv1) (string=? (car pv1) "mg_qmm_zshift_q6_k_m1")) => #t)
-        (check (and (pair? pv2) (string=? (car pv2) "mg_qmm_pk_v8_f16_q6_k_w4")) => #t))
+        (check (and (pair? pv2) (string=? (car pv2) "mg_qmm_zshift_q6_k_m2")) => #t))
       (let ((lm1 (spec-lmhead-q6k-plan 14 1 #t 262144 2816))
             (lm2 (spec-lmhead-q6k-plan 14 2 #t 262144 2816)))
         (check (and (pair? lm1) (string=? (car lm1) "mg_lmhead_zshift_q6_k_m1")) => #t)
         (check (and (pair? lm2) (string=? (car lm2) "mg_lmhead_zshift_q6_k_m2")) => #t))
-      (for-each
-        (lambda (B)
-          (let ((lmb (spec-lmhead-q6k-plan 14 B #t 262144 2816)))
-            (check (and (pair? lmb) (string=? (car lmb) "mg_lmhead_pk_v8_f16_q6_k")) => #t)))
-        '(4 6 8))
+      (let ((lm4 (spec-lmhead-q6k-plan 14 4 #t 262144 2816))
+            (lm6 (spec-lmhead-q6k-plan 14 6 #t 262144 2816))
+            (lm8 (spec-lmhead-q6k-plan 14 8 #t 262144 2816)))
+        (check (and (pair? lm4) (string=? (car lm4) "mg_lmhead_zshift_q6_k_m4")) => #t)
+        (check (and (pair? lm6) (string=? (car lm6) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
+        (check (and (pair? lm8) (string=? (car lm8) "mg_lmhead_pk_v8_f16_q6_k")) => #t))
       ;; 3. Router tri-norm superstage kernel emitted cleanly alongside dual-norm and rmsnorm-merge
       (let* ((ast (emit-superstage-norm-merge-tiles-ast))
              (nms (map cadr ast)))
@@ -1156,7 +1157,7 @@
         (check (and (pair? g4) (string=? (car g4) "mg_glu_zshift_q4_0_m4")) => #t)
         (check (and (pair? g4) (fx= (cadddr g4) 128)) => #t)
         (check (and (pair? lm2) (string=? (car lm2) "mg_lmhead_zshift_q6_k_m2")) => #t)
-        (check (and (pair? lm4) (string=? (car lm4) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
+        (check (and (pair? lm4) (string=? (car lm4) "mg_lmhead_zshift_q6_k_m4")) => #t)
         (check (and (member "mg_glu_zshift_q4_0_m4" req) #t) => #t)))
 
     (test-case "Section 31: Stale-cert pruner isolation, active-regime B=1 DFlash prefetch, Shannon oracle-impossibility fast-exit, & number-free thermodynamic-stratum naming"

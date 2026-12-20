@@ -48,6 +48,8 @@
   model-session-mtp-advance!
   model-session-mtp-reset!
   model-session-mtp-prefill-chunk!
+  +mtp-batched-prefill-sync-cap+
+  mtp-effective-sync-cap
   model-session-ranked-shortlist-core
   model-session-next-input-tok
   model-session-last-prompt-ids
