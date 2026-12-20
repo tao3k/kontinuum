@@ -1,8 +1,8 @@
 {
   "policy-id": "chat-context-prefill",
   "max-seq-high-ram-mib": 10240,
-  "max-seq-high-cap": 8192,
-  "max-seq-low-cap": 4096,
+  "max-seq-high-cap": 32768,
+  "max-seq-low-cap": 8192,
   "focal-budget-pct": 70,
   "oversized-turn-fold-threshold-toks": 640,
   "max-l3-seed-sections": 3,

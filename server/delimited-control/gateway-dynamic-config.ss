@@ -56,6 +56,11 @@
   delimited-gateway-resolve-model-slot
   delimited-gateway-default-model-id
   delimited-gateway-enable-thinking-default
+  delimited-gateway-context-max-tokens
+  delimited-gateway-max-completion-tokens
+  delimited-gateway-default-completion-tokens
+  delimited-gateway-kv-ring-max-tokens
+  delimited-gateway-kv-ring-low-ram-tokens
   delimited-gateway-handle-config-route!
   start-delimited-gateway-config-actor!
   stop-delimited-gateway-config-actor!
@@ -97,7 +102,12 @@
    doctor-ok
    bundle-digest
    serving-max-tokens
-   enable-thinking-default)
+   enable-thinking-default
+   context-max-tokens
+   max-completion-tokens
+   default-completion-tokens
+   kv-ring-max-tokens
+   kv-ring-low-ram-tokens)
   transparent: #t)
 
 (def (%str-nonempty? s)
@@ -195,9 +205,25 @@
                           256))
              (think-def (if (host-symbiotic-serving-desc? s-desc)
                           (host-symbiotic-serving-desc-enable-thinking s-desc)
-                          #t)))
+                          #t))
+             (ctx-max   (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-context-max-tokens s-desc)
+                          10000000))
+             (comp-max  (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-max-completion-tokens s-desc)
+                          65536))
+             (comp-def  (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-default-completion-tokens s-desc)
+                          16384))
+             (kv-max    (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-kv-ring-max-tokens s-desc)
+                          32768))
+             (kv-low    (if (host-symbiotic-serving-desc? s-desc)
+                          (host-symbiotic-serving-desc-kv-ring-low-ram-tokens s-desc)
+                          8192)))
         (delimited-gateway-config-snapshot
-          gen eff-def active entries doc-ok digest max-toks think-def)))))
+          gen eff-def active entries doc-ok digest max-toks think-def
+          ctx-max comp-max comp-def kv-max kv-low)))))
 
 (def (make-delimited-gateway-config-runtime (rt-override #f))
   (let* ((cfg (%cfg-feature))
@@ -238,6 +264,26 @@
          (delimited-gateway-config-snapshot-ref gw))
        #t))
 
+(def (delimited-gateway-context-max-tokens gw) => :fixnum
+  (:- (delimited-gateway-config-snapshot-context-max-tokens
+        (delimited-gateway-config-snapshot-ref gw)) :fixnum))
+
+(def (delimited-gateway-max-completion-tokens gw) => :fixnum
+  (:- (delimited-gateway-config-snapshot-max-completion-tokens
+        (delimited-gateway-config-snapshot-ref gw)) :fixnum))
+
+(def (delimited-gateway-default-completion-tokens gw) => :fixnum
+  (:- (delimited-gateway-config-snapshot-default-completion-tokens
+        (delimited-gateway-config-snapshot-ref gw)) :fixnum))
+
+(def (delimited-gateway-kv-ring-max-tokens gw) => :fixnum
+  (:- (delimited-gateway-config-snapshot-kv-ring-max-tokens
+        (delimited-gateway-config-snapshot-ref gw)) :fixnum))
+
+(def (delimited-gateway-kv-ring-low-ram-tokens gw) => :fixnum
+  (:- (delimited-gateway-config-snapshot-kv-ring-low-ram-tokens
+        (delimited-gateway-config-snapshot-ref gw)) :fixnum))
+
 (def (%find-profile-entry-for-id entries mid)
   (let lp ((xs entries))
     (cond
@@ -268,6 +314,10 @@
                                     ("family" fam)
                                     ("slot" slot)
                                     ("default" (string=? mid def-id))
+                                    ("context_length" (delimited-gateway-config-snapshot-context-max-tokens snap))
+                                    ("max_completion_tokens" (delimited-gateway-config-snapshot-max-completion-tokens snap))
+                                    ("default_completion_tokens" (delimited-gateway-config-snapshot-default-completion-tokens snap))
+                                    ("kv_ring_max_tokens" (delimited-gateway-config-snapshot-kv-ring-max-tokens snap))
                                     ("active_gen" gen))))
                  (when (hash-table? pe)
                    (hash-put! record "profile" pe))
@@ -288,6 +338,11 @@
           ("active_model_count" (length ids))
           ("active_models" ids)
           ("serving_max_tokens" (delimited-gateway-config-snapshot-serving-max-tokens snap))
+          ("context_max_tokens" (delimited-gateway-config-snapshot-context-max-tokens snap))
+          ("max_completion_tokens" (delimited-gateway-config-snapshot-max-completion-tokens snap))
+          ("default_completion_tokens" (delimited-gateway-config-snapshot-default-completion-tokens snap))
+          ("kv_ring_max_tokens" (delimited-gateway-config-snapshot-kv-ring-max-tokens snap))
+          ("kv_ring_low_ram_tokens" (delimited-gateway-config-snapshot-kv-ring-low-ram-tokens snap))
           ("bundle_digest" (delimited-gateway-config-snapshot-bundle-digest snap))
           ("doctor_ok" (delimited-gateway-config-snapshot-doctor-ok snap)))))
 

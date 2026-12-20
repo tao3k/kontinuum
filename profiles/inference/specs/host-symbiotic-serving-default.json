@@ -16,5 +16,10 @@
   "rewind-role-boundary": true,
   "gdn-snapshot-slots": 4,
   "k-max": 8,
+  "context-max-tokens": 10000000,
+  "max-completion-tokens": 65536,
+  "default-completion-tokens": 16384,
+  "kv-ring-max-tokens": 32768,
+  "kv-ring-low-ram-tokens": 8192,
   "prompt-prefix": "Concise verified reply:"
 }

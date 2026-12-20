@@ -5,6 +5,9 @@
 ;;; Yuanxu Feature refinement object for `(residency +idwr-context-folding)`.
 
 (import (only-in :clan/poo/object .o .@ object?)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-serve-kv-ring-max-tokens
+                 active-serve-kv-ring-low-ram-tokens)
         (only-in "./prefill-folding-policy.ss" chat-context-resolve-max-seq ChatContextPrefillSpec.)
         (only-in "./context-folding.ss" create-slot-emmu-org-gql-state slot-emmu-org-gql-close! slot-emmu-org-gql-prepare-turns! slot-emmu-org-gql-sync-anchors! slot-emmu-org-gql-focal-texts slot-emmu-org-gql-salient-archive-texts slot-emmu-org-gql-stats slot-emmu-strip-thinking-trace slot-emmu-encode-turns-wire))
 
@@ -12,11 +15,15 @@
         EnableIdwrContextFolding)
 
 (def (%resolve-max-seq-for-ram (avail-ram-mb : :fixnum)) => :fixnum
-  (chat-context-resolve-max-seq
-    avail-ram-mb
-    (:- (.@ ChatContextPrefillSpec. max-seq-high-ram-mib) :fixnum)
-    (:- (.@ ChatContextPrefillSpec. max-seq-high-cap) :fixnum)
-    (:- (.@ ChatContextPrefillSpec. max-seq-low-cap) :fixnum)))
+  (let ((hi-cap (active-serve-kv-ring-max-tokens
+                  (:- (.@ ChatContextPrefillSpec. max-seq-high-cap) :fixnum)))
+        (lo-cap (active-serve-kv-ring-low-ram-tokens
+                  (:- (.@ ChatContextPrefillSpec. max-seq-low-cap) :fixnum))))
+    (chat-context-resolve-max-seq
+      avail-ram-mb
+      (:- (.@ ChatContextPrefillSpec. max-seq-high-ram-mib) :fixnum)
+      hi-cap
+      lo-cap)))
 
 (def IdwrContextFoldingExports
   (.o (feature := 'residency-idwr-context-folding)

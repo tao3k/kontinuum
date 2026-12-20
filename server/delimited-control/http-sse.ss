@@ -211,10 +211,12 @@
     (if (not req)
       (http-send-json! conn "400 Bad Request"
         (hash ("error" "invalid-json-body")))
-      (let* ((m-str    (rc-opt-string req "model" ""))
+      (let* ((def-comp (delimited-gateway-default-completion-tokens gw))
+             (max-comp (delimited-gateway-max-completion-tokens gw))
+             (m-str    (rc-opt-string req "model" ""))
              (raw-max  (if (and (hash-table? req) (hash-key? req "max_completion_tokens"))
-                         (rc-opt-exact-int req "max_completion_tokens" 2048 1 +rc-max-u32+)
-                         (rc-opt-exact-int req "max_tokens" 2048 1 +rc-max-u32+)))
+                         (rc-opt-exact-int req "max_completion_tokens" def-comp 1 +rc-max-u32+)
+                         (rc-opt-exact-int req "max_tokens" def-comp 1 +rc-max-u32+)))
              (temp     (rc-opt-finite-float req "temperature" 0.0 0.0 2.0))
              (strategy (rc-opt-string req "decode_strategy" "tree-spec"))
              (stream?  (rc-opt-bool req "stream" #t))
@@ -247,7 +249,7 @@
                 http-send-json! http-send-sse-json! http-send-sse-done! http-send-sse-delta!)
               (void))
              (else
-              (let ((max-toks (max 1 (min 65536 raw-max)))
+              (let ((max-toks (max 1 (min max-comp raw-max)))
                     (model-id (chat-session-plan-model-id plan)))
                 (%with-serialized-big-admission! gw
                   (lambda ()

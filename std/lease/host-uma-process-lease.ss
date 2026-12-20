@@ -435,12 +435,25 @@
        per-expert-sliced-gpu?: (sliced? : :boolean := #f)
        policy:                 (policy  : :t       := HostUmaCrossProcessGuard.)
        estimator:              (est     : :t       := HostUmaWeightResidencyEstimator.))
-  (let* ((kv-mib (fxmax 256 (fx+ (fxquotient (fxmax 512 max-seq-len) 8) 128)))
-         (prof   (host-uma-probe-gguf-weight-profile
-                   gguf-path kv-mib
+  (let* ((dense-kv-mib (fxmax 256 (fx+ (fxquotient (fxmax 512 max-seq-len) 8) 128)))
+         (prof0  (host-uma-probe-gguf-weight-profile
+                   gguf-path dense-kv-mib
                    read-only-mmap?: mmap?
                    per-expert-sliced-gpu?: sliced?
                    estimator: est))
+         ;; Hybrid SWA/GDN sparse-MoE architectures keep fixed-window/recurrent layers O(1)
+         ;; in sequence length; scale KV projection at ~32 KiB/tok (+384 MiB base) so 32K..128K
+         ;; physical KV rings admit cleanly without false dense-KV UMA rejection.
+         (prof   (if (host-uma-weight-profile-verified-sparse-moe? prof0)
+                   (let ((hyb-kv-mib (fxmax 256 (fx+ (fxquotient (fxmax 512 max-seq-len) 32) 384))))
+                     (if (fx< hyb-kv-mib dense-kv-mib)
+                       (host-uma-probe-gguf-weight-profile
+                         gguf-path hyb-kv-mib
+                         read-only-mmap?: mmap?
+                         per-expert-sliced-gpu?: sliced?
+                         estimator: est)
+                       prof0))
+                   prof0))
          (role   (if (fx>= (host-uma-weight-profile-file-mib prof)
                            (.@ policy primary-threshold-mib))
                    'primary 'aux)))

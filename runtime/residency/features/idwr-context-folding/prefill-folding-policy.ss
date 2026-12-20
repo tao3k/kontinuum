@@ -17,6 +17,8 @@
   +lcp-default-max-seq-high-ram-mib+
   +lcp-default-max-seq-high-cap+
   +lcp-default-max-seq-low-cap+
+  +lcp-max-physical-kv-ring-cap+
+  +lcp-default-logical-context-max-tokens+
   +lcp-default-focal-budget-pct+
   +lcp-default-oversized-fold-toks+
   +lcp-default-max-l3-seeds+
@@ -47,9 +49,11 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(def +lcp-default-max-seq-high-ram-mib+   10240)
-(def +lcp-default-max-seq-high-cap+       8192)
-(def +lcp-default-max-seq-low-cap+        4096)
+(def +lcp-default-max-seq-high-ram-mib+         10240)
+(def +lcp-default-max-seq-high-cap+             32768)
+(def +lcp-default-max-seq-low-cap+              8192)
+(def +lcp-max-physical-kv-ring-cap+             131072)
+(def +lcp-default-logical-context-max-tokens+   10000000)
 (def +lcp-default-focal-budget-pct+       70)
 (def +lcp-default-oversized-fold-toks+    640)
 (def +lcp-default-max-l3-seeds+           3)
@@ -69,8 +73,8 @@
        (ticket-cap : :fixnum := +lcp-default-oopp-hook-ticket-cap+)
        (reap-per-layer? : :boolean := #t)) => :boolean
   (and (fx>= high-ram-mib 8192) (fx<= high-ram-mib 24576)
-       (fx>= low-cap 2048) (fx<= low-cap 8192)
-       (fx>= high-cap low-cap) (fx<= high-cap 8192)
+       (fx>= low-cap 2048) (fx<= low-cap +lcp-max-physical-kv-ring-cap+)
+       (fx>= high-cap low-cap) (fx<= high-cap +lcp-max-physical-kv-ring-cap+)
        (fx>= focal-pct 50) (fx<= focal-pct 80)
        (fx>= fold-thresh 256) (fx<= fold-thresh 1024)
        (fx>= max-seeds 1) (fx<= max-seeds 5)
@@ -89,7 +93,7 @@
        (high-ram-mib : :fixnum := +lcp-default-max-seq-high-ram-mib+)
        (high-cap : :fixnum := +lcp-default-max-seq-high-cap+)
        (low-cap : :fixnum := +lcp-default-max-seq-low-cap+)) => :fixnum
-  (let* ((hi (fxmin 8192 (fxmax 2048 high-cap)))
+  (let* ((hi (fxmin +lcp-max-physical-kv-ring-cap+ (fxmax 2048 high-cap)))
          (lo (fxmin hi (fxmax 2048 low-cap))))
     (if (fx>= avail-ram-mib high-ram-mib) hi lo)))
 

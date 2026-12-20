@@ -128,9 +128,12 @@
       ;; [RED-NEG-LCP-3]: Ubiquitous boilerplate (3/5 sections) gets 0 IDF weight vs 200 for unique secret
       (check (chat-context-idf-term-weight 3 5 9 50)  => 0)
       (check (chat-context-idf-term-weight 1 5 15 50) => 200)
-      ;; [RED-NEG-LCP-4]: max-seq=16384 rejected by JSON contract & capped to <=8192
-      (check (chat-context-policy-spec-bounds-valid? 12288 16384 4096 70 640 3 1200 900 512 #f #t 50) => #f)
-      (check (fx<= (chat-context-resolve-max-seq 12288 10240 16384 4096) 8192) => #t)
+      ;; [RED-NEG-LCP-4]: physical KV ring >131072 (128K) rejected by JSON contract & clamped <=131072,
+      ;; while 32768 (32K) under healthy RAM is admitted cleanly (10M logical horizon lives in EMUU-KV/OOPP).
+      (check (chat-context-policy-spec-bounds-valid? 12288 262144 8192 70 640 3 1200 900 512 #f #t 50) => #f)
+      (check (chat-context-policy-spec-bounds-valid? 12288 32768 8192 70 640 3 1200 900 512 #f #t 50) => #t)
+      (check (chat-context-resolve-max-seq 12288 10240 32768 8192) => 32768)
+      (check (fx<= (chat-context-resolve-max-seq 12288 10240 262144 8192) 131072) => #t)
       ;; [RED-NEG-LCP-5]: Continue-encoded preserves >=64 decode headroom tokens
       (check (fx<= (fx+ (chat-context-continue-encoded-cap 4096) 64) 4096) => #t)
       ;; [RED-NEG-LCP-6]: Blocking /v1/models on worker-rdy rejected

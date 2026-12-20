@@ -264,6 +264,38 @@
                   "Set serving.thinking-max-tokens >= serving.answer-max-tokens or disable enable-thinking.")
                 rows))))
 
+    ;; Obligation E: serving 10M..1000M ICS context horizon, mainstream completion cap, & bounded physical KV ring
+    (when (object? s-proto)
+      (let* ((cm   (.@ s-proto context-max-tokens))
+             (mc   (.@ s-proto max-completion-tokens))
+             (dc   (.@ s-proto default-completion-tokens))
+             (kh   (.@ s-proto kv-ring-max-tokens))
+             (kl   (.@ s-proto kv-ring-low-ram-tokens))
+             (ok?  (and (fx>= cm 10000000) (fx<= cm 1000000000)
+                        (fx>= mc 1024) (fx<= mc 1048576) (fx<= mc cm)
+                        (fx>= dc 256) (fx<= dc mc)
+                        (fx>= kl 2048) (fx<= kl kh) (fx<= kh 131072) (fx<= kh cm))))
+        (set! rows
+          (cons (%dcc-make-obligation-row
+                  "serving-context-horizon-envelope"
+                  ok?
+                  '("serving.context-max-tokens"
+                    "serving.max-completion-tokens"
+                    "serving.default-completion-tokens"
+                    "serving.kv-ring-max-tokens"
+                    "serving.kv-ring-low-ram-tokens")
+                  (if ok?
+                    (string-append "context=" (number->string cm)
+                                   " max-completion=" (number->string mc)
+                                   " default-completion=" (number->string dc)
+                                   " kv-ring=" (number->string kl) ".." (number->string kh))
+                    (string-append "serving context/completion envelope violated: context="
+                                   (number->string cm) " max-completion=" (number->string mc)
+                                   " default-completion=" (number->string dc)
+                                   " kv-ring=" (number->string kl) ".." (number->string kh)))
+                  "Ensure 10M <= context-max-tokens <= 1000M, 256 <= default-completion <= max-completion <= 1M, and 2048 <= kv-ring-low <= kv-ring-max <= 131072.")
+                rows))))
+
     ;; Obligation D: concurrency.pool-workers >= 1 and multi-model kv-slice-slabs >= active-count * 32
     (when (and (object? m-proto) (object? c-proto))
       (let* ((pw   (.@ c-proto pool-workers))

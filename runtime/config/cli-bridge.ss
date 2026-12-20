@@ -79,6 +79,11 @@
   active-serve-fact-projection-mode
   active-serve-rewind-role-boundary?
   active-serve-gdn-snapshot-slots
+  active-serve-context-max-tokens
+  active-serve-max-completion-tokens
+  active-serve-default-completion-tokens
+  active-serve-kv-ring-max-tokens
+  active-serve-kv-ring-low-ram-tokens
   run-kontinuum-config-subcommand!)
 
 ;; Immutable tear-free single-snapshot bundle published via one acquire/release atomic box.
@@ -676,6 +681,41 @@
          (d    (and snap (serve-config-snapshot-desc snap))))
     (if (host-symbiotic-serving-desc? d)
       (host-symbiotic-serving-desc-gdn-snapshot-slots d)
+      fallback)))
+
+(def (active-serve-context-max-tokens (fallback 10000000))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-context-max-tokens d)
+      fallback)))
+
+(def (active-serve-max-completion-tokens (fallback 65536))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-max-completion-tokens d)
+      fallback)))
+
+(def (active-serve-default-completion-tokens (fallback 16384))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-default-completion-tokens d)
+      fallback)))
+
+(def (active-serve-kv-ring-max-tokens (fallback 32768))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-kv-ring-max-tokens d)
+      fallback)))
+
+(def (active-serve-kv-ring-low-ram-tokens (fallback 8192))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-kv-ring-low-ram-tokens d)
       fallback)))
 
 (def (%parse-config-dir-arg args)
