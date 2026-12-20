@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-;;; Feature:   `(concurrency +fiber-continuation-lane)` SRFI-226 delimited-continuation
+;;; Namespace: :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+;;; Feature:   `(concurrency +actor-continuation-lane)` SRFI-226 delimited-continuation
 ;;;            cooperative actor and algebraic effect lane
 ;;;
 ;;;   Owns lock-free 60-bit continuation state headers (`PENDING`, `RESUMED`,
@@ -28,33 +28,33 @@
 
 (export
   with-sched-lock
-  fiber-lane-register-effect-handlers!
-  fiber-lane-effect-handler-installed?
-  fiber-lane-effect-handler-metrics
-  +FIBER-PENDING+
-  +FIBER-RESUMED+
-  +FIBER-ABORTED+
-  +FIBER-CLONING+
-  (struct-out suspended-fiber)
-  (struct-out kont-fiber-scheduler)
-  suspended-fiber-state
-  suspended-fiber-mode
-  suspended-fiber-dirty?
-  suspended-fiber-epoch
-  suspended-fiber-live-cont
-  create-kont-fiber-scheduler
+  actor-continuation-lane-register-effect-handlers!
+  actor-continuation-lane-effect-handler-installed?
+  actor-continuation-lane-effect-handler-metrics
+  +ACTOR-CONT-PENDING+
+  +ACTOR-CONT-RESUMED+
+  +ACTOR-CONT-ABORTED+
+  +ACTOR-CONT-CLONING+
+  (struct-out suspended-actor)
+  (struct-out kont-actor-scheduler)
+  suspended-actor-state
+  suspended-actor-mode
+  suspended-actor-dirty?
+  suspended-actor-epoch
+  suspended-actor-live-cont
+  create-kont-actor-scheduler
   actor-exec-continuation-scheduler-closed?
   actor-exec-continuation-scheduler-close!
   actor-exec-continuation-scheduler-max-parked
-  actor-exec-run-fiber!
-  actor-exec-fiber-yield!
-  actor-exec-resume-fiber!
-  actor-exec-abort-fiber!
-  actor-exec-clone-fiber!
-  actor-exec-invalidate-fiber!
-  actor-exec-fiber-min-parked-epoch
+  actor-exec-run-actor!
+  actor-exec-actor-yield!
+  actor-exec-resume-actor!
+  actor-exec-abort-actor!
+  actor-exec-clone-actor!
+  actor-exec-invalidate-actor!
+  actor-exec-actor-min-parked-epoch
   actor-exec-drain-mem-preempted!
-  actor-exec-fiber-scheduler-suspended-count
+  actor-exec-scheduler-suspended-count
   actor-exec-with-effect-handlers
   actor-exec-with-tail-effect-handlers
   actor-exec-perform-effect!
@@ -67,8 +67,8 @@
   actor-exec-continuation-metrics-alist
   actor-exec-continuation-telemetry-entries
   actor-exec-reset-continuation-counters!
-  (interface-out FiberContinuationLaneIface)
-  make-fiber-continuation-lane-iface)
+  (interface-out ActorContinuationLaneIface)
+  make-actor-continuation-lane-iface)
 
 (defrules with-sched-lock ()
   ((_ mu body ...)
@@ -76,10 +76,10 @@
 
 ;; Unified 60-bit inline atomic actor continuation header:
 ;;   `state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`.
-(def +FIBER-PENDING+ +CONT-STATE-PENDING+)
-(def +FIBER-RESUMED+ +CONT-STATE-RESUMED+)
-(def +FIBER-ABORTED+ +CONT-STATE-ABORTED+)
-(def +FIBER-CLONING+ +CONT-STATE-CLONING+)
+(def +ACTOR-CONT-PENDING+ +CONT-STATE-PENDING+)
+(def +ACTOR-CONT-RESUMED+ +CONT-STATE-RESUMED+)
+(def +ACTOR-CONT-ABORTED+ +CONT-STATE-ABORTED+)
+(def +ACTOR-CONT-CLONING+ +CONT-STATE-CLONING+)
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane C counters.
 (def %lane-c-tags
@@ -112,7 +112,7 @@
     (telemetry-sink-record-slot! (%lane-c-sink) slot delta))
   (void))
 
-(defstruct suspended-fiber
+(defstruct suspended-actor
   ((id        : :fixnum)
    (priority  : :fixnum)
    (reason    : :symbol)
@@ -123,29 +123,29 @@
    (resources : :list)
    (demand    : frame-demand-descriptor))
   final: #t
-  id: tao3k/kontinuum#suspended-fiber)
+  id: tao3k/kontinuum#suspended-actor)
 
-(def (suspended-fiber-header-word (f : suspended-fiber)) => :fixnum
-  (:- (struct-atomic-ref suspended-fiber f header acquire) :fixnum))
+(def (suspended-actor-header-word (f : suspended-actor)) => :fixnum
+  (:- (struct-atomic-ref suspended-actor f header acquire) :fixnum))
 
-(def (suspended-fiber-state (f : suspended-fiber)) => :fixnum
-  (cont-word-state (suspended-fiber-header-word f)))
+(def (suspended-actor-state (f : suspended-actor)) => :fixnum
+  (cont-word-state (suspended-actor-header-word f)))
 
-(def (suspended-fiber-mode (f : suspended-fiber)) => :symbol
-  (if (fx= (cont-word-mode (suspended-fiber-header-word f)) +CONT-MODE-MULTI-SHOT+)
+(def (suspended-actor-mode (f : suspended-actor)) => :symbol
+  (if (fx= (cont-word-mode (suspended-actor-header-word f)) +CONT-MODE-MULTI-SHOT+)
     'multi-shot
     'one-shot))
 
-(def (suspended-fiber-dirty? (f : suspended-fiber)) => :boolean
-  (cont-word-dirty? (suspended-fiber-header-word f)))
+(def (suspended-actor-dirty? (f : suspended-actor)) => :boolean
+  (cont-word-dirty? (suspended-actor-header-word f)))
 
-(def (suspended-fiber-epoch (f : suspended-fiber)) => :fixnum
-  (cont-word-epoch (suspended-fiber-header-word f)))
+(def (suspended-actor-epoch (f : suspended-actor)) => :fixnum
+  (cont-word-epoch (suspended-actor-header-word f)))
 
-(def (suspended-fiber-live-cont (f : suspended-fiber))
-  (struct-atomic-ref suspended-fiber f cont acquire))
+(def (suspended-actor-live-cont (f : suspended-actor))
+  (struct-atomic-ref suspended-actor f cont acquire))
 
-(defstruct kont-fiber-scheduler
+(defstruct kont-actor-scheduler
   (prompt-token
    mu
    next-id
@@ -154,12 +154,12 @@
    suspended-count-b
    (max-parked        : :fixnum))
   final: #t
-  id: tao3k/kontinuum#kont-fiber-scheduler)
+  id: tao3k/kontinuum#kont-actor-scheduler)
 
-(def (create-kont-fiber-scheduler (name : :symbol := 'kont-wave-prompt)
+(def (create-kont-actor-scheduler (name : :symbol := 'kont-wave-prompt)
                                   (max-parked : :fixnum := 1024))
-  => kont-fiber-scheduler
-  (make-kont-fiber-scheduler
+  => kont-actor-scheduler
+  (make-kont-actor-scheduler
     (make-prompt-token name)
     (make-completion-fifo-gate 'kont-actor-sched)
     (make-atomic-fxbox 1)
@@ -168,25 +168,25 @@
     (make-atomic-fxbox 0)
     (fxmax 1 max-parked)))
 
-(def (actor-exec-continuation-scheduler-closed? (sched : kont-fiber-scheduler)) => :boolean
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-continuation-scheduler-closed? (sched : kont-actor-scheduler)) => :boolean
+  (using (sc sched :- kont-actor-scheduler)
     (fx= (:- (atomic-fxbox-ref sc.closed-b (memory-order acquire)) :fixnum) 1)))
 
-(def (actor-exec-continuation-scheduler-max-parked (sched : kont-fiber-scheduler)) => :fixnum
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-continuation-scheduler-max-parked (sched : kont-actor-scheduler)) => :fixnum
+  (using (sc sched :- kont-actor-scheduler)
     sc.max-parked))
 
 ;; Wait-free O(1) parked actor count.
-(def (actor-exec-fiber-scheduler-suspended-count (sched : kont-fiber-scheduler)) => :fixnum
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-scheduler-suspended-count (sched : kont-actor-scheduler)) => :fixnum
+  (using (sc sched :- kont-actor-scheduler)
     (fxmax 0 (:- (atomic-fxbox-ref sc.suspended-count-b (memory-order acquire)) :fixnum))))
 
 ;; Atomically validates openness and capacity under `sc.mu` before O(1) cons
 ;; insertion so post-close or over-capacity parks never enter `sc.queues`.
-(def (%try-enqueue-suspended-actor! (sched : kont-fiber-scheduler) (f : suspended-fiber))
+(def (%try-enqueue-suspended-actor! (sched : kont-actor-scheduler) (f : suspended-actor))
   => :symbol
-  (using ((sc sched :- kont-fiber-scheduler)
-          (fb f :- suspended-fiber))
+  (using ((sc sched :- kont-actor-scheduler)
+          (fb f :- suspended-actor))
     (:-
       (with-sched-lock sc.mu
         (cond
@@ -204,10 +204,10 @@
 
 ;; Removes `f` from `sc.queues[f.reason]` under `sc.mu` and decrements
 ;; `suspended-count-b` strictly once when `f` was actually present.
-(def (%remove-suspended-actor! (sched : kont-fiber-scheduler) (f : suspended-fiber))
+(def (%remove-suspended-actor! (sched : kont-actor-scheduler) (f : suspended-actor))
   => :void
-  (using ((sc sched :- kont-fiber-scheduler)
-          (fb f :- suspended-fiber))
+  (using ((sc sched :- kont-actor-scheduler)
+          (fb f :- suspended-actor))
     (with-sched-lock sc.mu
       (let ((cur (hash-get sc.queues fb.reason)))
         (when (pair? cur)
@@ -225,28 +225,28 @@
 
 ;; Immediately settles a never-published actor continuation and drops its affine
 ;; resources in LIFO order when enqueue is rejected (`scheduler-closed` or full).
-(def (%abort-unregistered-actor! (fb : suspended-fiber)) => :void
-  (let ((cur (suspended-fiber-header-word fb)))
-    (struct-atomic-fx-set! suspended-fiber fb header
-                           (cont-word-with-state cur +FIBER-ABORTED+)
+(def (%abort-unregistered-actor! (fb : suspended-actor)) => :void
+  (let ((cur (suspended-actor-header-word fb)))
+    (struct-atomic-fx-set! suspended-actor fb header
+                           (cont-word-with-state cur +ACTOR-CONT-ABORTED+)
                            release))
-  (struct-atomic-set! suspended-fiber fb cont #f release)
-  (struct-atomic-set! suspended-fiber fb promote #f release)
+  (struct-atomic-set! suspended-actor fb cont #f release)
+  (struct-atomic-set! suspended-actor fb promote #f release)
   (%lane-c-add! %lane-c-slot-aborts 1)
-  (let ((rs (suspended-fiber-resources fb)))
+  (let ((rs (suspended-actor-resources fb)))
     (when (pair? rs)
       (let ((nd (drop-continuation-resources! rs)))
         (%lane-c-add! %lane-c-slot-res-drops nd))))
   (void))
 
-(def (%eval-inside-wave-prompt (sched : kont-fiber-scheduler)
+(def (%eval-inside-wave-prompt (sched : kont-actor-scheduler)
                                (priority : :fixnum)
                                (thunk : :procedure))
   (if (actor-exec-continuation-scheduler-closed? sched)
     (begin
       (%lane-c-add! %lane-c-slot-closed-rejects 1)
       (values 'scheduler-closed #f))
-    (using (sc sched :- kont-fiber-scheduler)
+    (using (sc sched :- kont-actor-scheduler)
       (let ((outcome
              (call-with-control-prompt
                sc.prompt-token
@@ -269,8 +269,8 @@
                         (demand     (:- (vector-ref yield-vec 5) frame-demand-descriptor))
                         (cap-ep     (:- (vector-ref yield-vec 6) :fixnum))
                         (fid        (:- (atomic-fxbox-fetch-add! sc.next-id 1 (memory-order acquire-release)) :fixnum))
-                        (hdr        (cont-word-pack +FIBER-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 cap-ep))
-                        (fb         (make-suspended-fiber
+                        (hdr        (cont-word-pack +ACTOR-CONT-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 cap-ep))
+                        (fb         (make-suspended-actor
                                       fid priority reason payload hdr k promote-fn resources demand)))
                    (%lane-c-add! %lane-c-slot-yields 1)
                    (when (eq? reason 'mem-pressure)
@@ -284,20 +284,20 @@
         (values (car outcome) (cdr outcome))))))
 
 ;; Run `thunk` as a SRFI-226 delimited actor inside `sched`'s wave prompt.
-(def (actor-exec-run-fiber! (sched : kont-fiber-scheduler)
+(def (actor-exec-run-actor! (sched : kont-actor-scheduler)
                           (priority : :fixnum)
                           (thunk : :procedure))
   (%eval-inside-wave-prompt sched priority thunk))
 
 ;; Yield the active actor to `sched` via native one-shot shift with commit-barrier
 ;; protection and affine resource + demand + 44-bit QSBR epoch capture.
-(def (actor-exec-fiber-yield! (sched : kont-fiber-scheduler) (reason : :symbol) payload)
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-actor-yield! (sched : kont-actor-scheduler) (reason : :symbol) payload)
+  (using (sc sched :- kont-actor-scheduler)
     (let ((crossed (find-crossed-commit-barrier sc.prompt-token)))
       (when crossed
         (%lane-c-add! %lane-c-slot-barriers 1)
         (raise (make-commit-barrier-error (:- crossed :symbol) 'fiber-yield reason))))
-    (let* ((cap-ep    (:- ((%fiber-effect-hooks-current-epoch (%effect-hooks))) :fixnum))
+    (let* ((cap-ep    (:- ((%actor-effect-hooks-current-epoch (%effect-hooks))) :fixnum))
            (resources (capture-continuation-resources sc.prompt-token))
            (demand    (capture-frame-demand-descriptor sc.prompt-token resources)))
       (shift-one-shot-to-control-prompt
@@ -308,13 +308,13 @@
 ;; Wait-free dependency-inversion hook box populated at load time by
 ;; `runtime/continuation/features/effect-handlers/handlers.ss` so
 ;; `runtime/concurrency` stays strictly below `runtime/continuation` (zero cycle).
-(defstruct %fiber-effect-hooks
+(defstruct %actor-effect-hooks
   (with-handlers with-tail-handlers perform resume tail-handler installed? reset-metrics current-epoch metrics)
   final: #t)
 
-(def %fiber-effect-hooks-box
+(def %actor-effect-hooks-box
   (make-atomic-box
-    (make-%fiber-effect-hooks
+    (make-%actor-effect-hooks
       (lambda (_ht _thunk _pn) (error "effect-handlers module not loaded"))
       (lambda (_ht _thunk _pn) (error "effect-handlers module not loaded"))
       (lambda (tag _payload)   (error "effect-handlers module not loaded" tag))
@@ -325,7 +325,7 @@
       (lambda () 0)
       (lambda () '()))))
 
-(def (fiber-lane-register-effect-handlers! (with-h : :procedure)
+(def (actor-continuation-lane-register-effect-handlers! (with-h : :procedure)
                                            (with-tail-h : :procedure)
                                            (perf : :procedure)
                                            (res : :procedure)
@@ -335,31 +335,31 @@
                                            (cur-ep : :procedure)
                                            (metrics-fn : :procedure))
   => :void
-  (atomic-box-set! %fiber-effect-hooks-box
-    (make-%fiber-effect-hooks with-h with-tail-h perf res mk-tail inst? rst cur-ep metrics-fn)
+  (atomic-box-set! %actor-effect-hooks-box
+    (make-%actor-effect-hooks with-h with-tail-h perf res mk-tail inst? rst cur-ep metrics-fn)
     (memory-order release))
   (void))
 
-(def (%effect-hooks) => %fiber-effect-hooks
-  (:- (atomic-box-ref %fiber-effect-hooks-box (memory-order acquire))
-      %fiber-effect-hooks))
+(def (%effect-hooks) => %actor-effect-hooks
+  (:- (atomic-box-ref %actor-effect-hooks-box (memory-order acquire))
+      %actor-effect-hooks))
 
-(def (fiber-lane-effect-handler-installed? (tag : :symbol)) => :boolean
+(def (actor-continuation-lane-effect-handler-installed? (tag : :symbol)) => :boolean
   (let ((h (%effect-hooks)))
-    (not (not ((%fiber-effect-hooks-installed? h) tag)))))
+    (not (not ((%actor-effect-hooks-installed? h) tag)))))
 
-(def (fiber-lane-effect-handler-metrics)
-  ((%fiber-effect-hooks-metrics (%effect-hooks))))
+(def (actor-continuation-lane-effect-handler-metrics)
+  ((%actor-effect-hooks-metrics (%effect-hooks))))
 
 (def (actor-exec-with-effect-handlers (handler-table :~ hash-table?)
                                     (thunk : :procedure)
                                     (prompt-name : :symbol := 'kont-lane-c-effect))
-  ((%fiber-effect-hooks-with-handlers (%effect-hooks)) handler-table thunk prompt-name))
+  ((%actor-effect-hooks-with-handlers (%effect-hooks)) handler-table thunk prompt-name))
 
 (def (actor-exec-with-tail-effect-handlers (handler-table :~ hash-table?)
                                          (thunk : :procedure)
                                          (prompt-name : :symbol := 'kont-lane-c-effect))
-  ((%fiber-effect-hooks-with-tail-handlers (%effect-hooks)) handler-table thunk prompt-name))
+  ((%actor-effect-hooks-with-tail-handlers (%effect-hooks)) handler-table thunk prompt-name))
 
 (def (actor-exec-record-lane-c-resume!) => :void
   (%lane-c-add! %lane-c-slot-resumes 1)
@@ -369,54 +369,54 @@
   (%lane-c-add! %lane-c-slot-yields 1)
   (when (eq? tag 'mem-pressure)
     (%lane-c-add! %lane-c-slot-preempts 1))
-  ((%fiber-effect-hooks-perform (%effect-hooks)) tag payload))
+  ((%actor-effect-hooks-perform (%effect-hooks)) tag payload))
 
 (def (actor-exec-resume-effect! ek val)
   (%lane-c-add! %lane-c-slot-resumes 1)
-  ((%fiber-effect-hooks-resume (%effect-hooks)) ek val))
+  ((%actor-effect-hooks-resume (%effect-hooks)) ek val))
 
 (def (actor-exec-tail-handler (fn : :procedure))
-  ((%fiber-effect-hooks-tail-handler (%effect-hooks))
+  ((%actor-effect-hooks-tail-handler (%effect-hooks))
     (lambda (payload)
       (let ((res (fn payload)))
         (%lane-c-add! %lane-c-slot-resumes 1)
         res))))
 
-(def (%claim-actor-header! (fb : suspended-fiber) (target : :fixnum) (require-clean? : :boolean))
+(def (%claim-actor-header! (fb : suspended-actor) (target : :fixnum) (require-clean? : :boolean))
   (let lp ()
-    (let* ((cur (suspended-fiber-header-word fb))
+    (let* ((cur (suspended-actor-header-word fb))
            (st  (cont-word-state cur)))
       (cond
-       ((fx= st +FIBER-CLONING+)
+       ((fx= st +ACTOR-CONT-CLONING+)
         (host-thread-yield!)
         (lp))
-       ((not (fx= st +FIBER-PENDING+))
+       ((not (fx= st +ACTOR-CONT-PENDING+))
         (values 'already-settled cur))
        ((and require-clean? (cont-word-dirty? cur))
         (values 'invalidated cur))
        (else
         (let* ((des  (cont-word-with-state cur target))
-               (prev (:- (struct-atomic-cas! suspended-fiber fb header cur des acquire-release)
+               (prev (:- (struct-atomic-cas! suspended-actor fb header cur des acquire-release)
                          :fixnum)))
           (if (fx= prev cur)
             (values 'ok des)
             (lp))))))))
 
 ;; Atomically invalidate a parked actor (`dirty = 1, gen + 1`) via 60-bit CAS.
-(def (actor-exec-invalidate-fiber! (fiber : suspended-fiber)) => :boolean
+(def (actor-exec-invalidate-actor! (fiber : suspended-actor)) => :boolean
   (let lp ()
     => :boolean
-    (let* ((cur (suspended-fiber-header-word fiber))
+    (let* ((cur (suspended-actor-header-word fiber))
            (st  (cont-word-state cur)))
       (cond
-       ((fx= st +FIBER-CLONING+)
+       ((fx= st +ACTOR-CONT-CLONING+)
         (host-thread-yield!)
         (lp))
-       ((not (fx= st +FIBER-PENDING+)) #f)
+       ((not (fx= st +ACTOR-CONT-PENDING+)) #f)
        ((cont-word-dirty? cur) #t)
        (else
         (let* ((des  (cont-word-mark-dirty cur))
-               (prev (:- (struct-atomic-cas! suspended-fiber fiber header cur des acquire-release)
+               (prev (:- (struct-atomic-cas! suspended-actor fiber header cur des acquire-release)
                          :fixnum)))
           (if (fx= prev cur)
             (begin
@@ -427,19 +427,19 @@
 ;; Atomically claim a clean parked actor (`PENDING & dirty=0 -> RESUMED`), scrub
 ;; inline GC roots, remove from scheduler queue, and resume with `val`.
 ;; Rejects resume fail-closed once `sched` has been closed.
-(def (actor-exec-resume-fiber! (sched : kont-fiber-scheduler)
-                             (fiber : suspended-fiber)
+(def (actor-exec-resume-actor! (sched : kont-actor-scheduler)
+                             (fiber : suspended-actor)
                              val)
   (if (actor-exec-continuation-scheduler-closed? sched)
     (begin
       (%lane-c-add! %lane-c-slot-closed-rejects 1)
       (values 'scheduler-closed #f))
-    (let-values (((status _w) (%claim-actor-header! fiber +FIBER-RESUMED+ #t)))
+    (let-values (((status _w) (%claim-actor-header! fiber +ACTOR-CONT-RESUMED+ #t)))
       (cond
        ((eq? status 'ok)
-        (let ((proc (:- (struct-atomic-swap! suspended-fiber fiber cont #f acquire-release)
+        (let ((proc (:- (struct-atomic-swap! suspended-actor fiber cont #f acquire-release)
                         :procedure)))
-          (struct-atomic-set! suspended-fiber fiber promote #f release)
+          (struct-atomic-set! suspended-actor fiber promote #f release)
           (%remove-suspended-actor! sched fiber)
           (%lane-c-add! %lane-c-slot-resumes 1)
           (let ((outcome (proc val)))
@@ -451,16 +451,16 @@
 
 ;; Atomically abort a pending actor (`PENDING -> ABORTED`, clean or dirty), scrub
 ;; inline GC roots, remove from queue, and drop affine resources in LIFO order.
-(def (actor-exec-abort-fiber! (sched : kont-fiber-scheduler) (fiber : suspended-fiber))
+(def (actor-exec-abort-actor! (sched : kont-actor-scheduler) (fiber : suspended-actor))
   => :boolean
-  (let-values (((status _w) (%claim-actor-header! fiber +FIBER-ABORTED+ #f)))
+  (let-values (((status _w) (%claim-actor-header! fiber +ACTOR-CONT-ABORTED+ #f)))
     (if (eq? status 'ok)
       (begin
-        (struct-atomic-set! suspended-fiber fiber cont #f release)
-        (struct-atomic-set! suspended-fiber fiber promote #f release)
+        (struct-atomic-set! suspended-actor fiber cont #f release)
+        (struct-atomic-set! suspended-actor fiber promote #f release)
         (%remove-suspended-actor! sched fiber)
         (%lane-c-add! %lane-c-slot-aborts 1)
-        (let ((rs (suspended-fiber-resources fiber)))
+        (let ((rs (suspended-actor-resources fiber)))
           (when (pair? rs)
             (let ((nd (drop-continuation-resources! rs)))
               (%lane-c-add! %lane-c-slot-res-drops nd))))
@@ -470,12 +470,12 @@
 ;; Race-free COW multi-shot clone: verifies scheduler openness under `sc.mu`
 ;; before publishing `dup` and immediately disarms `rollback-rs?` on publish,
 ;; preventing both double-drops and post-close clone resource leaks.
-(def (actor-exec-clone-fiber! (sched : kont-fiber-scheduler) (fiber : suspended-fiber))
+(def (actor-exec-clone-actor! (sched : kont-actor-scheduler) (fiber : suspended-actor))
   (if (actor-exec-continuation-scheduler-closed? sched)
     (begin
       (%lane-c-add! %lane-c-slot-closed-rejects 1)
       'scheduler-closed)
-    (let-values (((status locked-w) (%claim-actor-header! fiber +FIBER-CLONING+ #t)))
+    (let-values (((status locked-w) (%claim-actor-header! fiber +ACTOR-CONT-CLONING+ #t)))
       (cond
        ((eq? status 'invalidated) 'invalidated)
        ((not (eq? status 'ok)) 'already-settled)
@@ -483,8 +483,8 @@
         (let* ((lw (:- locked-w :fixnum))
                (orig-mode (cont-word-mode lw))
                (orig-ep   (cont-word-epoch lw))
-               (rs        (suspended-fiber-resources fiber))
-               (dem       (suspended-fiber-demand fiber))
+               (rs        (suspended-actor-resources fiber))
+               (dem       (suspended-actor-demand fiber))
                (rollback-rs? #f)
                (prev-eh    (current-exception-handler)))
           (with-exception-handler
@@ -498,7 +498,7 @@
                         (%lane-c-add! %lane-c-slot-rollback-drop-fault 1)
                         (void))
                       (lambda () (drop-continuation-resources! rs))))
-                  (struct-atomic-fx-set! suspended-fiber fiber header
+                  (struct-atomic-fx-set! suspended-actor fiber header
                                          (cont-word-promote-pending lw orig-mode)
                                          release)))
               (prev-eh e))
@@ -506,17 +506,17 @@
               (when (pair? rs)
                 (clone-continuation-resources! rs)
                 (set! rollback-rs? #t))
-              (let ((promote-fn (struct-atomic-ref suspended-fiber fiber promote acquire))
-                    (proc       (:- (struct-atomic-ref suspended-fiber fiber cont acquire)
+              (let ((promote-fn (struct-atomic-ref suspended-actor fiber promote acquire))
+                    (proc       (:- (struct-atomic-ref suspended-actor fiber cont acquire)
                                     :procedure)))
                 (when (procedure? promote-fn)
                   (promote-fn)
-                  (struct-atomic-set! suspended-fiber fiber promote #f release))
-                (using ((sc sched :- kont-fiber-scheduler)
-                        (fb fiber :- suspended-fiber))
+                  (struct-atomic-set! suspended-actor fiber promote #f release))
+                (using ((sc sched :- kont-actor-scheduler)
+                        (fb fiber :- suspended-actor))
                   (let* ((fid (:- (atomic-fxbox-fetch-add! sc.next-id 1 (memory-order acquire-release)) :fixnum))
-                         (hdr (cont-word-pack +FIBER-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
-                         (dup (make-suspended-fiber
+                         (hdr (cont-word-pack +ACTOR-CONT-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
+                         (dup (make-suspended-actor
                                 fid fb.priority fb.reason fb.payload hdr proc #f rs dem))
                          (enq-st (%try-enqueue-suspended-actor! sched dup)))
                     (if (eq? enq-st 'ok)
@@ -525,7 +525,7 @@
                         ;; of `dup` and parent cleanup can NEVER double-drop `rs`.
                         (set! rollback-rs? #f)
                         (%lane-c-add! %lane-c-slot-clones 1)
-                        (struct-atomic-fx-set! suspended-fiber fiber header
+                        (struct-atomic-fx-set! suspended-actor fiber header
                                                (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
                                                release)
                         dup)
@@ -535,34 +535,34 @@
                           (when (pair? rs)
                             (let ((nd (drop-continuation-resources! rs)))
                               (%lane-c-add! %lane-c-slot-res-drops nd))))
-                        (struct-atomic-fx-set! suspended-fiber fiber header
+                        (struct-atomic-fx-set! suspended-actor fiber header
                                                (cont-word-promote-pending lw orig-mode)
                                                release)
                         enq-st)))))))))))))
 
 ;; Exact minimum pinned 44-bit QSBR epoch across all live parked actors in `sched`.
-(def (actor-exec-fiber-min-parked-epoch (sched : kont-fiber-scheduler))
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-actor-min-parked-epoch (sched : kont-actor-scheduler))
+  (using (sc sched :- kont-actor-scheduler)
     (with-sched-lock sc.mu
       (let ((mn #f))
         (hash-for-each
           (lambda (_k q)
             (for-each
               (lambda (item)
-                (let* ((fb (:- item suspended-fiber))
-                       (st (suspended-fiber-state fb)))
-                  (when (or (fx= st +FIBER-PENDING+) (fx= st +FIBER-CLONING+))
-                    (let ((ep (suspended-fiber-epoch fb)))
+                (let* ((fb (:- item suspended-actor))
+                       (st (suspended-actor-state fb)))
+                  (when (or (fx= st +ACTOR-CONT-PENDING+) (fx= st +ACTOR-CONT-CLONING+))
+                    (let ((ep (suspended-actor-epoch fb)))
                       (set! mn (if mn (fxmin (:- mn :fixnum) ep) ep))))))
               (:- q :list)))
           sc.queues)
         mn))))
 
-(def (%insert-actor-by-priority (f : suspended-fiber) (xs : :list)) => :list
+(def (%insert-actor-by-priority (f : suspended-actor) (xs : :list)) => :list
   (cond
     ((null? xs) (list f))
-    ((using ((fa f :- suspended-fiber)
-             (fb (car xs) :- suspended-fiber))
+    ((using ((fa f :- suspended-actor)
+             (fb (car xs) :- suspended-actor))
        (or (fx> fa.priority fb.priority)
            (and (fx= fa.priority fb.priority) (fx< fa.id fb.id))))
      (cons f xs))
@@ -578,14 +578,14 @@
 ;; candidates WITHOUT popping them from `sc.queues` before settlement. Dirty
 ;; invalidated actors are deterministically aborted (dropping affine resources)
 ;; and NEVER counted as resumed.
-(def (actor-exec-drain-mem-preempted! (sched : kont-fiber-scheduler)
+(def (actor-exec-drain-mem-preempted! (sched : kont-actor-scheduler)
                                     (pressure-level : :fixnum)
                                     (max-resume : :fixnum := 16))
   (if (or (fx>= pressure-level 2)
           (fx<= max-resume 0)
           (actor-exec-continuation-scheduler-closed? sched))
     (values 0 '())
-    (using (sc sched :- kont-fiber-scheduler)
+    (using (sc sched :- kont-actor-scheduler)
       (let ((batch
              (with-sched-lock sc.mu
                (let* ((sorted (%sort-actors-by-priority (or (hash-get sc.queues 'mem-pressure) '())))
@@ -598,12 +598,12 @@
           (if (or (null? xs) (actor-exec-continuation-scheduler-closed? sched))
             (values cnt (reverse outs))
             (let ((fb (car xs)))
-              (let-values (((st res) (actor-exec-resume-fiber! sched fb 'pressure-cleared)))
+              (let-values (((st res) (actor-exec-resume-actor! sched fb 'pressure-cleared)))
                 (cond
                  ((eq? st 'scheduler-closed)
                   (values cnt (reverse outs)))
                  ((eq? st 'invalidated)
-                  (when (actor-exec-abort-fiber! sched fb)
+                  (when (actor-exec-abort-actor! sched fb)
                     (%lane-c-add! %lane-c-slot-dirty-drain-abort 1))
                   (rlp (cdr xs) cnt (cons (list fb 'invalidated #f) outs)))
                  ((eq? st 'already-settled)
@@ -614,8 +614,8 @@
 ;; Exact-once atomic shutdown fence: closes `sched`, snapshots every remaining
 ;; parked actor under `sc.mu`, and deterministically aborts all of them outside
 ;; `sc.mu` so affine resources drop cleanly and QSBR epochs reach `#f`.
-(def (actor-exec-continuation-scheduler-close! (sched : kont-fiber-scheduler)) => :fixnum
-  (using (sc sched :- kont-fiber-scheduler)
+(def (actor-exec-continuation-scheduler-close! (sched : kont-actor-scheduler)) => :fixnum
+  (using (sc sched :- kont-actor-scheduler)
     (let ((prev (:- (atomic-fxbox-swap! sc.closed-b 1 (memory-order acquire-release)) :fixnum)))
       (if (not (fx= prev 0))
         0
@@ -631,7 +631,7 @@
             => :fixnum
             (if (null? xs)
               aborted
-              (let ((ok? (actor-exec-abort-fiber! sched (:- (car xs) suspended-fiber))))
+              (let ((ok? (actor-exec-abort-actor! sched (:- (car xs) suspended-actor))))
                 (lp (cdr xs) (if ok? (fx+ aborted 1) aborted))))))))))
 
 (def (actor-exec-lane-c-dirty-drain-aborts) => :fixnum
@@ -661,27 +661,27 @@
 
 (def (actor-exec-reset-continuation-counters!) => :void
   (atomic-box-set! %lane-c-sink-box (%make-lane-c-sink) (memory-order release))
-  ((%fiber-effect-hooks-reset-metrics (%effect-hooks)))
+  ((%actor-effect-hooks-reset-metrics (%effect-hooks)))
   (void))
 
-(defstruct %fiber-continuation-lane-adapter () final: #t)
+(defstruct %actor-continuation-lane-impl () final: #t)
 
-(defmethod {create-scheduler %fiber-continuation-lane-adapter}
-  (lambda (_self name max-parked) (create-kont-fiber-scheduler name max-parked)))
-(defmethod {run-fiber! %fiber-continuation-lane-adapter}
-  (lambda (_self sched priority thunk) (actor-exec-run-fiber! sched priority thunk)))
-(defmethod {resume-fiber! %fiber-continuation-lane-adapter}
-  (lambda (_self sched fiber val) (actor-exec-resume-fiber! sched fiber val)))
-(defmethod {abort-fiber! %fiber-continuation-lane-adapter}
-  (lambda (_self sched fiber) (actor-exec-abort-fiber! sched fiber)))
-(defmethod {clone-fiber! %fiber-continuation-lane-adapter}
-  (lambda (_self sched fiber) (actor-exec-clone-fiber! sched fiber)))
-(defmethod {suspended-count %fiber-continuation-lane-adapter}
-  (lambda (_self sched) (actor-exec-fiber-scheduler-suspended-count sched)))
-(defmethod {close-scheduler! %fiber-continuation-lane-adapter}
+(defmethod {create-scheduler %actor-continuation-lane-impl}
+  (lambda (_self name max-parked) (create-kont-actor-scheduler name max-parked)))
+(defmethod {run-actor! %actor-continuation-lane-impl}
+  (lambda (_self sched priority thunk) (actor-exec-run-actor! sched priority thunk)))
+(defmethod {resume-actor! %actor-continuation-lane-impl}
+  (lambda (_self sched actor val) (actor-exec-resume-actor! sched actor val)))
+(defmethod {abort-actor! %actor-continuation-lane-impl}
+  (lambda (_self sched actor) (actor-exec-abort-actor! sched actor)))
+(defmethod {clone-actor! %actor-continuation-lane-impl}
+  (lambda (_self sched actor) (actor-exec-clone-actor! sched actor)))
+(defmethod {suspended-count %actor-continuation-lane-impl}
+  (lambda (_self sched) (actor-exec-scheduler-suspended-count sched)))
+(defmethod {close-scheduler! %actor-continuation-lane-impl}
   (lambda (_self sched) (actor-exec-continuation-scheduler-close! sched)))
-(defmethod {metrics %fiber-continuation-lane-adapter}
+(defmethod {metrics %actor-continuation-lane-impl}
   (lambda (_self) (actor-exec-continuation-metrics-alist)))
 
-(def (make-fiber-continuation-lane-iface)
-  (FiberContinuationLaneIface (make-%fiber-continuation-lane-adapter)))
+(def (make-actor-continuation-lane-iface)
+  (ActorContinuationLaneIface (make-%actor-continuation-lane-impl)))

@@ -246,7 +246,7 @@
                 (lp (+ i 1))))))))
     (test-case "Stage XVI-1: Cooperative SRFI-226 Hot+Spec-Slice Fiber Non-Starvation"
       (reset-self-spec-metrics!)
-      (let* ((sched (create-kont-fiber-scheduler 'kont-test-spec-actor-prompt))
+      (let* ((sched (create-kont-actor-scheduler 'kont-test-spec-actor-prompt))
              (order '())
              (spec-thunk
               (lambda ()

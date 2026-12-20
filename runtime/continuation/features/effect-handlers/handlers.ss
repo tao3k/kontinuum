@@ -33,8 +33,8 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-                 fiber-lane-register-effect-handlers!) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 actor-continuation-lane-register-effect-handlers!) (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export +EFFECT-K-PENDING+
         +EFFECT-K-RESUMED+
@@ -787,7 +787,7 @@
 
 ;; Register effect-handler hooks into lower `runtime/concurrency` fiber lane
 ;; so `runtime/concurrency` never imports upward into `runtime/continuation`.
-(fiber-lane-register-effect-handlers!
+(actor-continuation-lane-register-effect-handlers!
   with-effect-handlers
   (lambda (ht thunk pn) (with-effect-handlers/kind 'tail ht thunk pn #t))
   perform!

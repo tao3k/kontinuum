@@ -307,68 +307,68 @@
     ;; Case 5 (Scope B): `actor-executor.ss` unified 60-bit fiber & affine KV slab
     ;; ------------------------------------------------------------------------
     (test-case "Scope B: actor-executor native one-shot fiber, barrier, affine KV slab & clone"
-      (let* ((sched (create-kont-fiber-scheduler 'test-unified-fiber))
+      (let* ((sched (create-kont-actor-scheduler 'test-unified-fiber))
              (drop-log '()))
-        ;; Commit barrier blocks `actor-exec-fiber-yield!`
+        ;; Commit barrier blocks `actor-exec-actor-yield!`
         (check
           (with-catch
             (lambda (e) (and (commit-barrier-error? e) (commit-barrier-error-reason e)))
             (lambda ()
-              (actor-exec-run-fiber! sched 0
+              (actor-exec-run-actor! sched 0
                 (lambda ()
                   (with-commit-barrier 'sse-flushed
-                    (lambda () (actor-exec-fiber-yield! sched 'layer-slice #f)))))))
+                    (lambda () (actor-exec-actor-yield! sched 'layer-slice #f)))))))
           => 'sse-flushed)
 
         ;; Affine `with-affine-kv-slab` (clone-fn=#f) drops LIFO on abort & rejects clone!
         (with-continuation-epoch 77
           (lambda ()
             (let-values (((st fb)
-                          (actor-exec-run-fiber! sched 0
+                          (actor-exec-run-actor! sched 0
                             (lambda ()
                               (with-affine-kv-slab 'slab-outer 's0
                                 (lambda (_) (set! drop-log (cons 'outer drop-log)))
                                 (lambda ()
                                   (with-affine-kv-slab 'slab-inner 's1
                                     (lambda (_) (set! drop-log (cons 'inner drop-log)))
-                                    (lambda () (actor-exec-fiber-yield! sched 'layer-slice 'mid)))))))))
+                                    (lambda () (actor-exec-actor-yield! sched 'layer-slice 'mid)))))))))
               (check st => 'suspended)
-              (check (suspended-fiber-mode fb) => 'one-shot)
-              (check (suspended-fiber-epoch fb) => 77)
-              (check (actor-exec-fiber-min-parked-epoch sched) => 77)
+              (check (suspended-actor-mode fb) => 'one-shot)
+              (check (suspended-actor-epoch fb) => 77)
+              (check (actor-exec-actor-min-parked-epoch sched) => 77)
               (check (with-catch
                        (lambda (e) (and (continuation-clone-error? e) (continuation-clone-error-resource-id e)))
-                       (lambda () (actor-exec-clone-fiber! sched fb)))
+                       (lambda () (actor-exec-clone-actor! sched fb)))
                      => 'slab-inner)
-              (check (suspended-fiber-mode fb) => 'one-shot)
+              (check (suspended-actor-mode fb) => 'one-shot)
               ;; Atomic invalidate blocks resume, abort still cleans LIFO & clears GC slot!
-              (check (actor-exec-invalidate-fiber! fb) => #t)
-              (let-values (((rst _rv) (actor-exec-resume-fiber! sched fb 'x)))
+              (check (actor-exec-invalidate-actor! fb) => #t)
+              (let-values (((rst _rv) (actor-exec-resume-actor! sched fb 'x)))
                 (check rst => 'invalidated))
-              (check (actor-exec-abort-fiber! sched fb) => #t)
-              (check (suspended-fiber-live-cont fb) => #f)
+              (check (actor-exec-abort-actor! sched fb) => #t)
+              (check (suspended-actor-live-cont fb) => #f)
               (check (reverse drop-log) => '(inner outer))
-              (check (actor-exec-fiber-min-parked-epoch sched) => #f))))
+              (check (actor-exec-actor-min-parked-epoch sched) => #f))))
 
         ;; COW cloneable fiber succeeds with exact refcount conservation!
         (let ((rc (make-fx-counter 1)))
           (let-values (((st fb0)
-                        (actor-exec-run-fiber! sched 1
+                        (actor-exec-run-actor! sched 1
                           (lambda ()
                             (with-affine-kv-slab 'cow-slab rc
                               (lambda (b) (fx-counter-add! b -1))
-                              (lambda () (fx+ 100 (:- (actor-exec-fiber-yield! sched 'fork #f) :fixnum)))
+                              (lambda () (fx+ 100 (:- (actor-exec-actor-yield! sched 'fork #f) :fixnum)))
                               (lambda (b) (fx-counter-add! b 1)))))))
             (check st => 'suspended)
-            (let ((fb1 (actor-exec-clone-fiber! sched fb0)))
-              (check (suspended-fiber-mode fb0) => 'multi-shot)
-              (check (suspended-fiber-mode fb1) => 'multi-shot)
+            (let ((fb1 (actor-exec-clone-actor! sched fb0)))
+              (check (suspended-actor-mode fb0) => 'multi-shot)
+              (check (suspended-actor-mode fb1) => 'multi-shot)
               (check (fx-counter-ref rc) => 2)
-              (let-values (((s0 v0) (actor-exec-resume-fiber! sched fb0 1))
-                           ((s1 v1) (actor-exec-resume-fiber! sched fb1 2)))
+              (let-values (((s0 v0) (actor-exec-resume-actor! sched fb0 1))
+                           ((s1 v1) (actor-exec-resume-actor! sched fb1 2)))
                 (check s0 => 'done) (check v0 => 101)
                 (check s1 => 'done) (check v1 => 102)
-                (check (suspended-fiber-live-cont fb0) => #f)
+                (check (suspended-actor-live-cont fb0) => #f)
                 (check (fx-counter-ref rc) => 0)))))))
 
     ;; ------------------------------------------------------------------------
@@ -685,7 +685,7 @@
       (let* ((eb    (* 16 1024 1024))
              (tbl   (create-moe-strata-table 1 8 eb (* 4 eb) (* 4 eb)))
              (reg   (make-parked-continuation-registry))
-             (sched (create-kont-fiber-scheduler 'kont-test-dual-pin))
+             (sched (create-kont-actor-scheduler 'kont-test-dual-pin))
              (saved-reg (moe-strata-attached-continuation-registry))
              (ep0   (moe-strata-current-epoch tbl)))
         (check (live-slice-fiber-min-parked-epoch) => #f)
@@ -701,15 +701,15 @@
             (lambda ()
               (moe-strata-attach-continuation-registry! reg)
               (moe-strata-attach-fiber-min-epoch-probe!
-                (lambda () (actor-exec-fiber-min-parked-epoch sched))))
+                (lambda () (actor-exec-actor-min-parked-epoch sched))))
             (lambda ()
               ;; Park a Lane-C fiber at `ep1` (=2) and an effect continuation at `ep1+1` (=3).
               (let-values (((fst fb)
                             (with-continuation-epoch ep1
                               (lambda ()
-                                (actor-exec-run-fiber! sched 0
+                                (actor-exec-run-actor! sched 0
                                   (lambda ()
-                                    (actor-exec-fiber-yield! sched 'mem-pressure 2)))))))
+                                    (actor-exec-actor-yield! sched 'mem-pressure 2)))))))
                 (check fst => 'suspended)
                 (let ((parked-ek #f))
                   (with-continuation-registry reg
@@ -727,7 +727,7 @@
                   (check (moe-strata-reclaim-unpinned! tbl) => 1)
                   (check (fx>= (hash-ref (moe-strata-stats tbl) "reclaim_skipped_parked_pin") 1) => #t)
                   ;; Abort fiber -> min rises to effect(3) -> expert 1 (ep=2 < 3) now reclaims!
-                  (actor-exec-abort-fiber! sched fb)
+                  (actor-exec-abort-actor! sched fb)
                   (check (hash-ref (moe-strata-stats tbl) "min_parked_continuation_epoch") => (fx+ ep1 1))
                   (check (moe-strata-reclaim-unpinned! tbl) => 1)
                   (abort-effect-k! parked-ek))))

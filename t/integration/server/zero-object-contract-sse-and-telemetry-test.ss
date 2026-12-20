@@ -43,7 +43,7 @@
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/speculative-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
@@ -267,7 +267,7 @@
                        all-ss))
              (hot-modules
                '("runtime/concurrency/features/worker-io-lane/lane.ss"
-                 "runtime/concurrency/features/fiber-continuation-lane/lane.ss"
+                 "runtime/concurrency/features/actor-continuation-lane/lane.ss"
                  "runtime/concurrency/features/actor-executor/executor.ss"
                  "server/speculative-plane/runtime-profile.ss"
                  "server/scheduler-plane/online-profile-tuner.ss"))

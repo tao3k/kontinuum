@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/fiber-actor-spec-slice/fiber_actor_spec_slice.qnt",
   "main": "fiber_actor_spec_slice",
   "sources": [
-    "runtime/concurrency/features/fiber-continuation-lane/lane.ss",
+    "runtime/concurrency/features/actor-continuation-lane/lane.ss",
     "runtime/concurrency/features/actor-executor/executor.ss"
   ],
   "implArgs": [

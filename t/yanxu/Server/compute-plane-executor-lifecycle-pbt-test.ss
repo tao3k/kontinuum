@@ -18,14 +18,14 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export compute-plane-executor-lifecycle-spec-test
         compute-plane-executor-lifecycle-pbt-test)
 
 (def (park-mem-preempted-with-resource! sched prio acq-b drp-b tag)
-  (actor-exec-run-fiber!
+  (actor-exec-run-actor!
     sched prio
     (lambda ()
       (atomic-fxbox-fetch-add! acq-b 1 (memory-order acquire-release))
@@ -39,7 +39,7 @@
           (atomic-fxbox-fetch-add! (cdr p) 1 (memory-order acquire-release))
           (void))
         (lambda ()
-          (let ((ev (actor-exec-fiber-yield! sched 'mem-pressure tag)))
+          (let ((ev (actor-exec-actor-yield! sched 'mem-pressure tag)))
             (cons tag ev)))))))
 
 (define-algorithm-spec ComputePlaneExecutorLifecycleSpec. [AlgorithmVerificationSpec.]
@@ -87,7 +87,7 @@
       (seed: 202)
       ((n-clean (gen-fixnum-range 1 5))
        (n-dirty (gen-fixnum-range 1 5)))
-      (let* ((sched (create-kont-fiber-scheduler 'pbt-drain-sched 64))
+      (let* ((sched (create-kont-actor-scheduler 'pbt-drain-sched 64))
              (acq-b (make-atomic-fxbox 0))
              (drp-b (make-atomic-fxbox 0))
              (clean-fbs
@@ -102,21 +102,21 @@
                    (reverse acc)
                    (let-values (((st fb) (park-mem-preempted-with-resource! sched 5 acq-b drp-b (fx+ 100 i))))
                      (when (eq? st 'suspended)
-                       (actor-exec-invalidate-fiber! fb))
+                       (actor-exec-invalidate-actor! fb))
                      (lp (fx+ i 1) (if (eq? st 'suspended) (cons fb acc) acc)))))))
-        (let ((ep-before (actor-exec-fiber-min-parked-epoch sched))
-              (cnt-before (actor-exec-fiber-scheduler-suspended-count sched)))
+        (let ((ep-before (actor-exec-actor-min-parked-epoch sched))
+              (cnt-before (actor-exec-scheduler-suspended-count sched)))
           (let-values (((resumed-cnt outs)
                         (actor-exec-drain-mem-preempted! sched 1 (fx+ n-clean n-dirty))))
             (let ((total-acquired (atomic-fxbox-ref acq-b (memory-order acquire)))
                   (total-dropped (atomic-fxbox-ref drp-b (memory-order acquire)))
-                  (cnt-after (actor-exec-fiber-scheduler-suspended-count sched))
-                  (ep-after (actor-exec-fiber-min-parked-epoch sched))
+                  (cnt-after (actor-exec-scheduler-suspended-count sched))
+                  (ep-after (actor-exec-actor-min-parked-epoch sched))
                   (all-dirty-aborted?
                     (let chk ((xs dirty-fbs))
                       (or (null? xs)
-                          (and (fx= (suspended-fiber-state (car xs)) +FIBER-ABORTED+)
-                               (not (suspended-fiber-live-cont (car xs)))
+                          (and (fx= (suspended-actor-state (car xs)) +ACTOR-CONT-ABORTED+)
+                               (not (suspended-actor-live-cont (car xs)))
                                (chk (cdr xs)))))))
               (and (fixnum? ep-before)
                    (fx= cnt-before (fx+ n-clean n-dirty))
@@ -134,7 +134,7 @@
       (seed: 303)
       ((n-parked (gen-fixnum-range 1 6))
        (n-clones (gen-fixnum-range 0 3)))
-      (let* ((sched (create-kont-fiber-scheduler 'pbt-close-sched 64))
+      (let* ((sched (create-kont-actor-scheduler 'pbt-close-sched 64))
              (acq-b (make-atomic-fxbox 0))
              (drp-b (make-atomic-fxbox 0))
              (parked
@@ -145,21 +145,21 @@
                      (lp (fx+ i 1) (if (eq? st 'suspended) (cons fb acc) acc)))))))
         (let clp ((k 0))
           (when (and (fx< k n-clones) (pair? parked))
-            (actor-exec-clone-fiber! sched (car parked))
+            (actor-exec-clone-actor! sched (car parked))
             (clp (fx+ k 1))))
         (let* ((expected-live (fx+ n-parked n-clones))
-               (cnt-pre  (actor-exec-fiber-scheduler-suspended-count sched))
+               (cnt-pre  (actor-exec-scheduler-suspended-count sched))
                (aborted1 (actor-exec-continuation-scheduler-close! sched))
                (aborted2 (actor-exec-continuation-scheduler-close! sched))
-               (clone-post (actor-exec-clone-fiber! sched (car parked))))
+               (clone-post (actor-exec-clone-actor! sched (car parked))))
           (let-values (((post-st post-val)
                         (park-mem-preempted-with-resource! sched 0 acq-b drp-b 999)))
             (and (fx= cnt-pre expected-live)
                  (actor-exec-continuation-scheduler-closed? sched)
                  (fx= aborted1 expected-live)
                  (fx= aborted2 0)
-                 (fx= (actor-exec-fiber-scheduler-suspended-count sched) 0)
-                 (not (actor-exec-fiber-min-parked-epoch sched))
+                 (fx= (actor-exec-scheduler-suspended-count sched) 0)
+                 (not (actor-exec-actor-min-parked-epoch sched))
                  (eq? clone-post 'scheduler-closed)
                  (eq? post-st 'scheduler-closed)
                  (not post-val)
@@ -170,7 +170,7 @@
       (trials: 16)
       (seed: 404)
       ((cap (gen-fixnum-range 1 5)))
-      (let* ((sched (create-kont-fiber-scheduler 'pbt-cap-sched cap))
+      (let* ((sched (create-kont-actor-scheduler 'pbt-cap-sched cap))
              (acq-b (make-atomic-fxbox 0))
              (drp-b (make-atomic-fxbox 0)))
         (let lp ((i 0))
@@ -196,7 +196,7 @@
              (env (make-memory-envelope-desc 'pbt-env 4096 80 92 96 50 #t cold))
              (_   (actor-exec-install-policy! pol env))
              (snap (actor-exec-policy-snapshot))
-             (sched (create-kont-fiber-scheduler 'pbt-stage 8))
+             (sched (create-kont-actor-scheduler 'pbt-stage 8))
              (r-open (.call ComputePlaneAdmissionPipeline. run
                        (list (cons 'scheduler sched) (cons 'require-io-open? #t))))
              (_      (actor-exec-continuation-scheduler-close! sched))
@@ -225,12 +225,12 @@
       (class: 'O-const)
       (sizes: (16 64 256 1024))
       (setup: (n)
-        (let ((sched (create-kont-fiber-scheduler 'o1-sched (fx+ n 16))))
+        (let ((sched (create-kont-actor-scheduler 'o1-sched (fx+ n 16))))
           (let lp ((i 0))
             (when (fx< i n)
-              (actor-exec-run-fiber!
+              (actor-exec-run-actor!
                 sched 0
-                (lambda () (actor-exec-fiber-yield! sched 'mem-pressure i)))
+                (lambda () (actor-exec-actor-yield! sched 'mem-pressure i)))
               (lp (fx+ i 1))))
           sched))
       (op: (sched _n)
@@ -238,7 +238,7 @@
           (if (fx>= i 128)
             acc
             (let* ((snap (actor-exec-policy-snapshot))
-                   (c    (actor-exec-fiber-scheduler-suspended-count sched))
+                   (c    (actor-exec-scheduler-suspended-count sched))
                    (cl?  (actor-exec-continuation-scheduler-closed? sched)))
               (lp (fx+ i 1)
                   (fx+ acc (exec-policy-snapshot-gen snap) c (if cl? 1 0)))))))))
@@ -249,14 +249,14 @@
       (warmup: 200)
       (samples: 3)
       (setup: ()
-        (let ((sched (create-kont-fiber-scheduler 'bench-sched 32)))
-          (actor-exec-run-fiber!
+        (let ((sched (create-kont-actor-scheduler 'bench-sched 32)))
+          (actor-exec-run-actor!
             sched 0
-            (lambda () (actor-exec-fiber-yield! sched 'mem-pressure 1)))
+            (lambda () (actor-exec-actor-yield! sched 'mem-pressure 1)))
           sched))
       (op: (sched)
         (let* ((snap (actor-exec-policy-snapshot))
-               (c    (actor-exec-fiber-scheduler-suspended-count sched)))
+               (c    (actor-exec-scheduler-suspended-count sched)))
           (fx+ (exec-policy-snapshot-gen snap) c))))))
 
 (define-algorithm-test-suite compute-plane-executor-lifecycle-spec-test
@@ -266,7 +266,7 @@
 (def compute-plane-executor-lifecycle-pbt-test
   (test-suite "Server.compute-plane Three-Lane Executor & Continuation Lifecycle Closure"
     (test-case "Tracked CLOS-MOP capabilities, telemetry & scheduler shutdown audit"
-      (let* ((sched (create-kont-fiber-scheduler 'audit-sched 8))
+      (let* ((sched (create-kont-actor-scheduler 'audit-sched 8))
              (m     ((.@ ComputePlaneExecutorTelemetryCollector. collect))))
         (check (hash-table? m) => #t)
         (check (engine-contract-admissible? ComputePlaneExecutorEngine.

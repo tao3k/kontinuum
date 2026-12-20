@@ -15,7 +15,7 @@
 ;;;     X-1's Unified Async IO Lane (Lane B, `actor-exec-io-submit!`).
 ;;;   - Cooperative GPU yielding, hot-request interleaving, and 92% hard-watermark
 ;;;     preemption/resume execute exclusively on Stage X-1's SRFI-226 Delimited-
-;;;     Continuation Fiber Plane (Lane C, `kont-fiber-scheduler`).
+;;;     Continuation Fiber Plane (Lane C, `kont-actor-scheduler`).
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
@@ -113,7 +113,7 @@
 
 ;; Dedicated Lane C SRFI-226 scheduler managed via atomic handoff with deterministic close.
 (def (live-slice-fiber-min-parked-epoch)
-  (actor-exec-fiber-min-parked-epoch (layer-stream-active-scheduler)))
+  (actor-exec-actor-min-parked-epoch (layer-stream-active-scheduler)))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
   (fx-counter-set! %slice-segments-executed 0)
@@ -445,7 +445,7 @@
 ;;;   3. Strictly AFTER GPU completion of a cold segment, submits non-blocking
 ;;;      `MADV_DONTNEED` eviction on Lane B.
 ;;;   4. When another cold segment follows, concurrently submits `F_RDADVISE`
-;;;      prefetch on Lane B and yields via `actor-exec-fiber-yield!` (`'layer-slice`)
+;;;      prefetch on Lane B and yields via `actor-exec-actor-yield!` (`'layer-slice`)
 ;;;      so hot fibers immediately interleave on Metal GPU!
 ;;; Returns `(list ran-count evict-completions)` when all segments complete.
 ;;; Suspension-transparent affine/COW KV slab bracket across SRFI-226 slice yields:
@@ -460,7 +460,7 @@
                           (clone-fn #f))
   (with-continuation-resource id slab clone-fn release-fn thunk))
 
-(def (make-sliced-step-fiber-thunk (sched : kont-fiber-scheduler)
+(def (make-sliced-step-fiber-thunk (sched : kont-actor-scheduler)
                                    eng
                                    bctx
                                    (n-layers : :fixnum)
@@ -565,7 +565,7 @@
                                 (fx-counter-add! %slice-yields-total 1)
                                 (if (effect-handler-installed? 'layer-slice)
                                   (actor-exec-perform-effect! 'layer-slice pay)
-                                  (actor-exec-fiber-yield! sched 'layer-slice pay))))
+                                  (actor-exec-actor-yield! sched 'layer-slice pay))))
                             (vector-set! inflight 1 #f)
                             (lp (cdr segs) ran ev-comps2)))))))))))))))
 
@@ -579,7 +579,7 @@
 
 ;;; Drive a single sliced fiber to completion via composable SRFI-226 Algebraic
 ;;; Effect Handlers (`with-effect-handlers`, zero `cond eq? reason` trampoline loop).
-(def (run-sliced-fiber-step! (sched : kont-fiber-scheduler)
+(def (run-sliced-fiber-step! (sched : kont-actor-scheduler)
                              eng
                              bctx
                              (n-layers : :fixnum)
@@ -718,7 +718,7 @@
 ;;; Algebraic Effect Handlers (`'layer-slice` interleaves one hot fiber while
 ;;; Lane B prefetches; `'mem-pressure` drains all hot fibers, clears pressure,
 ;;; and resumes the one-shot delimited continuation — zero `cond` trampoline!).
-(def (run-cooperative-hot-cold-wave! (sched : kont-fiber-scheduler)
+(def (run-cooperative-hot-cold-wave! (sched : kont-actor-scheduler)
                                      eng
                                      cold-bctx
                                      (n-layers : :fixnum)
@@ -738,7 +738,7 @@
             (when (pair? pending-hot)
               (let ((ht (:- (car pending-hot) :procedure)))
                 (set! pending-hot (cdr pending-hot))
-                (let-values (((hst hval) (actor-exec-run-fiber! sched 1 ht)))
+                (let-values (((hst hval) (actor-exec-run-actor! sched 1 ht)))
                   (unless (eq? hst 'done)
                     (error "Hot priority=1 fiber unexpectedly suspended" hst))
                   (set! hot-results (cons hval hot-results))

@@ -17,7 +17,7 @@
 ;;;        When unified memory reaches `hard (92%)` with > 1 active request and
 ;;;        `MemoryEnvelope.preempt-on-hard? = #t`, captures low-priority
 ;;;        requests cleanly into Lane C SRFI-226 delimited continuations
-;;;        (`actor-exec-run-fiber!` + `actor-exec-maybe-preempt-on-pressure!`) while
+;;;        (`actor-exec-run-actor!` + `actor-exec-maybe-preempt-on-pressure!`) while
 ;;;        guaranteeing forward progress for >= 1 highest-priority request, and
 ;;;        atomically resumes suspended continuations via 3-state one-shot guard
 ;;;        (`actor-exec-drain-mem-preempted!`) once pressure drops below `hard`
@@ -147,7 +147,7 @@
 
 ;; Lane C SRFI-226 Delimited-Continuation scheduler for live hard-pressure preemption.
 (def %tuner-fiber-sched-ab
-  (make-atomic-box (create-kont-fiber-scheduler 'kont-mem-preempt-prompt)))
+  (make-atomic-box (create-kont-actor-scheduler 'kont-mem-preempt-prompt)))
 
 (def (%tuner-fiber-sched-ref)
   (atomic-box-ref %tuner-fiber-sched-ab (memory-order acquire)))
@@ -157,7 +157,7 @@
   (atomic-box-set! %tuner-regime-snap-ab (%make-initial-tuner-regime-snapshot) (memory-order release))
   (atomic-box-set! %tuner-metrics-sink-ab (%make-tuner-metrics-sink) (memory-order release))
   (atomic-box-set! %tuner-fiber-sched-ab
-                   (create-kont-fiber-scheduler 'kont-mem-preempt-prompt)
+                   (create-kont-actor-scheduler 'kont-mem-preempt-prompt)
                    (memory-order release))
   (void))
 
@@ -174,7 +174,7 @@
   (fx> (:- (tuner-state-enabled-ref %tuner-svec %tuner-sbase) :fixnum) 0))
 
 (def (online-tuner-preempted-count) => :fixnum
-  (actor-exec-fiber-scheduler-suspended-count (%tuner-fiber-sched-ref)))
+  (actor-exec-scheduler-suspended-count (%tuner-fiber-sched-ref)))
 
 ;;; =========================================================================
 ;;; 2. Pure Policy Derivation (Telemetry Tuple -> Target Regime & POO Patch)
@@ -435,7 +435,7 @@
             ;; Suspend `r` inside a genuine SRFI-226 delimited continuation fiber!
             (let ((sched (%tuner-fiber-sched-ref)))
               (let-values (((st _fb)
-                            (actor-exec-run-fiber!
+                            (actor-exec-run-actor!
                               sched
                               r.priority-boost
                               (lambda ()

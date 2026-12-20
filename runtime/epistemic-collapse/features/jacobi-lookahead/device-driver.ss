@@ -73,6 +73,7 @@
   jacobi-device-direct-b1-pruner-admitted?
   pruner-full-vocab-overflow-fast-reject?
   jacobi-device-reset-mtp-roi-gate!
+  jacobi-device-begin-turn-mtp-roi-gate!
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
 
@@ -465,6 +466,15 @@
 (def (jacobi-device-reset-mtp-roi-gate! (drv : jacobi-device-driver)) => :void
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-reset! d.mtp-roi-gate))
+  (void))
+
+(def (jacobi-device-begin-turn-mtp-roi-gate!
+       (drv : jacobi-device-driver)
+       (over-ram? : :boolean)
+       (residency-improved? : :boolean)
+       (peer-skip-rem : :fixnum)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem))
   (void))
 
 (def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean

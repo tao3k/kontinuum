@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Yuanxu Feature interface for `(concurrency +fiber-continuation-lane)`.
+;;; Yuanxu Feature interface for `(concurrency +actor-continuation-lane)`.
 
 (import (only-in :clan/poo/object .def)
         "./types.ss"
@@ -13,5 +13,5 @@
 (.def Feature
   requires: '()
   implied-modules: '()
-  refine: EnableConcurrencyFiberContinuationLane
-  contract: ConcurrencyFiberContinuationLaneFeatureContract)
+  refine: EnableConcurrencyActorContinuationLane
+  contract: ConcurrencyActorContinuationLaneFeatureContract)

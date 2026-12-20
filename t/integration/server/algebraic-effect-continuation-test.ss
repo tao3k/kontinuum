@@ -94,7 +94,7 @@
              (sq-u (emmu-seq-create a 8))
              (sq-s (emmu-seq-create a 8))
              (sq-h (emmu-seq-create a 8))
-             (sched (create-kont-fiber-scheduler 'stage15-coop)))
+             (sched (create-kont-actor-scheduler 'stage15-coop)))
         (dynamic-wind
           void
           (lambda ()

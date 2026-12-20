@@ -45,7 +45,7 @@
               adaptive-actor-supervisor
               actor-worker-pool
               worker-io-lane
-              fiber-continuation-lane
+              actor-continuation-lane
               actor-executor
               event-latch
               topic-directory))

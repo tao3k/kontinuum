@@ -45,11 +45,11 @@
                  ws-steal-pool?
                  ws-pool-for-each-range!
                  default-ws-pool-for-each-range!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-                 kont-fiber-scheduler?
-                 kont-fiber-scheduler-prompt-token
-                 actor-exec-fiber-yield!
-                 actor-exec-fiber-min-parked-epoch)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 kont-actor-scheduler?
+                 kont-actor-scheduler-prompt-token
+                 actor-exec-actor-yield!
+                 actor-exec-actor-min-parked-epoch)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
                  io-lane-submit!))
 
@@ -476,7 +476,7 @@
 ;;   1. Checks `find-crossed-commit-barrier` FIRST (zero duplicate SSE token emission).
 ;;   2. Atomically CAS-decrements `active-k-b` ONLY while `cur > max(1, k*)` (zero livelock!).
 ;;   3. Optionally triggers `credit-plan-hibernation!` on `ledger-opt`, then parks via
-;;      `actor-exec-fiber-yield!` with zero KV tensor copy; returns `'admitted` or `'parked`.
+;;      `actor-exec-actor-yield!` with zero KV tensor copy; returns `'admitted` or `'parked`.
 (def (bpat-wave-admit-or-park-fiber!
        (s : bpat-wave-solver)
        sched
@@ -485,9 +485,9 @@
        (node-id : :string := "local")
        (need-kv-pages : :fixnum := 0))
   (let* ((k-star  (bpat-wave-solver-k-star s))
-         (barrier? (and (kont-fiber-scheduler? sched)
+         (barrier? (and (kont-actor-scheduler? sched)
                         (not (not (find-crossed-commit-barrier
-                                    (kont-fiber-scheduler-prompt-token sched))))))
+                                    (kont-actor-scheduler-prompt-token sched))))))
          (ak-b    (bpat-wave-solver-active-k-b s))
          (won-park?
           (if barrier?
@@ -505,8 +505,8 @@
         (atomic-fxbox-fetch-add! (bpat-wave-solver-parked-k-b s) 1 (memory-order acquire-release))
         (when (and (credit-ledger? ledger-opt) (fx> need-kv-pages 0))
           (credit-plan-hibernation! ledger-opt node-id (make-stock-4d 0 0 1 need-kv-pages) 100))
-        (when (kont-fiber-scheduler? sched)
-          (actor-exec-fiber-yield! sched 'bpat-kstar-backpressure req-id))
+        (when (kont-actor-scheduler? sched)
+          (actor-exec-actor-yield! sched 'bpat-kstar-backpressure req-id))
         'parked))))
 
 ;; Hybrid Cold-Expert Offload Dispatcher:

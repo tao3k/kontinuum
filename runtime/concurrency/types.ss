@@ -59,7 +59,7 @@
                adaptive-actor-supervisor: [Object optional: #t]
                actor-worker-pool: [Object optional: #t]
                worker-io-lane: [Object optional: #t]
-               fiber-continuation-lane: [Object optional: #t]
+               actor-continuation-lane: [Object optional: #t]
                actor-executor: [Object optional: #t]
                event-latch: [Object optional: #t]
                topic-directory: [Object optional: #t]

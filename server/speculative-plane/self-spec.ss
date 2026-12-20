@@ -330,7 +330,7 @@
 ;;; Runs a speculative/dynamic-depth thunk inside `with-effect-handlers` while
 ;;; interleaving priority=1 `hot-thunks` directly on every `'spec-slice-yield`
 ;;; effect so short hot requests NEVER starve behind long Looped `T=3` waves!
-(def (run-cooperative-spec-actor-wave! (sched : kont-fiber-scheduler)
+(def (run-cooperative-spec-actor-wave! (sched : kont-actor-scheduler)
                                        (spec-thunk : :procedure)
                                        (hot-thunks : :list))
   (let* ((pending-hot hot-thunks)
@@ -341,7 +341,7 @@
             (when (pair? pending-hot)
               (let ((ht (:- (car pending-hot) :procedure)))
                 (set! pending-hot (cdr pending-hot))
-                (let-values (((hst hval) (actor-exec-run-fiber! sched 1 ht)))
+                (let-values (((hst hval) (actor-exec-run-actor! sched 1 ht)))
                   (unless (eq? hst 'done)
                     (error "Hot priority=1 fiber unexpectedly suspended during spec-slice" hst))
                   (set! hot-results (cons hval hot-results))

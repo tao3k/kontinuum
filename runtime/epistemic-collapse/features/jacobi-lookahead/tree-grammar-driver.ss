@@ -26,6 +26,19 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-pool
+                 pre-wired-expert-slab-driver-staging)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+                 pre-wired-pool-state
+                 pre-wired-pool-state?
+                 pre-wired-pool-state-n-experts)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging?
+                 pre-wired-transient-layer-live-hot)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
@@ -337,8 +350,27 @@
 (def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0)
-    (speculative-roi-gate-reset! s.sx-roi-gate)
-    (jacobi-device-reset-mtp-roi-gate! s.jdrv)
+    (let* ((d     s.jdrv)
+           (prog  (jacobi-device-driver-prog d))
+           (pdrv  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+           (over? (if (pre-wired-expert-slab-driver? pdrv)
+                    (not (pre-wired-expert-slab-driver-inram-strided? pdrv))
+                    (and (jacobi-device-driver-has-moe? d) (jacobi-device-driver-has-rec? d))))
+           (pool  (and (pre-wired-expert-slab-driver? pdrv)
+                       (pre-wired-expert-slab-driver-pool pdrv)))
+           (n-exp (if (pre-wired-pool-state? pool)
+                    (pre-wired-pool-state-n-experts (:- pool pre-wired-pool-state))
+                    0))
+           (stg   (and (pre-wired-expert-slab-driver? pdrv)
+                       (pre-wired-expert-slab-driver-staging pdrv)))
+           (hot0  (if (pre-wired-transient-staging? stg)
+                    (pre-wired-transient-layer-live-hot stg 0)
+                    0))
+           (imp?  (speculative-roi-overram-residency-improved? hot0 n-exp 75))
+           (sx-sk (speculative-roi-gate-skip-rem s.sx-roi-gate))
+           (mt-sk (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))
+      (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
+      (jacobi-device-begin-turn-mtp-roi-gate! d over? imp? sx-sk))
     (when s.dflash-opt (dflash-engine-reset-roi-gate! s.dflash-opt))
     (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))) (void))
 
@@ -814,13 +846,13 @@
                               (when (eq? draft-src 'mtp)
                                 (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
                                   (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)
-                                  (when (and has-m? (not hot?) (not was-cd?) (jacobi-device-mtp-in-cooldown? d))
+                                  (when (and has-m? (not was-cd?) (jacobi-device-mtp-in-cooldown? d))
                                     (speculative-roi-gate-sync-overram-infeasible!
                                       s.sx-roi-gate (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))))
                               (when (and has-m? (eq? draft-src 'other) (fx> eff-vn 1))
                                 (let ((was-cd? (speculative-roi-gate-in-cooldown? s.sx-roi-gate)))
                                   (%pb-sx-roi-observe! s n-acc w-ms roi-cold? eff-vn)
-                                  (when (and (not hot?) (not was-cd?) (speculative-roi-gate-in-cooldown? s.sx-roi-gate))
+                                  (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? s.sx-roi-gate))
                                     (jacobi-device-mtp-sync-overram-infeasible!
                                       d (speculative-roi-gate-skip-rem s.sx-roi-gate)))))
                              (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)

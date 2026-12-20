@@ -11,7 +11,7 @@
 (export Feature)
 
 (.def Feature
-  requires: '(concurrency/actor-worker-pool concurrency/worker-io-lane concurrency/fiber-continuation-lane)
+  requires: '(concurrency/actor-worker-pool concurrency/worker-io-lane concurrency/actor-continuation-lane)
   implied-modules: '()
   refine: EnableConcurrencyActorExecutor
   contract: ConcurrencyActorExecutorFeatureContract)

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export thread-scheduler-actor-pool-spec-test
@@ -317,18 +317,18 @@
           (check (io-lane-active-count) => 0))))
 
     (test-case "Lane-C continuation scheduler rejects post-close fiber resume fail-closed"
-      (let ((sched (create-kont-fiber-scheduler 'post-close-resume-test 16))
+      (let ((sched (create-kont-actor-scheduler 'post-close-resume-test 16))
             (ran-after-close (make-atomic-fxbox 0)))
         (let-values (((st fb)
-                      (actor-exec-run-fiber!
+                      (actor-exec-run-actor!
                         sched 1
                         (lambda ()
-                          (let ((v (actor-exec-fiber-yield! sched 'mem-pressure 'tag)))
+                          (let ((v (actor-exec-actor-yield! sched 'mem-pressure 'tag)))
                             (atomic-fxbox-fetch-add! ran-after-close 1 (memory-order release))
                             v)))))
           (check st => 'suspended)
           (check (actor-exec-continuation-scheduler-close! sched) => 1)
-          (let-values (((rst rval) (actor-exec-resume-fiber! sched fb 'late-val)))
+          (let-values (((rst rval) (actor-exec-resume-actor! sched fb 'late-val)))
             (check rst => 'scheduler-closed)
             (check rval => #f)
             (check (atomic-fxbox-ref ran-after-close (memory-order acquire)) => 0)))))

@@ -11,7 +11,7 @@
 ;;;     - Data-parallel lane: inline dispatch over `(concurrency +actor-worker-pool)`
 ;;;       using atomic policy/envelope snapshots.
 ;;;     - Async IO lane: delegated to `(concurrency +worker-io-lane)`.
-;;;     - Continuation lane: delegated to `(concurrency +fiber-continuation-lane)`.
+;;;     - Continuation lane: delegated to `(concurrency +actor-continuation-lane)`.
 ;;;
 ;;; Strictly ZERO server imports, ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
@@ -29,18 +29,18 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane)
 
 (export
   actor-exec-register-residency-policy!
   (struct-out exec-policy-snapshot)
-  (struct-out suspended-fiber)
-  (struct-out kont-fiber-scheduler)
-  suspended-fiber-state
-  suspended-fiber-mode
-  suspended-fiber-dirty?
-  suspended-fiber-epoch
-  suspended-fiber-live-cont
+  (struct-out suspended-actor)
+  (struct-out kont-actor-scheduler)
+  suspended-actor-state
+  suspended-actor-mode
+  suspended-actor-dirty?
+  suspended-actor-epoch
+  suspended-actor-live-cont
   actor-exec-install-policy!
   actor-exec-reset!
   actor-exec-policy-snapshot
@@ -67,20 +67,20 @@
   actor-exec-io-rejected-count
   actor-exec-io-closing?
   ;; Lane C: SRFI-226 Delimited-Continuation Cooperative Actor & Effect Plane
-  create-kont-fiber-scheduler
+  create-kont-actor-scheduler
   actor-exec-continuation-scheduler-closed?
   actor-exec-continuation-scheduler-close!
   actor-exec-continuation-scheduler-max-parked
-  actor-exec-run-fiber!
-  actor-exec-fiber-yield!
+  actor-exec-run-actor!
+  actor-exec-actor-yield!
   actor-exec-maybe-preempt-on-pressure!
-  actor-exec-resume-fiber!
-  actor-exec-abort-fiber!
-  actor-exec-clone-fiber!
-  actor-exec-invalidate-fiber!
-  actor-exec-fiber-min-parked-epoch
+  actor-exec-resume-actor!
+  actor-exec-abort-actor!
+  actor-exec-clone-actor!
+  actor-exec-invalidate-actor!
+  actor-exec-actor-min-parked-epoch
   actor-exec-drain-mem-preempted!
-  actor-exec-fiber-scheduler-suspended-count
+  actor-exec-scheduler-suspended-count
   actor-exec-with-effect-handlers
   actor-exec-with-tail-effect-handlers
   actor-exec-perform-effect!
@@ -331,15 +331,15 @@
 (def (actor-exec-io-closing?) => :boolean
   (io-lane-closing?))
 
-(def (actor-exec-maybe-preempt-on-pressure! (sched : kont-fiber-scheduler)
+(def (actor-exec-maybe-preempt-on-pressure! (sched : kont-actor-scheduler)
                                           (pressure-level : :fixnum)
                                           (priority : :fixnum))
   (if (and (actor-exec-preempt-on-hard?)
            (fx>= pressure-level 2)
            (fx<= priority 0))
-    (if (fiber-lane-effect-handler-installed? 'mem-pressure)
+    (if (actor-continuation-lane-effect-handler-installed? 'mem-pressure)
       (actor-exec-perform-effect! 'mem-pressure pressure-level)
-      (actor-exec-fiber-yield! sched 'mem-pressure pressure-level))
+      (actor-exec-actor-yield! sched 'mem-pressure pressure-level))
     'continued))
 
 ;;; =========================================================================
@@ -402,7 +402,7 @@
                      ("lane_b_errors" (io-lane-error-count))
                      ("lane_b_rejected" (io-lane-rejected-count))
                      ("residency_pressure_throttles" (actor-exec-pressure-throttles))
-                     ("effect_handlers" (fiber-lane-effect-handler-metrics)))))
+                     ("effect_handlers" (actor-continuation-lane-effect-handler-metrics)))))
         (for-each (lambda (kv) (hash-put! h (car kv) (cdr kv))) cm)
         h))))
 
@@ -418,7 +418,7 @@
   policy-snapshot:      actor-exec-policy-snapshot
   io-submit!:           actor-exec-io-submit!
   io-shutdown!:         actor-exec-shutdown-io-lanes!
-  create-scheduler:     create-kont-fiber-scheduler
+  create-scheduler:     create-kont-actor-scheduler
   close-scheduler!:     actor-exec-continuation-scheduler-close!
   drain-mem-preempted!: actor-exec-drain-mem-preempted!
   metrics:              actor-exec-metrics
@@ -431,7 +431,7 @@
          (io-pair (and (list? ctx) (assq 'require-io-open? ctx)))
          (req-io? (and io-pair (cdr io-pair))))
     (and (or (not sc)
-             (not (kont-fiber-scheduler? sc))
+             (not (kont-actor-scheduler? sc))
              (not (actor-exec-continuation-scheduler-closed? sc)))
          (or (not req-io?) (not (io-lane-closing?))))))
 
@@ -491,7 +491,7 @@
            (io-pair (and (list? ctx) (assq 'require-io-open? ctx)))
            (req-io? (and io-pair (cdr io-pair))))
       (and (or (not sc)
-               (not (kont-fiber-scheduler? sc))
+               (not (kont-actor-scheduler? sc))
                (not (actor-exec-continuation-scheduler-closed? sc)))
            (or (not req-io?) (not (io-lane-closing?))))))
   (step: (ctx _escape!)

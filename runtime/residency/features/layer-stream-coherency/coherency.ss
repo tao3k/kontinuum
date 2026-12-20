@@ -231,19 +231,19 @@
     #f))
 
 ;; Atomic continuation-scheduler handoff closing replaced schedulers deterministically.
-(def %lsc-sched-box         (make-atomic-box (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt)))
+(def %lsc-sched-box         (make-atomic-box (create-kont-actor-scheduler 'kont-live-layer-slice-prompt)))
 (def %lsc-sched-swaps-b     (make-atomic-fxbox 0))
 (def %lsc-sched-closed-b    (make-atomic-fxbox 0))
 
-(def (layer-stream-active-scheduler) => kont-fiber-scheduler
+(def (layer-stream-active-scheduler) => kont-actor-scheduler
   (:- (atomic-box-ref %lsc-sched-box (memory-order acquire))
-      kont-fiber-scheduler))
+      kont-actor-scheduler))
 
-(def (layer-stream-swap-scheduler! (prompt-sym : :symbol := 'kont-live-layer-slice-prompt)) => kont-fiber-scheduler
-  (let* ((next (create-kont-fiber-scheduler prompt-sym))
+(def (layer-stream-swap-scheduler! (prompt-sym : :symbol := 'kont-live-layer-slice-prompt)) => kont-actor-scheduler
+  (let* ((next (create-kont-actor-scheduler prompt-sym))
          (old  (atomic-box-swap! %lsc-sched-box next (memory-order acquire-release))))
     (atomic-fxbox-fetch-add! %lsc-sched-swaps-b 1 (memory-order relaxed))
-    (when (kont-fiber-scheduler? old)
+    (when (kont-actor-scheduler? old)
       (actor-exec-continuation-scheduler-close! old)
       (atomic-fxbox-fetch-add! %lsc-sched-closed-b 1 (memory-order relaxed)))
     next))

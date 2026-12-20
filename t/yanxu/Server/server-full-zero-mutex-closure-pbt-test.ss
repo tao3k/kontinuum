@@ -23,7 +23,7 @@
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/epistemic-collapse/features/bitplane-fastweight/mop
         :tao3k/kontinuum/server/speculative-plane/mode-selector
@@ -182,9 +182,9 @@
 
     (test-case "Compute, Epistemic, Scheduler, HTTP, and Delta-Strata registries run zero-mutex"
       ;; Compute-plane fiber scheduler
-      (let ((sched (create-kont-fiber-scheduler 'sfzmc-test 32)))
+      (let ((sched (create-kont-actor-scheduler 'sfzmc-test 32)))
         (check (actor-exec-continuation-scheduler-closed? sched) => #f)
-        (check (actor-exec-fiber-scheduler-suspended-count sched) => 0)
+        (check (actor-exec-scheduler-suspended-count sched) => 0)
         (actor-exec-continuation-scheduler-close! sched)
         (check (actor-exec-continuation-scheduler-closed? sched) => #t))
       ;; Epistemic-plane trace recorder (AtomicBox CLH FIFO gate)

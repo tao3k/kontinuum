@@ -207,38 +207,38 @@
     (test-case "4. Lane C: SRFI-226 Delimited-Continuation layer-slice yield, 92% preemption & 1-shot guard"
       (actor-exec-reset!)
       (actor-exec-install-policy! +ref-concurrency-default+ +ref-mem-envelope-27b-4g+)
-      (let ((sched (create-kont-fiber-scheduler 'test-27b-wave)))
+      (let ((sched (create-kont-actor-scheduler 'test-27b-wave)))
         ;; (a) Multi-step delimited yield/resume simulating hot [0..52) -> F_RDADVISE -> cold [52..64)
         (let-values (((st1 fb1)
-                      (actor-exec-run-fiber!
+                      (actor-exec-run-actor!
                         sched 0
                         (lambda ()
                           (let* ((hot-sum 520)
-                                 (ev1 (actor-exec-fiber-yield! sched 'layer-slice '(52 . 64)))
+                                 (ev1 (actor-exec-actor-yield! sched 'layer-slice '(52 . 64)))
                                  (cold-sum (+ hot-sum (if (eq? ev1 'cold-ready) 120 0)))
-                                 (ev2 (actor-exec-fiber-yield! sched 'io-wait 'evict-cold)))
+                                 (ev2 (actor-exec-actor-yield! sched 'io-wait 'evict-cold)))
                             (list cold-sum ev2))))))
           (check st1 => 'suspended)
-          (check (suspended-fiber? fb1) => #t)
-          (check (suspended-fiber-reason fb1) => 'layer-slice)
-          (check (suspended-fiber-payload fb1) => '(52 . 64))
-          (check (actor-exec-fiber-scheduler-suspended-count sched) => 1)
+          (check (suspended-actor? fb1) => #t)
+          (check (suspended-actor-reason fb1) => 'layer-slice)
+          (check (suspended-actor-payload fb1) => '(52 . 64))
+          (check (actor-exec-scheduler-suspended-count sched) => 1)
           ;; Resume step 1 -> yields again at 'io-wait
-          (let-values (((st2 fb2) (actor-exec-resume-fiber! sched fb1 'cold-ready)))
+          (let-values (((st2 fb2) (actor-exec-resume-actor! sched fb1 'cold-ready)))
             (check st2 => 'suspended)
-            (check (suspended-fiber-reason fb2) => 'io-wait)
+            (check (suspended-actor-reason fb2) => 'io-wait)
             ;; Double-resume of fb1 MUST fail closed via lock-free 3-state one-shot guard!
-            (let-values (((st-dup _) (actor-exec-resume-fiber! sched fb1 'cold-ready)))
+            (let-values (((st-dup _) (actor-exec-resume-actor! sched fb1 'cold-ready)))
               (check st-dup => 'already-settled))
             ;; Resume step 2 -> completes cleanly with preserved lexical state!
-            (let-values (((st3 res3) (actor-exec-resume-fiber! sched fb2 'evicted)))
+            (let-values (((st3 res3) (actor-exec-resume-actor! sched fb2 'evicted)))
               (check st3 => 'done)
               (check res3 => '(640 evicted))
-              (check (actor-exec-fiber-scheduler-suspended-count sched) => 0))))
+              (check (actor-exec-scheduler-suspended-count sched) => 0))))
 
         ;; (b) 92% Hard-watermark preemption: priority=0 yields, priority=1 runs uninterrupted!
         (let-values (((st-hi res-hi)
-                      (actor-exec-run-fiber!
+                      (actor-exec-run-actor!
                         sched 1
                         (lambda ()
                           (let ((gate (actor-exec-maybe-preempt-on-pressure! sched 2 1)))
@@ -247,13 +247,13 @@
           (check res-hi => '(high-prio . continued)))
 
         (let-values (((st-lo fb-lo)
-                      (actor-exec-run-fiber!
+                      (actor-exec-run-actor!
                         sched 0
                         (lambda ()
                           (let ((gate (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
                             (cons 'low-prio gate))))))
           (check st-lo => 'suspended)
-          (check (suspended-fiber-reason fb-lo) => 'mem-pressure)
+          (check (suspended-actor-reason fb-lo) => 'mem-pressure)
           ;; While still at hard pressure (2), drain resumes 0 fibers
           (let-values (((rc0 _outs0) (actor-exec-drain-mem-preempted! sched 2 8)))
             (check rc0 => 0))
@@ -265,13 +265,13 @@
 
         ;; (c) Abort prevents late resume fail-closed
         (let-values (((st-ab fb-ab)
-                      (actor-exec-run-fiber!
+                      (actor-exec-run-actor!
                         sched 0
-                        (lambda () (actor-exec-fiber-yield! sched 'mem-pressure 2)))))
+                        (lambda () (actor-exec-actor-yield! sched 'mem-pressure 2)))))
           (check st-ab => 'suspended)
-          (check (actor-exec-abort-fiber! sched fb-ab) => #t)
-          (check (actor-exec-abort-fiber! sched fb-ab) => #f)
-          (let-values (((st-late _) (actor-exec-resume-fiber! sched fb-ab 'too-late)))
+          (check (actor-exec-abort-actor! sched fb-ab) => #t)
+          (check (actor-exec-abort-actor! sched fb-ab) => #f)
+          (let-values (((st-late _) (actor-exec-resume-actor! sched fb-ab 'too-late)))
             (check st-late => 'already-settled)))
 
         (let ((m (actor-exec-metrics)))

@@ -69,12 +69,12 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/continuation-core
                  make-continuation-resource
                  make-frame-demand-descriptor)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-                 +FIBER-PENDING+
-                 make-suspended-fiber
-                 suspended-fiber-state
-                 create-kont-fiber-scheduler
-                 actor-exec-clone-fiber!
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 +ACTOR-CONT-PENDING+
+                 make-suspended-actor
+                 suspended-actor-state
+                 create-kont-actor-scheduler
+                 actor-exec-clone-actor!
                  actor-exec-lane-c-rollback-drop-faults
                  actor-exec-continuation-metrics-alist
                  actor-exec-continuation-scheduler-close!)
@@ -475,14 +475,14 @@
       (check (fx>= (engine-companion-teardown-fault-count) 1) => #t)
       (reset-engine-companion-teardown-fault-count!)
       ;; 2. Fiber clone rollback drop fault accounts telemetry AND still restores fiber header to PENDING
-      (let* ((sched (create-kont-fiber-scheduler 'rollback-fault-test 8))
+      (let* ((sched (create-kont-actor-scheduler 'rollback-fault-test 8))
              (before (actor-exec-lane-c-rollback-drop-faults))
              (bad-res (make-continuation-resource
                         'bad-drop-res 'h
                         (lambda (_h) (void))
                         (lambda (_h) (error "boom-rollback-drop"))))
              (hdr (cont-word-pack +CONT-STATE-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 1))
-             (fb  (make-suspended-fiber
+             (fb  (make-suspended-actor
                     999 0 'test-yield #f hdr
                     (lambda (_v) (void))
                     (lambda () (error "boom-promote"))
@@ -490,8 +490,8 @@
                     (make-frame-demand-descriptor '() #f 0 0 0 "" 0 '() '()))))
         (unwind-protect
           (begin
-            (check-exception (actor-exec-clone-fiber! sched fb) true)
-            (check (suspended-fiber-state fb) => +FIBER-PENDING+)
+            (check-exception (actor-exec-clone-actor! sched fb) true)
+            (check (suspended-actor-state fb) => +ACTOR-CONT-PENDING+)
             (check (fx= (actor-exec-lane-c-rollback-drop-faults) (fx+ before 1)) => #t)
             (check (fx>= (cdr (assoc "lane_c_rollback_drop_faults" (actor-exec-continuation-metrics-alist)))
                          (fx+ before 1))

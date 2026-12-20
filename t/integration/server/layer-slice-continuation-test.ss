@@ -46,7 +46,7 @@
          (seq-ref (emmu-seq-create arena 8))
          (seq-slc (emmu-seq-create arena 8))
          (seq-hot (emmu-seq-create arena 8))
-         (sched (create-kont-fiber-scheduler 'x2-metal-wave)))
+         (sched (create-kont-actor-scheduler 'x2-metal-wave)))
     (dynamic-wind
       void
       (lambda ()
@@ -100,7 +100,7 @@
           (check (>= (hash-get sm "slice_preempt_resumes") 2) => #t)
           (check (>= (hash-get em "lane_c_mem_preemptions") 2) => #t)
           (check (>= (hash-get em "lane_b_completed") 8) => #t)
-          (check (actor-exec-fiber-scheduler-suspended-count sched) => 0)))
+          (check (actor-exec-scheduler-suspended-count sched) => 0)))
       (lambda ()
         (emmu-seq-release-all! seq-ref)
         (emmu-seq-release-all! seq-slc)
@@ -177,7 +177,7 @@
              (bc-slc (c-kont-batch-ctx-create m 4 64))
              (seq-ref (emmu-seq-create arena 8))
              (seq-slc (emmu-seq-create arena 8))
-             (sched (create-kont-fiber-scheduler 'x2-mmap-wave)))
+             (sched (create-kont-actor-scheduler 'x2-mmap-wave)))
         (dynamic-wind
           void
           (lambda ()
@@ -247,7 +247,7 @@
              (bc-slc (c-kont-batch-ctx-create m 4 64))
              (seq-ref (emmu-seq-create arena 8))
              (seq-slc (emmu-seq-create arena 8))
-             (sched (create-kont-fiber-scheduler 'xv3-looped-3stage)))
+             (sched (create-kont-actor-scheduler 'xv3-looped-3stage)))
         (dynamic-wind
           void
           (lambda ()

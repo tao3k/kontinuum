@@ -4,7 +4,7 @@
 ;;;
 ;;; Property-Based Test Suite verifying Single-Authority Yuanxu Features:
 ;;;   1. `(concurrency +actor-worker-pool)` draft staging over the persistent pool
-;;;   2. `(concurrency +fiber-continuation-lane)` (`FiberContinuationLaneIface`)
+;;;   2. `(concurrency +actor-continuation-lane)` (`ActorContinuationLaneIface`)
 ;;;   3. `(concurrency +actor-executor)` (`ActorExecutorIface`)
 ;;;   4. Physical deletion of the three retired `server/compute-plane/` files.
 
@@ -12,9 +12,9 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/types
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/objects
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/types
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/objects
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/types
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/concurrency/features/actor-executor/objects)
@@ -22,7 +22,7 @@
 (export runtime-actor-executor-worker-chain-features-pbt-test)
 
 (def runtime-actor-executor-worker-chain-features-pbt-test
-  (test-suite "Single-Authority Runtime ActorWorkerPool/FiberContinuationLane/ActorExecutor PBT"
+  (test-suite "Single-Authority Runtime ActorWorkerPool/ActorContinuationLane/ActorExecutor PBT"
 
     (test-case "1. (concurrency +actor-worker-pool) draft staging clamps every job into its stride"
       (let* ((pool (create-actor-worker-pool 2))
@@ -52,23 +52,23 @@
         (check (actor-worker-pool-closed? pool) => #t)
         (check (boolean? (actor-pool-pin-performance-lane!)) => #t)))
 
-    (test-case "2. (concurrency +fiber-continuation-lane) scheduler lifecycle is exact-once"
-      (let* ((iface (.@ ConcurrencyFiberContinuationLaneExports fiber-continuation-lane-iface))
-             (sched (FiberContinuationLaneIface-create-scheduler iface 'pbt-fiber-lane 16)))
-        (check (FiberContinuationLaneIface? iface) => #t)
-        (check (FiberContinuationLaneIface-suspended-count iface sched) => 0)
-        (let-values (((st v) (FiberContinuationLaneIface-run-fiber! iface sched 1 (lambda () 42))))
+    (test-case "2. (concurrency +actor-continuation-lane) scheduler lifecycle is exact-once"
+      (let* ((iface (.@ ConcurrencyActorContinuationLaneExports actor-continuation-lane-iface))
+             (sched (ActorContinuationLaneIface-create-scheduler iface 'pbt-fiber-lane 16)))
+        (check (ActorContinuationLaneIface? iface) => #t)
+        (check (ActorContinuationLaneIface-suspended-count iface sched) => 0)
+        (let-values (((st v) (ActorContinuationLaneIface-run-actor! iface sched 1 (lambda () 42))))
           (check st => 'done)
           (check v => 42))
         ;; Hot fiber (priority=1) continues under hard pressure, while normal fiber (priority=0) yields
         (let-values (((st-hot v-hot)
-                      (FiberContinuationLaneIface-run-fiber!
+                      (ActorContinuationLaneIface-run-actor!
                         iface sched 1
                         (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 1)))))
           (check st-hot => 'done)
           (check v-hot => 'continued))
         (let-values (((st-y _fb)
-                      (FiberContinuationLaneIface-run-fiber!
+                      (ActorContinuationLaneIface-run-actor!
                         iface sched 0
                         (lambda ()
                           (let ((r (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
@@ -76,24 +76,24 @@
           (check st-y => 'suspended))
         ;; Equal-priority tie-break must preserve FIFO ascending fiber-ID resumption order
         (let-values (((st-y2 _fb2)
-                      (FiberContinuationLaneIface-run-fiber!
+                      (ActorContinuationLaneIface-run-actor!
                         iface sched 0
                         (lambda ()
                           (let ((r (actor-exec-maybe-preempt-on-pressure! sched 2 0)))
                             (list 'second-id r))))))
           (check st-y2 => 'suspended)
-          (check (FiberContinuationLaneIface-suspended-count iface sched) => 2)
+          (check (ActorContinuationLaneIface-suspended-count iface sched) => 2)
           (let-values (((drained outs) (actor-exec-drain-mem-preempted! sched 0 4)))
             (check drained => 2)
-            (check (map (lambda (o) (suspended-fiber-id (car o))) outs) => '(1 2)))
-          (check (FiberContinuationLaneIface-suspended-count iface sched) => 0))
+            (check (map (lambda (o) (suspended-actor-id (car o))) outs) => '(1 2)))
+          (check (ActorContinuationLaneIface-suspended-count iface sched) => 0))
         ;; Higher-priority suspended fiber MUST drain BEFORE lower-priority fiber when `max-resume = 1`
         (let-values (((st-lo _f-lo)
-                      (FiberContinuationLaneIface-run-fiber!
+                      (ActorContinuationLaneIface-run-actor!
                         iface sched 0
                         (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 0) 'low-prio)))
                      ((st-hi _f-hi)
-                      (FiberContinuationLaneIface-run-fiber!
+                      (ActorContinuationLaneIface-run-actor!
                         iface sched 2
                         (lambda () (actor-exec-maybe-preempt-on-pressure! sched 2 0) 'high-prio))))
           (check st-lo => 'suspended)
@@ -102,13 +102,13 @@
                        ((dr2 outs2) (actor-exec-drain-mem-preempted! sched 0 1)))
             (check dr1 => 1)
             (check dr2 => 1)
-            (check (suspended-fiber-priority (caar outs1)) => 2)
-            (check (suspended-fiber-priority (caar outs2)) => 0)))
-        (let ((m (FiberContinuationLaneIface-metrics iface)))
+            (check (suspended-actor-priority (caar outs1)) => 2)
+            (check (suspended-actor-priority (caar outs2)) => 0)))
+        (let ((m (ActorContinuationLaneIface-metrics iface)))
           (check (list? m) => #t)
           (check (> (cdr (assoc "lane_c_yields" m)) 0) => #t)
           (check (> (cdr (assoc "lane_c_resumes" m)) 0) => #t))
-        (check (fixnum? (FiberContinuationLaneIface-close-scheduler! iface sched)) => #t)
+        (check (fixnum? (ActorContinuationLaneIface-close-scheduler! iface sched)) => #t)
         (check (actor-exec-continuation-scheduler-closed? sched) => #t)))
 
     (test-case "3. (concurrency +actor-executor) parallel range covers every index exactly once"
