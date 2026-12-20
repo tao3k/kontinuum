@@ -145,14 +145,26 @@
 (def (%full-rt-ensure-bpat-solver! prog)
   (and prog (active-idwr-bpat-wave-solver)))
 
-(def (%full-rt-refresh-bpat-plan! prog slv (last-n-acc : :fixnum)) => :void
+(def (%full-rt-capture-host-uma-geom)
+  (let* ((tel   (host-os-detailed-memory-telemetry))
+         (tram  (fxmax 1024 (host-memory-telemetry-total-ram-mib tel)))
+         (gcap  (host-memory-telemetry-gpu-working-set-cap-mib tel))
+         (osflr (adaptive-os-floor-mib tram gcap)))
+    (vector tram gcap osflr)))
+
+;; Zero-OS-fork decode-loop BPAT plan refresh (`os-probe-forks == 0`):
+;; receives pre-captured static host UMA geometry `(tram gcap osflr)` from turn entry
+;; instead of spawning blocking macOS `vm_stat`/`sysctl`/`memory_pressure` (~64ms) mid-decode!
+(def (%full-rt-refresh-bpat-plan! prog slv (last-n-acc : :fixnum) (uma-geom-opt #f)) => :void
   (when slv
     (let* ((bf     (.@ FullRtWorkerFeatures. bpat-wave-solver))
            (acc-m  (fxmax 1000 (fx* (fxmax 1 last-n-acc) 1000)))
-           (tel    (host-os-detailed-memory-telemetry))
-           (tram   (fxmax 1024 (host-memory-telemetry-total-ram-mib tel)))
-           (gcap   (host-memory-telemetry-gpu-working-set-cap-mib tel))
-           (osflr  (adaptive-os-floor-mib tram gcap))
+           (ug     (if (and (vector? uma-geom-opt) (fx>= (vector-length uma-geom-opt) 3))
+                     uma-geom-opt
+                     (%full-rt-capture-host-uma-geom)))
+           (tram   (:- (vector-ref ug 0) :fixnum))
+           (gcap   (:- (vector-ref ug 1) :fixnum))
+           (osflr  (:- (vector-ref ug 2) :fixnum))
            (pdrv   (and prog (pre-wired-expert-slab-driver-for-prog prog)))
            (inram? (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
            (lays   (and pdrv (pre-wired-expert-slab-driver-layers pdrv)))
@@ -659,6 +671,8 @@
          (cgov  (and stab ((.@ cac create-session) in-think?)))
          (bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
          (bslv  (%full-rt-ensure-bpat-solver! prog))
+         (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
+         (_reg-pe0 (when cgov (%ensure-causal-policy-envelope-registered!)))
          (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
          (forced-closed?    #f)
@@ -737,8 +751,8 @@
                     ((.@ bf leave-wave!) bslv)
                     ((.@ bf record-telemetry!) bslv 0 0 0 (fxmax 0 n-acc) w-us 0 (fx* (fxmax 0 n-acc) 1000) 64)
                     (when (fx= (fxand waves 15) 0)
-                      (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc)))))
-                (let ((ts0 tw1))
+                      (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc) uma-geom))))
+                (let ((ts0 (%now-ms)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (begin
                   (fls! ws)
@@ -805,8 +819,6 @@
                                        (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
                                        (_pub-cs  (when (and cgov (fx= (fxand waves 7) 0))
                                                    (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
-                                       (_reg-pe  (when (and cgov (fx= emitted 0))
-                                                   (%ensure-causal-policy-envelope-registered!)))
                                        (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
                                        (spec0  (fxmax 0 (fx- n-acc 1)))
                                        (esc-n0 esc-used)

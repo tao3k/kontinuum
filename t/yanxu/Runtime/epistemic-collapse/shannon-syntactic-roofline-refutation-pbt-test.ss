@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-checkpointed-mode-b-admissible?)
-        (only-in :clan/poo/object .+ .o)
+        (only-in :clan/poo/object .+ .o object?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-single-cb-batch-admissible?
@@ -46,6 +46,12 @@
                    (Feature SilenceWarmFeature))
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
                  emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles
+                 emit-per-expert-sliced-moe-split-grouped-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
+                 kmsl-required-batch-symbols)
+        (only-in :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker-client
+                 make-remote-moe-worker-client)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
                  emit-paired-k-verify-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
@@ -861,4 +867,52 @@
           (silence-warm-leave-live-turn! ctl)
           (check (reverse seq) => '(core tapes prime))
           (check y? => #t)
-          (check fph => +silence-warm-phase-yielded+))))))
+          (check fph => +silence-warm-phase-yielded+))))
+
+    (test-case "Section 23: Post-hook tape re-closure, zero decode-loop OS forks, policy-bound Mode-B, IQ4_XS down-ind, & forced POO client"
+      ;; 1. Post-hook tape re-closure law: Phase-2c invalidating tape-rev MUST trigger re-closure
+      ;;    when not yielded, preserve yield preemption, and skip redundant work when unchanged!
+      (check (silence-warm-post-hook-reclosure-needed? 1 2 #f) => #t)
+      (check (silence-warm-post-hook-reclosure-needed? 1 2 #t) => #f)
+      (check (silence-warm-post-hook-reclosure-needed? 2 2 #f) => #f)
+      (let* ((ctl (create-silence-warm-controller))
+             (rev 1)
+             (tapes-runs 0)
+             (seq '())
+             (clk 0)
+             (now-fn (lambda () (set! clk (fx+ clk 1000)) clk)))
+        (let-values (((_tt _tp _td y? fph)
+                      (silence-warm-execute-phases!
+                        ctl
+                        (lambda () (set! seq (cons 'core seq)))
+                        (lambda () (set! tapes-runs (fx+ tapes-runs 1)) (set! seq (cons 'tapes seq)))
+                        (lambda () (set! seq (cons 'prime seq)) 'done)
+                        (lambda () (set! rev (fx+ rev 1)) (set! seq (cons 'dflash seq)))
+                        now-fn
+                        tape-rev-fn: (lambda () rev))))
+          (check y? => #f)
+          (check fph => +silence-warm-phase-ready+)
+          (check tapes-runs => 2)
+          (check (reverse seq) => '(core tapes prime dflash tapes))))
+      ;; 2. Decode hot-path zero-subprocess-fork Maxwell's Demon guard:
+      ;;    Refutes 64 ms OS telemetry fork every 16 waves (1422 bps > 900 bps), admits 0-fork static capture!
+      (check (bpat-wave-decode-observer-fork-safe? 1 64000 450000 900) => #f)
+      (check (bpat-wave-decode-observer-fork-safe? 0 64000 450000 900) => #f)
+      (check (bpat-wave-decode-observer-fork-safe? 0 50 450000 900) => #t)
+      ;; 3. Policy-bound checkpointed Mode-B refutes hardcoded 35% lockout on live 32 GiB Qwen4-35B (75/256 = 29.3%)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 75 256 8 75 0 35) => #f)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 75 256 8 75 0 28) => #t)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 75 256 8 75 0)    => #t)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 60 256 8 60 0 28) => #f)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 75 256 8  0 0 28) => #f)
+      ;; 4. Split-Indirect IQ4_XS + Q6_K down-ind symmetry in both Scheme AST and .kmsl seal
+      (let* ((ast (emit-per-expert-sliced-moe-split-grouped-tiles-ast))
+             (nms (map cadr ast))
+             (req (kmsl-required-batch-symbols)))
+        (check (and (memq 'mg_moe_down_ind_iq4xs nms) #t) => #t)
+        (check (and (memq 'mg_moe_down_ind_q6_k nms) #t) => #t)
+        (check (and (member "mg_moe_down_ind_iq4xs" req) #t) => #t)
+        (check (and (member "mg_moe_down_ind_q6_k" req) #t) => #t))
+      ;; 5. Forced POO coordinator client (`make-remote-moe-worker-client`) materializes slots eagerly
+      (let ((cli (make-remote-moe-worker-client 19427)))
+        (check (object? cli) => #t)))))

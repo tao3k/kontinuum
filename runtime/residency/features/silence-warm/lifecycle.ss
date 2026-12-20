@@ -39,6 +39,7 @@
   silence-warm-phase2-order-ttft-safe?
   silence-warm-overram-calib-tokens
   silence-warm-overram-fallback-prime-needed?
+  silence-warm-post-hook-reclosure-needed?
   silence-warm-execute-phases!
   (struct-out silence-warm-controller)
   create-silence-warm-controller
@@ -137,6 +138,21 @@
   (and (not yielded?)
        (not sediment-exists?)
        (not calibration-ran?)))
+
+;; Pure Lean-bound Post-Hook Tape Re-Closure Law
+;; (`shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound`):
+;; Any Phase-2 aux stage (e.g. DFlash attaching `dflash-mtap` post-op-hook)
+;; that advances `tape-rev` after Phase-2a invalidated the prewarmed tape cache.
+;; Unless preempted by a live turn, Phase-2 MUST re-close tapes at `rev-after-hook`
+;; so live Decode observes 0 cold sub-range recompilations.
+(def (silence-warm-post-hook-reclosure-needed?
+       (rev-after-tapes : :fixnum)
+       (rev-after-hook : :fixnum)
+       (yielded? : :boolean)) => :boolean
+  (and (not yielded?)
+       (fx>= rev-after-tapes 0)
+       (fx>= rev-after-hook 0)
+       (not (fx= rev-after-hook rev-after-tapes))))
 
 ;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
 (defstruct silence-warm-controller
@@ -280,9 +296,9 @@
              (values 'start-warm (runner)))))))))
 
 ;; Transport-agnostic 2-phase preemptible Silence Warm phase sequencer
-;; (`Phase 1 core -> mark-aux -> Yield 1 -> Phase 2a tapes -> Yield 2 -> Phase 2b prime -> Yield 3 -> Phase 2c dflash`).
-;; Strictly enforces `silence-warm-phase2-order-ttft-safe?` (`1 < 2 < 3`) and
-;; cooperative preemption with zero RPC/TCP coupling.
+;; (`Phase 1 core -> mark-aux -> Yield 1 -> Phase 2a tapes -> Yield 2 -> Phase 2b prime -> Yield 3 -> Phase 2c dflash -> optional Post-Hook Tape Re-Closure`).
+;; Strictly enforces `silence-warm-phase2-order-ttft-safe?` (`1 < 2 < 3`),
+;; `silence-warm-post-hook-reclosure-needed?`, and cooperative preemption with zero RPC/TCP coupling.
 ;; Returns `(values t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)`.
 (def (silence-warm-execute-phases!
        (c : silence-warm-controller)
@@ -290,10 +306,12 @@
        (phase2a-tapes! : :procedure)
        (phase2b-prime! : :procedure)
        (phase2c-dflash! : :procedure)
-       (now-us-fn : :procedure))
+       (now-us-fn : :procedure)
+       tape-rev-fn: (tape-rev-fn #f))
   (let ((t-tapes-ms  0)
         (t-prime-ms  0)
         (t-dflash-ms 0)
+        (rev-after-2a -1)
         (yielded?    #f))
     (phase1-core!)
     (silence-warm-mark-aux-phase! c)
@@ -302,7 +320,9 @@
       (begin
         (let ((t0 (now-us-fn)))
           (phase2a-tapes!)
-          (set! t-tapes-ms (quotient (max 0 (- (now-us-fn) t0)) 1000)))
+          (set! t-tapes-ms (quotient (max 0 (- (now-us-fn) t0)) 1000))
+          (when (procedure? tape-rev-fn)
+            (set! rev-after-2a (:- (tape-rev-fn) :fixnum))))
         (if (silence-warm-should-yield-now? c)
           (set! yielded? #t)
           (begin
@@ -314,6 +334,14 @@
               (set! yielded? #t)
               (let ((t2 (now-us-fn)))
                 (phase2c-dflash!)
-                (set! t-dflash-ms (quotient (max 0 (- (now-us-fn) t2)) 1000))))))))
+                (set! t-dflash-ms (quotient (max 0 (- (now-us-fn) t2)) 1000))
+                (when (procedure? tape-rev-fn)
+                  (let ((rev-after-2c (:- (tape-rev-fn) :fixnum)))
+                    (if (silence-warm-should-yield-now? c)
+                      (set! yielded? #t)
+                      (when (silence-warm-post-hook-reclosure-needed? rev-after-2a rev-after-2c #f)
+                        (let ((t3 (now-us-fn)))
+                          (phase2a-tapes!)
+                          (set! t-tapes-ms (fx+ t-tapes-ms (quotient (max 0 (- (now-us-fn) t3)) 1000))))))))))))))
     (let ((final-phase (silence-warm-finish-phase! c yielded?)))
       (values t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase))))

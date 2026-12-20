@@ -121,6 +121,8 @@
     "mg_moe_gu_split_ind_iq4xs"
     "mg_moe_gu_split_ind_q5_k"
     "mg_moe_down_ind_q4_k"
+    "mg_moe_down_ind_q6_k"
+    "mg_moe_down_ind_iq4xs"
     "mg_moe_down_ind_q5_0"
     "mg_moe_down_ind_q8_0"
     "mg_moe_ind_coalesce_b"

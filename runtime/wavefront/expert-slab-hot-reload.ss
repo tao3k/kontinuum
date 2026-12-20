@@ -350,7 +350,7 @@
              (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) 2))
              (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) 2))
              (gn (case gt ((2) "mg_moe_gu_ind_q4_0") ((12) "mg_moe_gu_ind_q4_k") (else #f)))
-             (dn (case dt ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0") ((8) "mg_moe_down_ind_q8_0") ((12) "mg_moe_down_ind_q4_k") ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k") (else #f)))
+             (dn (case dt ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0") ((8) "mg_moe_down_ind_q8_0") ((12) "mg_moe_down_ind_q4_k") ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k") ((23) "mg_moe_down_ind_iq4xs") (else #f)))
              (pg (if gn (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
              (pd (if dn (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1)))
         (if (and (fx>= pg 0) (fx>= pd 0)) (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd)) (set! ok? #f))))

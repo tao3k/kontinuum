@@ -172,7 +172,8 @@
              (dn (case dt
                    ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0")
                    ((8) "mg_moe_down_ind_q8_0") ((12) "mg_moe_down_ind_q4_k")
-                   ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k") (else #f)))
+                   ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k")
+                   ((23) "mg_moe_down_ind_iq4xs") (else #f)))
              (pg (if gn (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
              (pd (if dn (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1)))
         (if (and (fx>= pg 0) (fx>= pd 0))
@@ -590,7 +591,7 @@
                     (expert-slab-split-ind-table-has-recurrent? t)
                     #t (expert-slab-split-ind-table-gated-rec-ready? t)
                     (fx>= (expert-slab-split-ind-table-save-res-buf t) 0)
-                    B cap E K live-hot cd))))
+                    B cap E K live-hot cd bkl-p))))
       (cond
         ((fx> cd 0)
          (set! (expert-slab-split-ind-table-cooldown-left t) (fx- cd 1)) #f)

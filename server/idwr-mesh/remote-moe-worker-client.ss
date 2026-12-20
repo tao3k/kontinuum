@@ -11,7 +11,7 @@
 ;;;     1,100+ module GPU model/decode stack.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def .o .@)
+        (only-in :clan/poo/object .def .o .@ force-object)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/epistemic-engine-base
@@ -178,10 +178,11 @@
   seq-box:   #f)
 
 (def (make-remote-moe-worker-client (p-port 19427) (p-host (host-default-loopback-address)))
-  (.o (:: @ RemoteMoeWorkerClient.)
-    host-addr: p-host
-    tcp-port:  p-port
-    seq-box:   (make-atomic-fxbox 100)))
+  (force-object
+    (.o (:: @ RemoteMoeWorkerClient.)
+      host-addr: p-host
+      tcp-port:  p-port
+      seq-box:   (make-atomic-fxbox 100))))
 
 (def (%rpc-call client op words)
   (let* ((seq (fx+ (atomic-fxbox-fetch-add! (.@ client seq-box) 1 (memory-order relaxed)) 1))

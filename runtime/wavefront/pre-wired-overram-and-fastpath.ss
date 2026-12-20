@@ -78,7 +78,8 @@
 (def (%expected-ind-dn-name (dt : :fixnum))
   (case dt ((2) "mg_moe_down_ind_q4_0") ((6) "mg_moe_down_ind_q5_0")
            ((8) "mg_moe_down_ind_q8_0") ((12) "mg_moe_down_ind_q4_k")
-           ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k") (else #f)))
+           ((13) "mg_moe_down_ind_q5_k") ((14) "mg_moe_down_ind_q6_k")
+           ((23) "mg_moe_down_ind_iq4xs") (else #f)))
 
 (def (%expected-gg-gu-name (sp? : :boolean) (gt : :fixnum))
   (if sp?

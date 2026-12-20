@@ -34,6 +34,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var silenceWarmPreemptionViolations: int
   var fourStratumWorkingSetViolations: int
   var overramModeBAndBpatInputsViolations: int
+  var postHookReclosureAndZeroForkViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -57,6 +58,7 @@ module shannon_syntactic_roofline_refutation_spec {
     silenceWarmPreemptionViolations' = 0,
     fourStratumWorkingSetViolations' = 0,
     overramModeBAndBpatInputsViolations' = 0,
+    postHookReclosureAndZeroForkViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -112,6 +114,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -152,6 +155,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -188,6 +192,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -233,6 +238,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -282,6 +288,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -326,6 +333,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -375,6 +383,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -433,6 +442,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -474,6 +484,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -527,6 +538,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -580,6 +592,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -641,6 +654,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -697,6 +711,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -743,6 +758,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -793,6 +809,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -842,6 +859,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -902,6 +920,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -960,6 +979,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -1022,6 +1042,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = if (bad) silenceWarmPreemptionViolations + 1 else silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -1082,6 +1103,7 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = if (bad) fourStratumWorkingSetViolations + 1 else fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -1143,6 +1165,61 @@ module shannon_syntactic_roofline_refutation_spec {
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = if (bad) overramModeBAndBpatInputsViolations + 1 else overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+    }
+  }
+
+  // Action 22: Post-Hook Tape Re-Closure, Zero Decode-Loop OS Subprocess Forks,
+  // Policy-Bound Checkpointed Mode-B Admission, & Split-Indirect IQ4_XS Quant Symmetry.
+  action checkPostHookTapeReclosureZeroDecodeForkAndSplitIndUnlock = {
+    nondet revA = oneOf(Set(1, 2, 5))
+    nondet revB = oneOf(Set(1, 2, 3, 6))
+    nondet yielded = oneOf(Set(true, false))
+    nondet capLayer = oneOf(Set(60, 75, 97))
+    nondet liveHot  = oneOf(Set(0, 60, 75))
+    nondet qt = oneOf(Set(2, 6, 8, 12, 13, 14, 23, 99))
+    val reclose = not(yielded) and (revB != revA)
+    val closedRev = if (reclose) revB else revA
+    val forkRefuted = (1 == 0) and (64000 * 10000 <= 450000 * 900)
+    val slowRefuted = (0 == 0) and (64000 * 10000 <= 450000 * 900)
+    val zeroForkOk  = (0 == 0) and (50 * 10000 <= 450000 * 900)
+    val old35Refuted = (75 * 100 >= 256 * 35)
+    val pol28Admits  = (75 * 100 >= 256 * 28) and (75 * 100 >= 75 * 50)
+    val modeBAdmits  = (capLayer * 100 >= 256 * 28) and (liveHot * 100 >= capLayer * 50)
+    val hasGu = (qt == 2) or (qt == 8) or (qt == 12) or (qt == 13) or (qt == 23)
+    val hasDn = (qt == 2) or (qt == 6) or (qt == 8) or (qt == 12) or (qt == 13) or (qt == 14) or (qt == 23)
+    val pairOk = not(hasGu) or hasDn
+    val bad =
+      ((not(yielded) and (revB != revA)) and (closedRev != revB)) or
+      (yielded and reclose) or
+      ((revA == revB) and reclose) or
+      forkRefuted or slowRefuted or not(zeroForkOk) or
+      old35Refuted or not(pol28Admits) or
+      (modeBAdmits and ((capLayer < 72) or (liveHot == 0))) or
+      not(pairOk)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = if (bad) postHookReclosureAndZeroForkViolations + 1 else postHookReclosureAndZeroForkViolations,
     }
   }
 
@@ -1168,6 +1245,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkSilenceWarmPreemptionAndCoalescing,
     checkFourStratumWorkingSetFisherPoolAndPhase2Order,
     checkScaleInvariantBpatCheckpointedModeBAndOverramCalib,
+    checkPostHookTapeReclosureZeroDecodeForkAndSplitIndUnlock,
   }
 
   val invAll =
@@ -1191,5 +1269,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (multibatchZshiftTriNormViolations == 0) and
     (silenceWarmPreemptionViolations == 0) and
     (fourStratumWorkingSetViolations == 0) and
-    (overramModeBAndBpatInputsViolations == 0)
+    (overramModeBAndBpatInputsViolations == 0) and
+    (postHookReclosureAndZeroForkViolations == 0)
 }

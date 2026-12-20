@@ -393,6 +393,36 @@
       "category": "checkpointed-mode-b-warm-floor-guard",
       "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
       "description": "Entering checkpointed Mode-B superblocks on an empty Over-RAM pool (live-hot = 0) would trigger guaranteed cold misses on every superblock and thrash before hot-core hydration; requiring live-hot * 100 >= cap * 50 strictly defers Mode-B superblocks until the Fisher hot-core is populated."
+    },
+    {
+      "id": "SHANNON-POST-HOOK-TAPE-INVALIDATION-REGRESSION-66",
+      "category": "silence-warm-post-hook-tape-reclosure",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: Phase-2a prewarmed Metal tapes with ph = #f, then Phase-2c loaded DFlash and called graph-tape-invalidate-tapes! after attaching dflash-mtap, wiping 100% of Phase-2a prewarmed tapes and causing 164 cold decode tape misses (47.8% hit rate) and 62.5 ms/wave speculative regression. Enforcing silence-warm-post-hook-reclosure-needed? inside silence-warm-execute-phases! automatically re-closes tapes whenever any Phase-2c hook bumps tape-rev."
+    },
+    {
+      "id": "SHANNON-DECODE-LOOP-OS-TELEMETRY-FORK-TAX-67",
+      "category": "decode-hot-path-zero-subprocess-fork",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: invoking host-os-detailed-memory-telemetry inside %full-rt-refresh-bpat-plan! every 16 decode waves exceeded its 200 ms TTL and spawned blocking macOS vm_stat/sysctl/memory_pressure subprocesses (~64 ms each x 3 = 193 ms, 1422 bps > 900 bps Maxwell's Demon budget) solely to read static boot-time total-ram-mib and gpu-working-set-cap-mib. Pre-capturing static UMA geometry once at turn entry eliminates 100% of decode-loop OS forks."
+    },
+    {
+      "id": "SHANNON-HARDCODED-35PCT-MODEB-LOCKOUT-68",
+      "category": "policy-bound-checkpointed-mode-b-admission",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Observed directly on live 32 GiB Apple M2 Pro Qwen4-35B silicon: hardcoding checkpointed-min-pct = 35 in live-recurrent-split-checkpointed-mode-b-admissible? rejected the live Fisher 5:4 min-cap (75/256 = 29.3%), stranding Qwen4-35B at sb = 0/0 and 5.81 tok/s on 40 per-layer CPU-GPU syncs despite dynamic headroom-overclock-moe.json certifying bkl-single-cb-min-cap-pct = 28%. Binding checkpointed Mode-B strictly to dynamic bkl-p unlocks 75/256 while rejecting starved (<28%) and empty pools."
+    },
+    {
+      "id": "SHANNON-SPLIT-IND-ASYMMETRIC-IQ4XS-DOWN-GAP-69",
+      "category": "split-ind-quant-pair-symmetry",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Registering mg_moe_gu_split_ind_iq4xs (type 23) without emitting or dispatching mg_moe_down_ind_iq4xs (type 23) caused expert-slab-split-ind-create! to return #f on IQ4_XS MoE layers, silently collapsing both 1-CB Mode-B and MTP B=2..8 onto 40-sync slow fallback. Emitting mg_moe_down_ind_iq4xs in per-expert-sliced-moe-split-grouped-tiles.ss, sealing it with mg_moe_down_ind_q6_k into +kmsl-required-batch-symbols+, and mapping dt = 23 restores full quant symmetry."
+    },
+    {
+      "id": "SHANNON-LAZY-POO-COORDINATOR-SLOT-RACE-70",
+      "category": "concurrent-poo-slot-materialization",
+      "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
+      "description": "Returning unforced POO instances from make-remote-moe-worker-client allowed concurrent coordinator threads to race on lazy slot initialization ('object changed during slot computation'); eagerly materializing via (force-object ...) matches make-full-rt-direct-host and prevents concurrent slot races."
     }
   ]
 }

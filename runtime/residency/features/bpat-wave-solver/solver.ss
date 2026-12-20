@@ -74,6 +74,7 @@
   bpat-fiber-park-admissible?
   bpat-qsbr-lend-safe?
   bpat-observer-within-budget?
+  bpat-wave-decode-observer-fork-safe?
   bpat-wave-derive-live-inputs
   bpat-wave-expected-cold-demand
   bpat-solve-optimal-k-star
@@ -203,6 +204,22 @@
     (and (> tot 0)
          (<= (* (max 0 obs-bytes) 10000)
              (* +bpat-max-observer-bps+ tot)))))
+
+;; Pure Lean-bound Decode Hot-Path Zero-Subprocess-Fork Guard
+;; (`shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound`):
+;; Any live decode-loop observer MUST execute with `os-probe-forks == 0` and
+;; stay within Maxwell's Demon budget (`<= max-cost-bps`, default 900 bps).
+;; Spawning blocking macOS OS telemetry subprocesses (~64 ms) every 16 waves
+;; burns ~1422 bps > 900 bps and is a formal counterexample.
+(def (bpat-wave-decode-observer-fork-safe?
+       (os-probe-forks : :fixnum)
+       (observer-us : :integer)
+       (window-us : :integer)
+       (max-cost-bps : :fixnum := +bpat-max-observer-bps+)) => :boolean
+  (and (fx= os-probe-forks 0)
+       (> window-us 0)
+       (>= observer-us 0)
+       (<= (* observer-us 10000) (* window-us max-cost-bps))))
 
 ;; Scale-invariant live BPAT solver input derivation (ZERO hardcoded GiB/MiB/expert constants).
 ;; Returns `(values wired-budget-bytes spine-bytes kv-per-wave-bytes expert-slice-bytes)`:

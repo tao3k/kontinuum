@@ -26,6 +26,7 @@
       (phase2-order-ttft-safe? := silence-warm-phase2-order-ttft-safe?)
       (overram-calib-tokens := silence-warm-overram-calib-tokens)
       (overram-fallback-prime-needed? := silence-warm-overram-fallback-prime-needed?)
+      (post-hook-reclosure-needed? := silence-warm-post-hook-reclosure-needed?)
       (execute-phases! := silence-warm-execute-phases!)
       (make-controller := create-silence-warm-controller)
       (phase := silence-warm-controller-phase)

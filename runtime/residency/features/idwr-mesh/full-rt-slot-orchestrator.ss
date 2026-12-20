@@ -18,6 +18,7 @@
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/object/state object-state-revision)
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
         (only-in :tao3k/kontinuum/models/mtl-graph/compiler *mtp-shared-mmap-min-avail-mib*)
@@ -84,6 +85,7 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
                  shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+                 graph-tape-encoder-tape-state
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  current-oopp-prefill-deadline-ms oopp-prefill-enabled? oopp-prewarm-psos!)
@@ -562,7 +564,17 @@
                                   (dynamic-wind void
                                     (lambda () (full-rt-wave-session-warm-prime-dflash! prog0 4))
                                     (lambda () (full-rt-wave-session-reset-dflash! prog0)))))))))))
-                    full-rt-slot-now-us)))
+                    full-rt-slot-now-us
+                    tape-rev-fn:
+                    (lambda ()
+                      (if (not (%same-slot?))
+                        -1
+                        (let* ((rt0   (full-rt-worker-ctx-rt st))
+                               (prog0 (and rt0 (model-session-graph rt0)))
+                               (tenc0 (and prog0 (make-metal-tape-encoder prog0))))
+                          (if tenc0
+                            (:- (object-state-revision (graph-tape-encoder-tape-state tenc0)) :fixnum)
+                            -1)))))))
       (host-os-detailed-memory-telemetry)
       (let* ((dt  (max 1 (- (full-rt-slot-now-us) t0)))
              (rss (quotient (host-os-port-footprint-kb) 1024)))

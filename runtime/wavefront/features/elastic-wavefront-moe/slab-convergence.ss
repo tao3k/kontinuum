@@ -116,7 +116,7 @@
 ;; Over-RAM Checkpointed Mode-B Superblock admission (`save_res[li]` post-`A_m`
 ;; exact stateless `M_m` recovery; `GdnSingleCbRecurrentExactness.lean` S1-S8):
 ;; Unlocks 0-ULP checkpointed superblocks on warmed Fisher 5:4 Over-RAM pools
-;; (e.g. `cap/E = 38..46% < exact-min-pct 75%`) without admitting un-checkpointed
+;; (e.g. `cap/E = 29.3% >= bkl-min-pct 28%`) without admitting un-checkpointed
 ;; Mode-A or cold empty pools (`live-hot < 50% cap`).
 (def (live-recurrent-split-checkpointed-mode-b-admissible?
        (closed? : :boolean) (has-recurrent? : :boolean)
@@ -124,7 +124,7 @@
        (has-save-res-checkpoint? : :boolean)
        (batch : :fixnum) (cap-per-layer : :fixnum) (n-experts : :fixnum)
        (top-k : :fixnum) (live-hot : :fixnum) (cooldown-left : :fixnum)
-       (checkpointed-min-pct : :fixnum := 35)
+       (checkpointed-min-pct : :fixnum := 28)
        (hot-warm-min-pct : :fixnum := 50)) => :boolean
   (and (not closed?)
        split-ind-ready?

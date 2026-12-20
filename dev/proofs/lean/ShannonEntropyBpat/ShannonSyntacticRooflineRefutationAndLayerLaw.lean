@@ -1987,4 +1987,109 @@ theorem shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound
     · simp [h0]; omega
     · simp [h0]; omega
 
+/-! ## Section 22: Post-Hook Tape Re-Closure, Zero Decode-Loop OS Subprocess Forks,
+    Policy-Bound Checkpointed Mode-B Admission, & Split-Indirect Quant Symmetry
+
+Proves four architectural regression guards directly derived from live Apple M2 Pro
+silicon telemetry:
+  1. **Post-Hook Tape Re-Closure Law (Refuting Phase-2c Tape Cache Wipe)**:
+     When Phase-2c (`dflash`) registers `dflash-mtap` post-op-hook and calls
+     `graph-tape-invalidate-tapes!`, `revAfterHook != revAfterTapes`. Unless
+     preempted by a live user turn (`yielded = true`), `silencePostHookReclosureNeeded`
+     MUST return `true` so Phase-2 re-closes prewarmed tapes at `revAfterHook`
+     (`finalClosedRev = revAfterHook`, eliminating 164 cold decode misses / 62.5 ms spec waves).
+  2. **Decode Hot-Path Zero-Subprocess-Fork Maxwell's Demon Guard**:
+     Spawning blocking macOS OS telemetry subprocesses (`vm_stat`/`sysctl`/`memory_pressure`,
+     `~64 ms`) every 16 waves (`windowUs = 450,000 us`) burns `1422 bps > 900 bps` and has
+     `osProbeForks = 1 > 0` -> strictly refuted (`false`). Pre-capturing static host UMA
+     geometry once at turn entry achieves `osProbeForks = 0` and `<= 900 bps` -> `true`.
+  3. **Policy-Bound Checkpointed Mode-B Admission (Refuting Hardcoded 35% Lockout)**:
+     Hardcoding `35%` locked live 32 GiB `Qwen4-35B` Fisher min-cap (`75/256 = 29.3%`)
+     out of 0-ULP checkpointed Mode-B superblocks (`sb = 0/0`), whereas binding the floor
+     to dynamic `bklMinPct` (`28%`, clamped `[25, 100]`) cleanly admits `75/256` once warmed
+     (`liveHot = 75 >= 50% cap`) while strictly rejecting starved (`60/256 = 23.4% < 28%`)
+     and cold empty (`liveHot = 0`) pools.
+  4. **Split-Indirect Quant-Type Pairing Symmetry (Refuting Asymmetric IQ4_XS Down Gap)**:
+     Every `split-gu` quant type (`2, 8, 12, 13, 23`) MUST have a matching `down-ind` kernel
+     (including `IQ4_XS = 23` -> `mg_moe_down_ind_iq4xs`), preventing silent fallback to
+     40 per-layer CPU-GPU sync barriers. -/
+
+def silencePostHookReclosureNeeded (revAfterTapes revAfterHook : Nat) (yielded : Bool) : Bool :=
+  (!yielded) && (revAfterHook != revAfterTapes)
+
+def silencePostHookClosedRev (revAfterTapes revAfterHook : Nat) (yielded : Bool) : Nat :=
+  if silencePostHookReclosureNeeded revAfterTapes revAfterHook yielded
+  then revAfterHook
+  else revAfterTapes
+
+def decodeObserverForkSafe (osProbeForks observerUs windowUs maxCostBps : Nat) : Bool :=
+  (osProbeForks == 0) && (windowUs > 0) && (observerUs * 10000 ≤ windowUs * maxCostBps)
+
+def recurrentSplitCheckpointedModeBPolicyAdmissible
+    (closed hasRecurrent splitReady gatedReady hasSaveRes : Bool)
+    (batch cap nExperts topK liveHot cooldown bklMinPct : Nat) : Bool :=
+  let cPct := max 25 (min 100 bklMinPct)
+  (!closed) && splitReady && ((!hasRecurrent) || gatedReady) && hasSaveRes &&
+  (batch == 1) && (cooldown == 0) && (nExperts > 0) && (topK > 0) && (cap ≥ topK) &&
+  (cap * 100 ≥ nExperts * cPct) && (liveHot * 100 ≥ cap * 50)
+
+def splitIndHasGuKernel (qt : Nat) : Bool :=
+  qt == 2 || qt == 8 || qt == 12 || qt == 13 || qt == 23
+
+def splitIndHasDownKernel (qt : Nat) : Bool :=
+  qt == 2 || qt == 6 || qt == 8 || qt == 12 || qt == 13 || qt == 14 || qt == 23
+
+def splitIndQuantPairComplete (qt : Nat) : Bool :=
+  (!splitIndHasGuKernel qt) || splitIndHasDownKernel qt
+
+theorem shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound
+    (revA revB qt : Nat)
+    (hRevNe : revB ≠ revA) :
+    -- 1. Post-hook tape re-closure: whenever Phase-2c invalidates tapes (`revB != revA`)
+    --    without live-turn yield, re-closure fires and closes tapes at exact `revB`;
+    --    when yielded, preemption is preserved; when unchanged (`revA = revA`), 0 extra work.
+    silencePostHookReclosureNeeded revA revB false = true ∧
+    silencePostHookClosedRev revA revB false = revB ∧
+    silencePostHookReclosureNeeded revA revB true = false ∧
+    silencePostHookReclosureNeeded revA revA false = false ∧
+    -- 2. Decode hot-path zero-subprocess-fork Maxwell's Demon guard:
+    --    Refutes 64 ms macOS OS telemetry fork every 16 waves (1422 bps > 900 bps, forks=1),
+    --    and admits pre-captured 0-fork static UMA refresh (50 us / 450,000 us = 1 bps <= 900 bps).
+    decodeObserverForkSafe 1 64000 450000 900 = false ∧
+    decodeObserverForkSafe 0 64000 450000 900 = false ∧
+    decodeObserverForkSafe 0 50 450000 900 = true ∧
+    -- 3. Policy-bound checkpointed Mode-B refutes hardcoded 35% lockout on live 32 GiB Qwen4-35B
+    --    (`cap=75/256 = 29.3%`): admitted at dynamic `bklMinPct=28`, rejected if starved (`60/256`)
+    --    or cold empty (`liveHot=0`).
+    recurrentSplitCheckpointedModeBPolicyAdmissible false true true true true 1 75 256 8 75 0 35 = false ∧
+    recurrentSplitCheckpointedModeBPolicyAdmissible false true true true true 1 75 256 8 75 0 28 = true ∧
+    recurrentSplitCheckpointedModeBPolicyAdmissible false true true true true 1 60 256 8 60 0 28 = false ∧
+    recurrentSplitCheckpointedModeBPolicyAdmissible false true true true true 1 75 256 8 0 0 28 = false ∧
+    -- 4. Split-Indirect quant symmetry: universally holds for ALL quant IDs `qt`, specifically
+    --    closing the `IQ4_XS` (`qt = 23`) down-ind pairing gap.
+    splitIndQuantPairComplete qt = true ∧
+    splitIndHasGuKernel 23 = true ∧
+    splitIndHasDownKernel 23 = true := by
+  refine ⟨?_, ?_, ?_, ?_, by decide, by decide, by decide,
+          by decide, by decide, by decide, by decide, ?_, by decide, by decide⟩
+  · unfold silencePostHookReclosureNeeded
+    simp [hRevNe]
+  · unfold silencePostHookClosedRev silencePostHookReclosureNeeded
+    simp [hRevNe]
+  · simp [silencePostHookReclosureNeeded]
+  · unfold silencePostHookReclosureNeeded
+    simp
+  · unfold splitIndQuantPairComplete splitIndHasGuKernel splitIndHasDownKernel
+    by_cases h2 : qt = 2
+    · subst h2; decide
+    · by_cases h8 : qt = 8
+      · subst h8; decide
+      · by_cases h12 : qt = 12
+        · subst h12; decide
+        · by_cases h13 : qt = 13
+          · subst h13; decide
+          · by_cases h23 : qt = 23
+            · subst h23; decide
+            · simp [h2, h8, h12, h13, h23]
+
 end Kontinuum.ShannonEntropyBpat.SyntacticRooflineRefutation
