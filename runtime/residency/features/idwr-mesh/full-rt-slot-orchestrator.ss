@@ -421,7 +421,11 @@
                             (set! inram0? (and pdrv0 (pre-wired-expert-slab-driver-inram-strided? pdrv0) #t))
                             (let-values (((wp dp) (full-rt-resolve-and-publish-slot-module-plan! rt0 pdrv0 mname gguf)))
                               (set! wplan wp)
-                              (set! dfp dp))
+                              (set! dfp dp)
+                              ;; `ST-5`: Overlap CPU-only `O(V)` ranked FR-Spec shortlist build
+                              ;; (`0` GPU ops, `max_concurrent_device == 1`) with `Phase 2a/2b`!
+                              (when (and dp wp (eq? (idwr-plan-aux-drafter-kind wp) 'dflash-speculation))
+                                (full-rt-wave-session-prestage-dflash-shortlist-async! prog0 rt0 mname)))
                             (full-rt-ensure-slot-backend-locked! st strat #f
                               (and (not pdrv0) (fx= (atomic-fxbox-ref active-turns-box (memory-order acquire)) 0))
                               inram0?))

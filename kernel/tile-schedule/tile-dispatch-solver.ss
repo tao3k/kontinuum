@@ -53,6 +53,7 @@
   (struct-out profile-physics-snapshot)
   snapshot-profile-physics
   tile-descriptor-admissible?
+  tile-solver-lmhead-q6k-spill-penalty
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
@@ -178,6 +179,22 @@
         (:- core-sr :fixnum) max-live (:- cus :fixnum) (:- min-tgs :fixnum)
         (and fp16-2x? #t)))))
 
+;; Pure Lean-bound unaligned 210B K-quant non-matrix spill penalty (`ST-1`,
+;; `lmheadQ6kSpillPenaltyPct` in `ShannonTileSolverAndParallelBpeWaveLaw.lean`):
+;; prevents bandwidth-only Syntactic Roofline from under-predicting scalar hoisted
+;; `Q6_K` LM-Head (`bm>=4`) & Linear (`bm>=2`) against Paired-K AMX (`pk_v8_f16_q6_k` / `_bk128`).
+(def (tile-solver-lmhead-q6k-spill-penalty
+       (uses-matrix? : :boolean)
+       (op-kind : :symbol)
+       (dtype : :symbol)
+       (bm : :fixnum)) => :flonum
+  (if (and (not uses-matrix?)
+           (eq? dtype 'q6_k)
+           (or (and (eq? op-kind 'lm-head) (fx>= bm 4))
+               (and (eq? op-kind 'linear)  (fx>= bm 2))))
+    2.20
+    1.0))
+
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
 (def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
@@ -220,6 +237,9 @@
                       ((and (eq? fam 'zero-shift-hoisted-gemv)
                             (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx>= bm 4))
                        1.22)
+                      ((and (eq? fam 'zero-shift-hoisted-gemv)
+                            (eq? d.op-kind 'lm-head) (eq? dt 'q6_k) (fx>= bm 4))
+                       1.0)
                       ((eq? fam 'zero-shift-hoisted-gemv) c.zero-shift-factor)
                       ((eq? fam 'coalesced-narrow-mma)    c.coalesced-narrow-factor)
                       (else 1.0)))
@@ -231,17 +251,15 @@
                       ((and (eq? fam 'bank-free-half-staging-simd)
                             (memq dt '(q5_k q6_k)))
                        1.65)
-                      ;; Real-silicon `Q6_K` hoisted scalar spill (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
+                      ;; Real-silicon `Q6_K` hoisted scalar spill (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`
+                      ;; & `ST-1` `ShannonTileSolverAndParallelBpeWaveLaw.lean`):
                       ;; `16` live FP32 weight regs + multi-row accumulators spill above `bm=1` (linear) / `bm=2` (lm-head);
                       ;; `simdgroup_matrix` (`pk_v8_f16_q6_k` / `_w4` / `_bk128`) wins `1.56x-4.11x` on Apple Silicon.
-                      ((and (eq? fam 'zero-shift-hoisted-gemv)
+                      ((and (not mma?)
                             (eq? dt 'q6_k)
                             (or (and (eq? d.op-kind 'lm-head) (fx>= bm 4))
                                 (and (eq? d.op-kind 'linear)  (fx>= bm 2))))
-                       2.20)
-                      ((and (eq? fam 'register-specialized-gemv)
-                            (eq? d.op-kind 'lm-head) (eq? dt 'q6_k) (fx>= bm 2))
-                       1.65)
+                       (tile-solver-lmhead-q6k-spill-penalty mma? d.op-kind dt bm))
                       ((and (eq? fam 'register-specialized-gemv)
                             (not (and (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx<= bm 4)))
                             (not (and (eq? d.op-kind 'linear)  (eq? dt 'q8_0) (fx<= bm 4)))

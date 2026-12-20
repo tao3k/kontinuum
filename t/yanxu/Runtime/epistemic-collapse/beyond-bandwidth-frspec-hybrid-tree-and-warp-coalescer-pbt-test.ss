@@ -192,7 +192,7 @@
           (check (and (fl< t2 t4) (fl< t4 t8) (fl< t8 t16)) => #t)))
       (check (fl< (dflash-init-tau-for-regime #t #t 0 8) (dflash-init-tau-for-regime #t #t 1 8)) => #t)
       (check (fl< (dflash-init-tau-for-regime #t #t 1 8) (dflash-init-tau-for-regime #t #t 2 8)) => #t)
-      (check (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum) => 250)
+      (check (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum) => 150)
       ;; `B`-proportional union cap (`B=2 -> 10, B=4 -> 14, B=8 -> 20` on `K=8, E=128, pct=250`)
       (check (wavefront-inram-speculative-union-cap #t #t 39322 2 8 128 250) => 10)
       (check (wavefront-inram-speculative-union-cap #t #t 39322 4 8 128 250) => 14)

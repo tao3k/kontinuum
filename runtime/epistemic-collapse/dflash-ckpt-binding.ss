@@ -7,6 +7,9 @@
 ;;; (`runtime/epistemic-collapse/dflash-ckpt-binding.ss`).
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/std/ops/control-ops current-commit-barrier-depth)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 ws-async-handle? default-ws-pool-submit-async! ws-pool-await-async!)
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
@@ -25,6 +28,7 @@
 (export
   dflash-engine-load-safetensors!
   dflash-engine-set-frspec-shortlist!
+  dflash-engine-preplan-frspec-async!
   dflash-engine-refresh-frspec!
   dflash-engine-install-tap-hook!)
 
@@ -267,41 +271,113 @@
               (%dflash-warm-prime-all-regimes! eng)))
           #t)))))
 
+(def (%frspec-toks-sig ctx-toks)
+  (if (not (pair? ctx-toks))
+    #f
+    (let lp ((xs ctx-toks) (n 0) (last -1))
+      (if (null? xs)
+        (vector n (car ctx-toks) last)
+        (lp (cdr xs) (fx+ n 1) (car xs))))))
+
+(def (%frspec-sig=? a b) => :boolean
+  (and (vector? a) (vector? b)
+       (fx= (vector-ref a 0) (vector-ref b 0))
+       (eqv? (vector-ref a 1) (vector-ref b 1))
+       (eqv? (vector-ref a 2) (vector-ref b 2))))
+
+;; `ST-4`: Prefill-overlapped read-only FR-Spec tail planning on `WSDeque` Actors!
+;; Computes missing prompt tokens into a scratch copy of `e.frspec-ids-u32` concurrently
+;; with Metal GPU prefill (ZERO GPU ops, fail-closed inside any `with-commit-barrier`).
+(def (dflash-engine-preplan-frspec-async! (eng : dflash-block-engine) ctx-toks) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (if (not (and e.has-weights? (not e.use-full-vocab?)
+                  (fx>= e.frspec-ids-bid 0) (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
+                  (pair? ctx-toks)
+                  (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t)))
+      #f
+      (let* ((kfr    e.K-fr)
+             (max-p  (fxmin 1024 (fxquotient kfr 8)))
+             (khead  (dflash-frspec-head-size kfr max-p))
+             (tail-n (fx- (fxmin kfr (u32vector-length e.frspec-ids-u32)) khead))
+             (sig    (%frspec-toks-sig ctx-toks)))
+        (if (or (not sig)
+                (not (dflash-frspec-async-plan-admissible? (:- (vector-ref sig 0) :fixnum) tail-n (current-commit-barrier-depth))))
+          #f
+          (begin
+            (unless (hash-table? e.frspec-core-set)
+              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 kfr)))
+            (let* ((core-ht e.frspec-core-set)
+                   (vsz     (eagle-hidden-taps-vocab-size e.taps))
+                   (scratch (make-u32vector kfr 0))
+                   (res-box (make-vector 1 #f)))
+              (do ((i 0 (fx+ i 1))) ((fx>= i kfr))
+                (u32vector-set! scratch i (u32vector-ref e.frspec-ids-u32 i)))
+              (set! e.frspec-plan-sig sig)
+              (set! e.frspec-plan-handle
+                (cons res-box
+                      (default-ws-pool-submit-async! 1 1
+                        (lambda (_wid _sbuf _lo _hi)
+                          (let-values (((added changed?)
+                                        (dflash-plan-frspec-tail-pin! scratch core-ht kfr vsz ctx-toks)))
+                            (vector-set! res-box 0 (vector scratch added changed?))))
+                        1)))
+              #t)))))))
+
 ;; Refresh FR-Spec shortlist with active context tokens:
 ;;   - Packed Q4_0_GPU mode (`fr-q4gpu-bid >= 0`): pins unique out-of-core prompt tokens
 ;;     into `[k-head .. k-fr)` (preserving the immutable universal bilingual core `[0 .. k-head)`),
-;;     repacks in-place on GPU (`~1 ms`) ONLY when tail changes, with ZERO `diff-tape-cache` invalidation!
+;;     consuming any prefill-overlapped Actor plan in O(1) (`ST-4`) and repacking in-place
+;;     asynchronously on Metal's serial FIFO queue (`PO-3b`) ONLY when tail changes!
 ;;   - Unpacked direct LM-head gather mode (`fr-q4gpu-bid < 0`): updates `frspec-ids-bid` directly.
 (def (dflash-engine-refresh-frspec! (eng : dflash-block-engine) ctx-toks) => :void
   (using (e eng :- dflash-block-engine)
     (%dflash-drain-prefetch! e)
-    (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0))
-      (cond
-        ((fx< e.fr-q4gpu-bid 0)
-         (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
-           (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n))))
-        ((and (fx>= e.p-frspec-pack 0)
-              (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
-         (unless (hash-table? e.frspec-core-set)
-           (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
-         (let-values (((_added changed?)
-                       (dflash-plan-frspec-tail-pin!
-                         e.frspec-ids-u32 e.frspec-core-set e.K-fr
-                         (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
-           (when changed?
-             ;; `PO-3b` (`fifoFrspecAsyncSafe`): drain any pending async ticket BEFORE
-             ;; host-writing `frspec-ids-bid`, then submit the 1-dispatch repack CB
-             ;; asynchronously onto Metal's serial FIFO queue (0 host wait on TTFT!).
-             (%dflash-drain-pending-ground! e)
-             (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
-             (let ((tp e.taps))
-               (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
-                         `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
-                         `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
-               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
-                 (when (fx>= tk 0)
-                   (set! e.pending-ground-tk tk)))
-               (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1)))))))))
+    (let ((ph e.frspec-plan-handle)
+          (ps e.frspec-plan-sig))
+      (set! e.frspec-plan-handle #f)
+      (set! e.frspec-plan-sig #f)
+      (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0))
+        (cond
+          ((fx< e.fr-q4gpu-bid 0)
+           (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
+             (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n))))
+          ((and (fx>= e.p-frspec-pack 0)
+                (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+           (unless (hash-table? e.frspec-core-set)
+             (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+           (let* ((sig     (%frspec-toks-sig ctx-toks))
+                  (pre-res (and (pair? ph) (ws-async-handle? (cdr ph)) (%frspec-sig=? ps sig)
+                                (begin (ws-pool-await-async! (cdr ph))
+                                       (vector-ref (car ph) 0))))
+                  (changed?
+                   (if (and (vector? pre-res) (fx= (vector-length pre-res) 3))
+                     (let ((ch? (vector-ref pre-res 2)))
+                       (when ch?
+                         (let* ((src   (:- (vector-ref pre-res 0) :u32vector))
+                                (kfr   e.K-fr)
+                                (khead (dflash-frspec-head-size kfr (fxmin 1024 (fxquotient kfr 8)))))
+                           (do ((i khead (fx+ i 1))) ((fx>= i kfr))
+                             (u32vector-set! e.frspec-ids-u32 i (u32vector-ref src i)))))
+                       ch?)
+                     (let-values (((_added ch?)
+                                   (dflash-plan-frspec-tail-pin!
+                                     e.frspec-ids-u32 e.frspec-core-set e.K-fr
+                                     (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
+                       ch?))))
+             (when changed?
+               ;; `PO-3b` (`fifoFrspecAsyncSafe`): drain any pending async ticket BEFORE
+               ;; host-writing `frspec-ids-bid`, then submit the 1-dispatch repack CB
+               ;; asynchronously onto Metal's serial FIFO queue (0 host wait on TTFT!).
+               (%dflash-drain-pending-ground! e)
+               (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
+               (let ((tp e.taps))
+                 (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+                           `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                           `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+                 (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                   (when (fx>= tk 0)
+                     (set! e.pending-ground-tk tk)))
+                 (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))))))))))
   (void))
 
 ;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-19` dyadic) + streaming prefill observer.

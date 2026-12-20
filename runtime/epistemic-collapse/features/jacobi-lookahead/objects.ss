@@ -29,12 +29,14 @@
                  dflash-block-engine-max-ctx dflash-block-engine-block-size
                  dflash-block-engine-entropy-blocked dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors!
-                 dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
+                 dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
                  dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
                  dflash-engine-reset! dflash-engine-clear-telemetry!
                  dflash-engine-rollback-ctx! dflash-engine-propose-tree!
                  dflash-engine-sample-tap-hamming-dist! dflash-engine-veto-periodic-loop!
                  dflash-effective-post-chunk-window
+                 dflash-frspec-async-plan-admissible?
+                 focal-facts-async-defer-admissible?
                  dflash-engine-stats)
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
@@ -161,6 +163,7 @@
       (dflash-set-governor! := dflash-block-engine-governor-set!)
       (dflash-create := dflash-engine-create)
       (dflash-load-safetensors! := dflash-engine-load-safetensors!)
+      (dflash-preplan-frspec-async! := dflash-engine-preplan-frspec-async!)
       (dflash-refresh-frspec! := dflash-engine-refresh-frspec!)
       (dflash-install-tap-hook! := dflash-engine-install-tap-hook!)
       (dflash-on-prefill-chunk! := dflash-engine-on-prefill-chunk!)
@@ -172,6 +175,8 @@
       (dflash-sample-tap-hamming-dist! := dflash-engine-sample-tap-hamming-dist!)
       (dflash-veto-periodic-loop! := dflash-engine-veto-periodic-loop!)
       (dflash-effective-post-chunk-window := dflash-effective-post-chunk-window)
+      (dflash-frspec-async-plan-admissible? := dflash-frspec-async-plan-admissible?)
+      (focal-facts-async-defer-admissible? := focal-facts-async-defer-admissible?)
       (dflash-stats := dflash-engine-stats)
       (stability-loop-evidence-sound? := stability-loop-evidence-sound?)))
 

@@ -28,6 +28,7 @@
   wavefront-inram-asymmetric-row-floors
   wavefront-inram-dflash-asymmetric-floor-rank
   wavefront-inram-speculative-union-cap
+  wavefront-inram-adaptive-union-cap-pct
   wavefront-inram-effective-union-cap-pct
   wavefront-gqa-vgrp-admissible?
   wavefront-dual-bucket-coal-meta-words
@@ -220,6 +221,28 @@
            (bounded  (fxmax min-cap (fxmin raw-cap b-budget)))
            (lim-e    (if (fx> E 0) (fxmin bounded E) bounded)))
       (fxmin 255 lim-e))))
+
+;; Pure Lean-bound Shannon Entropy-Adaptive Wave-Union Cap (`ST-2`,
+;; `shannonAdaptiveUnionCapPct` in `ShannonTileSolverAndParallelBpeWaveLaw.lean`):
+;;   - `ZeroUlpExact` (`cert-rank >= 2`): strictly `0` (unbounded 0-ULP exact, ZERO pruning).
+;;   - `ArgmaxInvariant` (`cert-rank = 1`): preserves `base-pct` clamped to `[125, 300]`.
+;;   - `BoundedKl` (`cert-rank = 0`): adapts monotonically to live predictive entropy `live-h-mbits`
+;;     (`<= 1000` mbits -> `min(base, 125)` = `K + ceil(K/4)`; `1001..2000` -> `min(base, 150)`),
+;;     eliminating static `250%` over-fetching while keeping Row 0 100% 0-ULP exact.
+(def (wavefront-inram-adaptive-union-cap-pct
+       (cert-rank : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (base-pct : :fixnum)) => :fixnum
+  (cond
+    ((or (fx>= cert-rank 2) (fx<= base-pct 0)) 0)
+    (else
+     (let ((eff-base (fxmax 125 (fxmin 300 base-pct))))
+       (cond
+         ((or (fx= cert-rank 1) (not live-h-valid?)) eff-base)
+         ((fx<= live-h-mbits 1000) (fxmin eff-base 125))
+         ((fx<= live-h-mbits 2000) (fxmin eff-base 150))
+         (else eff-base))))))
 
 (def (wavefront-inram-effective-union-cap-pct) => :fixnum
   (let* ((pol (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum))

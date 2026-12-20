@@ -108,7 +108,9 @@
    (roi-backoff-h-mbits : :fixnum)
    (last-wave-eblk? : :boolean)
    (lane2-obs : :fixnum)
-   (diff-tape-cache : :t))
+   (diff-tape-cache : :t)
+   (frspec-plan-handle : :t)
+   (frspec-plan-sig : :t))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -228,7 +230,9 @@
                 0
                 #f
                 0
-                (make-hash-table)))))))))
+                (make-hash-table)
+                #f
+                #f))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

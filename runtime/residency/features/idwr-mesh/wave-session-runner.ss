@@ -98,6 +98,7 @@
 (export
   full-rt-wave-session-ensure!
   full-rt-wave-session-preseed-async!
+  full-rt-wave-session-prestage-dflash-shortlist-async!
   full-rt-wave-session-ensure-dflash!
   full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-dflash-post-chunk-window
@@ -319,6 +320,11 @@
             ;; Reset epistemic-context turn state strictly BEFORE dispatching Actor lane 3 (`PO-1`).
             (when ((.@ jl context-bridge?) ecb)
               ((.@ jl context-bridge-begin-turn!) ecb))
+            ;; `ST-4`: Overlap read-only FR-Spec tail planning on `WSDeque` Actors WITH
+            ;; Metal GPU prefill so post-prefill `dflash-refresh-frspec!` does `0.0 ms` host scan!
+            (let ((df (full-rt-dflash-cache-ref prog)))
+              (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+                ((.@ jl dflash-preplan-frspec-async!) df prompt-ids)))
             (and ((.@ jl pb-seed-tokens-async!) ws prompt-ids pfx) #t)))))))
 
 (def (full-rt-wave-session-stats prog)
@@ -409,15 +415,23 @@
       (when (and rt-opt em-st-opt)
         (let* ((icf    (.@ FullRtWorkerFeatures. idwr-context-folding))
                (asnips ((.@ icf salient-archive-texts) em-st-opt))
-               (snips  (if (pair? asnips) asnips
-                         (let ((ft ((.@ icf focal-texts) em-st-opt)))
-                           (if (and (pair? ft) (string? (car ft)))
-                             (let* ((s (:- (car ft) :string))
-                                    (n (string-length s)))
-                               (if (fx>= n 24)
-                                 (list (if (fx> n 2048) (substring s 0 2048) s))
-                                 '()))
-                             '())))))
+               ;; `ST-4` (`focalFactsAsyncDeferAdmissible`): when ICS performed zero archival
+               ;; (`asnips = '()`) AND early prefill-overlapped `WSDeque` corpus seeding is
+               ;; already in flight (`preseeded? = #t`), skip synchronous `pb-await-seed!` +
+               ;; `model-session-encode-text` on 2048-char `focal-texts` before Wave 0!
+               (defer? ((.@ jl focal-facts-async-defer-admissible?) (length asnips) preseeded?))
+               (snips  (cond
+                         ((pair? asnips) asnips)
+                         (defer? '())
+                         (else
+                          (let ((ft ((.@ icf focal-texts) em-st-opt)))
+                            (if (and (pair? ft) (string? (car ft)))
+                              (let* ((s (:- (car ft) :string))
+                                     (n (string-length s)))
+                                (if (fx>= n 24)
+                                  (list (if (fx> n 2048) (substring s 0 2048) s))
+                                  '()))
+                              '()))))))
           (when (pair? snips)
             ((.@ jl pb-await-seed!) ws)
             (let* ((enc-fn (lambda (s) (model-session-encode-text rt-opt s)))

@@ -40,7 +40,7 @@
         dflash-select-entropy-gated-span dflash-build-entropy-tree!
         dflash-build-synthetic-safetensors dflash-resolve-companion-path
         dflash-engine-create dflash-engine-load-safetensors!
-        dflash-engine-set-frspec-shortlist! dflash-engine-refresh-frspec!
+        dflash-engine-set-frspec-shortlist! dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec!
         dflash-engine-install-tap-hook!
         dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
@@ -81,6 +81,8 @@
         dflash-inram-eblk-next-state
         dflash-inram-eblk-pause-wakeup?
         dflash-effective-post-chunk-window
+        dflash-frspec-async-plan-admissible?
+        focal-facts-async-defer-admissible?
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
         DFlashBlockDrafter.)

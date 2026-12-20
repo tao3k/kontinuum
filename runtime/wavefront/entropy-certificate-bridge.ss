@@ -155,6 +155,9 @@
       (set! b.gov-rank eff)
       (set! b.eff-rank eff)
       (set! b.calm-dwell 0)
+      (when (pre-wired-expert-slab-driver? b.slab-drv-opt)
+        (pre-wired-expert-slab-driver-set-live-entropy-mbits!
+          (:- b.slab-drv-opt pre-wired-expert-slab-driver) -1))
       (%apply-cert-in-place! b eff)))
   (void))
 
@@ -218,6 +221,9 @@
         (set! b.eff-rank nxt-eff)
         (set! b.calm-dwell nxt-dw)
         (set! b.waves-observed (fx+ b.waves-observed 1))
+        (when (and fresh? (fx>= h-mbits 0) (pre-wired-expert-slab-driver? b.slab-drv-opt))
+          (pre-wired-expert-slab-driver-set-live-entropy-mbits!
+            (:- b.slab-drv-opt pre-wired-expert-slab-driver) h-mbits))
         (let ((morphed? (not (fx= nxt-eff old-eff))))
           (when morphed?
             (set! b.morph-count (fx+ b.morph-count 1))

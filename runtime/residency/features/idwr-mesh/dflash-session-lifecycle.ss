@@ -12,6 +12,8 @@
 
 (import :std/sync/concurrent
         (only-in :clan/poo/object .@ object?)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 ws-async-handle? default-ws-pool-submit-async! ws-pool-await-async!)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile
                  model-profile-shortlist-ratios)
@@ -37,6 +39,7 @@
   full-rt-resolve-profile-obj
   full-rt-dflash-cache-ref
   full-rt-dflash-cache-delete!
+  full-rt-wave-session-prestage-dflash-shortlist-async!
   full-rt-wave-session-ensure-dflash!
   full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-dflash-post-chunk-window
@@ -51,13 +54,45 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +full-rt-dflash-shortlist-futures+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (full-rt-dflash-cache-ref prog)
   (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
 
 (def (full-rt-dflash-cache-delete! prog) => :void
-  (when prog (concurrent-table-delete! +full-rt-dflash-cache+ prog))
+  (when prog
+    (concurrent-table-delete! +full-rt-dflash-cache+ prog)
+    (concurrent-table-delete! +full-rt-dflash-shortlist-futures+ prog))
   (void))
+
+;; `ST-5` (`warmShortlistOverlapSafe`): Pure CPU-only (`0` GPU ops, `max_concurrent_device == 1`)
+;; Actor pre-staging of the `O(V)` ranked bilingual FR-Spec shortlist concurrently with
+;; `Phase 2a` (`tapes`) & `Phase 2b` (`prime`), hiding ~400-600ms of warm latency!
+(def (full-rt-wave-session-prestage-dflash-shortlist-async! prog rt-opt (profile-id-opt #f)) => :boolean
+  (if (or (not prog) (not rt-opt)
+          (concurrent-table-ref +full-rt-dflash-cache+ prog #f)
+          (concurrent-table-ref +full-rt-dflash-shortlist-futures+ prog #f))
+    #f
+    (let* ((jl     (.@ FullRtWorkerFeatures. jacobi-lookahead))
+           (pol    (.@ jl dflash-policy))
+           (df-sp  (current-epistemic-collapse-think-oopp-spec))
+           (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
+           (df-kfr (let ((ck (:- (.@ df-sp dflash-frspec-k) :fixnum)))
+                     (if (fx> ck 0) ck (:- (.@ pol default-frspec-k) :fixnum)))))
+      (if (or fv? (fx<= df-kfr 0))
+        #f
+        (let* ((ratios  (model-profile-shortlist-ratios (full-rt-resolve-profile-obj profile-id-opt)))
+               (cjk-r   (car ratios))
+               (asc-r   (cdr ratios))
+               (res-box (make-vector 1 #f))
+               (h       (default-ws-pool-submit-async! 1 1
+                          (lambda (_wid _sbuf _lo _hi)
+                            (vector-set! res-box 0
+                              (or (model-session-ranked-shortlist-core rt-opt df-kfr cjk-r asc-r)
+                                  (%build-dflash-ranked-shortlist rt-opt df-kfr cjk-r asc-r))))
+                          1)))
+          (concurrent-table-set! +full-rt-dflash-shortlist-futures+ prog (vector df-kfr h res-box))
+          #t)))))
 
 (def (full-rt-resolve-profile-obj profile-id-opt)
   (cond
@@ -116,8 +151,14 @@
                         (if (fx> ck 0) ck (:- (.@ pol default-frspec-k) :fixnum))))
               (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
               (ratios (model-profile-shortlist-ratios (full-rt-resolve-profile-obj profile-id-opt)))
+              (fut    (concurrent-table-ref +full-rt-dflash-shortlist-futures+ prog #f))
+              (_clrf  (when fut (concurrent-table-delete! +full-rt-dflash-shortlist-futures+ prog)))
               (df-ids (and rt-opt (not fv?)
-                           (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
+                           (or (and (vector? fut) (fx= (:- (vector-ref fut 0) :fixnum) df-kfr)
+                                    (ws-async-handle? (vector-ref fut 1))
+                                    (begin (ws-pool-await-async! (vector-ref fut 1))
+                                           (vector-ref (vector-ref fut 2) 0)))
+                               (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
                                (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
               (egov   (and ws-opt ((.@ jl pb-entropy-gov) ws-opt)))
               (df     ((.@ jl dflash-create) prog

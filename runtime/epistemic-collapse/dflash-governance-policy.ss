@@ -62,7 +62,9 @@
   dflash-shannon-predraft-h-cap-mbits
   dflash-inram-eblk-next-state
   dflash-inram-eblk-pause-wakeup?
-  dflash-effective-post-chunk-window)
+  dflash-effective-post-chunk-window
+  dflash-frspec-async-plan-admissible?
+  focal-facts-async-defer-admissible?)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -598,4 +600,23 @@
     (if oopp-enabled?
       (fxmin bw (fxmax 64 tail-len))
       bw)))
+
+;; Pure Lean-bound prefill-overlapped FR-Spec tail planning guard (`ST-4`,
+;; `frspecAsyncPlanAdmissible` in `ShannonTileSolverAndParallelBpeWaveLaw.lean`):
+;; admits asynchronous read-only tail-pinning on `WSDeque` Actors strictly when
+;; `n-toks > 0`, `tail-n > 0`, and `commit-barrier-depth == 0`.
+(def (dflash-frspec-async-plan-admissible?
+       (n-toks : :fixnum)
+       (tail-n : :fixnum)
+       (commit-barrier-depth : :fixnum)) => :boolean
+  (and (fx> n-toks 0) (fx> tail-n 0) (fx= commit-barrier-depth 0)))
+
+;; Pure Lean-bound focal-facts TTFT deferral guard (`ST-4`, `focalFactsAsyncDeferAdmissible`):
+;; when ICS performed zero archival (`archived-snips-count == 0`) AND early prefill-overlapped
+;; corpus seeding already ran (`preseeded? = #t`), skip synchronous `pb-await-seed!` +
+;; `model-session-encode-text` on 2048-char `focal-texts` before Wave 0!
+(def (focal-facts-async-defer-admissible?
+       (archived-snips-count : :fixnum)
+       (preseeded? : :boolean)) => :boolean
+  (and (fx= archived-snips-count 0) preseeded?))
 

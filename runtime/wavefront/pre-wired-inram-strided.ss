@@ -51,6 +51,7 @@
                  wavefront-inram-zero-ulp-coal-ind-admissible?
                  wavefront-inram-asymmetric-row-floors
                  wavefront-inram-speculative-union-cap
+                 wavefront-inram-adaptive-union-cap-pct
                  wavefront-inram-effective-union-cap-pct
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
@@ -584,21 +585,29 @@
                     (lambda (ck)
                       (let-values (((fl-root fl-spec wu?)
                                     (wavefront-inram-asymmetric-row-floors #t ck B (if (eq? ck 'bounded-kl) 39322 +ir-q16-exact+))))
-                        (let* ((kmin (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
-                               (u-cap (wavefront-inram-speculative-union-cap
-                                        #t wu? fl-spec B K E0 (wavefront-inram-effective-union-cap-pct)))
+                        (let* ((kmin     (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+                               (base-pct (wavefront-inram-effective-union-cap-pct))
+                               (ck-rank  (cond ((eq? ck 'zero-ulp-exact) 2) ((eq? ck 'argmax-invariant) 1) (else 0)))
+                               (u-cap-hi (wavefront-inram-speculative-union-cap #t wu? fl-spec B K E0
+                                           (wavefront-inram-adaptive-union-cap-pct ck-rank #f 0 base-pct)))
+                               (u-cap-lo (wavefront-inram-speculative-union-cap #t wu? fl-spec B K E0
+                                           (wavefront-inram-adaptive-union-cap-pct ck-rank #t 500 base-pct)))
+                               (u-caps   (if (fx= u-cap-lo u-cap-hi) (list u-cap-hi) (list u-cap-hi u-cap-lo)))
                                (use-coal-b? (and (not sp?) coal?
                                                  (if wu?
                                                    (and (fx>= B 2) (fx<= B 16))
                                                    (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2)))))
-                          (%compile-or-lookup-indirect-1cb!
-                            c prog enc s lvec op-start op-end B pos0 #t akb
-                            fl-root fl-spec kmin
-                            lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
-                            lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
-                            lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                            use-coal-b? u-cap 0)
-                          (set! n (fx+ n 1)))))
+                          (for-each
+                            (lambda (u-cap)
+                              (%compile-or-lookup-indirect-1cb!
+                                c prog enc s lvec op-start op-end B pos0 #t akb
+                                fl-root fl-spec kmin
+                                lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
+                                lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
+                                lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+                                use-coal-b? u-cap 0)
+                              (set! n (fx+ n 1)))
+                            u-caps))))
                     certs))))
             widths))
         pos-list)
@@ -666,7 +675,8 @@
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
-       (res-floor-q16 : :fixnum := +ir-q16-exact+))
+       (res-floor-q16 : :fixnum := +ir-q16-exact+)
+       (live-h-mbits : :fixnum := -1))
   (if (or (not (pre-wired-inram-strided-ctx? ctx))
           (pre-wired-inram-strided-ctx-closed? (:- ctx pre-wired-inram-strided-ctx)))
     #f
@@ -693,8 +703,12 @@
       (let-values (((fl-root fl-spec wu?)
                     (wavefront-inram-asymmetric-row-floors #t ck B res-floor-q16)))
         (let* ((kmin   (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+               (ck-rk  (cond ((eq? ck 'zero-ulp-exact) 2) ((eq? ck 'argmax-invariant) 1) (else 0)))
+               (ad-pct (wavefront-inram-adaptive-union-cap-pct
+                         ck-rk (fx>= live-h-mbits 0) (fxmax 0 live-h-mbits)
+                         (wavefront-inram-effective-union-cap-pct)))
                (u-cap  (wavefront-inram-speculative-union-cap
-                         #t wu? fl-spec B K E0 (wavefront-inram-effective-union-cap-pct)))
+                         #t wu? fl-spec B K E0 ad-pct))
                (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                          coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
                (use-coal-b? (and (not sp?) coal?

@@ -43,8 +43,8 @@
         ;; Unified tile catalog remains valid with zero inverted batch ranges
         (check (tile-descriptor-catalog-valid? +unified-tile-descriptors+) => #t)
         (check (tile-catalog-has-no-inverted-ranges? +unified-tile-descriptors+) => #t)
-        ;; Verify dispatch solver selects zero-barrier Q6_K LM-head across B = 1..4
-        ;; (where X fits in L1/SLC) and SRAM-shared pk_v8 at B = 5..8, with bn >= 4!
+        ;; Verify dispatch solver selects zero-barrier Q6_K LM-head at B = 1 and
+        ;; Paired-K BK=64 AMX (`mg_lmhead_pk_v8_f16_q6_k`) across B = 2..8 (`ST-1`), with bn >= 4!
         (for-each
           (lambda (pair)
             (let* ((B   (car pair))
