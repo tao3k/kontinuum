@@ -38,6 +38,7 @@
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
         "features/jacobi-lookahead/engine"
+        "speculative-roi-gate"
         "dflash-block-drafter"
         "features/jacobi-lookahead/device-driver"
         "features/kbp-bilinear-decoder/types"

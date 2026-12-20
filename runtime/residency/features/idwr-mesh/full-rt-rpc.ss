@@ -40,13 +40,14 @@
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool pre-wired-pool-state? pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
-                 pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-pool
+                 pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-layers pre-wired-expert-slab-driver-dense-bytes
                  pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
                  pre-wired-expert-slab-driver-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-                 wavefront-inram-dflash-decode-cert-rank)
+                 wavefront-inram-dflash-decode-cert-rank
+                 wavefront-inram-dflash-asymmetric-floor-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -718,9 +719,16 @@
                                        (length ids))))))
                 (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                   (set! turns-str eff-turns)
-                  (let ((pf-budget-ms (oopp-prefill-default-timeout-ms))
-                        (tf-ms (quotient (max 0 (- (%now-us) tf0)) 1000))
-                        (tl0   (%now-us)))
+                  (let* ((env-pf-raw (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f))
+                         (pg-pre0    (and rt-pre0 (model-session-graph rt-pre0)))
+                         (pdrv-pre0  (and pg-pre0 (pre-wired-expert-slab-driver-for-prog pg-pre0)))
+                         (inram-pre? (and pdrv-pre0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pre0)))
+                         (pf-budget-ms (if (or (string? env-pf-raw)
+                                               (and (oopp-prefill-enabled?) inram-pre?))
+                                         (oopp-prefill-default-timeout-ms)
+                                         60000.0))
+                         (tf-ms (quotient (max 0 (- (%now-us) tf0)) 1000))
+                         (tl0   (%now-us)))
               (let-values (((ntoks saved-toks)
                             (let* ((rt0 (full-rt-worker-ctx-rt st))
                                    (pg0 (and rt0 (model-session-graph rt0)))
@@ -893,30 +901,33 @@
                                             (eng    (and (not greedy?) (make-decode-engine strat bk)))
                                             (pdrv-d (pre-wired-expert-slab-driver-for-prog prog))
                                             (inram-d? (and pdrv-d (pre-wired-expert-slab-driver-inram-strided? pdrv-d) #t))
+                                            (coal-d?  (and pdrv-d (pre-wired-expert-slab-driver-coal-ready? pdrv-d) #t))
                                             (df-act?  (full-rt-wave-session-dflash-active? prog))
+                                            (asym-wu? (and inram-d? df-act? coal-d?))
                                             (splan   (resolve-idwr-runtime-module-plan
                                                        inram-strided?: inram-d?
                                                        oopp-enabled?:  (and (oopp-prefill-enabled?) #t)))
                                             (rk->c  (lambda (rk) (cond ((fx>= rk 2) ZeroUlpExactCert.) ((fx= rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
+                                            (caller-rk (stream-cert-governance-config-caller-floor-rank gov-cfg))
                                             (base-rk0 (wave-gov-residency-invariant-collapse-cert-rank
                                                         (and pdrv-d #t) #t 0
-                                                        (fxmax (stream-cert-governance-config-caller-floor-rank gov-cfg)
+                                                        (fxmax caller-rk
                                                                (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-                                            (dec-rk0 (wavefront-inram-dflash-decode-cert-rank inram-d? df-act? base-rk0))
+                                            (dec-rk0 (wavefront-inram-dflash-asymmetric-floor-rank inram-d? df-act? coal-d? caller-rk base-rk0))
                                             (wide-uma? (let ((pl (and pdrv-d (pre-wired-expert-slab-driver-pool pdrv-d))))
                                                          (or (not pdrv-d) inram-d? (not (pre-wired-pool-state? pl))
                                                              (live-slab-bridge-coupling-admissible? (pre-wired-pool-state-cap-per-layer pl) (pre-wired-pool-state-n-experts pl) 0 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))))
                                             (rec-min (if (gpu-prog-has-recurrent? prog) 1 0))
-                                            (ans-rk (fxmax rec-min (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma?) (fxmax dec-rk0 1) dec-rk0)))
+                                            (ans-rk (fxmax rec-min (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma? (not asym-wu?)) (fxmax dec-rk0 1) dec-rk0)))
                                             (tg     (%feat think-oopp create-stream-guard prog think-val ans-rk
                                                       (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
                                                       (lambda (toks) (model-session-decode-tokens->string rt toks))
                                                       reasoning-effort: effort-w))
                                             (dec-rk (fxmax rec-min (if think-val (%feat think-oopp prepare-phase-cert! tg) dec-rk0)))
                                             (dec-fl (rk->c dec-rk))
-                                            (_sync  (when (and pdrv-d (or (not think-val) (fx> rec-min 0))) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
+                                            (_sync  (when (and pdrv-d (or (not think-val) (fx> rec-min 0) asym-wu?)) (pre-wired-expert-slab-driver-set-certificate! pdrv-d dec-fl)))
                                             (dec-sl? (idwr-plan-decouple-slab-cert-bridge? splan think-val dec-rk0))
-                                            (pdrv-cb (and (not dec-sl?) pdrv-d (or wide-uma? (fx>= dec-rk0 1)) pdrv-d))
+                                            (pdrv-cb (and pdrv-d (or asym-wu? (and (not dec-sl?) (or wide-uma? (fx>= dec-rk0 1)))) pdrv-d))
                                             (cb     (and (c4-rewriter-stack? c4)
                                                          (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))

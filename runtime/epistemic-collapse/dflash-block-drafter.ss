@@ -22,6 +22,7 @@
                  dflash-prefill-ground-plan dflash-effective-chunk-tap-bounds dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
                  dflash-tap-sample-fresh? dflash-frspec-q4gpu-pack-admissible? dflash-effective-step-obs-ms)
         "features/jacobi-lookahead/types.ss" "features/jacobi-lookahead/engine.ss"
+        "speculative-roi-gate.ss"
         (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss"
                  shannon-bpat-dflash-cal-scale-milli shannon-bpat-dflash-canary-backoff-next
                  shannon-bpat-marginal-cold-expert-admissible?)
@@ -32,8 +33,9 @@
         dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
         dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
-        dflash-engine-roi-admit? dflash-engine-roi-observe!
+        dflash-engine-roi-admit? dflash-engine-roi-observe! dflash-engine-reset-roi-gate!
         dflash-warm-splitk-ctx
+        dflash-clean-obs-update-admissible?
         dflash-attn-regime-bucket
         dflash-tape-patch-safe?
         dflash-init-tau-b2
@@ -125,6 +127,12 @@
 ;; instead of triggering a 106ms Metal PSO compile spike on live Wave 0!
 (def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
   (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
+
+;; Pure Lean-bound guard (`dflash_cold_compile_never_poisons_clean_obs`):
+;; steady-state `clean-diff-ms-ewma` may ONLY be updated on warm tape-cache hits
+;; with zero queued async context-grounding CBs, eliminating cold PSO compile poisoning.
+(def (dflash-clean-obs-update-admissible? (tape-hit? : :boolean) (had-pend? : :boolean)) => :boolean
+  (and tape-hit? (not had-pend?)))
 
 ;; Pure Lean-bound In-RAM Strided vs Over-RAM `DFlash` initial `tau(B)` priors & cert-rank invariance
 ;; (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`):
@@ -244,8 +252,7 @@
    (pending-prefill-rows : :fixnum) (pending-prefill-end-pos : :fixnum)
    (pending-ground-tk : :fixnum)
    (clean-diff-ms-ewma : :flonum)
-   (roi-eff-ms : :flonum) (roi-obs-cnt : :fixnum) (roi-skip-rem : :fixnum)
-   (roi-canary? : :boolean) (roi-skips : :fixnum) (roi-backoff-cur : :fixnum)
+   (roi-gate : speculative-roi-gate)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -345,7 +352,7 @@
                 (%dflash-inram-strided? prog)
                 0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
-                0.0 0 0 #f 0 16
+                (make-speculative-roi-gate-from-policy DflashSpeculativeRoiPolicy.)
                 (make-hash-table)))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -512,9 +519,12 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
-                        ;; Tri-regime warm-prime closure (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`):
-                        ;; pre-compile short (`ctx = 1`, `reg = 0`), mid Split-K (`ctx = 64`, `reg = 1`),
-                        ;; and long Split-K (`ctx = wctx`, `reg = 2`) diffusion tapes so Turn 0 NEVER hits a cold compile!
+                        ;; Tri-regime warm-prime closure + unpoisoned warm-hit calibration
+                        ;; (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`,
+                        ;; `dflash_cold_compile_never_poisons_clean_obs`):
+                        ;; pre-compile ALL 3 attention regimes (`ctx = 1` reg=0, `ctx = 64` reg=1,
+                        ;; `ctx = wctx` reg=2) so mid-turn `ctx = 64` transitions NEVER cold-compile,
+                        ;; then run ONE warm tape-cache hit pass to seed true `clean-diff-ms-ewma`.
                         (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
                           (dynamic-wind
                             void
@@ -526,9 +536,14 @@
                                 (%dflash-run-block-diffusion! eng 0))
                               (when (fx> wctx 1)
                                 (set! e.ctx-len wctx)
-                                (%dflash-run-block-diffusion! eng 0)))
+                                (%dflash-run-block-diffusion! eng 0))
+                              ;; Warm tape-cache hit pass (`hit = #t`, `had-pend? = #f`) seeds true `clean-diff-ms-ewma`
+                              (set! e.clean-diff-ms-ewma 0.0)
+                              (%dflash-run-block-diffusion! eng 0))
                             (lambda () (set! e.ctx-len 0))))
-                        (dflash-engine-clear-telemetry! eng) #t))))))))))))
+                        (let ((warm-clean e.clean-diff-ms-ewma))
+                          (dflash-engine-clear-telemetry! eng)
+                          (set! e.clean-diff-ms-ewma warm-clean)) #t))))))))))))
 
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
 (def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
@@ -979,14 +994,17 @@
               (gpu-prog-read-u32! e.prog e.out-toks-bid 0 e.host-toks (fx* bd 2))
               (gpu-prog-read-f32! e.prog e.out-meta-bid 0 e.host-meta (fx* bd 4))
               (let* ((waited-ms (flmax 0.01 (fl- (%now-ms) t0)))
-                     (clean-ms  (if (not had-pend?)
-                                  (let ((nxt (if (fl> e.clean-diff-ms-ewma 0.01)
-                                               (fl+ (fl* 0.75 e.clean-diff-ms-ewma) (fl* 0.25 waited-ms))
+                     (prev-cl   e.clean-diff-ms-ewma)
+                     (jitter?   (and (fl> prev-cl 0.01) (fl> waited-ms (fl* 2.5 prev-cl))))
+                     (clean-ms  (if (and (dflash-clean-obs-update-admissible? (and hit #t) had-pend?)
+                                         (not jitter?))
+                                  (let ((nxt (if (fl> prev-cl 0.01)
+                                               (fl+ (fl* 0.75 prev-cl) (fl* 0.25 waited-ms))
                                                waited-ms)))
                                     (set! e.clean-diff-ms-ewma nxt)
                                     nxt)
-                                  e.clean-diff-ms-ewma))
-                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms had-pend?)))
+                                  prev-cl))
+                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms (or had-pend? jitter?))))
                 (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
@@ -1055,20 +1073,22 @@
               (f64vector-set! e.tau-b8-by-cert idx m8)))))))
   (void))
 
-;; Zero-regret online DFlash ms/tok ROI gate (`dflash_roi_cooldown_triggers_on_open_cjk_regression`):
-;; Tracks realized effective `ms/tok` across BOTH admitted waves (`(draft+verify+ground)/n_acc`)
-;; AND entropy-blocked waves (`draft + t1_ms`, never hiding wasted diffusion latency!).
-;; When EWMA exceeds `1.03 * t1_ms` after `>= 4` observations, yields to pure `B=1` for 16 waves
-;; with a 1-wave canary probe (`<= 1/17` worst-case regret), instantly re-engaging on structured/reuse spans.
+;; Unified POO-parameterized zero-regret online DFlash ms/tok ROI gate
+;; (`UnifiedSpeculativeRoiGateSafety`): demand-driven admission + full
+;; `(draft + verify + extra) / n_acc` accounting + 1-wave probation fluke rejection.
+(def (dflash-engine-reset-roi-gate! (eng : dflash-block-engine)) => :void
+  (using (e eng :- dflash-block-engine)
+    (speculative-roi-gate-reset! e.roi-gate)
+    (when (fx= e.veto-cooldown-rem 0)
+      (set! e.cooldown-rem 0)
+      (set! e.consec-blocks 0)
+      (set! e.backoff-h-mbits 0)
+      (set! e.pre-draft-skips 0)))
+  (void))
+
 (def (dflash-engine-roi-admit? (eng : dflash-block-engine)) => :boolean
   (using (e eng :- dflash-block-engine)
-    (cond
-      ((fx> e.roi-skip-rem 0)
-       (set! e.roi-skip-rem (fx- e.roi-skip-rem 1))
-       (set! e.roi-skips (fx+ e.roi-skips 1))
-       (when (fx= e.roi-skip-rem 0) (set! e.roi-canary? #t))
-       #f)
-      (else #t))))
+    (speculative-roi-gate-admit? e.roi-gate #t)))
 
 (def (dflash-engine-roi-observe!
        (eng : dflash-block-engine)
@@ -1080,31 +1100,9 @@
        (cold-tape? : :boolean := #f)) => :void
   (using (e eng :- dflash-block-engine)
     (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
-      (when (and (not cold-tape?) (fl> t1-ms 1.0) (fx> n-acc 0))
-        (let ((eff-ms (if admitted?
-                        (fl/ (flmax 0.5 (fl+ draft-ms (fl+ verify-ms extra-ms))) (exact->inexact n-acc))
-                        (fl+ (flmax 0.0 draft-ms) t1-ms)))
-              (thresh (fl* 1.03 t1-ms)))
-          (if e.roi-canary?
-            (begin
-              (set! e.roi-canary? #f)
-              (if (fl<= eff-ms thresh)
-                (begin
-                  (set! e.roi-eff-ms eff-ms)
-                  (set! e.roi-obs-cnt 1)
-                  (set! e.roi-backoff-cur 16))
-                (let ((nxt (fxmin 64 (fxmax 16 (fx* e.roi-backoff-cur 2)))))
-                  (set! e.roi-backoff-cur nxt)
-                  (set! e.roi-skip-rem nxt))))
-            (let ((cnt (fx+ e.roi-obs-cnt 1)))
-              (set! e.roi-eff-ms
-                (if (fx= e.roi-obs-cnt 0)
-                  eff-ms
-                  (fl+ (fl* 0.75 e.roi-eff-ms) (fl* 0.25 eff-ms))))
-              (set! e.roi-obs-cnt cnt)
-              (when (and (fx>= cnt 4) (fl> e.roi-eff-ms thresh))
-                (set! e.roi-backoff-cur 16)
-                (set! e.roi-skip-rem 16))))))))
+      (when (fl> t1-ms 1.0)
+        (speculative-roi-gate-observe!
+          e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t))))
   (void))
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
@@ -1225,7 +1223,7 @@
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
           (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
-    (set! e.roi-eff-ms 0.0) (set! e.roi-obs-cnt 0) (set! e.roi-skip-rem 0) (set! e.roi-canary? #f) (set! e.roi-skips 0)) (void))
+    (speculative-roi-gate-reset! e.roi-gate)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
@@ -1233,7 +1231,7 @@
       (fc-in-mult . ,e.fc-in-mult) (block-size . ,e.block-size) (head-dim . ,e.hd) (n-layers . ,e.n-layers) (ram-mb . ,e.ram-mb)
       (base-pos . ,e.base-pos) (ctx-len . ,e.ctx-len) (pending-stash . ,e.pending-stash) (ctx-epoch . ,e.ctx-epoch)
       (ctx-rebases . ,e.ctx-rebases) (loop-vetoes . ,e.loop-vetoes) (total-blocks . ,e.total-blocks) (total-proposed . ,e.total-proposed)
-      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,e.roi-skips)
+      (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,(speculative-roi-gate-roi-skips e.roi-gate))
       (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
       (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)
       (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))

@@ -39,6 +39,23 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
                  full-rt-feature-enabled?)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops utf8-decode-slice)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-inram-asymmetric-row-floors
+                 wavefront-inram-dflash-asymmetric-floor-rank)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+                 dflash-clean-obs-update-admissible?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
+                 MtpSpeculativeRoiPolicy. OverramMtpSpeculativeRoiPolicy.
+                 DflashSpeculativeRoiPolicy. SuffixSpeculativeRoiPolicy.
+                 speculative-roi-policy-valid?
+                 make-speculative-roi-gate-from-policy
+                 speculative-roi-gate-reset!
+                 speculative-roi-gate-admit?
+                 speculative-roi-gate-observe!
+                 speculative-roi-gate-skip-rem
+                 speculative-roi-gate-backoff-cur
+                 speculative-roi-gate-roi-skips
+                 speculative-roi-gate-mode)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/cjk-trace-jit-tier
                  cjk-trace-jit-anchor-admissible? cjk-trace-jit-wave-cap
                  cjk-trace-jit-maxwell-admit? cjk-trace-jit-tier-create
@@ -614,12 +631,12 @@
         (jacobi-device-mtp-observe! drv 3 93000.0 #f)
         (do ((k 0 (fx+ k 1))) ((fx>= k 16))
           (check (jacobi-device-mtp-roi-admit? drv) => #f))
-        ;; Wave 17 is a single-wave canary probe: if still slow -> immediately re-enters 16-wave cooldown!
+        ;; Wave 17 is a single-wave canary probe: if still slow -> doubles backoff to 32-wave cooldown!
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
         (jacobi-device-mtp-observe! drv 2 90000.0 #f)
         (check (jacobi-device-mtp-roi-admit? drv) => #f)
-        ;; Drain remaining 15 skips, then a positive-ROI wave (`75ms / 3 = 25ms <= 1.05 * 32ms`) resets streak!
-        (do ((k 0 (fx+ k 1))) ((fx>= k 15))
+        ;; Drain remaining 31 skips, then a positive-ROI wave (`75ms / 3 = 25ms <= 1.02 * 32ms`) enters probation!
+        (do ((k 0 (fx+ k 1))) ((fx>= k 31))
           (check (jacobi-device-mtp-roi-admit? drv) => #f))
         (check (jacobi-device-mtp-roi-admit? drv) => #t)
         (jacobi-device-mtp-observe! drv 3 75000.0 #f)
@@ -661,4 +678,73 @@
         (check (shannon-bpat-pruner-roi-admissible? 25500 25500) => #f)
         (check (shannon-bpat-pruner-roi-admissible? 25500 22000) => #t)
         ;; Safe no-op when pruner-opt is absent
-        (jacobi-device-observe-b1-pruner-us! drv #f 25500.0 #f)))))
+        (jacobi-device-observe-b1-pruner-us! drv #f 25500.0 #f)
+        ;; Unified POO-parameterized SpeculativeRoiGate (`UnifiedSpeculativeRoiGateSafety.lean`):
+        ;; policy validation, hidden-draft refutation, cold-tape isolation, 1-wave probation fluke
+        ;; rejection, 2-wave regime-shift recovery, and exponential 16 -> 32 -> 64 -> 128 backoff.
+        (check (speculative-roi-policy-valid? 4 10200 16 64) => #t)
+        (check (speculative-roi-policy-valid? 4 10200 16 128) => #t)
+        (check (speculative-roi-policy-valid? 1 10200 16 64) => #f)
+        (check (speculative-roi-policy-valid? 4 9999 16 64) => #f)
+        (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+          ;; Uncalibrated -> never admits and zero skip-counter leak
+          (check (speculative-roi-gate-admit? g #f) => #f)
+          (check (speculative-roi-gate-roi-skips g) => 0)
+          ;; Hidden draft latency refutation: verify=135ms/3=45ms looks <= 45.9ms,
+          ;; but full draft(35ms)+verify(135ms)/3 = 56.67ms > 45.9ms triggers cooldown after 4 obs!
+          (do ((k 0 (fx+ k 1))) ((fx>= k 4))
+            (check (speculative-roi-gate-admit? g #t) => #t)
+            (speculative-roi-gate-observe! g #t 3 35000.0 135000.0 0.0 45000.0 #f #t))
+          (check (speculative-roi-gate-skip-rem g) => 16)
+          ;; Drain 16 skips -> arms canary (`mode = 1`, `skip-rem = 0`)
+          (do ((k 0 (fx+ k 1))) ((fx>= k 16))
+            (check (speculative-roi-gate-admit? g #t) => #f))
+          (check (speculative-roi-gate-mode g) => 1)
+          ;; Cold-tape wave on armed canary MUST be strict no-op (never clears canary!)
+          (speculative-roi-gate-observe! g #t 1 35000.0 135000.0 0.0 45000.0 #t #t)
+          (check (speculative-roi-gate-mode g) => 1)
+          ;; Negative canary doubles backoff `16 -> 32`
+          (check (speculative-roi-gate-admit? g #t) => #t)
+          (speculative-roi-gate-observe! g #t 1 30000.0 137000.0 0.0 45000.0 #f #t)
+          (check (speculative-roi-gate-backoff-cur g) => 32)
+          (check (speculative-roi-gate-skip-rem g) => 32)
+          ;; Drain 32 skips -> canary passes (lucky fluke) -> enters 1-wave probation (`mode = 2`)
+          (do ((k 0 (fx+ k 1))) ((fx>= k 32))
+            (check (speculative-roi-gate-admit? g #t) => #f))
+          (check (speculative-roi-gate-mode g) => 1)
+          (speculative-roi-gate-observe! g #t 4 30000.0 90000.0 0.0 45000.0 #f #t)
+          (check (speculative-roi-gate-mode g) => 2)
+          ;; Next wave fails -> probation rejects fluke in 1 wave back to cooldown (`skip-rem = 32`)!
+          (speculative-roi-gate-observe! g #t 1 30000.0 137000.0 0.0 45000.0 #f #t)
+          (check (speculative-roi-gate-mode g) => 0)
+          (check (speculative-roi-gate-skip-rem g) => 32)
+          ;; Drain 32 skips -> 2 consecutive positive waves confirm regime shift & reset backoff to 16!
+          (do ((k 0 (fx+ k 1))) ((fx>= k 32))
+            (check (speculative-roi-gate-admit? g #t) => #f))
+          (speculative-roi-gate-observe! g #t 4 30000.0 90000.0 0.0 45000.0 #f #t)
+          (check (speculative-roi-gate-mode g) => 2)
+          (speculative-roi-gate-observe! g #t 4 30000.0 90000.0 0.0 45000.0 #f #t)
+          (check (speculative-roi-gate-mode g) => 0)
+          (check (speculative-roi-gate-backoff-cur g) => 16)
+          (check (speculative-roi-gate-skip-rem g) => 0))
+        ;; DFlash clean-diff-ms-ewma cold-compile poisoning guard
+        (check (dflash-clean-obs-update-admissible? #t #f) => #t)
+        (check (dflash-clean-obs-update-admissible? #f #f) => #f)
+        (check (dflash-clean-obs-update-admissible? #t #t) => #f)
+        (check (dflash-clean-obs-update-admissible? #f #t) => #f)
+        ;; Asymmetric Root-Exact + Speculative Wave-Union (`AsymmetricRootExactWaveUnionSafety.lean`):
+        ;; B=1 and Row 0 are ALWAYS 0-ULP exact (65536) on In-RAM; speculative rows 1..B-1 use BoundedKl (39322)
+        (let-values (((fr1 fs1 wu1) (wavefront-inram-asymmetric-row-floors #t 'bounded-kl 1 39322))
+                     ((fr6 fs6 wu6) (wavefront-inram-asymmetric-row-floors #t 'bounded-kl 6 39322))
+                     ((frz fsz wuz) (wavefront-inram-asymmetric-row-floors #t 'zero-ulp-exact 6 39322))
+                     ((frp fsp wup) (wavefront-inram-asymmetric-row-floors #t 'bounded-kl 128 39322)))
+          (check (list fr1 fs1 wu1) => '(65536 65536 #f))
+          (check (list fr6 fs6 wu6) => '(65536 39322 #t))
+          (check (list frz fsz wuz) => '(65536 65536 #f))
+          (check (list frp fsp wup) => '(65536 65536 #f)))
+        ;; Caller ZeroUlpExact floor (>= 2) is never weakened; coalesced In-RAM + DFlash unlocks rank 0;
+        ;; non-coalesced In-RAM + DFlash stays exact (2); Over-RAM preserves base-rank (1).
+        (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 2 1) => 2)
+        (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 0 1) => 0)
+        (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #f 0 1) => 2)
+        (check (wavefront-inram-dflash-asymmetric-floor-rank #f #f #f 0 1) => 1)))))

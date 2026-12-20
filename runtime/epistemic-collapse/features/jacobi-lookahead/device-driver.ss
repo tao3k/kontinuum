@@ -30,6 +30,7 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         "../../canonical-quotient-verifier.ss"
+        "../../speculative-roi-gate.ss"
         "types.ss"
         "shannon-bpat-optimality-policy.ss"
         "engine.ss"
@@ -61,6 +62,7 @@
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
   jacobi-device-direct-b1-pruner-admitted?
+  jacobi-device-reset-mtp-roi-gate!
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
 
@@ -141,13 +143,9 @@
    (escape-force-tok      : :fixnum)
    (escape-count          : :fixnum)
    (escape-ood-exhausted? : :boolean)
-   ;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate (`<= 1/17` worst-case canary overhead):
+   ;; Unified POO-parameterized zero-regret online MTP Break-Even ROI Gate:
    (b1-cal?          : :boolean)
-   (mtp-eff-us       : :flonum)
-   (mtp-obs-cnt      : :fixnum)
-   (mtp-canary?      : :boolean)
-   (mtp-skip-rem     : :fixnum)
-   (mtp-roi-skips    : :fixnum))
+   (mtp-roi-gate     : speculative-roi-gate))
   transparent: #t
   final: #t)
 
@@ -176,7 +174,10 @@
       (make-s32vector +emmu-kv-max-nodes+ 0) (make-s32vector +emmu-kv-max-nodes+ -1) (make-s32vector +emmu-kv-max-nodes+ 0)
       (make-s32vector 8 -1) 0 -1
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
-      #f 0.0 0 #f 0 0)))
+      #f (make-speculative-roi-gate-from-policy
+           (if (and has-moe? has-rec?)
+             OverramMtpSpeculativeRoiPolicy.
+             MtpSpeculativeRoiPolicy.)))))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 ;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
@@ -377,43 +378,25 @@
           (set! d.b1-cal? #t)))))
   (void))
 
-;; `SB-53c/e` Zero-Regret Online EWMA MTP Break-Even ROI Gate:
-;; Requires warm `B=1` baseline calibration (`cold-tape? = #f`) before admitting MTP;
-;; tracks EWMA `mtp-eff-us` (`total-w-us / n-acc`) so single lucky waves cannot mask
-;; negative mean ROI, enters 16-wave pure-`B=1` cooldown when `mtp-eff-us > 1.02 * base-b1-us`
-;; after 4 observations, and uses a single-wave canary probe (`<= 1/17` worst-case regret).
+;; Unified POO-parameterized zero-regret online MTP Break-Even ROI Gate
+;; (`UnifiedSpeculativeRoiGateSafety`): demand-driven admission, full
+;; `draft-us + verify-us` latency accounting, 1-wave probation fluke rejection,
+;; and exponential canary backoff (`16 -> 32 -> 64`, up to `128` on Over-RAM).
+(def (jacobi-device-reset-mtp-roi-gate! (drv : jacobi-device-driver)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (speculative-roi-gate-reset! d.mtp-roi-gate))
+  (void))
+
 (def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)
-    (cond
-      ((not d.b1-cal?) #f)
-      ((fx> d.mtp-skip-rem 0)
-       (set! d.mtp-skip-rem (fx- d.mtp-skip-rem 1))
-       (set! d.mtp-roi-skips (fx+ d.mtp-roi-skips 1))
-       (when (fx= d.mtp-skip-rem 0) (set! d.mtp-canary? #t))
-       #f)
-      (else #t))))
+    (speculative-roi-gate-admit? d.mtp-roi-gate d.b1-cal?)))
 
 (def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
-                                 (total-w-us : :flonum) (cold-tape? : :boolean)) => :void
+                                 (verify-us : :flonum) (cold-tape? : :boolean)
+                                 (draft-us : :flonum := 0.0)) => :void
   (using (d drv :- jacobi-device-driver)
-    (when (and (not cold-tape?) d.b1-cal? (fx> n-acc 0))
-      (let ((eff-us    (fl/ (flmax 1.0 total-w-us) (exact->inexact n-acc)))
-            (thresh-us (fl* 1.02 d.base-b1-us)))
-        (if d.mtp-canary?
-          (begin
-            (set! d.mtp-canary? #f)
-            (if (fl<= eff-us thresh-us)
-              (begin
-                (set! d.mtp-eff-us eff-us)
-                (set! d.mtp-obs-cnt 1))
-              (set! d.mtp-skip-rem 16)))
-          (let ((cnt (fx+ d.mtp-obs-cnt 1)))
-            (set! d.mtp-eff-us
-              (if (fx= d.mtp-obs-cnt 0) eff-us
-                (fl+ (fl* 0.75 d.mtp-eff-us) (fl* 0.25 eff-us))))
-            (set! d.mtp-obs-cnt cnt)
-            (when (and (fx>= cnt 4) (fl> d.mtp-eff-us thresh-us))
-              (set! d.mtp-skip-rem 16)))))))
+    (speculative-roi-gate-observe!
+      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal?))
   (void))
 
 ;; Continuous Bounded Logit-Space Repetition Damping:
@@ -489,11 +472,7 @@
     (set! d.escape-count 0)
     (set! d.escape-ood-exhausted? #f)
     (set! d.b1-cal? #f)
-    (set! d.mtp-eff-us 0.0)
-    (set! d.mtp-obs-cnt 0)
-    (set! d.mtp-canary? #f)
-    (set! d.mtp-skip-rem 0)
-    (set! d.mtp-roi-skips 0))
+    (speculative-roi-gate-reset! d.mtp-roi-gate))
   (void))
 
 ;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
@@ -966,7 +945,7 @@
         (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
         (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))
         (attractor-escapes . ,d.escape-count)
-        (mtp-roi-skips     . ,d.mtp-roi-skips)
+        (mtp-roi-skips     . ,(speculative-roi-gate-roi-skips d.mtp-roi-gate))
         (quotient         . ,(and (canonical-quotient-session? d.quotient-opt)
                                   (quotient-session-stats (:- d.quotient-opt canonical-quotient-session))))))))
 

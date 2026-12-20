@@ -41,6 +41,7 @@
                  wavefront-inram-min-verify-gg-batch
                  wavefront-inram-coal-aware-min-verify-gg-batch
                  wavefront-inram-zero-ulp-coal-ind-admissible?
+                 wavefront-inram-asymmetric-row-floors
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -572,51 +573,45 @@
            (ck     (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact)
                          ((fx>= res-floor-q16 52429) 'argmax-invariant)
                          (else 'bounded-kl)))
-           (fl-eff (bounded-kl-b1-effective-floor-q16 ck res-floor-q16))
-           (fl-root (single-cb-row-floor-q16 B 0 fl-eff res-floor-q16))
-           (fl-spec (single-cb-row-floor-q16 B 1 fl-eff res-floor-q16))
-           (kmin   (if (fx>= fl-eff 65536) K (ect-moe-shannon-k-min K fl-eff)))
            (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
            (coal?  (and (not sp?) tf
-                        (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
-           ;; Certificate-gated Wave-Union & 0-ULP lossless zero-shift coalesced indirect
-           ;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound` +
-           ;;  `shannon_dflash_right_censored_mle_marginal_obs_and_zero_ulp_tap_sound`):
-           ;;   - `BoundedKl` (`wave-union? = fl-eff < 52429`): route `B = 2..16` to coalesced
-           ;;     indirect (`mg_moe_ind_coalesce_b` + `zshift` Q4_0/Q4_K, `-25.6%` at `B=8`!).
-           ;;   - `ZeroUlpExact` / `ArgmaxInvariant` (`fl-eff >= 52429`): preserve 2-dispatch SRAM
-           ;;     indirect for sparse `B = 2..5` (zero singleton overhead), and route `B = 6..16`
-           ;;     onto lossless 0-ULP `zshift` coalesced indirect (eliminating the `93 ms` `B=8`
-           ;;     Grouped-GEMM padding cliff at 100% 0-ULP exactness!).
-           (wu?    (fx< fl-eff 52429))
-           (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
-                     coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
-           (use-coal-b? (and (not sp?) coal?
-                             (if wu?
-                               (and (fx>= B 2) (fx<= B 16))
-                               (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2)))))
-      (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
-        (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
-      (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)
-                           (>= (gpu-program-moe-tmp-bytes prog) need-b)))
-             (gg-ok?  (and tmp-ok? (%gg-all-layers-ready? gg lvec lay-idx-fn)))
-             (mode    (if use-coal-b?
-                        'indirect-1cb
-                        (wavefront-inram-strided-dispatch-mode #t B gg-ok? min-gb))))
-        (cond
-          ((eq? mode 'grouped-gemm-1cb)
-           (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))
-           (%submit-grouped-gemm-1cb!
-             c prog enc s gg lvec op-start op-end B pos0 lm? akb p-redk (get-bk-buf)
-             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
-          ((eq? mode 'indirect-1cb)
-           (%submit-indirect-1cb!
-             c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
-             lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
-             lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-             use-coal-b?))
-          (else #f))))))
+                        (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K))))
+      ;; Asymmetric Root-Exact + Speculative Wave-Union (`AsymmetricRootExactWaveUnionSafety.lean`):
+      ;; keeps `B=1` AND Row 0 of every `B>=2` wave strictly 0-ULP exact (`fl-root = 65536`),
+      ;; seeding all `K` exact experts for Zero-DRAM Free-Ride Mass Recovery on speculative rows
+      ;; `1..B-1` under `BoundedKl` (`fl-spec = 39322`, `wu? = #t`), while enforcing `65536/65536`
+      ;; across all rows under `ZeroUlpExact` (margin snaps & protected spans).
+      (let-values (((fl-root fl-spec wu?)
+                    (wavefront-inram-asymmetric-row-floors #t ck B res-floor-q16)))
+        (let* ((kmin   (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+               (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
+                         coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
+               (use-coal-b? (and (not sp?) coal?
+                                 (if wu?
+                                   (and (fx>= B 2) (fx<= B 16))
+                                   (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2)))))
+          (when (and (not use-coal-b?) (fx>= B min-gb) (> need-b (gpu-program-moe-tmp-bytes prog)))
+            (gpu-prog-ensure-moe-tmp-bytes! prog need-b))
+          (let* ((tmp-ok? (and (fx>= (gpu-program-moe-tmp-buf prog) 0)
+                               (>= (gpu-program-moe-tmp-bytes prog) need-b)))
+                 (gg-ok?  (and tmp-ok? (%gg-all-layers-ready? gg lvec lay-idx-fn)))
+                 (mode    (if use-coal-b?
+                            'indirect-1cb
+                            (wavefront-inram-strided-dispatch-mode #t B gg-ok? min-gb))))
+            (cond
+              ((eq? mode 'grouped-gemm-1cb)
+               (ensure-bk-buf! (fxmax 64 (fx+ (fx* B K) 16)))
+               (%submit-grouped-gemm-1cb!
+                 c prog enc s gg lvec op-start op-end B pos0 lm? akb p-redk (get-bk-buf)
+                 lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                 lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn))
+              ((eq? mode 'indirect-1cb)
+               (%submit-indirect-1cb!
+                 c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
+                 lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
+                 lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+                 use-coal-b?))
+              (else #f))))))))
 
 ;; Single-CB OOPP prefill inline MoE emitter (`AR-3`, `AR-9`):
 ;; Appends `+dev-disp-use-weights+` (once at layer 0) + 4 Grouped-GEMM MMA dispatches

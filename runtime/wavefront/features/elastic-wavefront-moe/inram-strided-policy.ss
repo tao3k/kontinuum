@@ -25,6 +25,8 @@
   wavefront-inram-coal-aware-min-verify-gg-batch
   wavefront-inram-zero-ulp-coal-ind-admissible?
   wavefront-inram-dflash-decode-cert-rank
+  wavefront-inram-asymmetric-row-floors
+  wavefront-inram-dflash-asymmetric-floor-rank
   wavefront-gqa-vgrp-admissible?
   wavefront-dual-bucket-coal-meta-words
   wavefront-inram-strided-dispatch-mode
@@ -127,6 +129,59 @@
        (dflash-active? : :boolean)
        (base-rank : :fixnum)) => :fixnum
   (if (and inram-strided? dflash-active?) 2 base-rank))
+
+;; Pure Lean-bound Asymmetric Root-Exact + Speculative Wave-Union Row Floors
+;; (`AsymmetricRootExactWaveUnionSafety.lean`):
+;;   - `ZeroUlpExact`: strictly `65536` on BOTH root and speculative rows (immune to stale floor).
+;;   - In-RAM Strided: `B = 1` AND Row 0 of every `B >= 2` wave are ALWAYS `65536` (100% 0-ULP
+;;     exact committed anchor + seeds all `K` exact experts for Zero-DRAM Free-Ride Mass Recovery);
+;;     speculative rows `1..B-1` (`2 <= B <= 16`) use `fl-spec` (`39322` under `BoundedKl`).
+;;   - Over-RAM: preserves exact symmetric legacy floors.
+;; Returns `(values fl-root fl-spec wave-union?)`.
+(def (wavefront-inram-asymmetric-row-floors
+       (inram-strided? : :boolean)
+       (cert-kind : :symbol)
+       (B : :fixnum)
+       (raw-floor-q16 : :fixnum))
+  (let* ((fl-eff (cond
+                   ((eq? cert-kind 'zero-ulp-exact) 65536)
+                   ((eq? cert-kind 'argmax-invariant) (fxmax 52429 (fxmin 65536 raw-floor-q16)))
+                   ((eq? cert-kind 'bounded-kl) 39322)
+                   (else (fxmax 39322 (fxmin 65536 raw-floor-q16)))))
+         (clamp  (lambda (v)
+                   (cond ((fx>= v 65536) 65536)
+                         ((fx<= v 39322) 39322)
+                         (else v)))))
+    (cond
+      ((eq? cert-kind 'zero-ulp-exact)
+       (values 65536 65536 #f))
+      ((not inram-strided?)
+       (let ((fr (if (fx> B 16) 65536 (clamp fl-eff)))
+             (fs (if (fx> B 16) 65536 (clamp raw-floor-q16))))
+         (values fr fs (fx< fl-eff 52429))))
+      ((or (fx<= B 1) (fx> B 16))
+       (values 65536 65536 #f))
+      (else
+       (let ((fs (clamp fl-eff)))
+         (values 65536 fs (fx< fs 52429)))))))
+
+;; Pure Lean-bound Asymmetric In-RAM + DFlash Decode Floor Rank
+;; (`AsymmetricRootExactWaveUnionSafety.lean`):
+;; never weakens an explicit caller `ZeroUlpExact` floor (`>= 2`); when In-RAM Strided,
+;; DFlash, and Dual-Bucket Coalesced MoE are all active, allows `EntropyCertificateBridge.`
+;; to relax calm speculative waves to `BoundedKl` (`0`, with Row 0 and `B=1` kept 0-ULP exact!)
+;; while still snapping BOTH rows to `ZeroUlpExact` (`2`) on margin spikes & protected spans.
+(def (wavefront-inram-dflash-asymmetric-floor-rank
+       (inram-strided? : :boolean)
+       (dflash-active? : :boolean)
+       (coal-ready? : :boolean)
+       (caller-floor-rank : :fixnum)
+       (base-rank : :fixnum)) => :fixnum
+  (cond
+    ((fx>= caller-floor-rank 2) 2)
+    ((and inram-strided? dflash-active? coal-ready?) 0)
+    ((and inram-strided? dflash-active?) 2)
+    (else base-rank)))
 
 ;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) occupancy floor
 ;; (`gqaVgrpOccupancyAdmissible` in Section 13): requires `B >= 5` AND `gsize >= 4`
