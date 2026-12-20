@@ -86,6 +86,7 @@
                  shannon-bpat-safe-collapse-width)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-tape-state
+                 graph-tape-encoder-post-op-hook
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  current-oopp-prefill-deadline-ms oopp-prefill-enabled? oopp-prewarm-psos!)
@@ -425,7 +426,21 @@
                                          full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
                                          gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
                                          pruner-enabled?: #t
-                                         fast-warm?: #f)))))))))
+                                         fast-warm?: #f)
+                                  ;; On post-hook re-closure (after DFlash attached `post-op-hook` and bumped
+                                  ;; `tape-rev`), close `pre-wired-inram-strided-ctx` `ind-cache` for `B=1`
+                                  ;; at the final `tape-rev` (~20ms) so Turn-1 decode starts at ~100% hit rate.
+                                  (when (and (graph-tape-encoder-post-op-hook tenc0)
+                                             (fx= (full-rt-worker-ctx-live-kv-len st) 0))
+                                    (dynamic-wind void
+                                      (lambda ()
+                                        (gpu-prog-run-step! prog0 tenc0 4 0.0 0 (make-u32vector 4 0) #f))
+                                      (lambda ()
+                                        (model-session-reset! rt0)
+                                        (set! (graph-tape-encoder-cache-hits tenc0) 0)
+                                        (set! (graph-tape-encoder-cache-misses tenc0) 0)
+                                        (set! (full-rt-worker-ctx-live-kv-rev st) '())
+                                        (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))))))
                     ;; Phase 2b: Adaptive swap-free GPU warm-prime / bounded Over-RAM Fisher Hot-Core hydrate
                     (lambda ()
                       (let ((ph-yield? #f))
@@ -447,10 +462,12 @@
                                        (let ((oopp-on? (and (oopp-prefill-enabled?) #t)))
                                          (step-fn (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
                                            (let-values (((pplan _dfp2) (full-rt-resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
-                                             (when (idwr-plan-oopp-compile-only-prewarm? pplan)
+                                             (when (or oopp-on? (idwr-plan-oopp-compile-only-prewarm? pplan))
                                                (oopp-prewarm-psos! prog))
                                              (let* ((tenc-w (make-metal-tape-encoder prog))
-                                                    (pb     (idwr-plan-effective-warm-prime-batch pplan))
+                                                    (pb     (%feat silence-warm effective-inram-prime-batch
+                                                                   (idwr-plan-effective-warm-prime-batch pplan)
+                                                                   prs oopp-on?))
                                                     (ptoks  (make-s32vector pb 1)))
                                                (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                                  (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 2048 vs))))))

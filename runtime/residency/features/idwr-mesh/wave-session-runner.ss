@@ -48,13 +48,14 @@
                  pre-wired-slab-layer-up-stride
                  pre-wired-slab-layer-dn-stride)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
-                 DFlashDrafterPolicy.
-                 stability-loop-evidence-sound?)
+                 DFlashDrafterPolicy.)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         (only-in "./runtime-module-graph.ss"
                  active-idwr-bpat-wave-solver
                  adaptive-os-floor-mib)
+        (only-in "./turn-stability-stepper.ss"
+                 full-rt-step-decode-wave-stability!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
@@ -65,7 +66,6 @@
                  dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
                  dflash-engine-reset! dflash-engine-clear-telemetry! dflash-engine-rollback-ctx!
                  dflash-engine-propose-tree!
-                 dflash-engine-veto-periodic-loop! dflash-engine-sample-tap-hamming-dist!
                  dflash-engine-stats)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
                  emmu-shortlist-build-ranked-core)
@@ -759,193 +759,20 @@
                   (when ((.@ jl trace-jit?) tjb-opt)
                     ((.@ jl trace-jit-flush-tail!) tjb-opt))
                   (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
-                ;; `ADS-DF-1` + `ADS-DF-2` + `ADS-DF-3` + `ADS-DF-4` (Pre-Egress Stability Ordering):
-                ;; Evaluate `Runtime.DynamicalStability` + zero-sync shared residual tap observer
-                ;; STRICTLY BEFORE `emit-token!` / `flush-wave!` so a periodic DFlash block
-                ;; NEVER leaks past `tCommitted`, never inflates `emp-p-ewma`, and always
-                ;; aligns `(kvPos, gdnEpoch, dflashBase + dflashCtx)`.
-                (let-values (((eff-n stop-by-stability?)
-                              (if (not stab)
-                                (values n-acc #f)
-                                (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
-                                       (sad-tk0 ((.@ cjkf early-saddle-tokens) cobs))
-                                       (par-tk  ((.@ cjkf paragraph-loop-tokens) cobs))
-                                       (sad-tk  (if (pair? sad-tk0) sad-tk0 par-tk))
-                                       (sad?   (pair? sad-tk))
-                                       (per?   (or ((.@ cjkf verdict-any-periodic?) verd) sad?))
-                                       (hard?  ((.@ cjkf verdict-hard-stop?) verd))
-                                       (uniq16 ((.@ cjkf verdict-uniq16) verd))
-                                       (sper0  ((.@ cjkf verdict-sustained-periods) verd))
-                                       (exh?   (%full-rt-sensor-info-exhausted? c4-opt))
-                                       (tap-d  (if (dflash-block-engine? df)
-                                                 (dflash-engine-sample-tap-hamming-dist! df per?)
-                                                 -1))
-                                       (fresh? (fx>= tap-d 0))
-                                       (d-obs  (cond (fresh? tap-d)
-                                                     (per? 0)
-                                                     (else 64)))
-                                       ;; `ADS-DF-4b` + `ADS-SPEC-1` + `SB-34b`: Healthy diverse CJK/EN prose
-                                       ;; (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
-                                       (rec?   (or sad?
-                                                   (stability-loop-evidence-sound?
-                                                     per? fresh? exh? d-obs 6 uniq16 6)))
-                                       ;; Step top-level 4-stratum Reasoning Causal Anti-Collapse Governor
-                                       ;; (temporal-causality + evidence + lineage + evolution, 0 extra GPU waves).
-                                       (att-tk (if (pair? sad-tk) (car sad-tk)
-                                                 (if (fx> n-acc 0) (s32vector-ref acc 0) -1)))
-                                       ;; Feed live silicon `LogitEntropySensor` margin into Two-Tier POO adaptive delta.
-                                       (sil-mm (if (logit-entropy-sensor? sens)
-                                                 (let* ((st (logit-entropy-sensor-stats sens))
-                                                        (p  (and (pair? st) (assq 'last-wave-min-margin st))))
-                                                   (if (and p (real? (cdr p))) (exact->inexact (cdr p)) -1.0))
-                                                 -1.0))
-                                       (cur-kv (:- (gpu-prog-pos prog) :fixnum))
-                                       ;; Live unbuffered SSE streams CANNOT rewind already-emitted tokens
-                                       ;; without duplicating streamed text; KV rollback stays scoped strictly
-                                       ;; to un-emitted speculative drafts (`n-acc - cap-n`) before `emit-token!`.
-                                       (can-ex? #f)
-                                       (cverd  (and cgov ((.@ cac step-wave!) cgov (or per? rec?) hard? uniq16 att-tk
-                                                          silicon-min-margin: sil-mm
-                                                          cur-kv-pos: cur-kv
-                                                          can-excise?: can-ex?)))
-                                       (c-stag?  (and cverd ((.@ cac verdict-stagnant?) cverd)))
-                                       (c-skel?  (and cverd ((.@ cac verdict-skeleton-loop?) cverd)))
-                                       (c-close? (and cverd ((.@ cac verdict-close-think?) cverd)))
-                                       (c-hstop? (and cverd ((.@ cac verdict-unrecoverable-stop?) cverd)))
-                                       (c-exc-p  (if cverd ((.@ cac verdict-excise-to-pos) cverd) -1))
-                                       (c-delta  (if cverd ((.@ cac verdict-damping-delta) cverd) 14.0))
-                                       (c-dtoks  (if cverd ((.@ cac verdict-active-damped-toks) cverd) '()))
-                                       (c-sub    (if cverd ((.@ cac verdict-subspace-ban-toks) cverd) '()))
-                                       (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
-                                       (_pub-cs  (when (and cgov (fx= (fxand waves 7) 0))
-                                                   (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
-                                       (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
-                                       (spec0  (fxmax 0 (fx- n-acc 1)))
-                                       (esc-n0 esc-used)
-                                       ;; Feed phase-governor only on sustained un-rehabilitated stalls so
-                                       ;; transient abliterated-well escapes never burn lifetime max_escapes=8
-                                       ;; and truncate healthy multi-paragraph responses at 1-2 lines.
-                                       (sustained-rec? (or hard? c-hstop? (and (or rec? c-skel?) (fx>= c-stalls 2))))
-                                       ;; Inside `<think>`, sustained loops transition to Answer via `close-think-tok`
-                                       ;; rather than tripping turn-level stability halt (`stab.stopped?`).
-                                       (sper-ev (if (or c-hstop? (and hard? (not in-think?) (fx>= c-stalls 3)))
-                                                  (fxmax 3 sper0)
-                                                  (if sustained-rec? 1 0)))
-                                       (ev     ((.@ ds make-evidence)
-                                                #f                  ;; legal-close?
-                                                #f                  ;; eos-hazard-active?
-                                                exh?                ;; innovation-exhausted?
-                                                sustained-rec?      ;; centered-recurrence?
-                                                prog?               ;; ast-cursor-advanced?
-                                                sper-ev             ;; sustained-loop-periods
-                                                emitted             ;; recurrence-origin
-                                                #t))                ;; has-matching-gdn-snap?
-                                       (rcpt   ((.@ ds step-wave!)
-                                                stab ev
-                                                d-obs: d-obs
-                                                periodic-draft-span?: (or per? c-skel?)
-                                                raw-draft-len: spec0))
-                                       (reg    ((.@ ds receipt-regime) rcpt))
-                                       (esc?   (or per? rec? c-skel? c-stag?
-                                                   (eq? reg 'rollback-excise-and-ban)
-                                                   (eq? reg 'forward-span-mask-and-ban)))
-                                       ;; Halt ONLY on verified unrecoverable causal collapse (zero novel clauses
-                                       ;; across >= 5 consecutive hard stalls + high conformal risk), never on
-                                       ;; single-wave OOD/margin spikes or recoverable transient escapes.
-                                       (stop?  (if cgov
-                                                 c-hstop?
-                                                 (or (eq? reg 'clean-stop-graceful)
-                                                     (eq? reg 'clean-stop-with-closure)
-                                                     (and hard? (not esc?)))))
-                                       (veto?  (or per? c-skel? stop? esc?))
-                                       (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc)))
-                                  (when (and veto? (fx> (fx- n-acc cap-n) 0))
-                                    ;; Rewind observer in lockstep with KV/DFlash so dropped tokens never cascade.
-                                    ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
-                                  ;; Hard escape directive runs ONLY on confirmed stagnation (`esc?`),
-                                  ;; NEVER on gentle `'pre-collapse-tendency` suffix echoes (`not esc?`),
-                                  ;; which route cleanly to soft proportional damping (`pb-set-soft-ban-toks!`).
-                                  (if esc?
-                                    (let* ((base-ban (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
-                                           (ng-esc   ((.@ cjkf ngram-breaker-tokens) cobs))
-                                           (b1       (if (pair? ng-esc) (append base-ban ng-esc) base-ban))
-                                           (b2       (if (pair? c-dtoks) (append b1 c-dtoks) b1))
-                                           ;; Merge exact suffix-echo tokens (strictly excluding EOS & close-think).
-                                           (b3       (if (pair? c-sub)
-                                                       (let filt ((xs c-sub) (acc-b b2))
-                                                         (if (null? xs)
-                                                           acc-b
-                                                           (let ((tk (car xs)))
-                                                             (if (or (memv tk eos-ids)
-                                                                     (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
-                                                                     (memv tk acc-b))
-                                                               (filt (cdr xs) acc-b)
-                                                               (filt (cdr xs) (cons tk acc-b))))))
-                                                       b2))
-                                           (ban-l    b3)
-                                           (eff-ttl  (if (pair? c-sub)
-                                                       ((.@ cac policy-subspace-ttl))
-                                                       1))
-                                           (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
-                                           ;; Inside thinking, let adaptive basin repulsion escape first; only force
-                                           ;; closing delimiter when Reasoning conformal risk confirms sustained think loop.
-                                           (ftok     (if (and in-think?
-                                                              (or c-close? (fx>= c-stalls 3))
-                                                              (fx>= close-think-tok 0)
-                                                              (not (memv close-think-tok ban-l)))
-                                                       close-think-tok
-                                                       -1)))
-                                      (set! esc-used (fx+ esc-n0 1))
-                                      (when (fx>= ftok 0)
-                                        (set! forced-closed? #t))
-                                      ;; Adaptive basin-depth continuous repulsion (`delta` up to 14.0 nats, non-EOS safe).
-                                      ((.@ jl pb-set-escape-directive!) ws ban-l eff-ttl ftok eff-d))
-                                    ;; Proactive 4-gram induction-head + horizon ring + pre-collapse suffix-echo
-                                    ;; soft repulsion (strictly excluding EOS & close-think; ZERO on healthy prose).
-                                    (begin
-                                      (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
-                                      (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
-                                             (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
-                                             (s0     (cond ((null? hr-ban) ng-ban)
-                                                           ((null? ng-ban) hr-ban)
-                                                           (else (append ng-ban hr-ban))))
-                                             (s1     (if (pair? c-sub)
-                                                       (let filt ((xs c-sub) (acc-b s0))
-                                                         (if (null? xs)
-                                                           acc-b
-                                                           (let ((tk (car xs)))
-                                                             (if (or (memv tk eos-ids)
-                                                                     (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
-                                                                     (memv tk acc-b))
-                                                               (filt (cdr xs) acc-b)
-                                                               (filt (cdr xs) (cons tk acc-b))))))
-                                                       s0))
-                                             (all-sb (if (pair? c-dtoks) (append c-dtoks s1) s1))
-                                             (s-del  (if (pair? s0)
-                                                       (flmax 7.5 c-delta)
-                                                       c-delta)))
-                                        (when (and (pair? all-sb) (fl> s-del 0.0))
-                                          ((.@ jl pb-set-soft-ban-toks!) ws all-sb s-del)))))
-                                  (when (fx> cap-n 1)
-                                    ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
-                                  (when (or veto? (fx>= c-exc-p 0))
-                                    (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
-                                           (drop  (fx- n-acc cap-n))
-                                           (tgt-p (cond
-                                                    ;; Clean-history KV excise: rewind looping tail before corruption!
-                                                    ((and (fx>= c-exc-p 0)
-                                                          (not (gpu-prog-has-recurrent? prog))
-                                                          (fx< c-exc-p cur-p))
-                                                     (gpu-prog-set-pos! prog c-exc-p)
-                                                     c-exc-p)
-                                                    ((and (fx> drop 0) (not (gpu-prog-has-recurrent? prog)))
-                                                     (let ((np (fxmax 0 (fx- cur-p drop))))
-                                                       (gpu-prog-set-pos! prog np)
-                                                       np))
-                                                    (else cur-p))))
-                                      (when (dflash-block-engine? df)
-                                        (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
-                                  (values cap-n stop?)))))
+                ;; Pre-Egress Stability Ordering (`turn-stability-stepper.ss`):
+                ;; Evaluate `Runtime.DynamicalStability` + `CjkLoopObserver` +
+                ;; `ReasoningCausalAntiCollapse` + strided residual tap observer
+                ;; STRICTLY BEFORE `emit-token!` / `flush-wave!`.
+                (let-values (((eff-n stop-by-stability? next-esc next-fc)
+                              (full-rt-step-decode-wave-stability!
+                                prog ws df sens stab cobs hring cgov
+                                jl ds cjkf cac
+                                acc n-acc emitted waves
+                                in-think? close-think-tok eos-ids
+                                esc-used forced-closed?
+                                (lambda () (%full-rt-sensor-info-exhausted? c4-opt)))))
+                  (set! esc-used next-esc)
+                  (set! forced-closed? next-fc)
                   (let ((ts1 (%now-ms)))
                     (set! stab-ms (fl+ stab-ms (flmax 0.0 (fl- ts1 ts0))))
                     (let* ((spec-n  (fxmax 0 (fx- eff-n 1)))

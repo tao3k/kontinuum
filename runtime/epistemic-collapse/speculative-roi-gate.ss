@@ -31,6 +31,7 @@
   InramDflashSpeculativeRoiPolicy.
   SuffixSpeculativeRoiPolicy.
   speculative-roi-policy-valid?
+  speculative-roi-catastrophic-loss-fast-exit?
   speculative-roi-gate-renewal-reward-cost
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
@@ -109,6 +110,20 @@
        (sum-time : :flonum)
        (sum-toks : :flonum)) => :flonum
   (fl/ (flmax 1e-3 sum-time) (flmax 1.0 sum-toks)))
+
+;; Pure Lean-bound Catastrophic-Loss Fast-Exit (`shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound`):
+;; Mild losses (`<= 1.75x` break-even) preserve the full `min-obs` smoothing window,
+;; while catastrophic Over-RAM misses (`> 1.75x` break-even, e.g. `2.68x` on 35B MTP)
+;; exit at `obs-cnt >= 2` with `2x` initial backoff instead of bleeding `min-obs` full waves.
+(def (speculative-roi-catastrophic-loss-fast-exit?
+       (obs-cnt : :fixnum)
+       (min-obs : :fixnum)
+       (time-ewma : :flonum)
+       (toks-ewma : :flonum)
+       (thr-cost : :flonum)) => :boolean
+  (and (fx>= obs-cnt 2)
+       (fx< obs-cnt min-obs)
+       (fl> time-ewma (fl* 1.75 (fl* thr-cost (flmax 1.0 toks-ewma))))))
 
 ;; mode: 0 = active, 1 = canary, 2 = probe/probation
 (defstruct speculative-roi-gate
@@ -301,8 +316,14 @@
              (set! s.toks-ewma ke1)
              (set! s.eff-us    eff1)
              (set! s.obs-cnt   cnt1)
-             (when (and (fx>= cnt1 s.min-obs) (fl> te1 (fl* thr ke1)))
-               (set! s.backoff-cur s.min-backoff)
-               (set! s.skip-rem s.min-backoff)
-               (set! s.mode 0))))))))
+             (cond
+               ((and (fx>= cnt1 s.min-obs) (fl> te1 (fl* thr ke1)))
+                (set! s.backoff-cur s.min-backoff)
+                (set! s.skip-rem s.min-backoff)
+                (set! s.mode 0))
+               ((speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr)
+                (let ((fast-bk (fxmin s.max-backoff (fxmax s.min-backoff (fx* s.min-backoff 2)))))
+                  (set! s.backoff-cur fast-bk)
+                  (set! s.skip-rem fast-bk)
+                  (set! s.mode 0))))))))))
   (void))

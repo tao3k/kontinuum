@@ -35,6 +35,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var fourStratumWorkingSetViolations: int
   var overramModeBAndBpatInputsViolations: int
   var postHookReclosureAndZeroForkViolations: int
+  var catastrophicRoiStridedTapPrimeViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -59,6 +60,7 @@ module shannon_syntactic_roofline_refutation_spec {
     fourStratumWorkingSetViolations' = 0,
     overramModeBAndBpatInputsViolations' = 0,
     postHookReclosureAndZeroForkViolations' = 0,
+    catastrophicRoiStridedTapPrimeViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -115,6 +117,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -156,6 +159,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -193,6 +197,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -239,6 +244,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -289,6 +295,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -334,6 +341,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -384,6 +392,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -443,6 +452,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -485,6 +495,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -539,6 +550,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -593,6 +605,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -655,6 +668,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -712,6 +726,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -759,6 +774,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -810,6 +826,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -860,6 +877,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -921,6 +939,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -980,6 +999,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -1043,6 +1063,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -1104,6 +1125,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = if (bad) fourStratumWorkingSetViolations + 1 else fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -1166,6 +1188,7 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = if (bad) overramModeBAndBpatInputsViolations + 1 else overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -1220,6 +1243,67 @@ module shannon_syntactic_roofline_refutation_spec {
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = if (bad) postHookReclosureAndZeroForkViolations + 1 else postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+    }
+  }
+
+  // Action 23: Catastrophic Over-RAM ROI fast-exit, strided healthy-wave tap observer,
+  // compile-only OOPP warm-prime cap, and zero-wall-clock stream timeout guard.
+  action checkCatastrophicRoiStridedTapAndOoppCompilePrime = {
+    nondet obsCnt = oneOf(Set(1, 2, 3, 4))
+    nondet timeEwma = oneOf(Set(120000, 170000, 417000))
+    nondet toksEwma = oneOf(Set(1, 3))
+    nondet thrCost = oneOf(Set(45900, 106000))
+    nondet periodic = oneOf(Set(false, true))
+    nondet emaInit = oneOf(Set(false, true))
+    nondet waveIdx = oneOf(Set(0, 1, 3, 7, 8, 16))
+    nondet planPb = oneOf(Set(8, 16, 320))
+    nondet pressLvl = oneOf(Set(0, 1, 2))
+    nondet ooppPre = oneOf(Set(false, true))
+    nondet hasTmo = oneOf(Set(false, true))
+    nondet elapsed = oneOf(Set(1000, 6000, 10000))
+
+    val fastExit = (obsCnt >= 2) and (obsCnt < 4) and (timeEwma * 100 > 175 * thrCost * toksEwma)
+    val catOk = not ((obsCnt == 2) and (timeEwma == 417000) and (toksEwma == 1) and (thrCost == 106000) and not(fastExit))
+    val mildOk = not ((obsCnt == 2) and (timeEwma == 170000) and (toksEwma == 3) and (thrCost == 45900) and fastExit)
+    val jitterOk = not ((obsCnt == 1) and fastExit)
+
+    val tapAdm = periodic or not(emaInit) or ((waveIdx % 8) == 0)
+    val tapPerOk = not(periodic) or tapAdm
+    val tapInitOk = emaInit or tapAdm
+    val tapSkipOk = not (not(periodic) and emaInit and (waveIdx == 3) and tapAdm)
+
+    val effPb = if (ooppPre or (pressLvl >= 1)) (if (planPb <= 16) planPb else 16) else planPb
+    val primeCapOk = not(ooppPre or (pressLvl >= 1)) or (effPb <= 16)
+
+    val tmoFired = hasTmo and (elapsed > 5000)
+    val zeroTmoOk = hasTmo or not(tmoFired)
+
+    val bad = not (catOk and mildOk and jitterOk and tapPerOk and tapInitOk and tapSkipOk and primeCapOk and zeroTmoOk)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = if (bad) catastrophicRoiStridedTapPrimeViolations + 1 else catastrophicRoiStridedTapPrimeViolations,
     }
   }
 
@@ -1246,6 +1330,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkFourStratumWorkingSetFisherPoolAndPhase2Order,
     checkScaleInvariantBpatCheckpointedModeBAndOverramCalib,
     checkPostHookTapeReclosureZeroDecodeForkAndSplitIndUnlock,
+    checkCatastrophicRoiStridedTapAndOoppCompilePrime,
   }
 
   val invAll =
@@ -1270,5 +1355,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (silenceWarmPreemptionViolations == 0) and
     (fourStratumWorkingSetViolations == 0) and
     (overramModeBAndBpatInputsViolations == 0) and
-    (postHookReclosureAndZeroForkViolations == 0)
+    (postHookReclosureAndZeroForkViolations == 0) and
+    (catastrophicRoiStridedTapPrimeViolations == 0)
 }

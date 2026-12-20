@@ -33,7 +33,7 @@
         dflash-engine-create dflash-engine-load-safetensors! dflash-engine-set-frspec-shortlist! dflash-engine-refresh-frspec!
         dflash-engine-install-tap-hook! dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
-        dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
+        dflash-engine-sample-tap-hamming-dist! dflash-tap-hamming-sample-admissible? dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
         dflash-engine-roi-admit? dflash-engine-roi-observe! dflash-engine-reset-roi-gate!
         dflash-renewal-reward-ms-per-tok
         dflash-warm-splitk-ctx
@@ -952,20 +952,40 @@
       (dflash-engine-rollback-ctx! eng target-pos)))
   (void))
 
-;; Zero-extra-wave, zero-CPU-sync 64-dim centered residual phase-space recurrence observer (`ADS-DF-4b`).
-(def (dflash-engine-sample-tap-hamming-dist! (eng : dflash-block-engine) (freeze-ema? : :boolean := #f)) => :fixnum
+;; Pure Lean-bound Strided Healthy-Wave Tap Observer (`shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound`):
+;; ALWAYS samples immediately when `periodic? = #t` (zero-delay recurrence check) or `not ema-init?` (wave-0 EMA init);
+;; on healthy waves (`periodic? = #f` and `ema-init? = #t`), strides GPU D2H readbacks by `stride` (default 8 -> -87.5% stalls).
+(def (dflash-tap-hamming-sample-admissible?
+       (periodic? : :boolean)
+       (ema-init? : :boolean)
+       (wave-idx : :fixnum)
+       (stride : :fixnum := 8)) => :boolean
+  (or periodic?
+      (not ema-init?)
+      (fx< wave-idx 0)
+      (fx= (fxmodulo wave-idx (fxmax 1 stride)) 0)))
+
+;; Zero-extra-wave, strided healthy-wave 64-dim centered residual phase-space recurrence observer (`ADS-DF-4b`).
+(def (dflash-engine-sample-tap-hamming-dist!
+       (eng : dflash-block-engine)
+       (freeze-ema? : :boolean := #f)
+       wave-idx: (wave-idx : :fixnum := -1)
+       stride: (stride : :fixnum := 8)) => :fixnum
   (using (e eng :- dflash-block-engine)
-    (when (and freeze-ema? (fx>= e.pending-ground-tk 0))
-      (%dflash-drain-pending-ground! e))
-    (let ((bid (cond ((and e.real-mtap? (fx>= e.ctx-h-bid 0)) e.ctx-h-bid) ((fx>= e.tap-hi-bid 0) e.tap-hi-bid) (else -1))))
-      (if (or (not e.has-weights?) (not e.tap-valid?) (fx< bid 0) (fx< e.H 64)
-              (fx>= e.pending-ground-tk 0)
-              (not (dflash-tap-sample-fresh? e.tap-write-epoch e.tap-sampled-epoch)))
-        -1
-        (let ((d (begin (set! e.tap-sampled-epoch e.tap-write-epoch)
-                        (dflash-sample-tap-hamming-64! e.prog bid e.tap-cur64 e.tap-ema64 e.tap-prev-sign64 e.tap-ema-init? freeze-ema?))))
-          (unless e.tap-ema-init? (set! e.tap-ema-init? #t))
-          d)))))
+    (if (not (dflash-tap-hamming-sample-admissible? freeze-ema? e.tap-ema-init? wave-idx stride))
+      -1
+      (begin
+        (when (and freeze-ema? (fx>= e.pending-ground-tk 0))
+          (%dflash-drain-pending-ground! e))
+        (let ((bid (cond ((and e.real-mtap? (fx>= e.ctx-h-bid 0)) e.ctx-h-bid) ((fx>= e.tap-hi-bid 0) e.tap-hi-bid) (else -1))))
+          (if (or (not e.has-weights?) (not e.tap-valid?) (fx< bid 0) (fx< e.H 64)
+                  (fx>= e.pending-ground-tk 0)
+                  (not (dflash-tap-sample-fresh? e.tap-write-epoch e.tap-sampled-epoch)))
+            -1
+            (let ((d (begin (set! e.tap-sampled-epoch e.tap-write-epoch)
+                            (dflash-sample-tap-hamming-64! e.prog bid e.tap-cur64 e.tap-ema64 e.tap-prev-sign64 e.tap-ema-init? freeze-ema?))))
+              (unless e.tap-ema-init? (set! e.tap-ema-init? #t))
+              d)))))))
 
 ;; Shared single-CB parallel block-diffusion forward pass (`B_d in {4, 8, 16}` -> `<= 256 B` readback).
 ;; Uses zero-allocation cached diffusion tape keyed by `(bd, attn-regime-bucket, lm-mode)`

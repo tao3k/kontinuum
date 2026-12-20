@@ -1052,7 +1052,7 @@ def run_turn(
                 )
                 active_resp = resp
                 for ev in resp:
-                    if first_tok_t is None and (time.perf_counter() - t0) > stream_timeout:
+                    if first_tok_t is None and stream_timeout is not None and (time.perf_counter() - t0) > stream_timeout:
                         raise TimeoutError(
                             f"TTFT/prefill exceeded {stream_timeout:.2f}s timeout (abnormal prefill stall)"
                         )
@@ -1102,7 +1102,7 @@ def run_turn(
             )
             active_resp = resp
             for ev in resp:
-                if first_tok_t is None and (time.perf_counter() - t0) > stream_timeout:
+                if first_tok_t is None and stream_timeout is not None and (time.perf_counter() - t0) > stream_timeout:
                     raise TimeoutError(
                         f"TTFT/prefill exceeded {stream_timeout:.2f}s timeout (abnormal prefill stall)"
                     )

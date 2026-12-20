@@ -40,6 +40,7 @@
   silence-warm-overram-calib-tokens
   silence-warm-overram-fallback-prime-needed?
   silence-warm-post-hook-reclosure-needed?
+  silence-warm-effective-inram-prime-batch
   silence-warm-execute-phases!
   (struct-out silence-warm-controller)
   create-silence-warm-controller
@@ -153,6 +154,23 @@
        (fx>= rev-after-tapes 0)
        (fx>= rev-after-hook 0)
        (not (fx= rev-after-hook rev-after-tapes))))
+
+;; Pure Lean-bound Compile-Only OOPP Prime Cap
+;; (`shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound`):
+;; Once `oopp-prewarm-psos!` compiles all OOPP kernels (`oopp-psos-prewarmed? = #t`)
+;; or host memory pressure is active (`pressure-lvl >= 1`), cap live In-RAM warm-prime
+;; to `min(plan-pb, max(8, cap-pb))` (`<= 16`), eliminating `320`-token 128-expert
+;; cold-SSD page-fault bursts (`7.35s` + `p=1`) while keeping all Metal pipelines warm.
+(def (silence-warm-effective-inram-prime-batch
+       (plan-pb : :fixnum)
+       (pressure-lvl : :fixnum)
+       (oopp-psos-prewarmed? : :boolean)
+       (cap-pb : :fixnum := 16)) => :fixnum
+  (let ((pb  (fxmax 1 plan-pb))
+        (cap (fxmax 8 cap-pb)))
+    (if (or oopp-psos-prewarmed? (fx>= pressure-lvl 1))
+      (fxmin pb cap)
+      pb)))
 
 ;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
 (defstruct silence-warm-controller

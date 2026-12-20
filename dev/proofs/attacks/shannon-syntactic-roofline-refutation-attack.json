@@ -423,6 +423,30 @@
       "category": "concurrent-poo-slot-materialization",
       "theorem": "shannon_post_hook_tape_reclosure_zero_decode_fork_and_split_ind_unlock_sound",
       "description": "Returning unforced POO instances from make-remote-moe-worker-client allowed concurrent coordinator threads to race on lazy slot initialization ('object changed during slot computation'); eagerly materializing via (force-object ...) matches make-full-rt-direct-host and prevents concurrent slot races."
+    },
+    {
+      "id": "SHANNON-OVERRAM-MTP-CATASTROPHIC-LOSS-DRAIN-71",
+      "category": "catastrophic-speculative-roi-fast-exit",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Qwen4-35B silicon: Over-RAM MTP spec waves ran at 417.4 ms/wave (1.50 tok/wave = 278 ms/tok = 2.68x slower than b1 = 104 ms/tok), burning 3,339 ms (27.5% of total decode time) because OverramMtpSpeculativeRoiPolicy forced min-obs = 4 full waves before entering a 16-wave cooldown. Adding catastrophic-loss fast-exit (> 1.75x break-even at obs >= 2 -> 2x backoff) halts catastrophic drains immediately while preserving full min-obs smoothing for mild losses (<= 1.75x)."
+    },
+    {
+      "id": "SHANNON-HEALTHY-WAVE-SYNC-TAP-READBACK-STALL-72",
+      "category": "strided-healthy-wave-tap-observer",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: calling dflash-engine-sample-tap-hamming-dist! -> gpu-prog-read-f32! on every healthy wave (per? = #f, ema-init? = #t) forced synchronous Metal D2H readbacks (44-51 ms/turn) even though stability-loop-evidence-sound? unconditionally returns #f when per? = #f. Striding healthy-wave EMA refreshes by 8 while remaining 100% zero-delay whenever per? = #t or ema-init? = #f cuts healthy D2H readbacks by 87.5%."
+    },
+    {
+      "id": "SHANNON-INRAM-320TOK-COLD-SSD-PRIME-BURST-73",
+      "category": "compile-only-oopp-warm-prime-cap",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: running a 320-token live warm-prime solely to warm OOPP PSOs faulted all 128/128 routed experts (14.4 GB) off cold SSD during Phase-2b (prime = 7,354 ms, 49% of total warm time) and pushed macOS into p=1 memory pressure before Turn 1. Running compile-only oopp-prewarm-psos! (< 10 ms) and capping live prime to <= 16 tokens eliminates the 7.35s cold-SSD burst while preserving full OOPP PSO closure."
+    },
+    {
+      "id": "SHANNON-NONE-STREAM-TIMEOUT-TYPEERROR-74",
+      "category": "zero-wall-clock-stream-timeout-safety",
+      "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
+      "description": "Observed directly on live chat_bench.py --preset gemma4-26b: comparing (time.perf_counter() - t0) > stream_timeout without guarding stream_timeout is not None raised TypeError on the first SSE chunk whenever default zero-wall-clock-abort returned stream_timeout = None. Guarding stream_timeout is not None restores clean streaming under default zero-abort policy."
     }
   ]
 }

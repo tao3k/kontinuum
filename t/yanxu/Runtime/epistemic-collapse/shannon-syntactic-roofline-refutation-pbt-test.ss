@@ -16,6 +16,13 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
+                 OverramMtpSpeculativeRoiPolicy.
+                 make-speculative-roi-gate-from-policy
+                 speculative-roi-catastrophic-loss-fast-exit?
+                 speculative-roi-gate-observe!
+                 speculative-roi-gate-skip-rem
+                 speculative-roi-gate-backoff-cur)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-direct-b1-pruner-admitted?)
@@ -42,7 +49,9 @@
                  create-cjk-stability-observer
                  cjk-stability-observer-evaluate!
                  cjk-stability-observer-early-saddle-tokens)
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/thermodynamic-residency-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
+        :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-stability-stepper
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
         :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
@@ -958,4 +967,31 @@
       (check (causal-clause-fuzzy-collapse? #f #f 4 7000 7000 1000) => #f)
       (check (causal-clause-fuzzy-collapse? #f #f 8 9200 9400 1000) => #f)
       ;; Real low-diversity fuzzy/paraphrase collapse (`>= 6` tokens, low novel bigram, low d3) IS caught
-      (check (causal-clause-fuzzy-collapse? #f #f 8 6800 7200 1500) => #t))))
+      (check (causal-clause-fuzzy-collapse? #f #f 8 6800 7200 1500) => #t))
+
+    (test-case "Section 26: Catastrophic ROI fast-exit, strided healthy-wave tap observer, compile-only OOPP prime cap, & modular decoupling"
+      ;; 1. Catastrophic Over-RAM MTP loss (> 1.75x break-even, e.g. 417ms/1tok vs 104ms) trips fast-exit at obs=2 with 2x backoff (32),
+      ;;    while mild loss (1.26x <= 1.75x) preserves full min-obs=4 window and obs=1 never trips prematurely.
+      (check (speculative-roi-catastrophic-loss-fast-exit? 2 4 417000.0 1.0 106000.0) => #t)
+      (check (speculative-roi-catastrophic-loss-fast-exit? 2 4 170000.0 3.0 45900.0)  => #f)
+      (check (speculative-roi-catastrophic-loss-fast-exit? 1 4 417000.0 1.0 106000.0) => #f)
+      (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g #t 1 5000.0 412000.0 0.0 104000.0 #f #t)
+        (check (speculative-roi-gate-skip-rem g) => 0)
+        (speculative-roi-gate-observe! g #t 1 5000.0 412000.0 0.0 104000.0 #f #t)
+        (check (speculative-roi-gate-skip-rem g) => 32)
+        (check (speculative-roi-gate-backoff-cur g) => 32))
+      ;; 2. Strided healthy-wave tap observer: zero-delay on periodic=true or ema-init=false;
+      ;;    skips healthy interior waves (1..7 mod 8 -> -87.5% GPU D2H stalls) and refreshes on stride multiples.
+      (check (dflash-tap-hamming-sample-admissible? #t #t 3 8)  => #t)
+      (check (dflash-tap-hamming-sample-admissible? #f #f 3 8)  => #t)
+      (check (dflash-tap-hamming-sample-admissible? #f #t 3 8)  => #f)
+      (check (dflash-tap-hamming-sample-admissible? #f #t 8 8)  => #t)
+      (check (dflash-tap-hamming-sample-admissible? #f #t -1 8) => #t)
+      ;; 3. Compile-only OOPP PSO prewarm + pressure cap bounds live In-RAM prime from 320 -> 16
+      (check (silence-warm-effective-inram-prime-batch 320 0 #t 16) => 16)
+      (check (silence-warm-effective-inram-prime-batch 320 1 #f 16) => 16)
+      (check (silence-warm-effective-inram-prime-batch 16  0 #f 16) => 16)
+      ;; 4. Extracted modules `thermodynamic-residency-policy` and `turn-stability-stepper` cleanly wired & callable
+      (check (procedure? full-rt-step-decode-wave-stability!) => #t)
+      (check (four-stratum-use-inram? 32768 6144 2560 240 14000) => #t))))
