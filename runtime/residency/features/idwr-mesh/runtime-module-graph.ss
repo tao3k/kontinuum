@@ -48,7 +48,14 @@
                  silence-warm-phase-should-yield?
                  silence-warm-request-action
                  silence-warm-perceived-wait-ms
-                 silence-warm-post-turn-resume-admissible?)
+                 silence-warm-post-turn-resume-admissible?
+                 silence-warm-phase2-order-ttft-safe?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+                 wavefront-fisher-boundary-cap
+                 wavefront-fisher-middle-cap
+                 wavefront-fisher-layer-caps
+                 wavefront-four-stratum-inram-working-set-mib
+                 wavefront-four-stratum-over-ram-regime?)
         :tao3k/kontinuum/std/protocols/syntax)
 
 (export
@@ -70,6 +77,7 @@
   silence-warm-request-action
   silence-warm-perceived-wait-ms
   silence-warm-post-turn-resume-admissible?
+  silence-warm-phase2-order-ttft-safe?
   silence-warm-lossless-prime-batch
   idwr-plan-silence-warm-enabled?
   idwr-plan-silence-boot-autowarm?
@@ -276,58 +284,11 @@
          (dens-min (fxquotient (fx+ num (fx- den 1)) den)))
     (fxmin 16 (fxmax base-min dens-min))))
 
-;; Pure Lean-bound Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling
-;; (`four_stratum_fisher_waterfill_caps_sound`):
-;; assigns `5:4` (`1.25x`) sensitivity weight to high-sensitivity boundary layers
-;; while mathematically guaranteeing `topK <= middleCap <= boundaryCap <= nExperts`
-;; and `nB * boundaryCap + nM * middleCap <= hotCoreSlots` (`CBF h(x_t) >= 0`, `top1Dropped == 0`).
-(def (four-stratum-fisher-boundary-cap
-       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
-       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :fixnum
-  (cond
-    ((or (fx<= n-layers 0) (fx<= n-experts 0)) 0)
-    ((fx>= hot-core-slots (fx* n-layers n-experts)) n-experts)
-    ((fx< hot-core-slots (fx* n-layers top-k))
-     (fxmin n-experts (fxquotient (fxmax 0 hot-core-slots) n-layers)))
-    (else
-     (let* ((n-b   (fxmin n-layers (fx* 2 (fxmax 0 boundary-layers))))
-            (n-m   (fx- n-layers n-b))
-            (extra (fx- hot-core-slots (fx* n-layers top-k)))
-            (denom (fx+ (fx* 5 n-b) (fx* 4 n-m)))
-            (d-b   (fxmin (fx- n-experts top-k) (fxquotient (fx* 5 extra) denom))))
-       (fx+ top-k d-b)))))
-
-(def (four-stratum-fisher-middle-cap
-       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
-       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :fixnum
-  (cond
-    ((or (fx<= n-layers 0) (fx<= n-experts 0)) 0)
-    ((fx>= hot-core-slots (fx* n-layers n-experts)) n-experts)
-    ((fx< hot-core-slots (fx* n-layers top-k))
-     (fxmin n-experts (fxquotient (fxmax 0 hot-core-slots) n-layers)))
-    (else
-     (let* ((n-b   (fxmin n-layers (fx* 2 (fxmax 0 boundary-layers))))
-            (n-m   (fx- n-layers n-b))
-            (extra (fx- hot-core-slots (fx* n-layers top-k)))
-            (denom (fx+ (fx* 5 n-b) (fx* 4 n-m)))
-            (d-b   (fxmin (fx- n-experts top-k) (fxquotient (fx* 5 extra) denom)))
-            (rem   (fx- extra (fx* n-b d-b)))
-            (d-m   (if (fx= n-m 0)
-                     d-b
-                     (fxmin d-b (fxmin (fx- n-experts top-k) (fxquotient rem n-m))))))
-       (fx+ top-k d-m)))))
-
-(def (four-stratum-fisher-layer-caps
-       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
-       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :vector
-  (let* ((nl (fxmax 0 n-layers))
-         (bl (fxmax 0 boundary-layers))
-         (bc (four-stratum-fisher-boundary-cap nl n-experts top-k hot-core-slots bl))
-         (mc (four-stratum-fisher-middle-cap nl n-experts top-k hot-core-slots bl))
-         (v  (make-vector nl mc)))
-    (do ((l 0 (fx+ l 1))) ((fx>= l nl) v)
-      (when (or (fx< l bl) (fx>= l (fx- nl bl)))
-        (vector-set! v l bc)))))
+;; Single-source-of-truth delegation to `WavefrontFastPathOverRamPolicy.` Fisher waterfilling
+;; (`four_stratum_fisher_waterfill_caps_sound`: `5:4` boundary sensitivity, `CBF h(x_t) >= 0`).
+(def four-stratum-fisher-boundary-cap wavefront-fisher-boundary-cap)
+(def four-stratum-fisher-middle-cap   wavefront-fisher-middle-cap)
+(def four-stratum-fisher-layer-caps   wavefront-fisher-layer-caps)
 
 ;; Pure Lean-bound Adaptive Swap-Free Warm-Prime & Compile-Only OOPP Prewarm
 ;; (`adaptive_four_stratum_universal_scale_invariance_sound`):

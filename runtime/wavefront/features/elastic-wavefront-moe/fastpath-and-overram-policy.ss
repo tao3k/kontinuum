@@ -30,6 +30,11 @@
   wavefront-over-ram-regime?
   wavefront-adaptive-inram-ceiling-mib
   wavefront-adaptive-over-ram-regime?
+  wavefront-four-stratum-inram-working-set-mib
+  wavefront-four-stratum-over-ram-regime?
+  wavefront-fisher-boundary-cap
+  wavefront-fisher-middle-cap
+  wavefront-fisher-layer-caps
   wavefront-over-ram-prefill-cold-cap
   wavefront-over-ram-prefill-compact-safe?
   wavefront-over-ram-ssd-read-mib
@@ -135,6 +140,96 @@
        (fx> model-file-mib
             (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib os-floor-bps emuu-cap-bps))))
 
+;; Pure Lean-bound Full Four-Stratum In-RAM Working-Set Accounting:
+;; includes Stratum-0 spine + Stratum-2 routed experts + companion overlay weights (e.g. MTP)
+;; + live KV/GDN/staging footprint (`ZERO` omitted overlay/KV blindspot!).
+(def (wavefront-four-stratum-inram-working-set-mib
+       (compute-mib : :fixnum)
+       (routed-mib : :fixnum)
+       (spine-mib : :fixnum)
+       (overlay-mib : :fixnum := 0)
+       (kv-stage-mib : :fixnum := 0)) => :fixnum
+  (fx+ (fxmax (fxmax 0 compute-mib)
+              (fx+ (fxmax 0 routed-mib) (fxmax 0 spine-mib)))
+       (fx+ (fxmax 0 overlay-mib) (fxmax 0 kv-stage-mib))))
+
+;; Pure Lean-bound Scale-Invariant Four-Stratum CBF Over-RAM Classification:
+;; enters Four-Stratum Elastic Over-RAM (`#t`) whenever:
+;;   1. `ws-mib` exceeds the hardware UMA/GPU ceiling (`wavefront-adaptive-inram-ceiling-mib`), OR
+;;   2. Host is under active kernel pressure (`pressure-lvl >= 1` or `swapout-pps > 0`) AND
+;;      `ws-mib > avail-ram-mib + already-wired-mib` (forbidding live swap explosions).
+;; Strictly scale-invariant across ALL hosts (`16 GiB`, `24 GiB`, `32 GiB`, `64 GiB+`), ZERO hardcodes!
+(def (wavefront-four-stratum-over-ram-regime?
+       (ws-mib : :fixnum)
+       (host-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum := 0)
+       (avail-ram-mib : :fixnum := 0)
+       (already-wired-mib : :fixnum := 0)
+       (pressure-lvl : :fixnum := 0)
+       (swapout-pps : :fixnum := 0)
+       (os-floor-bps : :fixnum := 1875)
+       (emuu-cap-bps : :fixnum := 75)) => :boolean
+  (and (fx> host-ram-mib 0)
+       (fx> ws-mib 0)
+       (let ((hw-ceil (wavefront-adaptive-inram-ceiling-mib host-ram-mib gpu-cap-mib os-floor-bps emuu-cap-bps))
+             (live-cap (fx+ (fxmax 0 avail-ram-mib) (fxmax 0 already-wired-mib))))
+         (or (fx> ws-mib hw-ceil)
+             (and (or (fx>= pressure-lvl 1) (fx> swapout-pps 0))
+                  (fx> ws-mib live-cap))))))
+
+;; Pure Lean-bound Lagrangian Fisher Cross-Layer Non-Uniform Hot-Core Waterfilling
+;; (`four_stratum_fisher_waterfill_caps_sound`):
+;; assigns `5:4` (`1.25x`) sensitivity weight to high-sensitivity boundary layers
+;; while guaranteeing `topK <= middleCap <= boundaryCap <= nExperts` and
+;; `nB * boundaryCap + nM * middleCap <= hotCoreSlots` (`CBF h(x_t) >= 0`, `top1Dropped == 0`).
+(def (wavefront-fisher-boundary-cap
+       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
+       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :fixnum
+  (cond
+    ((or (fx<= n-layers 0) (fx<= n-experts 0)) 0)
+    ((fx>= hot-core-slots (fx* n-layers n-experts)) n-experts)
+    ((fx< hot-core-slots (fx* n-layers top-k))
+     (fxmin n-experts (fxquotient (fxmax 0 hot-core-slots) n-layers)))
+    (else
+     (let* ((n-b   (fxmin n-layers (fx* 2 (fxmax 0 boundary-layers))))
+            (n-m   (fx- n-layers n-b))
+            (extra (fx- hot-core-slots (fx* n-layers top-k)))
+            (denom (fx+ (fx* 5 n-b) (fx* 4 n-m)))
+            (d-b   (fxmin (fx- n-experts top-k) (fxquotient (fx* 5 extra) denom))))
+       (fx+ top-k d-b)))))
+
+(def (wavefront-fisher-middle-cap
+       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
+       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :fixnum
+  (cond
+    ((or (fx<= n-layers 0) (fx<= n-experts 0)) 0)
+    ((fx>= hot-core-slots (fx* n-layers n-experts)) n-experts)
+    ((fx< hot-core-slots (fx* n-layers top-k))
+     (fxmin n-experts (fxquotient (fxmax 0 hot-core-slots) n-layers)))
+    (else
+     (let* ((n-b   (fxmin n-layers (fx* 2 (fxmax 0 boundary-layers))))
+            (n-m   (fx- n-layers n-b))
+            (extra (fx- hot-core-slots (fx* n-layers top-k)))
+            (denom (fx+ (fx* 5 n-b) (fx* 4 n-m)))
+            (d-b   (fxmin (fx- n-experts top-k) (fxquotient (fx* 5 extra) denom)))
+            (rem   (fx- extra (fx* n-b d-b)))
+            (d-m   (if (fx= n-m 0)
+                     d-b
+                     (fxmin d-b (fxmin (fx- n-experts top-k) (fxquotient rem n-m))))))
+       (fx+ top-k d-m)))))
+
+(def (wavefront-fisher-layer-caps
+       (n-layers : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
+       (hot-core-slots : :fixnum) (boundary-layers : :fixnum := 4)) => :vector
+  (let* ((nl (fxmax 0 n-layers))
+         (bl (fxmax 0 boundary-layers))
+         (bc (wavefront-fisher-boundary-cap nl n-experts top-k hot-core-slots bl))
+         (mc (wavefront-fisher-middle-cap nl n-experts top-k hot-core-slots bl))
+         (v  (make-vector nl mc)))
+    (do ((l 0 (fx+ l 1))) ((fx>= l nl) v)
+      (when (or (fx< l bl) (fx>= l (fx- nl bl)))
+        (vector-set! v l bc)))))
+
 ;; Bit-identical to Lean 4 `overRamPrefillColdCap` (`OR-2`):
 ;; Strictly caps per-layer prefill cold-expert union `<= stage-cap` so `nw = 1`
 ;; (single micro-wave, ZERO multi-wave stalls) while allowing a wider cold-boot
@@ -239,6 +334,9 @@
   over-ram-regime?:                wavefront-over-ram-regime?
   adaptive-inram-ceiling-mib:      wavefront-adaptive-inram-ceiling-mib
   adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?
+  four-stratum-working-set-mib:    wavefront-four-stratum-inram-working-set-mib
+  four-stratum-over-ram-regime?:   wavefront-four-stratum-over-ram-regime?
+  fisher-layer-caps:               wavefront-fisher-layer-caps
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
   over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib

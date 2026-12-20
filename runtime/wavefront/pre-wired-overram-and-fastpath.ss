@@ -14,7 +14,10 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
-                 host-memory-telemetry-gpu-working-set-cap-mib)
+                 host-memory-telemetry-effective-avail-mib
+                 host-memory-telemetry-gpu-working-set-cap-mib
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
@@ -23,6 +26,8 @@
                  wavefront-fastpath-contract-verdict
                  wavefront-over-ram-regime?
                  wavefront-adaptive-over-ram-regime?
+                 wavefront-four-stratum-inram-working-set-mib
+                 wavefront-four-stratum-over-ram-regime?
                  wavefront-over-ram-prefill-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
                  wavefront-over-ram-ssd-read-mib
@@ -157,13 +162,25 @@
              (verdict  (wavefront-fastpath-contract-verdict
                          strict? ind-req? ind-ok? gg-req? gg-ok? gated-req? grec-ok? (length miss)))
              (store-b  (gguf-mmap-store-compute-bytes store))
-             (est-b    (+ (* nl E sbyte) (* (fxmax 0 dkvmib) 1048576)))
-             (tot-b    (max store-b est-b))
-             (fmib     (:- (quotient (+ tot-b 1048575) 1048576) :fixnum))
+             (ovl-b    (gguf-mmap-store-overlay-bytes store))
+             (comp-mib (:- (quotient (+ store-b 1048575) 1048576) :fixnum))
+             (ovl-mib  (:- (quotient (+ ovl-b 1048575) 1048576) :fixnum))
+             (rt-mib   (:- (quotient (+ (* nl E sbyte) 1048575) 1048576) :fixnum))
+             (sp-mib   (fxmax 0 (fx- (fxmax 0 dkvmib) 450)))
+             (smib     (fx+ (pre-wired-transient-staging-staging-mib stg)
+                            (if (pre-wired-split-up-staging? stg-up)
+                              (pre-wired-split-up-staging-staging-mib (:- stg-up pre-wired-split-up-staging))
+                              0)))
+             (fmib     (wavefront-four-stratum-inram-working-set-mib
+                         comp-mib rt-mib sp-mib ovl-mib (fx+ 450 smib)))
              (tel      (host-os-detailed-memory-telemetry))
              (ram-mib  (host-memory-telemetry-total-ram-mib tel))
              (gcap-mib (host-memory-telemetry-gpu-working-set-cap-mib tel))
-             (over?    (wavefront-adaptive-over-ram-regime? fmib ram-mib gcap-mib))
+             (eav-mib  (host-memory-telemetry-effective-avail-mib tel))
+             (press    (host-memory-telemetry-kernel-pressure-level tel))
+             (swp      (host-memory-telemetry-swapout-pages-per-s tel))
+             (over?    (wavefront-four-stratum-over-ram-regime?
+                         fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp))
              (sc       (pre-wired-transient-staging-stage-cap stg))
              (pf-cap   (wavefront-over-ram-prefill-cold-cap
                          over? sc 0 E

@@ -20,6 +20,9 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-direct-b1-pruner-admitted?)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :clan/poo/object .+ .o)
+        :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         (only-in :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter mimo-flash-select-splits)
         (only-in :tao3k/kontinuum/std/cjk/objects +CJK-FLAG-IDEOGRAPH+)
@@ -696,4 +699,41 @@
           (check runs => 1))
         ;; Slot switch resets phase to idle
         (silence-warm-on-slot-switch! ctl 2)
-        (check (silence-warm-controller-phase ctl) => +silence-warm-phase-idle+)))))
+        (check (silence-warm-controller-phase ctl) => +silence-warm-phase-idle+)))
+
+    (test-case "Section 20: Four-Stratum working-set CBF admission, Fisher pool conservation & Phase-2 ordering"
+      ;; 1. Full Four-Stratum working-set accounting refutes compute-only blindspot across hosts (ZERO hardcodes!)
+      (let ((ws-q35 (wavefront-four-stratum-inram-working-set-mib 20912 19098 2343 1229 514))
+            (ws-g26 (wavefront-four-stratum-inram-working-set-mib 16017 14429 1573 0 514)))
+        (check ws-q35 => 23184)
+        (check ws-g26 => 16531)
+        ;; 32 GiB Mac (`gpu_cap = 21845`, `hw_ceil = 21600`): Qwen4-35B -> Over-RAM (#t), Gemma4-26B -> In-RAM (#f)
+        (check (wavefront-four-stratum-over-ram-regime? ws-q35 32768 21845 14579 2857 0 0) => #t)
+        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 14579 2000 0 0) => #f)
+        ;; 64 GiB Mac (`gpu_cap = 49152`): Qwen4-35B fits In-RAM (#f)
+        (check (wavefront-four-stratum-over-ram-regime? ws-q35 65536 49152 40000 2857 0 0) => #f)
+        ;; 16 GiB Mac (`gpu_cap = 10922`): Gemma4-26B enters Over-RAM (#t)
+        (check (wavefront-four-stratum-over-ram-regime? ws-g26 16384 10922 9000 2000 0 0) => #t)
+        ;; Live pressure CBF guard fails closed when pressure >= 1 and ws > avail + wired
+        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 8000 2000 1 0) => #t)
+        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 18000 2000 1 0) => #f))
+      ;; 2. Fisher 5:4 cross-layer waterfilling wired into pre-wired-pool-state conserves slots & certifies Law 32/36
+      (let* ((fc   (wavefront-fisher-layer-caps 40 256 8 4080 4))
+             (pool (create-pre-wired-pool-state 40 256 8
+                     slice-bytes: 1955635 dense-and-kv-mib: 2857
+                     um2a-wired-budget-mib: 16045 cap-per-layer: 102 layer-caps-vec: fc
+                     policy: (.+ PreWiredExpertSlabPoolPolicy. (.o max-burst-factor: 16)))))
+        (check (eq? four-stratum-fisher-layer-caps wavefront-fisher-layer-caps) => #t)
+        (check (pre-wired-pool-layer-cap pool 0) => 119)
+        (check (pre-wired-pool-layer-cap pool 10) => 97)
+        (check (pre-wired-pool-layer-cap pool 39) => 119)
+        ;; Uniform cap floor equals min_l(cap_l) = 97 so uniform callers stay strictly in-bounds
+        (check (pre-wired-pool-state-cap-per-layer pool) => 97)
+        (pre-wired-pool-activate-pools! pool)
+        (check (pre-wired-pool-state-live-resident-slots pool) => 4056)
+        (let ((cert (pre-wired-pool-certify pool)))
+          (check (pre-wired-pool-certificate-certified? cert) => #t)
+          (check (fx<= (pre-wired-pool-certificate-live-resident-slots cert) 4080) => #t)))
+      ;; 3. Silence Phase-2 ordering law: tapes(1) < prime(2) < dflash(3) is TTFT-safe; old order refuted!
+      (check (silence-warm-phase2-order-ttft-safe? 1 2 3) => #t)
+      (check (silence-warm-phase2-order-ttft-safe? 1 3 2) => #f))))

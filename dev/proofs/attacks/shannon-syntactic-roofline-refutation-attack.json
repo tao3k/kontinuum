@@ -333,6 +333,36 @@
       "category": "adaptive-lossless-warm-prime-batch-refutation",
       "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
       "description": "Observed directly on live Apple M2 Pro silicon: hardcoding pb = 64 in full-rt-rpc.ss warm-prime-inram-lossless bypassed four-stratum-warm-prime-batch and triggered an 18.98-second cold SSD mmap page-fault storm on 34 GB Qwen4-35B-A3B (256 experts x 40 layers) plus 2.3..6.3s on Gemma-4-26B; binding lossless warm-prime strictly to adaptive idwr-plan-effective-warm-prime-batch (<= 16, 4..8 under tight UMA) cuts cold page-faults >= 4x while still compiling all Metal prefill pipelines."
+    },
+    {
+      "id": "SHANNON-OMITTED-OVERLAY-KV-INRAM-MISCLASSIFICATION-56",
+      "category": "four-stratum-working-set-cbf-admission",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Observed directly on live Apple M2 Pro 32 GiB silicon: checking only compute_bytes (20,912 MiB) <= hw_ceil (21,600 MiB) omitted the 1,229 MiB companion MTP overlay and ~514 MiB KV/staging overhead, misclassifying 35.6 GiB Qwen4-35B-A3B as inram-strided by just 252 MiB and wiring 23.2 GiB into MTLResidencySet (> 21,845 MiB GPU working set cap), triggering 12.7 GiB macOS swap thrash and 15.8s warm-prime. Accounting full working set ws = max(compute, routed + spine) + overlay + kv_stage routes Qwen4-35B cleanly into Four-Stratum Elastic Over-RAM while keeping Gemma-4-26B (16,531 MiB <= 21,600 MiB) in zero-copy inram-strided."
+    },
+    {
+      "id": "SHANNON-LIVE-PRESSURE-INRAM-SWAP-SPIRAL-57",
+      "category": "four-stratum-live-pressure-cbf-guard",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "When a host is already under active kernel memory pressure (pressure_level >= 1 or swapout_pps > 0) and working_set > avail_ram + already_wired, blindly admitting full-file inram-strided forces macOS VM to compress and swap desktop applications. wavefront-four-stratum-over-ram-regime? fails closed into Elastic Over-RAM whenever active pressure exceeds live headroom."
+    },
+    {
+      "id": "SHANNON-FISHER-PER-LAYER-CAP-SLOT-OVERFLOW-58",
+      "category": "fisher-waterfill-pool-conservation-and-floor-safety",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Applying 5:4 Lagrangian Fisher cross-layer hot-core waterfilling (boundary=119, middle=97 on 40L/256E) without conserving sum(cap_l) <= n_layers * eff_cap or exposing min_l(cap_l) as the uniform cap-per-layer floor would either exceed the UM2A wired CBF budget or index past middle-layer slot vectors; create-pre-wired-pool-state strictly bounds sum(cap_l) <= n_layers * eff_cap (4056 <= 4080) and sets cap-per-layer = min_l(cap_l) while pre-wired-pool-layer-cap serves exact Fisher caps."
+    },
+    {
+      "id": "SHANNON-SILENCE-PHASE2-DFLASH-BEFORE-PRIME-TTFT-CLIFF-59",
+      "category": "silence-phase2-ordering-ttft-safety",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Observed on live Gemma-4-26B Silence testing: ordering Phase 2 as tapes -> dflash -> prime allowed a fast user turn arriving during DFlash safetensors load to preempt BEFORE minimal GPU prime ran, leaving Turn 1 with cold Metal pipelines and a 9s TTFT stall. Reordering Phase 2 to tapes -> minimal prime -> dflash (silence-warm-phase2-order-ttft-safe?) guarantees hot Turn-1 pipelines even when DFlash is preempted and deferred to post-turn quiescent attach."
+    },
+    {
+      "id": "SHANNON-OVERRAM-WARM-UNYIELDABLE-AND-SPLIT-BRAIN-60",
+      "category": "overram-cooperative-yield-and-single-source-of-truth",
+      "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
+      "description": "Running Over-RAM sediment hydration and quiescent-promote without checking silence-warm should-yield-now? between stages or duplicating separate inram admission formulas in pre-wired-inram-strided.ss vs pre-wired-overram-and-fastpath.ss created split-brain regime drift and live-turn blocking; unifying both on wavefront-four-stratum-over-ram-regime? and gating Over-RAM warm phases with silence-warm cooperative yields eliminates both hazards."
     }
   ]
 }

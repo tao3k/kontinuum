@@ -21,8 +21,15 @@
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
-        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-effective-avail-mib host-memory-telemetry-gpu-working-set-cap-mib
+                 host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+                 wavefront-four-stratum-inram-working-set-mib
+                 wavefront-four-stratum-over-ram-regime?
+                 wavefront-fisher-layer-caps)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
@@ -708,13 +715,32 @@
                (smib    (fx+ (pre-wired-transient-staging-staging-mib stg) (if stg-up (pre-wired-split-up-staging-staging-mib stg-up) 0))))
           (let-values (((eff-cap eff-bud)
                         (pre-wired-transient-resolve-live-envelope nl E K sbyte dkvmib smib um2a-fl (current-per-expert-sliced-cap-per-layer))))
-            (let* ((pool   (create-pre-wired-pool-state nl E K slice-bytes: sbyte dense-and-kv-mib: (fx+ dkvmib smib)
-                             um2a-wired-budget-mib: eff-bud cap-per-layer: eff-cap policy: (.+ FusedHotCorePreWiredPoolPolicy. (.o max-burst-factor: (fxmax 8 (fxquotient (fx+ eff-cap (fx- K 1)) K))))))
+            (let* ((st-drv (pre-wired-expert-slab-driver-store drv))
+                   (cmp-m  (if st-drv (:- (quotient (+ (gguf-mmap-store-compute-bytes st-drv) 1048575) 1048576) :fixnum) 0))
+                   (ovl-m  (if st-drv (:- (quotient (+ (gguf-mmap-store-overlay-bytes st-drv) 1048575) 1048576) :fixnum) 0))
+                   (rt-m   (:- (quotient (+ (* nl E sbyte) 1048575) 1048576) :fixnum))
+                   (ws-m   (wavefront-four-stratum-inram-working-set-mib cmp-m rt-m dmib ovl-m (fx+ 450 smib)))
+                   (ftel   (host-os-detailed-memory-telemetry))
+                   (over0? (wavefront-four-stratum-over-ram-regime?
+                             ws-m
+                             (host-memory-telemetry-total-ram-mib ftel)
+                             (host-memory-telemetry-gpu-working-set-cap-mib ftel)
+                             (host-memory-telemetry-effective-avail-mib ftel)
+                             (fx+ dkvmib smib)
+                             (host-memory-telemetry-kernel-pressure-level ftel)
+                             (host-memory-telemetry-swapout-pages-per-s ftel)))
+                   ;; Lagrangian Fisher 5:4 cross-layer waterfilling for Over-RAM regimes (`CBF h(x_t) >= 0`).
+                   (flcaps (and over0? (fx< eff-cap E) (fx>= nl 8)
+                                (wavefront-fisher-layer-caps nl E K (fx* nl eff-cap) 4)))
+                   (pool   (create-pre-wired-pool-state nl E K slice-bytes: sbyte dense-and-kv-mib: (fx+ dkvmib smib)
+                             um2a-wired-budget-mib: eff-bud cap-per-layer: eff-cap layer-caps-vec: flcaps
+                             policy: (.+ FusedHotCorePreWiredPoolPolicy. (.o max-burst-factor: (fxmax 8 (fxquotient (fx+ eff-cap (fx- K 1)) K))))))
                    (cap    (pre-wired-pool-state-cap-per-layer pool))
                    (p-redk (gpu-prog-resolve-pso! prog 1 "mg_moe_reduce_k_f32" -1 0 0 0 0)))
               (when (fx<= cap 0) (pre-wired-split-up-staging-close! stg-up) (pre-wired-transient-staging-close! stg) (error "pre-wired-expert-slab-driver-finalize!: cap init failed" cap))
               (do ((l 0 (fx+ l 1))) ((fx>= l nl))
-                (let ((lay (:- (vector-ref ord l) pre-wired-slab-layer)))
+                (let ((lay (:- (vector-ref ord l) pre-wired-slab-layer))
+                      (lcap (pre-wired-pool-layer-cap pool l)))
                   (pre-wired-transient-set-layer-strides! stg l (pre-wired-slab-layer-gu-stride lay) (pre-wired-slab-layer-dn-stride lay))
                   (when stg-up (pre-wired-split-up-staging-set-layer-stride! stg-up l (pre-wired-slab-layer-up-stride lay)))
                   (let-values (((pg pd pgb pdb pgg pdg)
@@ -725,9 +751,9 @@
                     (set! (pre-wired-slab-layer-pso-gu8 lay) pg) (set! (pre-wired-slab-layer-pso-dn8 lay) pd)
                     (set! (pre-wired-slab-layer-pso-gu8b lay) pgb) (set! (pre-wired-slab-layer-pso-dn8b lay) pdb)
                     (set! (pre-wired-slab-layer-pso-gu8g lay) pgg) (set! (pre-wired-slab-layer-pso-dn8g lay) pdg))
-                  (set! (pre-wired-slab-layer-slot-gu-wids lay) (make-s32vector cap -1))
-                  (when (pre-wired-slab-layer-split-gu? lay) (set! (pre-wired-slab-layer-slot-up-wids lay) (make-s32vector cap -1)))
-                  (set! (pre-wired-slab-layer-slot-dn-wids lay) (make-s32vector cap -1))))
+                  (set! (pre-wired-slab-layer-slot-gu-wids lay) (make-s32vector lcap -1))
+                  (when (pre-wired-slab-layer-split-gu? lay) (set! (pre-wired-slab-layer-slot-up-wids lay) (make-s32vector lcap -1)))
+                  (set! (pre-wired-slab-layer-slot-dn-wids lay) (make-s32vector lcap -1))))
               (pre-wired-pool-activate-pools! pool)
               (let ((cert (pre-wired-pool-certify pool)))
                 (unless (pre-wired-pool-certificate-certified? cert)
@@ -736,7 +762,7 @@
                          (pre-wired-pool-certificate-reason cert) (pre-wired-pool-certificate-wired-total-mib cert)
                          (pre-wired-pool-certificate-um2a-wired-budget-mib cert))))
               (set! (pre-wired-expert-slab-driver-layers drv) ord) (set! (pre-wired-expert-slab-driver-pool drv) pool)
-              (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib)) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
+              (set! (pre-wired-transient-staging-evict-cold-mmap? stg) (or over0? (ect-moe-over-ram-cold-evict? nl E sbyte dkvmib))) (set! (pre-wired-expert-slab-driver-staging drv) stg) (set! (pre-wired-expert-slab-driver-split-up drv) stg-up)
               (set! (pre-wired-expert-slab-driver-be-env-cap drv) cap) (set! (pre-wired-expert-slab-driver-be-safe-budget-mib drv) eff-bud) (set! (pre-wired-expert-slab-driver-pso-redk drv) p-redk)
               (if (pre-wired-slab-layer-split-gu? lay0)
                 (pre-wired-split-attach-ind! stg-up prog nl E K cap ord pre-wired-slab-layer-router-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-gu-type pre-wired-slab-layer-dn-type)

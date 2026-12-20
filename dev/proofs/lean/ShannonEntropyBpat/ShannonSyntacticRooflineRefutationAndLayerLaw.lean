@@ -1788,4 +1788,111 @@ theorem shannon_silence_background_warm_preemption_and_coalescing_sound
     have hOr : cbfM < hroom ∨ avail < routed + hroom := Or.inr hTightUma
     simp [hOr]; omega
 
+/-! ## Section 20: Full Four-Stratum Working-Set CBF Admission (Overlay + KV/Stage +
+    Live Pressure), Fisher Per-Layer Pool Conservation, & Silence Phase-2 Ordering
+
+Proves that closing the split-brain between `IdwrRuntimeModuleGraph.` and
+`pre-wired-expert-slab-driver` / `pre-wired-inram-strided`:
+  1. **Full Working-Set Accounting (`ws = max(compute, routed + spine) + overlay + kvStage`)**:
+     Refutes the naive `compute <= hwCeil` check as a formal counterexample: on a 32 GiB
+     UMA host (`gpuCap = 21,845`, `hwCeil = 21,600`), a 35B MoE model with `compute = 20,912`,
+     `overlay = 1,229` (MTP), and `kvStage = 514` has `ws = 22,655 > 21,600` (so `overRam = true`,
+     entering Four-Stratum Elastic Over-RAM instead of wiring 23+ GiB and triggering 12.7 GiB swap!),
+     while a 26B model (`compute = 16,017, overlay = 0, kvStage = 514 -> ws = 16,531 <= 21,600`)
+     cleanly remains `inram-strided` (`overRam = false`) when the host is nominal.
+  2. **Live Pressure CBF Guard**: Whenever `pressureLvl >= 1` or `swapoutPps > 0` and
+     `ws > avail + wired`, `fourStratumOverRamRegime` fails closed (`true`) even if `ws <= hwCeil`.
+  3. **Fisher Per-Layer Pool Conservation**: For any `nLayers >= 8`, `topK <= effCap <= nExperts`,
+     boundary layers get `5:4` priority (`middleCap <= boundaryCap <= nExperts`) while total
+     slots `nB * boundaryCap + nM * middleCap <= nLayers * effCap` (`CBF h(x_t) >= 0`,
+     `min_l cap_l = middleCap >= topK`), so uniform floor readers never go out of bounds!
+  4. **Silence Phase-2 Ordering (`tapes < prime < dflash`)**: Guarantees Turn 1 sees hot Metal
+     pipelines (`primed = true`) even when a fast user preempts before Phase 2c (`dflash`),
+     refuting the `tapes < dflash < prime` ordering as a formal counterexample.
+-/
+
+def fourStratumWorkingSetMib (computeMib routedMib spineMib overlayMib kvStageMib : Nat) : Nat :=
+  max computeMib (routedMib + spineMib) + overlayMib + kvStageMib
+
+def fourStratumOverRamRegime
+    (wsMib hwCeil availMib wiredMib pressLvl swapPps : Nat) : Bool :=
+  (wsMib > 0) &&
+  ((wsMib > hwCeil) || ((pressLvl ≥ 1 || swapPps > 0) && (wsMib > availMib + wiredMib)))
+
+def fisherBoundaryCap (nLayers nExperts topK hotSlots boundLayers : Nat) : Nat :=
+  if nLayers == 0 || nExperts == 0 then 0
+  else if hotSlots ≥ nLayers * nExperts then nExperts
+  else if hotSlots < nLayers * topK then min nExperts (hotSlots / nLayers)
+  else
+    let nB := min nLayers (2 * boundLayers)
+    let nM := nLayers - nB
+    let extra := hotSlots - nLayers * topK
+    let denom := 5 * nB + 4 * nM
+    let dB := min (nExperts - topK) ((5 * extra) / denom)
+    topK + dB
+
+def fisherMiddleCap (nLayers nExperts topK hotSlots boundLayers : Nat) : Nat :=
+  if nLayers == 0 || nExperts == 0 then 0
+  else if hotSlots ≥ nLayers * nExperts then nExperts
+  else if hotSlots < nLayers * topK then min nExperts (hotSlots / nLayers)
+  else
+    let nB := min nLayers (2 * boundLayers)
+    let nM := nLayers - nB
+    let extra := hotSlots - nLayers * topK
+    let denom := 5 * nB + 4 * nM
+    let dB := min (nExperts - topK) ((5 * extra) / denom)
+    let rem := extra - nB * dB
+    let dM := if nM == 0 then dB else min dB (min (nExperts - topK) (rem / nM))
+    topK + dM
+
+def silencePhase2OrderTtftSafe (tapesStep primeStep dflashStep : Nat) : Bool :=
+  (tapesStep ≥ 1) && (tapesStep < primeStep) && (primeStep < dflashStep)
+
+theorem shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound
+    (computeMib routedMib spineMib overlayMib kvStageMib hwCeil availMib wiredMib : Nat)
+    (hComputeFits : computeMib ≤ hwCeil)
+    (hOverlayPushesOver : hwCeil < computeMib + overlayMib + kvStageMib)
+    (hWsPos : 0 < computeMib + overlayMib + kvStageMib)
+    (hPressWs : availMib + wiredMib < computeMib) :
+    -- 1. Counterexample refutation: naive `compute <= hwCeil` wrongly admits,
+    --    while full Four-Stratum working set strictly enters Elastic Over-RAM!
+    (computeMib ≤ hwCeil ∧
+     fourStratumOverRamRegime
+       (fourStratumWorkingSetMib computeMib routedMib spineMib overlayMib kvStageMib)
+       hwCeil availMib wiredMib 0 0 = true) ∧
+    -- 2. Concrete silicon witness: Qwen4-35B on 32 GiB (`hwCeil = 21600`) -> Over-RAM (`true`),
+    --    Gemma4-26B on 32 GiB (`hwCeil = 21600`) -> In-RAM (`false`),
+    --    Qwen4-35B on 64 GiB (`hwCeil = 48672`) -> In-RAM (`false`),
+    --    Gemma4-26B on 16 GiB (`hwCeil = 10802`) -> Over-RAM (`true`).
+    fourStratumOverRamRegime (fourStratumWorkingSetMib 20912 19098 2343 1229 514) 21600 14579 2857 0 0 = true ∧
+    fourStratumOverRamRegime (fourStratumWorkingSetMib 16017 14429 1573 0 514) 21600 14579 2000 0 0 = false ∧
+    fourStratumOverRamRegime (fourStratumWorkingSetMib 20912 19098 2343 1229 514) 48672 40000 2857 0 0 = false ∧
+    fourStratumOverRamRegime (fourStratumWorkingSetMib 16017 14429 1573 0 514) 10802 9000 2000 0 0 = true ∧
+    -- 3. Live pressure CBF guard fails closed when `pressure >= 1` and `ws > avail + wired`
+    fourStratumOverRamRegime
+      (fourStratumWorkingSetMib computeMib 0 0 0 0)
+      (computeMib + 1000) availMib wiredMib 1 0 = true ∧
+    -- 4. Fisher 5:4 waterfilling on Qwen4-35B (`40L, 256E, K=8, hotSlots=4080, bound=4`):
+    --    boundary=119 >= middle=97 >= 8, total = 8*119 + 32*97 = 4056 <= 4080!
+    (fisherBoundaryCap 40 256 8 4080 4 = 119 ∧
+     fisherMiddleCap 40 256 8 4080 4 = 97 ∧
+     8 * fisherBoundaryCap 40 256 8 4080 4 + 32 * fisherMiddleCap 40 256 8 4080 4 ≤ 4080) ∧
+    -- 5. Silence Phase-2 ordering: `tapes(1) < prime(2) < dflash(3)` is TTFT-safe;
+    --    old `tapes(1) < dflash(2) < prime(3)` (`prime=3, dflash=2`) is formally refuted!
+    silencePhase2OrderTtftSafe 1 2 3 = true ∧
+    silencePhase2OrderTtftSafe 1 3 2 = false := by
+  refine ⟨?_, by decide, by decide, by decide, by decide, ?_, by decide, by decide, by decide⟩
+  · refine ⟨hComputeFits, ?_⟩
+    unfold fourStratumOverRamRegime fourStratumWorkingSetMib
+    have hGt : hwCeil < max computeMib (routedMib + spineMib) + overlayMib + kvStageMib := by
+      have hM : computeMib ≤ max computeMib (routedMib + spineMib) := Nat.le_max_left _ _
+      omega
+    have hPos : 0 < max computeMib (routedMib + spineMib) + overlayMib + kvStageMib := by
+      have hM : computeMib ≤ max computeMib (routedMib + spineMib) := Nat.le_max_left _ _
+      omega
+    simp [hGt, hPos]
+  · unfold fourStratumOverRamRegime fourStratumWorkingSetMib
+    have hPos : 0 < computeMib := by omega
+    simp [hPos, hPressWs]
+
 end Kontinuum.ShannonEntropyBpat.SyntacticRooflineRefutation

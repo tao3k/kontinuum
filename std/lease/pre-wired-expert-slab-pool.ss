@@ -244,24 +244,38 @@
        dense-and-kv-mib:      (dense-kv-mib : :fixnum := 0)
        um2a-wired-budget-mib: (budget-mib : :fixnum := 4901)
        cap-per-layer:         (cap-opt : :t := #f)
+       layer-caps-vec:        (layer-caps-opt : :t := #f)
        policy:                (policy : :t := PreWiredExpertSlabPoolPolicy.))
   => pre-wired-pool-state
   (let* ((nl  (fxmax 0 n-layers))
          (ne  (fxmax 0 n-experts))
          (tk  (fxmax 0 top-k))
-         (cap (if (fixnum? cap-opt)
-                (fxmax 0 (:- cap-opt :fixnum))
-                (pre-wired-pool-adaptive-cap
-                  nl ne tk slice-bytes dense-kv-mib budget-mib policy: policy)))
+         (base-cap (if (fixnum? cap-opt)
+                     (fxmax 0 (:- cap-opt :fixnum))
+                     (pre-wired-pool-adaptive-cap
+                       nl ne tk slice-bytes dense-kv-mib budget-mib policy: policy)))
+         (use-lcv? (and (vector? layer-caps-opt) (fx= (vector-length layer-caps-opt) nl) (fx> nl 0)))
+         ;; Guarantee `cap-per-layer <= lcap[l]` for every layer so uniform consumers remain strictly in-bounds,
+         ;; while `(pre-wired-pool-layer-cap pool l)` exposes exact Fisher per-layer slot counts.
+         (cap (if (not use-lcv?)
+                base-cap
+                (let lp ((l 0) (mn ne))
+                  (if (fx>= l nl)
+                    (fxmax 0 mn)
+                    (let ((lc (fxmin ne (fxmax tk (:- (vector-ref layer-caps-opt l) :fixnum)))))
+                      (lp (fx+ l 1) (fxmin mn lc)))))))
          (hcap (pre-wired-pool-hot-core-cap cap tk))
          (lvec (make-vector nl #f))
          (e2sv (make-vector nl #f))
          (hcnt (make-s32vector nl 0))
          (crv  (make-vector (fxmax 0 (fx- nl 1)) #f)))
     (do ((l 0 (fx+ l 1))) ((fx>= l nl))
-      (let ((sv (make-vector cap #f))
-            (e2 (make-s32vector ne -1)))
-        (do ((s 0 (fx+ s 1))) ((fx>= s cap))
+      (let* ((lcap (if use-lcv?
+                     (fxmin ne (fxmax tk (:- (vector-ref layer-caps-opt l) :fixnum)))
+                     cap))
+             (sv   (make-vector lcap #f))
+             (e2   (make-s32vector ne -1)))
+        (do ((s 0 (fx+ s 1))) ((fx>= s lcap))
           (vector-set! sv s (make-pre-wired-pool-slot s -1 0 0 0 0 #f)))
         (vector-set! lvec l sv)
         (vector-set! e2sv l e2)))
@@ -288,8 +302,13 @@
     (fx+ (pre-wired-pool-state-dynamic-decode-buf-destroys p) 1)) (void))
 
 (def (pre-wired-pool-activate-pools! (p : pre-wired-pool-state)) => :void
-  (set! (pre-wired-pool-state-live-resident-slots p)
-    (fx* (pre-wired-pool-state-n-layers p) (pre-wired-pool-state-cap-per-layer p)))
+  (let* ((lv (pre-wired-pool-state-layers-vec p))
+         (nl (vector-length lv))
+         (tot (let lp ((l 0) (acc 0))
+                (if (fx>= l nl) acc
+                  (lp (fx+ l 1) (fx+ acc (vector-length (:- (vector-ref lv l) :vector))))))))
+    (set! (pre-wired-pool-state-live-resident-slots p)
+      (if (fx> tot 0) tot (fx* (pre-wired-pool-state-n-layers p) (pre-wired-pool-state-cap-per-layer p)))))
   (void))
 
 ;; `O(1)` slot lookup (`-1` if expert is not resident in `layer-idx`).

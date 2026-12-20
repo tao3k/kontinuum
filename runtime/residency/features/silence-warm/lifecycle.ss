@@ -36,6 +36,7 @@
   silence-warm-request-action
   silence-warm-perceived-wait-ms
   silence-warm-post-turn-resume-admissible?
+  silence-warm-phase2-order-ttft-safe?
   (struct-out silence-warm-controller)
   create-silence-warm-controller
   silence-warm-controller-phase
@@ -95,6 +96,18 @@
   (and (fx= phase +silence-warm-phase-yielded+)
        (fx= active-turns 0)
        (fx= live-turn-waiters 0)))
+
+;; Pure Lean-bound Phase-2 ordering TTFT safety law:
+;; `tapes -> minimal prime -> dflash` guarantees `primed?` is `#t` whenever
+;; `prime-step < dflash-step` and a live turn preempts after `prime-step`,
+;; refuting `tapes -> dflash -> prime` where preemption leaves Turn 1 unprimed.
+(def (silence-warm-phase2-order-ttft-safe?
+       (tapes-step : :fixnum)
+       (prime-step : :fixnum)
+       (dflash-step : :fixnum)) => :boolean
+  (and (fx>= tapes-step 1)
+       (fx< tapes-step prime-step)
+       (fx< prime-step dflash-step)))
 
 ;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
 (defstruct silence-warm-controller

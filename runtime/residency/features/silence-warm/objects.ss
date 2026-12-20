@@ -23,6 +23,7 @@
       (request-action := silence-warm-request-action)
       (perceived-wait-ms := silence-warm-perceived-wait-ms)
       (post-turn-resume-admissible? := silence-warm-post-turn-resume-admissible?)
+      (phase2-order-ttft-safe? := silence-warm-phase2-order-ttft-safe?)
       (make-controller := create-silence-warm-controller)
       (phase := silence-warm-controller-phase)
       (slot := silence-warm-controller-slot)
