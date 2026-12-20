@@ -79,17 +79,17 @@
   adaptive-emuu-max-mib
   adaptive-stage-mib
   adaptive-warm-headroom-mib
-  four-stratum-ledger-feasible?
-  four-stratum-avail-for-s2-mib
-  four-stratum-use-inram?
-  four-stratum-stage-mib
-  four-stratum-hot-core-mib
-  four-stratum-cbf-margin-mib
+  thermodynamic-stratum-ledger-feasible?
+  thermodynamic-stratum-avail-for-s2-mib
+  thermodynamic-stratum-use-inram?
+  thermodynamic-stratum-stage-mib
+  thermodynamic-stratum-hot-core-mib
+  thermodynamic-stratum-cbf-margin-mib
   idwr-expert-tile-density-min-gg-batch
-  four-stratum-fisher-boundary-cap
-  four-stratum-fisher-middle-cap
-  four-stratum-fisher-layer-caps
-  four-stratum-warm-prime-batch
+  thermodynamic-stratum-fisher-boundary-cap
+  thermodynamic-stratum-fisher-middle-cap
+  thermodynamic-stratum-fisher-layer-caps
+  thermodynamic-stratum-warm-prime-batch
   oopp-compile-only-prewarm-required?
   adaptive-arena-floor-mib
   routed-full-mib-from-file-and-dense
@@ -461,9 +461,9 @@
         `((abliterated-loop-guard ,+feature-opt-prio-derived+ #t))
         '())
 
-      ;; 11. Four-Stratum Thermodynamic Residency & Discrete CBF (`h(x_t) >= 0`) Open-Recursion Module
+      ;; 11. Thermodynamic-Stratum Residency & Discrete CBF (`h(x_t) >= 0`) Open-Recursion Module
       (make-feature-module-spec
-        'four-stratum-ledger #t '() '()
+        'thermodynamic-stratum-ledger #t '() '()
         `((uma-ceiling-mib        ,+feature-opt-prio-default+ ,uma-mib)
           (os-floor-mib           ,+feature-opt-prio-default+ ,os-floor)
           (spine-mib              ,+feature-opt-prio-default+ ,spine-m)
@@ -476,7 +476,7 @@
            ,(make-feature-option-derived
               (lambda (p)
                 (cond
-                  ((four-stratum-use-inram?
+                  ((thermodynamic-stratum-use-inram?
                      (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
                      (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
                      (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
@@ -490,7 +490,7 @@
           (stratum2-staging-mib   ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
-                (four-stratum-stage-mib
+                (thermodynamic-stratum-stage-mib
                   (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
                   (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
                   (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
@@ -500,7 +500,7 @@
           (stratum2-hot-core-mib  ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
-                (four-stratum-hot-core-mib
+                (thermodynamic-stratum-hot-core-mib
                   (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
                   (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
                   (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
@@ -510,7 +510,7 @@
           (cbf-margin-mib         ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
-                (four-stratum-cbf-margin-mib
+                (thermodynamic-stratum-cbf-margin-mib
                   (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)
                   (:- (feature-module-plan-option p 'os-floor-mib os-floor) :fixnum)
                   (:- (feature-module-plan-option p 'spine-mib spine-m) :fixnum)
@@ -522,7 +522,7 @@
           (effective-warm-prime-batch ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
-                (four-stratum-warm-prime-batch
+                (thermodynamic-stratum-warm-prime-batch
                   inram? oopp?
                   (:- (feature-module-plan-option p 'min-verify-gg-batch min-gg) :fixnum)
                   (:- (feature-module-plan-option p 'cbf-margin-mib 0) :fixnum)
@@ -542,22 +542,22 @@
                 (let* ((hm    (:- (feature-module-plan-option p 'stratum2-hot-core-mib 0) :fixnum))
                        (sb    (max 1 sbytes))
                        (slots (:- (quotient (* hm 1048576) sb) :fixnum)))
-                  (four-stratum-fisher-boundary-cap n-lays n-exps tk slots b-lays)))))
+                  (thermodynamic-stratum-fisher-boundary-cap n-lays n-exps tk slots b-lays)))))
           (fisher-middle-cap      ,+feature-opt-prio-derived+
            ,(make-feature-option-derived
               (lambda (p)
                 (let* ((hm    (:- (feature-module-plan-option p 'stratum2-hot-core-mib 0) :fixnum))
                        (sb    (max 1 sbytes))
                        (slots (:- (quotient (* hm 1048576) sb) :fixnum)))
-                  (four-stratum-fisher-middle-cap n-lays n-exps tk slots b-lays))))))
-        `((four-stratum-cbf-no-swap
+                  (thermodynamic-stratum-fisher-middle-cap n-lays n-exps tk slots b-lays))))))
+        `((thermodynamic-stratum-cbf-no-swap
             ,(lambda (p)
                (let ((u (:- (feature-module-plan-option p 'uma-ceiling-mib uma-mib) :fixnum)))
                  (and (fx= (:- (feature-module-plan-option p 'engram-resident-mib 1) :fixnum) 0)
                       (fx<= (:- (feature-module-plan-option p 'emuu-cap-mib (fx+ emuu-max 1)) :fixnum)
                             (adaptive-emuu-max-mib u))
                       (fx>= (:- (feature-module-plan-option p 'cbf-margin-mib -1) :fixnum) 0))))
-            "Four-Stratum ledger must satisfy engram-resident=0, emuu<=adaptive-emuu-max, and discrete CBF h(x_t)>=0")
+            "Thermodynamic-stratum ledger must satisfy engram-resident=0, emuu<=adaptive-emuu-max, and discrete CBF h(x_t)>=0")
           (oopp-turn0-prewarm-closure
             ,(lambda (p)
                (or (not (and (feature-module-plan-enabled? p 'inram-strided)
@@ -568,7 +568,7 @@
 
       ;; 12. SRFI-230 + SRFI-226 Joint Concurrency-Peak & Minimax Cold-Tail BPAT Wave Solver
       (make-feature-module-spec
-        'bpat-wave-solver #t '(four-stratum-ledger) '()
+        'bpat-wave-solver #t '(thermodynamic-stratum-ledger) '()
         `((bpat-solver-plan-word-bits   ,+feature-opt-prio-force+   60)
           (bpat-solver-max-observer-bps ,+feature-opt-prio-derived+ 900)
           (bpat-solver-qsbr-tri-domain  ,+feature-opt-prio-force+   #t))
@@ -581,7 +581,7 @@
 
       ;; 13. Silence Preemptible Background Warm-Up & Single-Flight Boot Coalescing
       (make-feature-module-spec
-        'silence-background-warm #t '(four-stratum-ledger) '()
+        'silence-background-warm #t '(thermodynamic-stratum-ledger) '()
         `((silence-boot-autowarm        ,+feature-opt-prio-default+ #t)
           (silence-yield-on-live-turn   ,+feature-opt-prio-force+   #t)
           (silence-resume-after-turn    ,+feature-opt-prio-default+ #t))
@@ -835,7 +835,7 @@
   min-verify-gg-batch:    idwr-plan-min-verify-gg-batch
   fisher-boundary-cap:    idwr-plan-fisher-boundary-cap
   fisher-middle-cap:      idwr-plan-fisher-middle-cap
-  fisher-layer-caps:      four-stratum-fisher-layer-caps
+  fisher-layer-caps:      thermodynamic-stratum-fisher-layer-caps
   prewarm-oopp-compacted?: idwr-plan-prewarm-oopp-compacted?
   prefill-chunk-cap:      idwr-plan-prefill-chunk-cap
   prewarm-moe-tmp-batch:  idwr-plan-prewarm-moe-tmp-batch

@@ -32,6 +32,7 @@
   SuffixSpeculativeRoiPolicy.
   speculative-roi-policy-valid?
   speculative-roi-catastrophic-loss-fast-exit?
+  speculative-roi-oracle-impossible-fast-exit?
   speculative-roi-gate-renewal-reward-cost
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
@@ -39,6 +40,7 @@
   speculative-roi-gate-arm-canary!
   speculative-roi-gate-admit?
   speculative-roi-gate-observe!
+  speculative-roi-gate-sync-overram-infeasible!
   speculative-roi-gate-in-cooldown?)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -126,6 +128,21 @@
        (fx< obs-cnt min-obs)
        (fl> time-ewma (fl* 1.75 (fl* thr-cost (flmax 1.0 toks-ewma))))))
 
+;; Pure Lean-bound Shannon Oracle-Impossibility 1-Wave Fast-Exit:
+;; Checked on unclamped `raw-t` BEFORE the 3.0x outlier clamp. When a single wave's
+;; realized latency exceeds `4.0x` break-even (`raw-t > 4.0 * thr-cost * max(1, w-toks)`),
+;; even a 100%-acceptance B=4 zero-entropy oracle cannot break even; exits on wave 1 while
+;; preserving full 2-wave smoothing for `<= 4.0x` and staying silent on In-RAM `1.5x..2.5x` misses.
+(def (speculative-roi-oracle-impossible-fast-exit?
+       (obs-cnt : :fixnum)
+       (min-obs : :fixnum)
+       (raw-t : :flonum)
+       (w-toks : :flonum)
+       (thr-cost : :flonum)) => :boolean
+  (and (fx= obs-cnt 1)
+       (fx< obs-cnt min-obs)
+       (fl> raw-t (fl* 4.0 (fl* thr-cost (flmax 1.0 w-toks))))))
+
 ;; mode: 0 = active, 1 = canary, 2 = probe/probation
 (defstruct speculative-roi-gate
   ((min-obs     : :fixnum)
@@ -191,6 +208,24 @@
 
 (def (speculative-roi-gate-in-cooldown? (g : speculative-roi-gate)) => :boolean
   (fx> (speculative-roi-gate-skip-rem g) 0))
+
+;; Cross-drafter shared Over-RAM target verifier cooldown synchronization:
+;; once any Over-RAM drafter proves the shared target verifier exceeds the Shannon
+;; oracle-impossibility bound, silence sibling Over-RAM drafters for `backoff-waves`
+;; instead of paying redundant catastrophic probe waves on the exact same target verifier.
+(def (speculative-roi-gate-sync-overram-infeasible!
+       (g : speculative-roi-gate)
+       (backoff-waves : :fixnum)) => :void
+  (using (s g :- speculative-roi-gate)
+    (let ((bk (fxmin s.max-backoff (fxmax s.min-backoff backoff-waves))))
+      (when (fx< s.skip-rem bk)
+        (set! s.backoff-cur (fxmax s.backoff-cur bk))
+        (set! s.skip-rem bk)
+        (set! s.probe-cnt 0)
+        (set! s.probe-time 0.0)
+        (set! s.probe-toks 0.0)
+        (set! s.mode 0))))
+  (void))
 
 ;; Demand-driven admission: call ONLY when this drafter is actually eligible & chosen.
 (def (speculative-roi-gate-admit?
@@ -324,7 +359,8 @@
                 (set! s.backoff-cur s.min-backoff)
                 (set! s.skip-rem s.min-backoff)
                 (set! s.mode 0))
-               ((speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr)
+               ((or (speculative-roi-oracle-impossible-fast-exit? cnt1 s.min-obs raw-t w-toks thr)
+                    (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr))
                 (let ((fast-bk (fxmin s.max-backoff (fxmax s.min-backoff (fx* s.min-backoff 2)))))
                   (set! s.backoff-cur fast-bk)
                   (set! s.skip-rem fast-bk)

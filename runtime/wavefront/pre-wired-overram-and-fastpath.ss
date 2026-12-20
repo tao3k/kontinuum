@@ -26,8 +26,8 @@
                  wavefront-fastpath-contract-verdict
                  wavefront-over-ram-regime?
                  wavefront-adaptive-over-ram-regime?
-                 wavefront-four-stratum-inram-working-set-mib
-                 wavefront-four-stratum-over-ram-regime?
+                 wavefront-thermodynamic-stratum-inram-working-set-mib
+                 wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-over-ram-prefill-cold-cap
                  wavefront-over-ram-prefill-batch-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
@@ -173,7 +173,7 @@
                             (if (pre-wired-split-up-staging? stg-up)
                               (pre-wired-split-up-staging-staging-mib (:- stg-up pre-wired-split-up-staging))
                               0)))
-             (fmib     (wavefront-four-stratum-inram-working-set-mib
+             (fmib     (wavefront-thermodynamic-stratum-inram-working-set-mib
                          comp-mib rt-mib sp-mib ovl-mib (fx+ 450 smib)))
              (tel      (host-os-detailed-memory-telemetry))
              (ram-mib  (host-memory-telemetry-total-ram-mib tel))
@@ -181,7 +181,7 @@
              (eav-mib  (host-memory-telemetry-effective-avail-mib tel))
              (press    (host-memory-telemetry-kernel-pressure-level tel))
              (swp      (host-memory-telemetry-swapout-pages-per-s tel))
-             (over?    (wavefront-four-stratum-over-ram-regime?
+             (over?    (wavefront-thermodynamic-stratum-over-ram-regime?
                          fmib ram-mib gcap-mib eav-mib (fx+ (fxmax 0 dkvmib) smib) press swp))
              (sc       (pre-wired-transient-staging-stage-cap stg))
              (pf-cap   (wavefront-over-ram-prefill-cold-cap

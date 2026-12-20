@@ -58,6 +58,7 @@
         dflash-asymmetric-tau-lane
         dflash-unified-asymmetric-tau-lane
         dflash-prefetch-reuse-admissible?
+        dflash-commit-should-stash-b1?
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
@@ -372,15 +373,22 @@
       ;; whenever DFlash is active outside cooldown; falls back to zero-diffusion lazy `B=1` stash
       ;; strictly during cooldown/veto or when `next-anchor < 0`.
       (cond
-        ((dflash-fused-ground-diffusion-admissible?
-           e.has-weights? e.real-mtap? n-acc +dflash-ground-chunk-rows+
-           next-anchor e.pending-stash e.veto-cooldown-rem
-           (speculative-roi-gate-in-cooldown? e.roi-gate)
-           e.ctx-len e.block-size e.max-ctx)
+        ((and (fl> e.clean-diff-ms-ewma 0.01)
+              (fx= e.cooldown-rem 0)
+              (dflash-fused-ground-diffusion-admissible?
+                e.has-weights? e.real-mtap? n-acc +dflash-ground-chunk-rows+
+                next-anchor e.pending-stash e.veto-cooldown-rem
+                (speculative-roi-gate-in-cooldown? e.roi-gate)
+                e.ctx-len e.block-size e.max-ctx))
          (%dflash-submit-fused-ground-and-prefetch! e n-acc acc-nodes next-anchor))
-        ((and e.real-mtap? (fx= n-acc 1)
+        ((and e.real-mtap?
               (or (not acc-nodes) (and (s32vector? acc-nodes) (fx= (s32vector-ref acc-nodes 0) 0)))
-              (fx< (fx+ e.ctx-len (fx+ e.pending-stash e.block-size)) e.max-ctx))
+              (dflash-commit-should-stash-b1?
+                n-acc next-anchor
+                (speculative-roi-gate-in-cooldown? e.roi-gate)
+                e.cooldown-rem e.veto-cooldown-rem
+                (fx< (fx+ e.ctx-len (fx+ e.pending-stash e.block-size)) e.max-ctx)
+                (fl> e.clean-diff-ms-ewma 0.01)))
          (%dflash-drain-prefetch! e)
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)

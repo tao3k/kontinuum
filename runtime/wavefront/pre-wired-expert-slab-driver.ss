@@ -27,8 +27,8 @@
                  host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
-                 wavefront-four-stratum-inram-working-set-mib
-                 wavefront-four-stratum-over-ram-regime?
+                 wavefront-thermodynamic-stratum-inram-working-set-mib
+                 wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-fisher-layer-caps)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss"
@@ -719,9 +719,9 @@
                    (cmp-m  (if st-drv (:- (quotient (+ (gguf-mmap-store-compute-bytes st-drv) 1048575) 1048576) :fixnum) 0))
                    (ovl-m  (if st-drv (:- (quotient (+ (gguf-mmap-store-overlay-bytes st-drv) 1048575) 1048576) :fixnum) 0))
                    (rt-m   (:- (quotient (+ (* nl E sbyte) 1048575) 1048576) :fixnum))
-                   (ws-m   (wavefront-four-stratum-inram-working-set-mib cmp-m rt-m dmib ovl-m (fx+ 450 smib)))
+                   (ws-m   (wavefront-thermodynamic-stratum-inram-working-set-mib cmp-m rt-m dmib ovl-m (fx+ 450 smib)))
                    (ftel   (host-os-detailed-memory-telemetry))
-                   (over0? (wavefront-four-stratum-over-ram-regime?
+                   (over0? (wavefront-thermodynamic-stratum-over-ram-regime?
                              ws-m
                              (host-memory-telemetry-total-ram-mib ftel)
                              (host-memory-telemetry-gpu-working-set-cap-mib ftel)

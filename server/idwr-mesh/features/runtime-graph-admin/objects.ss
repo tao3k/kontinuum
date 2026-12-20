@@ -50,7 +50,7 @@
                  adaptive-os-floor-mib
                  adaptive-emuu-cap-mib
                  adaptive-ratio-mib
-                 four-stratum-use-inram?
+                 thermodynamic-stratum-use-inram?
                  elastic-vmm-optimal-concurrency
                  active-idwr-runtime-module-plan
                  active-idwr-runtime-module-plan-gen
@@ -356,7 +356,7 @@
             (n-lays   (gfix "n_layers"        40))
             (n-exps   (gfix "n_experts"       128))
             (top-k    (gfix "top_k"           8))
-            (auto-ir? (four-stratum-use-inram? uma-mib os-fl sp-mib em-mib rt-mib))
+            (auto-ir? (thermodynamic-stratum-use-inram? uma-mib os-fl sp-mib em-mib rt-mib))
             (ir?      (gbool "inram_strided" auto-ir?))
             (el?      (gbool "elastic_vmm_pool" (cur-en? 'elastic-overram-vmm-pool #f)))
             (specs    (build-idwr-runtime-module-specs

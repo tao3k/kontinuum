@@ -30,8 +30,8 @@
   wavefront-over-ram-regime?
   wavefront-adaptive-inram-ceiling-mib
   wavefront-adaptive-over-ram-regime?
-  wavefront-four-stratum-inram-working-set-mib
-  wavefront-four-stratum-over-ram-regime?
+  wavefront-thermodynamic-stratum-inram-working-set-mib
+  wavefront-thermodynamic-stratum-over-ram-regime?
   wavefront-fisher-boundary-cap
   wavefront-fisher-middle-cap
   wavefront-fisher-layer-caps
@@ -144,7 +144,7 @@
 ;; Pure Lean-bound Full Four-Stratum In-RAM Working-Set Accounting:
 ;; includes Stratum-0 spine + Stratum-2 routed experts + companion overlay weights (e.g. MTP)
 ;; + live KV/GDN/staging footprint (`ZERO` omitted overlay/KV blindspot!).
-(def (wavefront-four-stratum-inram-working-set-mib
+(def (wavefront-thermodynamic-stratum-inram-working-set-mib
        (compute-mib : :fixnum)
        (routed-mib : :fixnum)
        (spine-mib : :fixnum)
@@ -160,7 +160,7 @@
 ;;   2. Host is under active kernel pressure (`pressure-lvl >= 1` or `swapout-pps > 0`) AND
 ;;      `ws-mib > avail-ram-mib + already-wired-mib` (forbidding live swap explosions).
 ;; Strictly scale-invariant across ALL hosts (`16 GiB`, `24 GiB`, `32 GiB`, `64 GiB+`), ZERO hardcodes!
-(def (wavefront-four-stratum-over-ram-regime?
+(def (wavefront-thermodynamic-stratum-over-ram-regime?
        (ws-mib : :fixnum)
        (host-ram-mib : :fixnum)
        (gpu-cap-mib : :fixnum := 0)
@@ -358,8 +358,8 @@
   over-ram-regime?:                wavefront-over-ram-regime?
   adaptive-inram-ceiling-mib:      wavefront-adaptive-inram-ceiling-mib
   adaptive-over-ram-regime?:       wavefront-adaptive-over-ram-regime?
-  four-stratum-working-set-mib:    wavefront-four-stratum-inram-working-set-mib
-  four-stratum-over-ram-regime?:   wavefront-four-stratum-over-ram-regime?
+  thermodynamic-stratum-working-set-mib:    wavefront-thermodynamic-stratum-inram-working-set-mib
+  thermodynamic-stratum-over-ram-regime?:   wavefront-thermodynamic-stratum-over-ram-regime?
   fisher-layer-caps:               wavefront-fisher-layer-caps
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap

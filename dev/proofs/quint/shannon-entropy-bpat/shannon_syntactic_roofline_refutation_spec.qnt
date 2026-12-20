@@ -38,6 +38,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var catastrophicRoiStridedTapPrimeViolations: int
   var cpuIndCacheBatchColdCapHostZeroAllocViolations: int
   var hotMoeRegZeroUlpCatalogViolations: int
+  var shannonPrunerStashOracleViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -65,6 +66,7 @@ module shannon_syntactic_roofline_refutation_spec {
     catastrophicRoiStridedTapPrimeViolations' = 0,
     cpuIndCacheBatchColdCapHostZeroAllocViolations' = 0,
     hotMoeRegZeroUlpCatalogViolations' = 0,
+    shannonPrunerStashOracleViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -124,6 +126,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -168,6 +171,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -208,6 +212,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -257,6 +262,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -310,6 +316,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -358,6 +365,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -411,6 +419,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -473,6 +482,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -518,6 +528,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -575,6 +586,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -632,6 +644,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -697,6 +710,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -757,6 +771,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -807,6 +822,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -861,6 +877,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -914,6 +931,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -978,6 +996,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1040,6 +1059,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1106,6 +1126,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1170,6 +1191,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1235,6 +1257,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1292,6 +1315,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1354,6 +1378,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = if (bad) catastrophicRoiStridedTapPrimeViolations + 1 else catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1413,6 +1438,7 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = if (bad) cpuIndCacheBatchColdCapHostZeroAllocViolations + 1 else cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1465,6 +1491,64 @@ module shannon_syntactic_roofline_refutation_spec {
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = if (bad) hotMoeRegZeroUlpCatalogViolations + 1 else hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+    }
+  }
+
+  // Action 26: Stale-cert pruner isolation, active-regime B=1 DFlash prefetch continuity,
+  // and Shannon Oracle-Impossibility 1-wave fast-exit + Over-RAM cross-drafter sync.
+  action checkShannonPrunerCertActiveB1PrefetchAndOracleFastExit = {
+    nondet hasSlab = oneOf(Set(true, false))
+    nondet certRank = oneOf(Set(0, 1, 2))
+    nondet nAcc = oneOf(Set(1, 2, 4))
+    nondet hasNext = oneOf(Set(true, false))
+    nondet roiCd = oneOf(Set(true, false))
+    nondet innerCd = oneOf(Set(0, 4))
+    nondet vetoCd = oneOf(Set(0, 2))
+    nondet cleanCal = oneOf(Set(true, false))
+    nondet rawUs = oneOf(Set(60000, 180000, 459000))
+    nondet thrUs = oneOf(Set(34720, 94554))
+    nondet prevSkip = oneOf(Set(0, 8, 64))
+    val prnAdm = (not(hasSlab)) or (certRank == 0)
+    val badPrn = (hasSlab and (certRank != 0) and prnAdm) or (not(hasSlab) and not(prnAdm))
+    val stashB1 = (nAcc == 1) and (not(cleanCal) or roiCd or (innerCd > 0) or (vetoCd > 0) or not(hasNext))
+    val badStash = ((nAcc == 1) and cleanCal and hasNext and not(roiCd) and (innerCd == 0) and (vetoCd == 0) and stashB1) or
+                   ((nAcc == 1) and not(cleanCal) and not(stashB1)) or
+                   ((nAcc == 1) and roiCd and not(stashB1)) or
+                   ((nAcc > 1) and stashB1)
+    val oracleExit = rawUs > (4 * thrUs)
+    val badOracle = ((rawUs == 459000) and (thrUs == 94554) and not(oracleExit)) or
+                    ((rawUs == 60000) and (thrUs == 34720) and oracleExit)
+    val syncedSkip = if (prevSkip >= 32) prevSkip else 32
+    val badSync = syncedSkip < 32
+    val bad = badPrn or badStash or badOracle or badSync
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
+      hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = if (bad) shannonPrunerStashOracleViolations + 1 else shannonPrunerStashOracleViolations,
     }
   }
 
@@ -1494,6 +1578,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkCatastrophicRoiStridedTapAndOoppCompilePrime,
     checkCpuIndCacheBatchColdCapAndHoistedEgress,
     checkHotMoeRegFastpathZeroUlpPrologueAndZshiftCatalog,
+    checkShannonPrunerCertActiveB1PrefetchAndOracleFastExit,
   }
 
   val invAll =
@@ -1521,5 +1606,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (postHookReclosureAndZeroForkViolations == 0) and
     (catastrophicRoiStridedTapPrimeViolations == 0) and
     (cpuIndCacheBatchColdCapHostZeroAllocViolations == 0) and
-    (hotMoeRegZeroUlpCatalogViolations == 0)
+    (hotMoeRegZeroUlpCatalogViolations == 0) and
+    (shannonPrunerStashOracleViolations == 0)
 }

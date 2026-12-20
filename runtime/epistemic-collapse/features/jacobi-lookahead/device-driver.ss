@@ -29,6 +29,9 @@
         :tao3k/kontinuum/runtime/wavefront/device-program-waves
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-cert-kind)
         "../../canonical-quotient-verifier.ss"
         "../../speculative-roi-gate.ss"
         "types.ss"
@@ -59,8 +62,11 @@
   jacobi-device-apply-b1-post-guard!
   jacobi-device-pruner-for-b1
   jacobi-device-observe-b1-pruner-us!
+  jacobi-device-b1-pruner-cert-admissible?
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
+  jacobi-device-mtp-in-cooldown?
+  jacobi-device-mtp-sync-overram-infeasible!
   jacobi-device-direct-b1-pruner-admitted?
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-driver-stats
@@ -319,6 +325,22 @@
         (set! d.soft-ban-toks '()))
       res)))
 
+;; Pure Lean-bound certificate guard against stale-cert `ExactBitplaneLmHeadPruner`
+;; probe poisoning: when a `PreWiredExpertSlabDriver` is attached, pruner probing and
+;; dispatch are admitted strictly under `BoundedKl` (`bounded-kl`), never latching
+;; `pruner-roi-ok? = #f` on skipped `ZeroUlpExact` / `ArgmaxInvariant` waves.
+(def (jacobi-device-b1-pruner-cert-admissible?
+       (has-slab-driver? : :boolean)
+       (cert-kind : :symbol)) => :boolean
+  (or (not has-slab-driver?)
+      (eq? cert-kind 'bounded-kl)))
+
+(def (%prog-b1-pruner-cert-admissible? prog) => :boolean
+  (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+    (jacobi-device-b1-pruner-cert-admissible?
+      (and pdrv #t)
+      (if pdrv (pre-wired-expert-slab-driver-cert-kind pdrv) 'bounded-kl))))
+
 ;; Pure 4-state `direct-b1` ExactBitplaneLmHeadPruner ROI gate (`directB1PrunerAdmitted`):
 ;; single source of truth shared by `jacobi-device-pruner-for-b1` and `jacobi-device-exec-wave!`.
 (def (jacobi-device-direct-b1-pruner-admitted? (eligible? : :boolean)
@@ -338,6 +360,7 @@
     (let ((elig? (and (not (jacobi-device-hard-escape-active? d))
                       d.pruner-opt
                       (exact-lmhead-pruner-q6k? d.pruner-opt)
+                      (%prog-b1-pruner-cert-admissible? d.prog)
                       (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                       (exact-lmhead-pruner-should-use? d.pruner-opt))))
       (and (jacobi-device-direct-b1-pruner-admitted? elig? d.pruner-roi-state d.pruner-roi-ok?)
@@ -352,20 +375,18 @@
     (when (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt)
                (not cold-tape?))
       (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
+        ;; NOTE: `gpu-prog-run-step!` ALREADY calls `exact-lmhead-pruner-record-outcome!`
+        ;; once whenever `use-p? = #t`; never double-read `indir-buf` or double-count here!
         (cond
           ((and (fx= d.pruner-roi-state 0) (not used-prn?))
            (set! d.pruner-native-us w-i)
            (set! d.pruner-roi-state 1))
           ((and (fx= d.pruner-roi-state 1) used-prn?)
-           (exact-lmhead-pruner-record-outcome! d.pruner-opt)
            (set! d.pruner-roi-state 2))
           ((and (fx= d.pruner-roi-state 2) used-prn?)
-           (exact-lmhead-pruner-record-outcome! d.pruner-opt)
            (set! d.pruner-roi-ok?
              (shannon-bpat-pruner-roi-admissible? d.pruner-native-us w-i))
-           (set! d.pruner-roi-state 3))
-          (used-prn?
-           (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
+           (set! d.pruner-roi-state 3))))))
   (void))
 
 (def (%observe-b1-us! (d : jacobi-device-driver) (w-us : :flonum) (cold-tape? : :boolean := #f)) => :void
@@ -397,6 +418,15 @@
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-observe!
       d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal?))
+  (void))
+
+(def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean
+  (using (d drv :- jacobi-device-driver)
+    (speculative-roi-gate-in-cooldown? d.mtp-roi-gate)))
+
+(def (jacobi-device-mtp-sync-overram-infeasible! (drv : jacobi-device-driver) (backoff-waves : :fixnum)) => :void
+  (using (d drv :- jacobi-device-driver)
+    (speculative-roi-gate-sync-overram-infeasible! d.mtp-roi-gate backoff-waves))
   (void))
 
 ;; Continuous Bounded Logit-Space Repetition Damping:
@@ -705,6 +735,7 @@
              ;; Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
              ;; preserved across the entire Answer phase and `--no-thinking` turns whenever `not hard-esc?`.
              (prn-elig? (and (not hard-esc?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
+                             (%prog-b1-pruner-cert-admissible? prog)
                              (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
              (use-prn?  (jacobi-device-direct-b1-pruner-admitted?
@@ -740,7 +771,9 @@
                          (if (not (fx= r0 0))
                            r0
                            (let* ((tkt  (if use-prn?
-                                          (exact-lmhead-pruner-submit-fused! d.pruner-opt tenc eff-n pos0 akb 0.0 0)
+                                          (let* ((pdrv (pre-wired-expert-slab-driver-for-prog prog))
+                                                 (ex-only? (not (and pdrv (eq? (pre-wired-expert-slab-driver-cert-kind pdrv) 'bounded-kl)))))
+                                            (exact-lmhead-pruner-submit-fused! d.pruner-opt tenc eff-n pos0 akb 0.0 0 #f 1.0 ex-only?))
                                           (let ((cur-sp (current-fused-prefill-spine-row)))
                                             (parameterize ((current-fused-prefill-spine-row
                                                              (if (fx>= cur-sp 0) cur-sp (if (fx> fpl 0) fpl -1))))

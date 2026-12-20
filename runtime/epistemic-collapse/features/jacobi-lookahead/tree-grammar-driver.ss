@@ -791,9 +791,18 @@
                                   ;; trigger multi-chunk fallback (`cold-tape? = #t`, 270-369ms/wave);
                                   ;; never blind MTP/Suffix ROI gates to their own recurring miss tax!
                                   (roi-cold?  (and cold-tape? (not (and has-m? has-r?)))))
-                              (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us))
+                              (when (eq? draft-src 'mtp)
+                                (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
+                                  (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us)
+                                  (when (and has-m? (not hot?) (not was-cd?) (jacobi-device-mtp-in-cooldown? d))
+                                    (speculative-roi-gate-sync-overram-infeasible!
+                                      s.sx-roi-gate (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))))
                               (when (and has-m? (eq? draft-src 'other) (fx> eff-vn 1))
-                                (%pb-sx-roi-observe! s n-acc w-ms roi-cold?))
+                                (let ((was-cd? (speculative-roi-gate-in-cooldown? s.sx-roi-gate)))
+                                  (%pb-sx-roi-observe! s n-acc w-ms roi-cold?)
+                                  (when (and (not hot?) (not was-cd?) (speculative-roi-gate-in-cooldown? s.sx-roi-gate))
+                                    (jacobi-device-mtp-sync-overram-infeasible!
+                                      d (speculative-roi-gate-skip-rem s.sx-roi-gate)))))
                              (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                              (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
                              (when s.eagle-opt

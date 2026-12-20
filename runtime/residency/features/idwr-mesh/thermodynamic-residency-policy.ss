@@ -43,17 +43,17 @@
   adaptive-emuu-max-mib
   adaptive-stage-mib
   adaptive-warm-headroom-mib
-  four-stratum-ledger-feasible?
-  four-stratum-avail-for-s2-mib
-  four-stratum-use-inram?
-  four-stratum-stage-mib
-  four-stratum-hot-core-mib
-  four-stratum-cbf-margin-mib
+  thermodynamic-stratum-ledger-feasible?
+  thermodynamic-stratum-avail-for-s2-mib
+  thermodynamic-stratum-use-inram?
+  thermodynamic-stratum-stage-mib
+  thermodynamic-stratum-hot-core-mib
+  thermodynamic-stratum-cbf-margin-mib
   idwr-expert-tile-density-min-gg-batch
-  four-stratum-fisher-boundary-cap
-  four-stratum-fisher-middle-cap
-  four-stratum-fisher-layer-caps
-  four-stratum-warm-prime-batch
+  thermodynamic-stratum-fisher-boundary-cap
+  thermodynamic-stratum-fisher-middle-cap
+  thermodynamic-stratum-fisher-layer-caps
+  thermodynamic-stratum-warm-prime-batch
   silence-warm-lossless-prime-batch
   oopp-compile-only-prewarm-required?
   adaptive-arena-floor-mib
@@ -120,55 +120,54 @@
                                  (headroom-bps : :fixnum := +idwr-warm-headroom-bps+)) => :fixnum
   (adaptive-ratio-mib uma-mib headroom-bps))
 
-;; Pure Lean-bound Four-Stratum Thermodynamic Ledger & Discrete CBF `h(x_t) >= 0`
-;; (1-to-1 with `four_stratum_thermodynamic_cbf_and_stratum2_dispatch_sound`).
-(def (four-stratum-ledger-feasible?
+;; Pure Lean-bound Thermodynamic-Stratum Residency Ledger & Discrete CBF `h(x_t) >= 0`.
+(def (thermodynamic-stratum-ledger-feasible?
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)) => :boolean
   (fx<= (fx+ os-floor-mib (fx+ spine-mib emuu-mib)) uma-mib))
 
-(def (four-stratum-avail-for-s2-mib
+(def (thermodynamic-stratum-avail-for-s2-mib
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)) => :fixnum
   (let ((base (fx+ os-floor-mib (fx+ spine-mib emuu-mib))))
     (if (fx<= base uma-mib) (fx- uma-mib base) 0)))
 
-(def (four-stratum-use-inram?
+(def (thermodynamic-stratum-use-inram?
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)
        (routed-full-mib : :fixnum)) => :boolean
-  (and (four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+  (and (thermodynamic-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
        (fx> routed-full-mib 0)
-       (fx<= routed-full-mib (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib))))
+       (fx<= routed-full-mib (thermodynamic-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib))))
 
-(def (four-stratum-stage-mib
+(def (thermodynamic-stratum-stage-mib
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)
        (routed-full-mib : :fixnum)
        (staging-slots : :fixnum := +idwr-default-staging-slots+)
        (slice-bytes : :integer := 2097152)) => :fixnum
   (cond
-    ((four-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) 0)
-    ((four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+    ((thermodynamic-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) 0)
+    ((thermodynamic-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
      (adaptive-stage-mib
-       (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)
+       (thermodynamic-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)
        staging-slots slice-bytes))
     (else 0)))
 
-(def (four-stratum-hot-core-mib
+(def (thermodynamic-stratum-hot-core-mib
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)
        (routed-full-mib : :fixnum)
        (staging-slots : :fixnum := +idwr-default-staging-slots+)
        (slice-bytes : :integer := 2097152)) => :fixnum
   (cond
-    ((four-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) routed-full-mib)
-    ((four-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
-     (fx- (four-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)
-          (four-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)))
+    ((thermodynamic-stratum-use-inram? uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib) routed-full-mib)
+    ((thermodynamic-stratum-ledger-feasible? uma-mib os-floor-mib spine-mib emuu-mib)
+     (fx- (thermodynamic-stratum-avail-for-s2-mib uma-mib os-floor-mib spine-mib emuu-mib)
+          (thermodynamic-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)))
     (else 0)))
 
-(def (four-stratum-cbf-margin-mib
+(def (thermodynamic-stratum-cbf-margin-mib
        (uma-mib : :fixnum) (os-floor-mib : :fixnum)
        (spine-mib : :fixnum) (emuu-mib : :fixnum)
        (routed-full-mib : :fixnum)
@@ -178,8 +177,8 @@
        (fx+ os-floor-mib
             (fx+ spine-mib
                  (fx+ emuu-mib
-                      (fx+ (four-stratum-hot-core-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)
-                           (four-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)))))))
+                      (fx+ (thermodynamic-stratum-hot-core-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)
+                           (thermodynamic-stratum-stage-mib uma-mib os-floor-mib spine-mib emuu-mib routed-full-mib staging-slots slice-bytes)))))))
 
 ;; Pure Lean-bound Expert-Tile Density Pareto Split (`expert_tile_density_min_gg_batch_sound`):
 ;; requires active-expert load factor `(B * K) / E >= 0.25`, clamped to `[base-min, 16]`.
@@ -192,15 +191,14 @@
     (fxmin 16 (fxmax base-min dens-min))))
 
 ;; Single-source-of-truth delegation to `WavefrontFastPathOverRamPolicy.` Fisher waterfilling
-;; (`four_stratum_fisher_waterfill_caps_sound`: `5:4` boundary sensitivity, `CBF h(x_t) >= 0`).
-(def four-stratum-fisher-boundary-cap wavefront-fisher-boundary-cap)
-(def four-stratum-fisher-middle-cap   wavefront-fisher-middle-cap)
-(def four-stratum-fisher-layer-caps   wavefront-fisher-layer-caps)
+;; (`5:4` boundary sensitivity, `CBF h(x_t) >= 0`).
+(def thermodynamic-stratum-fisher-boundary-cap wavefront-fisher-boundary-cap)
+(def thermodynamic-stratum-fisher-middle-cap   wavefront-fisher-middle-cap)
+(def thermodynamic-stratum-fisher-layer-caps   wavefront-fisher-layer-caps)
 
-;; Pure Lean-bound Adaptive Swap-Free Warm-Prime & Compile-Only OOPP Prewarm
-;; (`adaptive_four_stratum_universal_scale_invariance_sound`):
+;; Pure Lean-bound Adaptive Swap-Free Warm-Prime & Compile-Only OOPP Prewarm:
 ;; uses dimensionless `warm-headroom-bps` of host UMA (ZERO hardcoded MiB constants!).
-(def (four-stratum-warm-prime-batch
+(def (thermodynamic-stratum-warm-prime-batch
        (inram? : :boolean) (oopp? : :boolean)
        (min-gg : :fixnum) (cbf-margin-mib : :fixnum)
        (avail-mib : :fixnum) (routed-mib : :fixnum)
@@ -225,7 +223,7 @@
        (avail-mib : :fixnum)
        (routed-mib : :fixnum)
        (uma-mib : :fixnum := 0)) => :fixnum
-  (four-stratum-warm-prime-batch inram? #f min-gg cbf-margin-mib avail-mib routed-mib uma-mib))
+  (thermodynamic-stratum-warm-prime-batch inram? #f min-gg cbf-margin-mib avail-mib routed-mib uma-mib))
 
 (def (oopp-compile-only-prewarm-required?
        (inram? : :boolean) (oopp? : :boolean)

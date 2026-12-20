@@ -35,6 +35,7 @@
   dflash-asymmetric-tau-lane
   dflash-unified-asymmetric-tau-lane
   dflash-prefetch-reuse-admissible?
+  dflash-commit-should-stash-b1?
   dflash-fused-ground-diffusion-admissible?
   dflash-tap-hamming-in-flight-action
   dflash-tap-hamming-sample-admissible?
@@ -319,6 +320,28 @@
 (def (dflash-tap-scatter-b-imm-offset) => :fixnum
   (fx+ 176 (fx* 4 1)))
 
+
+;; Pure Lean-bound active-vs-cooldown `B=1` commit stash policy:
+;; Lazy `B=1` tap stashing amortizes grounding while DFlash is in cooldown,
+;; loop-vetoed, lacks a valid next anchor, OR before `clean-diff-ms-ewma` is calibrated
+;; (preventing Wave-0 prefetch from starving `clean-diff-ms-ewma` at `0.0`!).
+;; Once calibrated and active (`next-anchor >= 0`, zero cooldown, zero veto), immediate
+;; 1-CB fused async ground + async diffusion prefetch overlaps with host stability/SSE/poll work.
+(def (dflash-commit-should-stash-b1?
+       (n-acc : :fixnum)
+       (next-anchor : :fixnum)
+       (roi-in-cooldown? : :boolean)
+       (inner-cd-rem : :fixnum)
+       (veto-cd-rem : :fixnum)
+       (has-room? : :boolean)
+       (clean-obs-calibrated? : :boolean := #t)) => :boolean
+  (and (fx= n-acc 1)
+       has-room?
+       (or (not clean-obs-calibrated?)
+           roi-in-cooldown?
+           (fx> inner-cd-rem 0)
+           (fx> veto-cd-rem 0)
+           (fx< next-anchor 0))))
 
 ;; Pure Lean-bound 1-CB fused async ground + block-diffusion prefetch admissibility
 ;; (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`):

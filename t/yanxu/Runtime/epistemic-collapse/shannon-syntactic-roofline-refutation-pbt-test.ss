@@ -19,14 +19,18 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
                  OverramMtpSpeculativeRoiPolicy.
                  InramDflashSpeculativeRoiPolicy.
+                 SuffixSpeculativeRoiPolicy.
                  make-speculative-roi-gate-from-policy
                  speculative-roi-catastrophic-loss-fast-exit?
+                 speculative-roi-oracle-impossible-fast-exit?
                  speculative-roi-gate-observe!
+                 speculative-roi-gate-sync-overram-infeasible!
                  speculative-roi-gate-skip-rem
                  speculative-roi-gate-backoff-cur)
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
-                 jacobi-device-direct-b1-pruner-admitted?)
+                 jacobi-device-direct-b1-pruner-admitted?
+                 jacobi-device-b1-pruner-cert-admissible?)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
@@ -746,27 +750,27 @@
 
     (test-case "Section 20: Four-Stratum working-set CBF admission, Fisher pool conservation & Phase-2 ordering"
       ;; 1. Full Four-Stratum working-set accounting refutes compute-only blindspot across hosts (ZERO hardcodes!)
-      (let ((ws-q35 (wavefront-four-stratum-inram-working-set-mib 20912 19098 2343 1229 514))
-            (ws-g26 (wavefront-four-stratum-inram-working-set-mib 16017 14429 1573 0 514)))
+      (let ((ws-q35 (wavefront-thermodynamic-stratum-inram-working-set-mib 20912 19098 2343 1229 514))
+            (ws-g26 (wavefront-thermodynamic-stratum-inram-working-set-mib 16017 14429 1573 0 514)))
         (check ws-q35 => 23184)
         (check ws-g26 => 16531)
         ;; 32 GiB Mac (`gpu_cap = 21845`, `hw_ceil = 21600`): Qwen4-35B -> Over-RAM (#t), Gemma4-26B -> In-RAM (#f)
-        (check (wavefront-four-stratum-over-ram-regime? ws-q35 32768 21845 14579 2857 0 0) => #t)
-        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 14579 2000 0 0) => #f)
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-q35 32768 21845 14579 2857 0 0) => #t)
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 14579 2000 0 0) => #f)
         ;; 64 GiB Mac (`gpu_cap = 49152`): Qwen4-35B fits In-RAM (#f)
-        (check (wavefront-four-stratum-over-ram-regime? ws-q35 65536 49152 40000 2857 0 0) => #f)
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-q35 65536 49152 40000 2857 0 0) => #f)
         ;; 16 GiB Mac (`gpu_cap = 10922`): Gemma4-26B enters Over-RAM (#t)
-        (check (wavefront-four-stratum-over-ram-regime? ws-g26 16384 10922 9000 2000 0 0) => #t)
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 16384 10922 9000 2000 0 0) => #t)
         ;; Live pressure CBF guard fails closed when pressure >= 1 and ws > avail + wired
-        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 8000 2000 1 0) => #t)
-        (check (wavefront-four-stratum-over-ram-regime? ws-g26 32768 21845 18000 2000 1 0) => #f))
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 8000 2000 1 0) => #t)
+        (check (wavefront-thermodynamic-stratum-over-ram-regime? ws-g26 32768 21845 18000 2000 1 0) => #f))
       ;; 2. Fisher 5:4 cross-layer waterfilling wired into pre-wired-pool-state conserves slots & certifies Law 32/36
       (let* ((fc   (wavefront-fisher-layer-caps 40 256 8 4080 4))
              (pool (create-pre-wired-pool-state 40 256 8
                      slice-bytes: 1955635 dense-and-kv-mib: 2857
                      um2a-wired-budget-mib: 16045 cap-per-layer: 102 layer-caps-vec: fc
                      policy: (.+ PreWiredExpertSlabPoolPolicy. (.o max-burst-factor: 16)))))
-        (check (eq? four-stratum-fisher-layer-caps wavefront-fisher-layer-caps) => #t)
+        (check (eq? thermodynamic-stratum-fisher-layer-caps wavefront-fisher-layer-caps) => #t)
         (check (pre-wired-pool-layer-cap pool 0) => 119)
         (check (pre-wired-pool-layer-cap pool 10) => 97)
         (check (pre-wired-pool-layer-cap pool 39) => 119)
@@ -1009,7 +1013,7 @@
       (check (silence-warm-effective-inram-prime-batch 16  0 #f 16) => 16)
       ;; 4. Extracted modules `thermodynamic-residency-policy` and `turn-stability-stepper` cleanly wired & callable
       (check (procedure? full-rt-step-decode-wave-stability!) => #t)
-      (check (four-stratum-use-inram? 32768 6144 2560 240 14000) => #t))
+      (check (thermodynamic-stratum-use-inram? 32768 6144 2560 240 14000) => #t))
 
     (test-case "Section 27: CPU-only ind-cache closure, batch-proportional Over-RAM prefill cold cap, & hoisted turn-stability dispatch"
       ;; 1. CPU-only `ind-cache` prewarm entrypoints exist & fail closed cleanly on #f/empty
@@ -1147,4 +1151,38 @@
         (check (and (pair? g4) (fx= (cadddr g4) 128)) => #t)
         (check (and (pair? lm2) (string=? (car lm2) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
         (check (and (pair? lm4) (string=? (car lm4) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
-        (check (and (member "mg_glu_zshift_q4_0_m4" req) #t) => #t)))))
+        (check (and (member "mg_glu_zshift_q4_0_m4" req) #t) => #t)))
+
+    (test-case "Section 31: Stale-cert pruner isolation, active-regime B=1 DFlash prefetch, Shannon oracle-impossibility fast-exit, & number-free thermodynamic-stratum naming"
+      ;; 1. Stale-certificate pruner probe isolation (`b1PrunerCertAdmissible`)
+      (check (jacobi-device-b1-pruner-cert-admissible? #t 'zero-ulp-exact) => #f)
+      (check (jacobi-device-b1-pruner-cert-admissible? #t 'argmax-invariant) => #f)
+      (check (jacobi-device-b1-pruner-cert-admissible? #t 'bounded-kl) => #t)
+      (check (jacobi-device-b1-pruner-cert-admissible? #f 'zero-ulp-exact) => #t)
+      ;; 2. Active-regime `B=1` DFlash prefetch continuity vs uncalibrated Wave-0 / cooldown / veto lazy batch stashing
+      (check (dflash-commit-should-stash-b1? 1 42 #f 0 0 #t #t) => #f)
+      (check (dflash-commit-should-stash-b1? 1 42 #f 0 0 #t #f) => #t)
+      (check (dflash-commit-should-stash-b1? 1 42 #t 0 0 #t #t) => #t)
+      (check (dflash-commit-should-stash-b1? 1 42 #f 4 0 #t #t) => #t)
+      (check (dflash-commit-should-stash-b1? 1 42 #f 0 2 #t #t) => #t)
+      (check (dflash-commit-should-stash-b1? 1 -1 #f 0 0 #t #t) => #t)
+      (check (dflash-commit-should-stash-b1? 2 42 #t 0 0 #t #t) => #f)
+      ;; 3. Shannon Oracle-Impossibility 1-Wave Fast-Exit (pre-clamp `raw-t > 4.0 * thr * w-toks`)
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 459000.0 1.0 94554.0) => #t)
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 417000.0 1.0 106080.0) => #f)
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 8 60000.0 1.0 34720.0) => #f)
+      (check (speculative-roi-oracle-impossible-fast-exit? 2 4 459000.0 1.0 94554.0) => #f)
+      ;; 4. Live stateful gate verification: Over-RAM 459ms wave exits on wave 1 and cross-syncs sibling gate,
+      ;;    while In-RAM 60ms bimodal miss stays active (skip-rem = 0).
+      (let ((g-mtp (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.))
+            (g-sx  (make-speculative-roi-gate-from-policy SuffixSpeculativeRoiPolicy.))
+            (g-df  (make-speculative-roi-gate-from-policy InramDflashSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g-mtp #t 1 0.0 459000.0 0.0 92700.0 #f #t)
+        (check (fx>= (speculative-roi-gate-skip-rem g-mtp) 32) => #t)
+        (speculative-roi-gate-sync-overram-infeasible! g-sx (speculative-roi-gate-skip-rem g-mtp))
+        (check (fx>= (speculative-roi-gate-skip-rem g-sx) 32) => #t)
+        (speculative-roi-gate-observe! g-df #t 1 3.2 56.8 0.0 31.0 #f #t)
+        (check (speculative-roi-gate-skip-rem g-df) => 0))
+      ;; 5. Number-free `thermodynamic-stratum-*` residency exports parity
+      (check (thermodynamic-stratum-use-inram? 32768 6144 2560 240 14000) => #t)
+      (check (thermodynamic-stratum-cbf-margin-mib 32768 6144 2560 240 28000) => 0))))

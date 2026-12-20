@@ -483,6 +483,24 @@
       "category": "zshift-catalog-ast-kmsl-parity",
       "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
       "description": "Zero-shift hoisted Q4_0 GLU M=4 (mg_glu_zshift_q4_0_m4, warps=4, bn=4) was emitted in zero-shift-hoisted-tiles.ss but omitted from +zshift-hoisted-op-catalog+ (silently falling back to slower shifted 4-lane mg_glu_spec_q4_0_m4 on B=3..4 spec waves), while Q6_K LM-Head B=2..8 must remain on Paired-K AMX mg_lmhead_pk_v8_f16_q6_k (bn=64) to avoid bn=4 epilogue barrier bloat across V=262144. Registering mg_glu_zshift_q4_0_m4 with exact warps=4 in tile-op-prototypes.ss and +kmsl-required-batch-symbols+ closes Q4_0 GLU catalog-AST-KMSL parity while preserving Q6_K Paired-K LM-Head optimality."
+    },
+    {
+      "id": "SHANNON-STALE-CERT-PRUNER-PROBE-POISONING-81",
+      "category": "stale-cert-pruner-probe-isolation",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "jacobi-device-pruner-for-b1 admitted ExactBitplaneLmHeadPruner during ZeroUlpExact and ArgmaxInvariant waves even though gpu-prog-run-step! skips non-BoundedKl pruner execution, causing jacobi-device-observe-b1-pruner-us! to measure native-vs-native latency, double-read indir-buf outcomes, and permanently latch pruner-roi-ok? = #f before the pruner ever ran. Gating pruner admission via jacobi-device-b1-pruner-cert-admissible? strictly on BoundedKl and eliminating the duplicate outcome readback restores clean BoundedKl pruner probing."
+    },
+    {
+      "id": "SHANNON-DFLASH-ACTIVE-B1-PREFETCH-STASH-STALL-82",
+      "category": "active-regime-dflash-b1-prefetch-continuity",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "On live Gemma-4-26B silicon, two dual failure modes were empirically exposed: (a) unconditionally stashing n_acc = 1 taps stalled active post-eblk waves on synchronous flush + diffusion (55 ms/wave); (b) prefetching on Wave 0 before clean-diff-ms-ewma was calibrated starved clean-diff-ms-ewma at 0.0, doubling reported observer cost (3.22 -> 6.49 ms) and tripping ROI cooldown (40.37 -> 31.84 tok/s). Gating lazy B=1 stashing via dflash-commit-should-stash-b1? on (not clean-obs-calibrated?) OR cooldown/veto/missing-anchor calibrates clean-diff-ms-ewma cleanly on Wave 1 and pipelines async prefetch across all subsequent active n_acc = 1 waves."
+    },
+    {
+      "id": "SHANNON-OVERRAM-ORACLE-IMPOSSIBILITY-MULTI-WAVE-BLEED-83",
+      "category": "shannon-oracle-impossibility-fast-exit",
+      "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
+      "description": "On live Over-RAM Qwen4-35B silicon, MTP and Suffix ROI gates independently waited for obs-cnt >= 2 while the 3.0x outlier clamp hid 4.85x catastrophic waves (459 ms vs 92.7 ms B=1), wasting 4 waves (1,836 ms = 17.8% of total decode time) where even a 100%-acceptance B=4 zero-entropy oracle cannot break even. Checking speculative-roi-oracle-impossible-fast-exit? on unclamped raw-t (> 4.0x break-even) at obs-cnt = 1 and synchronizing sibling Over-RAM drafter cooldown via speculative-roi-gate-sync-overram-infeasible! eliminates 75% of catastrophic Over-RAM probe waves while preserving 2-wave smoothing for <= 4.0x and staying silent on In-RAM 1.5x..2.5x bimodal misses."
     }
   ]
 }
