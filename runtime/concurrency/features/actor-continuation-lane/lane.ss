@@ -43,6 +43,9 @@
   suspended-actor-epoch
   suspended-actor-live-cont
   create-kont-actor-scheduler
+  current-wave-actor-scheduler
+  current-wave-coop-yield-reasons
+  actor-exec-coop-yield-enabled?
   actor-exec-continuation-scheduler-closed?
   actor-exec-continuation-scheduler-close!
   actor-exec-continuation-scheduler-max-parked
@@ -156,6 +159,21 @@
   final: #t
   id: tao3k/kontinuum#kont-actor-scheduler)
 
+(def current-wave-actor-scheduler (make-parameter #f))
+(def current-wave-coop-yield-reasons (make-parameter '()))
+
+;; Fail-closed opt-in check for cooperative wave yielding:
+;; returns `#t` iff the current dynamic extent executes inside a live
+;; `kont-actor-scheduler` prompt, `reason` is explicitly enabled by the
+;; enclosing wave multiplexer, and `current-commit-barrier-depth == 0`.
+(def (actor-exec-coop-yield-enabled? (reason : :symbol)) => :boolean
+  (let ((sc (current-wave-actor-scheduler)))
+    (and (kont-actor-scheduler? sc)
+         (not (actor-exec-continuation-scheduler-closed? (:- sc kont-actor-scheduler)))
+         (fx= (current-commit-barrier-depth) 0)
+         (let ((rs (current-wave-coop-yield-reasons)))
+           (and (pair? rs) (if (memq reason rs) #t #f))))))
+
 (def (create-kont-actor-scheduler (name : :symbol := 'kont-wave-prompt)
                                   (max-parked : :fixnum := 1024))
   => kont-actor-scheduler
@@ -259,7 +277,9 @@
                        (lambda ()
                          (with-demand-sentinel
                            sc.prompt-token
-                           (lambda () (cons 'done (thunk)))))))))
+                           (lambda ()
+                             (parameterize ((current-wave-actor-scheduler sched))
+                               (cons 'done (thunk))))))))))
                (lambda (yield-vec)
                  (let* ((reason     (:- (vector-ref yield-vec 0) :symbol))
                         (payload    (vector-ref yield-vec 1))
@@ -442,7 +462,8 @@
           (struct-atomic-set! suspended-actor fiber promote #f release)
           (%remove-suspended-actor! sched fiber)
           (%lane-c-add! %lane-c-slot-resumes 1)
-          (let ((outcome (proc val)))
+          (let ((outcome (parameterize ((current-wave-actor-scheduler sched))
+                           (proc val))))
             (values (car outcome) (cdr outcome)))))
        ((eq? status 'invalidated)
         (values 'invalidated #f))

@@ -68,6 +68,9 @@
   actor-exec-io-closing?
   ;; Lane C: SRFI-226 Delimited-Continuation Cooperative Actor & Effect Plane
   create-kont-actor-scheduler
+  current-wave-actor-scheduler
+  current-wave-coop-yield-reasons
+  actor-exec-coop-yield-enabled?
   actor-exec-continuation-scheduler-closed?
   actor-exec-continuation-scheduler-close!
   actor-exec-continuation-scheduler-max-parked

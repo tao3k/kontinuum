@@ -141,7 +141,7 @@ hardware under Gambit SMP (=gxi -:p4=) with IEEE-754 FP32 output parity checks:
 | Pillar 2: =StagedDevicePipeline.= on =STileRmsNormSwiGluMetalSpec.= (4 candidates, =max-gpu=1=) | Uncontended Metal 3 fusion timing + zero 160 MB buffer churn | =496.45 us= \to =271.70 us= (=1.83x= speedup; =718 ms= total wall; =max-gpu=1=) | PASS |
 | Pillar 3: =DelimitedWaveMux.= (1 cold PSO \times 4 hot waves) | Hot-Wave TTFT (blocking vs. delimited yield) | =518.24 ms= \to =3.04 ms= (=170.31x= TTFT speedup; =66.04 us= shift; =resumes=1=) | PASS |
 
-** 31.08.40 Mechanized Formal Verification (15 Lean 4 Theorems)
+** 31.08.40 Mechanized Formal Verification (21 Lean 4 Theorems)
 :PROPERTIES:
 :CUSTOM_ID: jd-31-08-40
 :END:
@@ -162,3 +162,81 @@ in [[file:../../dev/proofs/lean/SchemeParallelPillarsSafety.lean][dev/proofs/lea
   ledger order), =moe_base_core_and_other_topics_preserved= (Base-Core &
   unaffected topics immune to =DRed= topic defeat), and
   =staged_two_stage_beats_serial=.
+- *Theorems 16--18 (Production Cooperative Wave Multiplexer & Async Readiness)*:
+  =coop_wave_mux_yield_opt_in_soundness= (fail-closed opt-in yield isolation for
+  legacy callers & commit-barrier prohibition),
+  =coop_wave_mux_hot_progress_zero_starvation= (all =H= ready hot waves complete
+  before blocking on parked cold waves), and
+  =ws_async_ready_release_acquire_visibility= (release/acquire visibility of
+  disjoint-slot =ws-async-handle= writes before continuation resume).
+- *Theorem 19 (Zero-GC Metacontinuation Engine)*:
+  =zmc_zero_gc_resume_preserves_caller_stacks= (resuming via
+  =##continuation-return= without =##continuation-frame= triggers =0= forced
+  GCs and restores exact caller =(mcDepth, markDepth, barrierDepth)= on exit).
+- *Theorems 20--21 (Zero-Oversubscription Fanout & Incremental Layer Reconcile)*:
+  =coop_async_fanout_zero_oversubscription= (=1 <= coop_w= and =coop_w + 1 <= procs=
+  for =procs >= 2=, leaving 1 dedicated processor for the exclusive hot GPU lane)
+  and =incremental_clean_layer_skip_sound= (clean layer with zero unbinds/misses/
+  excess/prewarms requires strictly =0= mutations).
+
+** 31.08.50 Production Wiring & Empirical Continuation ROI Boundary
+:PROPERTIES:
+:CUSTOM_ID: jd-31-08-50
+:END:
+
+The three native Scheme pillars are wired directly into the live runtime &
+serving paths (verified by
+[[file:../../t/yanxu/Runtime/concurrency/production-concurrency-continuation-wiring-pbt-test.ss][production-concurrency-continuation-wiring-pbt-test.ss]]):
+
+1. *Wait-free & Event-Driven =ws-async-handle=* (=runtime/concurrency/ws-steal-pool.ss=):
+   adds release/acquire =ws-pool-async-ready?= plus zero-CPU =:std/sync/completion=
+   wakeup (=ws-pool-async-wait-ready!=) so idle drain loops never steal Gambit SMP
+   processors from worker actors.
+2. *Dynamic Wave Scheduler Context & Multiplexer*
+   (=runtime/concurrency/features/actor-continuation-lane/lane.ss=,
+   =runtime/concurrency/staged-device-pipeline.ss=):
+   auto-binds =current-wave-actor-scheduler= across =actor-exec-run-actor!= and
+   =actor-exec-resume-actor!=, gates cooperative yielding fail-closed via
+   =actor-exec-coop-yield-enabled?= (=current-wave-coop-yield-reasons= +
+   =current-commit-barrier-depth == 0=), and exposes =run-cooperative-actor-wave-mux!=
+   (and =StagedDevicePipeline..run-coop-wave-mux=).
+3. *Live MoE Cold Staging & =BatchContinuationScheduler.= & Server Ticket Await*
+   (=runtime/wavefront/pre-wired-split-moe-ops.ss=,
+   =runtime/wavefront/pre-wired-transient-staging.ss=,
+   =runtime/wavefront/continuation-batch.ss=,
+   =runtime/residency/features/serving-session-records/prefix-spines.ss=):
+   live split/transient MoE cold staging auto-discovers the enclosing wave
+   multiplexer; =BatchContinuationScheduler.= moves =aux-thunk= off per-wave
+   =host-thread-make= onto persistent Chase-Lev =ws-steal-pool= and participates
+   in opt-in ='gpu-ticket-pending= cooperative yields alongside
+   =await-engine-ticket-coop!=.
+4. *Live =temporal-scope-expert-scheduler= \times =MoeLazyResidencyView.=*
+   (=runtime/wavefront/lazy-residency-view.ss=,
+   =runtime/wavefront/temporal-scope-expert-scheduler.ss=):
+   attaches a persistent =Std.Cache= =lazy-dep-graph= to every
+   =temporal-scope-scheduler= so =temporal-scope-mark-defeated!=,
+   =temporal-scope-mark-closed!=, and =temporal-scope-remove!= execute surgical
+   single-topic =DRed= invalidation (~=28 us=) while preserving Base-Core and
+   unaffected topics 100% cache-hot.
+
+*** Zero-GC Metacontinuation Resolution (=std/ops/control-ops.ss=)
+Direct =gxi -:p4= (=##process-statistics=) profiling pinpointed why stock
+=:std/control= composable continuation resumes took =41.3--45.0 ms= (=d-gc = 1=):
+=src/std/control/state.ss:432= invoked Gambit's =##continuation-frame=, which
+forces a full stop-the-world heap GC on every resume because prompt-installed
+exception handlers miss =state.ss:411='s fast path.
+
+Replacing =std/ops/control-ops.ss='s prompt/shift/mark engine with a native
+zero-GC Gambit metacontinuation stack (=##continuation-capture= +
+=##continuation-graft= + =##continuation-return= over per-thread
+=thread-specific=, zero =##continuation-frame= calls, while keeping layered
+=:std/control= barriers inside =call-with-control-barrier=) delivered:
+- =shift-one-shot-to-control-prompt= + resume: *=42,670 us= (1 STW GC) \to =5.81 us= (0 GC) --- ~7,300x faster!*
+- =[COOP-BATCH-SCHED]= (=BatchContinuationScheduler.= 10 ms ticket yield): *=277.83 ms= \to =10.22 ms= (27.2x faster)*
+- =[PILLAR-3-DELIMITED-MUX]= (live Metal 3 hot+cold wave mux): *=225.73 ms= \to =12.60 ms= (1.52x faster than 19.20 ms blocking wall, 7.61x hot TTFT speedup)*
+- =[MOE-LAZY-MUX]=: *=237.72 ms= \to =48.56 ms= (4.9x faster; =hot-ttft = 0.40 ms=)*
+- =[SMP-P4-SCHED-CORE-ZERO-OVERSUB]= (live Metal 3 through =scheduler-exec-cooperative-wave-batch!=
+  with zero-oversubscription =coop_w=3 + 1 GPU = 4=):
+  *=blk-wall = 122.26 ms= \to =mux-wall = 91.70 ms= (=1.33x= total wall speedup, 85% cold staging hidden)*,
+  *=blk-hot1-ttft = 83.79 ms= \to =mux-hot1-ttft = 32.86 ms= (=2.55x= hot TTFT speedup)*,
+  *=d-gc-mux = 0=, =hot-before-cold = 3=* (down from =505.37 ms= pre-fix = =5.51x= reduction!)

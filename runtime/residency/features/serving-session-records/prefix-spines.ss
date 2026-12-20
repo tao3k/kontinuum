@@ -17,6 +17,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         "./records-surface.ss"
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 kont-actor-scheduler
+                 current-wave-actor-scheduler
+                 actor-exec-coop-yield-enabled?
+                 actor-exec-actor-yield!)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export
@@ -342,14 +347,20 @@
         (atomic-fxbox-fetch-add! s.completion-fastpath-hits 1 (memory-order relaxed))
         (let wait ()
           (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
-            (if wdev
-              (begin
-                (%drain-wake-pipe! wdev wbuf)
-                (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
-                  (host-wake-pipe-wait-input! wdev %gpu-wake-timeout-s)
-                  (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
-                  (%drain-wake-pipe! wdev wbuf)))
-              (host-thread-yield!))
+            (cond
+              ((actor-exec-coop-yield-enabled? 'gpu-ticket-pending)
+               (actor-exec-actor-yield!
+                 (:- (current-wave-actor-scheduler) kont-actor-scheduler)
+                 'gpu-ticket-pending
+                 (cons ticket (lambda (tk) (c-kont-engine-ticket-status eng tk)))))
+              (wdev
+               (%drain-wake-pipe! wdev wbuf)
+               (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
+                 (host-wake-pipe-wait-input! wdev %gpu-wake-timeout-s)
+                 (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
+                 (%drain-wake-pipe! wdev wbuf)))
+              (else
+               (host-thread-yield!)))
             (wait))))
       (c-kont-engine-batch-await eng ticket bctx))))
 

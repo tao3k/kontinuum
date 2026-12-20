@@ -34,7 +34,15 @@
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib)
         :tao3k/kontinuum/profiles/platforms/platform-profile
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start! host-thread-yield!) :std/sync/atomic)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-submit-async!
+                 ws-pool-await-async!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 kont-actor-scheduler
+                 current-wave-actor-scheduler
+                 actor-exec-coop-yield-enabled?
+                 actor-exec-actor-yield!)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!) :std/sync/atomic)
 
 (export
   ;; 3-in-1 json-proto policy contract & active profile
@@ -354,7 +362,12 @@
             (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
            (else
             (%sched-state-fiber-yields-set! st (+ (%sched-state-fiber-yields st) 1))
-            (host-thread-yield!)
+            (if (actor-exec-coop-yield-enabled? 'gpu-ticket-pending)
+              (actor-exec-actor-yield!
+                (:- (current-wave-actor-scheduler) kont-actor-scheduler)
+                'gpu-ticket-pending
+                (cons ticket poll-fn))
+              (host-thread-yield!))
             (lp s (+ y 1))))))))
 
   ;; Effect 2: Immediate delimited-control wave abort (zero wasted tail CBs, zero slab leak).
@@ -435,20 +448,27 @@
         (let ((brc (begin-fn)))
           (when (not (= brc 0))
             (.call self .abort-wave! st release-fn (list 'begin-failed brc))))
-        (let* ((lpcb   (.@ self layers-per-cb))
-               (strata (compute-op-strata n-ops op-kind-fn lpcb exit-op))
-               (aux-th (and aux-thunk
-                            (.@ self overlap-aux-fiber?)
-                            (let ((th (host-thread-make aux-thunk 'kont-wave-aux-fiber)))
-                              (%sched-state-aux-overlaps-set! st (+ (%sched-state-aux-overlaps st) 1))
-                              (host-thread-start! th)
-                              th))))
+        (let* ((lpcb    (.@ self layers-per-cb))
+               (strata  (compute-op-strata n-ops op-kind-fn lpcb exit-op))
+               (aux-box (make-atomic-box #f))
+               (aux-h   (and aux-thunk
+                             (.@ self overlap-aux-fiber?)
+                             (begin
+                               (%sched-state-aux-overlaps-set! st (+ (%sched-state-aux-overlaps st) 1))
+                               (default-ws-pool-submit-async!
+                                 2 1
+                                 (lambda (_tid _scratch _lo _hi)
+                                   (atomic-box-set! aux-box (aux-thunk) (memory-order release)))
+                                 1)))))
           (call-with-control-prompt
             (%sched-state-stratum-prompt st)
             (lambda ()
               (let lp ((ss strata) (sidx 0) (cur-B n-tokens) (cur-pos pos0))
                 (if (null? ss)
-                  (let ((aux-res (and aux-th (host-thread-join! aux-th))))
+                  (let ((aux-res (and aux-h
+                                      (begin
+                                        (ws-pool-await-async! aux-h)
+                                        (atomic-box-ref aux-box (memory-order acquire))))))
                     (let ((erc (end-fn cur-B run-lmhead)))
                       (when (not (= erc 0))
                         (.call self .abort-wave! st release-fn (list 'end-failed erc)))
@@ -465,19 +485,19 @@
                     (when (if (wave-ticket? tk)
                             (< (wave-ticket-slot-id tk) 0)
                             (< tk 0))
-                      (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
+                      (when aux-h (with-catch %continuation-batch-record-fault-false! (lambda () (ws-pool-await-async! aux-h))))
                       (.call self .abort-wave! st release-fn (list 'submit-failed tk op-lo op-hi)))
                     (%sched-state-strata-submitted-set! st (+ (%sched-state-strata-submitted st) 1))
                     (let ((wrc (.call self .await-ticket! st poll-fn wait-fn tk)))
                       (when (not (= wrc 0))
-                        (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
+                        (when aux-h (with-catch %continuation-batch-record-fault-false! (lambda () (ws-pool-await-async! aux-h))))
                         (.call self .abort-wave! st release-fn (list 'gpu-ticket-error wrc tk))))
                     (let ((action (if (and on-stratum-fn (not last?))
                                     (on-stratum-fn sidx op-hi)
                                     'continue)))
                       (cond
                        ((eq? action 'abort)
-                        (when aux-th (with-catch %continuation-batch-record-fault-false! (lambda () (host-thread-join! aux-th))))
+                        (when aux-h (with-catch %continuation-batch-record-fault-false! (lambda () (ws-pool-await-async! aux-h))))
                         (.call self .abort-wave! st release-fn (list 'pruned-at-stratum sidx op-hi)))
                        ((and (pair? action) (eq? (car action) 'rebatch) (pair? (cdr action)))
                         ;; Zero-GC tail-capability rebatch: advance directly to the next stratum

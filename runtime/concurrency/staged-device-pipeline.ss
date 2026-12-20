@@ -33,13 +33,16 @@
         (only-in :tao3k/kontinuum/std/ops/clock now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law actor-staging-worker-fanout)
-        "ws-steal-pool.ss")
+        "ws-steal-pool.ss"
+        "features/actor-continuation-lane/lane.ss")
 
 (export
   (struct-out staged-pipeline-receipt)
+  (struct-out cooperative-wave-mux-receipt)
   StagedDevicePipeline.
   run-staged-device-pipeline!
   run-parallel-ws-items!
+  run-cooperative-actor-wave-mux!
   staged-device-pipeline-sealed?)
 
 (defstruct staged-pipeline-receipt
@@ -220,8 +223,135 @@
                   (vector-set! res-vec i (car pub)))
                 (lp (fx+ i 1) (fl+ sum-ms (if (pair? pub) (cdr pub) 0.0)))))))))))
 
+(defstruct cooperative-wave-mux-receipt
+  ((count                  : :fixnum)
+   (yields-total           : :fixnum)
+   (resumes-total          : :fixnum)
+   (hot-before-cold        : :fixnum)
+   (max-parked             : :fixnum)
+   (wall-ms                : :flonum)
+   (results                : :vector))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#cooperative-wave-mux-receipt)
+
+(def +default-coop-wave-yield-reasons+
+  '(cold-expert-staging gpu-ticket-pending bpat-kstar-backpressure layer-slice))
+
+(def (%coop-payload-ready? payload ready-fn) => :boolean
+  (cond
+    ((ws-async-handle? payload)
+     (ws-pool-async-ready? (:- payload ws-async-handle)))
+    ((and (pair? payload) (procedure? (cdr payload)))
+     (not (fx= (:- ((:- (cdr payload) :procedure) (car payload)) :fixnum) 0)))
+    ((procedure? ready-fn)
+     (if ((:- ready-fn :procedure) payload) #t #f))
+    (else #t)))
+
+;; Cooperative SRFI-226 Delimited-Continuation Wave Multiplexer (Native Scheme Pillar 3):
+;; Runs `thunks` (`0..k-1`) inside `actor-continuation-lane` (`kont-actor-scheduler`)
+;; with opt-in `yield-reasons` bound on `current-wave-coop-yield-reasons`.
+;; Whenever wave `i` suspends on cold staging (`ws-async-handle`) or pending GPU ticket
+;; (`(cons ticket poll-fn)`), it parks in O(1) with zero tensor copy and ready hot
+;; waves `j` run immediately on the exclusive device lane; parked continuations resume
+;; exact-once via `actor-exec-resume-actor!` as soon as their wait-free readiness probe
+;; turns `#t`, returning canonical `0..k-1` ordered results.
+(def (run-cooperative-actor-wave-mux! thunks
+                                      scheduler:     (sched-opt #f)
+                                      yield-reasons: (yield-reasons : :list := +default-coop-wave-yield-reasons+)
+                                      ready-fn:      (ready-fn #f)
+                                      priority-fn:   (priority-fn #f))
+  => cooperative-wave-mux-receipt
+  (let* ((tvec (let ((v (%items->vector thunks))) v))
+         (k    (vector-length tvec))
+         (t0   (now-s)))
+    (if (fx= k 0)
+      (make-cooperative-wave-mux-receipt 0 0 0 0 0 0.0 (vector))
+      (let* ((owned?    (not (kont-actor-scheduler? sched-opt)))
+             (sched     (if owned?
+                          (create-kont-actor-scheduler 'kont-coop-wave-mux (fxmax 64 (fx* k 2)))
+                          (:- sched-opt kont-actor-scheduler)))
+             (results   (make-vector k #f))
+             (done-v    (make-vector k #f))
+             (parked    '())
+             (yields    0)
+             (resumes   0)
+             (hot-first 0)
+             (max-pk    0)
+             (any-pk?   #f))
+        (unwind-protect
+          (parameterize ((current-wave-coop-yield-reasons yield-reasons))
+            ;; Pass 1: Launch all waves; cold-miss / pending-ticket waves yield immediately
+            ;; so hot waves complete with zero head-of-line blocking!
+            (let lp ((i 0))
+              (when (fx< i k)
+                (let* ((th   (:- (vector-ref tvec i) :procedure))
+                       (prio (if (procedure? priority-fn)
+                               (:- ((:- priority-fn :procedure) i) :fixnum)
+                               0)))
+                  (let-values (((st val) (actor-exec-run-actor! sched prio th)))
+                    (cond
+                      ((eq? st 'done)
+                       (vector-set! results i val)
+                       (vector-set! done-v i #t)
+                       (when any-pk?
+                         (set! hot-first (fx+ hot-first 1))))
+                      ((and (eq? st 'suspended) (suspended-actor? val))
+                       (set! yields (fx+ yields 1))
+                       (set! any-pk? #t)
+                       (set! parked (cons (cons i (:- val suspended-actor)) parked))
+                       (let ((plen (length parked)))
+                         (when (fx> plen max-pk) (set! max-pk plen))))
+                      (else
+                       (error "run-cooperative-actor-wave-mux!: wave failed to run" i st)))))
+                (lp (fx+ i 1))))
+            ;; Pass 2: Drain parked continuations in FIFO readiness order (zero sleep, wait-free poll).
+            (set! parked (reverse parked))
+            (let drain ()
+              (when (pair? parked)
+                (let ((progressed? #f)
+                      (still       '()))
+                  (let scan ((ps parked))
+                    (when (pair? ps)
+                      (let* ((entry (car ps))
+                             (idx   (:- (car entry) :fixnum))
+                             (fb    (:- (cdr entry) suspended-actor))
+                             (pay   (suspended-actor-payload fb)))
+                        (if (%coop-payload-ready? pay ready-fn)
+                          (begin
+                            (set! progressed? #t)
+                            (set! resumes (fx+ resumes 1))
+                            (let-values (((st val) (actor-exec-resume-actor! sched fb 'ready)))
+                              (cond
+                                ((eq? st 'done)
+                                 (vector-set! results idx val)
+                                 (vector-set! done-v idx #t))
+                                ((and (eq? st 'suspended) (suspended-actor? val))
+                                 (set! yields (fx+ yields 1))
+                                 (set! still (cons (cons idx (:- val suspended-actor)) still)))
+                                (else
+                                 (error "run-cooperative-actor-wave-mux!: wave resume failed" idx st)))))
+                          (set! still (cons entry still))))
+                      (scan (cdr ps))))
+                  (set! parked (reverse still))
+                  (when (pair? parked)
+                    (unless progressed?
+                      ;; Event-driven zero-CPU wait when idle on a `ws-async-handle`
+                      ;; so the drain loop NEVER steals SMP VM processors from worker actors!
+                      (let ((head-pay (suspended-actor-payload (:- (cdar parked) suspended-actor))))
+                        (if (ws-async-handle? head-pay)
+                          (ws-pool-async-wait-ready! (:- head-pay ws-async-handle))
+                          (host-thread-yield!))))
+                    (drain)))))
+            (let ((wall-ms (flmax 0.001 (fl* (fl- (now-s) t0) 1000.0))))
+              (make-cooperative-wave-mux-receipt
+                k yields resumes hot-first max-pk wall-ms results)))
+          (when owned?
+            (actor-exec-continuation-scheduler-close! sched)))))))
+
 (.def (StagedDevicePipeline. self [])
   max-workers: 0
+  yield-reasons: +default-coop-wave-yield-reasons+
   .run-staged:
   (lambda (items prepare-fn execute-fn)
     (run-staged-device-pipeline! items prepare-fn execute-fn
@@ -229,7 +359,11 @@
   .run-parallel:
   (lambda (items eval-fn)
     (run-parallel-ws-items! items eval-fn
-                            max-workers: (.@ self max-workers))))
+                            max-workers: (.@ self max-workers)))
+  .run-coop-wave-mux:
+  (lambda (thunks)
+    (run-cooperative-actor-wave-mux! thunks
+                                     yield-reasons: (.@ self yield-reasons))))
 
 (force-object StagedDevicePipeline.)
 

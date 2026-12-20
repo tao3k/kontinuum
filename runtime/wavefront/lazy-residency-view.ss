@@ -32,6 +32,7 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import :std/sync/atomic
+        :std/sync/concurrent
         (only-in :clan/poo/object .def .o .@ object? force-object)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/ops/control-ops
@@ -55,6 +56,17 @@
   moe-residency-prefetch-layer-async!
   moe-residency-dispatch-wave-mux!
   moe-residency-view-stats
+  moe-residency-view-attach-scheduler!
+  moe-residency-view-attach-pool-scheduler!
+  moe-residency-view-for-scheduler
+  moe-residency-view-sync-scope-footprint!
+  moe-residency-view-dred-defeat-scope!
+  moe-residency-view-mark-all-layers-dirty!
+  moe-residency-view-layer-dirty?
+  moe-residency-view-clear-layer-dirty!
+  moe-residency-view-record-layer-skip!
+  moe-residency-view-layer-clean-skip-ok?
+  moe-residency-view-scheduler-stats
   moe-lazy-residency-view-sealed?)
 
 ;; -------------------------------------------------------------------------
@@ -393,6 +405,184 @@
           (cons 'evictions (atomic-fxbox-ref (moe-lazy-residency-view-evict-count-b view) (memory-order acquire))))
     (lazy-dep-graph-stats (moe-lazy-residency-view-graph view))))
 
+;; -------------------------------------------------------------------------
+;; 6. Live Production Scheduler Bridge (`temporal-scope-expert-scheduler`)
+;;    Attaches a persistent `MoeLazyResidencyView.` (`Std.Cache` `lazy-dep-graph`)
+;;    to every `temporal-scope-scheduler` so `DRed` defeat/close/remove performs
+;;    surgical single-topic invalidation while preserving Base-Core & sibling
+;;    topics 100% cache-hot (`O(1)` wait-free atomic hits).
+;; -------------------------------------------------------------------------
+
+(def +scheduler-lazy-residency-views+ (make-concurrent-table 16 eq? eq?-hash))
+
+;; Per-scheduler incremental layer-dirty tracker paired with `moe-lazy-residency-view`:
+;; records which exact layers were touched by `seed-footprint!` or `DRed` `lazy-patch-receipt`
+;; so `temporal-scope-reconcile!` can short-circuit untouched clean layers in `O(1)`!
+(defstruct %sched-lazy-binding
+  ((view        : moe-lazy-residency-view)
+   (dirty-vec   : :s32vector)
+   (skip-cnt-b  : :t))
+  final: #t)
+
+(def (moe-residency-view-attach-scheduler! sch
+                                           (n-layers : :fixnum)
+                                           (base-core-cap : :fixnum)
+                                           (hydrator-fn : :procedure))
+  => moe-lazy-residency-view
+  (let ((existing (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (if (%sched-lazy-binding? existing)
+      (%sched-lazy-binding-view (:- existing %sched-lazy-binding))
+      (let* ((nl   (fxmax 1 n-layers))
+             (view (create-moe-lazy-residency-view
+                     'temporal-scope-live-residency
+                     nl base-core-cap hydrator-fn))
+             (bind (make-%sched-lazy-binding
+                     view
+                     (make-s32vector nl 1)
+                     (make-atomic-fxbox 0))))
+        (concurrent-table-set! +scheduler-lazy-residency-views+ sch bind)
+        view))))
+
+(def (moe-residency-view-attach-pool-scheduler! sch
+                                                (n-layers : :fixnum)
+                                                (base-core-cap : :fixnum)
+                                                (e2s-vec : :vector)
+                                                (n-experts : :fixnum))
+  => moe-lazy-residency-view
+  (moe-residency-view-attach-scheduler!
+    sch n-layers base-core-cap
+    (lambda (l _tid eid)
+      (let ((sl (if (and (fx>= l 0) (fx< l (vector-length e2s-vec)) (fx>= eid 0) (fx< eid n-experts))
+                  (s32vector-ref (:- (vector-ref e2s-vec l) :s32vector) eid)
+                  -1)))
+        (cons l (cons eid sl))))))
+
+(def (moe-residency-view-for-scheduler sch)
+  (let ((b (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (and (%sched-lazy-binding? b)
+         (%sched-lazy-binding-view (:- b %sched-lazy-binding)))))
+
+(def (moe-residency-view-mark-all-layers-dirty! sch) => :void
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (when (%sched-lazy-binding? b-opt)
+      (let* ((dv (%sched-lazy-binding-dirty-vec (:- b-opt %sched-lazy-binding)))
+             (nl (s32vector-length dv)))
+        (let lp ((l 0))
+          (when (fx< l nl)
+            (s32vector-set! dv l 1)
+            (lp (fx+ l 1)))))))
+  (void))
+
+(def (moe-residency-view-layer-dirty? sch (layer : :fixnum)) => :boolean
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (if (not (%sched-lazy-binding? b-opt))
+      #t
+      (let ((dv (%sched-lazy-binding-dirty-vec (:- b-opt %sched-lazy-binding))))
+        (if (and (fx>= layer 0) (fx< layer (s32vector-length dv)))
+          (not (fx= (s32vector-ref dv layer) 0))
+          #t)))))
+
+(def (moe-residency-view-clear-layer-dirty! sch (layer : :fixnum)) => :void
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (when (%sched-lazy-binding? b-opt)
+      (let ((dv (%sched-lazy-binding-dirty-vec (:- b-opt %sched-lazy-binding))))
+        (when (and (fx>= layer 0) (fx< layer (s32vector-length dv)))
+          (s32vector-set! dv layer 0)))))
+  (void))
+
+(def (moe-residency-view-record-layer-skip! sch) => :void
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (when (%sched-lazy-binding? b-opt)
+      (atomic-fxbox-fetch-add!
+        (%sched-lazy-binding-skip-cnt-b (:- b-opt %sched-lazy-binding))
+        1 (memory-order relaxed))))
+  (void))
+
+;; Returns `#t` iff layer `l` is clean in the scheduler's `lazy-dep-graph` dirty vector
+;; AND has zero retracted unbinds, zero missing desired experts, zero scheduled prewarms,
+;; and zero per-scope quota excess (`owned[sid] <= quota[sid]` for all `sid`).
+(def (moe-residency-view-layer-clean-skip-ok? sch (layer : :fixnum)
+                                              oc-ht ql-ht
+                                              (unbind-sl : :list)
+                                              (miss-need : :fixnum)
+                                              (sched-vecs : :list))
+  => :boolean
+  (and (not (moe-residency-view-layer-dirty? sch layer))
+       (null? unbind-sl)
+       (fx= miss-need 0)
+       (null? sched-vecs)
+       (let ((excess? #f))
+         (hash-for-each
+           (lambda (sid cnt)
+             (when (and (fixnum? cnt) (fx> (:- cnt :fixnum) (hash-ref ql-ht sid 0)))
+               (set! excess? #t)))
+           oc-ht)
+         (not excess?))))
+
+(def (moe-residency-view-sync-scope-footprint! sch
+                                               (scope-id : :string)
+                                               (layer-scores-vec : :vector)
+                                               (n-layers : :fixnum)
+                                               (n-experts : :fixnum)
+                                               (max-per-layer : :fixnum := 8))
+  => :fixnum
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (if (not (%sched-lazy-binding? b-opt))
+      0
+      (let* ((bind  (:- b-opt %sched-lazy-binding))
+             (view  (%sched-lazy-binding-view bind))
+             (dv    (%sched-lazy-binding-dirty-vec bind))
+             (dv-n  (s32vector-length dv))
+             (cap-b (moe-lazy-residency-view-base-core-cap view))
+             (pairs '()))
+        (let llp ((l 0))
+          (when (fx< l n-layers)
+            (let ((scv (vector-ref layer-scores-vec l)))
+              (when (s32vector? scv)
+                (let ((sv (:- scv :s32vector))
+                      (taken 0))
+                  (let elp ((e cap-b))
+                    (when (and (fx< e n-experts) (fx< taken max-per-layer))
+                      (when (fx> (s32vector-ref sv e) 0)
+                        (set! pairs (cons (cons l e) pairs))
+                        (set! taken (fx+ taken 1)))
+                      (elp (fx+ e 1))))
+                  (when (and (fx> taken 0) (fx< l dv-n))
+                    (s32vector-set! dv l 1)))))
+            (llp (fx+ l 1))))
+        (moe-residency-register-topic! view scope-id (reverse pairs))))))
+
+(def (moe-residency-view-dred-defeat-scope! sch (scope-id : :string)) => :fixnum
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (if (not (%sched-lazy-binding? b-opt))
+      0
+      (let* ((bind (:- b-opt %sched-lazy-binding))
+             (view (%sched-lazy-binding-view bind))
+             (dv   (%sched-lazy-binding-dirty-vec bind))
+             (dv-n (s32vector-length dv))
+             (rec  (moe-residency-dred-invalidate-topic! view scope-id)))
+        (if (lazy-patch-receipt? rec)
+          (let ((inv-keys (lazy-patch-receipt-invalidated-keys (:- rec lazy-patch-receipt))))
+            ;; Mark ONLY the exact layers touched by this surgical DRed patch dirty!
+            (for-each
+              (lambda (k)
+                (when (and (pair? k) (eq? (car k) 'expert) (pair? (cdr k)) (fixnum? (cadr k)))
+                  (let ((l (:- (cadr k) :fixnum)))
+                    (when (and (fx>= l 0) (fx< l dv-n))
+                      (s32vector-set! dv l 1)))))
+              inv-keys)
+            (length inv-keys))
+          0)))))
+
+(def (moe-residency-view-scheduler-stats sch) => :list
+  (let ((b-opt (concurrent-table-ref +scheduler-lazy-residency-views+ sch #f)))
+    (if (%sched-lazy-binding? b-opt)
+      (let ((bind (:- b-opt %sched-lazy-binding)))
+        (cons (cons 'incremental-layer-skips
+                    (atomic-fxbox-ref (%sched-lazy-binding-skip-cnt-b bind) (memory-order acquire)))
+              (moe-residency-view-stats (%sched-lazy-binding-view bind))))
+      '())))
+
 (.def (MoeLazyResidencyView. self [])
   create:            create-moe-lazy-residency-view
   register-topic!:   moe-residency-register-topic!
@@ -400,6 +590,8 @@
   dred-invalidate!:  moe-residency-dred-invalidate-topic!
   prefetch-async!:   moe-residency-prefetch-layer-async!
   dispatch-wave-mux!: moe-residency-dispatch-wave-mux!
+  attach-scheduler!: moe-residency-view-attach-scheduler!
+  for-scheduler:     moe-residency-view-for-scheduler
   stats:             moe-residency-view-stats)
 
 (force-object MoeLazyResidencyView.)

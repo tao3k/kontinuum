@@ -229,6 +229,8 @@
             (set! (pre-wired-expert-slab-driver-slice-binds drv) (fx+ (pre-wired-expert-slab-driver-slice-binds drv) (if sp? 3 2)))))
         bind-plans))
     (when (and (or (pair? bind-plans) (pair? unbind-slots))
+               (fx>= (pre-wired-pool-layer-cap (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state) li)
+                     (pre-wired-slab-layer-n-experts lay))
                (wave-layer-residency-cache? (pre-wired-expert-slab-driver-layer-cache drv)))
       (wave-layer-residency-cache-invalidate-layer!
         (:- (pre-wired-expert-slab-driver-layer-cache drv) wave-layer-residency-cache) li)))

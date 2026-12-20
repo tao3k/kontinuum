@@ -50,6 +50,10 @@
         :tao3k/kontinuum/runtime/residency/features/layer-stream-coherency/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/residency/features/semantic-repair-actor/actor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 create-kont-actor-scheduler
+                 actor-exec-continuation-scheduler-close!)
+        :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export compute-idle-coalesce-target
@@ -60,6 +64,7 @@
         scheduler-complete-release-waiters!
         scheduler-admit-single-req-with-credit!
         scheduler-drain-pending-on-teardown!
+        scheduler-exec-cooperative-wave-batch!
         scheduler-ingress-guard-telemetry
         scheduler-wave-vsync-metrics
         scheduler-core-telemetry-snapshot
@@ -124,6 +129,7 @@
           (reclaimed-since-active? #t)
           (coalesced-this-idle? #f)
           (ds-pipe (ensure-default-dual-slot-pipeline!))
+          (wave-actor-sched (create-kont-actor-scheduler 'kont-scheduler-core-wave-mux 256))
           (moe-tbl (ensure-default-moe-strata! s.model (memory-governor-budget-mb)))
           (_attach-reg (moe-strata-attach-continuation-registry! (default-continuation-registry)))
           (_attach-fib (moe-strata-attach-fiber-min-epoch-probe! live-slice-fiber-min-parked-epoch))
@@ -443,16 +449,54 @@
                       (loop)))))))))
         (lambda ()
           (scheduler-drain-pending-on-teardown! s active)
+          (actor-exec-continuation-scheduler-close! wave-actor-sched)
           (moe-strata-attach-fiber-min-epoch-probe! #f)
           (shutdown-default-moe-strata! s.model)
           (shutdown-default-dual-slot-pipeline!))))))
 
-;; Wait-free snapshot combining ingress guard and VSync wave execution metrics.
+;; Wait-free zero-GC cooperative wave-mux counters for `SchedulerCoreEngine.`.
+(def %sched-coop-batches-b         (make-atomic-fxbox 0))
+(def %sched-coop-yields-b          (make-atomic-fxbox 0))
+(def %sched-coop-resumes-b         (make-atomic-fxbox 0))
+(def %sched-coop-hot-before-cold-b (make-atomic-fxbox 0))
+
+;; Run a batch of mixed cold-staging / pending-ticket / hot request wave thunks
+;; inside Kontinuum's zero-GC `actor-continuation-lane` multiplexer (`~5.8 us, 0 GC`),
+;; recording wait-free server telemetry and preserving canonical `0..k-1` order.
+(def (scheduler-exec-cooperative-wave-batch! wave-thunks
+                                             scheduler: (sched-opt #f)
+                                             priority-fn: (priority-fn #f))
+  => cooperative-wave-mux-receipt
+  (let ((rec (run-cooperative-actor-wave-mux! wave-thunks
+                                              scheduler: sched-opt
+                                              priority-fn: priority-fn)))
+    (atomic-fxbox-fetch-add! %sched-coop-batches-b 1 (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %sched-coop-yields-b
+                             (cooperative-wave-mux-receipt-yields-total rec)
+                             (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %sched-coop-resumes-b
+                             (cooperative-wave-mux-receipt-resumes-total rec)
+                             (memory-order relaxed))
+    (atomic-fxbox-fetch-add! %sched-coop-hot-before-cold-b
+                             (cooperative-wave-mux-receipt-hot-before-cold rec)
+                             (memory-order relaxed))
+    rec))
+
+(def (%scheduler-coop-mux-metrics) => :object
+  (let ((h (make-hash-table)))
+    (hash-put! h "batches"         (atomic-fxbox-ref %sched-coop-batches-b (memory-order acquire)))
+    (hash-put! h "yields"          (atomic-fxbox-ref %sched-coop-yields-b (memory-order acquire)))
+    (hash-put! h "resumes"         (atomic-fxbox-ref %sched-coop-resumes-b (memory-order acquire)))
+    (hash-put! h "hot_before_cold" (atomic-fxbox-ref %sched-coop-hot-before-cold-b (memory-order acquire)))
+    h))
+
+;; Wait-free snapshot combining ingress guard, VSync wave, and zero-GC coop wave-mux metrics.
 (def (scheduler-core-telemetry-snapshot) => :object
   (let ((h (make-hash-table)))
     (hash-put! h "ingress_guards" (scheduler-ingress-guard-telemetry))
     (hash-put! h "wave_vsync" (scheduler-wave-vsync-metrics))
     (hash-put! h "fastpath" (scheduler-fastpath-metrics))
+    (hash-put! h "coop_wave_mux" (%scheduler-coop-mux-metrics))
     h))
 
 ;;; =========================================================================
@@ -469,6 +513,7 @@
   complete-waiters!:      scheduler-complete-release-waiters!
   admit-with-credit!:     scheduler-admit-single-req-with-credit!
   drain-teardown!:        scheduler-drain-pending-on-teardown!
+  run-coop-wave-batch!:   scheduler-exec-cooperative-wave-batch!
   telemetry:              scheduler-core-telemetry-snapshot)
 
 (defmethod/tracked (engine-contract-admissible? (eng (prototype SchedulerCoreEngine.)) ctx)
@@ -498,6 +543,7 @@
     credit-conserved-admission-rollback
     decode-step-bounds-firewall
     unified-plain-and-general-vsync-admission
+    zero-gc-cooperative-actor-wave-mux
     abnormal-teardown-drain))
 
 (defmethod/tracked (engine-specialize (eng (prototype SchedulerCoreEngine.))

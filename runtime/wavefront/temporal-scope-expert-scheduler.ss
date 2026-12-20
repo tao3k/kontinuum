@@ -37,7 +37,8 @@
         "expert-slab-hot-reload.ss"
         "expert-overlay-loader.ss"
         "temporal-scope-choice-engine.ss"
-        "temporal-scope-slot-ops.ss")
+        "temporal-scope-slot-ops.ss"
+        "lazy-residency-view.ss")
 
 (export
   (struct-out temporal-scope-entry)
@@ -45,6 +46,7 @@
   (struct-out temporal-scope-scheduler)
   temporal-scope-scheduler-for-driver
   temporal-scope-scheduler-for-prog
+  temporal-scope-scheduler-lazy-view
   temporal-scope-scheduler-set-policy!
   temporal-scope-mount-default!
   temporal-scope-upsert!
@@ -243,8 +245,10 @@
                            0 0 0 0 0 0 0 0 0 0 0 0.0 0.0 0.0 #f #f
                            (let ((v (make-s32vector 9 0))) (s32vector-set! v 4 1) v))))
               (%install-single-authority-hooks! sch)
+              (moe-residency-view-attach-pool-scheduler! sch nl dcap (pre-wired-pool-state-e2s-vec ps) E)
               (concurrent-table-set! +temporal-scope-schedulers-by-drv+ d sch)
               sch))))))
+(def (temporal-scope-scheduler-lazy-view (sch : temporal-scope-scheduler)) (moe-residency-view-for-scheduler sch))
 
 (def (temporal-scope-scheduler-for-prog prog)
   (let ((drv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
@@ -264,7 +268,7 @@
            (dcap (:- (layer-quota-policy-default-cap eff cap) :fixnum)))
       (set! s.policy eff)
       (when choice-engine (set! s.choice-engine (derive-temporal-scope-choice-engine choice-engine)))
-      (set! s.floor-count flr) (set! s.default-cap dcap) (%mark-dirty! s)
+      (set! s.floor-count flr) (set! s.default-cap dcap) (%mark-dirty! s) (moe-residency-view-mark-all-layers-dirty! sch)
       (pre-wired-transient-set-base-core-cap! stg dcap) dcap)))
 
 (def (temporal-scope-mount-default! (sch : temporal-scope-scheduler)
@@ -282,7 +286,7 @@
       (set! s.floor-count flr) (set! s.default-cap dcap)
       (pre-wired-transient-set-base-core-cap! stg dcap)
       (let-values (((bound advs) (expert-bind-base-core-layers! s.drv dcap layer-eids-vec)))
-        (set! s.default-mounted? #t) (%mark-dirty! s) (values dcap bound advs)))))
+        (set! s.default-mounted? #t) (%mark-dirty! s) (moe-residency-view-mark-all-layers-dirty! sch) (values dcap bound advs)))))
 
 (def (temporal-scope-upsert! (sch : temporal-scope-scheduler)
                              (desc : temporal-scope-descriptor)) => temporal-scope-entry
@@ -307,10 +311,9 @@
       (if (not (temporal-scope-entry? ent))
         #f
         (let ((e-rec (:- ent temporal-scope-entry)))
-          (temporal-scope-seed-footprint-layers!
-            (temporal-scope-entry-layer-scores e-rec) layer-scores-or-lists s.n-layers s.n-experts scale)
-          (set! (temporal-scope-entry-turns-observed e-rec)
-            (fx+ (temporal-scope-entry-turns-observed e-rec) 1))
+          (temporal-scope-seed-footprint-layers! (temporal-scope-entry-layer-scores e-rec) layer-scores-or-lists s.n-layers s.n-experts scale)
+          (moe-residency-view-sync-scope-footprint! sch scope-id (temporal-scope-entry-layer-scores e-rec) s.n-layers s.n-experts)
+          (set! (temporal-scope-entry-turns-observed e-rec) (fx+ (temporal-scope-entry-turns-observed e-rec) 1))
           (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-mark-defeated! (sch : temporal-scope-scheduler) (scope-id : :string)) => :boolean
@@ -320,7 +323,7 @@
            (let* ((e (:- ent temporal-scope-entry)) (d (temporal-scope-entry-descriptor e)))
              (set! (temporal-scope-entry-descriptor e)
                (temporal-scope-clone-desc-flags d (temporal-scope-descriptor-closed? d) #t (temporal-scope-descriptor-shadowed? d)))
-             (%mark-dirty! s) #t)))))
+             (moe-residency-view-dred-defeat-scope! sch scope-id) (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-mark-closed! (sch : temporal-scope-scheduler) (scope-id : :string)) => :boolean
   (using (s sch :- temporal-scope-scheduler)
@@ -329,11 +332,11 @@
            (let* ((e (:- ent temporal-scope-entry)) (d (temporal-scope-entry-descriptor e)))
              (set! (temporal-scope-entry-descriptor e)
                (temporal-scope-clone-desc-flags d #t (temporal-scope-descriptor-defeated? d) (temporal-scope-descriptor-shadowed? d)))
-             (%mark-dirty! s) #t)))))
+             (moe-residency-view-dred-defeat-scope! sch scope-id) (%mark-dirty! s) #t)))))
 
 (def (temporal-scope-remove! (sch : temporal-scope-scheduler) (scope-id : :string)) => :void
   (using (s sch :- temporal-scope-scheduler)
-    (hash-remove! s.scopes-ht scope-id) (%mark-dirty! s)
+    (hash-remove! s.scopes-ht scope-id) (moe-residency-view-dred-defeat-scope! sch scope-id) (%mark-dirty! s)
     (do ((l 0 (fx+ l 1))) ((fx>= l s.n-layers))
       (let* ((ov (:- (vector-ref s.slot-owner-vec l) :vector)) (cap (vector-length ov)))
         (do ((sl 0 (fx+ sl 1))) ((fx>= sl cap))
@@ -451,7 +454,7 @@
                             plan-c s.initial-budget-bytes new-dcap-vec: dcap-v)))
               (when ok?
                 (set! s.rebalance-count (fx+ s.rebalance-count 1))
-                (set! s.default-cap min-d) (%mark-dirty! s)
+                (set! s.default-cap min-d) (%mark-dirty! s) (moe-residency-view-mark-all-layers-dirty! sch)
                 (pre-wired-transient-set-base-core-cap! stg min-d))
               (values ok? sh gr fr ad))))))))
 
@@ -689,7 +692,9 @@
                                   (pre-wired-slab-layer-dn-stride lay))))
                   (for-each (lambda (dv) (when (fx< (s32vector-ref e2s (:- (vector-ref dv 0) :fixnum)) 0)
                                            (set! miss-need (fx+ miss-need 1)))) des-ls)
-                  (let ((sync-cap (ect-moe-reconcile-sync-bind-cap miss-need s.n-layers s.n-experts slice-b)))
+                  (if (moe-residency-view-layer-clean-skip-ok? sch l oc-ht ql-ht unbind-sl miss-need sched-vecs)
+                    (moe-residency-view-record-layer-skip! sch)
+                    (let ((sync-cap (ect-moe-reconcile-sync-bind-cap miss-need s.n-layers s.n-experts slice-b)))
                     (do ((sl dcap-l (fx+ sl 1))) ((fx>= sl cap-l))
                       (let* ((psl (:- (vector-ref slots sl) pre-wired-pool-slot))
                              (eid (pre-wired-pool-slot-expert-id psl)) (ow (vector-ref ov sl)))
@@ -740,7 +745,9 @@
                         (pre-wired-expert-slab-driver-materialize-tier1-binds! s.drv lay (reverse bind-plans) (reverse unbind-sl)))
                       (let ((eff-pmax (ect-moe-scheduled-prewarm-advise-cap pmax s.n-layers s.n-experts slice-b)))
                         (when (and (fx> eff-pmax 0) (pair? sched-vecs))
-                          (set! tot-adv (fx+ tot-adv (temporal-scope-advise-scheduled-layer! prog lay e2s sched-vecs l s.n-experts eff-pmax))))))))
+                          (set! tot-adv (fx+ tot-adv (temporal-scope-advise-scheduled-layer! prog lay e2s sched-vecs l s.n-experts eff-pmax)))))
+                      (when (fx= (fxmax 0 (fx- miss-need (fx+ ff-i sw-i))) 0)
+                        (moe-residency-view-clear-layer-dirty! sch l))))))
                 (let-values (((def-live tot-live b-inc d-inc)
                               (temporal-scope-audit-layer-state slots ov oc-ht dcap-l cap-l tot-ql)))
                   (%refresh-layer-victim-prios! s l slots dcap-l cap-l)
@@ -786,4 +793,5 @@
             (cons 'live-decode-mutations s.total-live-decode-mutations)
             (cons 'bloat-violations s.total-bloat-violations) (cons 'ownership-drift s.total-ownership-drift)
             (cons 'total-dusa-ms s.total-dusa-ms) (cons 'total-ascent-ms s.total-ascent-ms)
-            (cons 'total-reconcile-ms s.total-reconcile-ms)))))
+            (cons 'total-reconcile-ms s.total-reconcile-ms)
+            (cons 'lazy-residency-view (moe-residency-view-scheduler-stats sch))))))

@@ -34,6 +34,8 @@
         ws-steal-pool-close!
         ws-pool-for-each-range!
         ws-pool-submit-async!
+        ws-pool-async-ready?
+        ws-pool-async-wait-ready!
         ws-pool-await-async!
         ws-steal-pool-stats
         ws-steal-pool-teardown-fault-count
@@ -341,21 +343,41 @@
                 eff-w)))))
       :fixnum)))
 
-;; Non-blocking async overlap handle.
+;; Non-blocking async overlap handle with wait-free release/acquire readiness probe
+;; and zero-CPU event-driven `:std/sync/completion` wakeup.
 (defstruct ws-async-handle
-  ((thread : :thread))
+  ((thread    : :thread)
+   done-flag
+   (done-comp : Completion))
   final: #t
   id: tao3k/kontinuum#ws-async-handle)
+
+(def (ws-pool-async-ready? (h : ws-async-handle)) => :boolean
+  (using (ah h :- ws-async-handle)
+    (fx= (:- (atomic-fxbox-ref ah.done-flag (memory-order acquire)) :fixnum) 1)))
+
+(def (ws-pool-async-wait-ready! (h : ws-async-handle)) => :void
+  (using (ah h :- ws-async-handle)
+    (unless (fx= (:- (atomic-fxbox-ref ah.done-flag (memory-order acquire)) :fixnum) 1)
+      (completion-wait! ah.done-comp)))
+  (void))
 
 (def (ws-pool-submit-async! (pool : ws-steal-pool)
                             (n : :fixnum)
                             (worker-fn : :procedure)
                             (chunk-size : :fixnum := 0))
   => ws-async-handle
-  (let ((th (spawn-actor
-              (lambda () (ws-pool-for-each-range! pool n worker-fn chunk-size))
-              '() 'kont-ws-overlap #f)))
-    (make-ws-async-handle th)))
+  (let* ((done-b (make-atomic-fxbox 0))
+         (done-c (make-completion 'kont-ws-async-done))
+         (th     (spawn-actor
+                   (lambda ()
+                     (unwind-protect
+                       (ws-pool-for-each-range! pool n worker-fn chunk-size)
+                       (begin
+                         (atomic-fxbox-set! done-b 1 (memory-order release))
+                         (completion-try-post! done-c #t))))
+                   '() 'kont-ws-overlap #f)))
+    (make-ws-async-handle th done-b done-c)))
 
 (def (ws-pool-await-async! (h : ws-async-handle)) => :fixnum
   (using (ah h :- ws-async-handle)
@@ -470,13 +492,18 @@
         (%ws-lease-release! ent)
         (raise e))
       (lambda ()
-        (let ((th (spawn-actor
-                    (lambda ()
-                      (unwind-protect
-                        (ws-pool-for-each-range! (%ws-lease-entry-pool ent) n worker-fn chunk-size)
-                        (%ws-lease-release! ent)))
-                    '() 'kont-ws-overlap #f)))
-          (make-ws-async-handle th))))))
+        (let* ((done-b (make-atomic-fxbox 0))
+               (done-c (make-completion 'kont-ws-async-done))
+               (th     (spawn-actor
+                         (lambda ()
+                           (unwind-protect
+                             (ws-pool-for-each-range! (%ws-lease-entry-pool ent) n worker-fn chunk-size)
+                             (begin
+                               (atomic-fxbox-set! done-b 1 (memory-order release))
+                               (completion-try-post! done-c #t)
+                               (%ws-lease-release! ent))))
+                         '() 'kont-ws-overlap #f)))
+          (make-ws-async-handle th done-b done-c))))))
 
 (def (default-ws-pool-active-workers) => :fixnum
   (let ((cur (atomic-box-ref %default-ws-entry-box (memory-order acquire))))

@@ -25,6 +25,8 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
                  kont-actor-scheduler
                  kont-actor-scheduler?
+                 current-wave-actor-scheduler
+                 actor-exec-coop-yield-enabled?
                  actor-exec-actor-yield!)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
@@ -301,15 +303,16 @@
                     (lp (fx+ s 1))))
                 ;; `CE-SW-6`: Route live parallel staging through the cooperative
                 ;; delimited-continuation overlap dispatcher when running inside an
-                ;; active `kont-actor-scheduler` outside any `with-commit-barrier`.
+                ;; active opt-in `kont-actor-scheduler` outside any `with-commit-barrier`.
                 (pre-wired-split-stage-chunk-overlap-actor!
-                  (current-wave-actor-scheduler) cnt
+                  #f cnt
                   (lambda (_tid _scratch lo hi)
                     (let lp ((s lo))
                       (when (fx< s hi)
                         (stage-3tensors! s)
                         (lp (fx+ s 1)))))
-                  copy-ev?)))
+                  copy-ev?
+                  eff-workers: eff-w)))
             ;; `PL-5` Two-Phase Decoupled Async Eviction: offload serialized `MADV_DONTNEED`
             ;; onto the single-writer green-thread VM-map Actor (`0 ms` critical-path tax,
             ;; `0` `CE-8` `vm_map_lock` contention, `0` `d->lock` contention, `ΔSwapouts = 0`!).
@@ -328,10 +331,6 @@
               (fx+ (pre-wired-transient-staging-stage-copies stg) cnt))))
         e2s))))
 
-;; Dynamic parameter binding the active `kont-actor-scheduler` for zero-copy
-;; delimited-continuation GPU/staging overlap on the live cold-staging path (`CE-SW-6`).
-(def current-wave-actor-scheduler (make-parameter #f))
-
 ;; Cooperative delimited-continuation (`actor-continuation-lane`) + async Actor pool
 ;; (`default-ws-pool-submit-async!`) overlap dispatcher:
 ;; When called inside a `kont-actor-scheduler` prompt outside any active `with-commit-barrier`,
@@ -343,18 +342,29 @@
        (sched-opt : :t)
        (n-items : :fixnum)
        (worker-fn : :procedure)
-       (evict-mmap? : :boolean := #f)) => :fixnum
+       (evict-mmap? : :boolean := #f)
+       eff-workers: (eff-w-opt : :fixnum := 0)) => :fixnum
   (let* ((procs (fxmax 1 (host-os-port-processor-count)))
-         (eff-w (actor-staging-worker-fanout n-items procs 1 evict-mmap?)))
+         (eff-w (if (fx> eff-w-opt 0)
+                  eff-w-opt
+                  (actor-staging-worker-fanout n-items procs 1 evict-mmap?)))
+         (sched (cond
+                  ((kont-actor-scheduler? sched-opt) sched-opt)
+                  ((actor-exec-coop-yield-enabled? 'cold-expert-staging)
+                   (current-wave-actor-scheduler))
+                  (else #f))))
     (cond
      ((fx<= n-items 0) 0)
      ((fx<= eff-w 1)
       (worker-fn 0 #f 0 n-items)
       1)
-     ((and (kont-actor-scheduler? sched-opt)
+     ((and (kont-actor-scheduler? sched)
            (fx= (current-commit-barrier-depth) 0))
-      (let ((h (default-ws-pool-submit-async! eff-w n-items worker-fn 1)))
-        (actor-exec-actor-yield! (:- sched-opt kont-actor-scheduler) 'cold-expert-staging h)
+      ;; Reserve 1 processor for the exclusive hot GPU wave when yielding (`coop_w + 1 <= procs`
+      ;; for `procs >= 2`, zero Gambit SMP oversubscription — Lean 4 Theorem 20!).
+      (let* ((coop-w (fxmax 1 (fxmin eff-w (fxmax 1 (fx- procs 1)))))
+             (h      (default-ws-pool-submit-async! coop-w n-items worker-fn 1)))
+        (actor-exec-actor-yield! (:- sched kont-actor-scheduler) 'cold-expert-staging h)
         (ws-pool-await-async! h)))
      (else
       (default-ws-pool-for-each-range! eff-w n-items worker-fn 1)))))

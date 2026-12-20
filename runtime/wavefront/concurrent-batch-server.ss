@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/profiles/platforms/platform-profile
         "continuation-batch.ss"
+        :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -29,7 +30,8 @@
   stage-parallel-sibling-plan!
   stage-continuous-batch-plan!
   run-concurrent-lockstep-decode!
-  run-multi-wave-continuous-batch!)
+  run-multi-wave-continuous-batch!
+  run-cooperative-mixed-wave-batch!)
 
 (defstruct concurrent-batch-report
   ((streams        : :fixnum)
@@ -272,6 +274,17 @@
                           (set! wave-new (+ wave-new 1)))))))
                 (loop (+ w 1) (+ emitted wave-new) (+ epoch 1))))))))))
 
+;; Execute a mixed batch of cold-staging / cold-compile / multi-wave thunks
+;; alongside ready hot `WaveActuator.` thunks under Kontinuum's zero-GC
+;; `actor-continuation-lane` multiplexer (`~5.8 us, 0 GC` shift/resume).
+(def (run-cooperative-mixed-wave-batch! wave-thunks
+                                        scheduler: (sched-opt #f)
+                                        priority-fn: (priority-fn #f))
+  => cooperative-wave-mux-receipt
+  (run-cooperative-actor-wave-mux! wave-thunks
+                                   scheduler: sched-opt
+                                   priority-fn: priority-fn))
+
 (.def (ConcurrentBatchServer. self)
   name:                  "concurrent-batch-server"
   max-batch:             64
@@ -289,4 +302,7 @@
                              actuator init-toks steps eos-ids
                              (.@ self expert-budget)
                              (.@ self lossless?)
-                             kv-cap-override)))
+                             kv-cap-override))
+  .run-coop-mixed-waves!:(lambda (wave-thunks (sched-opt #f))
+                           (run-cooperative-mixed-wave-batch!
+                             wave-thunks scheduler: sched-opt)))
