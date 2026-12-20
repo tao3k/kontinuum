@@ -36,10 +36,15 @@
   speculative-roi-catastrophic-loss-fast-exit?
   speculative-roi-oracle-impossible-fast-exit?
   speculative-roi-fast-exit-backoff
+  speculative-roi-overram-residency-improved?
+  speculative-roi-turn-boundary-skip-rem
+  speculative-roi-cross-drafter-turn-skip
   speculative-roi-gate-renewal-reward-cost
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
   speculative-roi-gate-reset!
+  speculative-roi-gate-begin-turn!
+  speculative-roi-gate-begin-turn-with-peer!
   speculative-roi-gate-arm-canary!
   speculative-roi-gate-admit?
   speculative-roi-gate-observe!
@@ -185,6 +190,49 @@
          (mult (if oracle-impossible? 8 2)))
     (fxmin hi (fxmax lo (fx* lo mult)))))
 
+;; Pure Lean-bound Over-RAM residency break-even gate (`overRamResidencyImproved` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
+;; incremental Over-RAM free-fills (`16 -> 90 -> 121` out of `256`) stay `< 75%` resident
+;; and MUST NOT trigger false turn-boundary resets of proven Over-RAM infeasibility cooldowns.
+(def (speculative-roi-overram-residency-improved?
+       (live-hot : :fixnum)
+       (n-experts : :fixnum)
+       (exact-min-pct : :fixnum := 75)) => :boolean
+  (and (fx> n-experts 0)
+       (fx>= (fx* (fxmax 0 live-hot) 100)
+             (fx* n-experts (fxmax 1 exact-min-pct)))))
+
+;; Pure Lean-bound turn-boundary Over-RAM ROI persistence & Turn-1 cold-boot guard
+;; (`turnBoundaryRoiSkipRem` in `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`, `OR-ROI-3a/3e`):
+;; enforces `>= min-backoff` whenever `over-ram?` and `(not residency-improved?)` (including
+;; Turn-1 cold-boot `skip-rem = 0` so cold Over-RAM never pays a sacrificial 10s verify probe!),
+;; while resetting immediately to `0` on In-RAM (`over-ram? = #f`) or improved residency (`>= 75%`).
+(def (speculative-roi-turn-boundary-skip-rem
+       (over-ram? : :boolean)
+       (residency-improved? : :boolean)
+       (skip-rem : :fixnum)
+       (min-backoff : :fixnum)
+       (max-backoff : :fixnum)) => :fixnum
+  (if (and over-ram? (not residency-improved?))
+    (let* ((lo (fxmax 1 min-backoff))
+           (hi (fxmax lo max-backoff)))
+      (fxmin hi (fxmax lo skip-rem)))
+    0))
+
+;; Pure Lean-bound cross-drafter turn-boundary lock (`overRamCrossDrafterTurnSkip` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
+;; if EITHER drafter (`MTP` or `Suffix/Trace-JIT`) proved the shared Over-RAM target
+;; verifier infeasible, BOTH drafters inherit `max(mtp-skip, sx-skip)` across turns.
+(def (speculative-roi-cross-drafter-turn-skip
+       (over-ram? : :boolean)
+       (residency-improved? : :boolean)
+       (mtp-skip : :fixnum)
+       (sx-skip : :fixnum)
+       (min-backoff : :fixnum)
+       (max-backoff : :fixnum)) => :fixnum
+  (speculative-roi-turn-boundary-skip-rem
+    over-ram? residency-improved? (fxmax mtp-skip sx-skip) min-backoff max-backoff))
+
 ;; mode: 0 = active, 1 = canary, 2 = probe/probation
 (defstruct speculative-roi-gate
   ((min-obs     : :fixnum)
@@ -237,6 +285,35 @@
     (set! s.roi-skips 0)
     (set! s.mode 0))
   (void))
+
+;; Turn-boundary ROI transition (`OR-ROI-3` / `OR-ROI-3d`):
+;; eliminates per-turn Over-RAM catastrophic probe amnesia AND cross-drafter
+;; `trace-jit-wave` sibling leaks while preserving immediate reset on In-RAM
+;; models or whenever Tier-1 residency crosses the exact threshold (`>= 75%`).
+(def (speculative-roi-gate-begin-turn-with-peer!
+       (g : speculative-roi-gate)
+       (over-ram? : :boolean)
+       (residency-improved? : :boolean)
+       (peer-skip-rem : :fixnum)) => :void
+  (using (s g :- speculative-roi-gate)
+    (let ((next-skip (speculative-roi-cross-drafter-turn-skip
+                       over-ram? residency-improved? s.skip-rem peer-skip-rem s.min-backoff s.max-backoff)))
+      (if (fx> next-skip 0)
+        (begin
+          (set! s.probe-cnt 0)
+          (set! s.probe-time 0.0)
+          (set! s.probe-toks 0.0)
+          (set! s.backoff-cur (fxmax s.backoff-cur next-skip))
+          (set! s.skip-rem next-skip)
+          (set! s.mode 0))
+        (speculative-roi-gate-reset! g))))
+  (void))
+
+(def (speculative-roi-gate-begin-turn!
+       (g : speculative-roi-gate)
+       (over-ram? : :boolean)
+       (residency-improved? : :boolean := #f)) => :void
+  (speculative-roi-gate-begin-turn-with-peer! g over-ram? residency-improved? 0))
 
 ;; Wake an in-cooldown gate into a guarded canary probe on a detected entropy-drop phase shift.
 (def (speculative-roi-gate-arm-canary! (g : speculative-roi-gate)) => :void

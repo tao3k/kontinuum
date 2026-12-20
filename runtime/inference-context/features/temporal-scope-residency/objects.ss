@@ -8,12 +8,14 @@
 (import (only-in :clan/poo/object .def .o object?)
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
+        :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
         "./residency-projector.ss")
 
 (export
   TemporalScopeResidencyFeature.
   EntropyWeightedTemporalScopeResidencyFeature.
+  LexicographicLcbTemporalScopeResidencyFeature.
   TemporalScopeResidencyExports
   EnableTemporalScopeResidency)
 
@@ -25,7 +27,9 @@
   entropy-projector:     EntropyWeightedResidencyProjector.
   policy:                PercentageQuotaEnvelopePolicy.
   entropy-policy:        EntropyWeightedLayerQuotaPolicy.
+  tiering-policy:   LexicographicLcbTieringPolicy.
   choice-engine:         TemporalScopeChoiceEngine.
+  classify-phase:        ascent-classify-lexicographic-phase-order
   extract-causal-edges:  ics-residency-extract-causal-edges
   derive-focal-scopes:   ics-residency-derive-focal-scope-ids
   project-scopes:        ics-residency-project-temporal-scopes
@@ -39,6 +43,10 @@
   projector:             EntropyWeightedResidencyProjector.
   policy:                EntropyWeightedLayerQuotaPolicy.)
 
+(.def (LexicographicLcbTemporalScopeResidencyFeature. @ EntropyWeightedTemporalScopeResidencyFeature.)
+  policy:                LexicographicLcbTieringPolicy.
+  tiering-policy:   LexicographicLcbTieringPolicy.)
+
 (def TemporalScopeResidencyExports
   (.o (feature := 'temporal-scope-residency)
       (implementation := 'ics-temporal-scope-entropy-residency-mop)
@@ -46,7 +54,9 @@
       (entropy-projector := EntropyWeightedResidencyProjector.)
       (policy := PercentageQuotaEnvelopePolicy.)
       (entropy-policy := EntropyWeightedLayerQuotaPolicy.)
-      (choice-engine := TemporalScopeChoiceEngine.)))
+      (tiering-policy := LexicographicLcbTieringPolicy.)
+      (choice-engine := TemporalScopeChoiceEngine.)
+      (classify-phase := ascent-classify-lexicographic-phase-order)))
 
 (def (EnableTemporalScopeResidency (inherited :~ object?))
   (.o (:: self inherited)

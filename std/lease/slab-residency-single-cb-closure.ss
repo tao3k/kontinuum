@@ -62,6 +62,7 @@
   slab-inram-shared-chunk-admissible?
   slab-split-ind-max-misses
   slab-split-ind-proportional-max-misses
+  slab-calm-cbf-extra-reserve-mib
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -649,6 +650,23 @@
          (prop (fxmin 12 (fxmax (fxmax 1 cfg-min) (fxquotient mm 4)))))
     (fxmin mm (fxmax (fxmax 1 raw-mm) prop))))
 
+;; Calm-UMA CBF streaming-cushion extra mmap reserve (`OR-CBF-1` in
+;; `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
+;; When `press == 0 ∧ swp == 0 ∧ cold-evict? == #t`, `MADV_DONTNEED` prevents
+;; unbounded mmap page-cache accumulation while retaining `raw-res / 2` as a
+;; clean file-backed streaming cushion so Over-RAM Turn-1 SSD page-ins stay strictly
+;; in `p = 0` without triggering XNU VM compression storms.
+;; Fails closed to full `raw-res` on any `press > 0 ∨ swp > 0 ∨ (not cold-evict?)`.
+(def (slab-calm-cbf-extra-reserve-mib
+       (raw-res : :fixnum)
+       (press : :fixnum)
+       (swp : :fixnum)
+       (cold-evict? : :boolean)) => :fixnum
+  (let ((r (fxmax 0 raw-res)))
+    (if (and (fx<= press 0) (fx<= swp 0) cold-evict?)
+      (fxquotient r 2)
+      r)))
+
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
   implementation-name:       'parameterized-uma-slab-single-cb-and-over-ram-laws
@@ -691,4 +709,5 @@
   prefill-handoff-fill-cap:  slab-prefill-handoff-free-fill-cap
   inram-shared-chunk-ok?:    slab-inram-shared-chunk-admissible?
   split-ind-max-misses:      slab-split-ind-max-misses
-  split-ind-prop-misses:     slab-split-ind-proportional-max-misses)
+  split-ind-prop-misses:     slab-split-ind-proportional-max-misses
+  calm-cbf-extra-reserve:    slab-calm-cbf-extra-reserve-mib)

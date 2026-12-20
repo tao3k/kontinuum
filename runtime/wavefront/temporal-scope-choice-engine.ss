@@ -54,8 +54,11 @@
   choice-engine-best-supporters$clos-generic
   choice-engine-arbitrate-scopes
   choice-engine-arbitrate-scopes$clos-generic
+  choice-engine-classify-phase
+  choice-engine-classify-phase$clos-generic
   ascent-lattice-gql-hops
   ascent-lattice-best-supporters
+  ascent-classify-lexicographic-phase-order
   dusa-arbitrate-temporal-scopes)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -112,6 +115,9 @@
 
 (def %sup-lattice-mu       (make-completion-fifo-gate 'kont-ascent-sup-weight-lattice))
 (def %sup-lattice-sess-box (make-atomic-box #f))
+
+(def %phase-cls-mu         (make-completion-fifo-gate 'kont-ascent-lex-phase-cls))
+(def %phase-cls-sess-box   (make-atomic-box #f))
 
 (def (%gv name) (gerbil-ascent-variable name))
 (def (%ga name . terms) (gerbil-ascent-atom name terms))
@@ -363,6 +369,69 @@
                 (length models) (fxmax 0 best-w) prov (fl- (%now-ms) t0)))))))))
 
 ;; Functional convenience delegates onto `TemporalScopeChoiceEngine.`.
+;; Persistent reused `:gerbil-ascent` Meta-Phase Classifier (zero cold bytes,
+;; sub-millisecond quiescent classification driving smooth `(phase w-temp w-lin)`).
+(def (%get-phase-classifier-session-locked)
+  (or (atomic-box-ref %phase-cls-sess-box (memory-order acquire))
+      (let* ((p (gerbil-ascent-program
+                  (list (gerbil-ascent-relation 'sig_ascent_alert 1 '())
+                        (gerbil-ascent-relation 'sig_lineage_cut 1 '())
+                        (gerbil-ascent-relation 'sig_temporal_chain 1 '())
+                        (gerbil-ascent-relation 'sig_multi_world 1 '())
+                        (gerbil-ascent-relation 'derived_phase 1 '()))
+                  (list
+                    ;; Stratum 0: exact structural signal classification
+                    (%gr (%ga 'derived_phase (gerbil-ascent-literal 3))
+                         (%ga 'sig_multi_world (%gv 'x)))
+                    (%gr (%ga 'derived_phase (gerbil-ascent-literal 2))
+                         (%ga 'sig_lineage_cut (%gv 'x)))
+                    (%gr (%ga 'derived_phase (gerbil-ascent-literal 1))
+                         (%ga 'sig_temporal_chain (%gv 'x)))
+                    (%gr (%ga 'derived_phase (gerbil-ascent-literal 4))
+                         (%ga 'sig_ascent_alert (%gv 'x))))
+                  128 256 256))
+             (s (gerbil-ascent-open-session p)))
+        (atomic-box-set! %phase-cls-sess-box s (memory-order release))
+        s)))
+
+(.defgeneric choice-engine-classify-phase
+  (engine has-ascent-alert? has-lineage-cut? has-temporal-chain? has-multi-world?))
+
+(without-observation
+  (lambda ()
+    (.defmethod (choice-engine-classify-phase
+                  (_eng (prototype TemporalScopeChoiceEngine.))
+                  has-ascent-alert? has-lineage-cut? has-temporal-chain? has-multi-world?)
+      (let* ((rows  (with-completion-fifo-gate %phase-cls-mu
+                      (let ((sess (%get-phase-classifier-session-locked)))
+                        (gerbil-ascent-session-replace-sources!
+                          sess
+                          (list (cons 'sig_ascent_alert   (if has-ascent-alert?  '((1)) '()))
+                                (cons 'sig_lineage_cut    (if has-lineage-cut?   '((1)) '()))
+                                (cons 'sig_temporal_chain (if has-temporal-chain? '((1)) '()))
+                                (cons 'sig_multi_world    (if has-multi-world?   '((1)) '()))))
+                        (let ((res (gerbil-ascent-session-run sess)))
+                          ((.ref res 'rows-of) 'derived_phase)))))
+             (codes (map (lambda (r) (:- (car r) :fixnum)) rows)))
+        ;; Smooth dominant phase classification (used to compute smooth
+        ;; `(w-temp-q16 . w-lin-q16)` weights, NEVER a 0-1 cliff flip).
+        (cond
+          ((and (memv 2 codes) (not (memv 1 codes))) 'lineage-led)
+          ((and (memv 1 codes) (not (memv 2 codes))) 'temporal-led)
+          ((and (memv 2 codes) (memv 1 codes))       'balanced-hybrid)
+          ((memv 3 codes)                           'abductive-scouting)
+          (else                                     'balanced-hybrid))))))
+
+(def (ascent-classify-lexicographic-phase-order
+       (has-ascent-alert? : :boolean)
+       (has-lineage-cut? : :boolean)
+       (has-temporal-chain? : :boolean)
+       (has-multi-world? : :boolean)
+       engine: (engine TemporalScopeChoiceEngine.)) => :symbol
+  (:- (choice-engine-classify-phase
+        engine has-ascent-alert? has-lineage-cut? has-temporal-chain? has-multi-world?)
+      :symbol))
+
 (def (ascent-lattice-gql-hops (focal-ids : :list) (directed-edges : :list)
                               engine: (engine TemporalScopeChoiceEngine.))
   (choice-engine-gql-hops engine focal-ids directed-edges))

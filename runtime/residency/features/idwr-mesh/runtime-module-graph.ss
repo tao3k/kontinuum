@@ -46,6 +46,10 @@
                  silence-warm-post-turn-resume-admissible?
                  silence-warm-phase2-order-ttft-safe?)
         "./thermodynamic-residency-policy.ss"
+        :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
+        (only-in :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
+                 TemporalScopeChoiceEngine.
+                 ascent-classify-lexicographic-phase-order)
         :tao3k/kontinuum/std/protocols/syntax)
 
 (export
@@ -73,6 +77,10 @@
   idwr-plan-silence-boot-autowarm?
   idwr-plan-silence-yield-on-live-turn?
   idwr-plan-silence-resume-after-turn?
+  idwr-plan-lexicographic-lcb-tiering?
+  idwr-plan-tiering-policy
+  idwr-plan-classify-reasoning-phase
+  idwr-plan-partition-reasoning-experts
   adaptive-ratio-mib
   adaptive-os-floor-mib
   adaptive-emuu-cap-mib
@@ -588,7 +596,28 @@
         `((silence-yield-safety
             ,(lambda (p)
                (and (feature-module-plan-option p 'silence-yield-on-live-turn #f) #t))
-            "silence-background-warm must yield Phase-2 optional warm whenever a live user turn arrives")))))))
+            "silence-background-warm must yield Phase-2 optional warm whenever a live user turn arrives")))
+
+      ;; 14. Zero-Cross-Weight Lexicographic POO × Schmitt Hysteresis × Empirical-Bayes Beta-KL Tiering
+      (make-feature-module-spec
+        'lexicographic-lcb-tiering #t '(thermodynamic-stratum-ledger bpat-wave-solver) '()
+        `((lex-lcb-cbf-preempts-lease         ,+feature-opt-prio-force+   #t)
+          (lex-lcb-dusa-tier2-isolated        ,+feature-opt-prio-force+   #t)
+          (lex-lcb-dred-tri-domain-qsbr       ,+feature-opt-prio-force+   #t)
+          (lex-lcb-schmitt-hysteresis         ,+feature-opt-prio-force+   #t)
+          (lex-lcb-max-observer-bps           ,+feature-opt-prio-derived+ 900)
+          (lexicographic-lcb-tiering-policy   ,+feature-opt-prio-default+ ,LexicographicLcbTieringPolicy.))
+        `((lexicographic-lcb-safety-law
+            ,(lambda (p)
+               (let ((pol (feature-module-plan-option p 'lexicographic-lcb-tiering-policy LexicographicLcbTieringPolicy.)))
+                 (and (and (feature-module-plan-option p 'lex-lcb-cbf-preempts-lease #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-dusa-tier2-isolated #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-dred-tri-domain-qsbr #f) #t)
+                      (and (feature-module-plan-option p 'lex-lcb-schmitt-hysteresis #f) #t)
+                      (fx< (:- (.@ pol schmitt-tau-exit-bp) :fixnum)
+                           (:- (.@ pol schmitt-tau-enter-bp) :fixnum))
+                      (fx<= (:- (feature-module-plan-option p 'lex-lcb-max-observer-bps 10000) :fixnum) 900))))
+            "lexicographic-lcb-tiering requires CBF > Wave-Lease, Dusa Tier-2 isolation, 3-domain QSBR, strict Schmitt deadband, and <= 900 bps observer budget")))))))
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
@@ -768,6 +797,32 @@
   (and (idwr-plan-silence-warm-enabled? plan)
        (and (feature-module-plan-option plan 'silence-resume-after-turn #t) #t)))
 
+(def (idwr-plan-lexicographic-lcb-tiering? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'lexicographic-lcb-tiering))
+
+(def (idwr-plan-tiering-policy (plan : feature-module-plan))
+  (feature-module-plan-option plan 'lexicographic-lcb-tiering-policy LexicographicLcbTieringPolicy.))
+
+(def (idwr-plan-classify-reasoning-phase
+       (has-ascent-alert? : :boolean)
+       (has-lineage-cut? : :boolean)
+       (has-temporal-chain? : :boolean)
+       (has-multi-world? : :boolean)) => :symbol
+  (ascent-classify-lexicographic-phase-order
+    has-ascent-alert? has-lineage-cut? has-temporal-chain? has-multi-world?
+    engine: TemporalScopeChoiceEngine.))
+
+(def (idwr-plan-partition-reasoning-experts
+       (plan : feature-module-plan)
+       (candidates : :list)
+       (cap-per-layer : :fixnum)
+       (floor-req : :fixnum)
+       (phase-sym : :symbol)
+       (cbf-deficit-mib : :fixnum := 0))
+  (tiering-policy-partition-candidates
+    (idwr-plan-tiering-policy plan)
+    candidates cap-per-layer floor-req phase-sym cbf-deficit-mib))
+
 ;; Process-scoped SRFI-230 BpatWaveSolver telemetry hub (zero-lock relaxed wave counters).
 (def *active-idwr-bpat-wave-solver* (create-bpat-wave-solver))
 
@@ -819,7 +874,8 @@
     (silence-background-warm? . ,(idwr-plan-silence-warm-enabled? plan))
     (silence-boot-autowarm? . ,(idwr-plan-silence-boot-autowarm? plan))
     (silence-yield-on-live-turn? . ,(idwr-plan-silence-yield-on-live-turn? plan))
-    (silence-resume-after-turn? . ,(idwr-plan-silence-resume-after-turn? plan))))
+    (silence-resume-after-turn? . ,(idwr-plan-silence-resume-after-turn? plan))
+    (lexicographic-lcb-tiering? . ,(idwr-plan-lexicographic-lcb-tiering? plan))))
 
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph
@@ -855,5 +911,9 @@
   silence-boot-autowarm?: idwr-plan-silence-boot-autowarm?
   silence-yield-on-live-turn?: idwr-plan-silence-yield-on-live-turn?
   silence-resume-after-turn?:  idwr-plan-silence-resume-after-turn?
-  hot-reload-safe?:       idwr-plan-hot-reload-safe?
+  lexicographic-lcb-tiering?:  idwr-plan-lexicographic-lcb-tiering?
+  tiering-policy:         idwr-plan-tiering-policy
+  classify-reasoning-phase:    idwr-plan-classify-reasoning-phase
+  partition-reasoning-experts: idwr-plan-partition-reasoning-experts
+  hot-reload-safe?:            idwr-plan-hot-reload-safe?
   plan->summary-alist:    idwr-plan->summary-alist)

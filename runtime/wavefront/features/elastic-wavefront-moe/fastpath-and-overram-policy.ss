@@ -250,10 +250,11 @@
       (fxmin stage-cap (fxmax 8 raw-cap)))))
 
 ;; Scale-invariant batch-proportional Over-RAM prefill cold-expert cap
-;; (`overRamBatchProportionalColdCap` in `ShannonSyntacticRooflineRefutationAndLayerLaw.lean`):
+;; (`overRamSafePrefillBatchColdCap` in `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`):
 ;; bounds per-layer cold SSD copies proportionally to chunk batch `max(top-k, ceil(batch / 2))`
-;; within `[min(stage-cap, top-k), base-cap]` so short prompts (e.g. `B = 32` on 35B) cut
-;; cold SSD staging by 3x while preserving `100%` exact spine row and `nw == 1`.
+;; within `[min(stage-cap, top-k), base-cap]`, preserving `100%` exact Spine Row `B - 1`,
+;; `nw == 1`, AND strictly positive bulk-row cold reserve for recurrent GDN transitions
+;; (refuting `ceil(batch / 4)` bulk-row starvation `rem = 0` on `B = 27` `Qwen4-35B`!).
 (def (wavefront-over-ram-prefill-batch-cold-cap
        (over-ram? : :boolean)
        (batch : :fixnum)
