@@ -24,6 +24,7 @@
                  speculative-roi-catastrophic-loss-fast-exit?
                  speculative-roi-oracle-impossible-fast-exit?
                  speculative-roi-fast-exit-backoff
+                 speculative-roi-gate-admit?
                  speculative-roi-gate-observe!
                  speculative-roi-gate-sync-overram-infeasible!
                  speculative-roi-gate-skip-rem
@@ -1219,4 +1220,43 @@
           (check (apply + parts) => c)
           (for-each
             (lambda (p) (check (or (fx<= p 64) (fx= p 128)) => #t))
-            parts))))))
+            parts))))
+
+    (test-case "Section 33: Dynamic-width zero-hardcode Shannon oracle bound, bimodal 4-wave Renewal-Reward probe, & online ZeroUlpExact tau coupling"
+      ;; 1. Dynamic-width Shannon oracle-impossibility refutes hardcoded 4.0 on BOTH sides:
+      ;;    - Catches B=2 Over-RAM MTP even at 360ms (w_toks=1) or 509ms (w_toks=2) vs thr=123.1ms
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 360000.0 1.0 123100.0 2) => #t)
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 4 509000.0 2.0 123100.0 2) => #t)
+      ;;    - Preserves wide B=8 DFlash tree where 450ms / 8 = 56.25ms <= 100ms
+      (check (speculative-roi-oracle-impossible-fast-exit? 1 8 450000.0 1.0 100000.0 8) => #f)
+      ;;    - Stateful B=2 Over-RAM MTP exits on Wave 1 even when n-acc=2 with 509ms > 2*123.1ms
+      (let ((g-mtp (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g-mtp #t 2 0.0 509000.0 0.0 120700.0 #f #t 2)
+        (check (speculative-roi-gate-skip-rem g-mtp) => 128))
+      ;; 2. Bimodal 4-wave aggregate probe in InramDflashSpeculativeRoiPolicy. rescues
+      ;;    productive DFlash after a 1-wave eblk miss on canary wakeup, while still rejecting
+      ;;    4 consecutive negative waves!
+      (check (.@ InramDflashSpeculativeRoiPolicy. probe-waves) => 4)
+      (let ((g-df (make-speculative-roi-gate-from-policy InramDflashSpeculativeRoiPolicy.)))
+        ;; Push into cooldown via 8 slow eblk observations, then drain 4 skips to enter canary (mode=1)
+        (do ((i 0 (fx+ i 1))) ((fx>= i 8))
+          (speculative-roi-gate-observe! g-df #f 1 8.0 0.0 0.0 30.0 #f #t 1))
+        (check (fx> (speculative-roi-gate-skip-rem g-df) 0) => #t)
+        (do ((i 0 (fx+ i 1))) ((fx>= i 4))
+          (check (speculative-roi-gate-admit? g-df #t) => #f))
+        (check (speculative-roi-gate-admit? g-df #t) => #t)
+        ;; Canary wave 1 = 1 eblk miss (38ms/1tok > 33.6ms), waves 2..4 = productive (62ms/3tok)
+        ;; Aggregate = (38 + 186) / (1 + 9) = 22.4 ms/tok <= 33.6 -> PASSES (skip-rem = 0)!
+        (speculative-roi-gate-observe! g-df #f 1 8.0 0.0 0.0 30.0 #f #t 1)
+        (check (speculative-roi-gate-skip-rem g-df) => 0)
+        (speculative-roi-gate-observe! g-df #t 3 6.0 56.0 0.0 30.0 #f #t 4)
+        (speculative-roi-gate-observe! g-df #t 3 6.0 56.0 0.0 30.0 #f #t 4)
+        (speculative-roi-gate-observe! g-df #t 3 6.0 56.0 0.0 30.0 #f #t 4)
+        (check (speculative-roi-gate-skip-rem g-df) => 0))
+      ;; 3. Online ZeroUlpExact lane-2 coupling breaks unobserved cold-start starvation
+      ;;    while preserving strict lane-2 isolation once lane2-obs >= 1.
+      (check (dflash-effective-inram-zero-ulp-tau #t #t 0 2 1.25 1.45) => 1.25)
+      (check (fl<= (dflash-effective-inram-zero-ulp-tau #t #t 0 4 1.55 1.95) (fl* 1.55 1.1201)) => #t)
+      (check (fl>= (dflash-effective-inram-zero-ulp-tau #t #t 0 4 1.55 1.95) 1.55) => #t)
+      (check (dflash-effective-inram-zero-ulp-tau #t #t 1 4 1.55 1.95) => 1.95)
+      (check (dflash-effective-inram-zero-ulp-tau #f #f 0 2 1.55 1.75) => 1.75))))

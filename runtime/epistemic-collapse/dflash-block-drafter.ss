@@ -57,6 +57,7 @@
         dflash-effective-cert-rank
         dflash-asymmetric-tau-lane
         dflash-unified-asymmetric-tau-lane
+        dflash-effective-inram-zero-ulp-tau
         dflash-prefetch-reuse-admissible?
         dflash-commit-should-stash-b1?
         dflash-fused-ground-diffusion-admissible?
@@ -190,19 +191,26 @@
              (cr? (%dflash-coal-ready? e.prog))
              (_   (%dflash-sync-tau-regime! e ir? cr?))
              (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk)))
-        (let-values (((t2 t4 t8 t16)
-                      (dflash-monotone-tau-quad
-                        (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff)
-                        (dflash-cert-stratified-tau-select e.tau-b4-by-cert eff)
-                        (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff)
-                        (dflash-cert-stratified-tau-select e.tau-b16-by-cert eff))))
-          (cond
-            ((fx<= B 1) 1.0)
-            ((fx= B 2)  t2)
-            ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
-            ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
-            ((fx<= B 16) (fl+ t8 (fl* (fl/ (exact->inexact (fx- B 8)) 8.0) (fl- t16 t8))))
-            (else (fl+ t16 (fl* 0.12 (exact->inexact (fx- B 16)))))))))))
+        (let* ((sel (lambda ((v : :f64vector) (wb : :fixnum)) => :flonum
+                      (if (fx>= eff 2)
+                        (dflash-effective-inram-zero-ulp-tau
+                          ir? cr? e.lane2-obs wb
+                          (dflash-cert-stratified-tau-select v 0)
+                          (dflash-cert-stratified-tau-select v 2))
+                        (dflash-cert-stratified-tau-select v eff)))))
+          (let-values (((t2 t4 t8 t16)
+                        (dflash-monotone-tau-quad
+                          (sel e.tau-b2-by-cert 2)
+                          (sel e.tau-b4-by-cert 4)
+                          (sel e.tau-b8-by-cert 8)
+                          (sel e.tau-b16-by-cert 16))))
+            (cond
+              ((fx<= B 1) 1.0)
+              ((fx= B 2)  t2)
+              ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
+              ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
+              ((fx<= B 16) (fl+ t8 (fl* (fl/ (exact->inexact (fx- B 8)) 8.0) (fl- t16 t8))))
+              (else (fl+ t16 (fl* 0.12 (exact->inexact (fx- B 16))))))))))))
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
@@ -222,6 +230,8 @@
               ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
               ((fx<= B 9) (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))
               (else       (dflash-cert-stratified-tau-update! e.tau-b16-by-cert eff r)))
+            (when (fx>= eff 2)
+              (set! e.lane2-obs (fx+ e.lane2-obs 1)))
             (let-values (((m2 m4 m8 m16)
                           (dflash-monotone-tau-quad
                             (f64vector-ref e.tau-b2-by-cert idx)
@@ -268,13 +278,14 @@
        (draft-ms : :flonum)
        (verify-ms : :flonum)
        (extra-ms : :flonum)
-       (cold-tape? : :boolean := #f)) => :void
+       (cold-tape? : :boolean := #f)
+       (proposed-width : :fixnum := 4)) => :void
   (using (e eng :- dflash-block-engine)
     (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
       (when (fl> t1-ms 1.0)
         (let ((was-cd? (speculative-roi-gate-in-cooldown? e.roi-gate)))
           (speculative-roi-gate-observe!
-            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t)
+            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t proposed-width)
           (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? e.roi-gate))
             (set! e.roi-backoff-h-mbits
               (if (entropy-tree-governor-live-h-valid? e.governor)
@@ -417,6 +428,7 @@
     (let ((ir? (%dflash-inram-strided? e.prog)))
       (unless (eq? ir? e.tau-inram-regime?)
         (set! e.tau-inram-regime? ir?)
+        (set! e.lane2-obs 0)
         (do ((k 0 (fx+ k 1))) ((fx>= k 3))
           (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))

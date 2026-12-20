@@ -93,13 +93,14 @@
 
 ;; In-RAM Strided DFlash carries fixed per-wave orchestration overhead calibrated
 ;; against steady-state B=1 (~1.12x wall tolerance) with 8-wave bimodal smoothing
-;; (`UnifiedDecodeParityAndGovernanceSafety.lean`) and fast 4..8 wave recovery.
+;; (`UnifiedDecodeParityAndGovernanceSafety.lean`), 4-wave Renewal-Reward aggregate
+;; canary probing (refuting 1-wave bimodal miss lockouts!), and fast 4..8 wave recovery.
 (.def InramDflashSpeculativeRoiPolicy.
   min-obs:     8
   margin-bp:   11200
   min-backoff: 4
   max-backoff: 8
-  probe-waves: 2)
+  probe-waves: 4)
 
 (.def SuffixSpeculativeRoiPolicy.
   min-obs:     4
@@ -129,20 +130,26 @@
        (fx< obs-cnt min-obs)
        (fl> time-ewma (fl* 1.75 (fl* thr-cost (flmax 1.0 toks-ewma))))))
 
-;; Pure Lean-bound Shannon Oracle-Impossibility 1-Wave Fast-Exit:
-;; Checked on unclamped `raw-t` BEFORE the 3.0x outlier clamp. When a single wave's
-;; realized latency exceeds `4.0x` break-even (`raw-t > 4.0 * thr-cost * max(1, w-toks)`),
-;; even a 100%-acceptance B=4 zero-entropy oracle cannot break even; exits on wave 1 while
-;; preserving full 2-wave smoothing for `<= 4.0x` and staying silent on In-RAM `1.5x..2.5x` misses.
+;; Pure Lean-bound Dynamic-Width Zero-Hardcode Shannon Oracle-Impossibility 1-Wave Fast-Exit:
+;; Checked on unclamped `raw-t` BEFORE the 3.0x outlier clamp. For any speculative wave of
+;; dynamic proposed width `B = max(2, proposed-width)`, even a zero-entropy Shannon oracle
+;; (`H(P_target | K) = 0, D_KL(P_target || Q_draft) = 0`) can accept at most
+;; `N_max = max(B, max(1, w-toks))` tokens. When `raw-t > N_max * thr-cost`, breaking even
+;; is information-theoretically impossible at width `B`; exits on wave 1 while preserving
+;; full smoothing below `N_max * thr-cost` and adapting dynamically across `B = 2` MTP,
+;; `B = 2..4` Suffix, and `B = 2..16` DFlash with ZERO hardcoded width constants!
 (def (speculative-roi-oracle-impossible-fast-exit?
        (obs-cnt : :fixnum)
        (min-obs : :fixnum)
        (raw-t : :flonum)
        (w-toks : :flonum)
-       (thr-cost : :flonum)) => :boolean
-  (and (fx= obs-cnt 1)
-       (fx< obs-cnt min-obs)
-       (fl> raw-t (fl* 4.0 (fl* thr-cost (flmax 1.0 w-toks))))))
+       (thr-cost : :flonum)
+       (proposed-width : :fixnum := 4)) => :boolean
+  (let* ((eff-w   (exact->inexact (fxmax 2 proposed-width)))
+         (n-bound (flmax eff-w (flmax 1.0 w-toks))))
+    (and (fx= obs-cnt 1)
+         (fx< obs-cnt min-obs)
+         (fl> raw-t (fl* n-bound thr-cost)))))
 
 ;; Pure Lean-bound fast-exit backoff scaling:
 ;;   - Shannon `oracle-impossible?` (`raw-t > 4.0 * thr * max(1, w-toks)`): even a 100%-accurate
@@ -273,7 +280,8 @@
        (extra-t : :flonum)
        (base-b1-t : :flonum)
        (cold-tape? : :boolean := #f)
-       (calibrated? : :boolean := #t)) => :void
+       (calibrated? : :boolean := #t)
+       (proposed-width : :fixnum := 4)) => :void
   (using (s g :- speculative-roi-gate)
     (when (and (not cold-tape?) calibrated? (fl> base-b1-t 0.0) (fx> n-acc 0))
       (let* ((w-toks (if admitted? (exact->inexact n-acc) 1.0))
@@ -376,7 +384,9 @@
                 (set! s.skip-rem s.min-backoff)
                 (set! s.mode 0))
                (else
-                (let ((ora? (speculative-roi-oracle-impossible-fast-exit? cnt1 s.min-obs raw-t w-toks thr)))
+                (let ((ora? (and admitted?
+                                 (speculative-roi-oracle-impossible-fast-exit?
+                                   cnt1 s.min-obs raw-t w-toks thr proposed-width))))
                   (when (or ora?
                             (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr))
                     (let ((fast-bk (speculative-roi-fast-exit-backoff ora? s.min-backoff s.max-backoff)))

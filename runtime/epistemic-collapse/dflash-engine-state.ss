@@ -107,6 +107,7 @@
    (roi-gate : speculative-roi-gate)
    (roi-backoff-h-mbits : :fixnum)
    (last-wave-eblk? : :boolean)
+   (lane2-obs : :fixnum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -226,6 +227,7 @@
                   (if (%dflash-inram-strided? prog) InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))
                 0
                 #f
+                0
                 (make-hash-table)))))))))
 
 

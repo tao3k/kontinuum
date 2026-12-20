@@ -392,10 +392,12 @@
 (def (%pb-sx-roi-admit? (s : epistemic-wave-session)) => :boolean
   (speculative-roi-gate-admit? s.sx-roi-gate #t))
 
-(def (%pb-sx-roi-observe! (s : epistemic-wave-session) (n-acc : :fixnum) (w-ms : :flonum) (cold-tape? : :boolean)) => :void
+(def (%pb-sx-roi-observe! (s : epistemic-wave-session) (n-acc : :fixnum) (w-ms : :flonum)
+                          (cold-tape? : :boolean) (proposed-width : :fixnum := 4)) => :void
   (let ((t1-ms (entropy-tree-governor-t1-ms-ewma s.entropy-gov)))
     (when (fl> t1-ms 1.0)
-      (speculative-roi-gate-observe! s.sx-roi-gate #t n-acc 0.0 w-ms 0.0 t1-ms cold-tape? #t)))
+      (speculative-roi-gate-observe!
+        s.sx-roi-gate #t n-acc 0.0 w-ms 0.0 t1-ms cold-tape? #t proposed-width)))
   (void))
 
 (def (%pb-finish-b1-step! (s : epistemic-wave-session) (cur-tok : :fixnum)
@@ -793,13 +795,13 @@
                                   (roi-cold?  (and cold-tape? (not (and has-m? has-r?)))))
                               (when (eq? draft-src 'mtp)
                                 (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
-                                  (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us)
+                                  (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)
                                   (when (and has-m? (not hot?) (not was-cd?) (jacobi-device-mtp-in-cooldown? d))
                                     (speculative-roi-gate-sync-overram-infeasible!
                                       s.sx-roi-gate (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))))
                               (when (and has-m? (eq? draft-src 'other) (fx> eff-vn 1))
                                 (let ((was-cd? (speculative-roi-gate-in-cooldown? s.sx-roi-gate)))
-                                  (%pb-sx-roi-observe! s n-acc w-ms roi-cold?)
+                                  (%pb-sx-roi-observe! s n-acc w-ms roi-cold? eff-vn)
                                   (when (and (not hot?) (not was-cd?) (speculative-roi-gate-in-cooldown? s.sx-roi-gate))
                                     (jacobi-device-mtp-sync-overram-infeasible!
                                       d (speculative-roi-gate-skip-rem s.sx-roi-gate)))))
@@ -808,6 +810,18 @@
                              (when s.eagle-opt
                                (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d))))
                                  (eagle-engine-commit-wave! s.eagle-opt acc out-accepted n-acc)))
+                             (when s.dflash-opt
+                               ;; Causal ROI-before-commit ordering (`dflashCommitPrefetchAfterRoiObserve`):
+                               ;; observe `tau(B)` and `SpeculativeRoiGate` BEFORE `dflash-engine-commit-wave!`
+                               ;; so a wave entering ROI cooldown never launches an orphaned fused prefetch CB
+                               ;; that would stall Wave W+1 on Metal's FIFO queue and immediately be discarded!
+                               (dflash-engine-observe-cert-tau!
+                                 s.dflash-opt eff-vn w-ms
+                                 (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
+                                 cold-tape?)
+                               (when (eq? draft-src 'dflash)
+                                 (dflash-engine-roi-observe!
+                                   s.dflash-opt #t n-acc s.last-eagle-obs w-ms flush-ms cold-tape? eff-vn)))
                              (let ((t-gr0 (%now-us)))
                                (when s.dflash-opt
                                  (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
@@ -815,16 +829,6 @@
                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc)))
                                (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
                                  (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt eff-vn out-accepted n-acc))
-                                 ;; Exact dense/GDN hardware weight sweep & cold-tape-compile isolation:
-                                 ;; never poison steady-state GPU `tau(B)` EWMA with one-time CPU tape compilation (`tm1 > tm0`)!
-                                 (when s.dflash-opt
-                                   (dflash-engine-observe-cert-tau!
-                                     s.dflash-opt eff-vn w-ms
-                                     (entropy-tree-governor-t1-ms-ewma s.entropy-gov)
-                                     cold-tape?)
-                                   (when (eq? draft-src 'dflash)
-                                     (dflash-engine-roi-observe!
-                                       s.dflash-opt #t n-acc s.last-eagle-obs w-ms (fl+ flush-ms gr-ms) cold-tape?)))
                                  (entropy-governor-observe-wave!
                                    s.entropy-gov eff-vn n-acc w-ms
                                    (fl+ s.last-eagle-obs (fl+ flush-ms gr-ms))

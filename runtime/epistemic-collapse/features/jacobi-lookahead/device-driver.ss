@@ -453,10 +453,11 @@
 
 (def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
                                  (verify-us : :flonum) (cold-tape? : :boolean)
-                                 (draft-us : :flonum := 0.0)) => :void
+                                 (draft-us : :flonum := 0.0)
+                                 (proposed-width : :fixnum := 4)) => :void
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-observe!
-      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal?))
+      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal? proposed-width))
   (void))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean

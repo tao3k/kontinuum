@@ -529,8 +529,10 @@
          (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
          (log-decode-timing!
            (lambda (em wv)
-             (let ((tot (flmax 0.01 (fl- (%now-ms) t0)))
-                   (ep  (current-error-port)))
+             (let* ((tot (flmax 0.01 (fl- (%now-ms) t0)))
+                    (ep  (current-error-port))
+                    (dfs (and df-ok? ((.@ jl dflash-stats) df)))
+                    (dfg (lambda (k d) (let ((p (and (list? dfs) (assq k dfs)))) (if p (cdr p) d)))))
                (display
                  (string-append
                    "[decode-timing] em=" (number->string em)
@@ -541,7 +543,14 @@
                    " spec=" (number->string sp-cnt) "/" (number->string (inexact->exact (round sp-ms))) "ms"
                    " stab=" (number->string (inexact->exact (round stab-ms))) "ms"
                    " emit=" (number->string (inexact->exact (round emit-ms))) "ms"
-                   " poll=" (number->string (inexact->exact (round poll-ms))) "ms\n")
+                   " poll=" (number->string (inexact->exact (round poll-ms))) "ms"
+                   (if (list? dfs)
+                     (string-append
+                       " df_roi_skip=" (number->string (dfg 'roi-skips 0))
+                       " df_pf=" (number->string (dfg 'prefetch-hits 0)) "/" (number->string (dfg 'prefetch-discards 0))
+                       " df_cal=" (number->string (dfg 'diff-cal-q16 0)))
+                     "")
+                   "\n")
                  ep)
                (force-output ep)))))
     ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)

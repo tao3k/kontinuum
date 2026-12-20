@@ -34,6 +34,7 @@
   dflash-effective-cert-rank
   dflash-asymmetric-tau-lane
   dflash-unified-asymmetric-tau-lane
+  dflash-effective-inram-zero-ulp-tau
   dflash-prefetch-reuse-admissible?
   dflash-commit-should-stash-b1?
   dflash-fused-ground-diffusion-admissible?
@@ -172,6 +173,27 @@
     (inram-strided? 0)
     (else
      (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))))
+
+;; Pure Lean-bound Zero-Starvation Online In-RAM Coalesced ZeroUlpExact Tau Coupling:
+;; While `inram-strided? && coal-ready?` and lane 2 (`ZeroUlpExact`) has `lane2-obs == 0`
+;; (no live hardware measurements yet due to brief 1-wave safety snaps on narrow margins):
+;;   - `B <= 2`: `u_cap` never truncates `B=2` with `stg = 0`, so `eff-tau2(2) = tau0(2)`.
+;;   - `B > 2`: bounds unobserved prior by `max(tau0(B), min(tau2(B), tau0(B) * 1.12))`.
+;; Once `lane2-obs >= 1`, strictly isolates live measured `tau2(B)` (zero cross-lane poisoning!).
+(def (dflash-effective-inram-zero-ulp-tau
+       (inram-strided? : :boolean)
+       (coal-ready? : :boolean)
+       (lane2-obs : :fixnum)
+       (width-bucket : :fixnum)
+       (tau0 : :flonum)
+       (tau2 : :flonum)) => :flonum
+  (let ((t0 (flmax 1.0 tau0))
+        (t2 (flmax 1.0 tau2)))
+    (if (and inram-strided? coal-ready? (fx<= lane2-obs 0))
+      (if (fx<= width-bucket 2)
+        t0
+        (flmax t0 (flmin t2 (fl* t0 1.12))))
+      t2)))
 
 ;; Pure Lean-bound Async Post-Commit Prefetch Coherence Guard
 ;; (`UnifiedDecodeParityAndGovernanceSafety.lean`: `prefetchReuseAdmissible`):

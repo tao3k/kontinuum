@@ -525,6 +525,30 @@
       "category": "dyadic-flat-tail-decomposition",
       "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
       "description": "Observed directly on live Gemma-4-26B 4K prefill (4324 = 2048 + 2048 + 228): oopp-split-tail-chunks left flat tails in (64, 256) \\ {128} intact, missing all prewarmed power-of-two and <=64 dyadic batch templates and incurring 34 cold tape misses per turn. Decomposing (64, 256) \\ {128} greedily into {128, 64, <=64} (e.g. 228 -> (128 64 36)) strictly conserves total tokens and eliminates all 34 cold flat-tail misses."
+    },
+    {
+      "id": "SHANNON-HARDCODED-WIDTH4-ORACLE-COUNTEREXAMPLE-88",
+      "category": "dynamic-width-shannon-oracle-impossibility",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Hardcoding width 4.0 in speculative-roi-oracle-impossible-fast-exit? violates adaptive zero-hardcode principles and fails on both sides: (a) on Over-RAM B=2 MTP waves (Qwen4-35B: 509ms at w_toks=2 or 360ms at w_toks=1 vs thr=123.1ms), even a 100%-accurate zero-entropy B=2 oracle cannot break even, yet 4.0 * thr * w_toks missed it; (b) on wide B=8..16 DFlash trees, 4.5x latency is profitable at B=8 (4.5/8 = 0.56x) yet hardcoded 4.0 false-fired. Parameterizing strictly by live proposed-width B (raw_t > max(max(2, B), w_toks) * thr) and gating on admitted?=#t makes the bound exact across all drafters."
+    },
+    {
+      "id": "SHANNON-INRAM-DFLASH-SINGLE-WAVE-CANARY-KILL-89",
+      "category": "bimodal-multiwave-renewal-reward-probe",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: InramDflashSpeculativeRoiPolicy. set probe-waves=2, routing into the single-wave canary kill-switch where one bimodal eblk or n_acc=1 wave doubled backoff to 8 waves and locked out a 38-40 tok/s DFlash drafter for 13-32 pure B=1 waves. Upgrading InramDflashSpeculativeRoiPolicy. probe-waves to 4 evaluates the unbiased Renewal-Reward aggregate sum(T)/sum(N) <= thr across 4 waves, surviving transient bimodal misses while still rejecting genuinely negative regimes."
+    },
+    {
+      "id": "SHANNON-UNOBSERVED-ZERO-ULP-LANE2-STARVATION-90",
+      "category": "online-inram-zero-ulp-tau-coupling",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (cert morphs=21, r=12/t=9): brief 1-wave ZeroUlpExact safety snaps on narrow logit margins hit unobserved lane-2 priors (1.45/1.95/2.55/3.20), triggering eblk so lane 2 was never observed and stayed permanently starved. Coupling unobserved (lane2-obs == 0) In-RAM coalesced lane 2 to live tau0 (exact on B<=2, <= 1.12 * tau0 on B>2) via dflash-effective-inram-zero-ulp-tau breaks cold-start starvation while restoring 100% isolated live tau2 once lane2-obs >= 1."
+    },
+    {
+      "id": "SHANNON-POST-WAVE-ROI-AFTER-COMMIT-ORPHAN-PREFETCH-91",
+      "category": "causal-roi-before-commit-ordering",
+      "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (df_pf=41/9, 9 discarded prefetches): tree-grammar-driver called dflash-engine-commit-wave! BEFORE dflash-engine-roi-observe!, so whenever a wave tripped SpeculativeRoiGate into cooldown, commit-wave! read the stale pre-wave cooldown flag and launched an orphaned 1-CB fused diffusion prefetch that stalled Wave W+1's B=1 on Metal's FIFO queue and was immediately discarded. Observing tau(B) and SpeculativeRoiGate strictly BEFORE dflash-engine-commit-wave! guarantees zero cooldown-induced orphaned prefetches."
     }
   ]
 }
