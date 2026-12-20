@@ -23,6 +23,11 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :clan/poo/object .+ .o)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
+                 live-recurrent-split-single-cb-batch-admissible?
+                 split-ind-row-floor-q16)
+        (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+                 epistemic-mtp-roi-admissible-with-split-ind?)
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         (only-in :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter mimo-flash-select-splits)
         (only-in :tao3k/kontinuum/std/cjk/objects +CJK-FLAG-IDEOGRAPH+)
@@ -522,9 +527,11 @@
       (check (oopp-prefill-deadline-exceeded? 5000.0 5000.0) => #f)
       (check (oopp-prefill-deadline-exceeded? 5000.0 5001.0) => #t)
       (check (oopp-prefill-deadline-exceeded? 5000.0 33600.0) => #t)
-      (check (fl> (oopp-prefill-default-timeout-ms) 0.0) => #t)
-      ;; Token-scaled prefill deadline law: preserves 5s short-prompt & <1s test budgets,
-      ;; scales monotonically for 12k+ char / multi-thousand-token prompts up to 300s cap.
+      ;; Default wall-clock prefill deadline is disabled (`0.0` = no arbitrary elapsed-seconds abort);
+      ;; explicit positive opt-in deadlines (`base-ms > 0`) still scale cleanly by token count.
+      (check (fl= (oopp-prefill-default-timeout-ms) 0.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 0.0 9000 #t) 0.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 0.0 9000 #f) 0.0) => #t)
       (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 256 #t) 5000.0) => #t)
       (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 512 #t) 5000.0) => #t)
       (check (fl= (oopp-prefill-effective-timeout-ms 50.0 9000 #t) 50.0) => #t)
@@ -736,4 +743,65 @@
           (check (fx<= (pre-wired-pool-certificate-live-resident-slots cert) 4080) => #t)))
       ;; 3. Silence Phase-2 ordering law: tapes(1) < prime(2) < dflash(3) is TTFT-safe; old order refuted!
       (check (silence-warm-phase2-order-ttft-safe? 1 2 3) => #t)
-      (check (silence-warm-phase2-order-ttft-safe? 1 3 2) => #f))))
+      (check (silence-warm-phase2-order-ttft-safe? 1 3 2) => #f))
+
+    (test-case "Section 21: Deterministic leverage (Bellman sunk-cost DFlash, single-authority governor, tau quad, & 1-CB Split-Indirect B=2..8)"
+      ;; 1. Bellman post-diffusion sunk-cost refutes ex-ante fallacy while still rejecting noisy drafts
+      (check (dflash-width-admissible? 1.65 1.55 0.20 0.03 0.60) => #f)
+      (check (dflash-sunk-cost-width-admissible? 1.65 1.55 0.20 0.02 0.60) => #t)
+      (check (dflash-sunk-cost-width-admissible? 1.15 1.55 0.20 0.02 0.60) => #f)
+      (check (dflash-sunk-cost-width-admissible? 1.65 1.55 0.00 0.03 0.60)
+             => (dflash-width-admissible? 1.65 1.55 0.00 0.03 0.60))
+      ;; End-to-end dflash-build-entropy-tree! admits a sunk-cost dominant B=4 draft
+      (let* ((htoks (make-u32vector 32 0))
+             (hmeta (make-f32vector 64 0.0))
+             (otoks (make-s32vector 16 0))
+             (opars (make-s32vector 16 -1)))
+        (do ((r 1 (fx+ r 1))) ((fx>= r 8))
+          (u32vector-set! htoks (fx* r 2) (fx+ 100 r))
+          (f32vector-set! hmeta (fx* r 4) (cond ((fx= r 1) 0.45) ((fx= r 2) 0.45) ((fx= r 3) 0.45) (else 0.05))))
+        ;; Legacy ex-ante (`#f`) rejects to 1, Bellman sunk-cost (`#t`) admits width >= 2!
+        (let-values (((vn-leg _b1 _e1)
+                      (dflash-build-entropy-tree! 7 htoks hmeta 8 otoks opars 8 5.8 29.0
+                        (lambda (B) (cond ((fx<= B 2) 1.25) ((fx<= B 4) 1.55) (else 1.95)))
+                        #f #f 0.03 0.60 1.0 65536 #f #f))
+                     ((vn-bel _b2 _e2)
+                      (dflash-build-entropy-tree! 7 htoks hmeta 8 otoks opars 8 5.8 29.0
+                        (lambda (B) (cond ((fx<= B 2) 1.25) ((fx<= B 4) 1.55) (else 1.95)))
+                        #f #f 0.02 0.60 1.0 65536 #f #t)))
+          (check vn-leg => 1)
+          (check (fx>= vn-bel 2) => #t)))
+      ;; 2. Single-authority In-RAM DFlash governor: overrides stale inner cooldown/pre-draft,
+      ;;    strictly preserves hard periodic-loop veto & Over-RAM cold-DMA protection
+      (check (dflash-single-authority-admissible? #t #f #t 0 8 #f) => #t)
+      (check (dflash-single-authority-admissible? #t #f #t 2 0 #t) => #f)
+      (check (dflash-single-authority-admissible? #t #f #f 0 0 #t) => #f)
+      (check (dflash-single-authority-admissible? #f #f #t 0 4 #t) => #f)
+      (check (dflash-single-authority-admissible? #f #f #t 0 0 #f) => #f)
+      (check (dflash-single-authority-admissible? #f #f #t 0 0 #t) => #t)
+      ;; 3. 4-point monotone tau(2,4,8,16) projection & regime-calibrated coal AMX priors
+      (let-values (((e2 e4 e8 e16) (dflash-monotone-tau-quad 2.90 2.81 2.17 2.40)))
+        (check (and (fl>= e2 1.0) (fl<= e2 e4) (fl<= e4 e8) (fl<= e8 e16)) => #t)
+        (check e8 => 2.17)
+        (check e16 => 2.40))
+      (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+        (let ((t2  (dflash-init-tau-for-regime #t #t lane 2))
+              (t4  (dflash-init-tau-for-regime #t #t lane 4))
+              (t8  (dflash-init-tau-for-regime #t #t lane 8))
+              (t16 (dflash-init-tau-for-regime #t #t lane 16)))
+          (check (and (fl>= t2 1.0) (fl<= t2 t4) (fl<= t4 t8) (fl<= t8 t16)) => #t)))
+      ;; 4. Over-RAM 1-CB Split-Indirect B=2..8 admission (including ArgmaxInvariant 52429 at 39% cap!), asymmetric row floors, & native MTP unlock
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 4 8 100 256 39322 0 28 75) => #t)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 4 8 100 256 52429 0 28 75) => #t)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 8 8 100 256 52429 0 28 75) => #t)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 9 8 100 256 39322 0 28 75) => #f)
+      (check (live-recurrent-split-single-cb-batch-admissible? #f #t #t #t 4 1 100 256 39322 0 28 75) => #f)
+      ;; ZeroUlpExact strictly preserved across all rows; BoundedKl keeps Row 0 >= spec rows
+      (check (split-ind-row-floor-q16 4 0 42598 65536) => 65536)
+      (check (split-ind-row-floor-q16 4 1 42598 65536) => 65536)
+      (check (split-ind-row-floor-q16 4 0 42598 42598) => 42598)
+      (check (split-ind-row-floor-q16 4 1 42598 42598) => 39322)
+      ;; Native MTP unlock on 35B Over-RAM (cap=100, E=256 -> 39% >= 28%), rejects starved (23% < 28%)
+      (check (epistemic-mtp-roi-admissible-with-split-ind? #f #f 100 256 28 50) => #f)
+      (check (epistemic-mtp-roi-admissible-with-split-ind? #f #t 100 256 28 50) => #t)
+      (check (epistemic-mtp-roi-admissible-with-split-ind? #f #t  60 256 28 50) => #f))))

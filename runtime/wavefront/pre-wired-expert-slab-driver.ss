@@ -43,7 +43,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -540,10 +540,10 @@
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                                   (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
-                             (and (fx= B 1)
-                                  (pre-wired-split-try-ind-b1! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
+                             (and (fx>= B 1) (fx<= B 8)
+                                  (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
-            (if (and (fixnum? ind-tk) (fx>= ind-tk 0)) (begin (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) ind-tk) (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
+            (if (and (fixnum? ind-tk) (fx>= ind-tk 0)) (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ind-tk) (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
 
 (def (%pool-submit-exact-range!
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder) (lvec : :vector)
@@ -815,6 +815,10 @@
           (pre-wired-expert-slab-driver-inram-strided? drv)
           ram-mib
           row)))))
+(def (pre-wired-expert-slab-driver-split-ind-batch-ready? drv) => :boolean
+  (and (pre-wired-expert-slab-driver? drv)
+       (not (pre-wired-expert-slab-driver-closed? drv))
+       (pre-wired-split-ind-batch-ready? (pre-wired-expert-slab-driver-split-up drv))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))

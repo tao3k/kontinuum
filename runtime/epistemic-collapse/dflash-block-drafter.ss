@@ -43,6 +43,7 @@
         dflash-init-tau-b2
         dflash-init-tau-b4
         dflash-init-tau-b8
+        dflash-init-tau-b16
         dflash-effective-cert-rank
         dflash-asymmetric-tau-lane
         dflash-init-tau-for-cert
@@ -148,6 +149,7 @@
 (def (dflash-init-tau-b2 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.25 1.55))
 (def (dflash-init-tau-b4 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.70 2.05))
 (def (dflash-init-tau-b8 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.40 2.70))
+(def (dflash-init-tau-b16 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.90 3.55))
 
 (def (dflash-effective-cert-rank (inram-strided? : :boolean) (cert-rank : :fixnum)) => :fixnum
   (if inram-strided?
@@ -174,12 +176,15 @@
       ((fx<= width-bucket 4)
        (if inram-strided? (dflash-init-tau-b4 #t)
          (cond ((fx= eff 0) (dflash-init-tau-b4 #f)) ((fx= eff 1) 2.35) (else 2.55))))
-      (else
+      ((fx<= width-bucket 8)
        (if inram-strided? (dflash-init-tau-b8 #t)
-         (cond ((fx= eff 0) (dflash-init-tau-b8 #f)) ((fx= eff 1) 3.15) (else 3.45)))))))
+         (cond ((fx= eff 0) (dflash-init-tau-b8 #f)) ((fx= eff 1) 3.15) (else 3.45))))
+      (else
+       (if inram-strided? (dflash-init-tau-b16 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b16 #f)) ((fx= eff 1) 4.05) (else 4.45)))))))
 
 ;; Regime-calibrated double-monotone `tau(lane, B)` initial priors
-;; (`dflashInitTauForRegimeMilli` in `AsymmetricRegimeDecouplingSafety.lean`).
+;; (`dflashInitTauForRegimeMilli` / `dflashInitTauQuadCoalMilli` in Lean 4).
 (def (dflash-init-tau-for-regime (inram-strided? : :boolean)
                                  (coal-ready? : :boolean)
                                  (cert-rank : :fixnum)
@@ -191,8 +196,10 @@
          (cond ((fx= lane 0) 1.25) ((fx= lane 1) 1.35) (else 1.45)))
         ((fx<= width-bucket 4)
          (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.75) (else 1.95)))
+        ((fx<= width-bucket 8)
+         (cond ((fx= lane 0) 1.95) ((fx= lane 1) 2.25) (else 2.55)))
         (else
-         (cond ((fx= lane 0) 1.95) ((fx= lane 1) 2.25) (else 2.55)))))
+         (cond ((fx= lane 0) 2.40) ((fx= lane 1) 2.80) (else 3.20)))))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
 
 (def (%dflash-inram-strided? prog) => :boolean
@@ -343,7 +350,7 @@
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (veto-cooldown-rem : :fixnum) (backoff-h-mbits : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
-   (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
+   (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector) (tau-b16-by-cert : :f64vector)
    (tau-inram-regime? : :boolean) (tau-coal-regime? : :boolean)
    (frspec-core-set : :t) (frspec-tail-repacks : :fixnum)
    (last-draft-ms : :flonum) (last-flush-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
@@ -452,6 +459,8 @@
                   (f64vector (dflash-init-tau-for-regime ir? cr? 0 4) (dflash-init-tau-for-regime ir? cr? 1 4) (dflash-init-tau-for-regime ir? cr? 2 4)))
                 (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
                   (f64vector (dflash-init-tau-for-regime ir? cr? 0 8) (dflash-init-tau-for-regime ir? cr? 1 8) (dflash-init-tau-for-regime ir? cr? 2 8)))
+                (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 16) (dflash-init-tau-for-regime ir? cr? 1 16) (dflash-init-tau-for-regime ir? cr? 2 16)))
                 (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
                 (%build-frspec-core-set fr-u32 kfr) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
@@ -1172,7 +1181,8 @@
     (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
       (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2))
       (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4))
-      (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8))))
+      (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8))
+      (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16))))
   (void))
 
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
@@ -1183,17 +1193,19 @@
              (cr? (%dflash-coal-ready? e.prog))
              (_   (%dflash-sync-tau-regime! e ir? cr?))
              (eff (dflash-asymmetric-tau-lane ir? cr? rk)))
-        (let-values (((t2 t4 t8)
-                      (dflash-monotone-tau-triple
+        (let-values (((t2 t4 t8 t16)
+                      (dflash-monotone-tau-quad
                         (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff)
                         (dflash-cert-stratified-tau-select e.tau-b4-by-cert eff)
-                        (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff))))
+                        (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff)
+                        (dflash-cert-stratified-tau-select e.tau-b16-by-cert eff))))
           (cond
             ((fx<= B 1) 1.0)
             ((fx= B 2)  t2)
             ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
             ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
-            (else (fl+ t8 (fl* 0.25 (exact->inexact (fx- B 8)))))))))))
+            ((fx<= B 16) (fl+ t8 (fl* (fl/ (exact->inexact (fx- B 8)) 8.0) (fl- t16 t8))))
+            (else (fl+ t16 (fl* 0.12 (exact->inexact (fx- B 16)))))))))))
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
@@ -1211,15 +1223,18 @@
             (cond
               ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
               ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
-              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r)))
-            (let-values (((m2 m4 m8)
-                          (dflash-monotone-tau-triple
+              ((fx<= B 9) (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))
+              (else       (dflash-cert-stratified-tau-update! e.tau-b16-by-cert eff r)))
+            (let-values (((m2 m4 m8 m16)
+                          (dflash-monotone-tau-quad
                             (f64vector-ref e.tau-b2-by-cert idx)
                             (f64vector-ref e.tau-b4-by-cert idx)
-                            (f64vector-ref e.tau-b8-by-cert idx))))
+                            (f64vector-ref e.tau-b8-by-cert idx)
+                            (f64vector-ref e.tau-b16-by-cert idx))))
               (f64vector-set! e.tau-b2-by-cert idx m2)
               (f64vector-set! e.tau-b4-by-cert idx m4)
-              (f64vector-set! e.tau-b8-by-cert idx m8)))))))
+              (f64vector-set! e.tau-b8-by-cert idx m8)
+              (f64vector-set! e.tau-b16-by-cert idx m16)))))))
   (void))
 
 ;; Unbiased Renewal-Reward realized cost per token (`E[T] / E[N]`):
@@ -1287,57 +1302,69 @@
           (set! e.cooldown-rem 0)
           (set! e.backoff-h-mbits 0)
           (set! e.consec-blocks 0))
-        (if (and (not force-unthrottled?) (fx> e.cooldown-rem 0))
-          (begin
-            (set! e.cooldown-rem (fx- e.cooldown-rem 1))
-            (when (fx> e.veto-cooldown-rem 0)
-              (set! e.veto-cooldown-rem (fx- e.veto-cooldown-rem 1)))
-            (values 1 0 1.0))
-          (let ((canary (if ir? 4 8)))
-            (if (not (shannon-dflash-adaptive-pre-draft-admissible? ir? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?))
-              (begin
-                (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1))
-                (values 1 0 1.0))
-              (begin
-                (set! e.pre-draft-skips 0)
-                (let ((tf0 (%now-ms)))
-                  ;; Serial FIFO queue pipelining (`dflashFifoPipelineSafe`):
-                  ;; submit stash-flush asynchronously right before the waited block-diffusion CB!
-                  (%dflash-flush-stash! e async?: #t)
-                  (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
-                (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
-                  (if (fl< dt-ms 0.0) (values 1 0 1.0)
-                    (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
-                           (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
-                           (cal (dflash-effective-cal-scale em-m e.total-blocks))
-                           (cold-fn (if (or force-unthrottled? ir?)
-                                      #f
-                                      (lambda (depth is-fork? prob)
-                                        (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
-                      (let-values (((vn br el)
-                                    (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
-                                      (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                      allow-branch? force-unthrottled? 0.03 e.max-obs-frac cal e.diff-cal-q16 cold-fn)))
-                        (set! e.last-el el)
-                        (if (fx<= vn 1)
-                          ;; `dflash_unverified_block_no_emp_poisoning` + `dflashCanaryCooldownCap`:
-                          ;; NEVER decay `emp-p-ewma` on unverified blocked waves, and bound In-RAM
-                          ;; canary sleep to `4..8` waves (`8..32` on Over-RAM).
-                          (let ((b-cd (if ir? 4 8))
-                                (m-cd (dflash-canary-cooldown-cap ir?)))
-                            (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
+        ;; Single-authority governor (`singleAuthorityDflashAdmissible` in
+        ;; `PhaseADeterministicLeverageSafety.lean`):
+        ;;   - Hard periodic-loop veto (`veto-cooldown-rem > 0`) ALWAYS blocks.
+        ;;   - On In-RAM Strided (`ir? = #t`), outer `SpeculativeRoiGate` is the sole
+        ;;     throughput authority (stale inner `cooldown-rem` / `pre-draft-skips` overridden!).
+        ;;   - On Over-RAM (`ir? = #f`), inner cooldown & pre-draft live-entropy gate stay active.
+        (let* ((canary (if ir? 4 8))
+               (overram-pre-ok?
+                 (or ir?
+                     (shannon-dflash-adaptive-pre-draft-admissible? #f lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
+               (adm? (dflash-single-authority-admissible? ir? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?)))
+          (if (not adm?)
+            (begin
+              (when (fx> e.veto-cooldown-rem 0)
+                (set! e.veto-cooldown-rem (fx- e.veto-cooldown-rem 1)))
+              (when (fx> e.cooldown-rem 0)
+                (set! e.cooldown-rem (fx- e.cooldown-rem 1)))
+              (when (and (not ir?) (fx= e.veto-cooldown-rem 0) (fx= e.cooldown-rem 0) (not overram-pre-ok?))
+                (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1)))
+              (values 1 0 1.0))
+            (begin
+              (set! e.pre-draft-skips 0)
+              (let ((tf0 (%now-ms)))
+                ;; Serial FIFO queue pipelining (`dflashFifoPipelineSafe`):
+                ;; submit stash-flush asynchronously right before the waited block-diffusion CB!
+                (%dflash-flush-stash! e async?: #t)
+                (set! e.last-flush-ms (flmax 0.0 (fl- (%now-ms) tf0))))
+              (let ((dt-ms (%dflash-run-block-diffusion! e anchor-tok)))
+                (if (fl< dt-ms 0.0) (values 1 0 1.0)
+                  (let* ((_obs (set! e.last-obs-ms (dflash-effective-step-obs-ms #t dt-ms)))
+                         (em-m (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 e.emp-p-ewma)) 1000.0))))
+                         (cal (dflash-effective-cal-scale em-m e.total-blocks))
+                         (cold-fn (if (or force-unthrottled? ir?)
+                                    #f
+                                    (lambda (depth is-fork? prob)
+                                      (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
+                    (let-values (((vn br el)
+                                  (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
+                                    (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
+                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t)))
+                      (set! e.last-el el)
+                      (if (fx<= vn 1)
+                        ;; `dflash_unverified_block_no_emp_poisoning` + Single-Authority:
+                        ;; NEVER decay `emp-p-ewma` on unverified blocked waves; on In-RAM Strided,
+                        ;; report wasted draft ONLY to outer `SpeculativeRoiGate` (no double inner cooldown!).
+                        (let ((b-cd (if ir? 4 8))
+                              (m-cd (dflash-canary-cooldown-cap ir?)))
+                          (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
+                          (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
+                          (unless force-unthrottled?
+                            (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
+                          (if ir?
+                            (set! e.consec-blocks 0)
                             (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 b-cd m-cd)))
-                              (set! e.entropy-blocked (fx+ e.entropy-blocked 1)) (set! e.consec-blocks nc)
-                              (unless force-unthrottled?
-                                (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
+                              (set! e.consec-blocks nc)
                               (when (fx> ncd 0)
                                 (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))
-                                (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))
-                              (values 1 0 1.0)))
-                          (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
-                            (set! e.consec-blocks nc) (set! e.last-prop-n vn)
-                            (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
-                            (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el)))))))))))))))
+                                (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))))
+                          (values 1 0 1.0))
+                        (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                          (set! e.consec-blocks nc) (set! e.last-prop-n vn)
+                          (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
+                          (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum) (acc-nodes #f)) => :void
   (using (e eng :- dflash-block-engine)
@@ -1390,7 +1417,8 @@
         (do ((k 0 (fx+ k 1))) ((fx>= k 3))
           (f64vector-set! e.tau-b2-by-cert k (dflash-init-tau-for-cert ir? k 2))
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
-          (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
+          (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8))
+          (f64vector-set! e.tau-b16-by-cert k (dflash-init-tau-for-cert ir? k 16)))))
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
     (speculative-roi-gate-reset! e.roi-gate)
     (set! e.roi-backoff-h-mbits 0)) (void))
@@ -1407,9 +1435,11 @@
       (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))
       (tau-b4 . ,(f64vector-ref e.tau-b4-by-cert 0))
       (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0))
+      (tau-b16 . ,(f64vector-ref e.tau-b16-by-cert 0))
       (tau-exact-b2 . ,(f64vector-ref e.tau-b2-by-cert 2))
       (tau-exact-b4 . ,(f64vector-ref e.tau-b4-by-cert 2))
       (tau-exact-b8 . ,(f64vector-ref e.tau-b8-by-cert 2))
+      (tau-exact-b16 . ,(f64vector-ref e.tau-b16-by-cert 2))
       (frspec-tail-repacks . ,e.frspec-tail-repacks))))
 
 (def (dflash-engine->sub-ms-draft-slot (eng : dflash-block-engine))

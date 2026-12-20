@@ -327,7 +327,7 @@
     (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
       (let ((ot (make-s32vector 16 0))
             (op (make-s32vector 16 0)))
-        (dflash-engine-propose-tree! df anchor-tok ot op 12 #t #t))))
+        (dflash-engine-propose-tree! df anchor-tok ot op (dflash-block-engine-block-size df) #t #t))))
   (void))
 
 ;; Full post-warm DFlash reset (`dflashWarmPrimeClosed` in Section 11): clears coordinates,

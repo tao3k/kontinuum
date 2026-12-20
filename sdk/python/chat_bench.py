@@ -948,15 +948,15 @@ def compute_effective_ttft_timeout(
     *,
     is_overram: bool = False,
     first_turn_cold: bool = False,
-) -> float:
-    """Scale TTFT/prefill timeout proportionally for large prompts while preserving
-    strict short-prompt fail-fast detection (`<= 512` chars/tokens -> `base_ttft_s`).
-
-    Strictly dominates server `oopp-prefill-effective-timeout-ms` (`+3.5 ms/tok` In-RAM,
-    `+8.5 ms/tok` Over-RAM vs server `3.0 / 8.0 ms/tok`) so structured server errors
-    always arrive before a blind client socket timeout.
+) -> Optional[float]:
+    """Return `None` (no artificial client wall-clock abort) when `base_ttft_s <= 0`
+    (the production default). Only when the caller explicitly passes `--ttft-timeout > 0`
+    does this compute a token-scaled explicit SLA cap.
     """
-    base = max(0.05, float(base_ttft_s))
+    raw = float(base_ttft_s)
+    if raw <= 0.0:
+        return None
+    base = max(0.05, raw)
     if base < 1.0:
         return base
     total_chars = sum(len(str(m.get("content") or "")) for m in messages)
@@ -968,9 +968,10 @@ def compute_effective_ttft_timeout(
     return min(300.0, base + extra_s + cold_pad_s)
 
 
-def _make_stream_http_timeout(read_timeout_s: float) -> Any:
-    """Return a structured `httpx.Timeout` with explicit read budget (or float fallback)."""
-    rt = max(0.05, float(read_timeout_s))
+def _make_stream_http_timeout(read_timeout_s: Optional[float]) -> Any:
+    """Return a structured `httpx.Timeout` (`read=None` when disabled so healthy
+    prefill/thinking is never killed by an arbitrary elapsed-seconds cap)."""
+    rt = None if read_timeout_s is None else max(0.05, float(read_timeout_s))
     try:
         import httpx  # type: ignore[import-not-found]
         return httpx.Timeout(connect=10.0, read=rt, write=30.0, pool=10.0)
@@ -994,7 +995,7 @@ def run_turn(
     debug_log_path: Optional[str] = None,
     debug_base_url: Optional[str] = None,
     debug_turn: int = 1,
-    ttft_timeout: float = 5.0,
+    ttft_timeout: float = 0.0,
     is_overram: bool = False,
     first_turn_cold: bool = False,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
@@ -1034,7 +1035,7 @@ def run_turn(
         first_turn_cold=first_turn_cold,
     )
     http_stream_timeout = _make_stream_http_timeout(stream_timeout)
-    nonstream_timeout = max(stream_timeout, 60.0)
+    nonstream_timeout = _make_stream_http_timeout(None if stream_timeout is None else max(stream_timeout, 60.0))
     wait_ind.start()
     try:
         if raw_completions:
@@ -1254,8 +1255,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument(
         "--ttft-timeout",
         type=float,
-        default=5.0,
-        help="Base short-prompt (<=512 chars) fail-fast prefill/TTFT timeout in seconds (default: 5.0; auto-scales for larger prompts up to 300s)",
+        default=0.0,
+        help="Optional explicit wall-clock prefill/TTFT cap in seconds (default: 0.0 = disabled; healthy forward progress is never hard-aborted by elapsed seconds)",
     )
     p.add_argument(
         "--warm-timeout",
@@ -1320,10 +1321,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def make_openai_client(base_url: str, api_key: str, is_idwr: bool, timeout_s: float = 60.0) -> Any:
+def make_openai_client(base_url: str, api_key: str, is_idwr: bool, timeout_s: Optional[float] = None) -> Any:
     from openai import OpenAI as _OpenAI
     # Both `kontinuum-serve` and `idwr-sse` run native RFC 9112 Keep-Alive + chunked SSE.
-    return _OpenAI(base_url=base_url, api_key=api_key, timeout=max(5.0, float(timeout_s)), max_retries=0)
+    timeout_obj = _make_stream_http_timeout(None if (timeout_s is None or timeout_s <= 0.0) else max(5.0, float(timeout_s)))
+    return _OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_obj, max_retries=0)
 
 
 def run_chat_session(
@@ -1333,9 +1335,9 @@ def run_chat_session(
     spec: Optional[PresetSpec],
 ) -> int:
     is_idwr = spec is not None and spec.engine == "idwr-sse"
-    ttft_timeout = max(0.05, float(getattr(args, "ttft_timeout", 5.0)))
+    ttft_timeout = max(0.0, float(getattr(args, "ttft_timeout", 0.0)))
     warm_timeout = max(1.0, float(getattr(args, "warm_timeout", 45.0)))
-    client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=max(ttft_timeout, 300.0))
+    client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=None if ttft_timeout <= 0.0 else max(ttft_timeout, 300.0))
     preferred = spec.default_model if spec is not None else None
     silence_boot = (server is not None and is_idwr and args.prompt is None)
     model = args.model or preferred or (resolve_model(client, args.model, preferred=preferred) if not silence_boot else "kontinuum")
@@ -1696,7 +1698,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             env["KONTINUUM_AUTO_WARM_MODEL"] = auto_model
     else:
         env["KONTINUUM_DISABLE_AUTO_WARM"] = "1"
-    env["KONTINUUM_PREFILL_TIMEOUT_MS"] = str(max(50, int(round(max(0.05, float(args.ttft_timeout)) * 1000.0))))
+    if float(getattr(args, "ttft_timeout", 0.0)) > 0.0:
+        env["KONTINUUM_PREFILL_TIMEOUT_MS"] = str(max(50, int(round(max(0.05, float(args.ttft_timeout)) * 1000.0))))
+    else:
+        env.pop("KONTINUUM_PREFILL_TIMEOUT_MS", None)
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
 

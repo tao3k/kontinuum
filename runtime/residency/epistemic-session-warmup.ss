@@ -32,8 +32,11 @@
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch
                  pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-shared-chunk-mode?
                  pre-wired-expert-slab-driver-quiescent-promote!)
+        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+                 active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-kernel-pressure-level
@@ -54,6 +57,7 @@
   epistemic-session-warmup-decode-psos!
   epistemic-session-warmup-gpu-residency!
   epistemic-session-sync-mtp-after-prefill!
+  epistemic-mtp-roi-admissible-with-split-ind?
   epistemic-session-mtp-roi-admissible?
   epistemic-session-quiescent-promote-turn-end!
   EpistemicSessionWarmup.)
@@ -191,9 +195,25 @@
           (model-session-mtp-prefill-chunk! sess '#s32() 0 c0 (fx- last-cb 1))))))
   (void))
 
-;; Pure Lean-bound In-RAM Zero-Cold-Miss MTP ROI predicate (`inram_mtp_roi_sound`):
-;; In-RAM strided models hold 100% of experts resident in RAM (0 cold-expert misses),
-;; so legacy `poolCap / E < 50%` MUST NEVER falsely block native GGUF MTP heads!
+;; Pure Lean-bound native MTP ROI admissibility (`mtpRoiAdmissibleWithSplitInd`
+;; in `PhaseADeterministicLeverageSafety.lean`):
+;;   - In-RAM Strided: always admissible (0 cold-expert misses).
+;;   - Over-RAM with 1-CB Split-Indirect `B = 2..8`: admits above `split-bkl-min-pct`
+;;     (default `28%`, unlocking native GGUF MTP heads on 35B Over-RAM models).
+;;   - Legacy non-split Over-RAM: preserves `legacy-min-pct` (`50%`) guard.
+(def (epistemic-mtp-roi-admissible-with-split-ind?
+       (inram-strided? : :boolean)
+       (split-ind-batch-ready? : :boolean)
+       (cap : :fixnum)
+       (E : :fixnum)
+       (split-bkl-min-pct : :fixnum := 28)
+       (legacy-min-pct : :fixnum := 50)) => :boolean
+  (cond
+    (inram-strided? #t)
+    ((fx<= E 0) #t)
+    (split-ind-batch-ready? (fx>= (fx* cap 100) (fx* E split-bkl-min-pct)))
+    (else (fx>= (fx* cap 100) (fx* E legacy-min-pct)))))
+
 (def (epistemic-session-mtp-roi-admissible? prog (min-pct : :fixnum := 50)) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (cond
@@ -203,9 +223,11 @@
        (let ((pool (pre-wired-expert-slab-driver-pool pdrv)))
          (if (not (pre-wired-pool-state? pool))
            #t
-           (let ((cap (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
-                 (E   (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state))))
-             (or (fx<= E 0) (fx>= (fx* cap 100) (fx* E min-pct))))))))))
+           (let ((cap    (pre-wired-pool-state-cap-per-layer (:- pool pre-wired-pool-state)))
+                 (E      (pre-wired-pool-state-n-experts     (:- pool pre-wired-pool-state)))
+                 (sp-b?  (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv))
+                 (bkl-p  (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct)))))
+             (epistemic-mtp-roi-admissible-with-split-ind? #f sp-b? cap E bkl-p min-pct))))))))
 
 ;; Quiescent turn-boundary Hot-Core promotion (`MGS-5`: runs ONLY after turn
 ;; completion under calm UMA headroom with `0 ms` active-decode IOMMU stall).

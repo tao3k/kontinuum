@@ -666,7 +666,9 @@
                      (df-vcap (:- (.@ df-sp dflash-verify-cap) :fixnum))
                      (df-br?  (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t))
                      (df-hw   (if has-r? 8 16))
-                     (df-cd?  (and df-on? (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)))
+                     (df-cd?  (and df-on?
+                                   (or (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)
+                                       (speculative-roi-gate-in-cooldown? (dflash-block-engine-roi-gate s.dflash-opt)))))
                      (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
                      (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em))
                      (sx-cand-ec? (and (fx> ec-n 1) (or (not df-on?) (fx>= ec-n df-smin))))

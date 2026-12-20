@@ -37,6 +37,8 @@
   live-topic-shift-reclaim-admissible?
   live-active-wave-free-fill-admissible?
   live-recurrent-split-single-cb-admissible?
+  live-recurrent-split-single-cb-batch-admissible?
+  split-ind-row-floor-q16
   live-recurrent-split-unbind-order-safe?
   live-recurrent-split-recovery-bounds
   slab-prefill-row-renorm-safe?
@@ -76,7 +78,39 @@
        (fx= batch 1)
        (fx<= cooldown-left 0)
        (live-single-cb-b1-cert-admissible?
-         1 cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
+         batch cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
+
+;; Generalized Recurrent-Safe Split-MoE Single-CB admission for `B in 1..8`
+;; (`PhaseADeterministicLeverageSafety.lean`):
+;; allows `B = 1` (gated recurrent kernels) AND `2 <= B <= 8` (byte-level
+;; verified read-only GDN speculative waves with zero persistent-state mutations).
+(def (live-recurrent-split-single-cb-batch-admissible?
+       (closed? : :boolean) (has-recurrent? : :boolean)
+       (split-ind-ready? : :boolean) (gated-rec-ready? : :boolean)
+       (batch : :fixnum) (max-ind-b : :fixnum)
+       (cap-per-layer : :fixnum) (n-experts : :fixnum)
+       (floor-q16 : :fixnum) (cooldown-left : :fixnum)
+       (bkl-min-pct : :fixnum := 40)
+       (exact-min-pct : :fixnum := 75)) => :boolean
+  (and (not closed?)
+       split-ind-ready?
+       (or (not has-recurrent?) gated-rec-ready?)
+       (fx>= batch 1)
+       (fx<= batch (fxmin 8 max-ind-b))
+       (fx<= cooldown-left 0)
+       (live-single-cb-b1-cert-admissible?
+         batch cap-per-layer n-experts floor-q16 bkl-min-pct exact-min-pct)))
+
+;; Asymmetric row floor for 1-CB Split-Indirect (`splitIndRowFloorQ16`):
+;; preserves `65536/65536` across ALL rows under `zero-ulp-exact`, keeps Row 0 at
+;; `fl-eff`, and allows speculative rows `b >= 1` to use `min(fl-eff, 39322)`.
+(def (split-ind-row-floor-q16
+       (B : :fixnum) (row-idx : :fixnum)
+       (fl-eff : :fixnum) (raw-floor-q16 : :fixnum)) => :fixnum
+  (cond
+    ((fx>= raw-floor-q16 65536) 65536)
+    ((or (fx<= B 1) (fx= row-idx 0)) fl-eff)
+    (else (fxmin fl-eff 39322))))
 
 ;; 3-tensor unbind-before-free safety (`GdnSingleCbRecurrentExactness.lean` S4).
 (def (live-recurrent-split-unbind-order-safe?

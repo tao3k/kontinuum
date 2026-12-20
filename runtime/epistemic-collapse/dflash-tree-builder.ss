@@ -38,12 +38,15 @@
   dflash-entropy-drop-wakeup?
   dflash-linear-cal-el
   dflash-width-admissible?
+  dflash-sunk-cost-width-admissible?
+  dflash-single-authority-admissible?
   dflash-calibrated-diffusion-el
   dflash-update-diffusion-cal-q16
   dflash-cert-stratified-tau-select
   dflash-cert-stratified-tau-update!
   dflash-cert-stratified-tau-update
   dflash-monotone-tau-triple
+  dflash-monotone-tau-quad
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-build-synthetic-safetensors
@@ -210,6 +213,39 @@
        (fl> el 1.0)
        (fl> (fl/ el (fl+ (flmax 1.0 tau) (flmax 0.0 c-obs))) (fl+ 1.0 eps))))
 
+;; Bellman-optimal post-diffusion sunk-cost width admission (`sunkCostWidthAdmissible`
+;; in `PhaseADeterministicLeverageSafety.lean`):
+;; once GPU block diffusion (`c_obs = obs_ms / t1`) is already sunk, rejecting to `B = 1`
+;; guarantees `(1 + c_obs) * t1` ms/tok; verifying width `k >= 2` strictly beats rejection
+;; iff `el * (1 + c_obs) > (1 + eps) * (tau_k + c_obs)`.
+(def (dflash-sunk-cost-width-admissible? (el : :flonum) (tau : :flonum) (c-obs : :flonum)
+                                         (eps : :flonum := 0.02) (max-obs-frac : :flonum := 0.60)) => :boolean
+  (let ((co (flmax 0.0 c-obs))
+        (tb (flmax 1.0 tau)))
+    (and (fl<= co max-obs-frac)
+         (fl> el 1.0)
+         (fl> (fl* el (fl+ 1.0 co))
+              (fl* (fl+ 1.0 eps) (fl+ tb co))))))
+
+;; Single-authority pre-diffusion gate (`singleAuthorityDflashAdmissible` in
+;; `PhaseADeterministicLeverageSafety.lean`):
+;; - Hard periodic-loop veto (`veto-cd-rem > 0`) ALWAYS blocks (`#f`).
+;; - On In-RAM Strided (`inram-strided? = #t`), outer `SpeculativeRoiGate` is the sole
+;;   throughput authority; stale inner `inner-cd-rem` and `pre-draft-skips` cannot double-block.
+;; - On Over-RAM (`inram-strided? = #f`), inner cooldown & pre-draft entropy gate stay active.
+(def (dflash-single-authority-admissible? (inram-strided? : :boolean)
+                                          (force-unthrottled? : :boolean)
+                                          (roi-admitted? : :boolean)
+                                          (veto-cd-rem : :fixnum)
+                                          (inner-cd-rem : :fixnum)
+                                          (overram-pre-draft-ok? : :boolean)) => :boolean
+  (cond
+    (force-unthrottled? #t)
+    ((not roi-admitted?) #f)
+    ((fx> veto-cd-rem 0) #f)
+    (inram-strided? #t)
+    (else (and (fx= inner-cd-rem 0) overram-pre-draft-ok?))))
+
 ;; Pure Parallel-Block-Diffusion Marginal->Conditional Calibration (bound 1-to-1 with
 ;; `dflashCalibratedDiffusionEl` & `dflashUpdateDiffusionCalQ16` in Lean 4):
 ;; In non-autoregressive block diffusion, marginal `p0[r] = P(X_r | ctx, [MASK])` underestimates
@@ -273,6 +309,15 @@
          (e2 (flmin e4 (flmax 1.0 t2))))
     (values e2 e4 e8)))
 
+;; Pure 4-point monotone projection (`dflashMonotoneTauQuadMilli` in
+;; `PhaseADeterministicLeverageSafety.lean`): enforces `1.0 <= tau(2) <= tau(4) <= tau(8) <= tau(16)`.
+(def (dflash-monotone-tau-quad (t2 : :flonum) (t4 : :flonum) (t8 : :flonum) (t16 : :flonum))
+  (let* ((e16 (flmax 1.0 t16))
+         (e8  (flmin e16 (flmax 1.0 t8)))
+         (e4  (flmin e8  (flmax 1.0 t4)))
+         (e2  (flmin e4  (flmax 1.0 t2))))
+    (values e2 e4 e8 e16)))
+
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)
 ;; from parallel diffusion Top-2 readback `host-toks[2*r + {0,1}]` and `host-meta[4*r + {0,1}]`.
@@ -295,7 +340,8 @@
                                  (max-obs-frac : :flonum := 0.25)
                                  (cal-scale : :flonum := 1.0)
                                  (diff-cal-q16 : :fixnum := 65536)
-                                 (cold-budget-fn #f))
+                                 (cold-budget-fn #f)
+                                 (sunk-cost-post-diff? : :boolean := #t))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -378,29 +424,31 @@
                           (values added (s32vector-ref node-br (fx- added 1))
                                   (f64vector-ref node-el (fx- added 1)))
                           ;; Fine-grained prewarmed Pareto width selection `k* in {2, 3, 4, 6, 8, 12, 16}`
-                          ;; (`dflash_narrow_b2_b3_admits_high_p1`): unlocks `B=2/3` when `p1` is high
-                          ;; (`0.85..0.99`) and `p2` drops off, while applying single linear calibration
-                          ;; (zero exponential `cal-scale^r` compounding!).
-                          (let lp ((ks '(2 3 4 6 8 12 16))
-                                   (best-k 1) (best-g (fl+ 1.0 eps)) (best-el 1.0) (best-br 0))
-                            (if (null? ks)
-                              (values best-k best-br best-el)
-                              (let ((k (:- (car ks) :fixnum)))
-                                (if (or (fx<= k 1) (fx> k added))
-                                  (lp (cdr ks) best-k best-g best-el best-br)
-                                  (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
-                                         (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
-                                         (el-lin (dflash-linear-cal-el el-raw cal-scale))
-                                         (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16))
-                                         (br-k   (s32vector-ref node-br (fx- k 1)))
-                                         (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
-                                         (gain   (fl/ el-k (fl+ tau-b c-obs))))
-                                    ;; Exact Lean net-gain admission: `c_obs <= max_obs_frac` AND
-                                    ;; `cal_E[L(k)] / (tau(k) + c_obs) > 1.0 + eps` (noise-floor guarded).
-                                    (if (and (dflash-width-admissible? el-k tau-b c-obs eps max-obs-frac)
-                                             (fl> gain best-g))
-                                      (lp (cdr ks) k gain el-raw br-k)
-                                      (lp (cdr ks) best-k best-g best-el best-br))))))))))
+                          ;; with Bellman post-diffusion sunk-cost threshold `(1 + eps) / (1 + c_obs)`
+                          ;; (`PhaseADeterministicLeverageSafety.lean` T1..T5).
+                          (let* ((min-g (if sunk-cost-post-diff?
+                                          (fl/ (fl+ 1.0 eps) (fl+ 1.0 (flmax 0.0 c-obs)))
+                                          (fl+ 1.0 eps))))
+                            (let lp ((ks '(2 3 4 6 8 12 16))
+                                     (best-k 1) (best-g min-g) (best-el 1.0) (best-br 0))
+                              (if (null? ks)
+                                (values best-k best-br best-el)
+                                (let ((k (:- (car ks) :fixnum)))
+                                  (if (or (fx<= k 1) (fx> k added))
+                                    (lp (cdr ks) best-k best-g best-el best-br)
+                                    (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
+                                           (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
+                                           (el-lin (dflash-linear-cal-el el-raw cal-scale))
+                                           (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16))
+                                           (br-k   (s32vector-ref node-br (fx- k 1)))
+                                           (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
+                                           (gain   (fl/ el-k (fl+ tau-b c-obs)))
+                                           (adm?   (if sunk-cost-post-diff?
+                                                     (dflash-sunk-cost-width-admissible? el-k tau-b c-obs eps max-obs-frac)
+                                                     (dflash-width-admissible? el-k tau-b c-obs eps max-obs-frac))))
+                                      (if (and adm? (fl> gain best-g))
+                                        (lp (cdr ks) k gain el-raw br-k)
+                                        (lp (cdr ks) best-k best-g best-el best-br)))))))))))
             ;; Atomic commit: only write `out-toks`/`out-pars` when `res-n > 1` so rejected
             ;; proposals leave any winning fallback tree (`suffix`/`trace-jit`/`epistemic-ctx`) intact!
             (when (dflash-rejected-draft-commits-buffer? res-n)

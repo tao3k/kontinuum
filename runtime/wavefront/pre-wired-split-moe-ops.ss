@@ -45,7 +45,9 @@
   pre-wired-split-attach-ind!
   pre-wired-split-sync-ind-unbind!
   pre-wired-split-sync-ind-bind!
+  pre-wired-split-try-ind!
   pre-wired-split-try-ind-b1!
+  pre-wired-split-ind-batch-ready?
   pre-wired-split-ind-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -452,11 +454,19 @@
     (expert-slab-split-ind-sync-bind! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid gwid uwid dwid))
   (void))
 
-(def (pre-wired-split-try-ind-b1! stg-up prog enc lvec os oe pos0 lm? akb rfq sub! . fns)
+(def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq sub! . fns)
   (and (pre-wired-split-up-staging? stg-up)
-       (apply expert-slab-split-ind-try-submit-b1!
+       (apply expert-slab-split-ind-try-submit!
               (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging))
-              prog enc lvec os oe pos0 lm? akb rfq sub! fns)))
+              prog enc lvec B os oe pos0 lm? akb rfq sub! fns)))
+
+(def (pre-wired-split-try-ind-b1! stg-up prog enc lvec os oe pos0 lm? akb rfq sub! . fns)
+  (apply pre-wired-split-try-ind! stg-up prog enc lvec 1 os oe pos0 lm? akb rfq sub! fns))
+
+(def (pre-wired-split-ind-batch-ready? stg-up) => :boolean
+  (and (pre-wired-split-up-staging? stg-up)
+       (expert-slab-split-ind-batch-ready?
+         (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))))
 
 (def (pre-wired-split-ind-stats stg-up) => :list
   (if (pre-wired-split-up-staging? stg-up)

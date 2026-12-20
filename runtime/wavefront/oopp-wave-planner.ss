@@ -101,31 +101,36 @@
 (def +oopp-prefill-rc-timeout+ -104)
 (def current-oopp-prefill-deadline-ms    (make-parameter #f))
 
+;; Default prefill wall-clock timeout: `0.0` (disabled — NEVER hard-abort healthy
+;; forward-progress prefill on an arbitrary elapsed-seconds guess; CoT budgeting
+;; belongs in Reasoning / Temporary Causality). Returns positive ms ONLY when
+;; `KONTINUUM_PREFILL_TIMEOUT_MS > 0` is explicitly requested by the caller/test.
 (def (oopp-prefill-default-timeout-ms) => :flonum
   (let ((raw (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f)))
     (if (string? raw)
       (let ((v (string->number raw)))
-        (if (and (real? v) (> v 0)) (:- (exact->inexact v) :flonum) 5000.0))
-      5000.0)))
+        (if (and (real? v) (> v 0)) (:- (exact->inexact v) :flonum) 0.0))
+      0.0)))
 
 ;; Pure Token-Scaled Prefill Deadline Law (formalized in Lean 4):
-;;   - Tight explicit test budgets (`base-ms < 1000.0`) and short prompts (`est-toks <= 512`)
-;;     preserve `base-ms` verbatim (strict `< 5s` short-prompt stall detector).
-;;   - Larger prompts (`> 512` tokens, e.g. 12k+ char pastes) scale linearly above `base-ms`
-;;     (`+3.0 ms/tok` In-RAM = `>= 333 tok/s` floor; `+8.0 ms/tok` Over-RAM = `>= 125 tok/s`
-;;     floor, capped at `300,000 ms`), preventing false aborts on healthy multi-thousand-token
-;;     prefill while still aborting genuine hangs fail-closed.
+;;   - `base-ms <= 0.0` (production default): returns `0.0` (NO wall-clock hard abort!).
+;;   - Explicit tight test budgets (`0 < base-ms < 1000.0`) and short prompts (`<= 512`)
+;;     preserve `base-ms` verbatim.
+;;   - Explicit larger budgets scale linearly above `base-ms` (`+3.0 ms/tok` In-RAM,
+;;     `+8.0 ms/tok` Over-RAM, capped at `300,000 ms`).
 (def (oopp-prefill-effective-timeout-ms
        (base-ms : :flonum)
        (est-toks : :fixnum)
        (inram? : :boolean)) => :flonum
-  (let ((b (flmax 1.0 base-ms)))
-    (if (or (fl< b 1000.0) (fx<= est-toks 512))
-      b
-      (let* ((extra  (exact->inexact (fx- est-toks 512)))
-             (rate   (if inram? 3.0 8.0))
-             (scaled (fl+ b (fl* extra rate))))
-        (flmin 300000.0 scaled)))))
+  (if (fl<= base-ms 0.0)
+    0.0
+    (let ((b (flmax 1.0 base-ms)))
+      (if (or (fl< b 1000.0) (fx<= est-toks 512))
+        b
+        (let* ((extra  (exact->inexact (fx- est-toks 512)))
+               (rate   (if inram? 3.0 8.0))
+               (scaled (fl+ b (fl* extra rate))))
+          (flmin 300000.0 scaled))))))
 
 (def (oopp-prefill-deadline-exceeded? deadline-ms (now-ms : :flonum)) => :boolean
   (and (real? deadline-ms)
