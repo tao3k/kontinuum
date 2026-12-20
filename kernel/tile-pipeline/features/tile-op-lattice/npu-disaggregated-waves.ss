@@ -98,66 +98,81 @@
 (def (emit-npu-lowbit-unpack-cube-wave-ast
        prologue-proto
        (L AscendPipeTileLowering.)
-       kernel-name: (kname 'kont_npu_lowbit_unpack_cube)
-       tile-m:      (m-in 16)
-       tile-n:      (n-in 32)
-       tile-k:      (k-in 64))
+       kernel-name:   (kname 'kont_npu_lowbit_unpack_cube)
+       tile-m:        (m-in 16)
+       tile-n:        (n-in 32)
+       tile-k:        (k-in 64)
+       k-tiles:       (kt-in 4)
+       double-buffer: (db-in 2))
   (let* ((m       (%align-16 m-in))
          (n       (%align-16 n-in))
          (k       (%align-16 k-in))
-         (gm-a    (make-checked-npu-tile-desc 'gm  'row-major  m k 2))
+         (kt      (fxmax 1 (fxmin 16 kt-in)))
+         (db      (if (fx= db-in 1) 1 2))
          (gm-w    (make-checked-npu-tile-desc 'gm  'row-major  n k 1))
-         (gm-out  (make-checked-npu-tile-desc 'gm  'row-major  m n 4))
+         (gm-ws   (make-checked-npu-tile-desc 'gm  'row-major  n k 2))
          (ub-raw  (make-checked-npu-tile-desc 'ub  'contiguous n k 1))
          (ub-f16  (make-checked-npu-tile-desc 'ub  'contiguous n k 2))
-         (l1-a    (make-checked-npu-tile-desc 'l1  'fractal-nz m k 2))
-         (l1-b    (make-checked-npu-tile-desc 'l1  'fractal-zn n k 2))
-         (l0a-d   (make-checked-npu-tile-desc 'l0a 'fractal-zz m k 2))
-         (l0b-d   (make-checked-npu-tile-desc 'l0b 'fractal-zn k n 2))
-         (l0c-d   (make-checked-npu-tile-desc 'l0c 'fractal-nz m n 4))
-         (a-bytes (fx* m (fx* k 2)))
-         (b-bytes (fx* n (fx* k 2)))
          (r-bytes (fx* n k))
-         (c-bytes (fx* m (fx* n 4)))
          (w-elems (fx* n k))
+         (a-elems (fx* m k))
+         (c-elems (fx* m n))
+         (ptr-off (lambda (base idx elems) (if (fx= idx 0) base `(+ ,base (int ,(fx* idx elems))))))
+         (aiv-unpack-loop
+           (let lp ((ki 0) (acc '()))
+             (if (fx>= ki kt)
+               (apply append (reverse acc))
+               (let* ((sl   (fxmodulo ki db))
+                      (rawp (if (fx= sl 0) 'ub_qraw `(+ ub_qraw (int ,w-elems))))
+                      (f16p (if (fx= sl 0) 'ub_wf16 `(+ ub_wf16 (int ,w-elems))))
+                      (wsp  (ptr-off 'WS_w ki w-elems))
+                      (step
+                        (append
+                          (if (fx>= ki db)
+                            (list (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE2 sl))
+                            '())
+                          (list
+                            (.call L .tile-dma-copy ub-raw gm-w rawp (ptr-off 'W_q ki w-elems) r-bytes)
+                            (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_V sl)
+                            (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V sl))
+                          (if (fx>= ki db)
+                            (list (.call L .pipe-flag-wait 'PIPE_MTE3 'PIPE_V sl))
+                            '())
+                          (.call prologue-proto .emit-npu-ub-unpack-to-l1
+                                 L ub-raw ub-f16 gm-ws rawp f16p wsp w-elems sl)
+                          (if (fx< (fx+ ki db) kt)
+                            (list (.call L .pipe-flag-set 'PIPE_V    'PIPE_MTE2 sl)
+                                  (.call L .pipe-flag-set 'PIPE_MTE3 'PIPE_V    sl))
+                            '()))))
+                 (lp (fx+ ki 1) (cons step acc))))))
          (aiv-stmts
            (append
              (list
                (.call L .tile-alloc 'ub 'uchar 'ub_qraw w-elems)
-               (.call L .tile-alloc 'ub 'half  'ub_wf16 w-elems)
-               (.call L .tile-alloc 'l1 'half  'l1_wzn  w-elems)
-               (.call L .tile-dma-copy ub-raw gm-w 'ub_qraw 'W_q r-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_V 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0))
-             (.call prologue-proto .emit-npu-ub-unpack-to-l1
-                    L ub-raw ub-f16 l1-b 'ub_qraw 'ub_wf16 'l1_wzn w-elems 0)
-             (list
-               (.call L .cross-core-flag-set 2 0))))
+               (.call L .tile-alloc 'ub 'half  'ub_wf16 w-elems))
+             aiv-unpack-loop
+             (list (.call L .cross-core-flag-set 2 0))))
+         (cube-loop
+           (.call STileLang. .emit-kloop L kt m n k
+                  a-gm-sym: 'X b-gm-sym: 'WS_w c-out-sym: 'Y
+                  double-buffer: db disaggregated?: #f))
          (aic-stmts
-           (list
-             (.call L .tile-alloc 'l1  'half  'l1_a  (fx* m k))
-             (.call L .tile-alloc 'l1  'half  'l1_b  (fx* n k))
-             (.call L .tile-alloc 'l0a 'half  'l0a_x (fx* m k))
-             (.call L .tile-alloc 'l0b 'half  'l0b_w (fx* n k))
-             (.call L .tile-alloc 'l0c 'float 'l0c_y (fx* m n))
-             (.call L .tile-dma-copy l1-a gm-a 'l1_a 'X a-bytes)
-             (.call L .cross-core-flag-wait 2 0)
-             (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
-             (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0)
-             (.call L .tile-dma-copy l0a-d l1-a 'l0a_x 'l1_a a-bytes)
-             (.call L .tile-dma-copy l0b-d l1-b 'l0b_w 'l1_b b-bytes)
-             (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
-             (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0)
-             (.call L .tile-mma (cons l0c-d 'l0c_y) (cons l0a-d 'l0a_x) (cons l0b-d 'l0b_w) m k n #t)
-             (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
-             (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-             (.call L .tile-dma-copy gm-out l0c-d 'Y 'l0c_y c-bytes))))
+           (append
+             (list
+               (.call L .tile-alloc 'l1  'half  'l1_a    a-elems)
+               (.call L .tile-alloc 'l1  'half  'l1_b    w-elems)
+               (.call L .tile-alloc 'l0a 'half  'l0a_buf a-elems)
+               (.call L .tile-alloc 'l0b 'half  'l0b_buf w-elems)
+               (.call L .tile-alloc 'l0c 'float 'l0c_acc c-elems)
+               (.call L .cross-core-flag-wait 2 0))
+             cube-loop)))
     (.call L .kernel-npu-bulk kname
       (tile-args L
-        ((ro half  X   0)
-         (ro uchar W_q 1)
-         (rw float Y   2)
-         (const uint K 3)))
+        ((ro half  X    0)
+         (ro uchar W_q  1)
+         (rw half  WS_w 2)
+         (rw float Y    3)
+         (const uint K  4)))
       (list (.call L .aic-aiv-split aic-stmts aiv-stmts)))))
 
 ;; ---------------------------------------------------------------------------

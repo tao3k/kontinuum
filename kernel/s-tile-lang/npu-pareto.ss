@@ -90,6 +90,7 @@
                      AscendPipeTileLowering. 'kont_npu_pareto_cand
                      kt0 tm0 tn0 tk0
                      epilogue-vec: epilogue-vec
+                     double-buffer: db0
                      disaggregated?: disagg0?))
          (cst      (tile-kernel-ast->c-tree "ascend" ast))
          (ulp-ok?  (c-tree-audit-0ulp-clean? cst))
@@ -161,6 +162,12 @@
                             best-disaggregated-us: 0.0
                             disaggregation-wins?: #f
                             amdahl-net-gain-us: 0.0)
+      double-buffer-crossover: (.o db1-admitted?: #f
+                                   db2-admitted?: #f
+                                   best-db1-us: 0.0
+                                   best-db2-us: 0.0
+                                   db2-wins?: #f
+                                   db2-speedup-us: 0.0)
       candidates: '()))
 
 ;; Run the Lean-4-certified multi-SKU Pareto tile auto-tuner over real compiled CSTs.
@@ -223,16 +230,28 @@
                    (win-obj  (%select-pareto-min cands))
                    (best-f   (%select-pareto-min (filter (lambda (c) (not (.@ c disaggregated?))) cands)))
                    (best-d   (%select-pareto-min (filter (lambda (c) (.@ c disaggregated?)) cands)))
+                   (best-db1 (%select-pareto-min (filter (lambda (c) (fx= (.@ c double-buffer) 1)) cands)))
+                   (best-db2 (%select-pareto-min (filter (lambda (c) (fx= (.@ c double-buffer) 2)) cands)))
                    (f-us     (if best-f (exact->inexact (.@ best-f wave-total-us)) 0.0))
                    (d-us     (if best-d (exact->inexact (.@ best-d wave-total-us)) 0.0))
+                   (db1-us   (if best-db1 (exact->inexact (.@ best-db1 wave-total-us)) 0.0))
+                   (db2-us   (if best-db2 (exact->inexact (.@ best-db2 wave-total-us)) 0.0))
                    (d-wins?  (and best-d (or (not best-f) (fl< d-us f-us))))
+                   (db2-win? (and best-db2 (or (not best-db1) (fl< db2-us db1-us))))
                    (gain-us  (if (and best-f best-d) (%round-3 (fl- f-us d-us)) 0.0))
+                   (db-gain  (if (and best-db1 best-db2) (%round-3 (fl- db1-us db2-us)) 0.0))
                    (amdahl   (.o fused-admitted?: (and best-f #t)
                                  disaggregated-admitted?: (and best-d #t)
                                  best-fused-us: (%round-3 f-us)
                                  best-disaggregated-us: (%round-3 d-us)
                                  disaggregation-wins?: (and d-wins? #t)
-                                 amdahl-net-gain-us: gain-us)))
+                                 amdahl-net-gain-us: gain-us))
+                   (db-xover (.o db1-admitted?: (and best-db1 #t)
+                                 db2-admitted?: (and best-db2 #t)
+                                 best-db1-us: (%round-3 db1-us)
+                                 best-db2-us: (%round-3 db2-us)
+                                 db2-wins?: (and db2-win? #t)
+                                 db2-speedup-us: db-gain)))
               (.o admitted?: (and win-obj #t)
                   reason: (if win-obj 'admitted 'no-admissible-tile-in-lattice)
                   profile-id: prof-id
@@ -241,6 +260,7 @@
                   admitted-count: (length admitted)
                   winner: win-obj
                   amdahl-crossover: amdahl
+                  double-buffer-crossover: db-xover
                   candidates: cands))))))))
 
 (def (%cand->hash c)
@@ -268,7 +288,8 @@
           ("bottleneck"             (npu-bottleneck-report->hash (.@ c bottleneck))))))
 
 (def (npu-pareto-receipt->hash rcpt)
-  (let ((ax (.@ rcpt amdahl-crossover)))
+  (let ((ax (.@ rcpt amdahl-crossover))
+        (dx (.@ rcpt double-buffer-crossover)))
     (hash ("admitted"         (.@ rcpt admitted?))
           ("reason"           (symbol->string (.@ rcpt reason)))
           ("profile_id"       (symbol->string (.@ rcpt profile-id)))
@@ -285,4 +306,11 @@
                  ("best_disaggregated_us"  (.@ ax best-disaggregated-us))
                  ("disaggregation_wins"    (.@ ax disaggregation-wins?))
                  ("amdahl_net_gain_us"     (.@ ax amdahl-net-gain-us))))
+          ("double_buffer_crossover"
+           (hash ("db1_admitted"   (.@ dx db1-admitted?))
+                 ("db2_admitted"   (.@ dx db2-admitted?))
+                 ("best_db1_us"    (.@ dx best-db1-us))
+                 ("best_db2_us"    (.@ dx best-db2-us))
+                 ("db2_wins"       (.@ dx db2-wins?))
+                 ("db2_speedup_us" (.@ dx db2-speedup-us))))
           ("candidates"       (map %cand->hash (.@ rcpt candidates))))))

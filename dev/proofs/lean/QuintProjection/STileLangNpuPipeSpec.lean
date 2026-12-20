@@ -40,7 +40,8 @@ def baseVars : List QntVar :=
     { name := "doubleBuffer",       ty := .int,  init := .int 2 },
     { name := "kAccumCount",        ty := .int,  init := .int 0 },
     { name := "kOrderFault",        ty := .bool, init := .bool false },
-    { name := "paretoUnsafeWinner", ty := .bool, init := .bool false } ]
+    { name := "paretoUnsafeWinner", ty := .bool, init := .bool false },
+    { name := "warClobberFault",    ty := .bool, init := .bool false } ]
 
 def baseActions : List QntAction :=
   [ { name := "legalDmaGmToL1",
@@ -95,7 +96,9 @@ def baseInvariants : List QntInv :=
         [ QntExpr.not (v "kOrderFault"),
           QntExpr.eq (v "kAccumCount") (v "aicCrossSent") ] },
     { name := "invParetoWinnerAdmitsOnlySafe",
-      expr := QntExpr.not (v "paretoUnsafeWinner") } ]
+      expr := QntExpr.not (v "paretoUnsafeWinner") },
+    { name := "invNoBufferWarClobber",
+      expr := QntExpr.not (v "warClobberFault") } ]
 
 def positiveSpec : QntSpec :=
   { moduleName := "s_tile_lang_npu_bulk_pipe_safety_spec",
@@ -146,6 +149,13 @@ def mutantParetoUnsafeWinner : QntSpec :=
           guards := [QntExpr.gt (v "l0aUsedBytes") (.int 0)],
           updates := [("paretoUnsafeWinner", .bool true)] } ]
 
+def mutantBufferWarClobber : QntSpec :=
+  QntSpec.deriveMutant positiveSpec "neg_mte2_overwrites_l1_before_mte1_war_barrier"
+    [ QntSpec.injectAction
+        { name := "bugOverwriteL1BeforeWarBarrier",
+          guards := [v "slot0Pending"],
+          updates := [("warClobberFault", .bool true)] } ]
+
 theorem mutantIllegalGmToL0C_preserves_oracle :
     mutantIllegalGmToL0C.vars = positiveSpec.vars ∧
     mutantIllegalGmToL0C.invariants = positiveSpec.invariants := by
@@ -188,6 +198,13 @@ theorem mutantParetoUnsafeWinner_preserves_oracle :
   intro m hm; simp only [List.mem_singleton] at hm; subst hm
   exact QntSpec.injectAction_oraclePreserving _
 
+theorem mutantBufferWarClobber_preserves_oracle :
+    mutantBufferWarClobber.vars = positiveSpec.vars ∧
+    mutantBufferWarClobber.invariants = positiveSpec.invariants := by
+  apply QntSpec.deriveMutant_preserves_oracle
+  intro m hm; simp only [List.mem_singleton] at hm; subst hm
+  exact QntSpec.injectAction_oraclePreserving _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt"
   header :=
@@ -203,7 +220,8 @@ def artifact : QntArtifact where
       mutantL0AOverflow,
       mutantOrphanedAivCrossWait,
       mutantOutOfOrderKAccum,
-      mutantParetoUnsafeWinner ]
+      mutantParetoUnsafeWinner,
+      mutantBufferWarClobber ]
   deltaBase := some "s_tile_lang_npu_pipe_core"
 
 end Kontinuum.QuintProjection.STileLangNpuPipe

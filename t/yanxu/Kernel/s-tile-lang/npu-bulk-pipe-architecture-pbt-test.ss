@@ -340,9 +340,17 @@
               (check (.@ gantt admitted?) => #t)
               (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)
               (when (fx>= k-tiles 8)
-                ;; Steady-state K-loop (K >= 8) amortizes the one-shot 80ns AIC->AIV cross-core epilogue,
-                ;; yielding strictly positive net overlap efficiency directly from extracted CST edges!
-                (check (> (.@ gantt overlap-efficiency-pct) 0.0) => #t))))
+                ;; Steady-state K-loop (K >= 8): `db = 2` strictly beats `db = 1` even with
+                ;; true L1/L0 WAR reuse barriers and one-shot 80ns cross-core epilogue;
+                ;; fused K-loop exhibits > 25% net pipeline overlap directly from CST edges!
+                (let* ((ast-db1 (.call STileLang. .emit-kloop-kernel L 'pp_kloop_db1 k-tiles 64 64 64 double-buffer: 1 disaggregated?: #t))
+                       (c-db1   (.call STileLang. .lower-cst "ascend" ast-db1))
+                       (g-db1   (.call STileLang. .simulate-cst-gantt c-db1 double-buffer: 1))
+                       (ast-fus (.call STileLang. .emit-kloop-kernel L 'pp_kloop_fus k-tiles 64 64 64 double-buffer: 2 disaggregated?: #f))
+                       (c-fus   (.call STileLang. .lower-cst "ascend" ast-fus))
+                       (g-fus   (.call STileLang. .simulate-cst-gantt c-fus double-buffer: 2)))
+                  (check (< (.@ gantt total-us) (.@ g-db1 total-us)) => #t)
+                  (check (> (.@ g-fus overlap-efficiency-pct) 25.0) => #t)))))
           '(1 2 3 4 8))
 
         ;; 2. Real CST Event-DAG Gantt proves directed ping-pong K-loop strictly beats PIPE_ALL CST!
@@ -514,4 +522,84 @@
         (check (hash-table? pt-ht) => #t)
         (check (hash-get pt-ht "admitted") => #t)
         (check (hash-table? (hash-get pt-ht "winner")) => #t)
-        (check (hash-table? (hash-get pt-ht "amdahl_crossover")) => #t)))))
+        (check (hash-table? (hash-get pt-ht "amdahl_crossover")) => #t)
+        (check (hash-table? (hash-get pt-ht "double_buffer_crossover")) => #t)))
+
+    (test-case "Phase 4: WAR Reuse Barriers, db=2 Strict Dominance, SRAM Phase Boundary & Multi-K Low-Bit Waves"
+      (let ((L (.call STileLang. .resolve-npu "ascend")))
+        ;; 1. Theorems 9, 10 & 11a: `db = 1` (WAR-serialized) vs `db = 2` (2-slot ping-pong
+        ;;    with same-slot `k+2` WAR barriers) across K in {1, 2, 3, 4, 8}.
+        (for-each
+          (lambda (k-tiles)
+            (let* ((a1 (.call STileLang. .emit-kloop-kernel L 'war_db1 k-tiles 32 32 64 double-buffer: 1 disaggregated?: #f))
+                   (c1 (.call STileLang. .lower-cst "ascend" a1))
+                   (g1 (.call STileLang. .simulate-cst-gantt c1 double-buffer: 1))
+                   (a2 (.call STileLang. .emit-kloop-kernel L 'war_db2 k-tiles 32 32 64 double-buffer: 2 disaggregated?: #f))
+                   (c2 (.call STileLang. .lower-cst "ascend" a2))
+                   (g2 (.call STileLang. .simulate-cst-gantt c2 double-buffer: 2)))
+              (.call STileLang. .validate-cst! c1)
+              (.call STileLang. .validate-cst! c2)
+              (check (.call STileLang. .audit-0ulp? c1) => #t)
+              (check (.call STileLang. .audit-0ulp? c2) => #t)
+              (check (.call STileLang. .audit-npu-pipe? c1 forbid-pipe-all?: #t) => #t)
+              (check (.call STileLang. .audit-npu-pipe? c2 forbid-pipe-all?: #t) => #t)
+              (check (.@ g1 admitted?) => #t)
+              (check (.@ g2 admitted?) => #t)
+              ;; Theorem 11a: for every K >= 2, `db = 2` strictly beats `db = 1` in makespan AND overlap!
+              (when (fx>= k-tiles 2)
+                (check (< (.@ g2 total-us) (.@ g1 total-us)) => #t)
+                (check (> (.@ g2 overlap-efficiency-pct) (.@ g1 overlap-efficiency-pct)) => #t))))
+          '(1 2 3 4 8))
+
+        ;; 2. Theorem 11c (Pareto SRAM-vs-Overlap Phase Boundary):
+        ;;    - Headroom regime (Ascend 910B, Ascend 910C, TPU v5e): `db = 2` STRICTLY beats `db = 1`!
+        ;;    - Constrained regime (XDNA2 on tile 64x128x64): `db = 2` overflows UB and is rejected,
+        ;;      while `db = 1` is admitted as the unique SRAM-safe fallback!
+        (let* ((w-headroom
+                 (hash ("m_dim" 128) ("n_dim" 128) ("k_dim" 256)
+                       ("quant_dtype" "fp16") ("epilogue_vec" "silu")
+                       ("candidate_tiles" '((32 32 64) (64 64 64)))))
+               (t910b (.call STileLang. .auto-tune-npu w-headroom physics: Ascend910BPhysics.))
+               (t910c (.call STileLang. .auto-tune-npu w-headroom physics: Ascend910CPhysics.))
+               (ttpu  (.call STileLang. .auto-tune-npu w-headroom physics: TpuV5ePhysics.))
+               (w-xdna-edge
+                 (hash ("m_dim" 128) ("n_dim" 128) ("k_dim" 256)
+                       ("quant_dtype" "fp16") ("epilogue_vec" "silu")
+                       ("candidate_tiles" '((64 128 64)))))
+               (txdna-edge (.call STileLang. .auto-tune-npu w-xdna-edge physics: Xdna2Physics.)))
+          (for-each
+            (lambda (tun)
+              (let ((w  (.@ tun winner))
+                    (dx (.@ tun double-buffer-crossover)))
+                (check (.@ tun admitted?) => #t)
+                (check (.@ w double-buffer) => 2)
+                (check (.@ dx db1-admitted?) => #t)
+                (check (.@ dx db2-admitted?) => #t)
+                (check (.@ dx db2-wins?) => #t)
+                (check (> (.@ dx db2-speedup-us) 0.0) => #t)))
+            (list t910b t910c ttpu))
+          ;; XDNA2 64x128x64: `db = 2` overflows UB (rejected), `db = 1` wins as unique SRAM-safe fallback!
+          (let ((dx (.@ txdna-edge double-buffer-crossover)))
+            (check (.@ txdna-edge admitted?) => #t)
+            (check (.@ (.@ txdna-edge winner) double-buffer) => 1)
+            (check (.@ dx db1-admitted?) => #t)
+            (check (.@ dx db2-admitted?) => #f)
+            (check (.@ dx db2-wins?) => #f)))
+
+        ;; 3. Multi-K (`k-tiles: 4`, `double-buffer: 2`) Low-Bit (`Q4_0` & `Q2_LM64`)
+        ;;    AIV bitplane unpack + AIC Cube waves: >= 4 FP32 Mmad ops, 0-ULP clean,
+        ;;    linear pipe/WAR deadlock-free, zero PIPE_ALL, valid CST Gantt.
+        (for-each
+          (lambda (proto)
+            (let* ((ast   (emit-npu-lowbit-unpack-cube-wave-ast proto L k-tiles: 4 double-buffer: 2))
+                   (tree  (.call STileLang. .lower-cst "ascend" ast))
+                   (dag   (.call STileLang. .extract-cst-dag tree))
+                   (mmads (filter (lambda (e) (and (eq? (car e) 'op) (eq? (cadr e) 'Cube))) dag))
+                   (gantt (.call STileLang. .simulate-cst-gantt tree double-buffer: 2)))
+              (.call STileLang. .validate-cst! tree)
+              (check (.call STileLang. .audit-0ulp? tree) => #t)
+              (check (.call STileLang. .audit-npu-pipe? tree forbid-pipe-all?: #t) => #t)
+              (check (fx= (length mmads) 4) => #t)
+              (check (.@ gantt admitted?) => #t)
+              (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)))
+          (list NpuQ4_0BitplanePrologue. NpuQ2Lm64BitplanePrologue.))))))
