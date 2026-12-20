@@ -38,6 +38,7 @@
                  live-recurrent-split-single-cb-admissible?
                  live-recurrent-split-single-cb-batch-admissible?
                  split-ind-row-floor-q16
+                 live-recurrent-split-checkpointed-mode-b-admissible?
                  live-recurrent-split-recovery-bounds
                  ics-bkl-mode-b-max-layer-misses
                  SlabConvergencePolicy.)
@@ -556,7 +557,7 @@
 (def (expert-slab-split-ind-try-submit!
        tbl prog (enc : graph-tape-encoder) (lvec : :vector) (B : :fixnum)
        (op-start : :fixnum) (op-end : :fixnum) (pos0 : :fixnum) (lm? : :boolean) (akb : :fixnum)
-       (res-floor-q16 : :fixnum) (run-exact-subrange! : :procedure)
+       (res-floor-q16 : :fixnum) (live-hot : :fixnum) (run-exact-subrange! : :procedure)
        (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
        (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
@@ -567,6 +568,7 @@
     (let* ((t     (:- tbl expert-slab-split-ind-table))
            (cap   (expert-slab-split-ind-table-cap-per-layer t))
            (E     (expert-slab-split-ind-table-n-experts t))
+           (K     (expert-slab-split-ind-table-top-k t))
            (cd    (expert-slab-split-ind-table-cooldown-left t))
            (max-b (expert-slab-split-ind-table-max-ind-b t))
            (ck    (cond ((fx>= res-floor-q16 65536) 'zero-ulp-exact) ((fx>= res-floor-q16 52429) 'argmax-invariant) (else 'bounded-kl)))
@@ -574,15 +576,25 @@
            (fl-root (split-ind-row-floor-q16 B 0 fl-eff res-floor-q16))
            (fl-spec (split-ind-row-floor-q16 B 1 fl-eff res-floor-q16))
            (bkl-p (fxmax 25 (fxmin 75 (active-headroom-bkl-single-cb-min-cap-pct))))
-           (ex-p  (:- (.@ SlabConvergencePolicy. exact-min-cap-pct) :fixnum)))
+           (ex-p  (:- (.@ SlabConvergencePolicy. exact-min-cap-pct) :fixnum))
+           (std-ok? (live-recurrent-split-single-cb-batch-admissible?
+                      (expert-slab-split-ind-table-closed? t)
+                      (expert-slab-split-ind-table-has-recurrent? t)
+                      #t (expert-slab-split-ind-table-gated-rec-ready? t)
+                      B max-b cap E fl-eff cd bkl-p ex-p))
+           (ckpt-mode-b?
+             (and (not std-ok?)
+                  (fx= B 1)
+                  (live-recurrent-split-checkpointed-mode-b-admissible?
+                    (expert-slab-split-ind-table-closed? t)
+                    (expert-slab-split-ind-table-has-recurrent? t)
+                    #t (expert-slab-split-ind-table-gated-rec-ready? t)
+                    (fx>= (expert-slab-split-ind-table-save-res-buf t) 0)
+                    B cap E K live-hot cd))))
       (cond
         ((fx> cd 0)
          (set! (expert-slab-split-ind-table-cooldown-left t) (fx- cd 1)) #f)
-        ((not (live-recurrent-split-single-cb-batch-admissible?
-                (expert-slab-split-ind-table-closed? t)
-                (expert-slab-split-ind-table-has-recurrent? t)
-                #t (expert-slab-split-ind-table-gated-rec-ready? t)
-                B max-b cap E fl-eff cd bkl-p ex-p))
+        ((not (or std-ok? ckpt-mode-b?))
          #f)
         (else
          (let* ((m       (vector-length lvec))
@@ -680,9 +692,9 @@
                                    (hlp (cdr hs) hits-n nm bailed?))))))))))))))))))))
 
 (def (expert-slab-split-ind-try-submit-b1!
-       tbl prog enc lvec op-start op-end pos0 lm? akb res-floor-q16 run-exact-subrange! . fns)
+       tbl prog enc lvec op-start op-end pos0 lm? akb res-floor-q16 live-hot run-exact-subrange! . fns)
   (apply expert-slab-split-ind-try-submit!
-         tbl prog enc lvec 1 op-start op-end pos0 lm? akb res-floor-q16 run-exact-subrange! fns))
+         tbl prog enc lvec 1 op-start op-end pos0 lm? akb res-floor-q16 live-hot run-exact-subrange! fns))
 
 (def (expert-slab-split-ind-close! tbl prog) => :void
   (when (and (expert-slab-split-ind-table? tbl) (not (expert-slab-split-ind-table-closed? tbl)))

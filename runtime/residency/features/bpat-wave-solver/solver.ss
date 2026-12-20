@@ -74,6 +74,8 @@
   bpat-fiber-park-admissible?
   bpat-qsbr-lend-safe?
   bpat-observer-within-budget?
+  bpat-wave-derive-live-inputs
+  bpat-wave-expected-cold-demand
   bpat-solve-optimal-k-star
   bpat-closed-loop-verify-cap
   (struct-out bpat-wave-solver)
@@ -201,6 +203,52 @@
     (and (> tot 0)
          (<= (* (max 0 obs-bytes) 10000)
              (* +bpat-max-observer-bps+ tot)))))
+
+;; Scale-invariant live BPAT solver input derivation (ZERO hardcoded GiB/MiB/expert constants).
+;; Returns `(values wired-budget-bytes spine-bytes kv-per-wave-bytes expert-slice-bytes)`:
+;;   - `wired-budget-bytes` scales strictly with live hardware `min(gpu_cap, total_ram - os_floor)`.
+;;   - `spine-bytes` derives directly from live `dense-bytes` (fallback `max(1 MiB, wired / 128)`).
+;;   - `kv-per-wave-bytes` derives from folded EMUU-KV + GDN geometry `(n-layers, min(max-seq, 2048), hidden-dim)`.
+;;   - `expert-slice-bytes` derives directly from live `(gu + up + dn)` `slice-bytes`.
+(def (bpat-wave-derive-live-inputs
+       (total-ram-mib : :fixnum)
+       (gpu-cap-mib : :fixnum)
+       (os-floor-mib : :fixnum)
+       (dense-bytes : :integer)
+       (slice-bytes : :integer)
+       (n-layers : :fixnum)
+       (max-seq : :fixnum)
+       (hidden-dim : :fixnum))
+  (let* ((ram-m    (fxmax 1024 total-ram-mib))
+         (flr-m    (fxmax 0 (fxmin (fx- ram-m 512) os-floor-mib)))
+         (avail-m  (fxmax 512 (fx- ram-m flr-m)))
+         (wired-m  (if (fx> gpu-cap-mib 0) (fxmax 512 (fxmin gpu-cap-mib avail-m)) avail-m))
+         (wired-b  (* wired-m 1048576))
+         (spine-b  (if (> dense-bytes 0) dense-bytes (max 1048576 (quotient wired-b 128))))
+         (nl       (fxmax 1 n-layers))
+         (seq-fold (fxmax 64 (fxmin 2048 (fxmax 64 max-seq))))
+         (h-eff    (fxmax 256 hidden-dim))
+         (kv-raw   (quotient (* nl (* seq-fold h-eff)) 8))
+         (kv-b     (max 1048576 (min (max 1048576 (quotient wired-b 64)) kv-raw)))
+         (exp-b    (if (> slice-bytes 0) (max 65536 slice-bytes) (max 1048576 (quotient wired-b 2048)))))
+    (values wired-b spine-b kv-b exp-b)))
+
+;; Scale-invariant unique cold-expert demand estimate across `k` concurrent waves:
+;; In-RAM (`cap >= E`) yields `0` cold demand; Over-RAM scales strictly by `(E - cap) / E`.
+(def (bpat-wave-expected-cold-demand
+       (k : :fixnum)
+       (n-experts : :fixnum)
+       (top-k : :fixnum)
+       (cap-per-layer : :fixnum)) => :fixnum
+  (let* ((kk (fxmax 1 k))
+         (E  (fxmax 1 n-experts))
+         (K  (fxmax 1 (fxmin E top-k)))
+         (c  (fxmax 0 (fxmin E cap-per-layer))))
+    (if (fx>= c E)
+      0
+      (let* ((cold-e (fx- E c))
+             (raw    (fxquotient (fx+ (fx* (fx* kk K) cold-e) (fx- E 1)) E)))
+        (fxmin cold-e (fxmax 1 raw))))))
 
 ;; Exact discrete Shannon BPAT concurrency minimizer over `k in [1 .. k-max]`:
 ;;   - `unique-demand-fn`: `(lambda (k) -> unique-expert-demand-slots)`

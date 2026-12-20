@@ -363,6 +363,36 @@
       "category": "overram-cooperative-yield-and-single-source-of-truth",
       "theorem": "shannon_four_stratum_working_set_fisher_pool_and_phase2_order_sound",
       "description": "Running Over-RAM sediment hydration and quiescent-promote without checking silence-warm should-yield-now? between stages or duplicating separate inram admission formulas in pre-wired-inram-strided.ss vs pre-wired-overram-and-fastpath.ss created split-brain regime drift and live-turn blocking; unifying both on wavefront-four-stratum-over-ram-regime? and gating Over-RAM warm phases with silence-warm cooperative yields eliminates both hazards."
+    },
+    {
+      "id": "SHANNON-HARDCODED-BPAT-SOLVER-16GIB-CONSTANTS-61",
+      "category": "scale-invariant-bpat-live-inputs",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Hardcoding 16 GiB wired UMA budget, 128 MiB spine, 64 MiB per-wave KV, 6 MiB expert slice, and min(128, k*8) cold misses in wave-session-runner.ss %full-rt-refresh-bpat-plan! violated machine/model scale invariance across 16/32/64 GiB hosts and 128E vs 256E MoE models; deriving all inputs via bpat-wave-derive-live-inputs and bpat-wave-expected-cold-demand eliminates every machine hardcode."
+    },
+    {
+      "id": "SHANNON-OVERRAM-CHECKPOINTED-MODEB-LOCKOUT-62",
+      "category": "checkpointed-recurrent-mode-b-admission",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Applying the un-checkpointed 75% Mode-A residency gate to checkpointed recurrent Split-MoE Mode-B superblocks permanently locked warmed Over-RAM Qwen4-35B (cap=97/256=37.9%, Fisher 119/97) onto 40 per-layer CPU-GPU sync round-trips per token despite exact post-A_m save-res[m] in-place recovery; live-recurrent-split-checkpointed-mode-b-admissible? unlocks 0-ULP checkpointed Mode-B once cap>=35% and live-hot>=50% cap while rejecting cold empty pools, ungated recurrent paths, and un-checkpointed tables."
+    },
+    {
+      "id": "SHANNON-OVERRAM-COLD-DOUBLE-PREFILL-STALL-63",
+      "category": "bounded-overram-cold-calibration",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Running up to 28 calibration tokens on an empty Over-RAM pool followed by an unconditional 4-token fallback prefill+step whenever nd11-base-core-sediment.sexp was absent caused severe multi-wave cold SSD page-fault stalls during boot warm; silence-warm-overram-calib-tokens caps cold calibration at <= 8 tokens (0 on sediment hit) and silence-warm-overram-fallback-prime-needed? forbids redundant double-prefill."
+    },
+    {
+      "id": "SHANNON-RPC-MONOLITH-SILENCE-SEQUENCER-COUPLING-64",
+      "category": "transport-agnostic-feature-decoupling",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Embedding 210 lines of 2-phase Silence Warm orchestration and 430 lines of turn/slot residency governance directly inside binary TCP frame handler full-rt-rpc.ss conflated transport wire framing with runtime lifecycle; moving phase sequencing to Yuanxu feature silence-warm (silence-warm-execute-phases!) and slot/turn orchestration to transport-agnostic full-rt-slot-orchestrator.ss keeps full-rt-rpc.ss a pure thin RPC wire shell."
+    },
+    {
+      "id": "SHANNON-COLD-POOL-SPECULATIVE-SUPERBLOCK-THRASH-65",
+      "category": "checkpointed-mode-b-warm-floor-guard",
+      "theorem": "shannon_scale_invariant_bpat_checkpointed_mode_b_and_overram_calib_sound",
+      "description": "Entering checkpointed Mode-B superblocks on an empty Over-RAM pool (live-hot = 0) would trigger guaranteed cold misses on every superblock and thrash before hot-core hydration; requiring live-hot * 100 >= cap * 50 strictly defers Mode-B superblocks until the Fisher hot-core is populated."
     }
   ]
 }

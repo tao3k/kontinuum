@@ -21,6 +21,8 @@
                  jacobi-device-direct-b1-pruner-admitted?)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
+                 live-recurrent-split-checkpointed-mode-b-admissible?)
         (only-in :clan/poo/object .+ .o)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
@@ -804,4 +806,59 @@
       ;; Native MTP unlock on 35B Over-RAM (cap=100, E=256 -> 39% >= 28%), rejects starved (23% < 28%)
       (check (epistemic-mtp-roi-admissible-with-split-ind? #f #f 100 256 28 50) => #f)
       (check (epistemic-mtp-roi-admissible-with-split-ind? #f #t 100 256 28 50) => #t)
-      (check (epistemic-mtp-roi-admissible-with-split-ind? #f #t  60 256 28 50) => #f))))
+      (check (epistemic-mtp-roi-admissible-with-split-ind? #f #t  60 256 28 50) => #f))
+
+    (test-case "Section 22: Scale-invariant BPAT inputs, checkpointed Mode-B & bounded Over-RAM calibration"
+      ;; 1. Scale-invariant BPAT live inputs refute hardcoded 16 GiB across 16/32/64 GiB hosts
+      (let-values (((w16 s16 kv16 e16) (bpat-wave-derive-live-inputs 16384 10922 2048 (* 1623 1048576) 1955635 40 4096 2048))
+                   ((w32 s32 kv32 e32) (bpat-wave-derive-live-inputs 32768 21845 4096 (* 1623 1048576) 1955635 40 4096 2048))
+                   ((w64 s64 kv64 e64) (bpat-wave-derive-live-inputs 65536 49152 8192 (* 1623 1048576) 1955635 40 4096 2048)))
+        (check (< w16 (* 16384 1048576)) => #t)
+        (check (> w32 (* 16384 1048576)) => #t)
+        (check (> w64 (* 32768 1048576)) => #t)
+        (check s32 => (* 1623 1048576))
+        (check e32 => 1955635)
+        (check (> kv32 0) => #t)
+        (check (< w16 w32) => #t)
+        (check (< w32 w64) => #t))
+      ;; Expected cold demand: 0 for In-RAM (cap = E), positive & exact for Qwen4-35B Over-RAM (97/256)
+      (check (bpat-wave-expected-cold-demand 1 128 8 128) => 0)
+      (check (bpat-wave-expected-cold-demand 1 256 8 97) => 5)
+      (check (> (bpat-wave-expected-cold-demand 4 256 8 97) (bpat-wave-expected-cold-demand 1 256 8 97)) => #t)
+      ;; 2. Checkpointed recurrent Split-MoE Mode-B unlocks warmed Qwen4-35B Over-RAM (97/256)
+      ;;    while rejecting cold empty pools, ungated recurrent ops, and un-checkpointed paths
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 97 256 8 64 0) => #t)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 1 97 256 8 0 0) => #f)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #f #t 1 97 256 8 64 0) => #f)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #f 1 97 256 8 64 0) => #f)
+      (check (live-recurrent-split-checkpointed-mode-b-admissible? #f #t #t #t #t 2 97 256 8 64 0) => #f)
+      ;; 3. Bounded Over-RAM cold calibration + double-prefill elimination
+      (check (silence-warm-overram-calib-tokens #t 0 28) => 0)
+      (check (silence-warm-overram-calib-tokens #f 0 28) => 8)
+      (check (silence-warm-overram-calib-tokens #f 32 28) => 12)
+      (check (silence-warm-overram-fallback-prime-needed? #f #t #f) => #f)
+      (check (silence-warm-overram-fallback-prime-needed? #t #f #f) => #f)
+      (check (silence-warm-overram-fallback-prime-needed? #f #f #t) => #f)
+      (check (silence-warm-overram-fallback-prime-needed? #f #f #f) => #t)
+      ;; 4. Transport-agnostic silence-warm-execute-phases! strictly enforces tapes -> prime -> dflash
+      ;;    and yields cleanly before dflash when live turn arrives after prime!
+      (let* ((ctl (create-silence-warm-controller))
+             (seq '())
+             (clk 0)
+             (now-fn (lambda () (set! clk (fx+ clk 1000)) clk)))
+        (let-values (((_tt _tp _td y? fph)
+                      (silence-warm-execute-phases!
+                        ctl
+                        (lambda () (set! seq (cons 'core seq)))
+                        (lambda () (set! seq (cons 'tapes seq)))
+                        (lambda ()
+                          (set! seq (cons 'prime seq))
+                          ;; Simulate fast user arrival right after prime -> must skip dflash!
+                          (silence-warm-enter-live-turn! ctl)
+                          'done)
+                        (lambda () (set! seq (cons 'dflash seq)))
+                        now-fn)))
+          (silence-warm-leave-live-turn! ctl)
+          (check (reverse seq) => '(core tapes prime))
+          (check y? => #t)
+          (check fph => +silence-warm-phase-yielded+))))))

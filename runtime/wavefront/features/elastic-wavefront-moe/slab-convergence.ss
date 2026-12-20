@@ -39,6 +39,7 @@
   live-recurrent-split-single-cb-admissible?
   live-recurrent-split-single-cb-batch-admissible?
   split-ind-row-floor-q16
+  live-recurrent-split-checkpointed-mode-b-admissible?
   live-recurrent-split-unbind-order-safe?
   live-recurrent-split-recovery-bounds
   slab-prefill-row-renorm-safe?
@@ -112,6 +113,33 @@
     ((or (fx<= B 1) (fx= row-idx 0)) fl-eff)
     (else (fxmin fl-eff 39322))))
 
+;; Over-RAM Checkpointed Mode-B Superblock admission (`save_res[li]` post-`A_m`
+;; exact stateless `M_m` recovery; `GdnSingleCbRecurrentExactness.lean` S1-S8):
+;; Unlocks 0-ULP checkpointed superblocks on warmed Fisher 5:4 Over-RAM pools
+;; (e.g. `cap/E = 38..46% < exact-min-pct 75%`) without admitting un-checkpointed
+;; Mode-A or cold empty pools (`live-hot < 50% cap`).
+(def (live-recurrent-split-checkpointed-mode-b-admissible?
+       (closed? : :boolean) (has-recurrent? : :boolean)
+       (split-ind-ready? : :boolean) (gated-rec-ready? : :boolean)
+       (has-save-res-checkpoint? : :boolean)
+       (batch : :fixnum) (cap-per-layer : :fixnum) (n-experts : :fixnum)
+       (top-k : :fixnum) (live-hot : :fixnum) (cooldown-left : :fixnum)
+       (checkpointed-min-pct : :fixnum := 35)
+       (hot-warm-min-pct : :fixnum := 50)) => :boolean
+  (and (not closed?)
+       split-ind-ready?
+       (or (not has-recurrent?) gated-rec-ready?)
+       has-save-res-checkpoint?
+       (fx= batch 1)
+       (fx<= cooldown-left 0)
+       (fx> n-experts 0)
+       (fx> top-k 0)
+       (fx>= cap-per-layer top-k)
+       (let ((c-pct (fxmax 25 (fxmin 100 checkpointed-min-pct)))
+             (w-pct (fxmax 25 (fxmin 100 hot-warm-min-pct))))
+         (and (fx>= (fx* cap-per-layer 100) (fx* n-experts c-pct))
+              (fx>= (fx* (fxmax 0 live-hot) 100) (fx* cap-per-layer w-pct))))))
+
 ;; 3-tensor unbind-before-free safety (`GdnSingleCbRecurrentExactness.lean` S4).
 (def (live-recurrent-split-unbind-order-safe?
        (g-zeroed? : :boolean) (u-zeroed? : :boolean) (d-zeroed? : :boolean)
@@ -174,6 +202,10 @@
         closed? has-rec? split-ok? gated-ok? B cap E floor-q16 cd
         (:- (.@ self bkl-single-cb-min-cap-pct) :fixnum)
         (:- (.@ self exact-min-cap-pct) :fixnum)))
+  .recurrent-split-checkpointed-mode-b-admissible?:
+    (lambda (closed? has-rec? split-ok? gated-ok? has-ckpt? B cap E K live-hot cd)
+      (live-recurrent-split-checkpointed-mode-b-admissible?
+        closed? has-rec? split-ok? gated-ok? has-ckpt? B cap E K live-hot cd))
   .prefill-row-renorm-safe?: slab-prefill-row-renorm-safe?
   .mode-a-checkpointed-resume-admissible?: slab-mode-a-checkpointed-resume-admissible?
   .to-json: (lambda () (proto->json-hash SlabConvergenceContract self)))

@@ -37,6 +37,9 @@
   silence-warm-perceived-wait-ms
   silence-warm-post-turn-resume-admissible?
   silence-warm-phase2-order-ttft-safe?
+  silence-warm-overram-calib-tokens
+  silence-warm-overram-fallback-prime-needed?
+  silence-warm-execute-phases!
   (struct-out silence-warm-controller)
   create-silence-warm-controller
   silence-warm-controller-phase
@@ -108,6 +111,32 @@
   (and (fx>= tapes-step 1)
        (fx< tapes-step prime-step)
        (fx< prime-step dflash-step)))
+
+;; Pure Lean-bound Over-RAM cold calibration token budget:
+;;   - When sediment already exists on disk: `0` calibration tokens (direct hydrate, zero cold prefill stall).
+;;   - When cold empty pool (`live-hot == 0`): caps calibration strictly at `<= 8` tokens.
+;;   - When partially warmed (`live-hot > 0`): caps calibration strictly at `<= 12` tokens.
+(def (silence-warm-overram-calib-tokens
+       (sediment-exists? : :boolean)
+       (live-hot : :fixnum)
+       (requested-tokens : :fixnum)) => :fixnum
+  (if sediment-exists?
+    0
+    (let ((req (fxmax 1 requested-tokens)))
+      (if (fx<= live-hot 0)
+        (fxmin 8 req)
+        (fxmin 12 req)))))
+
+;; Pure Lean-bound Over-RAM fallback prime guard:
+;; Eliminates redundant double-prefill during cold Over-RAM warm-up:
+;; returns `#f` whenever sediment already exists, calibration already ran, or warm yielded.
+(def (silence-warm-overram-fallback-prime-needed?
+       (sediment-exists? : :boolean)
+       (calibration-ran? : :boolean)
+       (yielded? : :boolean)) => :boolean
+  (and (not yielded?)
+       (not sediment-exists?)
+       (not calibration-ran?)))
 
 ;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
 (defstruct silence-warm-controller
@@ -249,3 +278,42 @@
                (host-thread-spawn/name 'silence-bg-warm runner)
                (values 'start-warm (immediate-val-fn +silence-warm-phase-core+)))
              (values 'start-warm (runner)))))))))
+
+;; Transport-agnostic 2-phase preemptible Silence Warm phase sequencer
+;; (`Phase 1 core -> mark-aux -> Yield 1 -> Phase 2a tapes -> Yield 2 -> Phase 2b prime -> Yield 3 -> Phase 2c dflash`).
+;; Strictly enforces `silence-warm-phase2-order-ttft-safe?` (`1 < 2 < 3`) and
+;; cooperative preemption with zero RPC/TCP coupling.
+;; Returns `(values t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase)`.
+(def (silence-warm-execute-phases!
+       (c : silence-warm-controller)
+       (phase1-core! : :procedure)
+       (phase2a-tapes! : :procedure)
+       (phase2b-prime! : :procedure)
+       (phase2c-dflash! : :procedure)
+       (now-us-fn : :procedure))
+  (let ((t-tapes-ms  0)
+        (t-prime-ms  0)
+        (t-dflash-ms 0)
+        (yielded?    #f))
+    (phase1-core!)
+    (silence-warm-mark-aux-phase! c)
+    (if (silence-warm-should-yield-now? c)
+      (set! yielded? #t)
+      (begin
+        (let ((t0 (now-us-fn)))
+          (phase2a-tapes!)
+          (set! t-tapes-ms (quotient (max 0 (- (now-us-fn) t0)) 1000)))
+        (if (silence-warm-should-yield-now? c)
+          (set! yielded? #t)
+          (begin
+            (let ((t1 (now-us-fn)))
+              (when (eq? (phase2b-prime!) 'yielded)
+                (set! yielded? #t))
+              (set! t-prime-ms (quotient (max 0 (- (now-us-fn) t1)) 1000)))
+            (if (or yielded? (silence-warm-should-yield-now? c))
+              (set! yielded? #t)
+              (let ((t2 (now-us-fn)))
+                (phase2c-dflash!)
+                (set! t-dflash-ms (quotient (max 0 (- (now-us-fn) t2)) 1000))))))))
+    (let ((final-phase (silence-warm-finish-phase! c yielded?)))
+      (values t-tapes-ms t-prime-ms t-dflash-ms yielded? final-phase))))

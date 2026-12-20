@@ -33,6 +33,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var multibatchZshiftTriNormViolations: int
   var silenceWarmPreemptionViolations: int
   var fourStratumWorkingSetViolations: int
+  var overramModeBAndBpatInputsViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -55,6 +56,7 @@ module shannon_syntactic_roofline_refutation_spec {
     multibatchZshiftTriNormViolations' = 0,
     silenceWarmPreemptionViolations' = 0,
     fourStratumWorkingSetViolations' = 0,
+    overramModeBAndBpatInputsViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -109,6 +111,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -148,6 +151,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -183,6 +187,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -227,6 +232,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -275,6 +281,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -318,6 +325,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -366,6 +374,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -423,6 +432,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -463,6 +473,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -515,6 +526,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -567,6 +579,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -627,6 +640,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -682,6 +696,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -727,6 +742,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -776,6 +792,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -824,6 +841,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -883,6 +901,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -940,6 +959,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = if (bad) multibatchZshiftTriNormViolations + 1 else multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -1001,6 +1021,7 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = if (bad) silenceWarmPreemptionViolations + 1 else silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -1060,6 +1081,68 @@ module shannon_syntactic_roofline_refutation_spec {
       multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
       silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
       fourStratumWorkingSetViolations' = if (bad) fourStratumWorkingSetViolations + 1 else fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+    }
+  }
+
+  // Action 21: Scale-Invariant Live BPAT Solver Inputs (Zero Hardcoded 16 GiB / E=128),
+  // Checkpointed Recurrent Split-MoE Mode-B Admission, & Bounded Over-RAM Cold Calibration.
+  action checkScaleInvariantBpatCheckpointedModeBAndOverramCalib = {
+    nondet totalRamMib = oneOf(Set(16384, 32768, 65536))
+    nondet capLayer    = oneOf(Set(64, 97, 119, 128, 256))
+    nondet liveHot     = oneOf(Set(0, 32, 64, 97))
+    nondet gatedRec    = oneOf(Set(true, false))
+    nondet hasSaveRes  = oneOf(Set(true, false))
+    nondet sedExists   = oneOf(Set(true, false))
+    nondet calibRan    = oneOf(Set(true, false))
+    nondet yielded     = oneOf(Set(true, false))
+    nondet reqToks     = oneOf(Set(4, 16, 28))
+    val gpuCapMib = if (totalRamMib == 16384) 10922 else if (totalRamMib == 32768) 21845 else 49152
+    val osFlrMib  = totalRamMib / 8
+    val availMib  = totalRamMib - osFlrMib
+    val wiredMib  = if (gpuCapMib < availMib) gpuCapMib else availMib
+    val coldDemInram = 0
+    val coldDemQ35 = ((1 * 8 * (256 - 97)) + 255) / 256
+    val modeBOk = gatedRec and hasSaveRes and (capLayer >= 8) and (capLayer * 100 >= 256 * 35) and (liveHot * 100 >= capLayer * 50)
+    val q35WarmedOk = true and true and (97 >= 8) and (97 * 100 >= 256 * 35) and (64 * 100 >= 97 * 50)
+    val q35ColdOk   = true and true and (97 >= 8) and (97 * 100 >= 256 * 35) and (0 * 100 >= 97 * 50)
+    val calToks = if (sedExists) 0 else if (liveHot == 0) (if (reqToks < 8) reqToks else 8) else (if (reqToks < 12) reqToks else 12)
+    val fbNeed  = not(yielded) and not(sedExists) and not(calibRan)
+    val bad =
+      ((totalRamMib == 16384) and (wiredMib >= 16384)) or
+      ((totalRamMib == 32768) and (wiredMib <= 16384)) or
+      ((totalRamMib == 65536) and (wiredMib <= 32768)) or
+      (coldDemInram != 0) or (coldDemQ35 != 5) or
+      not(q35WarmedOk) or q35ColdOk or
+      (modeBOk and (not(gatedRec) or not(hasSaveRes) or (liveHot == 0))) or
+      (sedExists and (calToks != 0)) or
+      ((not(sedExists) and (liveHot == 0)) and (calToks > 8)) or
+      (calToks >= 28) or
+      (calibRan and fbNeed) or
+      (sedExists and fbNeed) or
+      (yielded and fbNeed)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = if (bad) overramModeBAndBpatInputsViolations + 1 else overramModeBAndBpatInputsViolations,
     }
   }
 
@@ -1084,6 +1167,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkMultibatchZshiftAndTriNorm,
     checkSilenceWarmPreemptionAndCoalescing,
     checkFourStratumWorkingSetFisherPoolAndPhase2Order,
+    checkScaleInvariantBpatCheckpointedModeBAndOverramCalib,
   }
 
   val invAll =
@@ -1106,5 +1190,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (warmGroundRegCoalViolations == 0) and
     (multibatchZshiftTriNormViolations == 0) and
     (silenceWarmPreemptionViolations == 0) and
-    (fourStratumWorkingSetViolations == 0)
+    (fourStratumWorkingSetViolations == 0) and
+    (overramModeBAndBpatInputsViolations == 0)
 }

@@ -27,6 +27,8 @@
       (fiber-park-admissible? := bpat-fiber-park-admissible?)
       (qsbr-lend-safe? := bpat-qsbr-lend-safe?)
       (observer-within-budget? := bpat-observer-within-budget?)
+      (derive-live-inputs := bpat-wave-derive-live-inputs)
+      (expected-cold-demand := bpat-wave-expected-cold-demand)
       (record-telemetry! := bpat-wave-record-telemetry!)
       (enter-wave! := bpat-wave-solver-enter-wave!)
       (leave-wave! := bpat-wave-solver-leave-wave!)

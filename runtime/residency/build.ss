@@ -405,6 +405,7 @@
         "features/idwr-mesh/runtime-module-graph"
         "features/idwr-mesh/full-rt-feature-assembly"
         "features/idwr-mesh/wave-session-runner"
+        "features/idwr-mesh/full-rt-slot-orchestrator"
         "features/idwr-mesh/full-rt-rpc"
         "features/online-cut-policy/policy"
         "features/idwr-mesh/actor-amb"

@@ -29,13 +29,32 @@
                  model-profile-shortlist-ratios)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-clock-now-s host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-total-ram-mib
+                 host-memory-telemetry-gpu-working-set-cap-mib)
+        (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
+                 pre-wired-pool-state? pre-wired-pool-state-cap-per-layer)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-dense-bytes
+                 pre-wired-expert-slab-driver-layers
+                 pre-wired-expert-slab-driver-pool
+                 pre-wired-slab-layer-H
+                 pre-wired-slab-layer-n-experts
+                 pre-wired-slab-layer-top-k
+                 pre-wired-slab-layer-gu-stride
+                 pre-wired-slab-layer-up-stride
+                 pre-wired-slab-layer-dn-stride)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
                  DFlashDrafterPolicy.
                  stability-loop-evidence-sound?)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         (only-in "./runtime-module-graph.ss"
-                 active-idwr-bpat-wave-solver)
+                 active-idwr-bpat-wave-solver
+                 adaptive-os-floor-mib)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
                  dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
@@ -128,18 +147,44 @@
 
 (def (%full-rt-refresh-bpat-plan! prog slv (last-n-acc : :fixnum)) => :void
   (when slv
-    (let* ((bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
-           (acc-m (fxmax 1000 (fx* (fxmax 1 last-n-acc) 1000))))
-      ((.@ bf solve-plan!)
-       slv
-       (* 16 1024 1024 1024)       ;; wired UMA budget baseline
-       (* 128 1024 1024)           ;; shared dense spine bytes/wave
-       (* 64 1024 1024)            ;; incremental KV/activation bytes per concurrent wave
-       (* 6 1024 1024)             ;; cold expert slice bytes
-       (lambda (k) (fxmin 128 (fx* k 8)))
-       (lambda (_k) acc-m)
-       64)
-      (worker-set-live-bpat-stats! ((.@ bf stats) slv))))
+    (let* ((bf     (.@ FullRtWorkerFeatures. bpat-wave-solver))
+           (acc-m  (fxmax 1000 (fx* (fxmax 1 last-n-acc) 1000)))
+           (tel    (host-os-detailed-memory-telemetry))
+           (tram   (fxmax 1024 (host-memory-telemetry-total-ram-mib tel)))
+           (gcap   (host-memory-telemetry-gpu-working-set-cap-mib tel))
+           (osflr  (adaptive-os-floor-mib tram gcap))
+           (pdrv   (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+           (inram? (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t))
+           (lays   (and pdrv (pre-wired-expert-slab-driver-layers pdrv)))
+           (nl     (if (and (vector? lays) (fx> (vector-length lays) 0)) (vector-length lays) 1))
+           (lay0   (and (vector? lays) (fx> (vector-length lays) 0) (vector-ref lays 0)))
+           (ne     (if lay0 (pre-wired-slab-layer-n-experts lay0) 1))
+           (tk     (if lay0 (pre-wired-slab-layer-top-k lay0) 1))
+           (hdim   (if lay0 (pre-wired-slab-layer-H lay0) 2048))
+           (sbyte  (if lay0
+                     (+ (pre-wired-slab-layer-gu-stride lay0)
+                        (pre-wired-slab-layer-up-stride lay0)
+                        (pre-wired-slab-layer-dn-stride lay0))
+                     0))
+           (dbytes (if pdrv (pre-wired-expert-slab-driver-dense-bytes pdrv) 0))
+           (pool   (and pdrv (pre-wired-expert-slab-driver-pool pdrv)))
+           (cap    (cond
+                     (inram? ne)
+                     ((pre-wired-pool-state? pool) (pre-wired-pool-state-cap-per-layer pool))
+                     (else ne)))
+           (mseq   (if prog (:- (gpu-prog-max-seq prog) :fixnum) 2048)))
+      (let-values (((wired-b spine-b kv-b exp-b)
+                    ((.@ bf derive-live-inputs) tram gcap osflr dbytes sbyte nl mseq hdim)))
+        ((.@ bf solve-plan!)
+         slv
+         wired-b
+         spine-b
+         kv-b
+         exp-b
+         (lambda (k) ((.@ bf expected-cold-demand) k ne tk cap))
+         (lambda (_k) acc-m)
+         64)
+        (worker-set-live-bpat-stats! ((.@ bf stats) slv)))))
   (void))
 
 (def (full-rt-wave-session-release! prog) => :void
