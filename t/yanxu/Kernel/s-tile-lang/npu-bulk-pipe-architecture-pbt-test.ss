@@ -601,7 +601,7 @@
               (check (.call STileLang. .audit-npu-pipe? tree forbid-pipe-all?: #t) => #t)
               (check (fx= (length mmads) 4) => #t)
               (check (.@ gantt admitted?) => #t)
-              (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)))
+              (check (eq? (.@ gantt sync-mode) 'aic-2aiv-3stage-ring) => #t)))
           (list NpuQ4_0BitplanePrologue. NpuQ2Lm64BitplanePrologue.)))
 
       (test-case "Phase 5: Multi-wave 1 AIC : 2 AIV workspace ping-pong, cross-core count conservation & Amdahl crossover (Theorems 12-13)"

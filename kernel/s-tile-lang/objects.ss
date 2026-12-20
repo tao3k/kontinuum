@@ -2,14 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified POO Public Entry for `Kernel.STileLang` (`kernel/s-tile-lang/objects.ss`):
+;;; Unified POO Public Entry for `Kernel.STileLang` — Scheme / S-Expression Tile
+;;; Language (`kernel/s-tile-lang/objects.ss`):
 ;;; Single import facade converging ALL abstract S-Tile-Lang capabilities
-;;; (prototypes, types, portable IR macros, multi-backend lowerings, 5-tier NPU
-;;; memory algebra, verified geometry, contracts, static CST/NPU audits, and
-;;; zero-hardware 5-Pipe Gantt simulation) under `:tao3k/kontinuum/kernel/s-tile-lang/objects`
+;;; (Scheme/S-expr portable IR macros, SIMT & NPU Bulk-Pipe lowerings, orthogonal
+;;; POO NPU schedule mixins, 5-tier NPU memory algebra, multi-SKU physics,
+;;; verified geometry, contracts, static CST/NPU audits, and CST event-DAG
+;;; Gantt/Pareto certification) under `:tao3k/kontinuum/kernel/s-tile-lang/objects`
 ;;; and the extensible `STileLang.` POO prototype.
 
-(import (only-in :clan/poo/object .def .o force-object)
+(import (only-in :clan/poo/object .def .o .@ .cc force-object)
+        "receipt-base.ss"
         "npu-memory.ss"
         "lowering.ss"
         "syntax.ss"
@@ -27,6 +30,7 @@
 
 (export
   STileLang.
+  (import: "receipt-base.ss")
   (import: "npu-memory.ss")
   (import: "lowering.ss")
   (import: "syntax.ss")
@@ -52,6 +56,8 @@
 (.def (STileLang. self)
   identity: 's-tile-lang
   backends: (.o base:        TileLoweringBase.
+                simt-base:   SimtTileLoweringBase.
+                npu-base:    BulkPipeTileLoweringBase.
                 metal:       MetalTileLowering.
                 cuda:        CudaTileLowering.
                 rocm:        RocmTileLowering.
@@ -63,6 +69,19 @@
                 ascend-910c: Ascend910CPhysics.
                 tpu-v5e:     TpuV5ePhysics.
                 xdna2:       Xdna2Physics.)
+  schedules:(.o base:        NpuScheduleBase.
+                db1:         SingleBuffer1Mixin.
+                db2:         DoubleBuffer2Mixin.
+                fused:       FusedCoreTopologyMixin.
+                dual-core:   DualCoreDisaggTopologyMixin.
+                tri-core:    TriCoreRingTopologyMixin.
+                fp16:        Fp16PrologueMixin.
+                q4-0:        Q4_0PrologueMixin.
+                q2-lm64:     Q2Lm64PrologueMixin.
+                no-epi:      NoEpilogueMixin.
+                silu:        SiluEpilogueMixin.
+                exp:         ExpEpilogueMixin.)
+  .compose-schedule:        compose-npu-schedule
   .resolve:           resolve-tile-lowering
   .resolve-npu:       resolve-npu-tile-lowering
   .resolve-physics:   resolve-npu-physics
@@ -70,9 +89,11 @@
   .all-physics:       all-npu-physics-profiles
   .tile-desc:         make-checked-npu-tile-desc
   .dma-pipe:          npu-pipe-for-route
-  .emit-kloop:        emit-npu-pingpong-kloop-stmts
-  .emit-kloop-kernel: emit-npu-pingpong-gemm-kernel-ast
-  .lower-cst:         tile-kernel-ast->c-tree
+  .emit-kloop:              emit-npu-pingpong-kloop-stmts
+  .emit-kloop-kernel:       emit-npu-pingpong-gemm-kernel-ast
+  .emit-3stage-ring:        emit-npu-3stage-quant-ring-stmts
+  .emit-3stage-ring-kernel: emit-npu-3stage-quant-ring-kernel-ast
+  .lower-cst:               tile-kernel-ast->c-tree
   .render-cst:        c-tree->string
   .validate-cst!:     c-tree-validate!
   .audit-0ulp?:       c-tree-audit-0ulp-clean?
@@ -89,6 +110,37 @@
   .simulate-gantt:     simulate-npu-5pipe-gantt
   .simulate-cst-gantt: simulate-c-tree-npu-5pipe-gantt
   .analyze-bottleneck: analyze-cst-npu-bottleneck
-  .auto-tune-npu:      auto-tune-npu-tile-schedule)
+  .auto-tune-npu:      auto-tune-npu-tile-schedule
+  .certify-npu-kernel:
+    (lambda (ast (physics Ascend910BPhysics.) (db 2) (qdt 'fp16))
+      (let* ((cst0     (tile-kernel-ast->c-tree "ascend" ast))
+             (v-ok?    (begin (c-tree-validate! cst0) #t))
+             (ulp-ok?  (c-tree-audit-0ulp-clean? cst0))
+             (pipe-rep (c-tree-audit-npu-pipe-deadlock-report cst0 forbid-pipe-all?: #t))
+             (pipe-ok? (null? pipe-rep))
+             (pool-rep (c-tree-audit-sram-pools cst0
+                         pool-budgets: (.@ physics sram-pools-bytes)
+                         double-buffer: db))
+             (sram-ok? (npu-sram-pool-report-admitted? pool-rep))
+             (gantt0   (simulate-c-tree-npu-5pipe-gantt cst0
+                         double-buffer: db quant-dtype: qdt physics: physics))
+             (bneck0   (analyze-cst-npu-bottleneck gantt0))
+             (adm?     (and v-ok? ulp-ok? pipe-ok? sram-ok? (.@ gantt0 admitted?))))
+        (.cc ReceiptBase.
+             receipt-kind: 'npu-certification
+             admitted?: adm?
+             reason: (cond (adm? 'admitted)
+                           ((not sram-ok?) 'npu-sram-pool-overflow)
+                           ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
+                           ((not ulp-ok?)  'ulp-safety-violation)
+                           (else (.@ gantt0 reason)))
+             cst: cst0
+             zero-ulp-safe?: ulp-ok?
+             pipe-safe?: pipe-ok?
+             pipe-violations: pipe-rep
+             sram-safe?: sram-ok?
+             sram-report: pool-rep
+             gantt: gantt0
+             bottleneck: bneck0))))
 
 (force-object STileLang.)

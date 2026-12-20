@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: 23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver
+#+TITLE: 23.01 Authoring & Contributing S-Tile-Lang Operators and Schedules
 #+PROPERTY: header-args :eval never-export
 #+PROPERTY: ARTIFACT_CLASS contrib-guide
 
-* 23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver :contrib:guide:sdd:
+* 23.01 Authoring & Contributing S-Tile-Lang Operators and Schedules :contrib:guide:sdd:
 :PROPERTIES:
 :ID: kont-contrib-23-01-tile-ir-primitives
 :CUSTOM_ID: jd-23-01
@@ -18,22 +18,22 @@
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: kernel
 :ABSTRACTION_LEVEL: tile-ir-primitive
-:POO_CONTRACT: kernel/tile-crucible/interface.ss::TileCrucible
-:SETTLEMENT_FIXTURE: t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss
+:POO_CONTRACT: kernel/s-tile-lang/objects.ss::STileLang.
+:SETTLEMENT_FIXTURE: t/yanxu/Kernel/s-tile-lang/poo-algebra-and-multiwave-super-tile-pbt-test.ss
 :SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
 :END:
 
 :RELATIONS:
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
-- PEER_SPEC_SECTION :: [[file:../40-49-specs/41.03-emmu-apple-amx-moe-and-fused-routers.org::#jd-41-03-10][41.03.10 Apple AMX MoE & Fused Routers]]
-- POO_PROTOTYPE :: [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]
-- SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss][tile-crucible-test.ss]]
+- PEER_CONFIG_GUIDE :: [[file:21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25 LLM-Adaptive Operator Tuning]]
+- POO_PROTOTYPE :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
+- SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/s-tile-lang/poo-algebra-and-multiwave-super-tile-pbt-test.ss][poo-algebra-and-multiwave-super-tile-pbt-test.ss]]
 :END:
 
-Johnny.Decimal =23.01= (=tile-ir-primitive=) governs authoring brand-new tensor/quantization
-kernel primitives, fused epilogues, and hardware tile schedules in Kontinuum's
-single-source pure-Scheme =Tile-IR= DSL, lowered deterministically to Metal
-Shading Language, CUDA, and portable SIMD targets.
+Johnny.Decimal =23.01= (=tile-ir-primitive=) defines how to author, certify, and
+contribute portable operators in *S-Tile-Lang* (*Scheme / S-Expression Tile
+Language*) through the single unified POO facade
+[[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]].
 
 ** 23.01.10 Abstraction Boundary & Ownership Contract
 :PROPERTIES:
@@ -41,52 +41,88 @@ Shading Language, CUDA, and portable SIMD targets.
 :END:
 
 #+begin_invariant
-Category 23 (tile-ir-primitive) kernels MUST satisfy Linear Destination-Passing Style (0 hidden heap allocations), WaveScheduleSolver register/32 KiB SRAM bounds, and 0-ULP TileCrucible parity.
+Category 23 (tile-ir-primitive) operators MUST be written in pure Scheme/POO via STileLang., contain zero raw vendor GPU/NPU tokens or PIPE_ALL barriers, stay <= 800 LOC per file, and clear static 0-ULP, linear-pipe, multi-pool SRAM, and Linear DPS audits.
 #+end_invariant
 
-- *Hygienic =defrules= Tile-IR Only*: Author new kernel ASTs in =kernel/tile-pipeline/=
-  against [[file:../../kernel/tile-pipeline/tile-algebra.ss::+apple-max-tg-sram-bytes+][tile-algebra.ss]];
-  hand-written `.metal` or `.cu` source files are forbidden.
-- *Linear Destination-Passing Style (DPS) & Symmetric Epilogue Bijection*: Every
-  fused tile primitive MUST write outputs through explicit linear destination
-  ports with zero hidden scratch allocation, proven in
-  [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]].
-- *Four-Gate =TileCrucible= Qualification*: Every primitive MUST clear SRAM/register
-  bounds (=+apple-max-tg-sram-bytes+= = 32,768 B), 0-ULP / bounded-ULP reference
-  equivalence, formal CAS digesting, and wave-timing calibration in
-  [[file:../../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]].
+| Rule | Requirement |
+|------+-------------|
+| Single import | Import =:tao3k/kontinuum/kernel/s-tile-lang/objects= (=STileLang.=); never import internal submodules directly from operator callers. |
+| Target lowering split | GPU SIMT targets inherit =SimtTileLoweringBase.= (Metal/CUDA/ROCm/Vulkan); NPU targets inherit =BulkPipeTileLoweringBase.= (zero =warp-size=, 16x16x16 Cube fractal, 32B DMA / 512B fractal alignment). |
+| Orthogonal POO assembly | Compose operators via =.mix= (=Precision x Quantizer x Epilogue x Schedule x Skeleton=); compose NPU pipelines via =STileLang. .compose-schedule= / =NpuScheduleBase.= mixins. |
+| Hardware redlines | Zero hand-written =.metal=/=.cu=/=.cpp= kernels, zero =PIPE_ALL=, zero =kont_ascend_lane_id=, zero =getenv=/=Any=/raw mutexes, linear DPS (0 hidden heap allocs), file length $\le 800$ LOC. |
+| Machine adaptation | Never branch on device/SKU names inside operators; tune tile shape, =double_buffer=, =disaggregation=, and =quant_dtype= declaratively via [[file:21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25 json-proto Dynamic Config]]. |
 
-** 23.01.20 Authoring Pattern & POO Implementation
+** 23.01.20 Repository Layout, Entry Points & Writing a New Operator
 :PROPERTIES:
 :CUSTOM_ID: jd-23-01-20
 :END:
 
+Place contributions at the exact architectural layer (full map in
+[[file:../30-39-architecture/31.06-s-tile-lang-vs-python-tilelang-comparison.org::#jd-31-06-40][31.06.40]]):
+
+| Contribution Type | Target File & Entry Point |
+|-------------------+---------------------------|
+| Shared quant format / transform math | =std/contracts/objects.ss= / =std/ops/transform-algebra.ss= |
+| Shared operator mixin (Quantizer / Epilogue / Schedule) | [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins.ss][tile-op-mixins.ss]] |
+| New operator skeleton / multi-wave NPU super-tile | [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss][tile-op-prototypes.ss]] & [[file:../../kernel/tile-pipeline/features/tile-op-lattice/npu-disaggregated-waves.ss][npu-disaggregated-waves.ss]] |
+| Cross-entity fusion / =Op x Backend x Machine= rule | [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch.ss][tile-op-clos-dispatch.ss]] |
+| NPU pipeline schedule mixin / backend lowering | [[file:../../kernel/s-tile-lang/pipe-loop.ss::NpuScheduleBase.][pipe-loop.ss]] / [[file:../../kernel/s-tile-lang/lowering.ss][lowering.ss]] (re-exported via =STileLang.=) |
+| Machine SKU tuning | Zero code: =json-proto= =.cc= overlay ([[file:21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25]]) |
+
+Three-step operator workflow:
+
+1. *Compose via POO =.mix=*: Reuse orthogonal mixins from
+   [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins.ss][tile-op-mixins.ss]]
+   and [[file:../../kernel/s-tile-lang/pipe-loop.ss::NpuScheduleBase.][NpuScheduleBase.]];
+   only add a new mixin or skeleton when an axis does not exist.
+2. *Emit & Certify in One Call*: Lower to CST and run validation, =0-ULP=,
+   linear pipe/cross-core conservation, 5-pool SRAM budget, and CST Event-DAG
+   Gantt simulation via =STileLang. .certify-npu-kernel=.
+3. *Expose Adaptive Tuning*: Verify across SKUs with =STileLang. .auto-tune-npu=
+   using declarative =json-proto= parameters (no hardcoded tile dimensions).
+
 #+name: jd-23-01-src-1
 #+begin_src scheme
-(import (only-in :clan/poo/object .o)
-        (only-in :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-                 +apple-max-tg-sram-bytes+)
-        (only-in :tao3k/kontinuum/kernel/tile-crucible/interface
-                 TileCrucible))
+(import (only-in :clan/poo/object .@ .call .mix)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
-(def (make-rmsnorm-sw8-tile-spec tile-m tile-k tg-sram-bytes)
-  (when (> tg-sram-bytes +apple-max-tg-sram-bytes+)
-    (error "Tile exceeds 32 KiB Apple Silicon threadgroup SRAM ceiling" tg-sram-bytes))
-  (.o bind-these: #f
-      op-family: 'fused-rmsnorm-sw8-gemv
-      tile-m: tile-m
-      tile-k: tile-k
-      sram-bytes: tg-sram-bytes
-      dps-linear?: #t))
+;; 1. Compose an orthogonal NPU 3-stage quantized schedule (AIV0 <-> AIC <-> AIV1)
+(def MyQuantSwiGluSchedule.
+  (.mix DoubleBuffer2Mixin.
+        TriCoreRingTopologyMixin.
+        Q4_0PrologueMixin.
+        SiluEpilogueMixin.
+        NpuScheduleBase.))
+
+;; 2. Emit portable S-expr AST -> lower -> certify CST (0-ULP + pipe + SRAM + DAG)
+(let* ((L    (.call STileLang. .resolve-npu "ascend"))
+       (ast  (.call MyQuantSwiGluSchedule. .emit-kernel-ast
+                    L 'my_q4_silu_gemm 4 16 128 128 wave-tiles: 4))
+       (cert (.call STileLang. .certify-npu-kernel ast Ascend910BPhysics. 2 'q4_0)))
+  (unless (.@ cert admitted?)
+    (error "Operator failed S-Tile-Lang certification" (.@ cert reason)))
+  (receipt->hash cert))
 #+end_src
 
-** 23.01.30 Settlement Gate & Adversarial Verification
+** 23.01.30 Contribution Checklist & Settlement Gate
 :PROPERTIES:
 :CUSTOM_ID: jd-23-01-30
 :END:
 
-New L3 primitives settle only when all 4 =TileCrucible= gates and property-based
-linear-DPS tests pass in
-[[file:../../t/yanxu/Kernel/tile-crucible/tile-crucible-test.ss][tile-crucible-test.ss]]
-and [[file:../../dev/proofs/lean/FusedTileOpBlueprintAndLinearDpsSafety.lean][FusedTileOpBlueprintAndLinearDpsSafety.lean]].
+Every contributed operator PR MUST pass all four gates before merge:
 
+1. *Build & Property Tests*: =gerbil build= + PBT covering multi-wave
+   ($W \in \{1, 2, 4, 8\}$), =db in {1, 2}=, and negative red-team rejections in
+   [[file:../../t/yanxu/Kernel/s-tile-lang/poo-algebra-and-multiwave-super-tile-pbt-test.ss][poo-algebra-and-multiwave-super-tile-pbt-test.ss]].
+2. *Mechanized Formal Laws*: If introducing a new synchronization topology or
+   algebraic invariant, prove it with zero =sorry=/=axiom= under =-DwarningAsError=true=
+   in =dev/proofs/lean/= (see
+   [[file:../../dev/proofs/lean/STileLangNpuThreeStageRingLaw.lean][STileLangNpuThreeStageRingLaw.lean]],
+   [[file:../../dev/proofs/lean/STileLangPooAlgebraLaw.lean][STileLangPooAlgebraLaw.lean]])
+   and add a kernel-checked negative mutant in
+   [[file:../../dev/proofs/lean/QuintProjection/STileLangNpuPipeSpec.lean][STileLangNpuPipeSpec.lean]].
+3. *Executable ITF Conformance*: Replay live Quint traces and attack traces via
+   [[file:../../t/conformance/s-tile-lang-npu-bulk-pipe-safety-itf-conformance.ss][s-tile-lang-npu-bulk-pipe-safety-itf-conformance.ss]].
+4. *Module Meta-Coherence*: Register any new =kernel/s-tile-lang/= file in
+   [[file:../../kernel/s-tile-lang/build.ss][build.ss]], re-export through
+   [[file:../../kernel/s-tile-lang/objects.ss][objects.ss]], and keep every file $\le 800$ LOC.

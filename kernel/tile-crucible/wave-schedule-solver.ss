@@ -25,20 +25,9 @@
         (only-in :clan/poo/object .def .o .@ .cc .call .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly List)
         (only-in :clan/poo/number Real)
-        :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+        :tao3k/kontinuum/std/contracts/types)
 
 (export
-  Ascend910BPhysics.
-  NpuGanttEventContract
-  NpuPipeGanttReceiptContract
-  simulate-npu-5pipe-gantt
-  simulate-c-tree-npu-5pipe-gantt
-  analyze-cst-npu-bottleneck
-  npu-bottleneck-report->hash
-  auto-tune-npu-tile-schedule
-  npu-pareto-receipt->hash
-  npu-pipe-gantt-receipt->hash
   SolverSyncModeSymbol
   WaveMainTopologySymbol
   WaveAuxScheduleSymbol

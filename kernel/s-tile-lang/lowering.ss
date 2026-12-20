@@ -17,11 +17,13 @@
 ;;; these abstract POO lowering combinators — ZERO raw vendor tokens permitted
 ;;; in portable tile IR (mechanically enforced by `dev/check-actuator-boundary.ss`!).
 
-(import (only-in :clan/poo/object .def .@ .call object?)
+(import (only-in :clan/poo/object .def .@ .call .has? object?)
         "./npu-memory.ss")
 
 (export
   TileLoweringBase.
+  SimtTileLoweringBase.
+  BulkPipeTileLoweringBase.
   MetalTileLowering.
   CudaTileLowering.
   RocmTileLowering.
@@ -54,16 +56,21 @@
     spec))
 
 ;; Abstract vendor-neutral GPU/NPU tile lowering protocol.
+;; Execution-model-specific slots live strictly in `SimtTileLoweringBase.` vs
+;; `BulkPipeTileLoweringBase.` (Theorem 16d: ZERO SIMT `warp-size` leakage into
+;; NPU Bulk-Pipe lowerings!).
 (.def (TileLoweringBase. self)
-  backend-id:          "abstract"
-  execution-model:     'simt-warp
-  warp-size:           32
-  warp-shift:          5
-  warp-mask:           31
-  cube-fractal-shape:  '(8 8 8)
-  dma-align-bytes:     16
-  fractal-align-bytes: 16
-  sram-pools-bytes:    '((shared . 32768))
+  backend-id:             "abstract"
+  backend-sym:            'abstract
+  has-vendor-dense-blas?: #f
+  execution-model:        'simt-warp
+  warp-size:              32
+  warp-shift:             5
+  warp-mask:              31
+  cube-fractal-shape:     '(8 8 8)
+  dma-align-bytes:        16
+  fractal-align-bytes:    16
+  sram-pools-bytes:       '((shared . 32768))
   .gptr-ro:     (lambda (elem) `(global-const ,elem *))
   .gptr-rw:     (lambda (elem) `(global-mut ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(global-mut ,elem *))
@@ -185,16 +192,39 @@
     (lambda (aic-stmts aiv-stmts)
       ;; GPU SIMT backends execute Cube+Vector roles fused in one threadgroup.
       `(block ,@aic-stmts ,@aiv-stmts))
+  .tri-core-split:
+    (lambda (aiv0-stmts aic-stmts aiv1-stmts)
+      ;; GPU SIMT backends execute Prologue+Mainloop+Epilogue fused in one threadgroup.
+      `(block ,@aiv0-stmts ,@aic-stmts ,@aiv1-stmts))
   .kernel-npu-bulk:
     (lambda (name args body)
       (.call self .kernel-1d name args body)))
 
+;; Execution-Model Split (Lean 4 Theorem 16d):
+;;   - `SimtTileLoweringBase.`: 32/64-lane SIMT threadgroup backends (Metal/CUDA/ROCm/Vulkan/Ascend-SIMT).
+;;   - `BulkPipeTileLoweringBase.`: Scalar-issue + decoupled async DMA/Cube/Vector NPU backends
+;;     with ZERO SIMT `warp-size` / `warp-mask` slots (`#f`) and mandatory 16x16x16 fractal / 5-tier SRAM.
+(.def (SimtTileLoweringBase. self [TileLoweringBase.])
+  execution-model: 'simt-warp
+  warp-size:       32
+  warp-shift:      5
+  warp-mask:       31)
+
+(.def (BulkPipeTileLoweringBase. self [TileLoweringBase.])
+  execution-model:     'npu-bulk-pipe
+  warp-size:           #f
+  warp-shift:          #f
+  warp-mask:           #f
+  cube-fractal-shape:  '(16 16 16)
+  dma-align-bytes:     32
+  fractal-align-bytes: 512
+  sram-pools-bytes:    +ascend-910b-sram-pools-bytes+)
+
 ;; 1. Apple Silicon Metal 3 MSL Lowering (emits canonical `compiler/abi/c-ast` nodes).
-(.def (MetalTileLowering. self [TileLoweringBase.])
-  backend-id:   "metal"
-  warp-size:    32
-  warp-shift:   5
-  warp-mask:    31
+(.def (MetalTileLowering. self [SimtTileLoweringBase.])
+  backend-id:             "metal"
+  backend-sym:            'metal
+  has-vendor-dense-blas?: #t
   .gptr-ro:     (lambda (elem) `(device const ,elem *))
   .gptr-rw:     (lambda (elem) `(device ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(|coherent(device)| device ,elem *))
@@ -282,11 +312,10 @@
                (call ,red (ref ,(%unwrap-tile-ptr src-spec) (u 0)))))))
 
 ;; 2. NVIDIA CUDA C++ Lowering (32-lane warp shuffle + __shared__ + __syncthreads).
-(.def (CudaTileLowering. self [TileLoweringBase.])
-  backend-id:   "cuda"
-  warp-size:    32
-  warp-shift:   5
-  warp-mask:    31
+(.def (CudaTileLowering. self [SimtTileLoweringBase.])
+  backend-id:             "cuda"
+  backend-sym:            'cuda
+  has-vendor-dense-blas?: #t
   .gptr-ro:     (lambda (elem) `(const ,elem *))
   .gptr-rw:     (lambda (elem) `(,elem *))
   .gptr-coherent-rw: (lambda (elem) `(volatile ,elem *))
@@ -384,7 +413,9 @@
 
 ;; 3. AMD ROCm / HIP Lowering (incremental delta over CUDA: 64-lane wavefront!).
 (.def (RocmTileLowering. @ [CudaTileLowering.])
-  backend-id:   "rocm"
+  backend-id:             "rocm"
+  backend-sym:            'rocm
+  has-vendor-dense-blas?: #t
   warp-size:    64
   warp-shift:   6
   warp-mask:    63
@@ -393,12 +424,11 @@
   .warp-min:    (lambda (expr) `(call kont_hip_wave_min ,expr))
   .warp-xor:    (lambda (expr mask) `(call kont_hip_wave_xor ,expr ,mask)))
 
-;; 4. Huawei Ascend CANN / AscendC Lowering (GM + UB + PipeBarrier + Vector reduce).
-(.def (AscendTileLowering. self [TileLoweringBase.])
-  backend-id:   "ascend"
-  warp-size:    32
-  warp-shift:   5
-  warp-mask:    31
+;; 4. Huawei Ascend CANN / AscendC Compatibility SIMT Lowering (GM + UB + PipeBarrier).
+(.def (AscendTileLowering. self [SimtTileLoweringBase.])
+  backend-id:             "ascend"
+  backend-sym:            'ascend
+  has-vendor-dense-blas?: #t
   .gptr-ro:     (lambda (elem) `(__gm__ const ,elem *))
   .gptr-rw:     (lambda (elem) `(__gm__ ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(__gm__ ,elem *))
@@ -476,17 +506,26 @@
         ,@body)))
 
 ;; 4b. Huawei Ascend DaVinci Native Bulk-Tile + Directed 5-Pipeline Lowering.
-;;     Eliminates pseudo-SIMT `kont_ascend_lane_id` and throughput-destroying
-;;     global `pipe_barrier(PIPE_ALL)`. Enforces compile-time 5-tier memory
-;;     routing (`gm -> l1 -> l0a/l0b -> l0c -> fix -> ub`), 32B/512B/1024B
-;;     alignment, 16x16x16 Cube fractal Mmad, and `1 AIC : 2 AIV` spatial split.
-(.def (AscendPipeTileLowering. self [AscendTileLowering.])
-  backend-id:          "ascend"
-  execution-model:     'npu-bulk-pipe
-  cube-fractal-shape:  '(16 16 16)
-  dma-align-bytes:     32
-  fractal-align-bytes: 512
-  sram-pools-bytes:    +ascend-910b-sram-pools-bytes+
+;;     Inherits `BulkPipeTileLoweringBase.` directly (ZERO SIMT `warp-size`, ZERO
+;;     pseudo-SIMT `kont_ascend_lane_id`, ZERO global `pipe_barrier(PIPE_ALL)`).
+;;     Enforces compile-time 5-tier memory routing (`gm -> l1 -> l0a/l0b -> l0c -> fix -> ub`),
+;;     32B/512B/1024B alignment, 16x16x16 Cube fractal Mmad, and `1 AIC : 2 AIV` spatial split.
+(.def (AscendPipeTileLowering. self [BulkPipeTileLoweringBase.])
+  backend-id:             "ascend"
+  backend-sym:            'ascend
+  has-vendor-dense-blas?: #t
+  .gptr-ro:               (lambda (elem) `(__gm__ const ,elem *))
+  .gptr-rw:               (lambda (elem) `(__gm__ ,elem *))
+  .gptr-coherent-rw:      (lambda (elem) `(__gm__ volatile ,elem *))
+  .lptr-ro:               (lambda (elem) `(__ubuf__ const ,elem *))
+  .lptr-rw:               (lambda (elem) `(__ubuf__ ,elem *))
+  .priv-ptr:              (lambda (elem) `(,elem *))
+  .buf-arg:               (lambda (ptr-ty name slot)
+                            (%check-lowering-slot! "AscendPipeTileLowering.buf-arg" slot)
+                            `(,ptr-ty ,name))
+  .const-arg:             (lambda (ty name slot)
+                            (%check-lowering-slot! "AscendPipeTileLowering.const-arg" slot)
+                            `(,ty ,name))
   .tile-alloc:
     (lambda (space elem name len)
       (%check-lowering-len! "AscendPipeTileLowering.tile-alloc" len)
@@ -580,6 +619,17 @@
       `(block
          (if (call ASCEND_IS_AIC) ,aic-stmts)
          (if (call ASCEND_IS_AIV) ,aiv-stmts)))
+  .tri-core-split:
+    (lambda (aiv0-stmts aic-stmts aiv1-stmts)
+      ;; Maps 1:1 to physical 1 AIC : 2 AIV silicon:
+      ;; AIV sub-core 0 (Prologue) <-> AIC (Cube) <-> AIV sub-core 1 (Epilogue).
+      `(block
+         (if (call ASCEND_IS_AIV)
+           ((if (== (call GetSubBlockIdx) (int 0))
+              ,aiv0-stmts
+              ,aiv1-stmts)))
+         (if (call ASCEND_IS_AIC)
+           ,aic-stmts)))
   .kernel-npu-bulk:
     (lambda (name args body)
       `(ascend-aicore-kernel ,name ,args
@@ -587,11 +637,10 @@
          ,@body)))
 
 ;; 5. Vulkan Compute / SPIR-V Lowering (subgroupAdd + shared + barrier).
-(.def (VulkanTileLowering. self [TileLoweringBase.])
-  backend-id:   "vulkan"
-  warp-size:    32
-  warp-shift:   5
-  warp-mask:    31
+(.def (VulkanTileLowering. self [SimtTileLoweringBase.])
+  backend-id:             "vulkan"
+  backend-sym:            'vulkan
+  has-vendor-dense-blas?: #f
   .gptr-ro:     (lambda (elem) `(vk-ssbo-ro ,elem *))
   .gptr-rw:     (lambda (elem) `(vk-ssbo-rw ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(vk-ssbo-rw coherent ,elem *))
@@ -681,17 +730,35 @@
 
 (def (tile-lowering-valid? lo) => :boolean
   (if (and (object? lo)
-           (let ((bid (.@ lo backend-id))
-                 (ws  (.@ lo warp-size))
-                 (sh  (.@ lo warp-shift))
-                 (mk  (.@ lo warp-mask)))
-             (and (string? bid)
-                  (fx> (string-length bid) 0)
-                  (fixnum? ws) (fixnum? sh) (fixnum? mk)
-                  (or (fx= ws 32) (fx= ws 64))
-                  (fx>= sh 5) (fx<= sh 6)
-                  (fx= ws (fxarithmetic-shift-left 1 sh))
-                  (fx= mk (fx- ws 1)))))
+           (.has? lo backend-id)
+           (let ((bid (.@ lo backend-id)))
+             (and (string? bid) (fx> (string-length bid) 0)))
+           (let ((em (if (.has? lo execution-model) (.@ lo execution-model) 'simt-warp)))
+             (cond
+               ((eq? em 'npu-bulk-pipe)
+                ;; Theorem 16d: Bulk-Pipe NPU lowering MUST NOT carry SIMT warp-size,
+                ;; and MUST declare 16x16x16 Cube fractal, 32B DMA, 512B fractal alignment.
+                (and (or (not (.has? lo warp-size)) (not (.@ lo warp-size)))
+                     (.has? lo cube-fractal-shape)
+                     (equal? (.@ lo cube-fractal-shape) '(16 16 16))
+                     (.has? lo dma-align-bytes)
+                     (fixnum? (.@ lo dma-align-bytes))
+                     (fx>= (.@ lo dma-align-bytes) 32)
+                     (.has? lo fractal-align-bytes)
+                     (fixnum? (.@ lo fractal-align-bytes))
+                     (fx>= (.@ lo fractal-align-bytes) 512)
+                     (.has? lo sram-pools-bytes)
+                     (pair? (.@ lo sram-pools-bytes))))
+               (else
+                (and (.has? lo warp-size) (.has? lo warp-shift) (.has? lo warp-mask)
+                     (let ((ws (.@ lo warp-size))
+                           (sh (.@ lo warp-shift))
+                           (mk (.@ lo warp-mask)))
+                       (and (fixnum? ws) (fixnum? sh) (fixnum? mk)
+                            (or (fx= ws 32) (fx= ws 64))
+                            (fx>= sh 5) (fx<= sh 6)
+                            (fx= ws (fxarithmetic-shift-left 1 sh))
+                            (fx= mk (fx- ws 1)))))))))
     #t
     #f))
 

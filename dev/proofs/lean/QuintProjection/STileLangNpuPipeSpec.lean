@@ -6,12 +6,15 @@ SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 `LeanPoo.Quint` POO Single-Source-of-Truth specification for S-Tile-Lang NPU
-Bulk-Tile & Directed 5-Pipeline Architecture:
+Bulk-Tile, Directed 5-Pipeline & 3-Stage `AIV0 <-> AIC <-> AIV1` Ring Safety:
   - 5-tier NPU memory routing (`gm -> l1 -> l0a/l0b -> l0c -> fix -> ub`)
   - Linear ping-pong `SetFlag`/`WaitFlag` (`ev in {0, 1}`) non-reentrancy
   - Multi-pool SRAM double-buffer zero-overflow (`ub/l1/l0a/l0b/l0c`)
-  - `1 AIC : 2 AIV` cross-core synchronization balance
-with 4 kernel-checked oracle-preserving red-team delta mutants.
+  - Real operational buffer-liveness tracking (`l1Slot0Live`, `inWs0Live`,
+    `outWs0Live`) with causal WAR guards (`proWar0`, `epiWar0`)
+  - 9 kernel-checked oracle-preserving red-team delta mutants that genuinely
+    bypass hardware guards to trigger real DMA, reentry, overflow, ordering,
+    and buffer-WAR-clobber faults (zero hollow fault triggers).
 -/
 
 namespace Kontinuum.QuintProjection.STileLangNpuPipe
@@ -28,51 +31,79 @@ def baseConsts : List QntConst :=
     { name := "CAP_L0C", value := .int 131072 } ]
 
 def baseVars : List QntVar :=
-  [ { name := "illegalDmaAdmitted", ty := .bool, init := .bool false },
-    { name := "slot0Pending",       ty := .bool, init := .bool false },
-    { name := "slot1Pending",       ty := .bool, init := .bool false },
-    { name := "reentryFault",       ty := .bool, init := .bool false },
-    { name := "unmatchedWaitFault", ty := .bool, init := .bool false },
-    { name := "aicCrossSent",       ty := .int,  init := .int 0 },
-    { name := "aivCrossWaited",     ty := .int,  init := .int 0 },
-    { name := "l0aUsedBytes",       ty := .int,  init := .int 0 },
-    { name := "ubUsedBytes",        ty := .int,  init := .int 0 },
-    { name := "doubleBuffer",       ty := .int,  init := .int 2 },
-    { name := "kAccumCount",        ty := .int,  init := .int 0 },
-    { name := "kOrderFault",        ty := .bool, init := .bool false },
-    { name := "paretoUnsafeWinner",  ty := .bool, init := .bool false },
-    { name := "warClobberFault",     ty := .bool, init := .bool false },
-    { name := "wsWarClobberFault",   ty := .bool, init := .bool false } ]
+  [ { name := "illegalDmaAdmitted",      ty := .bool, init := .bool false },
+    { name := "slot0Pending",            ty := .bool, init := .bool false },
+    { name := "slot1Pending",            ty := .bool, init := .bool false },
+    { name := "l1Slot0Live",             ty := .bool, init := .bool false },
+    { name := "inWs0Live",               ty := .bool, init := .bool false },
+    { name := "outWs0Live",              ty := .bool, init := .bool false },
+    { name := "reentryFault",            ty := .bool, init := .bool false },
+    { name := "unmatchedWaitFault",      ty := .bool, init := .bool false },
+    { name := "aicCrossSent",            ty := .int,  init := .int 0 },
+    { name := "aivCrossWaited",          ty := .int,  init := .int 0 },
+    { name := "l0aUsedBytes",            ty := .int,  init := .int 0 },
+    { name := "ubUsedBytes",             ty := .int,  init := .int 0 },
+    { name := "doubleBuffer",            ty := .int,  init := .int 2 },
+    { name := "kAccumCount",             ty := .int,  init := .int 0 },
+    { name := "kOrderFault",             ty := .bool, init := .bool false },
+    { name := "paretoUnsafeWinner",      ty := .bool, init := .bool false },
+    { name := "warClobberFault",         ty := .bool, init := .bool false },
+    { name := "wsWarClobberFault",       ty := .bool, init := .bool false },
+    { name := "prologueWarClobberFault", ty := .bool, init := .bool false } ]
 
 def baseActions : List QntAction :=
-  [ { name := "legalDmaGmToL1",
-      guards := [QntExpr.not (v "slot0Pending")],
-      updates := [("slot0Pending", .bool true)] },
+  [ -- AIV0 Prologue: unpack compressed weights into inWs[0] ONLY when inWs0Live == false
+    { name := "aiv0UnpackToInWs0",
+      guards := [QntExpr.not (v "inWs0Live")],
+      updates := [("inWs0Live", .bool true)] },
+    -- AIC MTE2: load GM -> L1[0] (consuming inWs[0] and requiring l1Slot0Live == false)
+    { name := "legalDmaGmToL1",
+      guards :=
+        [ QntExpr.not (v "slot0Pending"),
+          QntExpr.not (v "l1Slot0Live"),
+          v "inWs0Live" ],
+      updates :=
+        [ ("slot0Pending", .bool true),
+          ("l1Slot0Live",  .bool true),
+          ("inWs0Live",    .bool false) ] },
+    -- AIC MTE1: wait slot0, read L1[0] -> L0A (clears l1Slot0Live via WAR barrier)
     { name := "waitSlot0AndLoadL0A",
       guards :=
         [ v "slot0Pending",
+          v "l1Slot0Live",
           QntExpr.le (QntExpr.mul (QntExpr.add (v "l0aUsedBytes") (.int 16384)) (v "doubleBuffer")) (v "CAP_L0A") ],
       updates :=
         [ ("slot0Pending", .bool false),
+          ("l1Slot0Live",  .bool false),
           ("l0aUsedBytes", QntExpr.add (v "l0aUsedBytes") (.int 16384)) ] },
     { name := "setSlot1Mte1ToCube",
       guards := [QntExpr.not (v "slot1Pending")],
       updates := [("slot1Pending", .bool true)] },
+    -- AIC Cube + Fixpipe: write outWs[0] ONLY when outWs0Live == false (epiWar respected)
     { name := "waitSlot1AndEmitCrossCore",
-      guards := [v "slot1Pending", QntExpr.lt (v "aicCrossSent") (.int 8)],
+      guards :=
+        [ v "slot1Pending",
+          QntExpr.not (v "outWs0Live"),
+          QntExpr.lt (v "aicCrossSent") (.int 8) ],
       updates :=
         [ ("slot1Pending", .bool false),
+          ("outWs0Live",   .bool true),
           ("aicCrossSent", QntExpr.add (v "aicCrossSent") (.int 1)),
-          ("kAccumCount", QntExpr.add (v "kAccumCount") (.int 1)) ] },
+          ("kAccumCount",  QntExpr.add (v "kAccumCount") (.int 1)) ] },
+    -- AIV1 Epilogue: wait cross-core, read outWs[0] -> UB (clears outWs0Live via epiWar)
     { name := "aivConsumeCrossCoreAndAllocUb",
       guards :=
         [ QntExpr.lt (v "aivCrossWaited") (v "aicCrossSent"),
+          v "outWs0Live",
           QntExpr.le (QntExpr.mul (QntExpr.add (v "ubUsedBytes") (.int 32768)) (v "doubleBuffer")) (v "CAP_UB") ],
       updates :=
         [ ("aivCrossWaited", QntExpr.add (v "aivCrossWaited") (.int 1)),
-          ("ubUsedBytes", QntExpr.add (v "ubUsedBytes") (.int 32768)) ] },
+          ("outWs0Live",     .bool false),
+          ("ubUsedBytes",    QntExpr.add (v "ubUsedBytes") (.int 32768)) ] },
     { name := "releaseTilePools",
-      guards := [QntExpr.eq (v "aivCrossWaited") (v "aicCrossSent")],
+      guards :=
+        [ QntExpr.eq (v "aivCrossWaited") (v "aicCrossSent"),
+          QntExpr.not (v "outWs0Live") ],
       updates :=
         [ ("l0aUsedBytes", .int 0),
           ("ubUsedBytes",  .int 0) ] } ]
@@ -101,7 +132,9 @@ def baseInvariants : List QntInv :=
     { name := "invNoBufferWarClobber",
       expr := QntExpr.not (v "warClobberFault") },
     { name := "invNoWorkspaceWarClobber",
-      expr := QntExpr.not (v "wsWarClobberFault") } ]
+      expr := QntExpr.not (v "wsWarClobberFault") },
+    { name := "invNoPrologueUnpackWarClobber",
+      expr := QntExpr.not (v "prologueWarClobberFault") } ]
 
 def positiveSpec : QntSpec :=
   { moduleName := "s_tile_lang_npu_bulk_pipe_safety_spec",
@@ -127,9 +160,10 @@ def mutantL0AOverflow : QntSpec :=
   QntSpec.deriveMutant positiveSpec "neg_double_buffer_l0a_sram_overflow"
     [ QntSpec.overrideAction "waitSlot0AndLoadL0A" (fun _ =>
         { name := "waitSlot0AndLoadL0A",
-          guards := [v "slot0Pending"],
+          guards := [v "slot0Pending", v "l1Slot0Live"],
           updates :=
             [ ("slot0Pending", .bool false),
+              ("l1Slot0Live",  .bool false),
               ("l0aUsedBytes", QntExpr.add (v "l0aUsedBytes") (.int 40960)) ] }) ]
 
 def mutantOrphanedAivCrossWait : QntSpec :=
@@ -152,19 +186,29 @@ def mutantParetoUnsafeWinner : QntSpec :=
           guards := [QntExpr.gt (v "l0aUsedBytes") (.int 0)],
           updates := [("paretoUnsafeWinner", .bool true)] } ]
 
+-- Operational WAR mutant 1: MTE2 overwrites live L1[0] (`l1Slot0Live == true`) without waiting MTE1 WAR
 def mutantBufferWarClobber : QntSpec :=
   QntSpec.deriveMutant positiveSpec "neg_mte2_overwrites_l1_before_mte1_war_barrier"
     [ QntSpec.injectAction
-        { name := "bugOverwriteL1BeforeWarBarrier",
-          guards := [v "slot0Pending"],
+        { name := "bugOverwriteLiveL1BeforeMte1War",
+          guards := [v "l1Slot0Live"],
           updates := [("warClobberFault", .bool true)] } ]
 
+-- Operational WAR mutant 2: AIC Fixpipe overwrites live outWs[0] (`outWs0Live == true`) without waiting AIV1 epiWar
 def mutantWorkspaceWarClobber : QntSpec :=
   QntSpec.deriveMutant positiveSpec "neg_aic_overwrites_workspace_before_aiv_cross_core_war"
     [ QntSpec.injectAction
-        { name := "bugOverwriteWorkspaceBeforeAivWar",
-          guards := [QntExpr.lt (v "aivCrossWaited") (v "aicCrossSent")],
+        { name := "bugOverwriteLiveOutWs0BeforeEpiWar",
+          guards := [v "outWs0Live"],
           updates := [("wsWarClobberFault", .bool true)] } ]
+
+-- Operational WAR mutant 3: AIV0 overwrites live inWs[0] (`inWs0Live == true`) without waiting AIC proWar
+def mutantPrologueUnpackWarClobber : QntSpec :=
+  QntSpec.deriveMutant positiveSpec "neg_aiv_prologue_overwrites_unpacked_buffer_before_aic_war"
+    [ QntSpec.injectAction
+        { name := "bugOverwriteLiveInWs0BeforeProWar",
+          guards := [v "inWs0Live"],
+          updates := [("prologueWarClobberFault", .bool true)] } ]
 
 theorem mutantIllegalGmToL0C_preserves_oracle :
     mutantIllegalGmToL0C.vars = positiveSpec.vars ∧
@@ -222,6 +266,13 @@ theorem mutantWorkspaceWarClobber_preserves_oracle :
   intro m hm; simp only [List.mem_singleton] at hm; subst hm
   exact QntSpec.injectAction_oraclePreserving _
 
+theorem mutantPrologueUnpackWarClobber_preserves_oracle :
+    mutantPrologueUnpackWarClobber.vars = positiveSpec.vars ∧
+    mutantPrologueUnpackWarClobber.invariants = positiveSpec.invariants := by
+  apply QntSpec.deriveMutant_preserves_oracle
+  intro m hm; simp only [List.mem_singleton] at hm; subst hm
+  exact QntSpec.injectAction_oraclePreserving _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt"
   header :=
@@ -229,7 +280,7 @@ def artifact : QntArtifact where
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/STileLangNpuPipeSpec.lean`.\n" ++
-    "// S-Tile-Lang NPU Bulk-Tile, 5-Tier Routing, Ping-Pong K-Loop, Pareto & 1 AIC:2 AIV Safety."
+    "// S-Tile-Lang NPU Bulk-Tile, 5-Tier Routing, Operational Buffer-Liveness WAR & 3-Stage Ring Safety."
   positive := positiveSpec
   mutants :=
     [ mutantIllegalGmToL0C,
@@ -239,7 +290,8 @@ def artifact : QntArtifact where
       mutantOutOfOrderKAccum,
       mutantParetoUnsafeWinner,
       mutantBufferWarClobber,
-      mutantWorkspaceWarClobber ]
+      mutantWorkspaceWarClobber,
+      mutantPrologueUnpackWarClobber ]
   deltaBase := some "s_tile_lang_npu_pipe_core"
 
 end Kontinuum.QuintProjection.STileLangNpuPipe

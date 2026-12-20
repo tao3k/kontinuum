@@ -4,7 +4,7 @@
 ;;;
 ;;; Sealed POO types & scope contract for `Kernel.STileLang` (`kernel/s-tile-lang/types.ss`).
 
-(import (only-in :clan/poo/object .cc .@ .has? object? force-object)
+(import (only-in :clan/poo/object .cc .@ .call .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Function. Record Object Symbol String Bool List)
         (only-in :clan/poo/number Integer)
         (only-in "./npu-memory.ss"
@@ -34,6 +34,10 @@
                  chunk-recurrent-plan-static-sram-bytes))
 
 (export TileLoweringType
+        SimtTileLoweringType
+        BulkPipeTileLoweringType
+        NpuPhysicsContract
+        STileLangFacadeContract
         TileLayoutType
         CoopCopyPlanType
         MmaWarpGridType
@@ -166,13 +170,19 @@
                   (fx= srm 0))))
     #t #f))
 
-;; A backend lowering prototype: POO object with closed authorized `backend-id`
-;; and positive power-of-2 `warp-size` matching `warp-mask = warp-size - 1`.
-(define-type (TileLoweringType @ Type.)
+;; Execution-model-isolated lowering contracts (Lean 4 Theorem 16d):
+;;   - `SimtTileLoweringType`: requires power-of-2 `warp-size` & `warp-mask = warp-size - 1`.
+;;   - `BulkPipeTileLoweringType`: requires `execution-model = 'npu-bulk-pipe`,
+;;     `16x16x16` Cube fractal, 32B DMA / 512B fractal alignment, 5-pool SRAM, and
+;;     ZERO SIMT `warp-size` leakage (`not warp-size`).
+;;   - `TileLoweringType`: disjoint union of SIMT and Bulk-Pipe lowerings.
+(define-type (SimtTileLoweringType @ Type.)
   .element?: (lambda (x)
                (if (and (object? x)
                         (.has? x backend-id)
                         (tile-lowering-backend-id-valid? (.@ x backend-id))
+                        (or (not (.has? x execution-model))
+                            (eq? (.@ x execution-model) 'simt-warp))
                         (.has? x warp-size)
                         (.has? x warp-mask)
                         (let ((ws (.@ x warp-size))
@@ -181,6 +191,67 @@
                                (fx= (fxand ws (fx- ws 1)) 0)
                                (fixnum? wm) (fx= wm (fx- ws 1)))))
                  #t #f)))
+
+(define-type (BulkPipeTileLoweringType @ Type.)
+  .element?: (lambda (x)
+               (if (and (object? x)
+                        (.has? x backend-id)
+                        (tile-lowering-backend-id-valid? (.@ x backend-id))
+                        (.has? x execution-model)
+                        (eq? (.@ x execution-model) 'npu-bulk-pipe)
+                        (or (not (.has? x warp-size)) (not (.@ x warp-size)))
+                        (.has? x cube-fractal-shape)
+                        (equal? (.@ x cube-fractal-shape) '(16 16 16))
+                        (.has? x dma-align-bytes)
+                        (fixnum? (.@ x dma-align-bytes))
+                        (fx>= (.@ x dma-align-bytes) 32)
+                        (.has? x fractal-align-bytes)
+                        (fixnum? (.@ x fractal-align-bytes))
+                        (fx>= (.@ x fractal-align-bytes) 512)
+                        (.has? x sram-pools-bytes)
+                        (pair? (.@ x sram-pools-bytes)))
+                 #t #f)))
+
+(define-type (TileLoweringType @ Type.)
+  .element?: (lambda (x)
+               (if (or (.call SimtTileLoweringType .element? x)
+                       (.call BulkPipeTileLoweringType .element? x))
+                 #t #f)))
+
+;; Strong NPU Physics prototype contract (mirrors Lean 4 Theorem 16c `NpuPhysicsWellFormed`).
+(define-type (NpuPhysicsContract @ Type.)
+  .element?: (lambda (x)
+               (if (and (object? x)
+                        (.has? x profile-id)       (symbol? (.@ x profile-id))
+                        (.has? x hbm-bw-gbps)      (real? (.@ x hbm-bw-gbps))   (> (.@ x hbm-bw-gbps) 0)
+                        (.has? x l2-bw-gbps)       (real? (.@ x l2-bw-gbps))    (> (.@ x l2-bw-gbps) 0)
+                        (.has? x l1-bw-gbps)       (real? (.@ x l1-bw-gbps))    (> (.@ x l1-bw-gbps) 0)
+                        (.has? x ub-bw-gbps)       (real? (.@ x ub-bw-gbps))    (> (.@ x ub-bw-gbps) 0)
+                        (.has? x cube-tflops)      (real? (.@ x cube-tflops))   (> (.@ x cube-tflops) 0)
+                        (.has? x vec-tflops)       (real? (.@ x vec-tflops))    (> (.@ x vec-tflops) 0)
+                        (.has? x aic-to-aiv-ratio) (fixnum? (.@ x aic-to-aiv-ratio)) (fx>= (.@ x aic-to-aiv-ratio) 1)
+                        (.has? x sram-pools-bytes) (pair? (.@ x sram-pools-bytes)))
+                 #t #f)))
+
+;; Strong unified `STileLang.` facade contract.
+(define-type STileLangFacadeContract
+  (.cc (Record identity: [Symbol]
+               backends: [(.cc (Record base:        [TileLoweringType]
+                                       simt-base:   [SimtTileLoweringType]
+                                       npu-base:    [BulkPipeTileLoweringType]
+                                       metal:       [SimtTileLoweringType]
+                                       cuda:        [SimtTileLoweringType]
+                                       rocm:        [SimtTileLoweringType]
+                                       ascend:      [SimtTileLoweringType]
+                                       ascend-pipe: [BulkPipeTileLoweringType]
+                                       vulkan:      [SimtTileLoweringType]))]
+               physics:  [(.cc (Record base:        [NpuPhysicsContract]
+                                       ascend-910b: [NpuPhysicsContract]
+                                       ascend-910c: [NpuPhysicsContract]
+                                       tpu-v5e:     [NpuPhysicsContract]
+                                       xdna2:       [NpuPhysicsContract]))]
+               schedules:[Object])
+       identity: 's-tile-lang/facade))
 
 (define-type (TileLayoutType @ Type.)
   .element?: tile-layout-coherent?)
@@ -203,20 +274,22 @@
 ;; Mirrors the converged POO `exports:` shape of `STileLang` in `interface.ss`.
 (define-type STileLangScopeType
   (.cc (Record
-         facade: [Object]
+         facade: [STileLangFacadeContract]
          prototypes:
          [(.cc (Record tile-lowering-base:        [TileLoweringType]
-                       metal-tile-lowering:       [TileLoweringType]
-                       cuda-tile-lowering:        [TileLoweringType]
-                       rocm-tile-lowering:        [TileLoweringType]
-                       ascend-tile-lowering:      [TileLoweringType]
-                       ascend-pipe-tile-lowering: [TileLoweringType]
-                       vulkan-tile-lowering:      [TileLoweringType]
-                       ascend-910b-physics:       [Object]))])
+                       metal-tile-lowering:       [SimtTileLoweringType]
+                       cuda-tile-lowering:        [SimtTileLoweringType]
+                       rocm-tile-lowering:        [SimtTileLoweringType]
+                       ascend-tile-lowering:      [SimtTileLoweringType]
+                       ascend-pipe-tile-lowering: [BulkPipeTileLoweringType]
+                       vulkan-tile-lowering:      [SimtTileLoweringType]
+                       ascend-910b-physics:       [NpuPhysicsContract]))])
        identity: 's-tile-lang/scope
        sealed: #t))
 
 (for-each force-object
-          (list TileLoweringType TileLayoutType CoopCopyPlanType MmaWarpGridType
+          (list SimtTileLoweringType BulkPipeTileLoweringType TileLoweringType
+                NpuPhysicsContract STileLangFacadeContract
+                TileLayoutType CoopCopyPlanType MmaWarpGridType
                 RegisterStreamPlanType OnlineAttentionPlanType ChunkRecurrentPlanType
                 STileLangScopeType))

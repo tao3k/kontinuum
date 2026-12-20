@@ -54,6 +54,8 @@
   (cond ((c-node-of? n 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children n) 'name)))
         ((c-node-of? n 'GroupedExpr)
          (let ((x (%cst-first-child (c-node-children n) 'expr))) (and x (%cst-arg-sym x))))
+        ((c-node-of? n 'BinaryExpr)
+         (let ((x (%cst-first-child (c-node-children n) 'left))) (and x (%cst-arg-sym x))))
         ((c-tok? n) (string->symbol (c-tok-lexeme n)))
         (else #f)))
 
@@ -89,6 +91,21 @@
          (scan cf)
          role)))
 
+(def (%cond-has-subblock-zero? cf) => :boolean
+  (if (not cf)
+    #f
+    (let ((saw-sub? #f) (saw-zero? #f))
+      (def (scan x)
+        (cond
+          ((c-tok? x)
+           (let ((lx (c-tok-lexeme x)))
+             (cond ((string=? lx "GetSubBlockIdx") (set! saw-sub? #t))
+                   ((string=? lx "0")              (set! saw-zero? #t)))))
+          ((c-node? x)  (for-each scan (c-node-children x)))
+          ((c-field? x) (for-each scan (c-field-children x)))))
+      (scan cf)
+      (and saw-sub? saw-zero?))))
+
 (def (%pipe-sym->track s)
   (case s
     ((PIPE_MTE2) 'MTE2)
@@ -105,30 +122,42 @@
       (and (fx>= (string-length s) n) (string=? (substring s 0 n) pfx)))))
 
 (def (%cst-vec-op? callee) => :boolean
-  (if (memq callee '(Add Sub Mul Div Exp Silu ReduceMax ReduceSum ShiftRight BitwiseAnd Cast
+  (if (memq callee '(Add Sub Mul Div Exp Silu Rsqrt ReduceMax ReduceSum ReduceMin
+                     ShiftRight And BitwiseAnd Cast
                      kont_npu_vec_add kont_npu_vec_mul kont_npu_vec_exp kont_npu_vec_silu
                      kont_npu_vec_reduce_max kont_npu_vec_reduce_sum))
     #t #f))
 
+(def (%cst-vec-lowbit-unpack? callee) => :boolean
+  (if (memq callee '(ShiftRight And BitwiseAnd Cast)) #t #f))
+
 (def (%tag-ev base role)
   (if (eq? role 'unified) base (append base (list role))))
 
+(def (%tag-op trk mag role tier)
+  (if (eq? tier 'hbm)
+    (%tag-ev (list 'op trk mag) role)
+    (list 'op trk mag role tier)))
+
 ;; Walk a compiled `c-node` CST and extract an ordered list of NPU hardware DAG events.
-;; Events inside `ASCEND_IS_AIC` / `ASCEND_IS_AIV` carry a trailing `'aic` or `'aiv`
-;; role tag while keeping backward-compatible `(car/cadr/caddr)` positions.
+;; Events inside `ASCEND_IS_AIC` / `ASCEND_IS_AIV` (and `GetSubBlockIdx() == 0`
+;; physical `AIV0`/`AIV1` sub-cores) carry their core role tag while preserving
+;; backward-compatible `(car/cadr/caddr)` positions.
 (def (extract-c-tree-npu-event-dag (unit : c-node)) => :list
   (let ((acc '()))
     (def (emit! ev) (set! acc (cons ev acc)))
     (def (walk x role)
       (cond
         ((c-node-of? x 'IfStmt)
-         (let* ((cs   (c-node-children x))
-                (cf   (c-find-field cs 'cond))
-                (tf   (c-find-field cs 'then-body))
-                (ef   (c-find-field cs 'else-body))
-                (trol (or (%cond-core-role cf) role)))
+         (let* ((cs    (c-node-children x))
+                (cf    (c-find-field cs 'cond))
+                (tf    (c-find-field cs 'then-body))
+                (ef    (c-find-field cs 'else-body))
+                (sub0? (and (eq? role 'aiv) (%cond-has-subblock-zero? cf)))
+                (trol  (if sub0? 'aiv0 (or (%cond-core-role cf) role)))
+                (erol  (if sub0? 'aiv1 role)))
            (when tf (for-each (lambda (ch) (walk ch trol)) (c-field-children tf)))
-           (when ef (for-each (lambda (ch) (walk ch role)) (c-field-children ef)))))
+           (when ef (for-each (lambda (ch) (walk ch erol)) (c-field-children ef)))))
         ((c-node-of? x 'CallExpr)
          (let ((callee (%cst-callee x))
                (args   (%cst-args x)))
@@ -150,10 +179,13 @@
              ((and (eq? callee 'pipe_barrier) (pair? args) (eq? (%cst-arg-sym (car args)) 'PIPE_ALL))
               (emit! (%tag-ev '(pipe-all) role)))
              ((and (memq callee '(DataCopyPad DataCopy)) (fx>= (length args) 3))
-              (let* ((src-s (%cst-arg-sym (cadr args)))
+              (let* ((dst-s (%cst-arg-sym (car args)))
+                     (src-s (%cst-arg-sym (cadr args)))
                      (bytes (fxmax 32 (%cst-arg-int (caddr args) 4096)))
-                     (trk   (if (%sym-has-prefix? src-s "ub_") 'MTE3 'MTE2)))
-                (emit! (%tag-ev (list 'op trk bytes) role))))
+                     (trk   (if (%sym-has-prefix? src-s "ub_") 'MTE3 'MTE2))
+                     (tier  (if (or (%sym-has-prefix? dst-s "WS_") (%sym-has-prefix? src-s "WS_"))
+                              'l2 'hbm)))
+                (emit! (%tag-op trk bytes role tier))))
              ((and (eq? callee 'LoadData2D) (fx>= (length args) 3))
               (emit! (%tag-ev (list 'op 'MTE1 (fxmax 32 (%cst-arg-int (caddr args) 4096))) role)))
              ((and (eq? callee 'Mmad) (fx>= (length args) 6))
@@ -162,10 +194,14 @@
                     (n (fxmax 16 (%cst-arg-int (list-ref args 5) 64))))
                 (emit! (%tag-ev (list 'op 'Cube (fx* 2 (fx* m (fx* k n)))) role))))
              ((and (eq? callee 'Fixpipe) (fx>= (length args) 3))
-              (emit! (%tag-ev (list 'op 'MTE3 (fxmax 32 (%cst-arg-int (caddr args) 4096))) role)))
+              (let* ((dst-s (%cst-arg-sym (car args)))
+                     (bytes (fxmax 32 (%cst-arg-int (caddr args) 4096)))
+                     (tier  (if (%sym-has-prefix? dst-s "WS_") 'l2 'hbm)))
+                (emit! (%tag-op 'MTE3 bytes role tier))))
              ((%cst-vec-op? callee)
-              (let ((cnt (if (fx>= (length args) 3) (fxmax 16 (%cst-arg-int (caddr args) 1024)) 1024)))
-                (emit! (%tag-ev (list 'op 'Vector cnt) role)))))
+              (let* ((cnt  (if (fx>= (length args) 3) (fxmax 16 (%cst-arg-int (caddr args) 1024)) 1024))
+                     (tier (if (%cst-vec-lowbit-unpack? callee) 'vec-unpack 'hbm)))
+                (emit! (%tag-op 'Vector cnt role tier)))))
            (for-each (lambda (ch) (walk ch role)) (c-node-children x))))
         ((c-node? x)  (for-each (lambda (ch) (walk ch role)) (c-node-children x)))
         ((c-field? x) (for-each (lambda (ch) (walk ch role)) (c-field-children x)))))
@@ -181,29 +217,27 @@
       ((pipe-all)             (if (fx>= (length item) 2) (list-ref item 1) 'unified))
       (else 'unified))))
 
+(def (%ev-tier item)
+  (if (and (eq? (car item) 'op) (fx>= (length item) 5)) (list-ref item 4) 'hbm))
+
 ;; Physical track mapping: on disaggregated 1 AIC : 2 AIV SKUs (`ratio >= 2`),
-;; AIV executes on independent hardware engines (`AIV_MTE2`, `AIV_Vector`, `AIV_MTE3`)
-;; concurrent with AIC (`AIC_MTE2`, `AIC_MTE1`, `AIC_Cube`, `AIC_MTE3`).
-;; On `1:1` unified SKUs, AIC and AIV share the single core's `MTE2`/`MTE3` tracks.
+;; AIC, AIV0 (Prologue), and AIV1 (Epilogue) each execute on independent physical
+;; core hardware tracks. On `1:1` unified SKUs, all streams share one core's tracks.
 (def (%phys-track trk role separate-cores?)
   (if (not separate-cores?)
     trk
     (case role
-      ((aic) (case trk
-               ((MTE2)   'AIC_MTE2)
-               ((MTE1)   'AIC_MTE1)
-               ((Cube)   'AIC_Cube)
-               ((Vector) 'AIC_Vector)
-               ((MTE3)   'AIC_MTE3)
-               (else     trk)))
-      ((aiv) (case trk
-               ((MTE2)   'AIV_MTE2)
-               ((MTE1)   'AIV_MTE1)
-               ((Cube)   'AIV_Cube)
-               ((Vector) 'AIV_Vector)
-               ((MTE3)   'AIV_MTE3)
-               (else     trk)))
+      ((aic)  (case trk ((MTE2) 'AIC_MTE2)  ((MTE1) 'AIC_MTE1)  ((Cube) 'AIC_Cube)  ((Vector) 'AIC_Vector)  ((MTE3) 'AIC_MTE3)  (else trk)))
+      ((aiv)  (case trk ((MTE2) 'AIV_MTE2)  ((MTE1) 'AIV_MTE1)  ((Cube) 'AIV_Cube)  ((Vector) 'AIV_Vector)  ((MTE3) 'AIV_MTE3)  (else trk)))
+      ((aiv0) (case trk ((MTE2) 'AIV0_MTE2) ((MTE1) 'AIV0_MTE1) ((Cube) 'AIV0_Cube) ((Vector) 'AIV0_Vector) ((MTE3) 'AIV0_MTE3) (else trk)))
+      ((aiv1) (case trk ((MTE2) 'AIV1_MTE2) ((MTE1) 'AIV1_MTE1) ((Cube) 'AIV1_Cube) ((Vector) 'AIV1_Vector) ((MTE3) 'AIV1_MTE3) (else trk)))
       (else trk))))
+
+(def (%next-op-track stream)
+  (let lp ((xs stream))
+    (cond ((null? xs) #f)
+          ((eq? (caar xs) 'op) (cadar xs))
+          (else (lp (cdr xs))))))
 
 (def (%fifo-push! ht key val)
   (hash-put! ht key (append (hash-ref ht key '()) (list val))))
@@ -220,29 +254,41 @@
 (def (simulate-extracted-cst-dag dag physics (db : :fixnum) (hw-alist : :list))
   (let* ((prof-id   (if (.has? physics profile-id) (.@ physics profile-id) 'ascend-910b))
          (hbm-bw    (flmax 10.0  (exact->inexact (.@ physics hbm-bw-gbps))))
+         (l2-bw     (flmax 20.0  (exact->inexact (if (.has? physics l2-bw-gbps) (.@ physics l2-bw-gbps) (fl* hbm-bw 4.0)))))
          (l1-bw     (flmax 50.0  (exact->inexact (.@ physics l1-bw-gbps))))
          (ub-bw     (flmax 50.0  (exact->inexact (.@ physics ub-bw-gbps))))
          (cube-tf   (flmax 1.0   (exact->inexact (.@ physics cube-tflops))))
          (vec-tf    (flmax 0.5   (exact->inexact (.@ physics vec-tflops))))
          (aiv-ratio (fxmax 1 (.@ physics aic-to-aiv-ratio)))
          (aiv-cnt   (exact->inexact aiv-ratio))
-         (has-aic?  (let lp ((xs dag)) (and (pair? xs) (or (eq? (%ev-role (car xs)) 'aic) (lp (cdr xs))))))
-         (has-aiv?  (let lp ((xs dag)) (and (pair? xs) (or (eq? (%ev-role (car xs)) 'aiv) (lp (cdr xs))))))
-         (dual?     (and has-aic? has-aiv?))
-         (sep-hw?   (and dual? (fx>= aiv-ratio 2)))
+         (has-role? (lambda (r) (let lp ((xs dag)) (and (pair? xs) (or (eq? (%ev-role (car xs)) r) (lp (cdr xs)))))))
+         (has-aic?  (has-role? 'aic))
+         (has-aiv?  (has-role? 'aiv))
+         (has-aiv0? (has-role? 'aiv0))
+         (has-aiv1? (has-role? 'aiv1))
+         (tri?      (and has-aic? (or has-aiv0? has-aiv1?)))
+         (dual?     (and (not tri?) has-aic? has-aiv?))
+         (sep-hw?   (and (or tri? dual?) (fx>= aiv-ratio 2)))
          (dag-xc?   (let lp ((xs dag)) (and (pair? xs) (or (memq (caar xs) '(cross-set cross-wait)) (lp (cdr xs))))))
-         (aiv-eff   (if (and dag-xc? (fx>= aiv-ratio 2)) aiv-cnt 1.0))
+         ;; In tri-core (AIV0 + AIV1), each sub-core owns 1 physical AIV core (1.0x);
+         ;; in 2-role disaggregated mode (AIC + AIV), both AIV cores collaborate (aiv-cnt).
+         (aiv-eff   (cond (tri? 1.0)
+                          ((and dag-xc? (fx>= aiv-ratio 2)) aiv-cnt)
+                          (else 1.0)))
          (flag-us   (exact->inexact (.@ physics flag-sync-us)))
          (xc-us     (exact->inexact (.@ physics cross-core-sync-us)))
          (pall-us   (exact->inexact (.@ physics pipe-all-drain-us)))
          (all-trks  (if sep-hw?
                       '(AIC_MTE2 AIC_MTE1 AIC_Cube AIC_Vector AIC_MTE3
                         AIV_MTE2 AIV_MTE1 AIV_Cube AIV_Vector AIV_MTE3
+                        AIV0_MTE2 AIV0_MTE1 AIV0_Cube AIV0_Vector AIV0_MTE3
+                        AIV1_MTE2 AIV1_MTE1 AIV1_Cube AIV1_Vector AIV1_MTE3
                         MTE2 MTE1 Cube Vector MTE3)
                       '(MTE2 MTE1 Cube Vector MTE3)))
          (free-t    (make-hash-table-eq))
          (wait-t    (make-hash-table-eq))
          (busy-t    (make-hash-table-eq))
+         (last-trk  (make-hash-table-eq))
          (flag-t    (make-hash-table))
          (xcore-q   (make-hash-table))
          (events    '())
@@ -256,46 +302,58 @@
                 (hash-put! wait-t p 0.0)
                 (hash-put! busy-t p 0.0))
               all-trks)
-    (def (op-dur trk mag)
-      (case trk
-        ((MTE2)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
-        ((MTE1)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* l1-bw  1000.0))))
-        ((Cube)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* cube-tf 1.0e6))))
-        ((Vector) (flmax 0.005 (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
-                                      (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
-        ((MTE3)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
-        (else 0.005)))
+    (def (op-dur trk mag tier)
+      ;; Hockney/LogP hardware latency model: `alpha_issue (0.0045 us, ~8 AI Core cycles) + payload / rate`.
+      ;; Strictly monotonic in bytes/FLOPs (no flat floor cliff) while preserving realistic pipe issue cost.
+      (let ((bw    (if (eq? tier 'l2) l2-bw hbm-bw))
+            (issue 0.0045))
+        (case trk
+          ((MTE2)   (fl+ issue (fl/ (exact->inexact mag) (fl* bw 1000.0))))
+          ((MTE1)   (fl+ issue (fl/ (exact->inexact mag) (fl* l1-bw 1000.0))))
+          ((Cube)   (fl+ issue (fl/ (exact->inexact mag) (fl* cube-tf 1.0e6))))
+          ((Vector) (if (eq? tier 'vec-unpack)
+                      (fl+ issue (flmax (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                        (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0))))
+                      (fl+ issue (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                        (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0))))))
+          ((MTE3)   (fl+ issue (fl/ (exact->inexact mag) (fl* bw 1000.0))))
+          (else issue))))
     (def (max-trks trks)
       (let lp ((ps trks) (m 0.0))
         (if (null? ps) m (lp (cdr ps) (flmax m (hash-ref free-t (car ps) 0.0))))))
     (def (role-tracks role)
       (if sep-hw?
         (case role
-          ((aic) '(AIC_MTE2 AIC_MTE1 AIC_Cube AIC_Vector AIC_MTE3))
-          ((aiv) '(AIV_MTE2 AIV_MTE1 AIV_Cube AIV_Vector AIV_MTE3))
-          (else  '(MTE2 MTE1 Cube Vector MTE3)))
+          ((aic)  '(AIC_MTE2 AIC_MTE1 AIC_Cube AIC_Vector AIC_MTE3))
+          ((aiv)  '(AIV_MTE2 AIV_MTE1 AIV_Cube AIV_Vector AIV_MTE3))
+          ((aiv0) '(AIV0_MTE2 AIV0_MTE1 AIV0_Cube AIV0_Vector AIV0_MTE3))
+          ((aiv1) '(AIV1_MTE2 AIV1_MTE1 AIV1_Cube AIV1_Vector AIV1_MTE3))
+          (else   '(MTE2 MTE1 Cube Vector MTE3)))
         '(MTE2 MTE1 Cube Vector MTE3)))
     (def (xcore-key role action fid)
-      (cond
-        ((and (eq? role 'aic) (eq? action 'set))  (list 'aic->aiv fid))
-        ((and (eq? role 'aiv) (eq? action 'wait)) (list 'aic->aiv fid))
-        ((and (eq? role 'aiv) (eq? action 'set))  (list 'aiv->aic fid))
-        ((and (eq? role 'aic) (eq? action 'wait)) (list 'aiv->aic fid))
-        (else                                     (list 'any fid))))
-    (def (exec-item! item)
+      (let ((is-aiv? (memq role '(aiv aiv0 aiv1))))
+        (cond
+          ((and (eq? role 'aic) (eq? action 'set))  (list 'aic->aiv fid))
+          ((and is-aiv?         (eq? action 'wait)) (list 'aic->aiv fid))
+          ((and is-aiv?         (eq? action 'set))  (list 'aiv->aic fid))
+          ((and (eq? role 'aic) (eq? action 'wait)) (list 'aiv->aic fid))
+          (else                                     (list 'any fid)))))
+    (def (exec-item! item (rest-stream '()))
       (let ((role (%ev-role item)))
         (case (car item)
           ((op)
            (let* ((ctrk (cadr item))
                   (mag  (caddr item))
+                  (tier (%ev-tier item))
                   (ptrk (%phys-track ctrk role sep-hw?))
                   (pf   (hash-ref free-t ptrk 0.0))
                   (dr   (hash-ref wait-t ptrk 0.0))
                   (st   (flmax pf dr))
-                  (dur  (op-dur ctrk mag))
+                  (dur  (op-dur ctrk mag tier))
                   (en   (fl+ st dur))
                   (bub  (flmax 0.0 (fl- st pf))))
              (hash-put! free-t ptrk en)
+             (hash-put! last-trk role ptrk)
              (hash-put! busy-t ctrk (fl+ (hash-ref busy-t ctrk 0.0) dur))
              (set! bubble-sum (fl+ bubble-sum bub))
              (set! events (cons (.o iter: seq-idx slot: (fxmodulo seq-idx db) pipe: ctrk
@@ -318,49 +376,67 @@
              (hash-put! wait-t pdt (flmax (hash-ref wait-t pdt 0.0) t))))
           ((cross-set)
            (set! has-xc? #t)
-           (let* ((fid  (cadr item))
-                  (k    (xcore-key role 'set fid))
-                  (src-t (case role
-                           ((aic) (flmax (hash-ref free-t (%phys-track 'Cube 'aic sep-hw?) 0.0)
-                                         (hash-ref free-t (%phys-track 'MTE3 'aic sep-hw?) 0.0)))
-                           ((aiv) (hash-ref free-t (%phys-track 'MTE2 'aiv sep-hw?) 0.0))
-                           (else  (flmax (hash-ref free-t 'Cube 0.0) (hash-ref free-t 'MTE3 0.0)))))
-                  (t    (fl+ src-t xc-us)))
+           (let* ((fid   (cadr item))
+                  (k     (xcore-key role 'set fid))
+                  (ltrk  (hash-ref last-trk role #f))
+                  (src-t (if ltrk
+                           (hash-ref free-t ltrk 0.0)
+                           (max-trks (role-tracks role))))
+                  (t     (fl+ src-t xc-us)))
              (%fifo-push! xcore-q k t)))
           ((cross-wait)
            (set! has-xc? #t)
            (let* ((fid  (cadr item))
                   (k    (xcore-key role 'wait fid))
                   (t    (%fifo-pop! xcore-q k))
+                  (ntrk (%next-op-track rest-stream))
                   (dsts (cond
-                          ((and sep-hw? (eq? role 'aic)) '(AIC_MTE3))
-                          ((and sep-hw? (eq? role 'aiv)) (role-tracks 'aiv))
-                          (else                          '(MTE2 MTE1 Cube Vector MTE3)))))
+                          ((and sep-hw? ntrk) (list (%phys-track ntrk role #t)))
+                          (sep-hw?            (role-tracks role))
+                          (else               '(MTE2 MTE1 Cube Vector MTE3)))))
              (for-each (lambda (p) (hash-put! wait-t p (flmax (hash-ref wait-t p 0.0) t))) dsts)))
           ((pipe-all)
            (set! has-pall? #t)
            (let ((t (fl+ (max-trks (role-tracks role)) pall-us)))
              (for-each (lambda (p) (hash-put! wait-t p (flmax (hash-ref wait-t p 0.0) t)))
                        (role-tracks role)))))))
-    (if dual?
-      ;; Deterministic dual-stream discrete-event simulation for physically disaggregated AIC & AIV streams.
-      (let* ((aic-s (filter (lambda (it) (not (eq? (%ev-role it) 'aiv))) dag))
-             (aiv-s (filter (lambda (it) (eq? (%ev-role it) 'aiv)) dag))
-             (ready?
-               (lambda (stream)
-                 (and (pair? stream)
-                      (let ((it (car stream)))
-                        (if (eq? (car it) 'cross-wait)
-                          (%fifo-nonempty? xcore-q (xcore-key (%ev-role it) 'wait (cadr it)))
-                          #t))))))
-        (let lp ((qa aic-s) (qv aiv-s))
-          (cond
-            ((and (null? qa) (null? qv)) #t)
-            ((and (not sep-hw?) (ready? qv)) (exec-item! (car qv)) (lp qa (cdr qv)))
-            ((ready? qa) (exec-item! (car qa)) (lp (cdr qa) qv))
-            ((ready? qv) (exec-item! (car qv)) (lp qa (cdr qv)))
-            (else (set! deadlock? #t)))))
-      (for-each exec-item! dag))
+    (let ((stream-ready?
+            (lambda (stream)
+              (and (pair? stream)
+                   (let ((it (car stream)))
+                     (if (eq? (car it) 'cross-wait)
+                       (%fifo-nonempty? xcore-q (xcore-key (%ev-role it) 'wait (cadr it)))
+                       #t))))))
+      (cond
+        (tri?
+         ;; Deterministic tri-stream discrete-event simulation for 3-stage ring:
+         ;; AIV0 (Prologue) <-> AIC (Cube) <-> AIV1 (Epilogue).
+         (let ((aiv0-s (filter (lambda (it) (eq? (%ev-role it) 'aiv0)) dag))
+               (aic-s  (filter (lambda (it) (eq? (%ev-role it) 'aic))  dag))
+               (aiv1-s (filter (lambda (it) (eq? (%ev-role it) 'aiv1)) dag)))
+           (let lp ((q0 aiv0-s) (qc aic-s) (q1 aiv1-s))
+             (cond
+               ((and (null? q0) (null? qc) (null? q1)) #t)
+               ((and (not sep-hw?) (stream-ready? q1)) (exec-item! (car q1) (cdr q1)) (lp q0 qc (cdr q1)))
+               ((and (not sep-hw?) (stream-ready? qc)) (exec-item! (car qc) (cdr qc)) (lp q0 (cdr qc) q1))
+               ((stream-ready? q0) (exec-item! (car q0) (cdr q0)) (lp (cdr q0) qc q1))
+               ((stream-ready? qc) (exec-item! (car qc) (cdr qc)) (lp q0 (cdr qc) q1))
+               ((stream-ready? q1) (exec-item! (car q1) (cdr q1)) (lp q0 qc (cdr q1)))
+               (else (set! deadlock? #t))))))
+        (dual?
+         ;; Deterministic dual-stream discrete-event simulation for AIC + AIV streams.
+         (let ((aic-s (filter (lambda (it) (not (eq? (%ev-role it) 'aiv))) dag))
+               (aiv-s (filter (lambda (it) (eq? (%ev-role it) 'aiv)) dag)))
+           (let lp ((qa aic-s) (qv aiv-s))
+             (cond
+               ((and (null? qa) (null? qv)) #t)
+               ((and (not sep-hw?) (stream-ready? qv)) (exec-item! (car qv) (cdr qv)) (lp qa (cdr qv)))
+               ((stream-ready? qa) (exec-item! (car qa) (cdr qa)) (lp (cdr qa) qv))
+               ((stream-ready? qv) (exec-item! (car qv) (cdr qv)) (lp qa (cdr qv)))
+               (else (set! deadlock? #t))))))
+        (else
+         (let lp ((xs dag))
+           (when (pair? xs) (exec-item! (car xs) (cdr xs)) (lp (cdr xs)))))))
     (if deadlock?
       (.o admitted?: #f
           reason: 'npu-cross-core-runtime-deadlock
@@ -390,6 +466,7 @@
              (bal-rat  (%round-3 (fl/ (flmin aic-busy aiv-busy) (flmax 0.001 (flmax aic-busy aiv-busy)))))
              (u-pct    (lambda (b) (%round-3 (flmin 100.0 (fl* 100.0 (fl/ b tot-u))))))
              (smode    (cond (has-pall? 'pipe-all-barrier)
+                             (tri?      'aic-2aiv-3stage-ring)
                              (has-xc?   'aic-aiv-workspace-pingpong)
                              (else      'directed-pingpong))))
         (.o admitted?: #t

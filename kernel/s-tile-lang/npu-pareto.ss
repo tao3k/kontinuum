@@ -21,13 +21,12 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `eval`, ZERO `Any`, ZERO raw mutexes.
 
-(import (only-in :std/encoding/json/util json->alist)
-        :std/list/walist
-        (only-in :clan/poo/object .o .@ .has? object?)
+(import (only-in :clan/poo/object .o .@ .call .cc .has? object?)
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c/npu-audit
         "lowering.ss"
+        "receipt-base.ss"
         "pipe-loop.ss"
         "npu-physics.ss"
         "pipe-gantt.ss")
@@ -48,34 +47,14 @@
     (64 64 128)
     (64 128 64)))
 
-(def (%pareto-obj? v) => :boolean
-  (or (hash-table? v) (WAList? v) (and (list? v) (or (null? v) (pair? (car v))))))
-
-(def %pareto-miss (gensym 'pareto-miss))
-
-(def (%pareto-get tbl (kstr : :string) (ksym : :symbol) default)
-  (cond
-    ((WAList? tbl)
-     (let* ((al (json->alist tbl)) (p1 (assoc kstr al)))
-       (if p1 (cdr p1) (let ((p2 (assq ksym al))) (if p2 (cdr p2) default)))))
-    ((hash-table? tbl)
-     (let ((v1 (hash-ref tbl kstr %pareto-miss)))
-       (if (not (eq? v1 %pareto-miss)) v1 (hash-ref tbl ksym default))))
-    ((list? tbl)
-     (let ((p1 (assoc kstr tbl)))
-       (if p1 (cdr p1) (let ((p2 (assq ksym tbl))) (if p2 (cdr p2) default)))))
-    (else default)))
-
-(def (%pareto-sym v default)
-  (cond ((symbol? v) v)
-        ((and (string? v) (fx> (string-length v) 0)) (string->symbol v))
-        (else default)))
+(def (%pareto-obj? v) => :boolean (npu-config-obj? v))
+(def (%pareto-get tbl (kstr : :string) (ksym : :symbol) default) (npu-config-get tbl kstr ksym default))
+(def (%pareto-sym v default) (npu-config-sym v default))
 
 (def (%ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
 
-(def (%round-3 (v : :flonum)) => :flonum
-  (:- (fl/ (flround (fl* v 1000.0)) 1000.0) :flonum))
+(def (%round-3 (v : :flonum)) => :flonum (npu-round-3 v))
 
 (def (%evaluate-candidate
        (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
@@ -88,13 +67,19 @@
          (grid-cnt   (fx* (%ceil-div m0 tm0) (%ceil-div n0 tn0)))
          (sim-w      (fxmin 8 grid-cnt))
          (wave-scale (fl/ (exact->inexact grid-cnt) (exact->inexact sim-w)))
-         (ast        (emit-npu-pingpong-gemm-kernel-ast
-                       AscendPipeTileLowering. 'kont_npu_pareto_cand
-                       kt0 tm0 tn0 tk0
-                       epilogue-vec: epilogue-vec
+         (lowbit?    (fx< (quant-dtype->bits qdt) 16))
+         (sched      (compose-npu-schedule
                        double-buffer: db0
-                       wave-tiles: sim-w
-                       disaggregated?: disagg0?))
+                       topology: (cond ((and lowbit? disagg0?) 'tri-core)
+                                       (disagg0? 'dual-core)
+                                       (else 'fused))
+                       quant-dtype: qdt
+                       epilogue-vec: epilogue-vec))
+         (ast        (.call sched .emit-kernel-ast
+                       AscendPipeTileLowering.
+                       (if lowbit? 'kont_npu_pareto_qring 'kont_npu_pareto_cand)
+                       kt0 tm0 tn0 tk0
+                       wave-tiles: sim-w))
          (cst        (tile-kernel-ast->c-tree "ascend" ast))
          (ulp-ok?    (c-tree-audit-0ulp-clean? cst))
          (pipe-ok?   (c-tree-audit-npu-pipe-deadlock-free? cst forbid-pipe-all?: #t))
@@ -122,6 +107,7 @@
     (.o admitted?: adm?
         reason: why
         tm: tm0 tn: tn0 tk: tk0
+        quant-dtype: qdt
         k-tiles: kt0
         sim-waves: sim-w
         double-buffer: db0
@@ -157,6 +143,7 @@
   (.o admitted?: #f
       reason: why
       profile-id: prof-id
+      quant-dtype: 'fp16
       m-dim: m n-dim: n k-dim: k
       candidate-count: 0
       admitted-count: 0
@@ -260,6 +247,7 @@
               (.o admitted?: (and win-obj #t)
                   reason: (if win-obj 'admitted 'no-admissible-tile-in-lattice)
                   profile-id: prof-id
+                  quant-dtype: qdt
                   m-dim: m0 n-dim: n0 k-dim: k0
                   candidate-count: (length cands)
                   admitted-count: (length admitted)
@@ -277,6 +265,7 @@
           ("tm"                     (.@ c tm))
           ("tn"                     (.@ c tn))
           ("tk"                     (.@ c tk))
+          ("quant_dtype"            (symbol->string (.@ c quant-dtype)))
           ("k_tiles"                (.@ c k-tiles))
           ("sim_waves"              (.@ c sim-waves))
           ("double_buffer"          (.@ c double-buffer))
@@ -299,6 +288,7 @@
     (hash ("admitted"         (.@ rcpt admitted?))
           ("reason"           (symbol->string (.@ rcpt reason)))
           ("profile_id"       (symbol->string (.@ rcpt profile-id)))
+          ("quant_dtype"      (symbol->string (.@ rcpt quant-dtype)))
           ("m_dim"            (.@ rcpt m-dim))
           ("n_dim"            (.@ rcpt n-dim))
           ("k_dim"            (.@ rcpt k-dim))

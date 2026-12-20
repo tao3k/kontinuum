@@ -81,6 +81,57 @@ profile via =proto-compose= or =record-extend= rather than duplicating fields:
     base-apple-profile))
 #+end_src
 
+** 21.01.25 LLM-Adaptive Operator Tuning via Dynamic Config (=json-proto= + =.cc=)
+:PROPERTIES:
+:CUSTOM_ID: jd-21-01-25
+:END:
+
+Adapting an =S-Tile-Lang= operator to a new machine (Ascend 910B/910C, TPU v5e,
+XDNA2, Apple Silicon, CUDA/ROCm/Vulkan, or custom SKU) requires *zero kernel code
+edits*. An LLM or automated tuner sends a declarative =json-proto= payload to
+=POST /v1/tile-crucible/verify-boundary= (or calls
+=STileLang. .auto-tune-npu= / =STileLang. .resolve-physics= directly), inspects
+the certified receipt, and updates the =.cc= overlay:
+
+#+name: jd-21-01-src-2
+#+begin_src json
+{
+  "npu_pareto_tune": {
+    "npu_profile": "ascend-910b",
+    "physics_override": {
+      "hbm_bw_gbps": 1600.0,
+      "l2_bw_gbps": 6400.0,
+      "ub_bw_gbps": 6400.0,
+      "aic_to_aiv_ratio": 2,
+      "sram_pools_bytes": { "ub": 196608, "l1": 524288, "l0a": 65536, "l0b": 65536, "l0c": 131072 }
+    },
+    "m_dim": 16, "n_dim": 1024, "k_dim": 2048,
+    "quant_dtype": "q4_0",
+    "epilogue_vec": "silu",
+    "candidate_tiles": [[16, 64, 64], [16, 128, 64], [16, 128, 128]],
+    "double_buffers": [1, 2],
+    "disaggregation_modes": [false, true]
+  }
+}
+#+end_src
+
+Use this deterministic closed-loop rule table to adapt across machines:
+
+| Receipt Signal | Machine Regime | Action on =json-proto= Dynamic Config |
+|----------------+----------------+---------------------------------------|
+| =sram_overflow_pools= non-empty | Tight on-chip SRAM (e.g., XDNA2 64 KiB UB) | Shrink =(tm, tn, tk)= or force =double_buffers: [1]= |
+| =bottleneck.dominant_pipe = "MTE2"= | HBM-weight-bound decode | Switch =quant_dtype= to ="q4_0"= or ="q2_lm64"= (3-stage =AIV0<->AIC<->AIV1= ring) |
+| =bottleneck.dominant_pipe = "Vector"= | Vector-weak / ultra-high-HBM SKU | Keep =quant_dtype: "fp16"= (unpack-bound crossover) |
+| =amdahl_crossover.disaggregation_wins = true= | =1 AIC : 2 AIV= SKU with $W \ge 4$ | Enable =disaggregation_modes: [true]= |
+| =amdahl_crossover.disaggregation_wins = false= | =1:1= unified core or single-wave $W=1$ | Lock =disaggregation_modes: [false]= |
+| =double_buffer_crossover.db2_wins = true= | Sufficient SRAM headroom | Lock =double_buffers: [2]= |
+
+All =physics_override= fields apply via =.cc= and fail closed under
+[[file:../../kernel/s-tile-lang/types.ss::NpuPhysicsContract][NpuPhysicsContract]]
+(proven in [[file:../../dev/proofs/lean/STileLangPooAlgebraLaw.lean][STileLangPooAlgebraLaw.lean]]).
+Non-positive capacities or unknown SKU names are rejected automatically; never
+hardcode machine branches inside operator =.ss= files.
+
 ** 21.01.30 Settlement Gate & Adversarial Verification
 :PROPERTIES:
 :CUSTOM_ID: jd-21-01-30

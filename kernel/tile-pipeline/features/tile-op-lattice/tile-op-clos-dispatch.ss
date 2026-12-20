@@ -27,6 +27,7 @@
                  clos-gen-cache-hits
                  clos-gen-cache-misses
                  clos-gen-cache-refreshes)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-ports-and-prologue
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes)
@@ -67,15 +68,16 @@
 ;; 1. Pure Compile-Time Prototype Hierarchies (Zero Runtime State)
 ;; ---------------------------------------------------------------------------
 
-(.def (BackendTargetBase. self [])
-  backend-id:            'generic
-  has-vendor-dense-blas?: #f)
-
-(.def (MetalBackendTarget.  self [BackendTargetBase.]) backend-id: 'metal  has-vendor-dense-blas?: #t)
-(.def (CudaBackendTarget.   self [BackendTargetBase.]) backend-id: 'cuda   has-vendor-dense-blas?: #t)
-(.def (RocmBackendTarget.   self [BackendTargetBase.]) backend-id: 'rocm   has-vendor-dense-blas?: #t)
-(.def (AscendBackendTarget. self [BackendTargetBase.]) backend-id: 'ascend has-vendor-dense-blas?: #t)
-(.def (VulkanBackendTarget. self [BackendTargetBase.]) backend-id: 'vulkan has-vendor-dense-blas?: #f)
+;; Unified Backend Targets: each target inherits its canonical `STileLang.` lowering
+;; prototype FIRST (single source of truth for `has-vendor-dense-blas?`, execution model,
+;; and lowering combinators) plus the `BackendTargetBase.` CLOS-MOP dispatch tag mixin.
+(.def (BackendTargetBase.   self [])
+  backend-id: (.@ self backend-sym))
+(.def (MetalBackendTarget.  self [MetalTileLowering.      BackendTargetBase.]) backend-id: (.@ self backend-sym))
+(.def (CudaBackendTarget.   self [CudaTileLowering.       BackendTargetBase.]) backend-id: (.@ self backend-sym))
+(.def (RocmBackendTarget.   self [RocmTileLowering.       BackendTargetBase.]) backend-id: (.@ self backend-sym))
+(.def (AscendBackendTarget. self [AscendPipeTileLowering. BackendTargetBase.]) backend-id: (.@ self backend-sym))
+(.def (VulkanBackendTarget. self [VulkanTileLowering.     BackendTargetBase.]) backend-id: (.@ self backend-sym))
 
 (.def (ResidencyTierProtoBase. self []) tier-sym: 'hot-gpu)
 (.def (HotGpuTier.       self [ResidencyTierProtoBase.]) tier-sym: 'hot-gpu)

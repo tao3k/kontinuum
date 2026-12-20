@@ -8,7 +8,8 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("npu-memory"
+      '("receipt-base"
+        "npu-memory"
         "lowering"
         "syntax"
         "geometry-layout"
@@ -18,6 +19,7 @@
         "contract"
         "pipe-loop"
         "npu-physics"
+        "pipe-dag"
         "pipe-gantt"
         "npu-pareto"
         "types"

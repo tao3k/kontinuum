@@ -67,7 +67,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 
 - [[file:20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org][21.01 Declarative Machine Envelopes & json-proto Profiles]] — =declarative-config= ([[file:../profiles/platforms/types.ss::MachineProfileSpecContract][MachineProfileSpecContract]]).
 - [[file:20-29-contributing/22.01-poo-composite-operators-and-strata.org][22.01 POO Composite Neural Operators & Residency Strata Assembly]] — =poo-composition= ([[file:../runtime/residency/composable-residency-mesh.ss::ComposedStrataMesh.][ComposedStrataMesh.]]).
-- [[file:20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01 Tile-IR Kernel Primitives, Linear DPS & WaveScheduleSolver]] — =tile-ir-primitive= ([[file:../kernel/tile-crucible/interface.ss::TileCrucible][TileCrucible]]).
+- [[file:20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org][23.01 Authoring & Contributing S-Tile-Lang Operators and Schedules]] — =tile-ir-primitive= ([[file:../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]).
 - [[file:20-29-contributing/24.01-pure-scheme-subsystems-and-formal-closure.org][24.01 Pure-Scheme Control-Plane Subsystems & Mechanized Formal Closure]] — =scheme-engine= ([[file:../runtime/residency/composable-residency-mesh.ss::ResidencyBoundaryContract.][ResidencyBoundaryContract.]]).
 - [[file:20-29-contributing/25.01-blind-gpu-actuators-and-provider-boundary.org][25.01 Blind GPU Hardware Actuators & Sealed 13-Symbol Provider Boundary]] — =hardware-actuator= ([[file:../dev/check-actuator-boundary.ss::assert-pure-scheme-control-plane-boundary!][assert-pure-scheme-control-plane-boundary!]]).
 
@@ -83,6 +83,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
 - [[file:30-39-architecture/31.03-continuation-vm-lineage-and-demand-elimination.org][31.03 Continuation-VM Execution, Lineage Attention & Clause Demand Elimination]]
 - [[file:30-39-architecture/31.04-shannon-entropy-graph-kv-retrieval-and-placement.org][31.04 Shannon Predictive Entropy, Graph-KV Retrieval & Regional Profile Placement]]
 - [[file:30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack]]
+- [[file:30-39-architecture/31.06-s-tile-lang-vs-python-tilelang-comparison.org][31.06 S-Tile-Lang vs. Python TileLang: Engineering Architecture Comparison]]
 - Foundational Capability RFCs (=docs/00-09-rfcs/=):
   - [[file:00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01 RFC-0001: Continuation-Native Inference Architecture]]
   - [[file:00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02 RFC-0002: Continuation-Aware Joint Compilation and Scheduling]]

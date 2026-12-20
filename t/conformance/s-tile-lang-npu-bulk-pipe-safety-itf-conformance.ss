@@ -34,13 +34,14 @@
                   (pu   (jref st "paretoUnsafeWinner"))
                   (wc   (jref st "warClobberFault"))
                   (wsw  (jref st "wsWarClobberFault"))
+                  (pwc  (jref st "prologueWarClobberFault"))
                   (aic  (itf-int (jref st "aicCrossSent")))
                   (aiv  (itf-int (jref st "aivCrossWaited")))
                   (l0a  (itf-int (jref st "l0aUsedBytes")))
                   (ub   (itf-int (jref st "ubUsedBytes")))
                   (db   (itf-int (jref st "doubleBuffer")))
                   (kacc (itf-int (jref st "kAccumCount"))))
-              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t) (eq? pu #t) (eq? wc #t) (eq? wsw #t))
+              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t) (eq? pu #t) (eq? wc #t) (eq? wsw #t) (eq? pwc #t))
                 (error "ITF state violates NPU bulk-pipe safety fault flags" st))
               (unless (and (fx>= aiv 0) (fx<= aiv aic)
                            (fx= kacc aic)
@@ -96,6 +97,17 @@
                 (error "attack succeeded: orphaned CrossCoreWaitFlag admitted"))
               (when (.call STileLang. .audit-npu-pipe? bad-cnt-cst)
                 (error "attack succeeded: mismatched multi-wave CrossCoreSetFlag count admitted")))
+            ;; 5. Sub-core flag-ID aliasing between AIV0 and AIV1 MUST fail static pipe audit.
+            (let* ((bad-sub-ast
+                     (.call L .kernel-npu-bulk 'bad_sub_alias '()
+                       (list (.call L .tri-core-split
+                               (list (.call L .cross-core-flag-set 2 0))
+                               (list (.call L .cross-core-flag-wait 2 0)
+                                     (.call L .cross-core-flag-wait 2 0))
+                               (list (.call L .cross-core-flag-set 2 0))))))
+                   (bad-sub-cst (.call STileLang. .lower-cst "ascend" bad-sub-ast)))
+              (when (.call STileLang. .audit-npu-pipe? bad-sub-cst)
+                (error "attack succeeded: AIV0/AIV1 sub-core flag-ID collision admitted")))
             (emit-refute-probe! "backward-refute"
               "s-tile-lang-npu-bulk-pipe-safety:attack:illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")
             (displayln "CONFORMANCE-ATTACK-REJECTED illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")

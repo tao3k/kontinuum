@@ -1,0 +1,215 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.06 S-Tile-Lang vs. Python TileLang: Engineering Architecture, Decoupling & Shared Operator Organization
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.06 S-Tile-Lang vs. Python TileLang: Engineering Architecture, Decoupling & Shared Operator Organization :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-06-s-tile-lang-vs-python-tilelang
+:CUSTOM_ID: jd-31-06
+:JD_AREA: 30-39
+:JD_ID: 31.06
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:IMPL_INTERFACE: kernel/s-tile-lang/objects.ss::STileLang.
+:LEAN_PROOF: dev/proofs/lean/STileLangPooAlgebraLaw.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_ARCHITECTURE :: [[file:31.02-constitutional-four-laws-and-fractal-tile-solver.org::#jd-31-02][31.02 Constitutional Four Laws & Fractal Tile Solver]]
+- PEER_CONTRIB_GUIDE :: [[file:../20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org::#jd-23-01][23.01 Authoring S-Tile-Lang Operators]]
+- PEER_CONFIG_GUIDE :: [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25 LLM-Adaptive json-proto Tuning]]
+- CODE_CONTRACT :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/STileLangPooAlgebraLaw.lean][STileLangPooAlgebraLaw.lean]]
+:END:
+
+Systems-engineering analysis comparing *Python TileLang* (TVM/TIR-backed Python
+eDSL) and Kontinuum's *S-Tile-Lang* (*Scheme / S-Expression Tile Language*):
+why Python TileLang exists, where its engineering bottlenecks lie, how
+S-Tile-Lang decouples each layer, side-by-side operator authoring, and the exact
+repository architecture for contributing shared operators and algorithms.
+
+** 31.06.10 Why Python TileLang Uses Python — and Its Five Structural Bottlenecks
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-10
+:END:
+
+Python TileLang chose Python strictly for *PyTorch ecosystem ergonomics*: ML
+researchers already write training loops in Python, so wrapping a C++ compiler
+(TVM Relax/TIR) behind =@tilelang.jit= and =@T.prim_func= lowers adoption
+friction. However, Python is only a *surface parser*; the actual IR, layout
+inference, software pipelining, and codegen live inside C++ TVM passes. This
+creates five concrete engineering bottlenecks:
+
+1. *Two-World Impedance Mismatch (Python Syntax vs. C++ TIR Passes)*:
+   Python code inside =@T.prim_func= is not executed as Python—it is AST-parsed
+   into C++ TVM TIR nodes. Extending layout rules, NPU sync lowering, or custom
+   quantization unpacking forces contributors out of Python into opaque C++
+   TVM passes (=InjectSoftwarePipeline=, =LayoutInference=, =LowerTileOp=).
+2. *Heavy Runtime & Cold-Compile Footprint*:
+   Embedding Python + GIL + TVM C++ libraries adds hundreds of MB of runtime
+   dependencies and multi-second JIT latency, conflicting with deterministic
+   single-binary serving and zero-tear hot-swapping.
+3. *Late Hardware Failure & Opaque Pass-Order Fragility*:
+   On GPU SIMT, a suboptimal pass mostly costs performance. On decoupled NPU
+   silicon (Ascend DaVinci 910B/910C), an illegal cross-tier DMA (=GM -> L0C=),
+   unaligned fractal stride, or unbalanced =SetFlag=/=WaitFlag= silently hangs
+   the AI Core. Pass-heuristic compilers discover these defects late (at C++
+   codegen or on live hardware) instead of rejecting them at IR construction.
+4. *Procedural Template Coupling*:
+   Supporting =fp16= vs. =q4_0= vs. =q2_lm64=, =db=1= vs. =db=2=, fused vs.
+   =1 AIC : 2 AIV= disaggregation, and multiple epilogues inside Python closures
+   produces nested =if/else= template branches where policy edits can
+   accidentally break numerical (=0-ULP=) or barrier invariants.
+5. *Hardware-Coupled Autotuning*:
+   =@tilelang.autotune= must execute candidate configs on attached target
+   accelerators. Without physical NPU hardware mounted, tuning and bottleneck
+   attribution stall—blocking offline CI and LLM-driven cross-SKU exploration.
+
+** 31.06.20 Five Engineering Decoupling Cuts in S-Tile-Lang
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-20
+:END:
+
+S-Tile-Lang replaces the two-world Python/C++ TVM stack with a single
+homoiconic Gerbil Scheme + =:clan/poo= algebra organized around five strict
+decoupling cuts:
+
+| Cut | Decoupled Boundary | Mechanism & Code Anchor | Guarantee |
+|-----+--------------------+-------------------------+-----------|
+| 1. IR vs. Hardware Model | Portable S-expr IR $\perp$ Target Lowering | [[file:../../kernel/s-tile-lang/lowering.ss][lowering.ss]] splits =SimtTileLoweringBase.= (Metal/CUDA/ROCm/Vulkan) from =BulkPipeTileLoweringBase.= (NPU, zero =warp-size=) | Lean 4 Theorem 16d: zero SIMT leak into NPU contracts; zero vendor tokens in portable IR |
+| 2. Algorithm vs. Schedule | Operator math $\perp$ Pipeline topology/buffering | Orthogonal =.mix= mixins in [[file:../../kernel/s-tile-lang/pipe-loop.ss][pipe-loop.ss]] (=Buffer x Topology x Quant x Epilogue=) sharing one =.emit-aic-kstep= | Lean 4 Theorems 16a–16b: safety slots immutable; orthogonal policy mixins commute |
+| 3. Operator vs. Machine SKU | Kernel code $\perp$ Hardware physics | [[file:../../kernel/s-tile-lang/npu-physics.ss][npu-physics.ss]] + =.cc= =json-proto= overrides (=Ascend 910B/910C=, =TPU v5e=, =XDNA2=, custom) | Lean 4 Theorem 16c: fail-closed =NpuPhysicsContract=; zero device =if/else= in operators |
+| 4. Static Proof vs. Silicon | Compile-time audit/DAG sim $\perp$ Live execution | [[file:../../compiler/abi/c/npu-audit.ss][npu-audit.ss]] + [[file:../../kernel/s-tile-lang/pipe-dag.ss][pipe-dag.ss]] CST Event-DAG + Lean 4 + operational Quint | 17 Lean 4 theorems + 10/10 operational Quint checks before any GPU/NPU dispatch |
+| 5. Dispatch vs. Hotpath | Cross-entity selection $\perp$ Runtime execution | CLOS-MOP (=Op x Backend x Machine=) in [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch.ss][tile-op-clos-dispatch.ss]] lowers to zero-POO plans | Zero runtime MOP overhead on decode hotpath |
+
+** 31.06.30 Side-by-Side Operator Authoring: =Q4_0= GEMM + =SiLU=
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-30
+:END:
+
+Writing the *same operator* (=Q4_0= weight-dequantized GEMM + =SiLU= epilogue
+across GPU & NPU SKUs) highlights the structural contrast:
+
+*** Python TileLang (Imperative Traced Loop + Online Autotune)
+#+name: jd-31-06-py-src
+#+begin_src python
+import tilelang, tilelang.language as T
+
+@tilelang.autotune(configs=[{"BM": 16, "BN": 128, "BK": 128, "stages": 2}])
+@tilelang.jit
+def q4_silu_gemm(M, N, K, BM, BN, BK, stages):
+    @T.prim_func
+    def main(X: T.Tensor((M, K), "float16"), Wq: T.Tensor((N, K // 2), "uint8"),
+             Y: T.Tensor((M, N), "float32")):
+        with T.Kernel(T.ceildiv(N, BN), T.ceildiv(M, BM), threads=128) as (bx, by):
+            A_s = T.alloc_shared((BM, BK), "float16")
+            B_q = T.alloc_shared((BN, BK // 2), "uint8")
+            B_s = T.alloc_shared((BN, BK), "float16")
+            C_f = T.alloc_fragment((BM, BN), "float32")
+            T.clear(C_f)
+            for k in T.Pipelined(T.ceildiv(K, BK), num_stages=stages):
+                T.copy(X[by*BM, k*BK], A_s)
+                T.copy(Wq[bx*BN, k*BK//2], B_q)
+                unpack_q4_to_f16(B_q, B_s)  # stalls same threadblock; no 1 AIC:2 AIV split
+                T.gemm(A_s, B_s, C_f, transpose_B=True)
+            T.copy(T.silu(C_f), Y[by*BM, bx*BN])
+    return main
+#+end_src
+- *Coupling*: Thread count (=threads=128=), shared-memory allocation, unpack
+  placement, pipeline stage count, and epilogue live inside one procedural
+  function; porting to Ascend =1 AIC : 2 AIV= requires rewriting kernel
+  structure or target-specific C++ TIR passes, and tuning requires live silicon.
+
+*** Kontinuum S-Tile-Lang (Orthogonal POO =.mix= + Offline Certification)
+#+name: jd-31-06-scm-src
+#+begin_src scheme
+(import (only-in :clan/poo/object .@ .call .mix)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+
+;; 1. Compose operator schedule orthogonally (zero K-loop duplication, safety immutable)
+(def Q4Silu3StageRing.
+  (.mix DoubleBuffer2Mixin.        ; Axis 1: db=2 WAR ping-pong (Theorem 10)
+        TriCoreRingTopologyMixin.  ; Axis 2: AIV0 unpack <-> AIC Cube <-> AIV1 SiLU (Theorem 14a)
+        Q4_0PrologueMixin.         ; Axis 3: 4-bit HBM load + 256B SIMD unpack (Theorem 15a)
+        SiluEpilogueMixin.         ; Axis 4: AIV1 vector epilogue
+        NpuScheduleBase.))         ; Safety core: FP32 L0C 0-ULP, forbid PIPE_ALL, 512B fractal
+
+;; 2. Emit portable S-expr AST -> lower to CST -> static proof + CST Event-DAG certification
+(let* ((L    (.call STileLang. .resolve-npu "ascend"))
+       (ast  (.call Q4Silu3StageRing. .emit-kernel-ast L 'q4_silu_gemm 16 16 128 128 wave-tiles: 8))
+       (cert (.call STileLang. .certify-npu-kernel ast Ascend910BPhysics. 2 'q4_0)))
+  (receipt->hash cert)) ; 3.645 us (ov 62.9%), 2.45x faster than fused 8.926 us, 0 deadlock, 0-ULP
+#+end_src
+- *Adaptation*: Switching to =Ascend 910C=, =TPU v5e=, =XDNA2=, or =Q2_LM64=
+  requires *zero Scheme edits*—only a =json-proto= =.cc= payload to
+  =STileLang. .auto-tune-npu= (see
+  [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25]]).
+
+** 31.06.40 Shared Operator & Algorithm Organization Map (Where to Contribute)
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-40
+:END:
+
+Kontinuum separates *shared mathematical algorithms*, *core S-Tile-Lang language
+mechanics*, *shared operator prototypes*, *empirical calibration*, and *formal
+proofs* into a strict acyclic six-layer layout:
+
+#+begin_src text
+std/
+├── contracts/objects.ss         # Single source of truth: quant block specs (Q4_0, Q2_LM64, Q8_0...)
+├── ops/transform-algebra.ss     # Pure algebraic transform chains (shared by CPU/GPU/NPU epilogues)
+└── algorithms/                  # Hardware-agnostic laws (entropy governor, stability, mesh)
+
+kernel/s-tile-lang/              # CORE LANGUAGE & NPU ALGEBRA (Single public import: objects.ss -> STileLang.)
+├── objects.ss                   # Unified STileLang. POO facade (ALL external callers import ONLY here)
+├── interface.ss / types.ss / build.ss  # Yuanxu scope, Simt/BulkPipe/Physics contracts, build manifest
+├── syntax.ss / contract.ss / geometry*.ss  # Hygienic defrules S-expr IR, symbolic types, geometry
+├── lowering.ss                  # SimtTileLoweringBase. (5 GPUs) + BulkPipeTileLoweringBase. (NPUs)
+├── npu-memory.ss                # 5-tier NPU address-space & legal DMA routing algebra
+├── pipe-loop.ss                 # Orthogonal POO NpuSchedule mixins (one canonical .emit-aic-kstep)
+├── npu-physics.ss / receipt-base.ss  # Multi-SKU physics prototypes (.cc) & polymorphic ReceiptBase.
+└── pipe-dag.ss / pipe-gantt.ss / npu-pareto.ss  # CST Event-DAG simulator & certified Pareto solver
+
+kernel/tile-pipeline/features/tile-op-lattice/  # SHARED OPERATOR & ALGORITHM LIBRARY
+├── tile-op-ports-and-prologue.ss # Linear DPS ports & prologue mixins (RMSNorm, RoPE, Gather, Unpack)
+├── tile-op-mixins.ss            # Orthogonal operator mixins (Precision, Quantizer, Epilogue, Schedule)
+├── tile-op-prototypes.ss        # Shared operator skeletons (PairedK, Attention, RecurrentGdn, GEMV)
+├── npu-disaggregated-waves.ss   # Multi-wave 1 AIC:2 AIV super-tile emitters (Attention/SwiGLU/GDN/Q4/Q2)
+├── tile-op-clos-dispatch.ss     # CLOS-MOP multi-dispatch (fusion admissibility, Op x Backend x Machine)
+└── model-blueprint-compiler.ss  # Whole-model graph -> compiled zero-POO operator blueprint
+
+kernel/tile-crucible/            # EMPIRICAL CALIBRATION, WAVE CO-SCHEDULING & CAS CRYSTALLIZATION
+compiler/abi/c/{c-ast.ss,audit.ss,npu-audit.ss}  # Deterministic CST lowering, 0-ULP & NPU static audits
+dev/proofs/lean/ & t/{yanxu,conformance}/        # Lean 4 theorems, Quint projections, PBTs & ITF oracles
+#+end_src
+
+| If You Want to Contribute... | Exact Entry Point & File |
+|------------------------------+--------------------------|
+| A new *math / quant / epilogue algorithm* shared across operators | [[file:../../std/contracts/objects.ss][std/contracts/objects.ss]] (quant spec) or [[file:../../std/ops/transform-algebra.ss][std/ops/transform-algebra.ss]] + mixin in [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins.ss][tile-op-mixins.ss]] |
+| A new *shared neural operator* (e.g., MLA, MoE router, SSM) | Skeleton in [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes.ss][tile-op-prototypes.ss]] + multi-wave NPU emitter in [[file:../../kernel/tile-pipeline/features/tile-op-lattice/npu-disaggregated-waves.ss][npu-disaggregated-waves.ss]] |
+| A new *operator fusion or backend routing rule* | =.defmethod= in [[file:../../kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch.ss][tile-op-clos-dispatch.ss]] |
+| A new *NPU pipeline schedule / buffering topology* | Orthogonal mixin on =NpuScheduleBase.= in [[file:../../kernel/s-tile-lang/pipe-loop.ss][kernel/s-tile-lang/pipe-loop.ss]] (exposed via =STileLang.=) |
+| A new *hardware backend lowering* (GPU SIMT or NPU Bulk-Pipe) | Subclass =SimtTileLoweringBase.= or =BulkPipeTileLoweringBase.= in [[file:../../kernel/s-tile-lang/lowering.ss][kernel/s-tile-lang/lowering.ss]] |
+| A new *machine SKU / workload tuning profile* | Zero code: =json-proto= =.cc= overlay via [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25]] (or built-in SKU in [[file:../../kernel/s-tile-lang/npu-physics.ss][npu-physics.ss]]) |
+
+** 31.06.50 Honest Trade-Offs
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-50
+:END:
+
+- *Python TileLang* wins on immediate PyTorch training ecosystem integration,
+  existing community kernel zoo, and out-of-the-box Hopper/Blackwell WGMMA/TMA
+  templates.
+- *Kontinuum S-Tile-Lang* wins on self-contained zero-Python serving binaries,
+  mechanically proved deadlock/WAR/0-ULP safety, native =1 AIC : 2 AIV= low-bit
+  3-stage NPU rings, algebraic POO reuse without template duplication, and
+  offline LLM-driven multi-SKU adaptation.

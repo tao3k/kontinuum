@@ -13,9 +13,10 @@
 
 (import :std/encoding/json
         :std/sync/atomic
-        (only-in :clan/poo/object .o .@ .cc object?)
+        (only-in :clan/poo/object .o .@ .call .cc object?)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/platforms/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
@@ -274,9 +275,9 @@
         (%tc-json-resp #f 400 (hash ("error" "invalid_json_body")))
         (let* ((rcpt     (validate-and-price-wave-boundary-spec j))
                (npu-spec (and (hash-key? j "npu_pipe_schedule") (hash-get j "npu_pipe_schedule")))
-               (gantt    (and npu-spec (simulate-npu-5pipe-gantt npu-spec)))
+               (gantt    (and npu-spec (.call STileLang. .simulate-gantt npu-spec)))
                (par-spec (and (hash-key? j "npu_pareto_tune") (hash-get j "npu_pareto_tune")))
-               (pareto   (and par-spec (auto-tune-npu-tile-schedule par-spec)))
+               (pareto   (and par-spec (.call STileLang. .auto-tune-npu par-spec)))
                (adm?     (and (.@ rcpt admitted?)
                               (or (not gantt) (.@ gantt admitted?))
                               (or (not pareto) (.@ pareto admitted?))))

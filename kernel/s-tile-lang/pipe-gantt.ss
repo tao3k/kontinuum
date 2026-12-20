@@ -21,14 +21,14 @@
 ;;;
 ;;; Strictly ZERO C/FFI, ZERO `eval`, ZERO `Any`, ZERO raw mutexes.
 
-(import (only-in :std/encoding/json/util json->alist)
-        :std/list/walist
-        (only-in :clan/poo/object .o .@ .cc .has? object? force-object)
+(import (only-in :clan/poo/object .o .@ .cc .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Record Symbol Bool List)
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/npu-audit
+        "contract.ss"
+        "receipt-base.ss"
         "npu-physics.ss"
         "pipe-dag.ss")
 
@@ -82,39 +82,15 @@
 ;; 2. Safe Closed-Alphabet Accessors, SKU Resolver & Timing Helpers
 ;; ---------------------------------------------------------------------------
 
-(def (%obj? v) => :boolean
-  (or (hash-table? v) (WAList? v) (and (list? v) (or (null? v) (pair? (car v))))))
-
-(def %gantt-miss (gensym 'gantt-miss))
-
-(def (%get tbl (kstr : :string) (ksym : :symbol) default)
-  (cond
-    ((WAList? tbl)
-     (let* ((al (json->alist tbl)) (p1 (assoc kstr al)))
-       (if p1 (cdr p1) (let ((p2 (assq ksym al))) (if p2 (cdr p2) default)))))
-    ((hash-table? tbl)
-     (let ((v1 (hash-ref tbl kstr %gantt-miss)))
-       (if (not (eq? v1 %gantt-miss)) v1 (hash-ref tbl ksym default))))
-    ((list? tbl)
-     (let ((p1 (assoc kstr tbl)))
-       (if p1 (cdr p1) (let ((p2 (assq ksym tbl))) (if p2 (cdr p2) default)))))
-    (else default)))
-
-(def (%to-sym v default)
-  (cond ((symbol? v) v)
-        ((and (string? v) (fx> (string-length v) 0)) (string->symbol v))
-        (else default)))
-
-(def (%round-3 (v : :flonum)) => :flonum
-  (:- (fl/ (flround (fl* v 1000.0)) 1000.0) :flonum))
+(def (%obj? v) => :boolean (npu-config-obj? v))
+(def (%get tbl (kstr : :string) (ksym : :symbol) default) (npu-config-get tbl kstr ksym default))
+(def (%to-sym v default) (npu-config-sym v default))
+(def (%round-3 (v : :flonum)) => :flonum (npu-round-3 v))
 
 (def (%dtype-weight-bytes (dt : :symbol)) => :flonum
-  (case dt
-    ((q2_lm64)          0.28125)
-    ((q4_0 q4_k iq4_xs) 0.5625)
-    ((q8_0 int8)        1.0)
-    ((fp16 bf16)        2.0)
-    (else               4.0)))
+  (with-catch
+    (lambda (_e) 2.0)
+    (lambda () (exact->inexact (quant-dtype-bytes-per-weight dt)))))
 
 (def (%rejected-gantt (why : :symbol) (prof-id : :symbol) (iters : :fixnum) (db : :fixnum) (sync-m : :symbol)
                       (hw-alist : :list) (ov-pools : :list))
@@ -340,9 +316,9 @@
                         (npu-sram-pool-report-overflow-pools pool-rep)))
       (else
        (let* ((dag     (extract-c-tree-npu-event-dag unit))
-              (has-op? (let lp ((xs dag))
-                         (and (pair? xs) (or (eq? (caar xs) 'op) (lp (cdr xs)))))))
-         (if has-op?
+              (has-ev? (let lp ((xs dag))
+                         (and (pair? xs) (or (memq (caar xs) '(op cross-set cross-wait)) (lp (cdr xs)))))))
+         (if has-ev?
            (simulate-extracted-cst-dag dag physics db (npu-sram-pool-report-pool-usage-bytes pool-rep))
            (simulate-npu-5pipe-gantt
              (hash ("iterations" iters)
