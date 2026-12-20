@@ -361,4 +361,93 @@ theorem roi_clamped_spike_preserves_winning_ewma :
     unclamped > thr ∧ clamped < unclamped := by
   decide
 
+-- ============================================================================
+-- Section 5: Jensen's Inequality Refutation, Unbiased Ratio-of-EWMAs,
+--            and POO-Parameterized Multi-Wave Aggregate Probe
+-- ============================================================================
+
+/-- Unbiased Ratio-of-EWMAs profitability predicate:
+    `timeEwma * 10000 <= marginBp * baseUs * tokEwma` (ZERO division, ZERO Jensen bias). -/
+def ratioRoiAdmissible (timeNum tokDen baseUs marginBp : Nat) : Bool :=
+  timeNum * 10000 <= marginBp * baseUs * tokDen
+
+-- Theorem 19 (Universal Discrete Jensen's Inequality):
+-- For ANY two distinct positive acceptance counts `n1 ≠ n2`, the arithmetic mean of
+-- per-wave latencies `(T/n1 + T/n2)/2` is STRICTLY GREATER than the true aggregate
+-- latency `T / ((n1 + n2)/2)`, proved via the exact algebraic identity
+-- `(n1 + n2)^2 > 4 * n1 * n2` (since `(n1 - n2)^2 > 0`).
+theorem jensen_per_wave_ratio_strictly_overestimates (n1 n2 : Nat)
+    (hne : n1 ≠ n2) :
+    (n1 + n2) * (n1 + n2) > 4 * n1 * n2 := by
+  by_cases h : n1 < n2
+  · obtain ⟨d, rfl⟩ : ∃ d, n2 = n1 + d + 1 := ⟨n2 - n1 - 1, by omega⟩
+    have hpos : (d + 1) * (d + 1) > 0 := Nat.mul_pos (Nat.succ_pos d) (Nat.succ_pos d)
+    have h1 : (n1 + (n1 + d + 1)) * (n1 + (n1 + d + 1)) =
+              4 * n1 * (n1 + d + 1) + (d + 1) * (d + 1) := by
+      simp only [Nat.mul_add, Nat.add_mul, Nat.mul_assoc]
+      have hcomm : d * n1 = n1 * d := Nat.mul_comm d n1
+      omega
+    omega
+  · have hlt : n2 < n1 := by omega
+    obtain ⟨d, rfl⟩ : ∃ d, n1 = n2 + d + 1 := ⟨n1 - n2 - 1, by omega⟩
+    have hpos : (d + 1) * (d + 1) > 0 := Nat.mul_pos (Nat.succ_pos d) (Nat.succ_pos d)
+    have h1 : ((n2 + d + 1) + n2) * ((n2 + d + 1) + n2) =
+              4 * (n2 + d + 1) * n2 + (d + 1) * (d + 1) := by
+      simp only [Nat.mul_add, Nat.add_mul, Nat.mul_assoc]
+      have hcomm : d * n2 = n2 * d := Nat.mul_comm d n2
+      omega
+    omega
+
+-- Theorem 20 (Silicon-Grounded Jensen Refutation on Gemma-4-26B DFlash):
+-- With `T_wave = 60ms`, `B=1 = 29ms`, `margin = 1.03x` (`29.87ms`), and bimodal acceptance
+-- (`35%` accept `1` token, `65%` accept `4` tokens -> true rate = `49.17 tok/s = 20.34 ms/tok`),
+-- the old per-wave `E[T/N]` mean (`30.75 ms/tok > 29.87 ms/tok`) FALSELY KILLS a `49.2 tok/s`
+-- drafter, whereas Ratio-of-EWMAs (`60.0 / 2.95 = 20.34 ms/tok <= 29.87 ms/tok`) ADMITS it!
+theorem jensen_bias_kills_profitable_dflash_refutation :
+    let baseUs := 29000
+    let marginBp := 10300
+    let thrUs := (baseUs * marginBp) / 10000
+    -- Over 20 waves: 7 waves accept 1 (60ms/tok), 13 waves accept 4 (15ms/tok) -> 59 toks in 1200ms!
+    let perWaveMeanUs := (7 * 60000 + 13 * 15000) / 20
+    let totalTimeUs := 20 * 60000
+    let totalToks := 7 * 1 + 13 * 4
+    perWaveMeanUs > thrUs ∧
+    ratioRoiAdmissible totalTimeUs totalToks baseUs marginBp = true := by
+  decide
+
+-- Theorem 21 (Over-RAM Qwen4-35B MTP Still Strictly Rejected by Ratio-of-EWMAs):
+-- Unprofitable Over-RAM MTP (`T_wave = 155ms`, `B=1 = 44ms`, `avg_acc = 2.0` -> `77.5 ms/tok`)
+-- is STILL strictly rejected by Ratio-of-EWMAs (`155000 * 10000 > 10200 * 44000 * 2`).
+theorem ratio_roi_still_rejects_unprofitable_overram_mtp :
+    ratioRoiAdmissible (4 * 155000) (4 * 2) 44000 10200 = false := by
+  decide
+
+-- Theorem 22 (Multi-Wave Aggregate Probe Rejects 1-Wave Fluke):
+-- A single lucky `4`-token wave followed by `3` unprofitable `1`-token waves over a 4-wave
+-- DFlash probe (`240ms / 7 toks = 34.3 ms/tok > 29.87 ms/tok`) is strictly REJECTED.
+theorem aggregate_probe_rejects_one_wave_fluke :
+    ratioRoiAdmissible (4 * 60000) (4 + 1 + 1 + 1) 29000 10300 = false := by
+  decide
+
+-- Theorem 23 (Multi-Wave Aggregate Probe Survives 1-Wave Unlucky Miss on Profitable DFlash):
+-- A single `1`-token unlucky miss followed by `4, 4, 3` tokens over a 4-wave DFlash probe
+-- (`240ms / 12 toks = 20.0 ms/tok <= 29.87 ms/tok`) RECOVERS cleanly (refuting the 1-wave
+-- binary canary lockout that caused `352` skips on `52.1 tok/s` Python Code!).
+theorem aggregate_probe_survives_unlucky_miss :
+    ratioRoiAdmissible (4 * 60000) (1 + 4 + 4 + 3) 29000 10300 = true := by
+  decide
+
+-- Theorem 24 (Ratio-of-EWMAs Policy Bounds for DFlash & MTP):
+-- `probeWaves` satisfies `1 <= probeWaves <= 8`, `minBackoff <= maxBackoff`, `marginBp >= 10000`.
+def ratioPolicyValid (minObs marginBp probeWaves minBackoff maxBackoff : Nat) : Bool :=
+  minObs >= 2 && marginBp >= 10000 && probeWaves >= 1 && probeWaves <= 8 &&
+  minBackoff >= 1 && minBackoff <= maxBackoff
+
+theorem ratio_policies_valid :
+    ratioPolicyValid 6 10300 4 8 32 = true ∧
+    ratioPolicyValid 4 10200 2 16 64 = true ∧
+    ratioPolicyValid 4 10200 2 16 128 = true ∧
+    ratioPolicyValid 4 10300 0 8 32 = false := by
+  decide
+
 end UnifiedSpeculativeRoiGateSafety

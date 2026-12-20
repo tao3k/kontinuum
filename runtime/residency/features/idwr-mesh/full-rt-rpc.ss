@@ -1004,7 +1004,7 @@
                                             (dec-sl? (idwr-plan-decouple-slab-cert-bridge? splan think-val dec-rk0))
                                             (pdrv-cb (and pdrv-d (or asym-wu? (and (not dec-sl?) (or wide-uma? (fx>= dec-rk0 1)))) pdrv-d))
                                             (cb     (and (c4-rewriter-stack? c4)
-                                                         (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?)
+                                                         (create-entropy-certificate-bridge caller-floor: dec-fl span-guard-cert: (rk->c (stream-cert-governance-config-span-guard-rank gov-cfg)) initial-protected-span?: (and think-val span-pt?) asym-root-exact?: asym-wu?
                                                            cs32-opt: (c4-rewriter-stack-active-certified-super32 c4) holo-opt: (c4-rewriter-stack-active-holographic-moe-corouter c4) tenc-opt: tenc slab-drv-opt: pdrv-cb)))
                                             (_tg (begin (atomic-box-set! tg-box tg) (atomic-box-set! ans-cert-box (rk->c ans-rk))))
                                             (tjb (%feat idwr-span-stream ensure-trace-jit-locked! st))

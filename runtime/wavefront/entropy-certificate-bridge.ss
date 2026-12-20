@@ -57,6 +57,7 @@
   ((governor        : entropy-cert-governor)
    (floor-rank      : :fixnum)
    (span-guard-rank : :fixnum)
+   (asym-root-exact? : :boolean)
    (in-protected-span? : :boolean)
    (gov-rank        : :fixnum)
    (eff-rank        : :fixnum)
@@ -115,6 +116,7 @@
        caller-floor:            (caller-floor ArgmaxInvariantCert.)
        span-guard-cert:         (span-guard-cert ZeroUlpExactCert.)
        initial-protected-span?: (initial-protected-span? #f)
+       asym-root-exact?:        (asym-root-exact? #f)
        cs32-opt:                (cs32-opt #f)
        holo-opt:                (holo-opt #f)
        tenc-opt:                (tenc-opt #f)
@@ -130,7 +132,7 @@
                  prose-cert:   ArgmaxInvariantCert.
                  calm-cert:    BoundedKlCert.)))
     (make-entropy-certificate-bridge
-      gov flr sgr (and initial-protected-span? #t)
+      gov flr sgr (and asym-root-exact? #t) (and initial-protected-span? #t)
       +cert-rank-zero-ulp+ +cert-rank-zero-ulp+ 0
       (and (certified-super32-bank? cs32-opt) cs32-opt)
       (and (holographic-moe-corouter? holo-opt) holo-opt)
@@ -143,7 +145,12 @@
   (using (b bridge :- entropy-certificate-bridge)
     (let* ((ic   (if initial-cert (coerce-information-certificate initial-cert) ZeroUlpExactCert.))
            (irk0 (if initial-cert (fxmax b.floor-rank (cert-strictness-rank ic)) +cert-rank-zero-ulp+))
-           (eff  (if (and initial-cert b.in-protected-span?) (fxmax irk0 b.span-guard-rank) irk0)))
+           (eff  (cond
+                   ((and initial-cert b.in-protected-span? (not b.asym-root-exact?))
+                    (fxmax irk0 b.span-guard-rank))
+                   ((and initial-cert b.in-protected-span? b.asym-root-exact?)
+                    (fxmax irk0 +cert-rank-argmax+))
+                   (else irk0))))
       (entropy-cert-governor-reset! b.governor initial-cert: (%rank->cert eff))
       (set! b.gov-rank eff)
       (set! b.eff-rank eff)
@@ -151,8 +158,12 @@
       (%apply-cert-in-place! b eff)))
   (void))
 
-;; Update protected reasoning/code span state with immediate 0-wave
-;; snap-back to `max(floor-rank, span-guard-rank)` on span entry (`0` recompile!).
+;; Update protected reasoning/code span state.
+;; Under non-asymmetric mode (`asym-root-exact? = #f`), snaps immediately to
+;; `max(floor-rank, span-guard-rank)` on span entry (`0` recompile).
+;; Under Asymmetric Root-Exact mode (`asym-root-exact? = #t`), Row 0 + Attention +
+;; LM-head are always 0-ULP exact, so per-wave margin certification (`margin >= 1000`)
+;; governs speculative rows with 0-wave snap on any ambiguity.
 ;; Returns `(values eff-rank snapped?)`.
 (def (entropy-certificate-bridge-set-protected-span!
        (bridge : entropy-certificate-bridge)
@@ -165,7 +176,9 @@
         (set! b.span-transitions (fx+ b.span-transitions 1))
         (set! b.calm-dwell 0))
       (if flag
-        (let* ((snap (effective-stream-cert-floor b.floor-rank b.span-guard-rank #t))
+        (let* ((snap (if b.asym-root-exact?
+                       (fxmax b.floor-rank +cert-rank-argmax+)
+                       (effective-stream-cert-floor b.floor-rank b.span-guard-rank #t)))
                (old  b.eff-rank))
           (set! b.calm-dwell 0)
           (if (fx> snap old)
@@ -192,13 +205,18 @@
   (using (b bridge :- entropy-certificate-bridge)
     (let ((old-eff b.eff-rank))
       (let-values (((nxt-gov nxt-eff nxt-dw)
-                    (stream-next-cert-state
+                    (asymmetric-stream-next-cert-state
+                      b.asym-root-exact?
                       b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
                       b.in-protected-span? fresh? h-mbits margin-milli)))
-        (when (and (not b.in-protected-span?) fresh?
-                   (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
-                   (fx< margin-milli +cert-morph-min-margin-milli+))
-          (set! b.margin-snaps (fx+ b.margin-snaps 1)))
+        (let ((margin-thr (if (and b.asym-root-exact? b.in-protected-span?)
+                            +stream-cert-min-margin-asym-span-milli+
+                            +cert-morph-min-margin-milli+)))
+          (when (and (or (not b.in-protected-span?) b.asym-root-exact?)
+                     fresh?
+                     (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
+                     (fx< margin-milli margin-thr))
+            (set! b.margin-snaps (fx+ b.margin-snaps 1))))
         (set! b.gov-rank nxt-gov)
         (set! b.eff-rank nxt-eff)
         (set! b.calm-dwell nxt-dw)
@@ -232,6 +250,7 @@
                      b.eff-rank)))
       `((floor-cert       . ,(%rank->symbol b.floor-rank))
         (span-guard-cert  . ,(%rank->symbol b.span-guard-rank))
+        (asym-root-exact? . ,b.asym-root-exact?)
         (protected-span?  . ,b.in-protected-span?)
         (effective-cert   . ,(%rank->symbol b.eff-rank))
         (gov-rank         . ,b.gov-rank)

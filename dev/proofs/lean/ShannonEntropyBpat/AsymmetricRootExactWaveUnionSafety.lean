@@ -85,7 +85,7 @@ def inramAsymmetricRowFloors
     let flSpec := singleCbRowFloor batch 1 q16One flEff
     { flRoot := q16One
       flSpec := flSpec
-      waveUnion := flSpec < q16ArgmaxMin }
+      waveUnion := flSpec < q16One }
 
 /-- Pure model of `wavefront-inram-dflash-asymmetric-floor-rank`:
     never weakens an explicit caller `ZeroUlpExact` floor (`>= 2`); relaxes calm-span
@@ -147,7 +147,7 @@ theorem inram_bkl_spec_activates_asymmetric_wave_union
   have h1 : ¬(batch ≤ 1) := by omega
   have h2 : ¬(batch > singleCbMaxBatch) := by omega
   simp [inramAsymmetricRowFloors, boundedKlB1Floor, singleCbRowFloor, clampFloor,
-        h1, h2, q16One, q16ArgmaxMin, q16BklFloor]
+        h1, h2, q16One, q16BklFloor]
 
 -- Theorem 5: In-RAM `B > 16` (prefill) stays 100% 0-ULP exact on both rows.
 theorem inram_prefill_always_exact (ck : CertKind) (batch rawFloor : Nat)

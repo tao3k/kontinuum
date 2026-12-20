@@ -349,7 +349,11 @@
               ("emp_p_ewma" (%round2 (%alist-ref dflash-stats-opt 'emp-p-ewma 0.0)))
               ("tau_b2" (%round2 (%alist-ref dflash-stats-opt 'tau-b2 0.0)))
               ("tau_b4" (%round2 (%alist-ref dflash-stats-opt 'tau-b4 0.0)))
-              ("tau_b8" (%round2 (%alist-ref dflash-stats-opt 'tau-b8 0.0))))))
+              ("tau_b8" (%round2 (%alist-ref dflash-stats-opt 'tau-b8 0.0)))
+              ("tau_exact_b2" (%round2 (%alist-ref dflash-stats-opt 'tau-exact-b2 0.0)))
+              ("tau_exact_b4" (%round2 (%alist-ref dflash-stats-opt 'tau-exact-b4 0.0)))
+              ("tau_exact_b8" (%round2 (%alist-ref dflash-stats-opt 'tau-exact-b8 0.0)))
+              ("frspec_tail_repacks" (%alist-ref dflash-stats-opt 'frspec-tail-repacks 0)))))
     (when (and (pair? stab-stats-opt) (pair? (car stab-stats-opt)))
       (hash-put! root "dynamical_stability"
         (hash ("policy_id"        (symbol->string (%alist-ref stab-stats-opt 'policy-id 'dynamical-stability-default)))

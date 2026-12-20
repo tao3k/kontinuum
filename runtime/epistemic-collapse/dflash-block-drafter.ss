@@ -16,7 +16,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?)
+                 pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-coal-ready?)
         "eagle-keg3-codec.ss" "eagle-safetensors-loader.ss" "dflash-tree-builder.ss" "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan dflash-ground-rebase-needed?
                  dflash-prefill-ground-plan dflash-effective-chunk-tap-bounds dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
@@ -43,7 +44,11 @@
         dflash-init-tau-b4
         dflash-init-tau-b8
         dflash-effective-cert-rank
+        dflash-asymmetric-tau-lane
         dflash-init-tau-for-cert
+        dflash-init-tau-for-regime
+        dflash-frspec-head-size
+        dflash-plan-frspec-tail-pin!
         dflash-pure-verify-wave-ms
         dflash-topk-splitk-count
         dflash-tree-node-cold-byte-admissible?
@@ -149,6 +154,17 @@
     0
     (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
 
+;; Pure Lean-bound Regime-Stratified Asymmetric Tau Lane (`AsymmetricRegimeDecouplingSafety.lean`):
+;; Keeps `BoundedKl (0)`, `ArgmaxInvariant (1)`, and `ZeroUlpExact (2)` strictly isolated
+;; whenever In-RAM Asymmetric Wave-Union (`inram-strided? && coal-ready?`) OR Over-RAM is active,
+;; preventing occasional `ZeroUlpExact` snaps from poisoning `BoundedKl` Wave-Union `tau(B)`.
+(def (dflash-asymmetric-tau-lane (inram-strided? : :boolean)
+                                 (coal-ready? : :boolean)
+                                 (cert-rank : :fixnum)) => :fixnum
+  (if (and inram-strided? (not coal-ready?))
+    0
+    (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+
 (def (dflash-init-tau-for-cert (inram-strided? : :boolean) (cert-rank : :fixnum) (width-bucket : :fixnum)) => :flonum
   (let ((eff (dflash-effective-cert-rank inram-strided? cert-rank)))
     (cond
@@ -162,11 +178,95 @@
        (if inram-strided? (dflash-init-tau-b8 #t)
          (cond ((fx= eff 0) (dflash-init-tau-b8 #f)) ((fx= eff 1) 3.15) (else 3.45)))))))
 
+;; Regime-calibrated double-monotone `tau(lane, B)` initial priors
+;; (`dflashInitTauForRegimeMilli` in `AsymmetricRegimeDecouplingSafety.lean`).
+(def (dflash-init-tau-for-regime (inram-strided? : :boolean)
+                                 (coal-ready? : :boolean)
+                                 (cert-rank : :fixnum)
+                                 (width-bucket : :fixnum)) => :flonum
+  (if (and inram-strided? coal-ready?)
+    (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
+      (cond
+        ((fx<= width-bucket 2)
+         (cond ((fx= lane 0) 1.25) ((fx= lane 1) 1.35) (else 1.45)))
+        ((fx<= width-bucket 4)
+         (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.75) (else 1.95)))
+        (else
+         (cond ((fx= lane 0) 1.95) ((fx= lane 1) 2.25) (else 2.55)))))
+    (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
+
 (def (%dflash-inram-strided? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (and (pre-wired-expert-slab-driver? pdrv)
          (pre-wired-expert-slab-driver-inram-strided? pdrv)
          #t)))
+
+(def (%dflash-coal-ready? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (and (pre-wired-expert-slab-driver? pdrv)
+         (pre-wired-expert-slab-driver-coal-ready? pdrv)
+         #t)))
+
+;; Pure Lean-bound Prompt-Pinned FR-Spec Tail partition (`frspecHeadSize`):
+;; preserves at least 87.5% of the shortlist (`[0 .. k-head)`) as an immutable
+;; universal bilingual core while reserving `[k-head .. k-fr)` for dynamic prompt tokens.
+(def (dflash-frspec-head-size (k-fr : :fixnum) (max-pin : :fixnum)) => :fixnum
+  (if (and (fx>= k-fr 256) (fx>= max-pin 0) (fx<= max-pin (fxquotient k-fr 8)))
+    (fx- k-fr max-pin)
+    k-fr))
+
+(def (%build-frspec-core-set (ids : :u32vector) (k-fr : :fixnum))
+  (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))
+         (k-head  (dflash-frspec-head-size k-fr max-pin))
+         (lim     (fxmin k-head (u32vector-length ids)))
+         (ht      (make-hash-table-eqv)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i lim) ht)
+      (hash-put! ht (u32vector-ref ids i) #t))))
+
+;; Pure in-place set-idempotent tail planner (`AsymmetricRegimeDecouplingSafety.lean`):
+;; never modifies `[0 .. k-head)`, pins ONLY genuinely missing valid out-of-core prompt
+;; tokens into `[k-head .. k-fr)` (so reordered prompts with the same vocabulary do 0 GPU work),
+;; and returns `(values added-count changed?)`.
+(def (dflash-plan-frspec-tail-pin! (ids : :u32vector) core-ht (k-fr : :fixnum)
+                                   (vocab-size : :fixnum) ctx-toks)
+  (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))
+         (k-head  (dflash-frspec-head-size k-fr max-pin))
+         (tail-n  (fx- (fxmin k-fr (u32vector-length ids)) k-head)))
+    (if (or (fx<= tail-n 0) (not (hash-table? core-ht)) (not (pair? ctx-toks)))
+      (values 0 #f)
+      (let ((cur-tail (make-hash-table-eqv))
+            (seen     (make-hash-table-eqv))
+            (want     (make-u32vector tail-n 0))
+            (wn       0))
+        (do ((i 0 (fx+ i 1))) ((fx>= i tail-n))
+          (hash-put! cur-tail (u32vector-ref ids (fx+ k-head i)) #t))
+        ;; Collect ONLY genuinely missing valid out-of-core tokens (most recent first)
+        (let ((rev (reverse ctx-toks)))
+          (let lp ((xs rev))
+            (when (and (pair? xs) (fx< wn tail-n))
+              (let ((tk (car xs)))
+                (when (and (fixnum? tk) (fx>= tk 0) (fx< tk vocab-size)
+                           (not (hash-key? core-ht tk))
+                           (not (hash-key? cur-tail tk))
+                           (not (hash-key? seen tk)))
+                  (hash-put! seen tk #t)
+                  (u32vector-set! want wn tk)
+                  (set! wn (fx+ wn 1))))
+              (lp (cdr xs)))))
+        (if (fx<= wn 0)
+          (values 0 #f)
+          (let ((filled wn))
+            ;; Preserve existing tail entries after the newly pinned tokens
+            (do ((i 0 (fx+ i 1))) ((or (fx>= i tail-n) (fx>= filled tail-n)))
+              (let ((old-tk (u32vector-ref ids (fx+ k-head i))))
+                (when (and (not (hash-key? core-ht old-tk))
+                           (not (hash-key? seen old-tk)))
+                  (hash-put! seen old-tk #t)
+                  (u32vector-set! want filled old-tk)
+                  (set! filled (fx+ filled 1)))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i filled))
+              (u32vector-set! ids (fx+ k-head i) (u32vector-ref want i)))
+            (values wn #t)))))))
 
 ;; Pure Lean-bound cached diffusion tape regime & patch bounds (`dflash_cached_tape_patch_exact_sound`):
 ;; strictly separates `ctx < 64` (0), `64 <= ctx < 128` (`nsp = 2`, 1), and `ctx >= 128` (`nsp = 4`, 2).
@@ -244,7 +344,8 @@
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (veto-cooldown-rem : :fixnum) (backoff-h-mbits : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector)
-   (tau-inram-regime? : :boolean)
+   (tau-inram-regime? : :boolean) (tau-coal-regime? : :boolean)
+   (frspec-core-set : :t) (frspec-tail-repacks : :fixnum)
    (last-draft-ms : :flonum) (last-flush-ms : :flonum) (last-obs-ms : :flonum) (last-el : :flonum)
    (base-pos : :fixnum) (ctx-epoch : :fixnum) (ctx-rebases : :fixnum) (loop-vetoes : :fixnum)
    (tap-ema64 : :f32vector) (tap-cur64 : :f32vector) (tap-prev-sign64 : :u8vector) (tap-ema-init? : :boolean)
@@ -345,13 +446,14 @@
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643
-                (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-for-cert ir? 0 2) (dflash-init-tau-for-cert ir? 1 2) (dflash-init-tau-for-cert ir? 2 2)))
-                (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-for-cert ir? 0 4) (dflash-init-tau-for-cert ir? 1 4) (dflash-init-tau-for-cert ir? 2 4)))
-                (let ((ir? (%dflash-inram-strided? prog)))
-                  (f64vector (dflash-init-tau-for-cert ir? 0 8) (dflash-init-tau-for-cert ir? 1 8) (dflash-init-tau-for-cert ir? 2 8)))
-                (%dflash-inram-strided? prog)
+                (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 2) (dflash-init-tau-for-regime ir? cr? 1 2) (dflash-init-tau-for-regime ir? cr? 2 2)))
+                (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 4) (dflash-init-tau-for-regime ir? cr? 1 4) (dflash-init-tau-for-regime ir? cr? 2 4)))
+                (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 8) (dflash-init-tau-for-regime ir? cr? 1 8) (dflash-init-tau-for-regime ir? cr? 2 8)))
+                (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
+                (%build-frspec-core-set fr-u32 kfr) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
                 (make-speculative-roi-gate-from-policy
@@ -559,6 +661,7 @@
       (if (fx<= n-sl 0) #f
         (begin
           (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref ids-u32 i)))
+          (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr))
           (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl)
           (when (and e.has-weights? (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
                      (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
@@ -573,12 +676,36 @@
               (set! e.total-blocks (fxmax 0 (fx- e.total-blocks 1)))))
           #t)))))
 
-;; Refresh FR-Spec shortlist with active context tokens when unpacked (direct LM-head gather mode).
+;; Refresh FR-Spec shortlist with active context tokens:
+;;   - Packed Q4_0_GPU mode (`fr-q4gpu-bid >= 0`): pins unique out-of-core prompt tokens
+;;     into `[k-head .. k-fr)` (preserving the immutable universal bilingual core `[0 .. k-head)`),
+;;     repacks in-place on GPU (`~1 ms`) ONLY when tail changes, with ZERO `diff-tape-cache` invalidation!
+;;   - Unpacked direct LM-head gather mode (`fr-q4gpu-bid < 0`): updates `frspec-ids-bid` directly.
 (def (dflash-engine-refresh-frspec! (eng : dflash-block-engine) ctx-toks) => :void
   (using (e eng :- dflash-block-engine)
-    (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0) (fx< e.fr-q4gpu-bid 0))
-      (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
-        (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n)))))
+    (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0))
+      (cond
+        ((fx< e.fr-q4gpu-bid 0)
+         (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
+           (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n))))
+        ((and (fx>= e.p-frspec-pack 0)
+              (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+         (unless (hash-table? e.frspec-core-set)
+           (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+         (let-values (((_added changed?)
+                       (dflash-plan-frspec-tail-pin!
+                         e.frspec-ids-u32 e.frspec-core-set e.K-fr
+                         (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
+           (when changed?
+             (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
+             (let ((tp e.taps))
+               (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+                         `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                         `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
+                 (gpu-prog-release-tickets! e.prog))
+               (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1)))))))))
   (void))
 
 ;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-19` dyadic) + streaming prefill observer.
@@ -1038,11 +1165,24 @@
         ((argmax-invariant) 1)
         (else 2)))))
 
+(def (%dflash-sync-tau-regime! (e : dflash-block-engine) (ir? : :boolean) (cr? : :boolean)) => :void
+  (when (and ir? cr? (not e.tau-coal-regime?))
+    (set! e.tau-inram-regime? #t)
+    (set! e.tau-coal-regime? #t)
+    (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+      (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2))
+      (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4))
+      (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8))))
+  (void))
+
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
       (entropy-governor-tau-for-width e.governor B)
-      (let ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk)))
+      (let* ((ir? (%dflash-inram-strided? e.prog))
+             (cr? (%dflash-coal-ready? e.prog))
+             (_   (%dflash-sync-tau-regime! e ir? cr?))
+             (eff (dflash-asymmetric-tau-lane ir? cr? rk)))
         (let-values (((t2 t4 t8)
                       (dflash-monotone-tau-triple
                         (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff)
@@ -1062,7 +1202,10 @@
     (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
       (let ((rk (%dflash-active-cert-rank e.prog)))
         (when (fx>= rk 0)
-          (let* ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
+          (let* ((ir? (%dflash-inram-strided? e.prog))
+                 (cr? (%dflash-coal-ready? e.prog))
+                 (_   (%dflash-sync-tau-regime! e ir? cr?))
+                 (eff (dflash-asymmetric-tau-lane ir? cr? rk))
                  (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
                  (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
             (cond
@@ -1263,7 +1406,11 @@
       (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)
       (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))
       (tau-b4 . ,(f64vector-ref e.tau-b4-by-cert 0))
-      (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0)))))
+      (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0))
+      (tau-exact-b2 . ,(f64vector-ref e.tau-b2-by-cert 2))
+      (tau-exact-b4 . ,(f64vector-ref e.tau-b4-by-cert 2))
+      (tau-exact-b8 . ,(f64vector-ref e.tau-b8-by-cert 2))
+      (frspec-tail-repacks . ,e.frspec-tail-repacks))))
 
 (def (dflash-engine->sub-ms-draft-slot (eng : dflash-block-engine))
   (make-closure-sub-ms-draft-slot-iface

@@ -163,7 +163,7 @@
        (values 65536 65536 #f))
       (else
        (let ((fs (clamp fl-eff)))
-         (values 65536 fs (fx< fs 52429)))))))
+         (values 65536 fs (fx< fs 65536)))))))
 
 ;; Pure Lean-bound Asymmetric In-RAM + DFlash Decode Floor Rank
 ;; (`AsymmetricRootExactWaveUnionSafety.lean`):

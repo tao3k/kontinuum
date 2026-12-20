@@ -42,8 +42,17 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-asymmetric-row-floors
                  wavefront-inram-dflash-asymmetric-floor-rank)
+        (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
+                 +stream-cert-min-margin-milli+
+                 +stream-cert-min-margin-asym-span-milli+
+                 stream-next-cert-state
+                 asymmetric-stream-next-cert-state)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
-                 dflash-clean-obs-update-admissible?)
+                 dflash-clean-obs-update-admissible?
+                 dflash-asymmetric-tau-lane
+                 dflash-init-tau-for-regime
+                 dflash-frspec-head-size
+                 dflash-plan-frspec-tail-pin!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
                  MtpSpeculativeRoiPolicy. OverramMtpSpeculativeRoiPolicy.
                  DflashSpeculativeRoiPolicy. SuffixSpeculativeRoiPolicy.
@@ -747,4 +756,81 @@
         (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 2 1) => 2)
         (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #t 0 1) => 0)
         (check (wavefront-inram-dflash-asymmetric-floor-rank #t #t #f 0 1) => 2)
-        (check (wavefront-inram-dflash-asymmetric-floor-rank #f #f #f 0 1) => 1)))))
+        (check (wavefront-inram-dflash-asymmetric-floor-rank #f #f #f 0 1) => 1)
+        ;; Asymmetric Regime Decoupling (`AsymmetricRegimeDecouplingSafety.lean`):
+        ;; 1. Regime-stratified tau lane non-interference & double-monotone priors
+        (check (dflash-asymmetric-tau-lane #t #t 0) => 0)
+        (check (dflash-asymmetric-tau-lane #t #t 1) => 1)
+        (check (dflash-asymmetric-tau-lane #t #t 2) => 2)
+        (check (dflash-asymmetric-tau-lane #t #f 2) => 0)
+        (check (dflash-asymmetric-tau-lane #f #f 2) => 2)
+        (check (fl<= (dflash-init-tau-for-regime #t #t 0 2) (dflash-init-tau-for-regime #t #t 0 4)) => #t)
+        (check (fl<= (dflash-init-tau-for-regime #t #t 0 4) (dflash-init-tau-for-regime #t #t 0 8)) => #t)
+        (check (fl<  (dflash-init-tau-for-regime #t #t 0 8) (dflash-init-tau-for-regime #t #t 2 8)) => #t)
+        ;; 2. Asymmetric Root-Exact protected-span margin guard (4x stricter than prose)
+        (check (fx= +stream-cert-min-margin-asym-span-milli+ (fx* 4 +stream-cert-min-margin-milli+)) => #t)
+        ;; Non-asymmetric (Over-RAM) protected span matches legacy unconditionally
+        (let-values (((g1 e1 d1) (asymmetric-stream-next-cert-state #f 0 0 2 4 #t #t 400 4500))
+                     ((g2 e2 d2) (stream-next-cert-state 0 0 2 4 #t #t 400 4500)))
+          (check (list g1 e1 d1) => (list g2 e2 d2))
+          (check e1 => 2))
+        ;; Asymmetric protected span snaps to ZeroUlpExact in 0 waves when margin < 1000 (even 999!)
+        (let-values (((g e d) (asymmetric-stream-next-cert-state #t 0 0 2 4 #t #t 400 999)))
+          (check (list g e d) => '(2 2 0)))
+        ;; Explicit caller ZeroUlpExact floor (>= 2) stays strictly 2 even on wide margin
+        (let-values (((g e d) (asymmetric-stream-next-cert-state #t 2 2 2 4 #t #t 400 4500)))
+          (check e => 2))
+        ;; Deterministic high-margin code/reasoning syntax relaxes 2 -> 1 (ArgmaxInvariant) and holds >= 1
+        ;; inside protected spans; calm prose outside protected spans relaxes 1 -> 0 (BoundedKl).
+        (let-values (((g1 e1 d1) (asymmetric-stream-next-cert-state #t 2 0 2 4 #t #t 400 4500))
+                     ((g2 e2 d2) (asymmetric-stream-next-cert-state #t 1 0 2 4 #t #t 400 4500))
+                     ((g3 e3 d3) (asymmetric-stream-next-cert-state #t 1 0 2 4 #f #t 400 4500)))
+          (check (list g1 e1 d1) => '(1 1 0))
+          (check (list g2 e2 d2) => '(1 1 5))
+          (check (list g3 e3 d3) => '(0 0 0)))
+        ;; 3. Prompt-pinned FR-Spec tail preserves immutable universal core & is zero-work idempotent
+        (check (dflash-frspec-head-size 32768 1024) => 31744)
+        (check (dflash-frspec-head-size 256 32) => 224)
+        (let* ((kfr 256)
+               (ids (make-u32vector kfr 0))
+               (core (make-hash-table-eqv)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i kfr))
+            (u32vector-set! ids i i)
+            (when (fx< i 224) (hash-put! core i #t)))
+          ;; Pin out-of-core prompt tokens (500, 600, invalid -1, invalid 99999, duplicate 500, core 10)
+          (let-values (((added1 chg1) (dflash-plan-frspec-tail-pin! ids core kfr 4096 '(10 500 600 -1 99999 500))))
+            (check added1 => 2)
+            (check chg1 => #t)
+            ;; Universal core [0..224) is 100% untouched
+            (check (u32vector-ref ids 0) => 0)
+            (check (u32vector-ref ids 223) => 223)
+            ;; Pinned tokens sit in tail [224..256) (most recent occurrence first: 500, then 600)
+            (check (u32vector-ref ids 224) => 500)
+            (check (u32vector-ref ids 225) => 600))
+          ;; Repeat with same prompt -> strict 0-work idempotency!
+          (let-values (((added2 chg2) (dflash-plan-frspec-tail-pin! ids core kfr 4096 '(10 500 600))))
+            (check added2 => 0)
+            (check chg2 => #f)))
+        ;; 4. Ratio-of-EWMAs Jensen refutation & 4-wave DFlash aggregate probe
+        (let ((gd (make-speculative-roi-gate-from-policy DflashSpeculativeRoiPolicy.)))
+          ;; Bimodal profitable DFlash (60ms/w vs 29ms B=1): alternating 1,4,4,1,4,4 tokens
+          ;; True aggregate = 360ms / 18 toks = 20.0 ms/tok << 29.87ms -> MUST stay active (`skip-rem = 0`)!
+          (for-each (lambda (na)
+                      (check (speculative-roi-gate-admit? gd #t) => #t)
+                      (speculative-roi-gate-observe! gd #t na 5.0 55.0 0.0 29.0 #f #t))
+                    '(1 4 4 1 4 4 1 4))
+          (check (speculative-roi-gate-skip-rem gd) => 0)
+          ;; Genuine OOD collapse (`n_acc = 1` repeatedly) still trips cooldown (`skip-rem = 8`)
+          (do ((k 0 (fx+ k 1))) ((or (fx>= k 12) (fx> (speculative-roi-gate-skip-rem gd) 0)))
+            (when (speculative-roi-gate-admit? gd #t)
+              (speculative-roi-gate-observe! gd #t 1 5.0 55.0 0.0 29.0 #f #t)))
+          (check (speculative-roi-gate-skip-rem gd) => 8)
+          ;; Drain cooldown to arm 4-wave aggregate probe (`mode = 1`)
+          (let lp () (when (not (speculative-roi-gate-admit? gd #t)) (lp)))
+          (check (speculative-roi-gate-mode gd) => 1)
+          ;; 4-wave aggregate probe survives 1 unlucky miss (`1, 4, 4, 3` -> 240ms/12 = 20ms/tok) & recovers!
+          (for-each (lambda (na)
+                      (speculative-roi-gate-observe! gd #t na 5.0 55.0 0.0 29.0 #f #t))
+                    '(1 4 4 3))
+          (check (speculative-roi-gate-mode gd) => 0)
+          (check (speculative-roi-gate-skip-rem gd) => 0))))))

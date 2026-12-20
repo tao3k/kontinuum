@@ -783,10 +783,14 @@
                                   (t-ver-us   (flmax 1.0 (fl- t-ver1 t-ver0)))
                                   (w-ms       (dflash-pure-verify-wave-ms t-ver0 t-ver1))
                                   (flush-ms   (if s.dflash-opt (dflash-block-engine-last-flush-ms s.dflash-opt) 0.0))
-                                  (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
-                              (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us cold-tape? mtp-draft-us))
+                                  (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
+                                  ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), B>=2 expert-slab misses
+                                  ;; trigger multi-chunk fallback (`cold-tape? = #t`, 270-369ms/wave);
+                                  ;; never blind MTP/Suffix ROI gates to their own recurring miss tax!
+                                  (roi-cold?  (and cold-tape? (not (and has-m? has-r?)))))
+                              (when (eq? draft-src 'mtp) (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us))
                               (when (and has-m? (eq? draft-src 'other) (fx> eff-vn 1))
-                                (%pb-sx-roi-observe! s n-acc w-ms cold-tape?))
+                                (%pb-sx-roi-observe! s n-acc w-ms roi-cold?))
                              (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                              (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
                              (when s.eagle-opt

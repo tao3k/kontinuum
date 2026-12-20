@@ -27,6 +27,7 @@
   +stream-cert-h-hi-mbits+
   +stream-cert-hyst-mbits+
   +stream-cert-min-margin-milli+
+  +stream-cert-min-margin-asym-span-milli+
   +stream-cert-min-dwell+
   +sediment-schema-ver-v1+
   +sediment-schema-ver-v2+
@@ -41,6 +42,7 @@
   resolve-stream-cert-governance
   effective-stream-cert-floor
   stream-next-cert-state
+  asymmetric-stream-next-cert-state
   memory-rectification-admissible?
   sediment-record-admissible?
   markov-transition-admissible?
@@ -56,8 +58,9 @@
 (def +stream-cert-h-lo-mbits+         1000)
 (def +stream-cert-h-hi-mbits+         3500)
 (def +stream-cert-hyst-mbits+          250)
-(def +stream-cert-min-margin-milli+    250)
-(def +stream-cert-min-dwell+             2)
+(def +stream-cert-min-margin-milli+           250)
+(def +stream-cert-min-margin-asym-span-milli+ 1000)
+(def +stream-cert-min-dwell+                    2)
 (def +sediment-schema-ver-v1+            1)
 (def +sediment-schema-ver-v2+            2)
 (def +default-max-tombstones+          256)
@@ -188,6 +191,64 @@
             (values c (fxmax f c) (fx+ dw 1))))
          (else
           (values c (fxmax f c) 0)))))))
+
+;; Asymmetric Root-Exact Protected-Span Margin-Certified transition
+;; (`AsymmetricRegimeDecouplingSafety.lean`):
+;;   - When `asym-root-exact? = #f` or `in-protected-span? = #f`: bit-identical to
+;;     `stream-next-cert-state` (Over-RAM and prose paths 100% unchanged).
+;;   - When `asym-root-exact? = #t` and `in-protected-span? = #t`: Row 0, Attention,
+;;     and LM-head remain 100% 0-ULP exact, while speculative rows enforce a 4x stricter
+;;     margin guard (`margin >= 1000 milli = 1.00`) with 0-wave snap to `max(floor, guard)`
+;;     on any stale reading, high entropy, or narrow margin (`< 1000`).
+;; Returns `(values next-gov-rank next-eff-rank next-dwell)`.
+(def (asymmetric-stream-next-cert-state
+       (asym-root-exact? : :boolean)
+       (cur-gov-rank : :fixnum)
+       (caller-floor-rank : :fixnum)
+       (span-guard-rank : :fixnum)
+       (calm-dwell : :fixnum)
+       (in-protected-span? : :boolean)
+       (fresh? : :boolean)
+       (h-mbits : :fixnum)
+       (margin-milli : :fixnum))
+  (if (or (not asym-root-exact?) (not in-protected-span?))
+    (stream-next-cert-state
+      cur-gov-rank caller-floor-rank span-guard-rank calm-dwell
+      in-protected-span? fresh? h-mbits margin-milli)
+    (let* ((c  (fxmax 0 (fxmin 2 cur-gov-rank)))
+           (f  (fxmax 0 (fxmin 2 caller-floor-rank)))
+           (g  (fxmax 0 (fxmin 2 span-guard-rank)))
+           (dw (fxmax 0 calm-dwell))
+           (sf (fxmax f +stream-cert-rank-argmax+)))
+      (cond
+        ((or (not fresh?)
+             (fx< h-mbits 0)
+             (fx> h-mbits +stream-cert-h-hi-mbits+)
+             (fx< margin-milli +stream-cert-min-margin-asym-span-milli+))
+         (let ((snap (fxmax f g)))
+           (values snap snap 0)))
+        ((fx> h-mbits +stream-cert-h-lo-mbits+)
+         (cond
+           ((fx< c +stream-cert-rank-argmax+)
+            (values +stream-cert-rank-argmax+ sf 0))
+           ((and (fx= c +stream-cert-rank-zero-ulp+)
+                 (fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-hi-mbits+))
+            (if (fx>= dw +stream-cert-min-dwell+)
+              (values +stream-cert-rank-argmax+ sf 0)
+              (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
+           (else
+            (values (fxmax +stream-cert-rank-argmax+ c) (fxmax sf c) 0))))
+        (else
+         (cond
+           ((fx<= c +stream-cert-rank-argmax+)
+            (values +stream-cert-rank-argmax+ sf (fx+ dw 1)))
+           ((fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-lo-mbits+)
+            (if (fx>= dw +stream-cert-min-dwell+)
+              (let ((nxt (fxmax +stream-cert-rank-argmax+ (fx- c 1))))
+                (values nxt (fxmax sf nxt) 0))
+              (values c (fxmax sf c) (fx+ dw 1))))
+           (else
+            (values c (fxmax sf c) 0))))))))
 
 ;; Authority-dominated and witnessed causal-defeat rectification guard.
 (def (memory-rectification-admissible?
