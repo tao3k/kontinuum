@@ -28,6 +28,7 @@
         "cps-egraph-silicon-crucible"
         "mimo-annihilation-silicon-crucible"
         "s-tile-lang-operator-specs"
+        "parallel-silicon-wave"
         "types"
         "objects"
         "interface")))

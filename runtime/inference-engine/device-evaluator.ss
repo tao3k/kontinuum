@@ -30,6 +30,7 @@
                  dock-blind-gpu-device-capability!)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s host-storage-call-with-input-file host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-build-runtime-subpath))
 
 (export metal-eval-reset-worker!
@@ -174,9 +175,12 @@
 
 ;; ── Live Metal MSL Compile Verification ──────────────────────────────────────
 
+(def (%compile-pso-slot! dev (slot : :fixnum) msl-source fn-name)
+  (let ((rc (blind-gpu-dev-load-library! dev slot msl-source 0)))
+    (if (fx< rc 0) rc (blind-gpu-dev-resolve-pso! dev slot fn-name 0 0 0 0))))
+
 (def (%compile-pso! dev msl-source fn-name)
-  (let ((rc (blind-gpu-dev-load-library! dev 7 msl-source 0)))
-    (if (fx< rc 0) rc (blind-gpu-dev-resolve-pso! dev 7 fn-name 0 0 0 0))))
+  (%compile-pso-slot! dev 7 msl-source fn-name))
 
 (def (metal-verify-msl-compiles msl-source fn-name)
   (if (or (not (string? msl-source)) (not (string? fn-name)))
@@ -532,11 +536,40 @@
 
 ;; ── Generic Native Metal Capability Primitives over Blind GPU Device ─────────
 
-(def *cap-mu*      (make-completion-fifo-gate 'mtl-cap))
-(def *cap-dev-box* (make-atomic-box #f))
+;; Lock-free in-flight reader guard + 8-way striped library-slot compile gates:
+;; `metal_device_actuator.m` owns internal `pthread_rwlock_t` (dropped across
+;; shader compile & GPU wait), so GPU dispatches, buffer xfers, and up to 8
+;; concurrent Metal shader compilations execute in true N:M green-thread
+;; parallelism with ZERO coarse lock blocking live GPU submission!
+(def *cap-mu*        (make-completion-fifo-gate 'mtl-cap-close))
+(def *cap-dev-box*   (make-atomic-box #f))
+(def *cap-inflight-b*(make-atomic-fxbox 0))
+(def *cap-closing-b* (make-atomic-fxbox 0))
+(def *cap-slot-rr-b* (make-atomic-fxbox 0))
+(def *cap-slot-gates*
+  (vector (make-completion-fifo-gate 'mtl-lib-slot-0)
+          (make-completion-fifo-gate 'mtl-lib-slot-1)
+          (make-completion-fifo-gate 'mtl-lib-slot-2)
+          (make-completion-fifo-gate 'mtl-lib-slot-3)
+          (make-completion-fifo-gate 'mtl-lib-slot-4)
+          (make-completion-fifo-gate 'mtl-lib-slot-5)
+          (make-completion-fifo-gate 'mtl-lib-slot-6)
+          (make-completion-fifo-gate 'mtl-lib-slot-7)))
 
 (def (%cap-dev!)
   (atomic-box-get-or-init! *cap-dev-box* blind-gpu-dev-create blind-gpu-dev-close!))
+
+(def (%with-cap-dev-read default-val (fn : :procedure))
+  (if (not (fx= (atomic-fxbox-ref *cap-closing-b* (memory-order acquire)) 0))
+    default-val
+    (begin
+      (atomic-fxbox-fetch-add! *cap-inflight-b* 1 (memory-order acquire-release))
+      (unwind-protect
+        (if (not (fx= (atomic-fxbox-ref *cap-closing-b* (memory-order acquire)) 0))
+          default-val
+          (let ((d (%cap-dev!)))
+            (if (not d) default-val (fn d))))
+        (atomic-fxbox-fetch-sub! *cap-inflight-b* 1 (memory-order release))))))
 
 (def (%cap-ops-u32-valid? ops-u32 n-ops)
   (let lp ((op 0))
@@ -559,89 +592,99 @@
 (def (mtl-cap-compile-pso! msl-source fn-name)
   (if (or (not (string? msl-source)) (not (string? fn-name)))
     -1
-    (with-completion-fifo-gate *cap-mu*
-      (let ((d (%cap-dev!)))
-        (if (not d) -2 (%compile-pso! d msl-source fn-name))))))
+    (%with-cap-dev-read -2
+      (lambda (d)
+        (let ((slot (fxand (atomic-fxbox-fetch-add! *cap-slot-rr-b* 1 (memory-order relaxed)) 7)))
+          (with-completion-fifo-gate (vector-ref *cap-slot-gates* slot)
+            (%compile-pso-slot! d slot msl-source fn-name)))))))
 
 (def (mtl-cap-buf-alloc! byte-len)
   (if (<= byte-len 0)
     -1
-    (with-completion-fifo-gate *cap-mu*
-      (let ((d (%cap-dev!)))
-        (if (not d) -1 (blind-gpu-dev-alloc-buf! d byte-len 0))))))
+    (%with-cap-dev-read -1
+      (lambda (d) (blind-gpu-dev-alloc-buf! d byte-len 0)))))
 
 ;; Epoch-quiesced per-buffer reclaim via native zero-new-FFI `n_bytes == 0` sentinel
 ;; in `kont_gpu_dev_alloc_buf` (`0` on success, `-1` on invalid/already-freed id).
 (def (mtl-cap-buf-free! buf-id)
   (if (or (not (fixnum? buf-id)) (fx< buf-id 0))
     -1
-    (with-completion-fifo-gate *cap-mu*
-      (let ((d (atomic-box-ref *cap-dev-box* (memory-order acquire))))
-        (if (not d) -1 (blind-gpu-dev-alloc-buf! d 0 buf-id))))))
+    (if (not (fx= (atomic-fxbox-ref *cap-closing-b* (memory-order acquire)) 0))
+      -1
+      (begin
+        (atomic-fxbox-fetch-add! *cap-inflight-b* 1 (memory-order acquire-release))
+        (unwind-protect
+          (let ((d (atomic-box-ref *cap-dev-box* (memory-order acquire))))
+            (if (not d) -1 (blind-gpu-dev-alloc-buf! d 0 buf-id)))
+          (atomic-fxbox-fetch-sub! *cap-inflight-b* 1 (memory-order release)))))))
 
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
   (if (or (< buf-id 0) (< byte-off 0) (<= byte-len 0) (not vec))
     -1
-    (with-completion-fifo-gate *cap-mu*
-      (let ((d (%cap-dev!)))
-        (if (not d)
-          -1
-          (let ((r (if (fx= is-write 0)
-                     (blind-gpu-dev-read-buf!  d buf-id byte-off vec byte-len)
-                     (blind-gpu-dev-write-buf! d buf-id byte-off vec byte-len))))
-            (if (fx= r 0) 1 r)))))))
+    (%with-cap-dev-read -1
+      (lambda (d)
+        (let ((r (if (fx= is-write 0)
+                   (blind-gpu-dev-read-buf!  d buf-id byte-off vec byte-len)
+                   (blind-gpu-dev-write-buf! d buf-id byte-off vec byte-len))))
+          (if (fx= r 0) 1 r))))))
 
 (def (mtl-cap-cb-dispatch-batch! ops-u32 n-ops iters)
   (if (or (not (u32vector? ops-u32)) (<= n-ops 0) (<= iters 0)
           (< (u32vector-length ops-u32) (* n-ops 32))
           (not (%cap-ops-u32-valid? ops-u32 n-ops)))
     0
-    (with-completion-fifo-gate *cap-mu*
-      (let ((d (%cap-dev!)))
-        (if (not d)
-          0
-          (let* ((nd   (* n-ops iters))
-                 (tape (make-u8vector (* nd 256) 0)))
-            (let ilp ((it 0) (rec 0))
-              (when (fx< it iters)
-                (let olp ((op 0) (r rec))
-                  (if (fx>= op n-ops)
-                    (ilp (fx+ it 1) r)
-                    (let* ((w0   (fx* op 32))
-                           (pid  (u32vector-ref ops-u32 w0))
-                           (nb   (u32vector-ref ops-u32 (fx+ w0 1)))
-                           (ns-c (u32vector-ref ops-u32 (fx+ w0 2)))
-                           (gx   (u32vector-ref ops-u32 (fx+ w0 3)))
-                           (gy   (u32vector-ref ops-u32 (fx+ w0 4)))
-                           (gz   (u32vector-ref ops-u32 (fx+ w0 5)))
-                           (bx   (u32vector-ref ops-u32 (fx+ w0 6)))
-                           (by   (u32vector-ref ops-u32 (fx+ w0 7)))
-                           (bz   (u32vector-ref ops-u32 (fx+ w0 8)))
-                           (bufs (let lp ((i 0) (acc '()))
-                                   (if (fx>= i nb) (reverse acc)
-                                     (lp (fx+ i 1) (cons (list i (u32vector-ref ops-u32 (fx+ w0 10 i)) 0) acc)))))
-                           (imms (let lp ((i 0) (acc '()))
-                                   (if (fx>= i ns-c) (reverse acc)
-                                     (lp (fx+ i 1) (cons (list (+ nb i) (u32->u8v-le (u32vector-ref ops-u32 (fx+ w0 22 i)))) acc))))))
-                      (%pack-disp-record! tape r 0 pid gx gy gz bx by bz bufs imms)
-                      (olp (fx+ op 1) (fx+ r 1)))))))
-            (let* ((t0 (%now-us))
-                   (tk (blind-gpu-dev-submit-tape! d tape nd)))
-              (if (fx< tk 0)
-                0
-                (begin
-                  (blind-gpu-dev-wait-ticket! d tk)
-                  (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))))
+    (%with-cap-dev-read 0
+      (lambda (d)
+        (let* ((nd   (* n-ops iters))
+               (tape (make-u8vector (* nd 256) 0)))
+          (let ilp ((it 0) (rec 0))
+            (when (fx< it iters)
+              (let olp ((op 0) (r rec))
+                (if (fx>= op n-ops)
+                  (ilp (fx+ it 1) r)
+                  (let* ((w0   (fx* op 32))
+                         (pid  (u32vector-ref ops-u32 w0))
+                         (nb   (u32vector-ref ops-u32 (fx+ w0 1)))
+                         (ns-c (u32vector-ref ops-u32 (fx+ w0 2)))
+                         (gx   (u32vector-ref ops-u32 (fx+ w0 3)))
+                         (gy   (u32vector-ref ops-u32 (fx+ w0 4)))
+                         (gz   (u32vector-ref ops-u32 (fx+ w0 5)))
+                         (bx   (u32vector-ref ops-u32 (fx+ w0 6)))
+                         (by   (u32vector-ref ops-u32 (fx+ w0 7)))
+                         (bz   (u32vector-ref ops-u32 (fx+ w0 8)))
+                         (bufs (let lp ((i 0) (acc '()))
+                                 (if (fx>= i nb) (reverse acc)
+                                   (lp (fx+ i 1) (cons (list i (u32vector-ref ops-u32 (fx+ w0 10 i)) 0) acc)))))
+                         (imms (let lp ((i 0) (acc '()))
+                                 (if (fx>= i ns-c) (reverse acc)
+                                   (lp (fx+ i 1) (cons (list (+ nb i) (u32->u8v-le (u32vector-ref ops-u32 (fx+ w0 22 i)))) acc))))))
+                    (%pack-disp-record! tape r 0 pid gx gy gz bx by bz bufs imms)
+                    (olp (fx+ op 1) (fx+ r 1)))))))
+          (let* ((t0 (%now-us))
+                 (tk (blind-gpu-dev-submit-tape! d tape nd)))
+            (if (fx< tk 0)
+              0
+              (begin
+                (blind-gpu-dev-wait-ticket! d tk)
+                (max 1000 (* (max 1 (- (%now-us) t0)) 1000))))))))))
 
 (def (mtl-cap-release! kind handle-id)
   (cond
     ((fx= kind 1)
      (if (fx= (mtl-cap-buf-free! handle-id) 0) 1 0))
     ((fx= kind 2)
-     (let ((d (with-completion-fifo-gate *cap-mu*
-                (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release)))))
-       (when d
-         (blind-gpu-dev-close! d)))
+     (with-completion-fifo-gate *cap-mu*
+       (atomic-fxbox-set! *cap-closing-b* 1 (memory-order release))
+       (unwind-protect
+         (begin
+           (let drain ()
+             (when (fx> (atomic-fxbox-ref *cap-inflight-b* (memory-order acquire)) 0)
+               (host-thread-yield!)
+               (drain)))
+           (let ((d (atomic-box-swap! *cap-dev-box* #f (memory-order acquire-release))))
+             (when d
+               (blind-gpu-dev-close! d))))
+         (atomic-fxbox-set! *cap-closing-b* 0 (memory-order release))))
      1)
     (else 1)))
 

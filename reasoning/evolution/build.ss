@@ -44,6 +44,7 @@
         "features/reasoning-sync-governor/objects"
         "features/causal-anti-collapse/objects"
         "features/optimizer/objects"
+        "features/optimizer/parallel-wave"
         "objects"
         "features/reasoning-sync-governor/interface"
         "features/causal-anti-collapse/interface"

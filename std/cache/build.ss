@@ -12,5 +12,6 @@
         "policies"
         "store"
         "domains"
+        "lazy-dep-graph"
         "objects"
         "interface")))

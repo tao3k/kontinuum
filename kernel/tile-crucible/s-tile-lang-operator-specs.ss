@@ -20,6 +20,7 @@
 (import (only-in :clan/poo/object .def .@ .call force-object object?)
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/parallel-wave
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/s-tile-lang/objects
         "hardware-timing.ss")
@@ -29,6 +30,7 @@
   STileRmsNormSwiGluMetalSpec.
   STileRmsNormSwiGluAscendSpec.
   run-s-tile-operator-optimization!
+  run-s-tile-operator-parallel-wave!
   s-tile-lang-operator-specs-catalog
   s-tile-lang-operator-specs-sealed?)
 
@@ -622,6 +624,15 @@
   (let* ((sess (create-opt-session spec))
          (hist (opt-run-loop! sess proposer max-iters)))
     (values sess hist (opt-session-summary sess))))
+
+(def (run-s-tile-operator-parallel-wave! spec
+                                         max-candidates: (max-candidates : :fixnum := 6)
+                                         max-workers: (max-workers : :fixnum := 4))
+  (let* ((sess (create-opt-session spec))
+         (wrec (opt-run-parallel-ablation-wave! sess
+                                                max-candidates: max-candidates
+                                                max-workers: max-workers)))
+    (values sess wrec (opt-session-summary sess))))
 
 (def s-tile-lang-operator-specs-catalog
   (list STileSoftmaxMetalSpec.

@@ -11,11 +11,13 @@
                  evolution-engine-reset-worker!
                  evolution-engine-admit!
                  default-noop-evolution-hw-actuator)
-        "./features/optimizer/objects.ss")
+        "./features/optimizer/objects.ss"
+        "./features/optimizer/parallel-wave.ss")
 (export create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
         evolution-engine-admit!
         default-noop-evolution-hw-actuator
-        (import: "./features/optimizer/objects.ss"))
+        (import: "./features/optimizer/objects.ss")
+        (import: "./features/optimizer/parallel-wave.ss"))

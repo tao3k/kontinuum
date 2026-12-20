@@ -65,6 +65,7 @@
   create-opt-session
   opt-session-taboo?
   opt-session-attributions
+  opt-commit-evaluated-step!
   opt-step!
   opt-run-loop!
   opt-session-summary
@@ -147,21 +148,71 @@
           (lp (cdr xs) acc)
           (lp (cdr xs) (cons (cons k v) acc)))))))
 
+(def (opt-commit-evaluated-step! (sess : opt-session)
+                                 (prop : opt-proposal)
+                                 (cand-cfg : :list)
+                                 (cand-rep : OperatorEvalReport))
+  (let* ((spec     (opt-session-spec sess))
+         (base-rep (opt-session-baseline-report sess))
+         (inc-rep  (opt-session-incumbent-report sess))
+         (inc-cfg  (opt-session-incumbent-config sess))
+         (iter     (fx+ (opt-session-iteration sess) 1))
+         (pid      (opt-proposal-proposer-id prop))
+         (hyp      (opt-proposal-hypothesis prop))
+         (raw      (opt-proposal-raw-response prop))
+         (changed  (%diff-changed-pairs inc-cfg cand-cfg))
+         (ver      (check-operator-non-regression spec base-rep inc-rep cand-rep))
+         (prom?    (and (OperatorNonRegressionVerdict-passed? ver)
+                        (OperatorNonRegressionVerdict-beats-incumbent? ver)))
+         (new-taboo '()))
+    (set! (opt-session-iteration sess) iter)
+    (hash-put! (opt-session-tried-configs-ht sess) (%sexpr->str cand-cfg) #t)
+    (set! (opt-session-eval-reports-rev sess)
+          (cons cand-rep (opt-session-eval-reports-rev sess)))
+    (cond
+      (prom?
+       (set! (opt-session-incumbent-report sess) cand-rep)
+       (set! (opt-session-incumbent-config sess) cand-cfg)
+       (set! (opt-session-promotions sess)
+             (fx+ (opt-session-promotions sess) 1)))
+      (else
+       (set! (opt-session-rejections sess)
+             (fx+ (opt-session-rejections sess) 1))
+       ;; Ceteris-paribus causal taboo: when a single-factor change fails hard gates
+       ;; or regresses > 5% vs incumbent, permanently taboo that (axis . val) pair.
+       (when (and (pair? changed)
+                  (or (not (OperatorEvalReport-compile-ok? cand-rep))
+                      (not (OperatorEvalReport-audit-ok? cand-rep))
+                      (not (OperatorEvalReport-parity-ok? cand-rep))
+                      (fl< (OperatorNonRegressionVerdict-speedup-vs-incumbent ver) 0.95)))
+         (let ((reason (if (pair? (OperatorNonRegressionVerdict-failed-gates ver))
+                         (car (OperatorNonRegressionVerdict-failed-gates ver))
+                         'incumbent-regression)))
+           (when (fx= (length changed) 1)
+             (let ((p (car changed)))
+               (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car p) (cdr p)) reason)
+               (set! new-taboo (list p))))))))
+    (let* ((attrs (opt-session-attributions sess))
+           (rec   (make-opt-step-record
+                    iter pid cand-cfg cand-rep ver attrs prom? new-taboo hyp raw)))
+      (set! (opt-session-history-rev sess)
+            (cons rec (opt-session-history-rev sess)))
+      rec)))
+
 (def (opt-step! (sess : opt-session) (prop : opt-proposal))
   (let* ((spec     (opt-session-spec sess))
          (axes     (.@ spec factor-axes))
          (base-rep (opt-session-baseline-report sess))
          (inc-rep  (opt-session-incumbent-report sess))
          (inc-cfg  (opt-session-incumbent-config sess))
-         (iter     (fx+ (opt-session-iteration sess) 1))
          (pid      (opt-proposal-proposer-id prop))
          (ovs      (opt-proposal-factor-overrides prop))
          (hyp      (opt-proposal-hypothesis prop))
          (raw      (opt-proposal-raw-response prop)))
-    (set! (opt-session-iteration sess) iter)
     (if (or (not (opt-proposal-valid-proposal? prop))
             (not (operator-config-valid? axes ovs)))
-      (let* ((bad-rep (make-operator-eval-report
+      (let* ((iter    (fx+ (opt-session-iteration sess) 1))
+             (bad-rep (make-operator-eval-report
                         (.@ spec operator-name) (.@ spec backend) inc-cfg
                         compile-ok?: #f audit-ok?: #f parity-ok?: #f
                         latency-us: 0.0
@@ -170,50 +221,15 @@
              (attrs   (opt-session-attributions sess))
              (rec     (make-opt-step-record
                         iter pid inc-cfg bad-rep ver attrs #f '() hyp raw)))
+        (set! (opt-session-iteration sess) iter)
         (set! (opt-session-rejections sess)
               (fx+ (opt-session-rejections sess) 1))
         (set! (opt-session-history-rev sess)
               (cons rec (opt-session-history-rev sess)))
         rec)
       (let* ((cand-cfg (operator-config-merge axes inc-cfg ovs))
-             (changed  (%diff-changed-pairs inc-cfg cand-cfg))
-             (cand-rep (evaluate-operator-candidate spec cand-cfg))
-             (ver      (check-operator-non-regression spec base-rep inc-rep cand-rep))
-             (prom?    (and (OperatorNonRegressionVerdict-passed? ver)
-                            (OperatorNonRegressionVerdict-beats-incumbent? ver)))
-             (new-taboo '()))
-        (hash-put! (opt-session-tried-configs-ht sess) (%sexpr->str cand-cfg) #t)
-        (set! (opt-session-eval-reports-rev sess)
-              (cons cand-rep (opt-session-eval-reports-rev sess)))
-        (cond
-          (prom?
-           (set! (opt-session-incumbent-report sess) cand-rep)
-           (set! (opt-session-incumbent-config sess) cand-cfg)
-           (set! (opt-session-promotions sess)
-                 (fx+ (opt-session-promotions sess) 1)))
-          (else
-           (set! (opt-session-rejections sess)
-                 (fx+ (opt-session-rejections sess) 1))
-           ;; Ceteris-paribus causal taboo: when a single-factor change fails hard gates
-           ;; or regresses > 5% vs incumbent, permanently taboo that (axis . val) pair.
-           (when (and (pair? changed)
-                      (or (not (OperatorEvalReport-compile-ok? cand-rep))
-                          (not (OperatorEvalReport-audit-ok? cand-rep))
-                          (not (OperatorEvalReport-parity-ok? cand-rep))
-                          (fl< (OperatorNonRegressionVerdict-speedup-vs-incumbent ver) 0.95)))
-             (let ((reason (if (pair? (OperatorNonRegressionVerdict-failed-gates ver))
-                             (car (OperatorNonRegressionVerdict-failed-gates ver))
-                             'incumbent-regression)))
-               (when (fx= (length changed) 1)
-                 (let ((p (car changed)))
-                   (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car p) (cdr p)) reason)
-                   (set! new-taboo (list p))))))))
-        (let* ((attrs (opt-session-attributions sess))
-               (rec   (make-opt-step-record
-                        iter pid cand-cfg cand-rep ver attrs prom? new-taboo hyp raw)))
-          (set! (opt-session-history-rev sess)
-                (cons rec (opt-session-history-rev sess)))
-          rec)))))
+             (cand-rep (evaluate-operator-candidate spec cand-cfg)))
+        (opt-commit-evaluated-step! sess prop cand-cfg cand-rep)))))
 
 ;; -------------------------------------------------------------------------
 ;; 3. General Structured Prompt Builder & Strict Fail-Closed JSON Parser

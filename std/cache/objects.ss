@@ -7,9 +7,11 @@
 (import "types.ss"
         "policies.ss"
         "store.ss"
-        "domains.ss")
+        "domains.ss"
+        "lazy-dep-graph.ss")
 
 (export (import: "types.ss")
         (import: "policies.ss")
         (import: "store.ss")
-        (import: "domains.ss"))
+        (import: "domains.ss")
+        (import: "lazy-dep-graph.ss"))

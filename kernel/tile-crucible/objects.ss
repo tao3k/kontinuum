@@ -19,7 +19,8 @@
         "./presets.ss"
         "./hardware-calibration.ss"
         "./catalog-persistence.ss"
-        "./s-tile-lang-operator-specs.ss")
+        "./s-tile-lang-operator-specs.ss"
+        "./parallel-silicon-wave.ss")
 
 (export
   (import: "./formal-cas.ss")
@@ -37,4 +38,5 @@
   (import: "./presets.ss")
   (import: "./hardware-calibration.ss")
   (import: "./catalog-persistence.ss")
-  (import: "./s-tile-lang-operator-specs.ss"))
+  (import: "./s-tile-lang-operator-specs.ss")
+  (import: "./parallel-silicon-wave.ss"))
