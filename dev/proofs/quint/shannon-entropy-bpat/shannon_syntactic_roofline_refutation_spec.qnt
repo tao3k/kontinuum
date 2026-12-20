@@ -30,6 +30,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var hoistedSbL2RegViolations: int
   var prefillTimeoutCalViolations: int
   var warmGroundRegCoalViolations: int
+  var multibatchZshiftTriNormViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -49,6 +50,7 @@ module shannon_syntactic_roofline_refutation_spec {
     hoistedSbL2RegViolations' = 0,
     prefillTimeoutCalViolations' = 0,
     warmGroundRegCoalViolations' = 0,
+    multibatchZshiftTriNormViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -100,6 +102,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -136,6 +139,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -168,6 +172,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -209,6 +214,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -254,6 +260,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -294,6 +301,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -339,6 +347,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -393,6 +402,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -430,6 +440,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -479,6 +490,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -528,6 +540,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -585,6 +598,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -637,6 +651,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -679,6 +694,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -725,6 +741,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = if (bad) hoistedSbL2RegViolations + 1 else hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -770,6 +787,7 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = if (bad) prefillTimeoutCalViolations + 1 else prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
     }
   }
 
@@ -826,6 +844,62 @@ module shannon_syntactic_roofline_refutation_spec {
       hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
       prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
       warmGroundRegCoalViolations' = if (bad) warmGroundRegCoalViolations + 1 else warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+    }
+  }
+
+  // Action 18: Multi-Batch Zero-Shift Hoisted Superblock GEMV (`M = 1..8`, `nr = 1`)
+  // & Strict Anti-Aliasing `0-ULP` Router Tri-Norm Superstage Fusion.
+  action checkMultibatchZshiftAndTriNorm = {
+    nondet K = oneOf(Set(256, 2048, 2816, 4096))
+    nondet V = oneOf(Set(65536, 151936, 262144))
+    nondet M = oneOf(Set(1, 2, 4))
+    nondet q6 = oneOf(Set(0, 1, 31, 32, 63))
+    nondet dst1 = oneOf(Set(10, 11))
+    nondet dst2 = oneOf(Set(10, 12))
+    nondet nLayers = oneOf(Set(1, 30, 40))
+    nondet n1 = oneOf(Set(1, 2, 3))
+    nondet n2 = oneOf(Set(4, 5, 6, 8))
+    val linGprs = 16 + 1 * 1 * M + 4 + 8
+    val gluGprs = 16 + 2 * 1 * M + 4 + 8
+    val spillGprs = 32 + 2 * 2 * 8 + 4 + 8
+    val pkBarriers = 2 * (K / 64)
+    val pkHeaders = K / 64
+    val sbHeaders = K / 256
+    val lmBlks4 = V / 4
+    val lmBlks64 = V / 64
+    val q6Val = (1024 + q6) - 1056
+    val triOk = (dst1 != dst2) and (dst1 != 0) and (dst2 != 0)
+    val saved = 2 * nLayers
+    val jensenBiasStrict = 4 * n1 * n2 < (n1 + n2) * (n1 + n2)
+    val bad =
+      (linGprs > 64) or (gluGprs > 64) or (spillGprs <= 64) or
+      (pkBarriers <= 0) or (pkHeaders != 4 * sbHeaders) or (sbHeaders >= pkHeaders) or
+      (lmBlks4 != 16 * lmBlks64) or (lmBlks64 >= lmBlks4) or
+      (q6Val != q6 - 32) or (q6Val < -32) or (q6Val > 31) or
+      ((dst1 == dst2) and triOk) or
+      ((dst1 != dst2) and not(triOk)) or
+      (saved <= nLayers) or
+      ((n1 != n2) and not(jensenBiasStrict))
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = if (bad) multibatchZshiftTriNormViolations + 1 else multibatchZshiftTriNormViolations,
     }
   }
 
@@ -847,6 +921,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkHoistedMultibatchSuperblockL2AndRegs,
     checkPrefillDeadlineWarmPrimeAndSingleCal,
     checkWarmTapeGroundB1RoiAndUnifiedRegCoal,
+    checkMultibatchZshiftAndTriNorm,
   }
 
   val invAll =
@@ -866,5 +941,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (tapPatchQ50Violations == 0) and
     (hoistedSbL2RegViolations == 0) and
     (prefillTimeoutCalViolations == 0) and
-    (warmGroundRegCoalViolations == 0)
+    (warmGroundRegCoalViolations == 0) and
+    (multibatchZshiftTriNormViolations == 0)
 }

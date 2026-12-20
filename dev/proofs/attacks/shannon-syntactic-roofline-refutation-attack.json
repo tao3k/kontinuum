@@ -273,6 +273,36 @@
       "category": "monotone-batch-verify-tau-projection-and-verify-warm-prime",
       "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
       "description": "Observed directly on live Gemma-4-26B silicon: updating tau-b2, tau-b4, and tau-b8 independently allowed a single transient B=4 contention/JIT spike to poison tau-b4 = 2.810 > tau-b8 = 2.176, permanently locking B=4 out of Maxwell's Demon admission (entropy-blocked 13 -> 20, waves 98 -> 134, decode collapsing to 31.6 tok/s) because rejected B=4 waves can never re-observe their true steady-state latency; projecting (tau-b2, tau-b4, tau-b8) via dflash-monotone-tau-triple (1.0 <= e2 <= e4 <= e8) and adding one B=8 verify pre-warm pass inside /v1/models/warm eliminates both cold verify JIT spikes and non-monotonic starvation lockouts."
+    },
+    {
+      "id": "SHANNON-NARROW-BATCH-SRAM-BARRIER-COLLAPSE-46",
+      "category": "multibatch-zshift-hoisted-superblock-gemv",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Observed on live Gemma-4-26B silicon: limiting Q4_K linear/GLU and Q6_K linear zero-shift hoisted GEMV catalogs to bm=1 forced B=2..4 verify waves onto scalar spec_q4_k_m2 and BK=64 SRAM-staged AMX tiles (88..128 barriers/op, 4x redundant superblock header loads), while scalar spec_q6_k_m2 LM-Head ran at 8.37 ms; extending zero-barrier nr=1, warps=4 hoisted superblock GEMV with 0x64006400 magic-bias unpack to Q4_K M=1..4 & Q6_K linear M=1..2 and routing B=2..8 LM-Head to BN=64 mg_lmhead_pk_v8_f16_q6_k (4.89 ms) cuts B=1 to 22.8 ms (LM 3.00 ms = 202 GB/s), B=2 dense by -16.8%, and B=4 30L by -5.3%."
+    },
+    {
+      "id": "SHANNON-LMHEAD-NARROW-BN-BARRIER-BLOAT-47",
+      "category": "hoisted-lmhead-narrow-bn-and-nr2-register-cliff-refutation",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Empirically refuted on live Apple M2 Pro silicon (V=262144): instantiating bn=4 mg_lmhead_zshift_q6_k_m4 emitted 65,536 TGs (16x more mg_argmax_reduce_b blocks than BN=64 mg_lmhead_pk_v8_f16_q6_k's 4,096 TGs) with 2*M epilogue barriers per TG, regressing B=4 LM-Head from 7.09 ms to 20.03 ms; confining bn=4 Q6_K zshift LM-Head strictly to B=1 (3.00 ms, 202 GB/s) and keeping nr=1, warps=4 on M=2..4 hoisted Q4_K/Q6_K linear/GLU (<= 36 GPRs vs nr=2 M=8 76 GPRs > 64 cliff) avoids both epilogue-barrier saturation and register-file spill."
+    },
+    {
+      "id": "SHANNON-ROUTER-TRINORM-ALIASED-DST-48",
+      "category": "router-trinorm-superstage-anti-aliasing",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "Fusing ROUTER_TOPK + pre_ffw_norm_2 + ffn_norm into mg_router_tri_norm_b without checking dst1 != dst2 and disjointness from (src, ids, tw) would overwrite MoE and dense pre-norm outputs into the same scratch buffer; enforcing strict anti-aliasing and shared (src, H, eps) in superstage-fusion-bank-discover! safely collapses 3 ops into 1 norm + proj + sel, saving 2 GPU dispatches and 4 barriers per parallel-MoE layer."
+    },
+    {
+      "id": "SHANNON-ROI-CANARY-STASH-AND-WAKEUP-49",
+      "category": "dflash-roi-entropy-drop-wakeup-and-warm-clean-ewma",
+      "theorem": "shannon_syntax_safe_veto_wakeup_l2_floor_and_clean_uma_sound",
+      "description": "Observed directly on live Gemma-4-26B HTTP SSE chat_bench: (1) cold shader compiles inside load-safetensors! poisoned clean-diff-ms-ewma so post-sleep canary probes flushing 16..64 stashed tokens reported ms=12.44..31.09 instead of ~5.2 ms, causing a self-fulfilling canary failure spiral (roi-skip-rem -> 64); (2) dflash-engine-roi-admit? lacked dflash-entropy-drop-wakeup?, sleeping through entire low-entropy code blocks (H=0.19b, decode capped at 33.5 tok/s). Restricting clean-diff-ms-ewma updates strictly to warm tape hits (hit && !had-pend?), seeding clean-diff-ms-ewma via one warm prime pass, and wiring dflash-entropy-drop-wakeup? into dflash-engine-roi-admit? preserves zero-regret backoff on sustained high-entropy prose while instantly re-engaging DFlash on prose-to-code phase transitions."
+    },
+    {
+      "id": "SHANNON-JENSEN-RATIO-BIAS-ROI-LOCKOUT-50",
+      "category": "renewal-reward-unbiased-speculative-roi-gate",
+      "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
+      "description": "By Jensen's Inequality (E[T/N] > E[T]/E[N] for any positive random N with Var(N) > 0), averaging per-wave ratios T_i / N_i overestimated speculative ms/tok by +50..70% (e.g. P(N=1)=1/4, P(N=5)=3/4, T=64ms yields true Renewal-Reward 16.0 ms/tok < 24.72 ms/tok threshold, but Jensen-biased E[T/N] = 25.6 ms/tok > 24.72 ms/tok!), causing dflash-engine-roi-observe! to lock out a +40% faster DFlash engine on live chat_bench (blk=22/227 waves, decode collapsed to 29.7 tok/s); replacing EWMA(T/N) with unbiased Renewal-Reward E[T]/E[N] (paired roi-time-ewma / roi-toks-ewma) plus a 2-wave canary eliminates false lockouts while strictly preserving zero-regret backoff on truly negative-ROI regimes."
     }
   ]
 }

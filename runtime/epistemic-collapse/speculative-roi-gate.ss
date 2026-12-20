@@ -28,11 +28,14 @@
   MtpSpeculativeRoiPolicy.
   OverramMtpSpeculativeRoiPolicy.
   DflashSpeculativeRoiPolicy.
+  InramDflashSpeculativeRoiPolicy.
   SuffixSpeculativeRoiPolicy.
   speculative-roi-policy-valid?
+  speculative-roi-gate-renewal-reward-cost
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
   speculative-roi-gate-reset!
+  speculative-roi-gate-arm-canary!
   speculative-roi-gate-admit?
   speculative-roi-gate-observe!
   speculative-roi-gate-in-cooldown?)
@@ -77,11 +80,26 @@
   min-backoff: 16
   max-backoff: 64)
 
+;; In-RAM Strided DFlash carries fixed per-wave orchestration overhead calibrated
+;; against steady-state B=1 (~1.12x wall tolerance) and short recovery probes (8..16).
+(.def InramDflashSpeculativeRoiPolicy.
+  min-obs:     4
+  margin-bp:   11200
+  min-backoff: 8
+  max-backoff: 16)
+
 (.def SuffixSpeculativeRoiPolicy.
   min-obs:     4
   margin-bp:   10300
   min-backoff: 16
   max-backoff: 64)
+
+;; Unbiased Renewal-Reward cost per accepted token (`E[T] / E[N]`):
+;; refutes Jensen-biased `E[T/N] > E[T]/E[N]` on variable-length speculative waves.
+(def (speculative-roi-gate-renewal-reward-cost
+       (sum-time : :flonum)
+       (sum-toks : :flonum)) => :flonum
+  (fl/ (flmax 1e-3 sum-time) (flmax 1.0 sum-toks)))
 
 ;; mode: 0 = active, 1 = canary, 2 = probation
 (defstruct speculative-roi-gate
@@ -90,6 +108,8 @@
    (min-backoff : :fixnum)
    (max-backoff : :fixnum)
    (eff-us      : :flonum)
+   (time-ewma   : :flonum)
+   (toks-ewma   : :flonum)
    (obs-cnt     : :fixnum)
    (skip-rem    : :fixnum)
    (backoff-cur : :fixnum)
@@ -110,16 +130,25 @@
          (e-hi (if ok? hi 64)))
     (make-speculative-roi-gate
       e-mo (fl/ (exact->inexact e-bp) 10000.0) e-lo e-hi
-      0.0 0 0 e-lo 0 0)))
+      0.0 0.0 0.0 0 0 e-lo 0 0)))
 
 (def (speculative-roi-gate-reset! (g : speculative-roi-gate)) => :void
   (using (s g :- speculative-roi-gate)
     (set! s.eff-us 0.0)
+    (set! s.time-ewma 0.0)
+    (set! s.toks-ewma 0.0)
     (set! s.obs-cnt 0)
     (set! s.skip-rem 0)
     (set! s.backoff-cur s.min-backoff)
     (set! s.roi-skips 0)
     (set! s.mode 0))
+  (void))
+
+;; Wake an in-cooldown gate into a guarded canary probe on a detected entropy-drop phase shift.
+(def (speculative-roi-gate-arm-canary! (g : speculative-roi-gate)) => :void
+  (using (s g :- speculative-roi-gate)
+    (set! s.skip-rem 0)
+    (set! s.mode 1))
   (void))
 
 (def (speculative-roi-gate-in-cooldown? (g : speculative-roi-gate)) => :boolean
@@ -156,12 +185,13 @@
        (calibrated? : :boolean := #t)) => :void
   (using (s g :- speculative-roi-gate)
     (when (and (not cold-tape?) calibrated? (fl> base-b1-t 0.0) (fx> n-acc 0))
-      (let* ((raw-obs (if admitted?
-                        (fl/ (flmax 1e-3 (fl+ (flmax 0.0 draft-t)
-                                              (fl+ (flmax 0.0 verify-t) (flmax 0.0 extra-t))))
-                             (exact->inexact n-acc))
+      (let* ((w-toks  (if admitted? (exact->inexact n-acc) 1.0))
+             (raw-t   (if admitted?
+                        (flmax 1e-3 (fl+ (flmax 0.0 draft-t)
+                                         (fl+ (flmax 0.0 verify-t) (flmax 0.0 extra-t))))
                         (fl+ (flmax 0.0 draft-t) base-b1-t)))
-             (obs     (flmin raw-obs (fl* 3.0 base-b1-t)))
+             (w-time  (flmin raw-t (fl* (fl* 3.0 base-b1-t) w-toks)))
+             (obs     (speculative-roi-gate-renewal-reward-cost w-time w-toks))
              (thr     (fl* s.margin-mult base-b1-t)))
         (cond
           ;; Canary probe (`mode = 1`): positive enters 1-wave probation (`mode = 2`);
@@ -169,6 +199,8 @@
           ((fx= s.mode 1)
            (if (fl<= obs thr)
              (begin
+               (set! s.time-ewma w-time)
+               (set! s.toks-ewma w-toks)
                (set! s.eff-us obs)
                (set! s.obs-cnt 1)
                (set! s.skip-rem 0)
@@ -181,8 +213,12 @@
           ;; or immediately rejects a 1-wave fluke back into cooldown without burning `min-obs` waves.
           ((fx= s.mode 2)
            (if (fl<= obs thr)
-             (begin
-               (set! s.eff-us (if (fx= s.obs-cnt 0) obs (fl+ (fl* 0.75 s.eff-us) (fl* 0.25 obs))))
+             (let* ((t1 (if (fx= s.obs-cnt 0) w-time (fl+ (fl* 0.75 s.time-ewma) (fl* 0.25 w-time))))
+                    (n1 (if (fx= s.obs-cnt 0) w-toks (fl+ (fl* 0.75 s.toks-ewma) (fl* 0.25 w-toks))))
+                    (e1 (speculative-roi-gate-renewal-reward-cost t1 n1)))
+               (set! s.time-ewma t1)
+               (set! s.toks-ewma n1)
+               (set! s.eff-us e1)
                (set! s.obs-cnt (fx+ s.obs-cnt 1))
                (set! s.backoff-cur s.min-backoff)
                (set! s.skip-rem 0)
@@ -190,10 +226,15 @@
              (begin
                (set! s.skip-rem s.backoff-cur)
                (set! s.mode 0))))
-          ;; Active mode (`mode = 0`): EWMA tracking with `min-obs` warm calibration floor.
+          ;; Active mode (`mode = 0`): unbiased Renewal-Reward `E[T]/E[N]` via paired EWMAs
+          ;; `(time-ewma, toks-ewma)` with `min-obs` warm calibration floor.
           (else
-           (let ((cnt1 (fx+ s.obs-cnt 1))
-                 (eff1 (if (fx= s.obs-cnt 0) obs (fl+ (fl* 0.75 s.eff-us) (fl* 0.25 obs)))))
+           (let* ((cnt1 (fx+ s.obs-cnt 1))
+                  (t1   (if (fx= s.obs-cnt 0) w-time (fl+ (fl* 0.75 s.time-ewma) (fl* 0.25 w-time))))
+                  (n1   (if (fx= s.obs-cnt 0) w-toks (fl+ (fl* 0.75 s.toks-ewma) (fl* 0.25 w-toks))))
+                  (eff1 (speculative-roi-gate-renewal-reward-cost t1 n1)))
+             (set! s.time-ewma t1)
+             (set! s.toks-ewma n1)
              (set! s.eff-us eff1)
              (set! s.obs-cnt cnt1)
              (when (and (fx>= cnt1 s.min-obs) (fl> eff1 thr))

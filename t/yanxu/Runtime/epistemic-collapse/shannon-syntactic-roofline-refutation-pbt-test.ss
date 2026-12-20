@@ -35,9 +35,13 @@
                  emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
                  emit-paired-k-verify-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
+                 emit-zero-shift-hoisted-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles
+                 emit-superstage-norm-merge-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-lang/objects all-tile-lowerings)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
-                 spec-qmm-plan set-prefill-audit-exact!)
+                 spec-qmm-plan spec-glu-plan spec-lmhead-q6k-plan set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
                  create-kont-fiber-scheduler actor-exec-run-fiber! actor-exec-fiber-scheduler-suspended-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
@@ -572,4 +576,50 @@
                     (check (fl<= e4 e8) => #t)))
                 '(0.8 1.5 2.176 3.5)))
             '(0.9 1.8 2.810 4.0)))
-        '(0.7 1.4 1.941 3.0)))))
+        '(0.7 1.4 1.941 3.0)))
+
+    (test-case "Section 18: multi-batch zero-shift hoisted superblock GEMV & 0-ULP router tri-norm fusion"
+      ;; 1. All 5 hardware backends emit all 24+ zero-shift hoisted tiles including Q4_K M=1..4 & Q6_K M=1..2
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-zero-shift-hoisted-tiles-ast L)))
+            (check (fx>= (length ast) 24) => #t)))
+        (all-tile-lowerings))
+      ;; 2. Physics tile solver selects zero-barrier hoisted zshift on Q4_K B=1..4 (Q/K/GLU),
+      ;;    Q6_K linear B=1..2, Q6_K LM-Head B=1 (3.00ms 202 GB/s), and BN=64 pk_v8_f16 LM-Head
+      ;;    on B=2..8 (refuting bn=4 multi-batch LM-Head epilogue barrier bloat & scalar spec_m2)!
+      (for-each
+        (lambda (B)
+          (let ((pq (spec-qmm-plan 12 B #t 4096 2816))
+                (pk (spec-qmm-plan 12 B #t 2048 2816))
+                (pg (spec-glu-plan 12 B #t 2112 2816)))
+            (check (and (pair? pq) (string-prefix? "mg_qmm_zshift_q4_k_m" (car pq))) => #t)
+            (check (and (pair? pk) (string-prefix? "mg_qmm_zshift_q4_k_m" (car pk))) => #t)
+            (check (and (pair? pg) (string-prefix? "mg_glu_zshift_q4_k_m" (car pg))) => #t)))
+        '(1 2 4))
+      (for-each
+        (lambda (B)
+          (let ((pv (spec-qmm-plan 14 B #t 2048 2816)))
+            (check (and (pair? pv) (string-prefix? "mg_qmm_zshift_q6_k_m" (car pv))) => #t)))
+        '(1 2))
+      (let ((lm1 (spec-lmhead-q6k-plan 14 1 #t 262144 2816)))
+        (check (and (pair? lm1) (string=? (car lm1) "mg_lmhead_zshift_q6_k_m1")) => #t))
+      (for-each
+        (lambda (B)
+          (let ((lmb (spec-lmhead-q6k-plan 14 B #t 262144 2816)))
+            (check (and (pair? lmb) (string=? (car lmb) "mg_lmhead_pk_v8_f16_q6_k")) => #t)))
+        '(2 4 6 8))
+      ;; 3. Router tri-norm superstage kernel emitted cleanly alongside dual-norm and rmsnorm-merge
+      (let* ((ast (emit-superstage-norm-merge-tiles-ast))
+             (nms (map cadr ast)))
+        (check (and (memq 'mg_router_tri_norm_b nms) #t) => #t)
+        (check (and (memq 'mg_router_dual_norm_b nms) #t) => #t)
+        (check (and (memq 'mg_rmsnorm_merge_norm_scale_b nms) #t) => #t))
+      ;; 4. Renewal-Reward Theorem refutes Jensen-biased `E[T/N]` ROI lockout:
+      ;;    P(N=1)=1/4, P(N=5)=3/4, T=64ms -> true Renewal-Reward `16.0 ms/tok < 24.72`,
+      ;;    whereas Jensen-biased `E[T/N] = 25.6 > 24.72`!
+      (let ((rr-ms (dflash-renewal-reward-ms-per-tok (* 4.0 64.0) (+ 1.0 5.0 5.0 5.0)))
+            (jn-ms (/ (+ (/ 64.0 1.0) (/ 64.0 5.0) (/ 64.0 5.0) (/ 64.0 5.0)) 4.0)))
+        (check (fl< rr-ms 24.72) => #t)
+        (check (fl> jn-ms 24.72) => #t)
+        (check (fl< rr-ms jn-ms) => #t)))))

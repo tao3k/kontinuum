@@ -244,7 +244,8 @@
   (let ((bank (superstage-fusion-bank-discover! tenc)))
     (if (or (fx> (superstage-fusion-bank-plan-gdn-conv-l2 bank) 0)
             (fx> (superstage-fusion-bank-plan-rmsnorm-merge bank) 0)
-            (fx> (superstage-fusion-bank-plan-router-dual bank) 0))
+            (fx> (superstage-fusion-bank-plan-router-dual bank) 0)
+            (fx> (superstage-fusion-bank-plan-router-tri bank) 0))
       (begin
         (c4-rewriter-stack-set-superstage! stack tenc bank)
         bank)

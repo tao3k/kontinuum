@@ -34,6 +34,7 @@
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context! dflash-engine-rollback-ctx! dflash-engine-veto-periodic-loop!
         dflash-engine-sample-tap-hamming-dist! dflash-engine-propose-block! dflash-engine-propose-tree! dflash-engine-commit-wave!
         dflash-engine-roi-admit? dflash-engine-roi-observe! dflash-engine-reset-roi-gate!
+        dflash-renewal-reward-ms-per-tok
         dflash-warm-splitk-ctx
         dflash-clean-obs-update-admissible?
         dflash-attn-regime-bucket
@@ -253,6 +254,7 @@
    (pending-ground-tk : :fixnum)
    (clean-diff-ms-ewma : :flonum)
    (roi-gate : speculative-roi-gate)
+   (roi-backoff-h-mbits : :fixnum)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -352,7 +354,9 @@
                 (%dflash-inram-strided? prog)
                 0.0 0.0 0.0 1.0 0 1 0 0
                 (make-f32vector 64 0.0) (make-f32vector 64 0.0) (make-u8vector 64 0) #f 0 0 0 0 0 0 -1 -1 0.0
-                (make-speculative-roi-gate-from-policy DflashSpeculativeRoiPolicy.)
+                (make-speculative-roi-gate-from-policy
+                  (if (%dflash-inram-strided? prog) InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))
+                0
                 (make-hash-table)))))))))
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -538,6 +542,8 @@
                                 (set! e.ctx-len wctx)
                                 (%dflash-run-block-diffusion! eng 0))
                               ;; Warm tape-cache hit pass (`hit = #t`, `had-pend? = #f`) seeds true `clean-diff-ms-ewma`
+                              ;; so post-sleep canary probes never inherit cold shader compile latency.
+                              (set! e.ctx-len 1)
                               (set! e.clean-diff-ms-ewma 0.0)
                               (%dflash-run-block-diffusion! eng 0))
                             (lambda () (set! e.ctx-len 0))))
@@ -1004,7 +1010,7 @@
                                     (set! e.clean-diff-ms-ewma nxt)
                                     nxt)
                                   prev-cl))
-                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms (or had-pend? jitter?))))
+                     (dt-ms     (dflash-marginal-obs-ms waited-ms clean-ms (or had-pend? jitter? (not hit)))))
                 (set! e.last-draft-ms dt-ms) (set! e.total-blocks (fx+ e.total-blocks 1)) dt-ms))))))))
 
 (def (dflash-engine-propose-block! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (max-j : :fixnum) (force-unthrottled? : :boolean := #f)) => :fixnum
@@ -1073,12 +1079,19 @@
               (f64vector-set! e.tau-b8-by-cert idx m8)))))))
   (void))
 
-;; Unified POO-parameterized zero-regret online DFlash ms/tok ROI gate
-;; (`UnifiedSpeculativeRoiGateSafety`): demand-driven admission + full
-;; `(draft + verify + extra) / n_acc` accounting + 1-wave probation fluke rejection.
+;; Unbiased Renewal-Reward realized cost per token (`E[T] / E[N]`):
+;; single source of truth delegating to `speculative-roi-gate-renewal-reward-cost`.
+(def (dflash-renewal-reward-ms-per-tok (sum-time-ms : :flonum) (sum-toks : :flonum)) => :flonum
+  (speculative-roi-gate-renewal-reward-cost (flmax 0.5 sum-time-ms) sum-toks))
+
+;; Unified POO-parameterized zero-regret online DFlash Renewal-Reward ROI gate
+;; (`UnifiedSpeculativeRoiGateSafety` + Jensen's Inequality Refutation):
+;; demand-driven admission + unbiased `E[T]/E[N]` accounting + Shannon entropy-drop
+;; phase-transition wakeup + 1-wave probation fluke rejection.
 (def (dflash-engine-reset-roi-gate! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
     (speculative-roi-gate-reset! e.roi-gate)
+    (set! e.roi-backoff-h-mbits 0)
     (when (fx= e.veto-cooldown-rem 0)
       (set! e.cooldown-rem 0)
       (set! e.consec-blocks 0)
@@ -1088,6 +1101,13 @@
 
 (def (dflash-engine-roi-admit? (eng : dflash-block-engine)) => :boolean
   (using (e eng :- dflash-block-engine)
+    (when (speculative-roi-gate-in-cooldown? e.roi-gate)
+      (let* ((ir?    (%dflash-inram-strided? e.prog))
+             (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
+             (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
+        (when (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem (speculative-roi-gate-skip-rem e.roi-gate) lh-ok? lh-mb e.roi-backoff-h-mbits)
+          (speculative-roi-gate-arm-canary! e.roi-gate)
+          (set! e.roi-backoff-h-mbits 0))))
     (speculative-roi-gate-admit? e.roi-gate #t)))
 
 (def (dflash-engine-roi-observe!
@@ -1101,8 +1121,14 @@
   (using (e eng :- dflash-block-engine)
     (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
       (when (fl> t1-ms 1.0)
-        (speculative-roi-gate-observe!
-          e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t))))
+        (let ((was-cd? (speculative-roi-gate-in-cooldown? e.roi-gate)))
+          (speculative-roi-gate-observe!
+            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t)
+          (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? e.roi-gate))
+            (set! e.roi-backoff-h-mbits
+              (if (entropy-tree-governor-live-h-valid? e.governor)
+                (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0)))
+                0)))))))
   (void))
 
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
@@ -1223,7 +1249,8 @@
           (f64vector-set! e.tau-b4-by-cert k (dflash-init-tau-for-cert ir? k 4))
           (f64vector-set! e.tau-b8-by-cert k (dflash-init-tau-for-cert ir? k 8)))))
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
-    (speculative-roi-gate-reset! e.roi-gate)) (void))
+    (speculative-roi-gate-reset! e.roi-gate)
+    (set! e.roi-backoff-h-mbits 0)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)
