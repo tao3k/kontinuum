@@ -31,6 +31,9 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
+        :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
+        (rename-in :tao3k/kontinuum/runtime/residency/features/silence-warm/interface
+                   (Feature SilenceWarmFeature))
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
                  emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-verify-tiles
@@ -622,4 +625,67 @@
             (jn-ms (/ (+ (/ 64.0 1.0) (/ 64.0 5.0) (/ 64.0 5.0) (/ 64.0 5.0)) 4.0)))
         (check (fl< rr-ms 24.72) => #t)
         (check (fl> jn-ms 24.72) => #t)
-        (check (fl< rr-ms jn-ms) => #t)))))
+        (check (fl< rr-ms jn-ms) => #t)))
+
+    (test-case "Section 19: decoupled Silence Background Warm Yuanxu Feature, single-flight coalescing & adaptive prime"
+      ;; 1. Canonical Yuanxu Feature triad mounted into FullRtWorkerFeatures. & IdwrRuntimeModuleGraph.
+      (check (full-rt-feature-enabled? 'silence-warm) => #t)
+      (let ((plan (resolve-idwr-runtime-module-plan inram-strided?: #t oopp-enabled?: #f avail-ram-mib: 14000 routed-full-mib: 18000 uma-ceiling-mib: 32768)))
+        (check (idwr-plan-silence-warm-enabled? plan) => #t)
+        (check (idwr-plan-silence-boot-autowarm? plan) => #t)
+        (check (idwr-plan-silence-yield-on-live-turn? plan) => #t)
+        (check (idwr-plan-silence-resume-after-turn? plan) => #t)
+        ;; Adaptive lossless warm-prime refutes hardcoded `pb = 64` (<= 16 even with ample RAM, <= 8 under tight 35B UMA!)
+        (check (fx<= (idwr-plan-effective-warm-prime-batch plan) 16) => #t)
+        (check (fx< (idwr-plan-effective-warm-prime-batch plan) 64) => #t))
+      (check (fx<= (silence-warm-lossless-prime-batch #t 8 2000 10000 18000 32768) 16) => #t)
+      (check (fx<= (silence-warm-lossless-prime-batch #t 8 10000 24000 8000 32768) 16) => #t)
+      ;; 2. Silence Latency Overlap law: 0 ms perceived wait when boot+warm <= user think-time
+      (check (silence-warm-perceived-wait-ms 2500 5500 10000) => 0)
+      (check (silence-warm-perceived-wait-ms 2500 5500 3000) => 5000)
+      (check (fx< (silence-warm-perceived-wait-ms 2500 5500 3000) (+ 2500 5500)) => #t)
+      ;; 3. Single-flight coalescing & Phase-2 preemption liveness predicates
+      (check (silence-warm-request-action +silence-warm-phase-core+ 1 1 #t) => 'coalesce-async)
+      (check (silence-warm-request-action +silence-warm-phase-core+ 1 1 #f) => 'coalesce-wait)
+      (check (silence-warm-request-action +silence-warm-phase-aux+ 1 1 #t) => 'coalesce-async)
+      (check (silence-warm-request-action +silence-warm-phase-aux+ 1 1 #f) => 'coalesce-wait)
+      (check (silence-warm-request-action +silence-warm-phase-ready+ 1 1 #f) => 'hit-ready)
+      (check (silence-warm-request-action +silence-warm-phase-ready+ 2 1 #f) => 'start-warm)
+      (check (silence-warm-phase-should-yield? +silence-warm-phase-aux+ 1) => #t)
+      (check (silence-warm-phase-should-yield? +silence-warm-phase-core+ 1) => #f)
+      (check (silence-warm-phase-should-yield? +silence-warm-phase-aux+ 0) => #f)
+      (check (silence-warm-post-turn-resume-admissible? +silence-warm-phase-yielded+ 0 0) => #t)
+      (check (silence-warm-post-turn-resume-admissible? +silence-warm-phase-yielded+ 1 0) => #f)
+      (check (silence-warm-post-turn-resume-admissible? +silence-warm-phase-yielded+ 0 1) => #f)
+      (check (silence-warm-post-turn-resume-admissible? +silence-warm-phase-ready+ 0 0) => #f)
+      ;; 4. Live silence-warm-controller state machine: single-flight, live preemption, post-turn resume, slot switch
+      (let ((ctl (create-silence-warm-controller))
+            (runs 0))
+        (let-values (((act1 res1)
+                      (silence-warm-dispatch! ctl 1 #f
+                        (lambda ()
+                          (set! runs (fx+ runs 1))
+                          (silence-warm-mark-aux-phase! ctl)
+                          (silence-warm-enter-live-turn! ctl)
+                          (let ((y? (silence-warm-should-yield-now? ctl)))
+                            (silence-warm-leave-live-turn! ctl)
+                            (silence-warm-finish-phase! ctl y?)))
+                        (lambda (ph) ph))))
+          (check act1 => 'start-warm)
+          (check res1 => +silence-warm-phase-yielded+)
+          (check runs => 1)
+          (check (silence-warm-controller-phase ctl) => +silence-warm-phase-yielded+))
+        ;; Quiescent post-turn resume closes yielded -> ready cleanly
+        (check (silence-warm-close-post-turn-resume! ctl 1 0 0) => #t)
+        (check (silence-warm-controller-phase ctl) => +silence-warm-phase-ready+)
+        ;; Subsequent warm on same slot hits ready in O(1) without re-running!
+        (let-values (((act2 res2)
+                      (silence-warm-dispatch! ctl 1 #f
+                        (lambda () (set! runs (fx+ runs 1)) +silence-warm-phase-ready+)
+                        (lambda (ph) ph))))
+          (check act2 => 'hit-ready)
+          (check res2 => +silence-warm-phase-ready+)
+          (check runs => 1))
+        ;; Slot switch resets phase to idle
+        (silence-warm-on-slot-switch! ctl 2)
+        (check (silence-warm-controller-phase ctl) => +silence-warm-phase-idle+)))))

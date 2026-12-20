@@ -1,0 +1,238 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
+;;;
+;;; Transport-Agnostic SRFI-230 Preemptible Single-Flight Silence Warm-Up Engine
+;;; (`shannon_silence_background_warm_preemption_and_coalescing_sound`).
+;;;
+;;; Strictly pure runtime lifecycle feature: ZERO TCP/HTTP/RPC wire framing,
+;;; ZERO hardcoded model names, ZERO hardcoded machine constants.
+;;;
+;;; Phases:
+;;;   0 (`idle`)         - slot not warmed
+;;;   1 (`warming-core`) - non-preemptible single-flight core open + fast backend
+;;;   2 (`warming-aux`)  - cooperatively preemptible optional pre-warm (tapes/dflash/prime)
+;;;   3 (`yielded`)      - Phase 1 ready & clean at pos=0, Phase 2 yielded to live user turn
+;;;   4 (`ready`)        - Phase 1 + Phase 2 complete & clean at pos=0
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/sync/atomic
+        :std/sync/completion
+        (only-in :tao3k/kontinuum/std/ops/completion-gate
+                 make-completion-fifo-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
+                 host-thread-spawn/name))
+
+(export
+  +silence-warm-phase-idle+
+  +silence-warm-phase-core+
+  +silence-warm-phase-aux+
+  +silence-warm-phase-yielded+
+  +silence-warm-phase-ready+
+  silence-warm-phase-should-yield?
+  silence-warm-request-action
+  silence-warm-perceived-wait-ms
+  silence-warm-post-turn-resume-admissible?
+  (struct-out silence-warm-controller)
+  create-silence-warm-controller
+  silence-warm-controller-phase
+  silence-warm-controller-slot
+  silence-warm-controller-live-waiters
+  silence-warm-enter-live-turn!
+  silence-warm-leave-live-turn!
+  silence-warm-on-slot-switch!
+  silence-warm-should-yield-now?
+  silence-warm-mark-aux-phase!
+  silence-warm-finish-phase!
+  silence-warm-close-post-turn-resume!
+  silence-warm-dispatch!)
+
+(def +silence-warm-phase-idle+    0)
+(def +silence-warm-phase-core+    1)
+(def +silence-warm-phase-aux+     2)
+(def +silence-warm-phase-yielded+ 3)
+(def +silence-warm-phase-ready+   4)
+
+;; Pure Lean-bound preemption predicate: Phase 2 optional warm MUST yield
+;; immediately whenever any live user turn is waiting.
+(def (silence-warm-phase-should-yield? (phase : :fixnum) (live-turn-waiters : :fixnum)) => :boolean
+  (and (fx= phase +silence-warm-phase-aux+) (fx> live-turn-waiters 0)))
+
+;; Pure Lean-bound single-flight admission decision:
+;; guarantees zero duplicate GPU loads/allocations when boot auto-warm and client
+;; `/v1/models/warm` overlap on the same slot.
+(def (silence-warm-request-action
+       (current-phase : :fixnum)
+       (target-slot : :fixnum)
+       (active-slot : :fixnum)
+       (async? : :boolean)) => :symbol
+  (cond
+    ((and (fx= active-slot target-slot) (fx= current-phase +silence-warm-phase-ready+))
+     'hit-ready)
+    ((and (fx= active-slot target-slot)
+          (or (fx= current-phase +silence-warm-phase-core+)
+              (fx= current-phase +silence-warm-phase-aux+)))
+     (if async? 'coalesce-async 'coalesce-wait))
+    (else 'start-warm)))
+
+;; Pure Lean-bound Silence Latency Overlap law:
+;; user-perceived wait collapses to `0 ms` whenever boot + warm completes within think-time.
+(def (silence-warm-perceived-wait-ms
+       (boot-ms : :fixnum)
+       (warm-ms : :fixnum)
+       (user-think-ms : :fixnum)) => :fixnum
+  (fxmax 0 (fx- (fx+ (fxmax 0 boot-ms) (fxmax 0 warm-ms)) (fxmax 0 user-think-ms))))
+
+;; Pure Lean-bound post-turn quiescent resume guard:
+;; ONLY resumes yielded Phase-2 warm once active turns and live waiters are both 0.
+(def (silence-warm-post-turn-resume-admissible?
+       (phase : :fixnum)
+       (active-turns : :fixnum)
+       (live-turn-waiters : :fixnum)) => :boolean
+  (and (fx= phase +silence-warm-phase-yielded+)
+       (fx= active-turns 0)
+       (fx= live-turn-waiters 0)))
+
+;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
+(defstruct silence-warm-controller
+  (coord-gate
+   phase-box
+   slot-box
+   live-waiters-box
+   done-comp-box
+   result-box
+   error-box)
+  final: #t)
+
+(def (create-silence-warm-controller) => silence-warm-controller
+  (make-silence-warm-controller
+    (make-completion-fifo-gate 'silence-warm-coord)
+    (make-atomic-fxbox +silence-warm-phase-idle+)
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (make-atomic-box #f)
+    (make-atomic-box #f)
+    (make-atomic-box #f)))
+
+(def (silence-warm-controller-phase (c : silence-warm-controller)) => :fixnum
+  (using (s c :- silence-warm-controller)
+    (atomic-fxbox-ref s.phase-box (memory-order acquire))))
+
+(def (silence-warm-controller-slot (c : silence-warm-controller)) => :fixnum
+  (using (s c :- silence-warm-controller)
+    (atomic-fxbox-ref s.slot-box (memory-order acquire))))
+
+(def (silence-warm-controller-live-waiters (c : silence-warm-controller)) => :fixnum
+  (using (s c :- silence-warm-controller)
+    (atomic-fxbox-ref s.live-waiters-box (memory-order acquire))))
+
+(def (silence-warm-enter-live-turn! (c : silence-warm-controller)) => :fixnum
+  (using (s c :- silence-warm-controller)
+    (fx+ (atomic-fxbox-fetch-add! s.live-waiters-box 1 (memory-order acquire-release)) 1)))
+
+(def (silence-warm-leave-live-turn! (c : silence-warm-controller)) => :fixnum
+  (using (s c :- silence-warm-controller)
+    (fxmax 0 (fx- (atomic-fxbox-fetch-sub! s.live-waiters-box 1 (memory-order acquire-release)) 1))))
+
+(def (silence-warm-on-slot-switch! (c : silence-warm-controller) (slot : :fixnum)) => :void
+  (using (s c :- silence-warm-controller)
+    (when (not (fx= (atomic-fxbox-ref s.slot-box (memory-order acquire)) slot))
+      (atomic-fxbox-set! s.phase-box +silence-warm-phase-idle+ (memory-order release))))
+  (void))
+
+(def (silence-warm-should-yield-now? (c : silence-warm-controller)) => :boolean
+  (silence-warm-phase-should-yield?
+    +silence-warm-phase-aux+
+    (silence-warm-controller-live-waiters c)))
+
+(def (silence-warm-mark-aux-phase! (c : silence-warm-controller)) => :void
+  (using (s c :- silence-warm-controller)
+    (atomic-fxbox-set! s.phase-box +silence-warm-phase-aux+ (memory-order release)))
+  (void))
+
+(def (silence-warm-finish-phase! (c : silence-warm-controller) (yielded? : :boolean)) => :fixnum
+  (let ((ph (if yielded? +silence-warm-phase-yielded+ +silence-warm-phase-ready+)))
+    (using (s c :- silence-warm-controller)
+      (atomic-fxbox-set! s.phase-box ph (memory-order release)))
+    ph))
+
+(def (silence-warm-close-post-turn-resume!
+       (c : silence-warm-controller)
+       (slot : :fixnum)
+       (active-turns : :fixnum)
+       (other-live-waiters : :fixnum)) => :boolean
+  (using (s c :- silence-warm-controller)
+    (if (and (fx= (atomic-fxbox-ref s.slot-box (memory-order acquire)) slot)
+             (silence-warm-post-turn-resume-admissible?
+               (atomic-fxbox-ref s.phase-box (memory-order acquire))
+               active-turns
+               other-live-waiters))
+      (begin
+        (atomic-fxbox-set! s.phase-box +silence-warm-phase-ready+ (memory-order release))
+        #t)
+      #f)))
+
+;; Single-flight Silence Warm dispatcher:
+;;   - `run-phases-thunk`: `(lambda () -> result-val)` executing Phase 1 -> yield -> Phase 2
+;;   - `immediate-val-fn`: `(lambda (phase) -> result-val)` producing instant reply for
+;;                         `'hit-ready` / `'coalesce-async` / newly-spawned async warm.
+;; Returns `(values action result-val)` with strict single-flight coalescing and
+;; exception propagation to synchronous waiters.
+(def (silence-warm-dispatch!
+       (c : silence-warm-controller)
+       (slot : :fixnum)
+       (async? : :boolean)
+       run-phases-thunk
+       immediate-val-fn)
+  (using (s c :- silence-warm-controller)
+    (let-values (((action cur-phase wait-comp my-comp)
+                  (with-completion-fifo-gate s.coord-gate
+                    (let* ((ph  (atomic-fxbox-ref s.phase-box (memory-order acquire)))
+                           (ws  (atomic-fxbox-ref s.slot-box (memory-order acquire)))
+                           (act (silence-warm-request-action ph slot ws async?)))
+                      (case act
+                        ((hit-ready)      (values 'hit-ready ph #f #f))
+                        ((coalesce-async) (values 'coalesce-async ph #f #f))
+                        ((coalesce-wait)  (values 'coalesce-wait ph (atomic-box-ref s.done-comp-box (memory-order acquire)) #f))
+                        (else
+                         (let ((nc (make-completion 'silence-warm-done)))
+                           (atomic-fxbox-set! s.slot-box slot (memory-order release))
+                           (atomic-fxbox-set! s.phase-box +silence-warm-phase-core+ (memory-order release))
+                           (atomic-box-set! s.done-comp-box nc (memory-order release))
+                           (atomic-box-set! s.error-box #f (memory-order release))
+                           (values 'start-warm +silence-warm-phase-core+ #f nc))))))))
+      (case action
+        ((hit-ready)
+         (values 'hit-ready (immediate-val-fn +silence-warm-phase-ready+)))
+        ((coalesce-async)
+         (values 'coalesce-async (immediate-val-fn cur-phase)))
+        ((coalesce-wait)
+         (when wait-comp (completion-wait! wait-comp))
+         (let ((err (atomic-box-ref s.error-box (memory-order acquire))))
+           (when err (raise err)))
+         (values 'coalesce-wait
+                 (or (atomic-box-ref s.result-box (memory-order acquire))
+                     (immediate-val-fn (atomic-fxbox-ref s.phase-box (memory-order acquire))))))
+        (else
+         (let ((runner
+                 (lambda ()
+                   (try
+                     (with-catch
+                       (lambda (e)
+                         (atomic-box-set! s.error-box e (memory-order release))
+                         (atomic-fxbox-set! s.phase-box +silence-warm-phase-idle+ (memory-order release))
+                         (unless async? (raise e)))
+                       (lambda ()
+                         (let ((res (run-phases-thunk)))
+                           (atomic-box-set! s.result-box res (memory-order release))
+                           res)))
+                     (finally
+                       (when my-comp (completion-try-post! my-comp #t)))))))
+           (if async?
+             (begin
+               (host-thread-spawn/name 'silence-bg-warm runner)
+               (values 'start-warm (immediate-val-fn +silence-warm-phase-core+)))
+             (values 'start-warm (runner)))))))))

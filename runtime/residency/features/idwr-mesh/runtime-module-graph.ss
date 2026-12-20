@@ -39,6 +39,16 @@
                  create-bpat-wave-solver
                  bpat-wave-record-telemetry!
                  bpat-wave-solver-stats)
+        (only-in "../silence-warm/lifecycle.ss"
+                 +silence-warm-phase-idle+
+                 +silence-warm-phase-core+
+                 +silence-warm-phase-aux+
+                 +silence-warm-phase-yielded+
+                 +silence-warm-phase-ready+
+                 silence-warm-phase-should-yield?
+                 silence-warm-request-action
+                 silence-warm-perceived-wait-ms
+                 silence-warm-post-turn-resume-admissible?)
         :tao3k/kontinuum/std/protocols/syntax)
 
 (export
@@ -51,6 +61,20 @@
   +idwr-decoupled-mtp-kv-floor-mib+
   +idwr-oopp-tail-len+
   +idwr-cold-topology-options+
+  +silence-warm-phase-idle+
+  +silence-warm-phase-core+
+  +silence-warm-phase-aux+
+  +silence-warm-phase-yielded+
+  +silence-warm-phase-ready+
+  silence-warm-phase-should-yield?
+  silence-warm-request-action
+  silence-warm-perceived-wait-ms
+  silence-warm-post-turn-resume-admissible?
+  silence-warm-lossless-prime-batch
+  idwr-plan-silence-warm-enabled?
+  idwr-plan-silence-boot-autowarm?
+  idwr-plan-silence-yield-on-live-turn?
+  idwr-plan-silence-resume-after-turn?
   adaptive-ratio-mib
   adaptive-os-floor-mib
   adaptive-emuu-cap-mib
@@ -322,7 +346,18 @@
       ((not inram?) 4)
       ((or (fx< cbf-margin-mib hroom) (fx< avail-mib (fx+ routed-mib hroom))) (fxmax 4 min-gg))
       (oopp? (fxmax 320 min-gg))
-      (else  (fxmax 64 min-gg)))))
+      (else  (fxmin 16 (fxmax 8 min-gg))))))
+
+;; Pure adaptive lossless warm-prime batch (refutes hardcoded `pb = 64` SSD page-fault storms);
+;; Silence Warm phase state machine lives canonically in `runtime/residency/features/silence-warm/lifecycle.ss`.
+(def (silence-warm-lossless-prime-batch
+       (inram? : :boolean)
+       (min-gg : :fixnum)
+       (cbf-margin-mib : :fixnum)
+       (avail-mib : :fixnum)
+       (routed-mib : :fixnum)
+       (uma-mib : :fixnum := 0)) => :fixnum
+  (four-stratum-warm-prime-batch inram? #f min-gg cbf-margin-mib avail-mib routed-mib uma-mib))
 
 (def (oopp-compile-only-prewarm-required?
        (inram? : :boolean) (oopp? : :boolean)
@@ -817,7 +852,18 @@
                (and (fx= (:- (feature-module-plan-option p 'bpat-solver-plan-word-bits 0) :fixnum) 60)
                     (fx<= (:- (feature-module-plan-option p 'bpat-solver-max-observer-bps 10000) :fixnum) 900)
                     (and (feature-module-plan-option p 'bpat-solver-qsbr-tri-domain #f) #t)))
-            "bpat-wave-solver requires 60-bit tear-free atomic plan word, <= 900 bps observer budget, and tri-domain QSBR")))))))
+            "bpat-wave-solver requires 60-bit tear-free atomic plan word, <= 900 bps observer budget, and tri-domain QSBR")))
+
+      ;; 13. Silence Preemptible Background Warm-Up & Single-Flight Boot Coalescing
+      (make-feature-module-spec
+        'silence-background-warm #t '(four-stratum-ledger) '()
+        `((silence-boot-autowarm        ,+feature-opt-prio-default+ #t)
+          (silence-yield-on-live-turn   ,+feature-opt-prio-force+   #t)
+          (silence-resume-after-turn    ,+feature-opt-prio-default+ #t))
+        `((silence-yield-safety
+            ,(lambda (p)
+               (and (feature-module-plan-option p 'silence-yield-on-live-turn #f) #t))
+            "silence-background-warm must yield Phase-2 optional warm whenever a live user turn arrives")))))))
 
 (def (resolve-idwr-runtime-module-plan
        inram-strided?:    (inram? : :boolean := #f)
@@ -982,6 +1028,21 @@
 (def (idwr-plan-bpat-max-observer-bps (plan : feature-module-plan)) => :fixnum
   (:- (feature-module-plan-option plan 'bpat-solver-max-observer-bps 900) :fixnum))
 
+(def (idwr-plan-silence-warm-enabled? (plan : feature-module-plan)) => :boolean
+  (feature-module-plan-enabled? plan 'silence-background-warm))
+
+(def (idwr-plan-silence-boot-autowarm? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-boot-autowarm #t) #t)))
+
+(def (idwr-plan-silence-yield-on-live-turn? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-yield-on-live-turn #t) #t)))
+
+(def (idwr-plan-silence-resume-after-turn? (plan : feature-module-plan)) => :boolean
+  (and (idwr-plan-silence-warm-enabled? plan)
+       (and (feature-module-plan-option plan 'silence-resume-after-turn #t) #t)))
+
 ;; Process-scoped SRFI-230 BpatWaveSolver telemetry hub (zero-lock relaxed wave counters).
 (def *active-idwr-bpat-wave-solver* (create-bpat-wave-solver))
 
@@ -1029,7 +1090,11 @@
     (stratum2-staging-mib . ,(idwr-plan-staging-mib plan))
     (cbf-margin-mib . ,(idwr-plan-cbf-margin-mib plan))
     (bpat-wave-solver? . ,(idwr-plan-bpat-wave-solver? plan))
-    (bpat-max-observer-bps . ,(idwr-plan-bpat-max-observer-bps plan))))
+    (bpat-max-observer-bps . ,(idwr-plan-bpat-max-observer-bps plan))
+    (silence-background-warm? . ,(idwr-plan-silence-warm-enabled? plan))
+    (silence-boot-autowarm? . ,(idwr-plan-silence-boot-autowarm? plan))
+    (silence-yield-on-live-turn? . ,(idwr-plan-silence-yield-on-live-turn? plan))
+    (silence-resume-after-turn? . ,(idwr-plan-silence-resume-after-turn? plan))))
 
 (.def (IdwrRuntimeModuleGraph. self [])
   role:                   'nixos-declarative-idwr-module-graph
@@ -1061,5 +1126,9 @@
   cbf-margin-mib:         idwr-plan-cbf-margin-mib
   bpat-wave-solver?:      idwr-plan-bpat-wave-solver?
   bpat-max-observer-bps:  idwr-plan-bpat-max-observer-bps
+  silence-warm-enabled?:  idwr-plan-silence-warm-enabled?
+  silence-boot-autowarm?: idwr-plan-silence-boot-autowarm?
+  silence-yield-on-live-turn?: idwr-plan-silence-yield-on-live-turn?
+  silence-resume-after-turn?:  idwr-plan-silence-resume-after-turn?
   hot-reload-safe?:       idwr-plan-hot-reload-safe?
   plan->summary-alist:    idwr-plan->summary-alist)

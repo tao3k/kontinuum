@@ -163,6 +163,7 @@
 (def (%resolve-session-max-seq) => :fixnum (:- (%feat idwr-context-folding resolve-max-seq (%live-avail-ram-mb)) :fixnum))
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns (make-atomic-fxbox 0))
+(def %full-rt-silence-warm (%feat silence-warm make-controller))
 (def (full-rt-rpc-io-fault-count) => :fixnum (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
 (def (reset-full-rt-rpc-io-fault-count!) => :void (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release)) (void))
 
@@ -219,6 +220,7 @@
         (set! (full-rt-worker-ctx-rt st) new-rt)
         (set! (full-rt-worker-ctx-active-slot st) slot)
         (set! (full-rt-worker-ctx-backend st) #f)
+        (%feat silence-warm on-slot-switch! %full-rt-silence-warm slot)
         (atomic-box-set! (.@ host active-slot-box) slot)
         (atomic-box-update! (.@ host swap-cnt-box) (lambda (cur) (+ cur 1)))))))
 
@@ -357,87 +359,122 @@
         (set! (full-rt-worker-ctx-live-kv-rev st) '())
         (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
 
-;; Opcode 28 (`+op-idwr-full-warm+`): Serialized non-blocking slot pre-warm
-;; (loads mmap + staged libraries + model-present AMX PSOs under worker FIFO gate).
-(def (full-rt-worker-handle-warm! host st conn req seq close-moe-fn)
-  (with-catch
-    (lambda (e)
-      (display "[full-rt-worker] warm error: " (host-console-error-port)) (display-exception e (host-console-error-port))
-      (let* ((ebuf (string->utf8 (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
-             (elen (fxmin 1024 (u8vector-length ebuf))))
-        (%full-rt-rpc-step! "warm-error-reply" (lambda ()
-          (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 elen)) ebuf elen) (force-output conn)))))
-    (lambda ()
-      (let* ((slot (max 1 (%get-u32 req 4))) (entry (assv slot (.@ host profile-registry))))
-        (if (not entry)
-          (let* ((ebuf (string->utf8 (string-append "unknown worker slot=" (number->string slot) " (check KONTINUUM_MODELS_ROOT)"))))
-            (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 (u8vector-length ebuf))) ebuf (u8vector-length ebuf))
-            (force-output conn))
-          (let ((prefetch-gguf #f))
-            (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-              (let* ((t0       (%now-us))
-                     (gguf     (list-ref (cdr entry) 1))
-                     (strat    (resolve-decode-strategy "tree-spec"))
-                     (was-warm? (and (full-rt-worker-ctx-rt st)
-                                     (fx= (full-rt-worker-ctx-active-slot st) slot)
-                                     (full-rt-worker-ctx-backend st))))
-                (let ((t-load-0 (%now-us))
-                      (t-dflash-ms 0)
-                      (t-tapes-ms 0)
-                      (t-prime-ms 0))
-                (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
-                (let ((t-load-ms (quotient (max 0 (- (%now-us) t-load-0)) 1000)))
-                (residency-wave-guard-ensure-host-circuit-breaker!)
-                (let* ((rt0   (full-rt-worker-ctx-rt st)) (prog0 (model-session-graph rt0)) (pdrv0 (pre-wired-expert-slab-driver-for-prog prog0))
-                       (inram0? (and pdrv0 (pre-wired-expert-slab-driver-inram-strided? pdrv0) #t))
-                       (mname (car (cdr entry))))
-                  (let-values (((wplan dfp) (%resolve-and-publish-slot-module-plan! rt0 pdrv0 mname gguf)))
-                  ;; NixOS declarative aux-drafter exclusivity (`shared_mmap_native_mtp_admission_sound`):
-                  ;; attaches DFlash ONLY when the converged module graph selects `'dflash-speculation`.
-                  (when (and dfp (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
-                    (let ((td0 (%now-us)))
-                      (%full-rt-rpc-step! "warm-dflash" (lambda ()
-                        (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname)))
-                      (set! t-dflash-ms (quotient (max 0 (- (%now-us) td0)) 1000))))
-                  (%ensure-slot-backend-locked! st strat #f
-                    (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))
-                    inram0?)
-                  ;; Pre-initialize live wave session (binds ExactBitplaneLmHeadPruner + DFlash governor)
-                  ;; with full zero-recompile tape prewarm (~40ms CPU-only, 0 GPU submits, 0 Turn-1 tape misses).
-                  (when inram0?
-                    (let ((tt0 (%now-us)))
-                      (%full-rt-rpc-step! "warm-wave-session" (lambda ()
-                        (let ((tenc0 (make-metal-tape-encoder prog0)))
-                          (full-rt-wave-session-ensure! prog0 tenc0 #f (model-session-eos-ids rt0) rt0)
-                          (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
-                                 full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
-                                 gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
-                                 pruner-enabled?: #t
-                                 fast-warm?: #f))))
-                      (set! t-tapes-ms (quotient (max 0 (- (%now-us) tt0)) 1000))))))
-                (let-values (((swp prs) (%live-swap-pressure)))
-                  (%feat idwr-span-stream upgrade-arena-locked! st (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) (%live-avail-ram-mb) (%live-arena-floor-mb) swp prs (%slot-skip-certified-super32? (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st)))))
-                  (unless was-warm? (set! prefetch-gguf gguf))
-                  (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt)))
-                    (when (string? prefetch-gguf)
-                      (let* ((prog (model-session-graph rt))
-                             (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+;; Phase-Split Preemptible Single-Flight Silence Warm Runner
+;; (`shannon_silence_background_warm_preemption_and_coalescing_sound`):
+;;   - Phase 1 (Core): `open-model-session` + fast backend attach (single-flight, non-preemptible).
+;;   - Phase 2a (`tapes`): CPU-only wave-session & tape prewarm (yields if live turn waiting).
+;;   - Phase 2b (`dflash`): optional DFlash safetensors load (yields if live turn waiting).
+;;   - Phase 2c (`prime`): adaptive minimal GPU prime via `idwr-plan-effective-warm-prime-batch`
+;;     (ZERO hardcoded `pb = 64` SSD page-fault storms; yields if live turn waiting; preserves
+;;     any live KV prefix if a turn ran between Phase 1 and Phase 2c).
+(def (%run-silence-warm-phases! host st slot entry close-moe-fn)
+  (let* ((t0          (%now-us))
+         (mname       (car (cdr entry)))
+         (gguf        (list-ref (cdr entry) 1))
+         (strat       (resolve-decode-strategy "tree-spec"))
+         (t-load-ms   0)
+         (t-backend-ms 0)
+         (t-tapes-ms  0)
+         (t-dflash-ms 0)
+         (t-prime-ms  0)
+         (was-warm?   #f)
+         (inram0?     #f)
+         (wplan       #f)
+         (dfp         #f)
+         (vs          0)
+         (yielded?    #f))
+    (def (%should-yield?)
+      (%feat silence-warm should-yield-now? %full-rt-silence-warm))
+    (def (%same-slot?)
+      (and (full-rt-worker-ctx-rt st) (fx= (full-rt-worker-ctx-active-slot st) slot)))
+    ;; Phase 1: Core session open + fast backend attach
+    (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+      (set! was-warm? (and (full-rt-worker-ctx-rt st)
+                           (fx= (full-rt-worker-ctx-active-slot st) slot)
+                           (full-rt-worker-ctx-backend st)
+                           #t))
+      (let ((t-load-0 (%now-us)))
+        (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+        (set! t-load-ms (quotient (max 0 (- (%now-us) t-load-0)) 1000)))
+      (let ((t-bk-0 (%now-us)))
+        (residency-wave-guard-ensure-host-circuit-breaker!)
+        (let* ((rt0   (full-rt-worker-ctx-rt st))
+               (prog0 (model-session-graph rt0))
+               (pdrv0 (pre-wired-expert-slab-driver-for-prog prog0)))
+          (set! vs (model-session-vocab-size rt0))
+          (set! inram0? (and pdrv0 (pre-wired-expert-slab-driver-inram-strided? pdrv0) #t))
+          (let-values (((wp dp) (%resolve-and-publish-slot-module-plan! rt0 pdrv0 mname gguf)))
+            (set! wplan wp)
+            (set! dfp dp))
+          (%ensure-slot-backend-locked! st strat #f
+            (and (not pdrv0) (fx= (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) 0))
+            inram0?))
+        (set! t-backend-ms (quotient (max 0 (- (%now-us) t-bk-0)) 1000))))
+    (%feat silence-warm mark-aux-phase! %full-rt-silence-warm)
+    ;; Yield Check 1: let waiting live user turn execute immediately after Phase 1!
+    (if (%should-yield?)
+      (set! yielded? #t)
+      (begin
+        ;; Phase 2a: CPU-only wave-session & zero-recompile tape prewarm (~140ms)
+        (when inram0?
+          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+            (when (%same-slot?)
+              (let* ((rt0   (full-rt-worker-ctx-rt st))
+                     (prog0 (model-session-graph rt0))
+                     (tt0   (%now-us)))
+                (%full-rt-rpc-step! "warm-wave-session" (lambda ()
+                  (let ((tenc0 (make-metal-tape-encoder prog0)))
+                    (full-rt-wave-session-ensure! prog0 tenc0 #f (model-session-eos-ids rt0) rt0)
+                    (%feat idwr-tape-prewarm prewarm-tapes! prog0 tenc0 (full-rt-worker-ctx-c4-stack st)
+                           full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
+                           gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
+                           pruner-enabled?: #t
+                           fast-warm?: #f))))
+                (set! t-tapes-ms (quotient (max 0 (- (%now-us) tt0)) 1000))))))
+        ;; Yield Check 2: yield before DFlash safetensors load if live turn arrived
+        (if (%should-yield?)
+          (set! yielded? #t)
+          (begin
+            ;; Phase 2b: Declarative aux-drafter DFlash attachment (mutually exclusive with MTP)
+            (when (and dfp wplan (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
+              (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+                (when (%same-slot?)
+                  (let* ((rt0   (full-rt-worker-ctx-rt st))
+                         (prog0 (model-session-graph rt0))
+                         (td0   (%now-us)))
+                    (%full-rt-rpc-step! "warm-dflash" (lambda ()
+                      (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname)))
+                    (set! t-dflash-ms (quotient (max 0 (- (%now-us) td0)) 1000))))))
+            ;; Yield Check 3: yield before GPU warm-prime if live turn arrived
+            (if (%should-yield?)
+              (set! yielded? #t)
+              ;; Phase 2c: Adaptive swap-free GPU warm-prime + arena upgrade (clean reset to pos = 0)
+              (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+                (when (and (%same-slot?) (fx= (full-rt-worker-ctx-live-kv-len st) 0))
+                  (let-values (((swp prs) (%live-swap-pressure)))
+                    (%feat idwr-span-stream upgrade-arena-locked! st
+                           (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))
+                           (%live-avail-ram-mb) (%live-arena-floor-mb) swp prs
+                           (%slot-skip-certified-super32? (model-session-graph (full-rt-worker-ctx-rt st))))
+                    (let* ((rt   (full-rt-worker-ctx-rt st))
+                           (prog (model-session-graph rt))
+                           (pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+                      (set! vs (model-session-vocab-size rt))
+                      (unless was-warm?
                         (cond
                           ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                           ;; Declarative OOPP+In-RAM warm prime (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
-                           ;; executes a single bounded GPU forward prime (`pb = effective-warm-prime-batch` in OOPP mode,
-                           ;; `pb = 64` in lossless chat mode) + 1 decode step + DFlash diffusion prime so macOS mmap
-                           ;; pages and Metal JIT pipelines are 100% resident BEFORE Turn 1 (eliminating 2.5s..4.7s cold
-                           ;; Turn-1 TTFT stalls) with clean `dynamic-wind` reset to `pos = 0`.
+                           ;; Adaptive swap-free warm-prime (`four-stratum-warm-prime-batch`):
+                           ;; ALWAYS uses declarative `idwr-plan-effective-warm-prime-batch` (ZERO hardcoded `pb = 64`!),
+                           ;; bounding cold SSD page-faults on 26B/35B MoE while priming Metal pipelines cleanly.
                            (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
                              (let ((tp0 (%now-us))
                                    (oopp-on? (and (oopp-prefill-enabled?) #t)))
                                (%full-rt-rpc-step! (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
-                                 (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
+                                 (let-values (((pplan _dfp2) (%resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
                                    (when (idwr-plan-oopp-compile-only-prewarm? pplan)
                                      (oopp-prewarm-psos! prog))
                                    (let* ((tenc-w (make-metal-tape-encoder prog))
-                                          (pb     (if oopp-on? (idwr-plan-effective-warm-prime-batch pplan) 64))
+                                          (pb     (idwr-plan-effective-warm-prime-batch pplan))
                                           (ptoks  (make-s32vector pb 1)))
                                      (do ((i 0 (fx+ i 1))) ((fx>= i pb))
                                        (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 4096 vs))))))
@@ -462,77 +499,109 @@
                                          (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))
                                (set! t-prime-ms (quotient (max 0 (- (%now-us) tp0)) 1000)))))
                           (pdrv
-                           (let-values (((wplan _wdfp) (%resolve-and-publish-slot-module-plan! rt pdrv (car (cdr entry)) gguf)))
+                           (let-values (((wplan2 _wdfp) (%resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
                              (let* ((act-n (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)))
                                     (ctoks (:- (.@ WaveExecutionGovernorSpec. warm-hotcore-calib-tokens) :fixnum))
-                                    (mname (car (cdr entry)))
                                     (mprof (and (string? mname) (resolve-model-profile (string->symbol mname))))
                                     (eprof (or (and mprof (model-profile-expert-residency-profile mprof)) ExpertBaseCorePolicy.))
                                     (cal-n (fxmax 8 (fxmin 28 (fx* 2 (:- (.@ eprof warm-calibration-tokens) :fixnum)))))
-                                    (sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory prefetch-gguf)))
-                                    (top-p (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory prefetch-gguf))))
-                               (when (idwr-plan-oopp-compile-only-prewarm? wplan)
+                                    (sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf)))
+                                    (top-p (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))
+                               (when (idwr-plan-oopp-compile-only-prewarm? wplan2)
                                  (oopp-prewarm-psos! prog))
                                (when (wave-gov-warm-hotcore-calibration-admissible? #t (and was-warm? #t) act-n 0 prs ctoks)
-                               (let ((cal-rk (wave-gov-residency-invariant-collapse-cert-rank
-                                               #t #t 0 (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
-                                 (pre-wired-expert-slab-driver-set-certificate!
-                                   pdrv (cond ((fx>= cal-rk 2) ZeroUlpExactCert.) ((fx= cal-rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
-                               (lineage-expert-reloader-warm-base-profile!
-                                 prog base-profile: eprof sediment-path: sed-p
-                                 calibrate-fn:
-                                 (lambda ()
+                                 (let ((cal-rk (wave-gov-residency-invariant-collapse-cert-rank
+                                                 #t #t 0 (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                   (pre-wired-expert-slab-driver-set-certificate!
+                                     pdrv (cond ((fx>= cal-rk 2) ZeroUlpExactCert.) ((fx= cal-rk 1) ArgmaxInvariantCert.) (else BoundedKlCert.))))
+                                 (lineage-expert-reloader-warm-base-profile!
+                                   prog base-profile: eprof sediment-path: sed-p
+                                   calibrate-fn:
+                                   (lambda ()
+                                     (dynamic-wind void
+                                       (lambda ()
+                                         (let* ((toks (model-session-encode-text rt "System status nominal: telemetry, routing, and memory residency within bounds. 系统状态正常：冷却回路、安全联锁、核心参数与中文多轮推理均在运行边界内。"))
+                                                (n (fxmin cal-n (length toks))))
+                                           (when (fx> n 0)
+                                             (let ((sv (make-s32vector n 0)))
+                                               (let lp ((xs toks) (i 0))
+                                                 (when (and (pair? xs) (fx< i n)) (s32vector-set! sv i (:- (car xs) :fixnum)) (lp (cdr xs) (fx+ i 1))))
+                                               (model-session-prefill-delta! rt sv n)))))
+                                       (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
+                                 (topic-lifecycle-hydrate-sediment! prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
+                                 (let* ((lays (pre-wired-expert-slab-driver-layers pdrv))
+                                        (pool (pre-wired-expert-slab-driver-pool pdrv))
+                                        (nl   (if (vector? lays) (vector-length lays) 0))
+                                        (sb   (if (fx> nl 0) (let ((l0 (vector-ref lays 0))) (+ (pre-wired-slab-layer-gu-stride l0) (pre-wired-slab-layer-up-stride l0) (pre-wired-slab-layer-dn-stride l0))) 0))
+                                        (raw-q (if (and (fx> nl 0) (> sb 0)) (ect-moe-quiescent-free-fill-cap 20 nl sb) 0))
+                                        (qcap (if (and (pre-wired-pool-state? pool) (fx> nl 0) (> sb 0))
+                                                (let* ((cap0 (pre-wired-pool-state-cap-per-layer pool))
+                                                       (E0   (pre-wired-pool-state-n-experts pool))
+                                                       (tgt  (fxmax 8 (fx- (fxquotient (fx+ (fx* E0 40) 99) 100) (fxquotient cap0 2)))))
+                                                  (fxmin tgt (ect-moe-premount-target-fill-cap raw-q cap0 nl E0 sb)))
+                                                raw-q)))
+                                   (let* ((qtel   (host-os-detailed-memory-telemetry))
+                                          (qram   (fxmax 2048 (host-memory-telemetry-total-ram-mib qtel)))
+                                          (qgcap  (host-memory-telemetry-gpu-working-set-cap-mib qtel))
+                                          (qfloor (adaptive-os-floor-mib qram qgcap)))
+                                     (when (and (eq? (idwr-plan-stratum2-regime wplan2) 'overram-capsule-ring)
+                                                (fx> qcap 0)
+                                                (>= (%live-avail-ram-mb) qfloor)
+                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                       (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap))))
+                                 (unless (host-storage-file-exists? sed-p)
                                    (dynamic-wind void
-                                     (lambda ()
-                                       (let* ((toks (model-session-encode-text rt "System status nominal: telemetry, routing, and memory residency within bounds. 系统状态正常：冷却回路、安全联锁、核心参数与中文多轮推理均在运行边界内。"))
-                                              (n (fxmin cal-n (length toks))))
-                                         (when (fx> n 0)
-                                           (let ((sv (make-s32vector n 0)))
-                                             (let lp ((xs toks) (i 0))
-                                               (when (and (pair? xs) (fx< i n)) (s32vector-set! sv i (:- (car xs) :fixnum)) (lp (cdr xs) (fx+ i 1))))
-                                             (model-session-prefill-delta! rt sv n)))))
-                                     (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0)))))
-                               (topic-lifecycle-hydrate-sediment! prog top-p tenant-domain: "worker-chat" slot-id: slot corpus-epoch: 1)
-                               (let* ((lays (pre-wired-expert-slab-driver-layers pdrv))
-                                      (pool (pre-wired-expert-slab-driver-pool pdrv))
-                                      (nl   (if (vector? lays) (vector-length lays) 0))
-                                      (sb   (if (fx> nl 0) (let ((l0 (vector-ref lays 0))) (+ (pre-wired-slab-layer-gu-stride l0) (pre-wired-slab-layer-up-stride l0) (pre-wired-slab-layer-dn-stride l0))) 0))
-                                      (raw-q (if (and (fx> nl 0) (> sb 0)) (ect-moe-quiescent-free-fill-cap 20 nl sb) 0))
-                                      (qcap (if (and (pre-wired-pool-state? pool) (fx> nl 0) (> sb 0))
-                                              (let* ((cap0 (pre-wired-pool-state-cap-per-layer pool))
-                                                     (E0   (pre-wired-pool-state-n-experts pool))
-                                                     (tgt  (fxmax 8 (fx- (fxquotient (fx+ (fx* E0 40) 99) 100) (fxquotient cap0 2)))))
-                                                (fxmin tgt (ect-moe-premount-target-fill-cap raw-q cap0 nl E0 sb)))
-                                              raw-q)))
-                                 (let* ((qtel   (host-os-detailed-memory-telemetry))
-                                        (qram   (fxmax 2048 (host-memory-telemetry-total-ram-mib qtel)))
-                                        (qgcap  (host-memory-telemetry-gpu-working-set-cap-mib qtel))
-                                        (qfloor (adaptive-os-floor-mib qram qgcap)))
-                                   (when (and (eq? (idwr-plan-stratum2-regime wplan) 'overram-capsule-ring)
-                                              (fx> qcap 0)
-                                              (>= (%live-avail-ram-mb) qfloor)
-                                              (wave-gov-quiescent-promote-admissible? #t 0 prs))
-                                     (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap))))
-                               (unless (host-storage-file-exists? sed-p)
-                                 (dynamic-wind void
-                                   (lambda () (model-session-prefill-delta! rt '#s32(1 2 3 4) 4) (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
-                                   (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))
+                                     (lambda () (model-session-prefill-delta! rt '#s32(1 2 3 4) 4) (gpu-prog-run-step! prog (make-metal-tape-encoder prog) 4 0.0 0 (make-u32vector 4 0) #f))
+                                     (lambda () (model-session-reset! rt) (set! (full-rt-worker-ctx-live-kv-rev st) '()) (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))
                           ((not (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
                            (let* ((wtel (host-os-detailed-memory-telemetry))
                                   (wmin (adaptive-ratio-mib (fxmax 2048 (host-memory-telemetry-total-ram-mib wtel)) 2500)))
-                             (%feat idwr-span-stream spawn-weight-wiring-locked! st prefetch-gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb wmin %live-swap-pressure))))))
-                    (host-os-detailed-memory-telemetry)
-                    (let ((dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
-                      (display (string-append "[warm-timing] slot=" (number->string slot)
-                                              " load=" (number->string t-load-ms) "ms"
-                                              " dflash=" (number->string t-dflash-ms) "ms"
-                                              " tapes=" (number->string t-tapes-ms) "ms"
-                                              " prime=" (number->string t-prime-ms) "ms"
-                                              " total=" (number->string (quotient dt 1000)) "ms\n")
-                               (host-console-error-port))
-                      (force-output (host-console-error-port))
-                      (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 (list slot vs dt rss)) 0 64 conn)
-                      (force-output conn))))))))))))))
+                             (%feat idwr-span-stream spawn-weight-wiring-locked! st gguf (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb wmin %live-swap-pressure))))))))))))))
+    (host-os-detailed-memory-telemetry)
+    (let* ((final-phase (%feat silence-warm finish-phase! %full-rt-silence-warm yielded?))
+           (dt          (max 1 (- (%now-us) t0)))
+           (rss         (quotient (host-os-port-footprint-kb) 1024)))
+      (display (string-append "[warm-timing] slot=" (number->string slot)
+                              " load=" (number->string t-load-ms) "ms"
+                              " backend=" (number->string t-backend-ms) "ms"
+                              " tapes=" (number->string t-tapes-ms) "ms"
+                              " dflash=" (number->string t-dflash-ms) "ms"
+                              " prime=" (number->string t-prime-ms) "ms"
+                              " phase=" (number->string final-phase)
+                              (if yielded? " yielded=1" "")
+                              " total=" (number->string (quotient dt 1000)) "ms\n")
+               (host-console-error-port))
+      (force-output (host-console-error-port))
+      (list slot vs dt rss final-phase))))
+
+;; Opcode 28 (`+op-idwr-full-warm+`): thin RPC wrapper delegating single-flight
+;; preemptible Silence Warm lifecycle to Yuanxu feature `(%feat silence-warm ...)`.
+(def (full-rt-worker-handle-warm! host st conn req seq close-moe-fn)
+  (with-catch
+    (lambda (e)
+      (display "[full-rt-worker] warm error: " (host-console-error-port)) (display-exception e (host-console-error-port))
+      (let* ((ebuf (string->utf8 (let ((os (open-output-string))) (display-exception e os) (get-output-string os))))
+             (elen (fxmin 1024 (u8vector-length ebuf))))
+        (%full-rt-rpc-step! "warm-error-reply" (lambda ()
+          (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 elen)) ebuf elen) (force-output conn)))))
+    (lambda ()
+      (let* ((slot   (max 1 (%get-u32 req 4)))
+             (async? (not (fx= (%get-u32 req 5) 0)))
+             (entry  (assv slot (.@ host profile-registry))))
+        (if (not entry)
+          (let* ((ebuf (string->utf8 (string-append "unknown worker slot=" (number->string slot) " (check KONTINUUM_MODELS_ROOT)"))))
+            (%write-frame+payload! conn (%enc-frame +op-idwr-full-warm+ seq 2 (list 4 (u8vector-length ebuf))) ebuf (u8vector-length ebuf))
+            (force-output conn))
+          (let-values (((_act res)
+                        (%feat silence-warm dispatch! %full-rt-silence-warm slot async?
+                          (lambda () (%run-silence-warm-phases! host st slot entry close-moe-fn))
+                          (lambda (ph)
+                            (let* ((rt  (full-rt-worker-ctx-rt st))
+                                   (vs  (if rt (model-session-vocab-size rt) 0))
+                                   (rss (quotient (host-os-port-footprint-kb) 1024)))
+                              (list slot vs 1 rss ph))))))
+            (host-port-write-subu8vector! (%enc-frame +op-idwr-full-warm+ seq 1 res) 0 64 conn)
+            (force-output conn)))))))
 
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch
@@ -546,19 +615,24 @@
         (if (not entry)
           (begin (host-console-displayln "[full-rt-worker] unknown slot=" slot (host-console-error-port))
                  (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn) (force-output conn))
-          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-            (let* ((t0 (%now-us)) (gguf (list-ref (cdr entry) 1)))
-              (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
-              (%ensure-slot-backend-locked! st (resolve-decode-strategy "tree-spec") #f)
-              (let-values (((ntoks _saved) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))
-                (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt))
-                       (dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
-                  (if (<= ntoks 0)
-                    (begin (display (string-append "[full-rt-worker] begin-chat failed ntoks=" (number->string ntoks) "\n") (host-console-error-port))
-                           (force-output (host-console-error-port))
-                           (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
-                    (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss)) 0 64 conn))
-                  (force-output conn))))))))))
+          (begin
+            (%feat silence-warm enter-live-turn! %full-rt-silence-warm)
+            (try
+              (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
+                (let* ((t0 (%now-us)) (gguf (list-ref (cdr entry) 1)))
+                  (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+                  (%ensure-slot-backend-locked! st (resolve-decode-strategy "tree-spec") #f)
+                  (let-values (((ntoks _saved) (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))
+                    (let* ((rt (full-rt-worker-ctx-rt st)) (vs (model-session-vocab-size rt))
+                           (dt (max 1 (- (%now-us) t0))) (rss (quotient (host-os-port-footprint-kb) 1024)))
+                      (if (<= ntoks 0)
+                        (begin (display (string-append "[full-rt-worker] begin-chat failed ntoks=" (number->string ntoks) "\n") (host-console-error-port))
+                               (force-output (host-console-error-port))
+                               (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
+                        (host-port-write-subu8vector! (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss)) 0 64 conn))
+                      (force-output conn)))))
+              (finally
+                (%feat silence-warm leave-live-turn! %full-rt-silence-warm)))))))))
 
 (def (%frt-refresh-open-breaker-locked!)
   (let ((cb (residency-wave-guard-circuit-breaker)))
@@ -658,6 +732,7 @@
                   (atomic-fxbox-fetch-sub! %full-rt-active-turns 1 (memory-order acquire-release)) nxt)
                 (:- (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire)) :fixnum)))
             (atomic-fxbox-fetch-add! %full-rt-active-turns 1 (memory-order acquire-release))
+            (%feat silence-warm enter-live-turn! %full-rt-silence-warm)
             (try
               (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0        (%now-us))
@@ -1040,8 +1115,12 @@
                                                (wave-gov-quiescent-promote-admissible? #t 0 prs))
                                       (pre-wired-expert-slab-driver-quiescent-promote! pdrv-q 4)))
                                   (unless (or (pre-wired-expert-slab-driver-for-prog prog) (let ((c4 (full-rt-worker-ctx-c4-stack st))) (and (c4-rewriter-stack? c4) (c4-rewriter-stack-q4gpu-arena c4))))
-                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure))))))))))))))))))))
-              (finally (release-turn-once!)))))))))
+                                    (%feat idwr-span-stream resume-weight-wiring-locked! st (lambda () (atomic-fxbox-ref %full-rt-active-turns (memory-order acquire))) %live-avail-ram-mb af %live-swap-pressure)))
+                                (%feat silence-warm close-post-turn-resume! %full-rt-silence-warm slot 0
+                                  (fxmax 0 (fx- (%feat silence-warm live-waiters %full-rt-silence-warm) 1))))))))))))))))))))
+              (finally
+                (%feat silence-warm leave-live-turn! %full-rt-silence-warm)
+                (release-turn-once!)))))))))
 
 ;; Lightweight direct host for `moe-worker-main` handling all full-model Metal
 ;; chat / warm / No-Decode opcodes (`25..28`) without loading legacy sliding-MoE

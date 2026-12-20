@@ -36,8 +36,12 @@
         :tao3k/kontinuum/server/idwr-mesh/worker-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse
+        (only-in :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
+                 delimited-gateway-resolve-model-slot)
+        (only-in :tao3k/kontinuum/server/delimited-control/chat-session-orchestrator
+                 chat-session-warm-model!)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability
-                 host-os-port-processor-count host-process-command-line host-process-spawn host-env-set!)
+                 host-os-port-processor-count host-process-command-line host-process-spawn host-env-get host-env-set!)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
                  host-file-info-type host-storage-directory-files host-storage-file-exists?
                  host-storage-file-info host-storage-path-expand)
@@ -310,7 +314,17 @@
       (host-thread-spawn/name 'coordinator-gateway-preload
         (lambda ()
           (with-catch %record-serve-fault!
-            (lambda () (ensure-gw!)))))
+            (lambda ()
+              (let ((full (ensure-gw!))
+                    (aw-off (host-env-get "KONTINUUM_DISABLE_AUTO_WARM" ""))
+                    (aw-mod (host-env-get "KONTINUUM_AUTO_WARM_MODEL" "")))
+                (when (and full
+                           (not (equal? aw-off "1"))
+                           (string? aw-mod)
+                           (fx> (string-length aw-mod) 0))
+                  (let ((gw (vector-ref full 0)))
+                    (let-values (((_c slot mid) (delimited-gateway-resolve-model-slot gw aw-mod "")))
+                      (chat-session-warm-model! gw slot mid %record-serve-fault! async?: #t)))))))))
       (completion-wait! done-cmp)
       (finally
         (with-catch %record-serve-fault! (lambda () (host-http-server-stop! httpd)))

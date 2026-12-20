@@ -87,8 +87,8 @@
          sigkill-rec zero-500 chunks done-ok tel-200 tel-heal
          max-ab coord-gpu nan)))
 
-(def (delimited-http-warm-remote-model! client slot)
-  (remote-moe-full-warm! client slot))
+(def (delimited-http-warm-remote-model! client slot async?: (async? #f))
+  (remote-moe-full-warm! client slot async?: async?))
 
 (def +delimited-serve-worker-pipe-arm-byte+ +worker-pipe-arm-byte+)
 

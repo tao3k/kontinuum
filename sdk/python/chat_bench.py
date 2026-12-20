@@ -346,7 +346,100 @@ class ManagedServer:
         self._stopped = False
         self._log_fh = None
         self._reader: Optional[threading.Thread] = None
+        self._ready_ev = threading.Event()
+        self._start_err: Optional[BaseException] = None
+        self._boot_t0: float = 0.0
+        self._ready_elapsed_s: Optional[float] = None
 
+    def _spawn_process(self, quiet: bool = False) -> Tuple[float, str]:
+        cmd, label = self._build_command()
+        if self.log_path:
+            self._log_fh = open(self.log_path, "w", encoding="utf-8")
+        t0 = time.perf_counter()
+        self._boot_t0 = t0
+        if not quiet:
+            print(f"[server] starting {label} on {self.host}:{self.port}...", flush=True)
+        # Isolated session keeps terminal Ctrl-C scoped to Python and tears down Coordinator + Worker cleanly.
+        self.proc = subprocess.Popen(
+            cmd,
+            cwd=str(REPO_ROOT),
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+        atexit.register(self.stop, True)
+        self._reader = threading.Thread(target=self._drain_stdout, daemon=True)
+        self._reader.start()
+        return t0, label
+
+    def _poll_until_healthy(self, t0: float, quiet: bool = False) -> str:
+        assert self.proc is not None
+        health_url = f"http://{self.host}:{self.port}/health"
+        deadline = t0 + self.startup_timeout
+        while time.perf_counter() < deadline:
+            if self.proc.poll() is not None:
+                if self._reader:
+                    self._reader.join(timeout=1.0)
+                tail = "\n".join(list(self.logs)[-30:])
+                raise RuntimeError(f"server exited early (rc={self.proc.returncode}):\n{tail}")
+            try:
+                with urllib.request.urlopen(health_url, timeout=1.0) as resp:
+                    if resp.status == 200:
+                        self._ready_elapsed_s = time.perf_counter() - t0
+                        if not quiet:
+                            print(f"[server] ready in {self._ready_elapsed_s:.2f}s (pid={self.proc.pid})", flush=True)
+                        return self.base_url
+            except Exception:
+                time.sleep(0.05)
+        self.stop(quiet=True)
+        tail = "\n".join(list(self.logs)[-30:])
+        raise TimeoutError(f"server did not become healthy within {self.startup_timeout:.0f}s:\n{tail}")
+
+    def start(self) -> str:
+        t0, _label = self._spawn_process(quiet=False)
+        try:
+            url = self._poll_until_healthy(t0, quiet=False)
+            self._ready_ev.set()
+            return url
+        except BaseException as exc:
+            self._start_err = exc
+            self._ready_ev.set()
+            raise
+
+    def start_async(self) -> str:
+        """Silence boot: spawn server & poll `/health` on a background thread so `You>` opens in <10ms."""
+        t0, _label = self._spawn_process(quiet=True)
+
+        def _bg_wait() -> None:
+            try:
+                self._poll_until_healthy(t0, quiet=True)
+            except BaseException as exc:
+                self._start_err = exc
+            finally:
+                self._ready_ev.set()
+
+        threading.Thread(target=_bg_wait, daemon=True).start()
+        return self.base_url
+
+    def wait_ready(self, show_wait: bool = True) -> None:
+        if not self._ready_ev.is_set():
+            shown = False
+            t_wait = time.perf_counter()
+            while not self._ready_ev.wait(timeout=0.15):
+                if show_wait and sys.stdout.isatty():
+                    shown = True
+                    sys.stdout.write(f"\r\033[2m[connecting {time.perf_counter() - t_wait:.1f}s...]\033[0m")
+                    sys.stdout.flush()
+            if shown and sys.stdout.isatty():
+                sys.stdout.write("\r\033[2K")
+                sys.stdout.flush()
+        if self._start_err is not None:
+            raise self._start_err
     def _drain_stdout(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
         for line in self.proc.stdout:
@@ -426,50 +519,6 @@ class ManagedServer:
         if self.serve_bin.name == "kontinuum":
             return [str(self.serve_bin), self.gambit_opts, "serve"], label
         return [str(self.serve_bin), self.gambit_opts], label
-
-    def start(self) -> str:
-        cmd, label = self._build_command()
-        if self.log_path:
-            self._log_fh = open(self.log_path, "w", encoding="utf-8")
-
-        t0 = time.perf_counter()
-        print(f"[server] starting {label} on {self.host}:{self.port}...", flush=True)
-        # Isolated session keeps terminal Ctrl-C scoped to Python and tears down Coordinator + Worker cleanly.
-        self.proc = subprocess.Popen(
-            cmd,
-            cwd=str(REPO_ROOT),
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            start_new_session=True,
-        )
-        atexit.register(self.stop, True)
-        self._reader = threading.Thread(target=self._drain_stdout, daemon=True)
-        self._reader.start()
-
-        health_url = f"http://{self.host}:{self.port}/health"
-        deadline = t0 + self.startup_timeout
-        while time.perf_counter() < deadline:
-            if self.proc.poll() is not None:
-                if self._reader:
-                    self._reader.join(timeout=1.0)
-                tail = "\n".join(list(self.logs)[-30:])
-                raise RuntimeError(f"server exited early (rc={self.proc.returncode}):\n{tail}")
-            try:
-                with urllib.request.urlopen(health_url, timeout=1.0) as resp:
-                    if resp.status == 200:
-                        print(f"[server] ready in {time.perf_counter() - t0:.2f}s (pid={self.proc.pid})", flush=True)
-                        return self.base_url
-            except Exception:
-                time.sleep(0.05)
-
-        self.stop(quiet=True)
-        tail = "\n".join(list(self.logs)[-30:])
-        raise TimeoutError(f"server did not become healthy within {self.startup_timeout:.0f}s:\n{tail}")
 
     def stop(self, quiet: bool = False) -> None:
         with self._lock:
@@ -1154,6 +1203,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR), help=f"Dynamic config directory maintained for `kontinuum` (default: {DEFAULT_CONFIG_DIR})")
     p.add_argument("--serve-dev", action="store_true", help="Force Actor-Fanout `gxi` dev mode (server/http-plane/kontinuum.ss)")
     p.add_argument("--no-warm", action="store_true", help="Skip /v1/models/warm before single-turn --prompt benchmark (cold-start test)")
+    p.add_argument("--warm-async", action="store_true", help="Use non-blocking Silence async warm (`async: true`) in single-turn --prompt mode")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
     p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
@@ -1243,7 +1293,8 @@ def run_chat_session(
     warm_timeout = max(1.0, float(getattr(args, "warm_timeout", 45.0)))
     client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=max(ttft_timeout, 60.0))
     preferred = spec.default_model if spec is not None else None
-    model = resolve_model(client, args.model, preferred=preferred)
+    silence_boot = (server is not None and is_idwr and args.prompt is None)
+    model = args.model or preferred or (resolve_model(client, args.model, preferred=preferred) if not silence_boot else "kontinuum")
     stream = not args.no_stream
     max_tokens = max(1, args.max_tokens)
     temperature = args.temperature
@@ -1264,8 +1315,9 @@ def run_chat_session(
             print("[note] IDWR SSE gateway serves /v1/chat/completions; ignoring --completions", file=sys.stderr)
         if is_idwr and not getattr(args, "no_warm", False) and model:
             t_w0 = time.perf_counter()
+            warm_async = bool(getattr(args, "warm_async", False))
             try:
-                wbody = json.dumps({"model": model}).encode("utf-8")
+                wbody = json.dumps({"model": model, "async": warm_async}).encode("utf-8")
                 wreq = urllib.request.Request(
                     f"{base_url.rstrip('/')}/models/warm",
                     data=wbody,
@@ -1273,8 +1325,11 @@ def run_chat_session(
                     method="POST",
                 )
                 with urllib.request.urlopen(wreq, timeout=warm_timeout) as _wresp:
-                    _wresp.read()
-                print(f"[warm] model={model} ready in {time.perf_counter() - t_w0:.2f}s", flush=True)
+                    wraw = _wresp.read().decode("utf-8", errors="replace")
+                wdata = json.loads(wraw) if wraw.strip().startswith("{") else {}
+                wstat = wdata.get("status", "warm")
+                wph = wdata.get("warm_phase", 4)
+                print(f"[warm] model={model} status={wstat} phase={wph} ready in {time.perf_counter() - t_w0:.2f}s", flush=True)
             except Exception as _wexc:
                 print(f"[warm deferred: {_wexc}]", file=sys.stderr, flush=True)
         if getattr(args, "debug_uncensored_enhance", None):
@@ -1331,7 +1386,10 @@ def run_chat_session(
         f"uncensored_enhance={ue_mode} | oopp_prefill={oopp_mode} | max_tokens={max_tokens} | temp={temperature}"
     )
     if is_idwr:
-        print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
+        if silence_boot:
+            print(f"[idwr] silence boot active for {model} (use `/models` or `/model <id>` to switch live)")
+        else:
+            print(f"[idwr] models={', '.join(list_server_models(client))} (use `/model <id>` to switch live; full Metal 3 chat)")
     if getattr(args, "debug_uncensored_enhance", None):
         _append_uncensored_enhance_log(
             args.debug_uncensored_enhance, base_url, "session_open", 0, model,
@@ -1348,49 +1406,31 @@ def run_chat_session(
             warm_done_ev.set()
             return
         warm_done_ev.clear()
+
         def _warm() -> None:
-            t_w0 = time.perf_counter()
-            last_detail = ""
             try:
-                body = json.dumps({"model": target_model}).encode("utf-8")
-                for _attempt in range(2):
-                    req = urllib.request.Request(
-                        f"{base_url.rstrip('/')}/models/warm",
-                        data=body,
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    try:
-                        with urllib.request.urlopen(req, timeout=warm_timeout) as _resp:
-                            _resp.read()
-                        dt_w = time.perf_counter() - t_w0
-                        if sys.stdout.isatty():
-                            sys.stdout.write(f"\r\033[2m[model ready in {dt_w:.1f}s]\033[0m\nYou> ")
-                            sys.stdout.flush()
-                        return
-                    except urllib.error.HTTPError as _he:
-                        raw = ""
-                        try:
-                            raw = _he.read().decode("utf-8", errors="replace").strip()
-                            parsed = json.loads(raw) if raw.startswith("{") else {}
-                            err_txt = str(parsed.get("error") or raw).strip().splitlines()[0]
-                        except Exception:
-                            err_txt = raw.splitlines()[0] if raw else ""
-                        last_detail = f"{_he} ({err_txt})" if err_txt else str(_he)
-                        if _attempt == 0 and _he.code in (500, 502, 503):
-                            time.sleep(1.0)
-                            continue
-                        raise RuntimeError(last_detail) from _he
-            except Exception as _exc:
-                msg = last_detail or str(_exc)
-                if sys.stdout.isatty():
-                    sys.stdout.write(f"\r\033[33m[warm deferred: {msg}]\033[0m\nYou> ")
-                    sys.stdout.flush()
+                if server is not None:
+                    server.wait_ready(show_wait=False)
+                body = json.dumps({"model": target_model, "async": True}).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{base_url.rstrip('/')}/models/warm",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=warm_timeout) as _resp:
+                    _resp.read()
+            except Exception:
+                pass
             finally:
                 warm_done_ev.set()
+
         threading.Thread(target=_warm, daemon=True).start()
 
-    _trigger_bg_warm(model)
+    if not silence_boot:
+        _trigger_bg_warm(model)
+    else:
+        warm_done_ev.set()
     print(
         "Commands: /models, /model <id>, /think [on|off], /paste, /file <path>, /strategy <name>, /reset, /stats, /metrics, "
         "/logs, /max <N>, /temp <F>, /stream, /help, /quit\n"
@@ -1459,6 +1499,8 @@ def run_chat_session(
             print(f"[thinking={'on' if enable_thinking else 'off'}]\n")
             continue
         if user_text == "/models":
+            if server is not None:
+                server.wait_ready(show_wait=True)
             avail = list_server_models(client)
             print(f"[models] active={model} | available={', '.join(avail) if avail else '(none)'}\n")
             continue
@@ -1516,18 +1558,13 @@ def run_chat_session(
             continue
 
         messages.append({"role": "user", "content": user_text})
+        if server is not None:
+            server.wait_ready(show_wait=True)
         sys.stdout.write("Assistant> ")
         sys.stdout.flush()
         try:
             if is_idwr and not warm_done_ev.is_set():
-                warm_ind = _TtftWaitIndicator("waiting for model warm", prefix="Assistant> ")
-                warm_ind.start()
-                try:
-                    warmed = warm_done_ev.wait(timeout=warm_timeout)
-                finally:
-                    warm_ind.clear()
-                if not warmed:
-                    raise TimeoutError(f"model warm exceeded {warm_timeout:.1f}s timeout")
+                warm_done_ev.wait(timeout=2.0)
             reply, pt, ct, ttft_s, total_s, exact, fin_reason = run_turn(
                 client,
                 model,
@@ -1602,6 +1639,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         env["KONTINUUM_OOPP_PREFILL"] = "off"
     else:
         env.pop("KONTINUUM_OOPP_PREFILL", None)
+    if not getattr(args, "no_warm", False):
+        auto_model = args.model or spec.default_model
+        if auto_model:
+            env["KONTINUUM_AUTO_WARM_MODEL"] = auto_model
+    else:
+        env["KONTINUUM_DISABLE_AUTO_WARM"] = "1"
     env["KONTINUUM_PREFILL_TIMEOUT_MS"] = str(max(50, int(round(max(0.05, float(args.ttft_timeout)) * 1000.0))))
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else resolve_default_serve_bin()
@@ -1630,6 +1673,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             signal.signal(sig, _handle_term)
 
     try:
+        if spec.engine == "idwr-sse" and args.prompt is None:
+            server.start_async()
+            try:
+                return run_chat_session(server.base_url, args, server, spec)
+            finally:
+                server.stop(quiet=False)
         with server:
             return run_chat_session(server.base_url, args, server, spec)
     except KeyboardInterrupt:

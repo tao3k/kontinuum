@@ -296,9 +296,9 @@
           (remote-moe-full-stream-close! h)
           (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
 
-(def (remote-moe-full-warm! client slot)
+(def (remote-moe-full-warm! client slot async?: (async? #f))
   (let* ((seq  (%client-next-seq! client))
-         (req  (%enc-frame +op-idwr-full-warm+ seq 0 (list slot)))
+         (req  (%enc-frame +op-idwr-full-warm+ seq 0 (list slot (if async? 1 0))))
          (conn (host-transport-open-tcp-client
                  (list server-address: (.@ client host-addr)
                        port-number:    (.@ client tcp-port)
@@ -315,10 +315,13 @@
                      (string-append "remote-moe-full-warm!: " edet)
                      "remote-moe-full-warm!: worker error")
                    slot)))
-        `((active-slot . ,(%get-u32 rep 4))
-          (vocab-size  . ,(%get-u32 rep 5))
-          (warm-ms     . ,(/ (%get-u32 rep 6) 1000.0))
-          (rss-mb      . ,(%get-u32 rep 7))))
+        (let ((phase (%get-u32 rep 8)))
+          `((active-slot . ,(%get-u32 rep 4))
+            (vocab-size  . ,(%get-u32 rep 5))
+            (warm-ms     . ,(/ (%get-u32 rep 6) 1000.0))
+            (rss-mb      . ,(%get-u32 rep 7))
+            (warm-phase  . ,phase)
+            (async?      . ,(and async? #t)))))
       (finally (%client-rpc-step! "warm-client-close" (lambda () (host-port-close! conn)))))))
 
 (def (remote-moe-full-stream! client slot turns-str max-tokens

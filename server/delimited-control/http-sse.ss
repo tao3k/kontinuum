@@ -342,16 +342,20 @@
                 (http-send-json! conn "200 OK"
                   (delimited-gateway-models-payload gw)))
                ((rc-http-request-line-match? rl "POST" "/v1/models/warm")
-                (let* ((req   (if (fx> (string-length bd) 0) (http-parse-json-strict bd) (hash)))
-                       (m-str (if req (rc-opt-string req "model" "") "")))
-                  (if (or (not req) (eq? m-str 'invalid))
+                (let* ((req    (if (fx> (string-length bd) 0) (http-parse-json-strict bd) (hash)))
+                       (m-str  (if req (rc-opt-string req "model" "") ""))
+                       (async? (if req (rc-opt-bool req "async" #f) #f)))
+                  (if (or (not req) (eq? m-str 'invalid) (eq? async? 'invalid))
                     (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-warm-body")))
                     (let-values (((_c slot model-id)
                                   (delimited-gateway-resolve-model-slot gw m-str bd)))
-                      (%with-serialized-big-admission! gw
-                        (lambda ()
-                          (http-send-json! conn "200 OK"
-                            (chat-session-warm-model! gw slot model-id %http-sse-record-fault!))))))))
+                      ;; Silence preemptible warm: NEVER hold gateway big-admission lock so live
+                      ;; `/v1/chat/completions` turns reach the worker immediately and preempt Phase 2!
+                      (let* ((res  (chat-session-warm-model! gw slot model-id %http-sse-record-fault! async?: async?))
+                             (code (if (and async? (equal? (hash-get res "status") "warming"))
+                                     "202 Accepted"
+                                     "200 OK")))
+                        (http-send-json! conn code res))))))
                ((delimited-gateway-handle-config-route! gw rl bd auth-hdr)
                 => (lambda (res)
                      (http-send-json! conn (car res) (cdr res))))

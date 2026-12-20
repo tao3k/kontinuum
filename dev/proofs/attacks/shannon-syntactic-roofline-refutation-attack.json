@@ -303,6 +303,36 @@
       "category": "renewal-reward-unbiased-speculative-roi-gate",
       "theorem": "shannon_multibatch_zshift_and_router_trinorm_sound",
       "description": "By Jensen's Inequality (E[T/N] > E[T]/E[N] for any positive random N with Var(N) > 0), averaging per-wave ratios T_i / N_i overestimated speculative ms/tok by +50..70% (e.g. P(N=1)=1/4, P(N=5)=3/4, T=64ms yields true Renewal-Reward 16.0 ms/tok < 24.72 ms/tok threshold, but Jensen-biased E[T/N] = 25.6 ms/tok > 24.72 ms/tok!), causing dflash-engine-roi-observe! to lock out a +40% faster DFlash engine on live chat_bench (blk=22/227 waves, decode collapsed to 29.7 tok/s); replacing EWMA(T/N) with unbiased Renewal-Reward E[T]/E[N] (paired roi-time-ewma / roi-toks-ewma) plus a 2-wave canary eliminates false lockouts while strictly preserving zero-regret backoff on truly negative-ROI regimes."
+    },
+    {
+      "id": "SHANNON-BLOCKING-BOOT-WARM-SILENCE-VIOLATION-51",
+      "category": "silence-boot-and-think-time-overlap",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Blocking interactive You> prompt rendering until coordinator boot (2.7..9.6s) and monolithic /v1/models/warm (14..37s) finished forced users to stare at 18..40s of dead startup time instead of overlapping server boot + Silence async warm with natural human prompt think-time (5..20s), where Silence overlap collapses user-perceived wait to max(0, boot + warm - think) = 0 ms."
+    },
+    {
+      "id": "SHANNON-DUPLICATE-CONCURRENT-WARM-UMA-RACE-52",
+      "category": "silence-single-flight-warm-coalescing",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Launching server boot auto-warm alongside client POST /v1/models/warm without single-flight coalescing risks duplicate GPU model opens or redundant warm-primes on the same slot; runtime/residency/features/silence-warm enforces silence-warm-request-action so in-flight Phase 1/2 requests coalesce (coalesce-async or coalesce-wait) with zero duplicate GPU work."
+    },
+    {
+      "id": "SHANNON-MONOLITHIC-WARM-LIVE-TURN-STARVATION-53",
+      "category": "silence-phase2-preemption-liveness",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Wrapping monolithic /v1/models/warm inside gateway %with-serialized-big-admission! starved incoming Turn-1 /v1/chat/completions behind 15..37s of optional DFlash load and pb=64 prime (triggering 5.0s TTFT timeouts); isolating Silence Warm into its own Yuanxu Feature without holding gateway big-admission lets live turns increment live-waiters and preempt Phase-2 optional warm immediately while keeping Phase-1 core open atomic."
+    },
+    {
+      "id": "SHANNON-PREMATURE-POST-TURN-RESUME-CORRUPTION-54",
+      "category": "silence-post-turn-quiescent-resume-safety",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Resuming yielded Phase-2 warm while activeTurns > 0 or liveWaiters > 0 would race with active KV/GDN state on GPU; silence-warm-post-turn-resume-admissible? strictly requires phase == yielded (3), activeTurns == 0, and liveWaiters == 0."
+    },
+    {
+      "id": "SHANNON-HARDCODED-PB64-LOSSLESS-WARM-FAULT-STORM-55",
+      "category": "adaptive-lossless-warm-prime-batch-refutation",
+      "theorem": "shannon_silence_background_warm_preemption_and_coalescing_sound",
+      "description": "Observed directly on live Apple M2 Pro silicon: hardcoding pb = 64 in full-rt-rpc.ss warm-prime-inram-lossless bypassed four-stratum-warm-prime-batch and triggered an 18.98-second cold SSD mmap page-fault storm on 34 GB Qwen4-35B-A3B (256 experts x 40 layers) plus 2.3..6.3s on Gemma-4-26B; binding lossless warm-prime strictly to adaptive idwr-plan-effective-warm-prime-batch (<= 16, 4..8 under tight UMA) cuts cold page-faults >= 4x while still compiling all Metal prefill pipelines."
     }
   ]
 }
