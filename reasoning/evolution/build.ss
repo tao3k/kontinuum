@@ -27,6 +27,7 @@
         "features/event-driven-wire-guard/types"
         "features/reasoning-sync-governor/types"
         "features/causal-anti-collapse/types"
+        "features/optimizer/types"
         "features/causal-anti-collapse/policy-spec"
         "types"
         "features/event-driven-wire-guard/objects"
@@ -42,7 +43,9 @@
         "federation-meta-governance"
         "features/reasoning-sync-governor/objects"
         "features/causal-anti-collapse/objects"
+        "features/optimizer/objects"
         "objects"
         "features/reasoning-sync-governor/interface"
         "features/causal-anti-collapse/interface"
+        "features/optimizer/interface"
         "interface")))

@@ -18,7 +18,8 @@
         "./platform-bridge.ss"
         "./presets.ss"
         "./hardware-calibration.ss"
-        "./catalog-persistence.ss")
+        "./catalog-persistence.ss"
+        "./s-tile-lang-operator-specs.ss")
 
 (export
   (import: "./formal-cas.ss")
@@ -35,4 +36,5 @@
   (import: "./platform-bridge.ss")
   (import: "./presets.ss")
   (import: "./hardware-calibration.ss")
-  (import: "./catalog-persistence.ss"))
+  (import: "./catalog-persistence.ss")
+  (import: "./s-tile-lang-operator-specs.ss"))

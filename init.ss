@@ -318,7 +318,8 @@
     (temporal-causality)
     (evolution
       +reasoning-sync-governor
-      +causal-anti-collapse)
+      +causal-anti-collapse
+      +optimizer)
     (causal-stability
       +budget-envelope
       +phase-governor

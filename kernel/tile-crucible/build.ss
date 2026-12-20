@@ -27,6 +27,7 @@
         "silicon-crucible-helpers"
         "cps-egraph-silicon-crucible"
         "mimo-annihilation-silicon-crucible"
+        "s-tile-lang-operator-specs"
         "types"
         "objects"
         "interface")))

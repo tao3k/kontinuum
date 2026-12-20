@@ -23,6 +23,7 @@
         :tao3k/kontinuum/std/contracts/objects
         "types.ss"
         "property-bench.ss"
+        "operator-bench.ss"
         "scenario-suite-contract.ss"
         "scenario-suite-runner.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln))
@@ -30,6 +31,7 @@
 (export
   (import: "types.ss")
   (import: "property-bench.ss")
+  (import: "operator-bench.ss")
   (import: "scenario-suite-contract.ss")
   (import: "scenario-suite-runner.ss")
   AlgorithmVerificationSpec.

@@ -14,8 +14,10 @@
         "semantic-judge"
         "types"
         "property-bench"
+        "operator-bench"
         "conformance-funflow"
         "objects"
         "org-syntax"
+        "syntax"
         "macros"
         "interface")))

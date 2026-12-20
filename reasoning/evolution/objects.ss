@@ -10,10 +10,12 @@
                  evolution-engine-epoch-snapshot
                  evolution-engine-reset-worker!
                  evolution-engine-admit!
-                 default-noop-evolution-hw-actuator))
+                 default-noop-evolution-hw-actuator)
+        "./features/optimizer/objects.ss")
 (export create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
         evolution-engine-admit!
-        default-noop-evolution-hw-actuator)
+        default-noop-evolution-hw-actuator
+        (import: "./features/optimizer/objects.ss"))
