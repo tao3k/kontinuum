@@ -48,6 +48,7 @@
   markov-transition-admissible?
   make-initial-stream-span-tracker
   stream-span-tracker-protected?
+  stream-span-tracker-exit-thought
   stream-span-tracker-advance)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -265,12 +266,21 @@
             (dw (fxmax 0 calm-dwell))
             (sf (fxmax f +stream-cert-rank-argmax+)))
        (cond
+         ;; Asymmetric Root-Exact protected span (`HotMoeW4CoalescerAsymSpanAndNearRamSafety.lean` Sec 2):
+         ;; Row 0 + Attention + LM-Head remain 100% 0-ULP exact (`65536/65536`), so:
+         ;;   - Stale sensor, high entropy (`h > 3500`), or extreme near-tie (`margin < 250` milli):
+         ;;     immediate 0-wave fail-closed snap to `max(floor, span-guard)` (`ZeroUlpExact = 2`).
+         ;;   - Moderate margin (`250 <= margin < 1000` milli) with bounded entropy:
+         ;;     tightens to `max(floor, ArgmaxInvariant = 1)`, preserving exact Row 0 + bounded `u_cap`
+         ;;     without triggering the `+14 ms/wave` `ZeroUlpExact` MoE cliff!
          ((or (not fresh?)
               (fx< h-mbits 0)
               (fx> h-mbits +stream-cert-h-hi-mbits+)
-              (fx< margin-milli +stream-cert-min-margin-asym-span-milli+))
+              (fx< margin-milli +stream-cert-min-margin-milli+))
           (let ((snap (fxmax f g)))
             (values snap snap 0)))
+         ((fx< margin-milli +stream-cert-min-margin-asym-span-milli+)
+          (values sf sf 0))
          ((fx> h-mbits +stream-cert-h-lo-mbits+)
           (cond
             ((fx< c +stream-cert-rank-argmax+)
@@ -406,6 +416,15 @@
        (protect-code-fence? : :boolean := #t)) => :boolean
   (or (and protect-thinking? (stream-span-tracker-in-thought? tr))
       (and protect-code-fence? (stream-span-tracker-in-code-fence? tr))))
+
+;; Pure functional thought-span exit (`stream_span_exit_thought_clears_thought_preserves_code`):
+;; clears `in-thought?` when `think-oopp` closes reasoning even if the close delimiter was
+;; swallowed/redirected, while strictly preserving orthogonal `in-code-fence?` and `tail-buf`.
+(def (stream-span-tracker-exit-thought (tr : stream-span-tracker)) => stream-span-tracker
+  (make-stream-span-tracker
+    #f
+    (stream-span-tracker-in-code-fence? tr)
+    (stream-span-tracker-tail-buf tr)))
 
 ;; Pure functional streaming scanner handling cross-token delimiter splits cleanly.
 (def (stream-span-tracker-advance (tr : stream-span-tracker) (piece : :string)) => stream-span-tracker

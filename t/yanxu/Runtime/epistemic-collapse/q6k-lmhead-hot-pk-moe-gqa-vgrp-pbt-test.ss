@@ -73,7 +73,7 @@
                  (k-q4k (%find-kernel ast 'mg_moe_gu_ind_hot_pk_f32_q4_k))
                  (k-q50 (%find-kernel ast 'mg_moe_down_ind_hot_pk_f32_q5_0))
                  (k-q80 (%find-kernel ast 'mg_moe_down_ind_hot_pk_f32_q8_0)))
-            (check (length ast) => 21)
+            (check (length ast) => 26)
             (check (and k-q4k (%ast-contains-sym? k-q4k 'xr3)) => #t)
             (check (and k-q50 (%ast-contains-sym? k-q50 'ar3)) => #t)
             (check (and k-q80 (%ast-contains-sym? k-q80 'ar3)) => #t)))

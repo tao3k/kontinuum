@@ -34,6 +34,7 @@
   wavefront-coal-hot-reg-fastpath-admissible?
   wavefront-coal-hot-pk-reg-fastpath-admissible?
   wavefront-coal-hot-pk-sx-stream-admissible?
+  wavefront-coal-hot-pk-w4-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
@@ -357,6 +358,19 @@
            (eq? dtype 'q8_0))
        (fx>= cnt 2)
        (fx<= cnt 8)))
+
+;; Pure Lean-bound 4-Warp (`128t`) Compact-SRAM (`5440 B`, >= 5 TGs/core) `BM=8, BK=64`
+;; Hot-MoE indirect dispatch guard (`HotMoeW4CoalescerAsymSpanAndNearRamSafety.lean` Section 1):
+;; admits dedicated `BM=8` 4-warp kernels strictly for `3 <= B <= 8` (`cnt <= B <= 8` guaranteed,
+;; preserving zero-barrier `cnt == 2` magic-bias `pk` at `B = 2` and `BM=16` fallback for `B > 8`).
+(def (wavefront-coal-hot-pk-w4-admissible?
+       (B : :fixnum)
+       (H : :fixnum)
+       (ff-e : :fixnum)) => :boolean
+  (and (fx>= B 3) (fx<= B 8)
+       (fx> H 0) (fx> ff-e 0)
+       (fx= (fxand H 63) 0)
+       (fx= (fxand ff-e 63) 0)))
 
 ;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate
 ;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):

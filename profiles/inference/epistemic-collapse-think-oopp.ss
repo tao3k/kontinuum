@@ -70,6 +70,7 @@
       (list 'premount-full-envelope-fill-cap        ProtoInteger 56)
       (list 'sediment-persist-topk-per-layer        ProtoInteger 64)
       (list 'over-ram-max-cap-pct                   ProtoInteger 40)
+      (list 'near-ram-max-cap-pct                   ProtoInteger 72)
       (list 'over-ram-premount-max-cap              ProtoInteger 16)
       (list 'active-wave-free-fill-per-layer        ProtoInteger 4)
       (list 'rebalance-cooldown-turns               ProtoInteger 4)
@@ -135,6 +136,7 @@
         (pm-full   (:- (.@ spec premount-full-envelope-fill-cap) :fixnum))
         (sed-tk    (:- (.@ spec sediment-persist-topk-per-layer) :fixnum))
         (or-cap    (:- (.@ spec over-ram-max-cap-pct) :fixnum))
+        (nr-cap    (:- (.@ spec near-ram-max-cap-pct) :fixnum))
         (or-pm     (:- (.@ spec over-ram-premount-max-cap) :fixnum))
         (aw-fill   (:- (.@ spec active-wave-free-fill-per-layer) :fixnum))
         (rb-cd     (:- (.@ spec rebalance-cooldown-turns) :fixnum))
@@ -187,6 +189,7 @@
                  (fx>= df-kfr 256) (fx<= df-kfr 65536) (fx= (fxmodulo df-kfr 64) 0)
                  (fx>= df-ofp 5) (fx<= df-ofp 80)
                  (fx>= df-smin 2) (fx<= df-smin 16)
+                 (fx>= nr-cap or-cap) (fx<= nr-cap 85)
                  (slab-residency-fastpath-bounds-valid?
                    bkl-min fpv-min-b fpv-max-b fpv-cap fpv-live fpv-flr
                    pm-flr pm-div pm-tcap pu-cap pu-live ft-cap fc-cap fp-flr

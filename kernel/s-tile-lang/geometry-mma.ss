@@ -69,7 +69,9 @@
            (or (not wm-ovr) (and (fixnum? wm-ovr) (fx> wm-ovr 0))))
     (let* ((cells-m (fxquotient bm mma-m))
            (cells-n (fxquotient bn mma-n))
-           (split?  (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
+           (split?  (and (fx= streams 2) (fx= cells-m 1)
+                         (or (fx>= warps 8)
+                             (and (fx>= warps 4) (fx< cells-n warps)))))
            (eff-w   (if split? (fxquotient warps 2) warps))
            (warps-m (if wm-ovr
                       wm-ovr
@@ -113,7 +115,9 @@
              acc-pfx))
     (let* ((cells-m  (fxquotient bm mma-m))
            (cells-n  (fxquotient bn mma-n))
-           (split?   (and (fx= streams 2) (fx= cells-m 1) (fx>= warps 8)))
+           (split?   (and (fx= streams 2) (fx= cells-m 1)
+                          (or (fx>= warps 8)
+                              (and (fx>= warps 4) (fx< cells-n warps)))))
            (eff-w    (if split? (fxquotient warps 2) warps))
            (warps-m  (if wm-ovr
                        wm-ovr

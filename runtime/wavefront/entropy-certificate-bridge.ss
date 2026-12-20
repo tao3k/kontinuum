@@ -209,14 +209,11 @@
                       b.asym-root-exact?
                       b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
                       b.in-protected-span? fresh? h-mbits margin-milli)))
-        (let ((margin-thr (if (and b.asym-root-exact? b.in-protected-span?)
-                            +stream-cert-min-margin-asym-span-milli+
-                            +cert-morph-min-margin-milli+)))
-          (when (and (or (not b.in-protected-span?) b.asym-root-exact?)
-                     fresh?
-                     (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
-                     (fx< margin-milli margin-thr))
-            (set! b.margin-snaps (fx+ b.margin-snaps 1))))
+        (when (and (or (not b.in-protected-span?) b.asym-root-exact?)
+                   fresh?
+                   (fx>= h-mbits 0) (fx<= h-mbits +cert-morph-h-hi-mbits+)
+                   (fx< margin-milli +cert-morph-min-margin-milli+))
+          (set! b.margin-snaps (fx+ b.margin-snaps 1)))
         (set! b.gov-rank nxt-gov)
         (set! b.eff-rank nxt-eff)
         (set! b.calm-dwell nxt-dw)

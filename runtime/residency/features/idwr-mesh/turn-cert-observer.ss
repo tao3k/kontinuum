@@ -17,6 +17,7 @@
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  make-initial-stream-span-tracker
                  stream-span-tracker-advance
+                 stream-span-tracker-exit-thought
                  stream-span-tracker-protected?)
         (only-in :tao3k/kontinuum/runtime/wavefront/entropy-certificate-bridge
                  entropy-certificate-bridge-reset!
@@ -52,10 +53,16 @@
 
 (def (turn-cert-observer-on-think-close! (obs : turn-cert-observer)) => :void
   (using (o obs :- turn-cert-observer)
-    (let ((cb-c (atomic-box-ref o.cb-box))
-          (ac   (atomic-box-ref o.ans-cert-box)))
-      (when (and cb-c ac)
-        (entropy-certificate-bridge-reset! cb-c ac))))
+    (let* ((nxt-tr (stream-span-tracker-exit-thought (atomic-box-ref o.span-tr-box)))
+           (cb-c   (atomic-box-ref o.cb-box))
+           (ac     (atomic-box-ref o.ans-cert-box)))
+      (atomic-box-set! o.span-tr-box nxt-tr)
+      (when cb-c
+        (entropy-certificate-bridge-set-protected-span!
+          cb-c
+          (stream-span-tracker-protected? nxt-tr o.span-pt? o.span-pc?))
+        (when ac
+          (entropy-certificate-bridge-reset! cb-c ac)))))
   (void))
 
 (def (turn-cert-observer-on-piece! (obs : turn-cert-observer) (piece : :string)) => :void

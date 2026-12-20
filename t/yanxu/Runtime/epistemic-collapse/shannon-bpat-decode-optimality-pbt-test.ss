@@ -774,9 +774,12 @@
                      ((g2 e2 d2) (stream-next-cert-state 0 0 2 4 #t #t 400 4500)))
           (check (list g1 e1 d1) => (list g2 e2 d2))
           (check e1 => 2))
-        ;; Asymmetric protected span snaps to ZeroUlpExact in 0 waves when margin < 1000 (even 999!)
-        (let-values (((g e d) (asymmetric-stream-next-cert-state #t 0 0 2 4 #t #t 400 999)))
-          (check (list g e d) => '(2 2 0)))
+        ;; Asymmetric protected span tightens moderate margin [250..999] to ArgmaxInvariant (1, preserving
+        ;; exact Row 0 + bounded u_cap) and snaps 0-wave to ZeroUlpExact (2) on extreme near-tie (< 250).
+        (let-values (((g e d) (asymmetric-stream-next-cert-state #t 0 0 2 4 #t #t 400 999))
+                     ((gs es ds) (asymmetric-stream-next-cert-state #t 0 0 2 4 #t #t 400 249)))
+          (check (list g e d) => '(1 1 0))
+          (check (list gs es ds) => '(2 2 0)))
         ;; Explicit caller ZeroUlpExact floor (>= 2) stays strictly 2 even on wide margin
         (let-values (((g e d) (asymmetric-stream-next-cert-state #t 2 2 2 4 #t #t 400 4500)))
           (check e => 2))

@@ -315,13 +315,13 @@
          (tcap (:- (.@ sp premount-tight-max-cap) :fixnum)))
     (slab-headroom-safe-fill-cap av flr prs swp n-layers slice-bytes dcap sdiv trb tcap)))
 
-;; 7. Over-RAM-aware anti-swap mmap page-cache headroom reserve (`dSwapouts = 0` on 34 GiB 35B).
+;; 7. Tiered Near-RAM vs Deep Over-RAM anti-swap mmap page-cache headroom reserve.
 (def (ect-moe-large-model-reserve-mib
        (n-layers : :fixnum) (n-experts : :fixnum) (slice-bytes : :integer)
        (total-ram-mib : :fixnum) (dense-kv-mib : :fixnum := 0)) => :fixnum
   (let ((sp (current-epistemic-collapse-think-oopp-spec))
         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
-    (slab-over-ram-mmap-reserve-mib
+    (slab-tiered-over-ram-mmap-reserve-mib
       tot-b total-ram-mib
       (:- (.@ sp large-model-mmap-reserve-mib) :fixnum)
       (:- (.@ sp over-ram-mmap-reserve-mib) :fixnum))))
@@ -337,16 +337,17 @@
     (slab-over-ram-cold-evict-admissible?
       tot-b tram (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
-;; 9. Large/Over-RAM adaptive Tier-1 wired cap clamp (`15 GiB` untouched, `22..34 GiB` clamped cleanly).
+;; 9. Tiered Near-RAM vs Deep Over-RAM adaptive Tier-1 wired cap clamp.
 (def (ect-moe-over-ram-cap-clamp
        (raw-cap : :fixnum) (n-experts : :fixnum) (top-k : :fixnum)
        (n-layers : :fixnum) (slice-bytes : :integer)
        (total-ram-mib : :fixnum) (dense-kv-mib : :fixnum := 0)) => :fixnum
   (let ((sp    (current-epistemic-collapse-think-oopp-spec))
         (tot-b (+ (* n-layers n-experts slice-bytes) (* (fxmax 0 dense-kv-mib) 1048576))))
-    (slab-over-ram-cap-clamp
+    (slab-tiered-over-ram-cap-clamp
       raw-cap n-experts top-k tot-b total-ram-mib
       (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum)
+      (:- (.@ sp near-ram-max-cap-pct) :fixnum)
       (:- (.@ sp over-ram-max-cap-pct) :fixnum))))
 
 ;; 10. Full-envelope cross-session pre-mount target fill cap (in-RAM full hydrate vs large/over-RAM tight cap).
@@ -558,10 +559,10 @@
     (slab-inram-shared-chunk-admissible?
       tot-b tram (:- (.@ sp in-ram-shared-chunk-max-pct) :fixnum) press swp)))
 
-;; 30. Split-Ind per-wave rollback cap from Dynamic Config (Lean 4 `DHT-15`).
+;; 30. Layer-proportional Split-Ind per-wave rollback tolerance from Dynamic Config.
 (def (ect-moe-split-ind-max-layer-misses (m : :fixnum) (raw-mm : :fixnum)) => :fixnum
   (let ((sp (current-epistemic-collapse-think-oopp-spec)))
-    (slab-split-ind-max-misses m raw-mm (:- (.@ sp split-ind-max-layer-misses) :fixnum))))
+    (slab-split-ind-proportional-max-misses m raw-mm (:- (.@ sp split-ind-max-layer-misses) :fixnum))))
 
 (.def EpistemicCollapseMoeFastpath.
   feature-name:                'epistemic-collapse-moe-fastpath

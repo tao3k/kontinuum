@@ -35,9 +35,11 @@
   slab-mode-a-b1-checkpointed-resume-admissible?
   slab-large-model-mmap-reserve-mib
   slab-over-ram-mmap-reserve-mib
+  slab-tiered-over-ram-mmap-reserve-mib
   slab-over-ram-cold-evict-admissible?
   slab-empty-slot-reclaim-safe?
   slab-over-ram-cap-clamp
+  slab-tiered-over-ram-cap-clamp
   slab-premount-target-fill-cap
   slab-stage-chunk-preadvise-admissible?
   slab-active-wave-free-fill-admissible?
@@ -59,6 +61,7 @@
   slab-prefill-handoff-free-fill-cap
   slab-inram-shared-chunk-admissible?
   slab-split-ind-max-misses
+  slab-split-ind-proportional-max-misses
   SlabResidencySingleCbAlgebra.)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -320,6 +323,24 @@
      large-res-mib)
     (else 0)))
 
+;; Tiered Near-RAM vs Deep Over-RAM mmap headroom reserve (1-to-1 with Lean 4
+;; `slabTieredOverRamMmapReserve`):
+;;   - In-RAM (`<= 50%` RAM): `0`
+;;   - Near-RAM (`50% < model < 95%` RAM): `near-res-mib` (preserves OS cache without starving hot slab)
+;;   - Deep Over-RAM (`>= 95%` RAM): `max(near-res-mib, deep-res-mib)` (full swap-storm shield).
+(def (slab-tiered-over-ram-mmap-reserve-mib
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (near-res-mib : :fixnum)
+       (deep-res-mib : :fixnum)) => :fixnum
+  (cond
+    ((fx<= total-ram-mib 0) 0)
+    ((>= (* total-model-bytes 100) (* total-ram-mib 1048576 95))
+     (fxmax near-res-mib deep-res-mib))
+    ((> (* total-model-bytes 2) (* total-ram-mib 1048576))
+     near-res-mib)
+    (else 0)))
+
 ;; Strict interior-page `MADV_DONTNEED` cold-staging eviction gate for large/over-RAM models.
 (def (slab-over-ram-cold-evict-admissible?
        (total-model-bytes : :integer)
@@ -358,6 +379,28 @@
            (>= (* total-model-bytes 100) (* total-ram-mib 1048576 over-ram-min-pct)))
     (fxmin raw-cap (fxmax top-k (fxquotient (fx* n-experts over-ram-max-cap-pct) 100)))
     raw-cap))
+
+;; Tiered Near-RAM vs Deep Over-RAM adaptive Tier-1 cap clamp (1-to-1 with Lean 4
+;; `slabTieredOverRamCapClamp`):
+;;   - In-RAM (`< min-pct%` RAM): untouched (`raw-cap`)
+;;   - Near-RAM (`min-pct% <= model < 95%` RAM): bounded by `near-max-cap-pct` (e.g. `72%`, <= `raw-cap`)
+;;   - Deep Over-RAM (`>= 95%` RAM): strictly bounded by `deep-max-cap-pct` (e.g. `50%`).
+(def (slab-tiered-over-ram-cap-clamp
+       (raw-cap : :fixnum)
+       (n-experts : :fixnum)
+       (top-k : :fixnum)
+       (total-model-bytes : :integer)
+       (total-ram-mib : :fixnum)
+       (over-ram-min-pct : :fixnum)
+       (near-ram-max-cap-pct : :fixnum)
+       (deep-over-ram-max-cap-pct : :fixnum)) => :fixnum
+  (cond
+    ((or (fx<= total-ram-mib 0) (fx<= n-experts 0)) raw-cap)
+    ((>= (* total-model-bytes 100) (* total-ram-mib 1048576 95))
+     (fxmin raw-cap (fxmax top-k (fxquotient (fx* n-experts deep-over-ram-max-cap-pct) 100))))
+    ((>= (* total-model-bytes 100) (* total-ram-mib 1048576 over-ram-min-pct))
+     (fxmin raw-cap (fxmax top-k (fxquotient (fx* n-experts near-ram-max-cap-pct) 100))))
+    (else raw-cap)))
 
 ;; Full-envelope cross-session pre-mount target fill cap (in-RAM full hydrate vs large/over-RAM tight cap).
 (def (slab-premount-target-fill-cap
@@ -591,11 +634,20 @@
          (fx= swapout-pps 0)
          (<= (* total-bytes 100) (* total-ram-mib 1048576 eff-max)))))
 
-;; Split-Ind per-wave rollback cap bounded in `[1, 6]` (Lean 4 `DHT-15`).
+;; Split-Ind per-wave rollback cap bounded in `[1, 6]` (legacy helper preserved for PBT compatibility).
 (def (slab-split-ind-max-misses
        (m : :fixnum) (raw-mm : :fixnum) (cfg-cap : :fixnum)) => :fixnum
   (let ((eff-cap (fxmax 1 (fxmin cfg-cap 6))))
     (fxmin (fxmax 1 m) (fxmax 1 (fxmin raw-mm eff-cap)))))
+
+;; Layer-proportional Split-Ind miss tolerance (1-to-1 with Lean 4 `splitIndProportionalMaxMisses`):
+;; prevents premature bailout to 40-sync serial micro-waves on deep Near-RAM models (`m=40 -> 10`)
+;; while remaining strictly bounded `<= m`.
+(def (slab-split-ind-proportional-max-misses
+       (m : :fixnum) (raw-mm : :fixnum) (cfg-min : :fixnum)) => :fixnum
+  (let* ((mm   (fxmax 1 m))
+         (prop (fxmin 12 (fxmax (fxmax 1 cfg-min) (fxquotient mm 4)))))
+    (fxmin mm (fxmax (fxmax 1 raw-mm) prop))))
 
 (.def SlabResidencySingleCbAlgebra.
   feature-name:              'slab-residency-single-cb-algebra
@@ -613,9 +665,11 @@
   mode-a-b1-resume?:         slab-mode-a-b1-checkpointed-resume-admissible?
   large-model-mmap-reserve:  slab-large-model-mmap-reserve-mib
   over-ram-mmap-reserve:     slab-over-ram-mmap-reserve-mib
+  tiered-over-ram-reserve:   slab-tiered-over-ram-mmap-reserve-mib
   over-ram-cold-evict?:      slab-over-ram-cold-evict-admissible?
   empty-slot-reclaim-safe?:  slab-empty-slot-reclaim-safe?
   over-ram-cap-clamp:        slab-over-ram-cap-clamp
+  tiered-over-ram-cap-clamp: slab-tiered-over-ram-cap-clamp
   premount-target-fill-cap:  slab-premount-target-fill-cap
   stage-chunk-preadvise?:    slab-stage-chunk-preadvise-admissible?
   active-wave-free-fill?:    slab-active-wave-free-fill-admissible?
@@ -636,4 +690,5 @@
   prefill-active-free-fill?: slab-prefill-active-free-fill-admissible?
   prefill-handoff-fill-cap:  slab-prefill-handoff-free-fill-cap
   inram-shared-chunk-ok?:    slab-inram-shared-chunk-admissible?
-  split-ind-max-misses:      slab-split-ind-max-misses)
+  split-ind-max-misses:      slab-split-ind-max-misses
+  split-ind-prop-misses:     slab-split-ind-proportional-max-misses)
