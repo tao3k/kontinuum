@@ -78,6 +78,7 @@
         dflash-inram-unprefetched-predraft-admissible?
         dflash-effective-post-chunk-window
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
+        dflash-engine-peek-frontier-anchors
         DFlashBlockDrafter.)
 
 ;; Per-chunk multi-chunk prefill grounding hook: grounds aligned trailing prefill chunks
@@ -449,6 +450,47 @@
     (speculative-roi-gate-reset! e.roi-gate)
     (set! e.roi-backoff-h-mbits 0)
     (set! e.last-wave-eblk? #f)) (void))
+;; Read-only zero-allocation Shannon next-wave bonus anchor extractor (`PO-4`):
+;; extracts `F_next(V) = {top1(eff-vc)} U {top2(r) | 1 <= r < min(4, eff-vc)}`
+;; from immutable `e.host-toks` while the exclusive target Metal verify ticket
+;; runs, returning a list of `(vector anchor-tok prev1 prev2)` specs for
+;; Chase-Lev `WSDeque` frontier pre-hydration.
+(def (dflash-engine-peek-frontier-anchors (eng : dflash-block-engine)
+                                          (v-toks : :s32vector)
+                                          (v-pars : :s32vector)
+                                          (eff-vc : :fixnum)
+                                          (prev1-root : :fixnum)
+                                          (prev2-root : :fixnum)) => :list
+  (using (e eng :- dflash-block-engine)
+    (let* ((bd   e.block-size)
+           (ht   e.host-toks)
+           (hlen (if (u32vector? ht) (u32vector-length ht) 0))
+           (vlim (fxmin eff-vc (fxmin (s32vector-length v-toks) (s32vector-length v-pars))))
+           (acc  '())
+           (seen '()))
+      (when (and e.has-weights? (fx> bd 1) (fx>= hlen (fx* bd 2)) (fx> vlim 0))
+        ;; 1. Full-accept bonus continuation anchor: `top1(eff-vc)` when `eff-vc < bd`.
+        (when (and (fx> eff-vc 0) (fx< eff-vc bd))
+          (let ((t-full (u32vector-ref ht (fx* eff-vc 2))))
+            (when (and (fx>= t-full 0) (not (memv t-full seen)))
+              (let* ((p1 (s32vector-ref v-toks (fx- vlim 1)))
+                     (pp (s32vector-ref v-pars (fx- vlim 1)))
+                     (p2 (if (and (fx>= pp 0) (fx< pp vlim)) (s32vector-ref v-toks pp) prev1-root)))
+                (set! seen (cons t-full seen))
+                (set! acc (cons (vector t-full p1 p2) acc))))))
+        ;; 2. Early-rejection bonus alternatives: `top2(r)` for `r = 1 .. min(3, eff-vc-1)`.
+        (let ((rmax (fxmin 4 (fxmin bd vlim))))
+          (do ((r 1 (fx+ r 1))) ((fx>= r rmax))
+            (let ((t2 (u32vector-ref ht (fx+ (fx* r 2) 1))))
+              (when (and (fx>= t2 0) (not (memv t2 seen)))
+                (let* ((par (s32vector-ref v-pars r))
+                       (p1  (if (and (fx>= par 0) (fx< par vlim)) (s32vector-ref v-toks par) prev1-root))
+                       (pp  (if (and (fx> par 0) (fx< par vlim)) (s32vector-ref v-pars par) -1))
+                       (p2  (if (and (fx>= pp 0) (fx< pp vlim)) (s32vector-ref v-toks pp) prev2-root)))
+                  (set! seen (cons t2 seen))
+                  (set! acc (cons (vector t2 p1 p2) acc))))))))
+      (reverse acc))))
+
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)

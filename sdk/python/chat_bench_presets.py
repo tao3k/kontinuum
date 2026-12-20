@@ -579,12 +579,17 @@ def apply_toolchain_env(env: Dict[str, str], toolchain_home: Optional[Path]) -> 
     gerbil_path = _active_gerbil_path(env)
     env["GERBIL_PATH"] = str(gerbil_path)
 
-    loadpath_candidates = [
-        str(gerbil_path / "lib"),
-        str(REPO_ROOT / ".gerbil" / "smp-home" / "lib"),
-        str(REPO_ROOT / ".gerbil" / "lib"),
-        str(REPO_ROOT / ".gerbil" / "smp-lib"),
-    ]
+    active_lib = gerbil_path / "lib"
+    if (active_lib / "tao3k" / "kontinuum").is_dir():
+        # Strictly isolate active build artifacts so stale sibling `.gerbil/lib`
+        # or `.gerbil/smp-lib` bundles can never be co-loaded via dlopen.
+        loadpath_candidates = [str(active_lib)]
+    else:
+        loadpath_candidates = [
+            str(active_lib),
+            str(REPO_ROOT / ".gerbil" / "smp-home" / "lib"),
+            str(REPO_ROOT / ".gerbil" / "lib"),
+        ]
     lib_dirs: List[str] = []
     if toolchain_home is not None:
         env["GERBIL_HOME"] = str(toolchain_home)
@@ -594,16 +599,23 @@ def apply_toolchain_env(env: Dict[str, str], toolchain_home: Optional[Path]) -> 
     loadpath_candidates.append(str(REPO_ROOT))
     prev_lp = env.get("GERBIL_LOADPATH", "")
     if prev_lp:
-        loadpath_candidates.extend(prev_lp.split(":"))
+        for seg in prev_lp.split(":"):
+            if seg and Path(seg).name != "smp-lib":
+                loadpath_candidates.append(seg)
     existing_lp = [p for p in _dedup_paths(loadpath_candidates) if Path(p).is_dir()]
     env["GERBIL_LOADPATH"] = ":".join(existing_lp or [str(REPO_ROOT)])
 
-    for rt_dir in (
-        gerbil_path / "runtime",
-        REPO_ROOT / ".gerbil" / "smp-home" / "runtime",
-        REPO_ROOT / ".gerbil" / "runtime",
-        MAIN_REPO_ROOT / ".gerbil" / "runtime",
-    ):
+    active_rt = gerbil_path / "runtime"
+    rt_candidates = (
+        (active_rt,)
+        if active_rt.is_dir()
+        else (
+            REPO_ROOT / ".gerbil" / "smp-home" / "runtime",
+            REPO_ROOT / ".gerbil" / "runtime",
+            MAIN_REPO_ROOT / ".gerbil" / "runtime",
+        )
+    )
+    for rt_dir in rt_candidates:
         if rt_dir.is_dir():
             lib_dirs.append(str(rt_dir))
     dyn_var = "DYLD_FALLBACK_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"

@@ -45,6 +45,8 @@
   CollapseFrontierCache.
   collapse-frontier-ctx-hash
   collapse-frontier-overlap-mode
+  collapse-corpus-seed-overlap-mode
+  collapse-corpus-seed-signature
   create-collapse-frontier-cache
   collapse-frontier-cache-governance-snap
   collapse-frontier-cache-patch-regime!
@@ -53,6 +55,10 @@
   collapse-frontier-publish-sync!
   collapse-frontier-prefetch-async!
   collapse-frontier-await-prefetch!
+  collapse-frontier-seed-corpus-async!
+  collapse-frontier-await-corpus-seed!
+  collapse-frontier-corpus-seed-sig-matches?
+  collapse-frontier-clear-corpus-seed-sig!
   collapse-frontier-graft-multi-aux!
   collapse-frontier-cache-stats
   collapse-frontier-cache-sealed?)
@@ -101,11 +107,14 @@
    (max-cells         : :fixnum)
    (active-cells-b    : :t)
    (pending-ws-b      : :t)   ;; atomic-box holding `#f` or `ws-async-handle`
+   (seed-ws-b         : :t)   ;; atomic-box holding `#f` or `ws-async-handle` (`PO-1`)
+   (seed-sig-b        : :t)   ;; atomic-box holding `#f` or `(vector n t0 tmid tlast)` (`PO-1`)
    (gov-hits-b        : :t)
    (frontier-hits-b   : :t)
    (frontier-misses-b : :t)
    (prefetch-waves-b  : :t)
    (prefetch-cells-b  : :t)
+   (corpus-seeds-async-b : :t)
    (multi-grafts-b    : :t)
    (corpus-patches-b  : :t)
    (regime-patches-b  : :t))
@@ -145,6 +154,29 @@
     'actor-async-overlap
     'commit-safe-sync))
 
+;; Exact Lean `selectCorpusSeedMode` (`PO-1`):
+;; admits Chase-Lev `WSDeque` GPU-prefill-overlapped disjoint corpus seeding
+;; strictly when `n-toks > 0 ∧ eff-workers > 1 ∧ commit-barrier-depth == 0`.
+(def (collapse-corpus-seed-overlap-mode (n-toks : :fixnum)
+                                        (eff-workers : :fixnum)
+                                        (commit-barrier-depth : :fixnum)) => :symbol
+  (if (and (fx> n-toks 0)
+           (fx> eff-workers 1)
+           (fx= commit-barrier-depth 0))
+    'actor-async-seed
+    'commit-safe-sync))
+
+;; O(1) deterministic corpus token signature `(vector n t0 tmid tlast)` for
+;; deduplicating early GPU-prefill-overlapped pre-seeding against turn entry.
+(def (collapse-corpus-seed-signature (vec : :s32vector)) => :vector
+  (let ((n (s32vector-length vec)))
+    (if (fx<= n 0)
+      (vector 0 -1 -1 -1)
+      (vector n
+              (s32vector-ref vec 0)
+              (s32vector-ref vec (fxarithmetic-shift-right n 1))
+              (s32vector-ref vec (fx- n 1))))))
+
 ;; ---------------------------------------------------------------------------
 ;; 3. Pillar 1: Lazy POO Collapse Cache (`'regime-root` ⊥ `'corpus-root`)
 ;; ---------------------------------------------------------------------------
@@ -164,6 +196,9 @@
       name g (fxmax 16 max-cells)
       (make-atomic-fxbox 0)
       (make-atomic-box #f)
+      (make-atomic-box #f)
+      (make-atomic-box #f)
+      (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
@@ -349,6 +384,73 @@
                   (atomic-fxbox-fetch-add! c.prefetch-waves-b 1 (memory-order relaxed))
                   #t)))))))))
 
+;; Await any in-flight GPU-prefill-overlapped disjoint corpus seeding (`PO-1`
+;; Read-After-Write fence). Strictly idempotent (`~0.1 us` when `#f`).
+(def (collapse-frontier-await-corpus-seed! (cache : collapse-frontier-cache)) => :void
+  (using (c cache :- collapse-frontier-cache)
+    (let ((h (atomic-box-swap! c.seed-ws-b #f (memory-order acquire-release))))
+      (when (ws-async-handle? h)
+        (ws-pool-await-async! (:- h ws-async-handle)))))
+  (void))
+
+(def (collapse-frontier-corpus-seed-sig-matches? (cache : collapse-frontier-cache)
+                                                 (sig : :vector)) => :boolean
+  (using (c cache :- collapse-frontier-cache)
+    (let ((cur (atomic-box-ref c.seed-sig-b (memory-order acquire))))
+      (and (vector? cur) (fx= (vector-length cur) 4)
+           (fx= (vector-length sig) 4)
+           (fx= (:- (vector-ref cur 0) :fixnum) (:- (vector-ref sig 0) :fixnum))
+           (fx= (:- (vector-ref cur 1) :fixnum) (:- (vector-ref sig 1) :fixnum))
+           (fx= (:- (vector-ref cur 2) :fixnum) (:- (vector-ref sig 2) :fixnum))
+           (fx= (:- (vector-ref cur 3) :fixnum) (:- (vector-ref sig 3) :fixnum))))))
+
+(def (collapse-frontier-clear-corpus-seed-sig! (cache : collapse-frontier-cache)) => :void
+  (using (c cache :- collapse-frontier-cache)
+    (atomic-box-set! c.seed-sig-b #f (memory-order release)))
+  (void))
+
+;; Launch GPU-prefill-overlapped Chase-Lev `WSDeque` disjoint corpus seeding (`PO-1`):
+;; fans out `lane-thunks-vec` (4 strictly disjoint CPU corpus indexers) across
+;; native Scheme Actors over ONE shared immutable `s32vector`, failing closed to
+;; synchronous execution inside any `with-commit-barrier`!
+(def (collapse-frontier-seed-corpus-async! (cache : collapse-frontier-cache)
+                                           (n-toks : :fixnum)
+                                           (sig : :vector)
+                                           (lane-thunks-vec : :vector)
+                                           max-workers: (max-workers : :fixnum := 0))
+  => :boolean
+  (using (c cache :- collapse-frontier-cache)
+    (collapse-frontier-await-prefetch! c)
+    (collapse-frontier-await-corpus-seed! c)
+    (let* ((nl     (vector-length lane-thunks-vec))
+           (hprocs (fxmax 1 (##current-vm-processor-count)))
+           (eff-w  (if (fx<= max-workers 0)
+                     (fxmax 1 (actor-staging-worker-fanout (fxmax 1 nl) hprocs 1 #f))
+                     (fxmax 1 (fxmin (fxmax 1 nl) max-workers))))
+           (bdepth (current-commit-barrier-depth))
+           (mode   (collapse-corpus-seed-overlap-mode n-toks eff-w bdepth)))
+      (atomic-box-set! c.seed-sig-b sig (memory-order release))
+      (if (or (fx<= nl 0) (not (eq? mode 'actor-async-seed)))
+        (begin
+          (do ((i 0 (fx+ i 1))) ((fx>= i nl))
+            (let ((th (vector-ref lane-thunks-vec i)))
+              (when (procedure? th) (th))))
+          #f)
+        (let* ((w (fxmax 1 (fxmin eff-w nl)))
+               (h (default-ws-pool-submit-async!
+                    w nl
+                    (lambda (_tid _scratch lo hi)
+                      (let lp ((idx lo))
+                        (when (fx< idx hi)
+                          (let ((th (vector-ref lane-thunks-vec idx)))
+                            (when (procedure? th)
+                              (with-catch (lambda (_ex) (void)) th)))
+                          (lp (fx+ idx 1)))))
+                    1)))
+          (atomic-box-set! c.seed-ws-b h (memory-order release))
+          (atomic-fxbox-fetch-add! c.corpus-seeds-async-b 1 (memory-order relaxed))
+          #t)))))
+
 ;; ---------------------------------------------------------------------------
 ;; 5. `CP-4`: Multi-Drafter Disjoint Branch Grafting (`0-ULP` GPU Verified)
 ;; ---------------------------------------------------------------------------
@@ -401,6 +503,7 @@
             (cons 'frontier-misses (atomic-fxbox-ref c.frontier-misses-b (memory-order acquire)))
             (cons 'prefetch-waves (atomic-fxbox-ref c.prefetch-waves-b (memory-order acquire)))
             (cons 'prefetch-cells (atomic-fxbox-ref c.prefetch-cells-b (memory-order acquire)))
+            (cons 'corpus-seeds-async (atomic-fxbox-ref c.corpus-seeds-async-b (memory-order acquire)))
             (cons 'multi-grafts (atomic-fxbox-ref c.multi-grafts-b (memory-order acquire)))
             (cons 'corpus-patches (atomic-fxbox-ref c.corpus-patches-b (memory-order acquire)))
             (cons 'regime-patches (atomic-fxbox-ref c.regime-patches-b (memory-order acquire))))

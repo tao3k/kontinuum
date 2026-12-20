@@ -97,6 +97,7 @@
 
 (export
   full-rt-wave-session-ensure!
+  full-rt-wave-session-preseed-async!
   full-rt-wave-session-ensure-dflash!
   full-rt-wave-session-dflash-post-chunk-hook
   full-rt-wave-session-dflash-post-chunk-window
@@ -304,6 +305,23 @@
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
 
+(def (full-rt-wave-session-preseed-async! prog prompt-ids) => :boolean
+  (let ((ws (and prog (pair? prompt-ids)
+                 (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
+    (if (not ws)
+      #f
+      (let* ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
+             (ecb ((.@ jl pb-epistemic-ctx) ws))
+             (n   (length prompt-ids))
+             (pfx (fxmax 0 (fx- n 1))))
+        (if (fx<= pfx 0)
+          #f
+          (begin
+            ;; Reset epistemic-context turn state strictly BEFORE dispatching Actor lane 3 (`PO-1`).
+            (when ((.@ jl context-bridge?) ecb)
+              ((.@ jl context-bridge-begin-turn!) ecb))
+            (and ((.@ jl pb-seed-tokens-async!) ws prompt-ids pfx) #t)))))))
+
 (def (full-rt-wave-session-stats prog)
   (let ((ws (and prog (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))))
     (and ws ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) pb-stats) ws))))
@@ -371,21 +389,21 @@
      policy: pol
      tok-flags-fn: (and cjk? (%make-rt-cjk-tok-flags-fn rt-opt)))))
 
-(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt (hist-ids '()) (seed-fn #f)) => :void
+(def (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt (hist-ids '()) (seed-fn #f) (preseeded? #f)) => :void
   (let* ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ecb ((.@ jl pb-epistemic-ctx) ws)))
     (when ((.@ jl context-bridge?) ecb)
-      ((.@ jl context-bridge-begin-turn!) ecb)
+      ;; `PO-1` single-seed conservation: NEVER call `context-bridge-seed-prompt!` a
+      ;; second time here (it is seeded ONCE inside `pb-session-seed-tokens-async!`),
+      ;; and skip `context-bridge-begin-turn!` when early GPU-prefill-overlapped preseed
+      ;; already initialized & seeded `ecb`!
+      (unless preseeded?
+        ((.@ jl context-bridge-begin-turn!) ecb))
       ;; Propagate model-blind `</think>` close delimiter from `think-oopp` into fact-skeleton drafter.
       (when tg-opt
         (let ((ctoks ((.@ (.@ FullRtWorkerFeatures. think-oopp) close-toks) tg-opt)))
           (when (pair? ctoks)
             ((.@ jl context-bridge-set-thought-delimiters!) ecb -1 (:- (car ctoks) :fixnum)))))
-      ;; Zero-re-encode grounding (`ics_utf8_cap_skip_sound`): feed already-tokenized `hist-ids`
-      ;; directly into `EpistemicContextDrafter` + `ExactBitplaneLmHeadPruner` (eliminates
-      ;; `53-71 ms` duplicate `model-session-encode-text` on live TTFT!).
-      (when (pair? hist-ids)
-        ((.@ jl context-bridge-seed-prompt!) ecb hist-ids clear-prev?: #f))
       ;; Seed bounded ICS salient archive snippets (`<= 3` snippets, `<= 2048` chars total) into
       ;; `FactSkeletonDrafter` (`active-facts > 0`) & pre-tail `SuffixWindowTreeDrafter` so
       ;; verbatim symbols archived by ICS draft at `0.00 ms` observer cost!
@@ -402,6 +420,7 @@
                                  '()))
                              '())))))
           (when (pair? snips)
+            ((.@ jl pb-await-seed!) ws)
             (let* ((enc-fn (lambda (s) (model-session-encode-text rt-opt s)))
                    (fspecs (map (lambda (txt) (vector "default" #t #f #f txt)) snips)))
               ((.@ jl context-bridge-seed-focal-facts!) ecb "default" fspecs enc-fn clear-prev?: #f)
@@ -565,8 +584,13 @@
     ((.@ jl pb-set-eos-exclude-toks!) ws eos-ids)
     ((.@ jl pb-set-in-think-eos-redirect!) ws (if in-think? close-think-tok -1))
     (beg! ws)
-    (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
-    (when (pair? hist-ids) (seed! ws hist-ids))
+    ;; `PO-1`: If `full-rt-rpc.ss` already dispatched GPU-prefill-overlapped `WSDeque`
+    ;; corpus seeding for this exact `hist-ids` signature, skip redundant re-seeding
+    ;; completely (`0.00 ms` on TTFT!); otherwise launch async seeding overlapped with Wave 0!
+    (let ((preseeded? (and (pair? hist-ids) ((.@ jl pb-seed-sig-matches?) ws hist-ids))))
+      (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed! preseeded?)
+      (when (and (pair? hist-ids) (not preseeded?))
+        ((.@ jl pb-seed-tokens-async!) ws hist-ids)))
     (when (and df-ok? ((.@ jl dflash-has-weights?) df))
       ((.@ jl dflash-set-governor!) df ((.@ jl pb-entropy-gov) ws))
       ((.@ jl pb-attach-dflash!) ws df)

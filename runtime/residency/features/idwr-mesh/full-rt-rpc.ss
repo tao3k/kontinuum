@@ -385,6 +385,14 @@
                                    (pf-budget-ms (oopp-prefill-effective-timeout-ms base-pf-ms est-pf-toks inram-pre?))
                                    (tf-ms (quotient (max 0 (- (full-rt-slot-now-us) tf0)) 1000))
                                    (tl0   (full-rt-slot-now-us)))
+                              ;; `PO-1`: Overlap all 4 strictly disjoint CPU corpus indexers (`jacobi`,
+                              ;; `suffix`, `mb-pool`, `trace-jit+ec`) on Chase-Lev `WSDeque` Actors WITH
+                              ;; Metal GPU prefill whenever `pe-box` already tokenized `ids` (`0.00 ms` TTFT tax!).
+                              (when (and pg-pre0 (vector? pe-box) (fx= (vector-length pe-box) 3)
+                                         (string? (vector-ref pe-box 0))
+                                         (string=? (vector-ref pe-box 0) turns-str)
+                                         (list? (vector-ref pe-box 2)))
+                                (full-rt-wave-session-preseed-async! pg-pre0 (vector-ref pe-box 2)))
                               (let-values (((ntoks saved-toks)
                                             (let* ((rt0 (full-rt-worker-ctx-rt st))
                                                    (pg0 (and rt0 (model-session-graph rt0)))

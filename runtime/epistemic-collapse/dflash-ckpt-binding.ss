@@ -289,14 +289,18 @@
                          e.frspec-ids-u32 e.frspec-core-set e.K-fr
                          (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
            (when changed?
+             ;; `PO-3b` (`fifoFrspecAsyncSafe`): drain any pending async ticket BEFORE
+             ;; host-writing `frspec-ids-bid`, then submit the 1-dispatch repack CB
+             ;; asynchronously onto Metal's serial FIFO queue (0 host wait on TTFT!).
+             (%dflash-drain-pending-ground! e)
              (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
              (let ((tp e.taps))
                (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
                          `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
                (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
-                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
-                 (gpu-prog-release-tickets! e.prog))
+                 (when (fx>= tk 0)
+                   (set! e.pending-ground-tk tk)))
                (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1)))))))))
   (void))
 
