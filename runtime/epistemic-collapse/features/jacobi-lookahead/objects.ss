@@ -40,6 +40,7 @@
         "types.ss"
         "engine.ss"
         "device-driver.ss"
+        "collapse-frontier-cache.ss"
         "suffix-tree-drafter.ss"
         "tree-grammar-driver.ss")
 
@@ -91,6 +92,10 @@
       (pb-step! := pb-session-step!)
       (pb-flush! := pb-session-flush!)
       (pb-stats := pb-session-stats)
+      (collapse-frontier-cache := CollapseFrontierCache.)
+      (create-collapse-frontier-cache := create-collapse-frontier-cache)
+      (collapse-frontier-overlap-mode := collapse-frontier-overlap-mode)
+      (collapse-frontier-graft-multi-aux! := collapse-frontier-graft-multi-aux!)
       (suffix-window-drafter := SuffixWindowTreeDrafter.)
       (create-suffix-drafter := create-suffix-window-drafter)
       (build-fused-r1-tree! := build-fused-r1-suffix-tree!)

@@ -744,7 +744,8 @@
                               (out-accepted : :s32vector)
                               (akb : :fixnum := 0)
                               (max-cap-override : :fixnum := 0)
-                              (forced-prefix-len : :fixnum := 0))
+                              (forced-prefix-len : :fixnum := 0)
+                              on-gpu-inflight-fn: (on-gpu-inflight-fn #f))
   (using (d drv :- jacobi-device-driver)
     (let* ((prog     d.prog)
            (tenc     d.tenc)
@@ -848,6 +849,10 @@
                                             (parameterize ((current-fused-prefill-spine-row
                                                              (if (fx>= cur-sp 0) cur-sp (if (fx> fpl 0) fpl -1))))
                                               (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))))
+                                  ;; `CP-1`/`CP-2`: GPU ticket `tkt` is now in-flight (`max_concurrent_device == 1`);
+                                  ;; invoke caller's pure-CPU overlap hook BEFORE waiting on Metal silicon!
+                                  (_ov  (when (and (procedure? on-gpu-inflight-fn) (fx>= tkt 0))
+                                          (on-gpu-inflight-fn)))
                                   (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1)))
                              (gpu-prog-release-tickets! prog)
                              (if (fx= r1 0)

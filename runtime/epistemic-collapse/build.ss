@@ -99,6 +99,7 @@
         "trace-jit-wave-bridge"
         "epistemic-context-wave-bridge"
         "features/jacobi-lookahead/draft-federation-arbiter"
+        "features/jacobi-lookahead/collapse-frontier-cache"
         "features/jacobi-lookahead/tree-grammar-driver"
         "features/think-oopp/types"
         "features/think-oopp/policy"

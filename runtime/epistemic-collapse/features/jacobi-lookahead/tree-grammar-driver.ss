@@ -55,6 +55,7 @@
         "engine.ss"
         "device-driver.ss"
         "draft-federation-arbiter.ss"
+        "collapse-frontier-cache.ss"
         "suffix-tree-drafter.ss"
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-cjk-trace-jit-preempts-dflash?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s)
@@ -290,6 +291,8 @@
    (last-eagle-obs : :flonum) (last-eagle-el : :flonum)
    ;; Unified POO-parameterized zero-regret online MoE suffix/context ms/tok ROI gate
    (sx-roi-gate : speculative-roi-gate)
+   ;; Three-Pillar POO Lazy Hash-Memoized Collapse Frontier Cache (`CP-1`..`CP-5`)
+   (frontier-cache : collapse-frontier-cache)
    ;; Telemetry
    (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
    (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
@@ -333,6 +336,7 @@
         (if (and (jacobi-device-driver-has-moe? jdrv) (jacobi-device-driver-has-rec? jdrv))
           OverramSuffixSpeculativeRoiPolicy.
           SuffixSpeculativeRoiPolicy.))
+      (create-collapse-frontier-cache 'epistemic-wave-frontier)
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
@@ -395,6 +399,8 @@
     (when s.trace-jit-opt (trace-jit-bridge-reset-context! s.trace-jit-opt))
     (when s.epistemic-ctx-opt (epistemic-context-bridge-clear-corpus! s.epistemic-ctx-opt))
     (entropy-governor-reset! s.entropy-gov)
+    (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'session-reset)
+    (collapse-frontier-cache-patch-regime! s.frontier-cache reason: 'session-reset)
     (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
     (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0) (speculative-roi-gate-reset! s.sx-roi-gate) (set! s.total-waves 0) (set! s.total-tokens 0)
     (set! s.r1-hard-waves 0) (set! s.r1-forced-tokens 0) (set! s.r1-fused-waves 0) (set! s.r1-fused-spec-bonus 0)
@@ -434,7 +440,8 @@
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
       (jacobi-device-begin-turn-mtp-roi-gate! d over? mimp? (if mimp? 0 sx-sk)))
     (when s.dflash-opt (dflash-engine-reset-roi-gate! s.dflash-opt))
-    (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))) (void))
+    (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
+    (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'begin-turn)) (void))
 
 (def (pb-session-seed-tokens! (sess : epistemic-wave-session) toks) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -448,6 +455,7 @@
       (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
         (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
+        (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'seed-tokens)
         ins))))
 
 (def (pb-session-seed-delta-tokens! (sess : epistemic-wave-session) full-toks (start-idx : :fixnum)) => :fixnum
@@ -462,10 +470,65 @@
       (let ((ins (mb-pool-seed-delta-tokens! s.mb-pool vec lo)))
         (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
+        (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'seed-delta-tokens)
         ins))))
+
+(def (%pb-snapshot-aux-branch (src : :symbol) (toks : :s32vector) (pars : :s32vector)
+                              (n : :fixnum) (br : :fixnum) (ml : :fixnum) (tj? : :boolean))
+  (if (fx<= n 1)
+    #f
+    (let ((tv (make-s32vector n 0))
+          (pv (make-s32vector n -1)))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n) (make-collapse-aux-branch src tv pv n br ml tj?))
+        (s32vector-set! tv i (s32vector-ref toks i))
+        (s32vector-set! pv i (s32vector-ref pars i))))))
+
+(def (%pb-launch-gpu-inflight-frontier! (s : epistemic-wave-session) (eff-vc : :fixnum) (wave-cap : :fixnum)) => :void
+  (let* ((lim   (fxmin eff-vc (fxmin (s32vector-length s.v-toks-buf) (s32vector-length s.v-pars-buf))))
+         (specs (let lp ((k 1 :- :fixnum) (acc '()) (seen '()) (cnt 0 :- :fixnum))
+                  (if (or (fx>= k lim) (fx>= cnt 4))
+                    (reverse acc)
+                    (let ((anc (s32vector-ref s.v-toks-buf k)))
+                      (if (or (fx< anc 0) (memv anc seen))
+                        (lp (fx+ k 1) acc seen cnt)
+                        (let* ((par (s32vector-ref s.v-pars-buf k))
+                               (p1  (if (and (fx>= par 0) (fx< par lim)) (s32vector-ref s.v-toks-buf par) s.prev1-tok))
+                               (pp  (if (and (fx> par 0) (fx< par lim)) (s32vector-ref s.v-pars-buf par) -1))
+                               (p2  (if (and (fx>= pp 0) (fx< pp lim)) (s32vector-ref s.v-toks-buf pp) s.prev1-tok))
+                               (ch  (collapse-frontier-ctx-hash p2 p1 anc 0)))
+                          (lp (fx+ k 1) (cons (vector anc ch p1 p2) acc) (cons anc seen) (fx+ cnt 1)))))))))
+    (when (and (pair? specs) (pair? (cdr specs)))
+      (let ((sdrv s.suffix-drv)
+            (mp   s.mb-pool)
+            (cap  (fxmax 2 (fxmin 8 wave-cap))))
+        (collapse-frontier-prefetch-async!
+          s.frontier-cache specs
+          (lambda ((anc : :fixnum) (ch : :fixnum) (p1 : :fixnum) (p2 : :fixnum))
+            (let* ((st (make-s32vector cap 0))
+                   (sp (make-s32vector cap -1))
+                   (sx-b (let-values (((sn sml) (suffix-drafter-peek-readonly! sdrv p2 p1 anc st sp cap)))
+                           (if (fx> sn 1)
+                             (make-collapse-aux-branch 'suffix st sp sn 0 sml #f)
+                             #f)))
+                   (mb-ch (mb-pool-peek-chain-readonly mp p2 p1 anc))
+                   (mb-b  (if (and (s32vector? mb-ch) (fx> (s32vector-length mb-ch) 0))
+                            (let* ((take (fxmin (fx- cap 1) (s32vector-length mb-ch)))
+                                   (mt   (make-s32vector (fx+ 1 take) 0))
+                                   (mpv  (make-s32vector (fx+ 1 take) -1)))
+                              (s32vector-set! mt 0 anc)
+                              (s32vector-set! mpv 0 -1)
+                              (do ((j 0 (fx+ j 1))) ((fx>= j take) (make-collapse-aux-branch 'mb-pool mt mpv (fx+ 1 take) 0 2 #f))
+                                (s32vector-set! mt (fx+ 1 j) (s32vector-ref mb-ch j))
+                                (s32vector-set! mpv (fx+ 1 j) j)))
+                            #f))
+                   (prim  (or sx-b mb-b))
+                   (xtra  (if (and sx-b mb-b) (list mb-b) '())))
+              (make-collapse-frontier-entry anc ch prim xtra)))))))
+  (void))
 
 (def (%pb-record-emitted! (s : epistemic-wave-session) (cur-tok : :fixnum) (out-accepted : :s32vector) (n-acc : :fixnum)
                           (grammar-adv-from : :fixnum := 0) (tj-hit? : :boolean := #f)) => :void
+  (collapse-frontier-await-prefetch! s.frontier-cache)
   (when (fx> n-acc 0)
     (set! s.turn-tokens-emitted (fx+ s.turn-tokens-emitted n-acc))
     (when s.trace-jit-opt
@@ -753,6 +816,11 @@
                               s.turn-tokens-emitted s.trace-jit-opt
                               s.v-toks-buf s.v-pars-buf room has-r? has-m?
                               sx-ml-eff: (if sx-admit? sx-ml 0))))
+              ;; `CP-4`: Snapshot `fed-aux` BEFORE `epistemic-context` can overwrite `v-toks-buf`
+              ;; so BOTH independent branches survive for multi-drafter disjoint grafting!
+              (let ((fed-aux (if (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (fx> fed-n 1))
+                               (%pb-snapshot-aux-branch fed-win s.v-toks-buf s.v-pars-buf fed-n fed-br (if sx-admit? sx-ml 0) tj-hit?)
+                               #f)))
               (let-values (((ec-n0 ec-br0 ec-ml0 _ec-src)
                             (cond
                               ((and (not (eq? fed-win 'suffix)) (not (eq? fed-win 'trace-jit)) s.epistemic-ctx-opt (fx> wave-cap 1))
@@ -765,8 +833,29 @@
                                        s.entropy-gov ec-ml0 ec-n0 hot? #f)))
                      (ec-n  (if ec-admit? ec-n0 1))
                      (ec-br (if ec-admit? ec-br0 0))
+                     (ec-aux (if (fx> ec-n 1)
+                               (%pb-snapshot-aux-branch 'epistemic-ctx s.v-toks-buf s.v-pars-buf ec-n ec-br ec-ml0 #f)
+                               #f))
+                     ;; `CP-1`: Wait-free O(1) POO lazy frontier cache probe (~1 us)!
+                     (pf-branches (let-values (((fh? fent) (collapse-frontier-try-ref
+                                                             s.frontier-cache cur-tok
+                                                             (collapse-frontier-ctx-hash s.prev2-tok s.prev1-tok cur-tok 0))))
+                                    (if (and fh? (collapse-frontier-entry? fent))
+                                      (let ((p0 (collapse-frontier-entry-primary-opt fent))
+                                            (xs (collapse-frontier-entry-extra-list fent)))
+                                        (if p0 (cons p0 xs) xs))
+                                      '())))
                      (hard-esc? (jacobi-device-hard-escape-active? d))
-                     (df-sp   (current-epistemic-collapse-think-oopp-spec))
+                     ;; `CP-3`: Wait-free O(1) POO lazy governance snapshot (framed across token commits!).
+                     (gov-snap (collapse-frontier-cache-governance-snap
+                                 s.frontier-cache
+                                 (lambda ()
+                                   (let ((df-sp (current-epistemic-collapse-think-oopp-spec)))
+                                     (make-collapse-governance-snap
+                                       (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum)
+                                       (:- (.@ df-sp dflash-verify-cap) :fixnum)
+                                       (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t)
+                                       (if has-r? 8 16) has-r? has-m?)))))
                      ;; Grounded Turn-0 Admissible + Pre-Draft Hard-Escape Gate
                      ;; (`hard_escape_preempts_draft_zero_waste_and_zero_poisoning`):
                      ;; NEVER run DFlash/MTP/Suffix proposal on a hard-escape wave (`v-clamped = 1`),
@@ -777,10 +866,10 @@
                                    (dflash-block-engine-tap-valid? s.dflash-opt)
                                    (or (not turn-0?)
                                        (fx> (dflash-block-engine-ctx-len s.dflash-opt) 0))))
-                     (df-smin (:- (.@ df-sp dflash-suffix-override-min-len) :fixnum))
-                     (df-vcap (:- (.@ df-sp dflash-verify-cap) :fixnum))
-                     (df-br?  (if has-m? (:- (.@ df-sp dflash-allow-moe-branch) :boolean) #t))
-                     (df-hw   (if has-r? 8 16))
+                     (df-smin (collapse-governance-snap-df-smin gov-snap))
+                     (df-vcap (collapse-governance-snap-df-vcap gov-snap))
+                     (df-br?  (collapse-governance-snap-df-br? gov-snap))
+                     (df-hw   (collapse-governance-snap-df-hw gov-snap))
                      (df-cd?  (and df-on?
                                    (or (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)
                                        (speculative-roi-gate-in-cooldown? (dflash-block-engine-roi-gate s.dflash-opt)))))
@@ -799,37 +888,48 @@
                                   ((and sx-cand-ec? (or (not has-m?) (%pb-sx-roi-admit? s)))
                                    (values ec-n ec-br 0 'other))
                                   ((and sx-cand-fed? (or (not has-m?) (%pb-sx-roi-admit? s)))
+                                   (when fed-aux
+                                     (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
+                                       (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
+                                       (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
                                    (values fed-n fed-br 0 'other))
                                   ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt) (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
                                    (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
                                      (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 'other)))
                                   ((and df-on? (dflash-engine-roi-admit? s.dflash-opt))
-                                   ;; Snapshot any zero-cost auxiliary candidate (`ec` / `suffix` / `trace-jit`)
-                                   ;; BEFORE DFlash writes `v-toks-buf`/`v-pars-buf`, so we can fuse BOTH into
-                                   ;; ONE zero-cost hybrid multi-branch tree (`dflash-graft-aux-branch!`)!
-                                   (let* ((aux-n  (cond ((fx> ec-n 1) ec-n)
-                                                        ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) fed-n)
-                                                        (else 1)))
-                                          (aux-ok? (and (fx> aux-n 1) (or (not has-m?) (%pb-sx-roi-admit? s))))
-                                          (aux-t  (and aux-ok?
-                                                       (let ((v (make-s32vector aux-n 0)))
-                                                         (do ((i 0 (fx+ i 1))) ((fx>= i aux-n) v)
-                                                           (s32vector-set! v i (s32vector-ref s.v-toks-buf i))))))
-                                          (aux-p  (and aux-ok?
-                                                       (let ((v (make-s32vector aux-n -1)))
-                                                         (do ((i 0 (fx+ i 1))) ((fx>= i aux-n) v)
-                                                           (s32vector-set! v i (s32vector-ref s.v-pars-buf i))))))
+                                   ;; `CP-4`: Multi-drafter disjoint grafting without shared-buffer clobbering!
+                                   ;; Preserves ALL independent auxiliary branches (`ec`, `suffix`/`trace-jit`,
+                                   ;; and POO-memoized `frontier-cache` branches) and grafts every disjoint
+                                   ;; sibling into spare verification slots `< df-cap` (`0-ULP` GPU verified).
+                                   (let* ((aux-ok? (or (not has-m?) (%pb-sx-roi-admit? s)))
+                                          (aux-branches
+                                            (if aux-ok?
+                                              (append (if ec-aux (list ec-aux) '())
+                                                      (if fed-aux (list fed-aux) '())
+                                                      pf-branches)
+                                              '()))
                                           (df-cap (fxmin (fxmin df-vcap df-hw) room)))
                                      (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
                                        (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
                                        (if (fx<= dn 1)
-                                         (cond ((and (fx> ec-n 1) (or (not has-m?) (%pb-sx-roi-admit? s))) (values ec-n ec-br 0 'other))
-                                               ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not has-m?) (%pb-sx-roi-admit? s))) (values fed-n fed-br 0 'other))
+                                         (cond ((and (fx> ec-n 1) aux-ok?)
+                                                (when ec-aux
+                                                  (do ((i 0 (fx+ i 1))) ((fx>= i ec-n))
+                                                    (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ec-aux) i))
+                                                    (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ec-aux) i))))
+                                                (values ec-n ec-br 0 'other))
+                                               ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
+                                                (when fed-aux
+                                                  (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
+                                                    (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
+                                                    (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
+                                                (values fed-n fed-br 0 'other))
                                                (else (values 1 0 0 'none)))
-                                         (if (and aux-t aux-p)
+                                         (if (pair? aux-branches)
                                            (let-values (((hn hbr _gn)
-                                                         (dflash-graft-aux-branch!
-                                                           s.v-toks-buf s.v-pars-buf dn dbr aux-t aux-p aux-n df-cap)))
+                                                         (collapse-frontier-graft-multi-aux!
+                                                           s.frontier-cache s.v-toks-buf s.v-pars-buf
+                                                           dn dbr aux-branches df-cap)))
                                              (values hn hbr 0 'dflash))
                                            (values dn dbr 0 'dflash))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d))
@@ -914,7 +1014,12 @@
                             (tm0     (graph-tape-encoder-cache-misses tenc))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
-                                   (jacobi-device-exec-wave! d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0)))
+                                   (jacobi-device-exec-wave!
+                                     d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
+                                     on-gpu-inflight-fn:
+                                     (and (fx> eff-vn 1)
+                                          (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap))))))
+                       (collapse-frontier-await-prefetch! s.frontier-cache)
                        (if (or (fx<= n-acc 0) (fx> nanf 0))
                          (values 0 1 'wave-error)
                          (begin
@@ -989,7 +1094,7 @@
                            (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                            (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
                            (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
-                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))))
+                           (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave)))))))))))))))))))))))))
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list
   (using (s sess :- epistemic-wave-session)
@@ -1005,6 +1110,7 @@
       (epistemic-ctx . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
       (moe-sparse . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt))) (cegar . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
       (eagle . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt))) (dflash . ,(and s.dflash-opt (dflash-engine-stats s.dflash-opt)))
+      (frontier-cache . ,(collapse-frontier-cache-stats s.frontier-cache))
       (entropy . ,(entropy-governor-stats s.entropy-gov)))))
 
 (.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])

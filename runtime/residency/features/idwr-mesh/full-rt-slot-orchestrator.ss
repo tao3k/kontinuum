@@ -422,13 +422,23 @@
                               (and (not pdrv0) (fx= (atomic-fxbox-ref active-turns-box (memory-order acquire)) 0))
                               inram0?))
                           (set! t-backend-ms (quotient (max 0 (- (full-rt-slot-now-us) t-bk-0)) 1000)))))
-                    ;; Phase 2a: CPU-only wave-session ensure (ALL slots) & zero-recompile tape prewarm
+                    ;; Phase 2a: CPU-only wave-session ensure (ALL slots) & single-pass zero-recompile tape prewarm (`CP-6`)
                     (lambda ()
                       (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
                         (when (%same-slot?)
                           (let* ((rt0   (full-rt-worker-ctx-rt st))
                                  (prog0 (model-session-graph rt0)))
                             (step-fn "warm-wave-session" (lambda ()
+                              (when (and inram0? (fx= (full-rt-worker-ctx-live-kv-len st) 0))
+                                ;; `CP-6`: Attach lightweight `certified-super32` BEFORE Phase-2a
+                                ;; tape prewarm (`skip-prewarm?: #t`) so Phase-2a compiles ALL split-K
+                                ;; tapes ONCE directly under the upgraded stack (eliminating duplicate
+                                ;; Phase-2b recompilation!).
+                                (let-values (((swp0 prs0) (full-rt-live-swap-pressure)))
+                                  (%feat idwr-span-stream upgrade-arena-locked! st
+                                         (atomic-fxbox-ref active-turns-box (memory-order acquire))
+                                         (full-rt-live-avail-ram-mb) (full-rt-live-arena-floor-mb) swp0 prs0
+                                         (full-rt-slot-skip-certified-super32? prog0) #t)))
                               (let ((tenc0 (make-metal-tape-encoder prog0)))
                                 (full-rt-wave-session-ensure! prog0 tenc0 #f (model-session-eos-ids rt0) rt0)
                                 (when inram0?

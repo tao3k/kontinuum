@@ -1,0 +1,43 @@
+{
+  "catalog": "epistemic-collapse-parallel-frontier-and-lazy-memo-attack",
+  "lawModule": "Kontinuum.ShannonEntropyBpat.EpistemicCollapseParallelFrontierAndLazyMemoLaw",
+  "quintSpec": "dev/proofs/quint/shannon-entropy-bpat/epistemic_collapse_parallel_frontier_and_lazy_memo_spec.qnt",
+  "attacks": [
+    {
+      "id": "CP-1-SYNTACTIC-ROOFLINE-SERIAL-WAVE",
+      "category": "roofline-counterexample",
+      "description": "Forces serial host draft probing before exclusive GPU verify instead of O(1) POO lazy hit + GPU-overlapped Chase-Lev Actor frontier pre-hydration.",
+      "expectedRejection": "cp_1_overlapped_collapse_strictly_beats_syntactic_roofline proves overlapped wall < serial Syntactic Roofline wall."
+    },
+    {
+      "id": "CP-2-STALE-FRONTIER-PUBLISH-POISON",
+      "category": "concurrency-race",
+      "description": "Concurrent Actor finishes speculative frontier probing after corpus commit bumped revision and tries to publish stale draft into lazy-dep-graph.",
+      "expectedRejection": "cp_2_revision_fence_rejects_stale_frontier + lazy-dep-publish-ready! rejects mismatched revision cleanly."
+    },
+    {
+      "id": "CP-3-WHOLE-TABLE-GOVERNANCE-FLUSH",
+      "category": "cache-invalidation-pollution",
+      "description": "Token commit flushes the entire collapse cache including invariant governance/tau-regime snapshots on every wave.",
+      "expectedRejection": "cp_3_corpus_patch_frames_governance_snap_untouched preserves governanceSnap at revision 0 via surgical Patch."
+    },
+    {
+      "id": "CP-4-SHARED-BUF-CLOBBER-SINGLE-AUX",
+      "category": "draft-clobbering-and-tree-overflow",
+      "description": "Multiple CPU drafters overwrite one shared v-toks-buf or attempt to graft duplicate sibling tokens or exceed dfCap.",
+      "expectedRejection": "cp_4_multi_drafter_graft_dominates_single_aux & cp_4_graft_admissible_preserves_capacity_and_acyclic_parent enforce isolated scratch + disjoint bounded multi-branch grafting."
+    },
+    {
+      "id": "CP-5-COMMIT-BARRIER-ACTOR-YIELD-DUP-EMIT",
+      "category": "control-effect-safety",
+      "description": "Attempts overlapped Actor continuation yield inside with-commit-barrier risking duplicate SSE token emission.",
+      "expectedRejection": "cp_5_commit_barrier_forces_safe_sync_zero_dup_emit fails closed to commitSafeSync whenever commitBarrierDepth > 0."
+    },
+    {
+      "id": "CP-6-DUPLICATE-PHASE2-TAPE-PREWARM",
+      "category": "warm-latency-regression",
+      "description": "Runs Phase-2a full-splitk prewarm before certified-super32 discovery in Phase 2b, compiling all split-K tapes twice.",
+      "expectedRejection": "cp_6_upgrade_before_phase2a_eliminates_duplicate_tape_prewarm reduces tape prewarm passes strictly 2 -> 1."
+    }
+  ]
+}

@@ -41,6 +41,7 @@
   mb-pool-observe-pair!
   mb-pool-query-trigram
   mb-pool-query-bigram-branches
+  mb-pool-peek-chain-readonly
   mb-pool-stats
   any-seq->s32
 
@@ -53,6 +54,7 @@
   suffix-drafter-observe-token!
   suffix-drafter-seed-tokens!
   suffix-drafter-propose-from-root!
+  suffix-drafter-peek-readonly!
   suffix-drafter-stats
   build-fused-r1-suffix-tree!
   execute-r0-six-guard-cst-span!
@@ -235,6 +237,22 @@
         (if (and (list? hit) (pair? hit))
           (begin (set! p.bigram-hits (fx+ p.bigram-hits 1)) hit)
           '())))))
+
+;; Strictly read-only, zero-mutation probe for parallel Chase-Lev `WSDeque` Actors (`CP-2`):
+;; returns `#f` or an `s32vector` continuation chain without mutating any pool counters.
+(def (mb-pool-peek-chain-readonly (pool : multi-branch-draft-pool)
+                                  (p2 : :fixnum) (p1 : :fixnum) (cur : :fixnum))
+  (using (p pool :- multi-branch-draft-pool)
+    (let ((tg (and (fx>= p2 0) (fx>= p1 0) (fx>= cur 0)
+                   (hash-get p.trigrams (%trigram-key p2 p1 cur)))))
+      (if (and (s32vector? tg) (fx> (s32vector-length tg) 0))
+        tg
+        (let ((bg (and (fx>= p1 0) (fx>= cur 0)
+                       (hash-get p.bigrams (%bigram-key2 p1 cur)))))
+          (and (list? bg) (pair? bg)
+               (s32vector? (car bg))
+               (fx> (s32vector-length (car bg)) 0)
+               (car bg)))))))
 
 (def (mb-pool-stats (pool : multi-branch-draft-pool)) => :list
   (using (p pool :- multi-branch-draft-pool)
@@ -666,6 +684,48 @@
                 (let ((n-em (if want-lm? (fx+ m 1) m)))
                   (when want-lm? (s32vector-set! out-accepted m nt))
                   (values n-em 0 'r0-cst-reuse m))))))))))
+
+;; Strictly read-only, zero-mutation suffix continuation peek for parallel
+;; Chase-Lev `WSDeque` Actors (`CP-2`): writes ONLY into caller-private `out-toks`/`out-pars`
+;; and NEVER mutates any field on `drv`. Returns `(values n-nodes match-len)`.
+(def (suffix-drafter-peek-readonly! (drv : suffix-window-drafter)
+                                    (p2 : :fixnum) (p1 : :fixnum) (cur-tok : :fixnum)
+                                    (out-toks : :s32vector) (out-pars : :s32vector)
+                                    (lim : :fixnum))
+  (using (d drv :- suffix-window-drafter)
+    (let ((cap (fxmin lim (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
+      (if (or (fx<= cap 1) (fx< cur-tok 0) (fx<= d.len 1))
+        (values 1 0)
+        (let ((ring (hash-get d.postings cur-tok)))
+          (if (not (s32vector? ring))
+            (values 1 0)
+            (let* ((rv     (:- ring :s32vector))
+                   (cnt    (fxmin +suffix-drafter-postings-per-tok+ (s32vector-ref rv 0)))
+                   (hist   d.history)
+                   (hlen   d.len)
+                   (best-p -1)
+                   (best-m 0))
+              (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+                (let ((pos (s32vector-ref rv (fx+ 1 i))))
+                  (when (and (fx>= pos 0) (fx< (fx+ pos 1) hlen))
+                    (let* ((m1 (if (and (fx>= p1 0) (fx>= pos 1)
+                                        (fx= (s32vector-ref hist (fx- pos 1)) p1))
+                                 2 1))
+                           (ml (if (and (fx= m1 2) (fx>= p2 0) (fx>= pos 2)
+                                        (fx= (s32vector-ref hist (fx- pos 2)) p2))
+                                 3 m1)))
+                      (when (or (fx> ml best-m)
+                                (and (fx= ml best-m) (fx> pos best-p)))
+                        (set! best-m ml)
+                        (set! best-p pos))))))
+              (if (or (fx< best-m 2) (fx< best-p 0))
+                (values 1 0)
+                (let ((take (fxmin (fx- cap 1) (fx- hlen (fx+ best-p 1)))))
+                  (s32vector-set! out-toks 0 cur-tok)
+                  (s32vector-set! out-pars 0 -1)
+                  (do ((k 0 (fx+ k 1))) ((fx>= k take) (values (fx+ 1 take) best-m))
+                    (s32vector-set! out-toks (fx+ 1 k) (s32vector-ref hist (fx+ best-p (fx+ 1 k))))
+                    (s32vector-set! out-pars (fx+ 1 k) k)))))))))))
 
 (.def (SuffixWindowTreeDrafter. self [AlgorithmEngineBase.])
   feature-name:        'decode-suffix-window-multibranch-tree-and-r0-r1-fusion

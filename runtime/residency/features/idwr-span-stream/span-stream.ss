@@ -888,7 +888,8 @@
 ;; Quiescent deferred weight-arena + megakernel + certified Super32 + MoE holographic upgrade.
 (def (full-rt-worker-upgrade-arena-locked!
        (st : full-rt-worker-ctx) (active-turns : :fixnum) (avail-ram-mb : :fixnum) (floor-ram-mb : :fixnum := 8192)
-       (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0) (skip-cs32? : :boolean := #f)) => :boolean
+       (swap-used-mb : :fixnum := 0) (pressure-level : :fixnum := 0) (skip-cs32? : :boolean := #f)
+       (skip-prewarm? : :boolean := #f)) => :boolean
   (let ((rt (full-rt-worker-ctx-rt st)) (c4 (full-rt-worker-ctx-c4-stack st)))
     (if (and rt (c4-rewriter-stack? c4))
       (let* ((prog (model-session-graph rt))
@@ -900,5 +901,6 @@
                      skip-certified-super32?: skip-cs32?)))
         (set! (full-rt-worker-ctx-mimo-gdn-pool st) pool)
         (let ((prn? (slot-natural-fork-enable-pruner-quiescent! (full-rt-worker-ctx-actuator st) active-turns avail-ram-mb floor-ram-mb)))
-          (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool pruner-enabled?: prn?)) up?)
+          (unless skip-prewarm?
+            (slot-prewarm-after-upgrade! prog tenc c4 up? gdn-pool-opt: pool pruner-enabled?: prn?))) up?)
       #f)))
