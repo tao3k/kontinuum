@@ -44,6 +44,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-single-cb-batch-admissible?
                  split-ind-row-floor-q16)
+        (only-in :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
+                 slab-split-ind-max-misses)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
                  epistemic-mtp-roi-admissible-with-split-ind?)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -1259,4 +1261,24 @@
       (check (fl<= (dflash-effective-inram-zero-ulp-tau #t #t 0 4 1.55 1.95) (fl* 1.55 1.1201)) => #t)
       (check (fl>= (dflash-effective-inram-zero-ulp-tau #t #t 0 4 1.55 1.95) 1.55) => #t)
       (check (dflash-effective-inram-zero-ulp-tau #t #t 1 4 1.55 1.95) => 1.95)
-      (check (dflash-effective-inram-zero-ulp-tau #f #f 0 2 1.55 1.75) => 1.75))))
+      (check (dflash-effective-inram-zero-ulp-tau #f #f 0 2 1.55 1.75) => 1.75))
+
+    (test-case "Section 34: Robust 3-pass Maxwell's Demon observer calibration, asymmetric clean EWMA, & bounded recurrent Split-MoE counterexample guard"
+      ;; 1. 3-pass steady-state warm calibration rejects arbitrary pass-1 cold PSO/paging spikes
+      (check (dflash-warm-calibration-clean-ms 7.09 4.09 4.12) => 4.09)
+      (check (dflash-warm-calibration-clean-ms 25.0 4.20 3.95) => 3.95)
+      (check (dflash-warm-calibration-clean-ms 7.09 0.0 4.05) => 4.05)
+      ;; 2. Asymmetric clean-observer EWMA strictly isolates reuse/cold/pending/jitter
+      ;;    while converging 2x faster downward on clean unpipelined GPU hits
+      (check (dflash-clean-obs-next-ewma 7.09 0.05 #t #f #t) => 7.09)   ;; reuse?=#t NEVER under-reports
+      (check (dflash-clean-obs-next-ewma 4.09 2.00 #f #f #f) => 4.09)   ;; cold miss ignored
+      (check (dflash-clean-obs-next-ewma 4.09 6.80 #t #t #f) => 4.09)   ;; pending async ground ignored
+      (check (dflash-clean-obs-next-ewma 4.09 15.0 #t #f #f) => 4.09)   ;; >2.5x jitter rejected
+      (let ((down (dflash-clean-obs-next-ewma 7.09 4.09 #t #f #f))
+            (up   (dflash-clean-obs-next-ewma 4.09 5.09 #t #f #f)))
+        (check (fl< (flabs (fl- down 5.59)) 1e-6) => #t)
+        (check (fl< (flabs (fl- up 4.34)) 1e-6) => #t))
+      ;; 3. Bounded Split-MoE recovery ceiling strictly stays <= 6 (refuting low-residency m/3 thrash)
+      (check (slab-split-ind-max-misses 40 13 4) => 4)
+      (check (slab-split-ind-max-misses 40 13 13) => 6)
+      (check (slab-split-ind-max-misses 40 2 4) => 2))))

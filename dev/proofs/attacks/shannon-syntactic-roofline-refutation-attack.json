@@ -549,6 +549,30 @@
       "category": "causal-roi-before-commit-ordering",
       "theorem": "shannon_dynamic_width_oracle_bimodal_probe_and_zero_ulp_tau_coupling_sound",
       "description": "Observed directly on live Gemma-4-26B silicon (df_pf=41/9, 9 discarded prefetches): tree-grammar-driver called dflash-engine-commit-wave! BEFORE dflash-engine-roi-observe!, so whenever a wave tripped SpeculativeRoiGate into cooldown, commit-wave! read the stale pre-wave cooldown flag and launched an orphaned 1-CB fused diffusion prefetch that stalled Wave W+1's B=1 on Metal's FIFO queue and was immediately discarded. Observing tau(B) and SpeculativeRoiGate strictly BEFORE dflash-engine-commit-wave! guarantees zero cooldown-induced orphaned prefetches."
+    },
+    {
+      "id": "SHANNON-SINGLE-SHOT-COLD-WARM-PRIME-LOCKIN-92",
+      "category": "robust-warm-observer-calibration",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon (ms=7.09 -> 5.63, df_roi_skip=24 -> 16, spec=37.5 -> 39.1 tok/s): single-shot warm calibration right after cold Metal PSO compilation captured a 7.09ms cold-clock/paging transient and permanently froze clean-diff-ms-ewma across fused-prefetch waves. Discarding pass 1 and taking min(pass2, pass3) via dflash-warm-calibration-clean-ms makes observer calibration strictly immune to single-shot cold transients."
+    },
+    {
+      "id": "SHANNON-REUSE-OVERLAP-CLEAN-OBS-CORRUPTION-93",
+      "category": "asymmetric-clean-observer-ewma-isolation",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Updating clean-diff-ms-ewma from fused-prefetch hits (reuse?=#t) is a subtle observer-cheating trap because host CPU work overlaps GPU diffusion and can depress waited-ms to 0.01ms, under-reporting true Maxwell's Demon observer latency. dflash-clean-obs-next-ewma strictly refuses updates on reuse?=#t, cold tape misses, pipelined grounding, or >2.5x jitter, while converging 2x faster downward (0.50/0.50 vs 0.75/0.25) whenever clean unpipelined GPU hits run faster than a stale estimate."
+    },
+    {
+      "id": "SHANNON-FRSPEC-SHORTLIST-REGIME-UNPRIME-94",
+      "category": "tri-regime-shortlist-reprime-closure",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "dflash-engine-set-frspec-shortlist! cleared diff-tape-cache and re-ran only ctx=0 (reg=0), leaving reg=1 (ctx>=64) and reg=2 (ctx>=128) unprimed and clean-diff-ms-ewma stale. Routing both load-safetensors! and set-frspec-shortlist! through shared %dflash-warm-prime-all-regimes! restores full tri-regime warm closure and 3-pass steady-state calibration."
+    },
+    {
+      "id": "SHANNON-SPLIT-IND-UNBOUNDED-LOW-RES-THRASH-COUNTEREXAMPLE-95",
+      "category": "bounded-recurrent-split-ind-recovery-refutation",
+      "theorem": "shannon_warm_observer_cal_clean_ewma_and_split_ind_bounded_recovery_sound",
+      "description": "Empirically discovered and refuted on live Qwen4-35B Over-RAM silicon (hot=3040/73 = 29.7%): raising split-ind recovery from bounded 4 to m/3=13 and disabling bailout cooldown drove 622 superblock misses vs 231 hits (73% miss rate), regressing b1 from 102.7 to 125.0 ms/tok, tape misses 395 -> 565, staging copies 811 -> 1855, and inducing bounded-kl k_admit=1 recurrent GDN drift. Preserving slab-split-ind-max-misses <= 6 (default 4) + bailout cooldown prevents low-residency recurrent thrashing."
     }
   ]
 }

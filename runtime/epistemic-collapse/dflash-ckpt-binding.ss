@@ -192,33 +192,45 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
-                        ;; Tri-regime warm-prime closure + unpoisoned warm-hit calibration
-                        ;; (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`,
-                        ;; `dflash_cold_compile_never_poisons_clean_obs`):
-                        ;; pre-compile ALL 3 attention regimes (`ctx = 1` reg=0, `ctx = 64` reg=1,
-                        ;; `ctx = wctx` reg=2) so mid-turn `ctx = 64` transitions NEVER cold-compile,
-                        ;; then run ONE warm tape-cache hit pass to seed true `clean-diff-ms-ewma`.
-                        (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
-                          (dynamic-wind
-                            void
-                            (lambda ()
-                              (set! e.ctx-len 1)
-                              (%dflash-run-block-diffusion! eng 0)
-                              (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 e.block-size)))
-                                (set! e.ctx-len 64)
-                                (%dflash-run-block-diffusion! eng 0))
-                              (when (fx> wctx 1)
-                                (set! e.ctx-len wctx)
-                                (%dflash-run-block-diffusion! eng 0))
-                              ;; Warm tape-cache hit pass (`hit = #t`, `had-pend? = #f`) seeds true `clean-diff-ms-ewma`
-                              ;; so post-sleep canary probes never inherit cold shader compile latency.
-                              (set! e.ctx-len 1)
-                              (set! e.clean-diff-ms-ewma 0.0)
-                              (%dflash-run-block-diffusion! eng 0))
-                            (lambda () (set! e.ctx-len 0))))
+                        ;; Tri-regime warm-prime closure + 3-pass steady-state observer calibration:
+                        ;; pre-compiles ALL 3 attention regimes (`ctx = 1`, `ctx = 64`, `ctx = wctx`)
+                        ;; and discards pass-1 cold-clock jitter via `dflash-warm-calibration-clean-ms`.
+                        (%dflash-warm-prime-all-regimes! eng)
                         (let ((warm-clean e.clean-diff-ms-ewma))
                           (dflash-engine-clear-telemetry! eng)
                           (set! e.clean-diff-ms-ewma warm-clean)) #t))))))))))))
+
+;; Shared tri-regime warm-prime + 3-pass robust Maxwell's Demon observer calibration
+;; (`dflashWarmCalibrationCleanMs`), used by BOTH initial safetensors load and FR-Spec
+;; shortlist replacement so `reg=0/1/2` stay compiled and `clean-diff-ms-ewma` is immune
+;; to single-shot cold PSO/clock transients.
+(def (%dflash-warm-prime-all-regimes! (eng : dflash-block-engine)) => :void
+  (using (e eng :- dflash-block-engine)
+    (when e.has-weights?
+      (let ((wctx    (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size))
+            (old-ctx e.ctx-len)
+            (old-blk e.total-blocks))
+        (dynamic-wind
+          void
+          (lambda ()
+            (set! e.ctx-len 1)
+            (%dflash-run-block-diffusion! eng 0)
+            (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 e.block-size)))
+              (set! e.ctx-len 64)
+              (%dflash-run-block-diffusion! eng 0))
+            (when (fx> wctx 1)
+              (set! e.ctx-len wctx)
+              (%dflash-run-block-diffusion! eng 0))
+            (set! e.ctx-len 1)
+            (set! e.clean-diff-ms-ewma 0.0)
+            (let* ((p1 (%dflash-run-block-diffusion! eng 0))
+                   (p2 (%dflash-run-block-diffusion! eng 0))
+                   (p3 (%dflash-run-block-diffusion! eng 0)))
+              (set! e.clean-diff-ms-ewma (dflash-warm-calibration-clean-ms p1 p2 p3))))
+          (lambda ()
+            (set! e.ctx-len old-ctx)
+            (set! e.total-blocks old-blk))))))
+  (void))
 
 ;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
 (def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
@@ -240,8 +252,7 @@
               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
                 (gpu-prog-release-tickets! e.prog))
-              (%dflash-run-block-diffusion! eng 0)
-              (set! e.total-blocks (fxmax 0 (fx- e.total-blocks 1)))))
+              (%dflash-warm-prime-all-regimes! eng)))
           #t)))))
 
 ;; Refresh FR-Spec shortlist with active context tokens:

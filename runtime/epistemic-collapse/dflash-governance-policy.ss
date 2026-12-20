@@ -26,7 +26,9 @@
   dflash-topk-splitk-count
   dflash-tree-node-cold-byte-admissible?
   dflash-warm-splitk-ctx
+  dflash-warm-calibration-clean-ms
   dflash-clean-obs-update-admissible?
+  dflash-clean-obs-next-ewma
   dflash-init-tau-b2
   dflash-init-tau-b4
   dflash-init-tau-b8
@@ -126,11 +128,46 @@
 (def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
   (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
 
+;; Pure Lean-bound 3-pass steady-state Maxwell's Demon observer calibration
+;; (`dflashWarmCalibrationCleanMs`): discards pass 1 (post-compile clock-ramp / cold-paging
+;; transient) and takes the steady-state minimum of passes 2 and 3, eliminating single-shot
+;; cold-load lock-in of `clean-diff-ms-ewma`.
+(def (dflash-warm-calibration-clean-ms
+       (pass1-ms : :flonum) (pass2-ms : :flonum) (pass3-ms : :flonum)) => :flonum
+  (cond
+    ((and (fl> pass2-ms 0.01) (fl> pass3-ms 0.01))
+     (flmax 0.01 (flmin pass2-ms pass3-ms)))
+    ((fl> pass3-ms 0.01) (flmax 0.01 pass3-ms))
+    ((fl> pass2-ms 0.01) (flmax 0.01 pass2-ms))
+    ((fl> pass1-ms 0.01) (flmax 0.01 pass1-ms))
+    (else 0.0)))
+
 ;; Pure Lean-bound guard (`dflash_cold_compile_never_poisons_clean_obs`):
 ;; steady-state `clean-diff-ms-ewma` may ONLY be updated on warm tape-cache hits
 ;; with zero queued async context-grounding CBs, eliminating cold PSO compile poisoning.
 (def (dflash-clean-obs-update-admissible? (tape-hit? : :boolean) (had-pend? : :boolean)) => :boolean
   (and tape-hit? (not had-pend?)))
+
+;; Pure Lean-bound asymmetric steady-state clean-observer EWMA (`dflashCleanObsNextEwma`):
+;;   - Strictly forbids updates on fused-prefetch hits (`reuse? = #t`, where host CPU overlap
+;;     can mask true GPU diffusion latency), cold tape misses (`not tape-hit?`), pipelined
+;;     grounding (`had-pend? = #t`), or `> 2.5x` thermal/OS jitter spikes.
+;;   - Adapts `2x` faster downward (`0.50/0.50`) when a provably clean unpipelined GPU hit
+;;     finishes faster than a stale inflated estimate, while smoothing upward at `0.75/0.25`.
+(def (dflash-clean-obs-next-ewma
+       (prev-ms : :flonum)
+       (waited-ms : :flonum)
+       (tape-hit? : :boolean)
+       (had-pend? : :boolean)
+       (reuse? : :boolean)) => :flonum
+  (let ((w (flmax 0.01 waited-ms)))
+    (if (or reuse? (not (dflash-clean-obs-update-admissible? tape-hit? had-pend?)))
+      prev-ms
+      (cond
+        ((fl<= prev-ms 0.01) w)
+        ((fl> w (fl* 2.5 prev-ms)) prev-ms)
+        ((fl< w prev-ms) (fl+ (fl* 0.50 prev-ms) (fl* 0.50 w)))
+        (else (fl+ (fl* 0.75 prev-ms) (fl* 0.25 w)))))))
 
 ;; Pure Lean-bound In-RAM Strided vs Over-RAM `DFlash` initial `tau(B)` priors & cert-rank invariance
 ;; (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`):

@@ -50,7 +50,9 @@
         dflash-engine-roi-admit? dflash-engine-roi-observe! dflash-engine-reset-roi-gate!
         dflash-renewal-reward-ms-per-tok
         dflash-warm-splitk-ctx
+        dflash-warm-calibration-clean-ms
         dflash-clean-obs-update-admissible?
+        dflash-clean-obs-next-ewma
         dflash-attn-regime-bucket
         dflash-tape-patch-safe?
         dflash-init-tau-b2 dflash-init-tau-b4 dflash-init-tau-b8 dflash-init-tau-b16
