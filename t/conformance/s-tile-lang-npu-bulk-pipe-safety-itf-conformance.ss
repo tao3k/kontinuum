@@ -31,13 +31,14 @@
                   (re   (jref st "reentryFault"))
                   (uw   (jref st "unmatchedWaitFault"))
                   (ko   (jref st "kOrderFault"))
+                  (pu   (jref st "paretoUnsafeWinner"))
                   (aic  (itf-int (jref st "aicCrossSent")))
                   (aiv  (itf-int (jref st "aivCrossWaited")))
                   (l0a  (itf-int (jref st "l0aUsedBytes")))
                   (ub   (itf-int (jref st "ubUsedBytes")))
                   (db   (itf-int (jref st "doubleBuffer")))
                   (kacc (itf-int (jref st "kAccumCount"))))
-              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t))
+              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t) (eq? pu #t))
                 (error "ITF state violates NPU bulk-pipe safety fault flags" st))
               (unless (and (fx>= aiv 0) (fx<= aiv aic)
                            (fx= kacc aic)
@@ -126,8 +127,29 @@
     (unless (fx= (length (.call STileLang. .all-physics)) 4)
       (error "expected 4 NPU physics SKU profiles"))
     (unless (raises? (lambda () (.call STileLang. .resolve-physics "unknown-npu-sku")))
-      (error "unknown NPU physics SKU wrongly admitted")))
-  (emit-refute-probe! "boundary" "s-tile-lang-npu-bulk-pipe-safety:pingpong-kloop-multi-sku-and-cst-gantt-bounds"))
+      (error "unknown NPU physics SKU wrongly admitted"))
+    ;; 3. Certified Multi-SKU Pareto Auto-Tuner soundness & dominance (Theorems 7a & 7b):
+    ;;    Every SKU winner MUST pass 0-ULP + linear pipe + 5-pool SRAM zero-overflow
+    ;;    and achieve minimum wave_total_us across all admitted candidates in the lattice.
+    (for-each
+      (lambda (sku)
+        (let* ((tun (.call STileLang. .auto-tune-npu
+                      (hash ("npu_profile" (symbol->string sku))
+                            ("m_dim" 128) ("n_dim" 128) ("k_dim" 256)
+                            ("epilogue_vec" "silu")
+                            ("candidate_tiles" '((16 16 32) (32 32 64) (64 64 64))))))
+               (w   (.@ tun winner)))
+          (unless (and (.@ tun admitted?) w
+                       (.@ w admitted?) (.@ w pipe-safe?) (.@ w zero-ulp-safe?) (.@ w sram-safe?))
+            (error "Pareto auto-tuner winner failed Theorem 7a soundness" sku))
+          (for-each
+            (lambda (c)
+              (when (.@ c admitted?)
+                (unless (<= (.@ w wave-total-us) (.@ c wave-total-us))
+                  (error "Pareto auto-tuner violated Theorem 7b makespan dominance" sku))))
+            (.@ tun candidates))))
+      '(ascend-910b ascend-910c tpu-v5e xdna2)))
+  (emit-refute-probe! "boundary" "s-tile-lang-npu-bulk-pipe-safety:pingpong-kloop-multi-sku-pareto-and-cst-gantt-bounds"))
 
 (def (check-concurrency-probe!)
   (let* ((skus   (vector 'ascend-910b 'ascend-910c 'tpu-v5e))

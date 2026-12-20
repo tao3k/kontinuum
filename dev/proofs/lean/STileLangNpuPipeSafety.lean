@@ -470,4 +470,185 @@ theorem cst_dag_event_schedule_sound (prevFree depReady depReady' dur : Nat)
   dsimp only
   omega
 
+/-! ### 7. Certified Multi-SKU Pareto Tile Selector & Amdahl Cross-Core Crossover Law -/
+
+def poolsWithinCapB (used cap : SramPools) (db : Nat) : Bool :=
+  decide (used.ub * db ≤ cap.ub) &&
+  decide (used.l1 * db ≤ cap.l1) &&
+  decide (used.l0a * db ≤ cap.l0a) &&
+  decide (used.l0b * db ≤ cap.l0b) &&
+  decide (used.l0c * db ≤ cap.l0c)
+
+theorem poolsWithinCapB_iff (used cap : SramPools) (db : Nat) :
+    poolsWithinCapB used cap db = true ↔ poolsWithinCap used cap db := by
+  unfold poolsWithinCapB poolsWithinCap
+  simp [Bool.and_eq_true, decide_eq_true_eq, and_assoc]
+
+structure ParetoTileCandidate where
+  tm          : Nat
+  tn          : Nat
+  tk          : Nat
+  kTiles      : Nat
+  db          : Nat
+  usedPools   : SramPools
+  pipeSafe    : Bool
+  zeroUlpSafe : Bool
+  makespanNs  : Nat
+deriving Repr, DecidableEq
+
+def candidateAdmitted (cap : SramPools) (c : ParetoTileCandidate) : Bool :=
+  c.pipeSafe && c.zeroUlpSafe && poolsWithinCapB c.usedPools cap c.db
+
+def pickFaster (a b : ParetoTileCandidate) : ParetoTileCandidate :=
+  if a.makespanNs ≤ b.makespanNs then a else b
+
+def selectParetoWinner (cap : SramPools) : List ParetoTileCandidate → Option ParetoTileCandidate
+  | []      => none
+  | c :: cs =>
+    match candidateAdmitted cap c, selectParetoWinner cap cs with
+    | false, rest   => rest
+    | true,  none   => some c
+    | true,  some w => some (pickFaster c w)
+
+/-- Theorem 7a (Certified Pareto Selector Soundness):
+    Every candidate chosen by `selectParetoWinner` belongs to the lattice,
+    passes static linear pipe safety and 0-ULP safety, and satisfies five-pool
+    on-chip SRAM zero-overflow under its double-buffer factor. -/
+theorem pareto_selector_sound (cap : SramPools) :
+    ∀ (cs : List ParetoTileCandidate) (w : ParetoTileCandidate),
+      selectParetoWinner cap cs = some w →
+      w ∈ cs ∧ w.pipeSafe = true ∧ w.zeroUlpSafe = true ∧
+      poolsWithinCap w.usedPools cap w.db := by
+  intro cs
+  induction cs with
+  | nil =>
+    intro w h
+    simp [selectParetoWinner] at h
+  | cons c cs ih =>
+    intro w h
+    unfold selectParetoWinner at h
+    cases hadm : candidateAdmitted cap c with
+    | false =>
+      simp only [hadm] at h
+      rcases ih w h with ⟨hmem, hp, hu, hs⟩
+      exact ⟨List.mem_cons_of_mem c hmem, hp, hu, hs⟩
+    | true =>
+      have hcProps : c.pipeSafe = true ∧ c.zeroUlpSafe = true ∧
+                     poolsWithinCap c.usedPools cap c.db := by
+        unfold candidateAdmitted at hadm
+        simp only [Bool.and_eq_true] at hadm
+        exact ⟨hadm.1.1, hadm.1.2, (poolsWithinCapB_iff _ _ _).mp hadm.2⟩
+      cases hrest : selectParetoWinner cap cs with
+      | none =>
+        simp only [hadm, hrest, Option.some.injEq] at h
+        subst h
+        exact ⟨List.mem_cons_self, hcProps.1, hcProps.2.1, hcProps.2.2⟩
+      | some w0 =>
+        simp only [hadm, hrest, Option.some.injEq] at h
+        rcases ih w0 hrest with ⟨hmem0, hp0, hu0, hs0⟩
+        unfold pickFaster at h
+        split at h
+        · subst h
+          exact ⟨List.mem_cons_self, hcProps.1, hcProps.2.1, hcProps.2.2⟩
+        · subst h
+          exact ⟨List.mem_cons_of_mem c hmem0, hp0, hu0, hs0⟩
+
+/-- Theorem 7b (Certified Pareto Selector Optimality / Makespan Dominance):
+    Whenever `selectParetoWinner` admits a winner `w`, no other admissible
+    candidate in the finite search lattice achieves a strictly smaller makespan. -/
+theorem pareto_selector_dominant (cap : SramPools) :
+    ∀ (cs : List ParetoTileCandidate) (w : ParetoTileCandidate),
+      selectParetoWinner cap cs = some w →
+      ∀ c ∈ cs, candidateAdmitted cap c = true → w.makespanNs ≤ c.makespanNs := by
+  intro cs
+  induction cs with
+  | nil =>
+    intro w h
+    simp [selectParetoWinner] at h
+  | cons x xs ih =>
+    intro w h c hc hcadm
+    unfold selectParetoWinner at h
+    cases hx : candidateAdmitted cap x with
+    | false =>
+      simp only [hx] at h
+      cases List.mem_cons.mp hc with
+      | inl heq =>
+        subst heq
+        rw [hx] at hcadm
+        cases hcadm
+      | inr htail =>
+        exact ih w h c htail hcadm
+    | true =>
+      cases hrest : selectParetoWinner cap xs with
+      | none =>
+        simp only [hx, hrest, Option.some.injEq] at h
+        subst h
+        cases List.mem_cons.mp hc with
+        | inl heq =>
+          subst heq
+          exact Nat.le_refl _
+        | inr htail =>
+          exfalso
+          have hne : ∀ ys : List ParetoTileCandidate,
+              (∃ y ∈ ys, candidateAdmitted cap y = true) →
+              selectParetoWinner cap ys ≠ none := by
+            intro ys
+            induction ys with
+            | nil =>
+              rintro ⟨y, hy, _⟩
+              cases hy
+            | cons z zs ihz =>
+              rintro ⟨y, hy, hyadm⟩
+              unfold selectParetoWinner
+              cases hz : candidateAdmitted cap z with
+              | true =>
+                cases selectParetoWinner cap zs <;> simp
+              | false =>
+                cases List.mem_cons.mp hy with
+                | inl hzy => subst hzy; rw [hz] at hyadm; cases hyadm
+                | inr hyzs => exact ihz ⟨y, hyzs, hyadm⟩
+          exact hne xs ⟨c, htail, hcadm⟩ hrest
+      | some w0 =>
+        simp only [hx, hrest, Option.some.injEq] at h
+        have hdom0 := ih w0 hrest
+        unfold pickFaster at h
+        split at h
+        · rename_i hle
+          subst h
+          cases List.mem_cons.mp hc with
+          | inl heq => subst heq; exact Nat.le_refl _
+          | inr htail => exact Nat.le_trans hle (hdom0 c htail hcadm)
+        · rename_i hgt
+          subst h
+          cases List.mem_cons.mp hc with
+          | inl heq => subst heq; omega
+          | inr htail => exact hdom0 c htail hcadm
+
+/-- Theorem 8a (Amdahl `1 AIC : 2 AIV` Pipelined Crossover Law):
+    In pipelined steady state, spatial disaggregation (`max tAic (tVecDisagg + tSync)`)
+    strictly beats fused execution (`tAic + tVecFused`) if and only if vector work is
+    non-zero and the disaggregated vector+sync path fits strictly below the fused sum.
+    In particular, whenever `tVecDisagg + tSync ≤ tAic` and `tVecFused > 0`,
+    both the vector epilogue and cross-core synchronization are 100% hidden. -/
+theorem amdahl_disaggregation_pipelined_crossover
+    (tAic tVecFused tVecDisagg tSync : Nat) :
+    (max tAic (tVecDisagg + tSync) < tAic + tVecFused ↔
+     0 < tVecFused ∧ tVecDisagg + tSync < tAic + tVecFused) ∧
+    (tVecDisagg + tSync ≤ tAic → 0 < tVecFused →
+     max tAic (tVecDisagg + tSync) = tAic ∧ tAic < tAic + tVecFused) := by
+  constructor
+  · omega
+  · intro h1 h2
+    omega
+
+/-- Theorem 8b (Amdahl `1 AIC : 2 AIV` Single-Wave Crossover Law):
+    When an epilogue cannot overlap with a subsequent cube wave, `1 AIC : 2 AIV`
+    disaggregation strictly beats fused execution if and only if the AIV vector
+    speedup (`tVecFused - tVecDisagg`) strictly exceeds the cross-core handoff
+    latency `tSync`. Tiny tiles violating this inequality MUST stay fused. -/
+theorem amdahl_disaggregation_single_wave_crossover
+    (tAic tVecFused tVecDisagg tSync : Nat) :
+    tAic + tSync + tVecDisagg < tAic + tVecFused ↔ tSync + tVecDisagg < tVecFused := by
+  omega
+
 end Kontinuum.STileLang.NpuPipeSafety

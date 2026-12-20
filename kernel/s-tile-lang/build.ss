@@ -17,7 +17,9 @@
         "geometry"
         "contract"
         "pipe-loop"
+        "npu-physics"
         "pipe-gantt"
+        "npu-pareto"
         "types"
         "objects"
         "interface")))

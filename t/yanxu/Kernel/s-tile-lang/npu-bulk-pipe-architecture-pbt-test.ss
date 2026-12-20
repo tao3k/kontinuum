@@ -401,4 +401,117 @@
                  (tree (.call STileLang. .lower-cst bid ast)))
             (.call STileLang. .validate-cst! tree)
             (check (.call STileLang. .audit-0ulp? tree) => #t)))
-        '("metal" "cuda" "rocm" "vulkan")))))
+        '("metal" "cuda" "rocm" "vulkan")))
+
+    (test-case "Phase 3: Multi-K Disaggregated Waves, Certified Multi-SKU Pareto Auto-Tuner & Bottleneck Attribution"
+      ;; 1. Real core disaggregated waves (`Attention`, `FusedRmsNormSwiGlu`, `RecurrentGdn`)
+      ;;    now compose certified multi-K ping-pong K-loops with real CST DAG overlap!
+      (let ((L (.call STileLang. .resolve-npu "ascend")))
+        (for-each
+          (lambda (op)
+            (let* ((ast   (emit-disaggregated-wave-ast op L k-tiles: 4))
+                   (tree  (.call STileLang. .lower-cst "ascend" ast))
+                   (dag   (.call STileLang. .extract-cst-dag tree))
+                   (mmads (filter (lambda (e) (and (eq? (car e) 'op) (eq? (cadr e) 'Cube))) dag))
+                   (gantt (.call STileLang. .simulate-cst-gantt tree double-buffer: 2))
+                   (bneck (.call STileLang. .analyze-bottleneck gantt)))
+              (.call STileLang. .validate-cst! tree)
+              (check (.call STileLang. .audit-0ulp? tree) => #t)
+              (check (.call STileLang. .audit-npu-pipe? tree forbid-pipe-all?: #t) => #t)
+              (check (fx>= (length mmads) 4) => #t)
+              (check (.@ gantt admitted?) => #t)
+              (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)
+              (check (.@ bneck admitted?) => #t)
+              (check (not (eq? (.@ bneck recommendation) 'remove-pipe-all)) => #t)))
+          (list AttentionSuperTileOp.
+                (.mix Fp32ZeroUlp. QuantQ4_0. NarrowVerify16Pad4Schedule. SwiGluEpilogue. PairedKVerifyMatrixOp.)
+                RecurrentGdnTileOp.)))
+
+      ;; 2. Static CST Critical-Path Bottleneck Attribution:
+      ;;    PIPE_ALL CST is diagnosed as `sync-barrier-bound` -> `remove-pipe-all`.
+      (let* ((g-pall (.call STileLang. .simulate-gantt
+                       (hash ("iterations" 4) ("double_buffer" 2)
+                             ("tile_m" 64) ("tile_n" 64) ("tile_k" 64)
+                             ("use_pipe_all" #t))))
+             (b-pall (.call STileLang. .analyze-bottleneck g-pall)))
+        (check (.@ b-pall admitted?) => #t)
+        (check (eq? (.@ b-pall dominant-pipe) 'Sync) => #t)
+        (check (eq? (.@ b-pall bound-regime) 'sync-barrier-bound) => #t)
+        (check (eq? (.@ b-pall recommendation) 'remove-pipe-all) => #t))
+
+      ;; 3. Certified Multi-SKU Pareto Tile Auto-Tuner (Lean 4 Theorems 7a, 7b & 8b):
+      ;;    Searches real compiled CSTs across Ascend 910B, Ascend 910C, TPU v5e & XDNA2.
+      (let* ((base-workload
+               (hash ("m_dim" 128) ("n_dim" 128) ("k_dim" 256)
+                     ("quant_dtype" "fp16") ("epilogue_vec" "silu")
+                     ("candidate_tiles" '((16 16 32) (32 32 64) (64 64 64) (64 128 64)))))
+             (t910b (.call STileLang. .auto-tune-npu base-workload physics: Ascend910BPhysics.))
+             (t910c (.call STileLang. .auto-tune-npu base-workload physics: Ascend910CPhysics.))
+             (ttpu  (.call STileLang. .auto-tune-npu base-workload physics: TpuV5ePhysics.))
+             (txdna (.call STileLang. .auto-tune-npu base-workload physics: Xdna2Physics.)))
+        (for-each
+          (lambda (tun)
+            (let ((w (.@ tun winner)))
+              (check (.@ tun admitted?) => #t)
+              (check (not (eq? w #f)) => #t)
+              (check (.@ w admitted?) => #t)
+              (check (.@ w pipe-safe?) => #t)
+              (check (.@ w zero-ulp-safe?) => #t)
+              (check (.@ w sram-safe?) => #t)
+              ;; Theorem 7b: winner achieves global minimum wave-total-us over all admitted candidates.
+              (for-each
+                (lambda (c)
+                  (when (.@ c admitted?)
+                    (check (<= (.@ w wave-total-us) (.@ c wave-total-us)) => #t)))
+                (.@ tun candidates))))
+          (list t910b t910c ttpu txdna))
+        ;; Ascend 910C strictly faster than Ascend 910B on identical workload.
+        (check (< (.@ (.@ t910c winner) wave-total-us)
+                  (.@ (.@ t910b winner) wave-total-us)) => #t)
+        ;; XDNA2 (64 KiB UB) MUST reject oversized (64 128 64) db=2 candidates while still finding a safe winner!
+        (check (< (.@ txdna admitted-count) (.@ txdna candidate-count)) => #t)
+        ;; Theorem 8b (Amdahl single-wave crossover): on 1-AIV SKUs (`TPU v5e`, `XDNA2`),
+        ;; fused strictly dominates cross-core disaggregation (no wasted sync overhead)!
+        (check (.@ (.@ ttpu amdahl-crossover) disaggregation-wins?) => #f)
+        (check (.@ (.@ txdna amdahl-crossover) disaggregation-wins?) => #f))
+
+      ;; 4. `/v1/tile-crucible/verify-boundary` exports BOTH `npu_pipe_gantt.bottleneck`
+      ;;    AND `npu_pareto_tuning` end-to-end over HTTP JSON!
+      (let* ((req-body
+               (json->string
+                 (hash ("schema" +wave-boundary-spec-schema-id+)
+                       ("boundary_edges"
+                        (list (hash ("sync_mode" "aic-aiv-workspace-pingpong")
+                                    ("prod_tier" "cold-bitplane")
+                                    ("cons_tier" "hot-gpu")
+                                    ("residency_migration" "emmu/npu-simd-bitplane-unpack")
+                                    ("sufficient_stat" "full-tile")
+                                    ("prod_cow" #f) ("cons_cow" #f)
+                                    ("raw_bytes" 4096) ("projected_bytes" 4096)
+                                    ("epistemic_min_bytes" 256) ("preserved_epistemic_bytes" 256)
+                                    ("num_tiles" 4) ("per_tile_us" 4.0) ("sm_contention_us" 0.0))))
+                       ("npu_pipe_schedule"
+                        (hash ("npu_profile" "ascend-910c")
+                              ("iterations" 4) ("double_buffer" 2)
+                              ("tile_m" 64) ("tile_n" 64) ("tile_k" 64)))
+                       ("npu_pareto_tune"
+                        (hash ("npu_profile" "ascend-910b")
+                              ("m_dim" 128) ("n_dim" 128) ("k_dim" 256)
+                              ("epilogue_vec" "silu")
+                              ("candidate_tiles" (list (list 16 16 32) (list 32 32 64) (list 64 64 64))))))))
+             (vals (call-with-values
+                     (lambda () (dispatch-tile-crucible-http-route "POST" "/v1/tile-crucible/verify-boundary" req-body))
+                     list))
+             (status (car vals))
+             (resp   (string->json (caddr vals) (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t)))
+             (g-ht   (hash-get resp "npu_pipe_gantt"))
+             (bn-ht  (and (hash-table? g-ht) (hash-get g-ht "bottleneck")))
+             (pt-ht  (hash-get resp "npu_pareto_tuning")))
+        (check status => 200)
+        (check (hash-get resp "admitted") => #t)
+        (check (hash-table? bn-ht) => #t)
+        (check (hash-get bn-ht "admitted") => #t)
+        (check (hash-table? pt-ht) => #t)
+        (check (hash-get pt-ht "admitted") => #t)
+        (check (hash-table? (hash-get pt-ht "winner")) => #t)
+        (check (hash-table? (hash-get pt-ht "amdahl_crossover")) => #t)))))

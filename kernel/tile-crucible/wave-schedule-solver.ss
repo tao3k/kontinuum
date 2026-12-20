@@ -34,6 +34,10 @@
   NpuPipeGanttReceiptContract
   simulate-npu-5pipe-gantt
   simulate-c-tree-npu-5pipe-gantt
+  analyze-cst-npu-bottleneck
+  npu-bottleneck-report->hash
+  auto-tune-npu-tile-schedule
+  npu-pareto-receipt->hash
   npu-pipe-gantt-receipt->hash
   SolverSyncModeSymbol
   WaveMainTopologySymbol

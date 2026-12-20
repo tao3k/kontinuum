@@ -115,23 +115,38 @@
                (list
                  (.call L .pipe-flag-set 'PIPE_M 'PIPE_FIX 0)
                  (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-                 (.call L .tile-dma-copy d-c-gm d-c-l0c (if disagg? ws-gm-sym c-out-sym) 'l0c_acc c-bytes)))
+                 (.call L .tile-dma-copy d-c-gm d-c-l0c (if (or disagg? epilogue-vec) ws-gm-sym c-out-sym) 'l0c_acc c-bytes)))
              (aic-core (append prologue steady-and-epilogue aic-drain)))
-        (if disagg?
-          (let* ((vec-op (or epilogue-vec 'silu))
-                 (aic-stmts (append aic-core (list (.call L .cross-core-flag-set 2 0))))
-                 (aiv-stmts
-                   (list
-                     (.call L .cross-core-flag-wait 2 0)
-                     (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes)
-                     (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
-                     (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
-                     (.call L .tile-vec-map vec-op (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
-                     (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
-                     (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
-                     (.call L .tile-dma-copy d-c-gm d-c-ub c-out-sym 'ub_out c-bytes))))
-            (list (.call L .aic-aiv-split aic-stmts aiv-stmts)))
-          aic-core))
+        (cond
+          (disagg?
+           (let* ((vec-op (or epilogue-vec 'silu))
+                  (aic-stmts (append aic-core (list (.call L .cross-core-flag-set 2 0))))
+                  (aiv-stmts
+                    (list
+                      (.call L .cross-core-flag-wait 2 0)
+                      (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes)
+                      (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
+                      (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
+                      (.call L .tile-vec-map vec-op (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
+                      (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
+                      (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+                      (.call L .tile-dma-copy d-c-gm d-c-ub c-out-sym 'ub_out c-bytes))))
+             (list (.call L .aic-aiv-split aic-stmts aiv-stmts))))
+          (epilogue-vec
+           ;; Fused single-core epilogue (zero CrossCore sync; 1x local vector pipe).
+           (append
+             aic-core
+             (list
+               (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_MTE2 0)
+               (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_MTE2 0)
+               (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes)
+               (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
+               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
+               (.call L .tile-vec-map epilogue-vec (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
+               (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
+               (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+               (.call L .tile-dma-copy d-c-gm d-c-ub c-out-sym 'ub_out c-bytes))))
+          (else aic-core)))
       ;; Portable GPU lowering (Metal / CUDA / ROCm / Vulkan): cooperative local SRAM ping-pong.
       (let lp ((k 0) (acc '()))
         (if (fx>= k k-tiles)
@@ -179,7 +194,7 @@
                      (.call L .tile-alloc 'l0a 'half  'l0a_buf a-elems)
                      (.call L .tile-alloc 'l0b 'half  'l0b_buf b-elems)
                      (.call L .tile-alloc 'l0c 'float 'l0c_acc c-elems))
-               (if disagg?
+               (if (or disagg? epilogue-vec)
                  (list (.call L .tile-alloc 'ub 'float 'ub_in  c-elems)
                        (.call L .tile-alloc 'ub 'float 'ub_out c-elems))
                  '()))

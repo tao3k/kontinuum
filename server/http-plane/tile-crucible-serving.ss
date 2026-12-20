@@ -275,13 +275,22 @@
         (let* ((rcpt     (validate-and-price-wave-boundary-spec j))
                (npu-spec (and (hash-key? j "npu_pipe_schedule") (hash-get j "npu_pipe_schedule")))
                (gantt    (and npu-spec (simulate-npu-5pipe-gantt npu-spec)))
-               (adm?     (and (.@ rcpt admitted?) (or (not gantt) (.@ gantt admitted?))))
+               (par-spec (and (hash-key? j "npu_pareto_tune") (hash-get j "npu_pareto_tune")))
+               (pareto   (and par-spec (auto-tune-npu-tile-schedule par-spec)))
+               (adm?     (and (.@ rcpt admitted?)
+                              (or (not gantt) (.@ gantt admitted?))
+                              (or (not pareto) (.@ pareto admitted?))))
                (out      (wave-boundary-receipt->hash rcpt)))
           (when gantt
             (hash-put! out "npu_pipe_gantt" (npu-pipe-gantt-receipt->hash gantt))
             (unless (.@ gantt admitted?)
               (hash-put! out "admitted" #f)
               (hash-put! out "reason" (symbol->string (.@ gantt reason)))))
+          (when pareto
+            (hash-put! out "npu_pareto_tuning" (npu-pareto-receipt->hash pareto))
+            (unless (.@ pareto admitted?)
+              (hash-put! out "admitted" #f)
+              (hash-put! out "reason" (symbol->string (.@ pareto reason)))))
           (%tc-json-resp adm? (if adm? 200 422) out))))))
 
 (def (%handle-crucible-measure-wave! (body : :string))

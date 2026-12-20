@@ -167,68 +167,54 @@
 ;;    - `RecurrentGdnTileOp.` (AIV delta-rule state update + Cube WY transition)
 ;; ---------------------------------------------------------------------------
 
-(def (emit-npu-attention-super-wave-ast op L)
+(def (%wave-k-tiles op (k-opt #f)) => :fixnum
+  (let ((k (cond
+             ((and (fixnum? k-opt) (fx>= k-opt 1)) k-opt)
+             ((and (.has? op npu-k-tiles) (fixnum? (.@ op npu-k-tiles)) (fx>= (.@ op npu-k-tiles) 1))
+              (.@ op npu-k-tiles))
+             (else 4))))
+    (fxmin 16 k)))
+
+(def (emit-npu-attention-super-wave-ast op L k-tiles: (k-opt #f))
   (if (not (%npu-bulk-lowering? L))
     (.call op .emit-ast L)
     (let* ((br      (%align-16 (if (.has? op sram-q-rows) (.@ op sram-q-rows) 16)))
            (bc      (%align-16 (if (.has? op super-stride) (.@ op super-stride) 32)))
            (hd      (%align-16 (if (.has? op head-dim) (.@ op head-dim) 128)))
+           (kt      (%wave-k-tiles op k-opt))
+           (tk-qk   (%align-16 (fxmax 16 (fxquotient hd (fxmin kt 4)))))
+           (tk-pv   (%align-16 (fxmax 16 (fxquotient bc (fxmin kt 2)))))
            (kname   (string->symbol (string-append (.@ op pso-name) "_npu_aic_aiv")))
-           (gm-q    (make-checked-npu-tile-desc 'gm  'row-major  br hd 2))
-           (gm-k    (make-checked-npu-tile-desc 'gm  'row-major  bc hd 2))
            (gm-ws   (make-checked-npu-tile-desc 'gm  'row-major  br bc 4))
            (gm-p    (make-checked-npu-tile-desc 'gm  'row-major  br bc 2))
-           (gm-o    (make-checked-npu-tile-desc 'gm  'row-major  br hd 4))
-           (l1-q    (make-checked-npu-tile-desc 'l1  'fractal-nz br hd 2))
-           (l1-k    (make-checked-npu-tile-desc 'l1  'fractal-zn bc hd 2))
-           (l0a-q   (make-checked-npu-tile-desc 'l0a 'fractal-zz br hd 2))
-           (l0b-k   (make-checked-npu-tile-desc 'l0b 'fractal-zn hd bc 2))
-           (l0c-s   (make-checked-npu-tile-desc 'l0c 'fractal-nz br bc 4))
-           (l0a-p   (make-checked-npu-tile-desc 'l0a 'fractal-zz br bc 2))
-           (l0b-v   (make-checked-npu-tile-desc 'l0b 'fractal-zn bc hd 2))
-           (l0c-o   (make-checked-npu-tile-desc 'l0c 'fractal-nz br hd 4))
            (ub-s    (make-checked-npu-tile-desc 'ub  'contiguous br bc 4))
            (ub-p    (make-checked-npu-tile-desc 'ub  'contiguous br bc 2))
-           (q-bytes (fx* br (fx* hd 2)))
-           (k-bytes (fx* bc (fx* hd 2)))
            (s-bytes (fx* br (fx* bc 4)))
            (p-bytes (fx* br (fx* bc 2)))
-           (o-bytes (fx* br (fx* hd 4)))
            (s-elems (fx* br bc))
-           ;; AIC (1 Cube core): QK^T -> WS -> wait AIV softmax -> P*V -> Output
+           (a-elems (fxmax (fx* br tk-qk) (fx* br tk-pv)))
+           (b-elems (fxmax (fx* bc tk-qk) (fx* hd tk-pv)))
+           (c-elems (fxmax s-elems (fx* br hd)))
+           ;; AIC (1 Cube core): certified ping-pong K-loop QK^T -> WS -> wait AIV softmax -> certified ping-pong K-loop P*V -> Y
+           (qk-loop (.call STileLang. .emit-kloop L kt br bc tk-qk
+                           a-gm-sym: 'Q b-gm-sym: 'KV_in c-out-sym: 'WS_scores
+                           disaggregated?: #f))
+           (pv-loop (.call STileLang. .emit-kloop L kt br hd tk-pv
+                           a-gm-sym: 'WS_probs b-gm-sym: 'KV_in c-out-sym: 'Y
+                           disaggregated?: #f))
            (aic-stmts
-             (list
-               (.call L .tile-alloc 'l1  'half  'l1_q  (fx* br hd))
-               (.call L .tile-alloc 'l1  'half  'l1_kv (fx* bc hd))
-               (.call L .tile-alloc 'l0a 'half  'l0a_q (fx* br hd))
-               (.call L .tile-alloc 'l0b 'half  'l0b_k (fx* bc hd))
-               (.call L .tile-alloc 'l0c 'float 'l0c_s (fx* br bc))
-               (.call L .tile-alloc 'l0c 'float 'l0c_o (fx* br hd))
-               (.call L .tile-dma-copy l1-q gm-q 'l1_q 'Q q-bytes)
-               (.call L .tile-dma-copy l1-k gm-k 'l1_kv 'KV_in k-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .tile-dma-copy l0a-q l1-q 'l0a_q 'l1_q q-bytes)
-               (.call L .tile-dma-copy l0b-k l1-k 'l0b_k 'l1_kv k-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0)
-               (.call L .tile-mma (cons l0c-s 'l0c_s) (cons l0a-q 'l0a_q) (cons l0b-k 'l0b_k) br hd bc #t)
-               (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
-               (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-               (.call L .tile-dma-copy gm-ws l0c-s 'WS_scores 'l0c_s s-bytes)
-               (.call L .cross-core-flag-set 2 0)
-               (.call L .cross-core-flag-wait 2 1)
-               (.call L .tile-dma-copy l1-q gm-p 'l1_q 'WS_probs p-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 1)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 1)
-               (.call L .tile-dma-copy l0a-p l1-q 'l0a_q 'l1_q p-bytes)
-               (.call L .tile-dma-copy l0b-v l1-k 'l0b_k 'l1_kv k-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 1)
-               (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 1)
-               (.call L .tile-mma (cons l0c-o 'l0c_o) (cons l0a-p 'l0a_q) (cons l0b-v 'l0b_k) br bc hd #t)
-               (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 1)
-               (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 1)
-               (.call L .tile-dma-copy gm-o l0c-o 'Y 'l0c_o o-bytes)))
+             (append
+               (list
+                 (.call L .tile-alloc 'l1  'half  'l1_a    a-elems)
+                 (.call L .tile-alloc 'l1  'half  'l1_b    b-elems)
+                 (.call L .tile-alloc 'l0a 'half  'l0a_buf a-elems)
+                 (.call L .tile-alloc 'l0b 'half  'l0b_buf b-elems)
+                 (.call L .tile-alloc 'l0c 'float 'l0c_acc c-elems))
+               qk-loop
+               (list
+                 (.call L .cross-core-flag-set  2 0)
+                 (.call L .cross-core-flag-wait 2 1))
+               pv-loop))
            ;; AIV (2 Vector cores): wait QK^T -> online softmax in UB -> WS_probs -> signal AIC
            (aiv-stmts
              (list
@@ -257,27 +243,22 @@
            (const uint N       5)))
         (list (.call L .aic-aiv-split aic-stmts aiv-stmts))))))
 
-(def (emit-npu-rmsnorm-swiglu-wave-ast op L)
+(def (emit-npu-rmsnorm-swiglu-wave-ast op L k-tiles: (k-opt #f))
   (if (not (%npu-bulk-lowering? L))
     (.call op .emit-ast L)
     (let* ((bm      (%align-16 (if (.has? op bm) (.@ op bm) 16)))
            (bn      (%align-16 (if (.has? op bn) (.@ op bn) 32)))
            (bk      (%align-16 (if (.has? op bk) (.@ op bk) 64)))
+           (kt      (%wave-k-tiles op k-opt))
            (kname   (string->symbol (string-append (.@ op pso-name) "_npu_aic_aiv")))
            (gm-x    (make-checked-npu-tile-desc 'gm  'row-major  bm bk 2))
-           (gm-w    (make-checked-npu-tile-desc 'gm  'row-major  bn bk 2))
            (gm-ws   (make-checked-npu-tile-desc 'gm  'row-major  bm bn 4))
            (ub-x    (make-checked-npu-tile-desc 'ub  'contiguous bm bk 2))
            (ub-y    (make-checked-npu-tile-desc 'ub  'contiguous bm bn 4))
-           (l1-a    (make-checked-npu-tile-desc 'l1  'fractal-nz bm bk 2))
-           (l1-b    (make-checked-npu-tile-desc 'l1  'fractal-zn bn bk 2))
-           (l0a-d   (make-checked-npu-tile-desc 'l0a 'fractal-zz bm bk 2))
-           (l0b-d   (make-checked-npu-tile-desc 'l0b 'fractal-zn bk bn 2))
-           (l0c-d   (make-checked-npu-tile-desc 'l0c 'fractal-nz bm bn 4))
            (x-bytes (fx* bm (fx* bk 2)))
-           (w-bytes (fx* bn (fx* bk 2)))
            (y-bytes (fx* bm (fx* bn 4)))
            (x-elems (fx* bm bk))
+           (w-elems (fx* bn bk))
            (y-elems (fx* bm bn))
            ;; AIV: RMSNorm(X) -> WS_norm -> signal AIC -> wait Gate/Up -> SiLU(g)*u -> Y
            (aiv-stmts
@@ -305,39 +286,25 @@
                (.call L .pipe-flag-set  'PIPE_V 'PIPE_MTE3 1)
                (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 1)
                (.call L .tile-dma-copy gm-ws ub-y 'Y 'ub_gate y-bytes)))
-           ;; AIC: wait RMSNorm -> Gate & Up 16x16x16 FP32 L0C Mmad -> FixPipe -> signal AIV
+           ;; AIC: wait RMSNorm -> certified ping-pong K-loops for Gate & Up -> signal AIV
+           (gate-loop (.call STileLang. .emit-kloop L kt bm bn bk
+                             a-gm-sym: 'WS_norm b-gm-sym: 'Wg c-out-sym: 'WS_gate
+                             disaggregated?: #f))
+           (up-loop   (.call STileLang. .emit-kloop L kt bm bn bk
+                             a-gm-sym: 'WS_norm b-gm-sym: 'Wu c-out-sym: 'WS_up
+                             disaggregated?: #f))
            (aic-stmts
-             (list
-               (.call L .tile-alloc 'l1  'half  'l1_x  x-elems)
-               (.call L .tile-alloc 'l1  'half  'l1_w  (fx* bn bk))
-               (.call L .tile-alloc 'l0a 'half  'l0a_x x-elems)
-               (.call L .tile-alloc 'l0b 'half  'l0b_w (fx* bn bk))
-               (.call L .tile-alloc 'l0c 'float 'l0c_g y-elems)
-               (.call L .tile-alloc 'l0c 'float 'l0c_u y-elems)
-               (.call L .cross-core-flag-wait 2 0)
-               (.call L .tile-dma-copy l1-a gm-x 'l1_x 'WS_norm x-bytes)
-               (.call L .tile-dma-copy l1-b gm-w 'l1_w 'Wg      w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .tile-dma-copy l0a-d l1-a 'l0a_x 'l1_x x-bytes)
-               (.call L .tile-dma-copy l0b-d l1-b 'l0b_w 'l1_w w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0)
-               (.call L .tile-mma (cons l0c-d 'l0c_g) (cons l0a-d 'l0a_x) (cons l0b-d 'l0b_w) bm bk bn #t)
-               (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
-               (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-               (.call L .tile-dma-copy gm-ws l0c-d 'WS_gate 'l0c_g y-bytes)
-               (.call L .tile-dma-copy l1-b gm-w 'l1_w 'Wu w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 1)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 1)
-               (.call L .tile-dma-copy l0b-d l1-b 'l0b_w 'l1_w w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 1)
-               (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 1)
-               (.call L .tile-mma (cons l0c-d 'l0c_u) (cons l0a-d 'l0a_x) (cons l0b-d 'l0b_w) bm bk bn #t)
-               (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 1)
-               (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 1)
-               (.call L .tile-dma-copy gm-ws l0c-d 'WS_up 'l0c_u y-bytes)
-               (.call L .cross-core-flag-set 2 1))))
+             (append
+               (list
+                 (.call L .tile-alloc 'l1  'half  'l1_a    x-elems)
+                 (.call L .tile-alloc 'l1  'half  'l1_b    w-elems)
+                 (.call L .tile-alloc 'l0a 'half  'l0a_buf x-elems)
+                 (.call L .tile-alloc 'l0b 'half  'l0b_buf w-elems)
+                 (.call L .tile-alloc 'l0c 'float 'l0c_acc y-elems)
+                 (.call L .cross-core-flag-wait 2 0))
+               gate-loop
+               up-loop
+               (list (.call L .cross-core-flag-set 2 1)))))
       (.call L .kernel-npu-bulk kname
         (tile-args L
           ((ro half  X       0)
@@ -350,45 +317,34 @@
            (const uint N     7)))
         (list (.call L .aic-aiv-split aic-stmts aiv-stmts))))))
 
-(def (emit-npu-recurrent-gdn-wave-ast op L)
+(def (emit-npu-recurrent-gdn-wave-ast op L k-tiles: (k-opt #f))
   (if (not (%npu-bulk-lowering? L))
     (.call op .emit-ast L)
     (let* ((chunk   (%align-16 (if (.has? op chunk-size) (.@ op chunk-size) 16)))
            (hd      (%align-16 (if (.has? op head-dim) (.@ op head-dim) 128)))
+           (kt      (%wave-k-tiles op k-opt))
+           (tk-gdn  (%align-16 (fxmax 16 (fxquotient hd (fxmin kt 4)))))
            (kname   (string->symbol (string-append (.@ op pso-name) "_npu_aic_aiv")))
-           (gm-x    (make-checked-npu-tile-desc 'gm  'row-major  chunk hd 2))
            (gm-s    (make-checked-npu-tile-desc 'gm  'row-major  chunk hd 4))
            (ub-s    (make-checked-npu-tile-desc 'ub  'contiguous chunk hd 4))
-           (l1-a    (make-checked-npu-tile-desc 'l1  'fractal-nz chunk hd 2))
-           (l1-b    (make-checked-npu-tile-desc 'l1  'fractal-zn hd hd 2))
-           (l0a-d   (make-checked-npu-tile-desc 'l0a 'fractal-zz chunk hd 2))
-           (l0b-d   (make-checked-npu-tile-desc 'l0b 'fractal-zn hd hd 2))
-           (l0c-d   (make-checked-npu-tile-desc 'l0c 'fractal-nz chunk hd 4))
-           (x-bytes (fx* chunk (fx* hd 2)))
-           (w-bytes (fx* hd (fx* hd 2)))
            (s-bytes (fx* chunk (fx* hd 4)))
            (s-elems (fx* chunk hd))
-           ;; AIC: Chunked WY state-transition Mmad in FP32 L0C -> WS_pred -> signal AIV
+           (a-elems (fx* chunk tk-gdn))
+           (b-elems (fx* hd tk-gdn))
+           ;; AIC: certified ping-pong K-loop WY state-transition Mmad in FP32 L0C -> WS_pred -> signal AIV
+           (wy-loop (.call STileLang. .emit-kloop L kt chunk hd tk-gdn
+                           a-gm-sym: 'X b-gm-sym: 'W c-out-sym: 'WS_pred
+                           disaggregated?: #f))
            (aic-stmts
-             (list
-               (.call L .tile-alloc 'l1  'half  'l1_k  s-elems)
-               (.call L .tile-alloc 'l1  'half  'l1_st (fx* hd hd))
-               (.call L .tile-alloc 'l0a 'half  'l0a_k s-elems)
-               (.call L .tile-alloc 'l0b 'half  'l0b_s (fx* hd hd))
-               (.call L .tile-alloc 'l0c 'float 'l0c_p s-elems)
-               (.call L .tile-dma-copy l1-a gm-x 'l1_k 'X x-bytes)
-               (.call L .tile-dma-copy l1-b gm-x 'l1_st 'W w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0)
-               (.call L .tile-dma-copy l0a-d l1-a 'l0a_k 'l1_k x-bytes)
-               (.call L .tile-dma-copy l0b-d l1-b 'l0b_s 'l1_st w-bytes)
-               (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0)
-               (.call L .tile-mma (cons l0c-d 'l0c_p) (cons l0a-d 'l0a_k) (cons l0b-d 'l0b_s) chunk hd hd #t)
-               (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
-               (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-               (.call L .tile-dma-copy gm-s l0c-d 'WS_pred 'l0c_p s-bytes)
-               (.call L .cross-core-flag-set 2 0)))
+             (append
+               (list
+                 (.call L .tile-alloc 'l1  'half  'l1_a    a-elems)
+                 (.call L .tile-alloc 'l1  'half  'l1_b    b-elems)
+                 (.call L .tile-alloc 'l0a 'half  'l0a_buf a-elems)
+                 (.call L .tile-alloc 'l0b 'half  'l0b_buf b-elems)
+                 (.call L .tile-alloc 'l0c 'float 'l0c_acc s-elems))
+               wy-loop
+               (list (.call L .cross-core-flag-set 2 0))))
            ;; AIV: wait WS_pred -> decay + delta-rule update in UB -> S_out & Y
            (aiv-stmts
              (list
@@ -416,17 +372,17 @@
            (const uint N     6)))
         (list (.call L .aic-aiv-split aic-stmts aiv-stmts))))))
 
-;; Unified POO wave emitter: GPU -> single-TB register fusion; NPU -> 1 AIC : 2 AIV split.
-(def (emit-disaggregated-wave-ast op L)
+;; Unified POO wave emitter: GPU -> single-TB register fusion; NPU -> 1 AIC : 2 AIV split with ping-pong K-loops.
+(def (emit-disaggregated-wave-ast op L k-tiles: (k-opt #f))
   (if (not (%npu-bulk-lowering? L))
     (.call op .emit-ast L)
     (let ((fam (and (.has? op op-family) (.@ op op-family)))
           (epi (and (.has? op epilogue-id) (.@ op epilogue-id))))
       (cond
-        ((eq? fam 'epistemic-super-attention) (emit-npu-attention-super-wave-ast op L))
-        ((eq? fam 'recurrent-gdn)             (emit-npu-recurrent-gdn-wave-ast op L))
-        ((eq? epi 'swiglu)                    (emit-npu-rmsnorm-swiglu-wave-ast op L))
-        (else                                 (emit-npu-rmsnorm-swiglu-wave-ast op L))))))
+        ((eq? fam 'epistemic-super-attention) (emit-npu-attention-super-wave-ast op L k-tiles: k-opt))
+        ((eq? fam 'recurrent-gdn)             (emit-npu-recurrent-gdn-wave-ast op L k-tiles: k-opt))
+        ((eq? epi 'swiglu)                    (emit-npu-rmsnorm-swiglu-wave-ast op L k-tiles: k-opt))
+        (else                                 (emit-npu-rmsnorm-swiglu-wave-ast op L k-tiles: k-opt))))))
 
 (for-each force-object
           (list NpuBitplaneUnpackPrologueBase.

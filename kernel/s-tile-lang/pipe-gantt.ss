@@ -23,89 +23,30 @@
 
 (import (only-in :std/encoding/json/util json->alist)
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc .has? object? force-object)
+        (only-in :clan/poo/object .o .@ .cc .has? object? force-object)
         (only-in :clan/poo/type define-type Type. Record Symbol Bool List)
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/compiler/abi/c/tree
-        :tao3k/kontinuum/compiler/abi/c/npu-audit)
+        :tao3k/kontinuum/compiler/abi/c/npu-audit
+        "npu-physics.ss")
 
 (export
-  NpuPhysicsBase.
-  Ascend910BPhysics.
-  Ascend910CPhysics.
-  TpuV5ePhysics.
-  Xdna2Physics.
-  all-npu-physics-profiles
-  resolve-npu-physics
+  (import: "npu-physics.ss")
   NpuGanttEventContract
   NpuPipeGanttReceiptContract
   extract-c-tree-npu-event-dag
   simulate-npu-5pipe-gantt
   simulate-c-tree-npu-5pipe-gantt
+  analyze-cst-npu-bottleneck
+  npu-bottleneck-report->hash
   npu-pipe-gantt-receipt->hash)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
 ;; ---------------------------------------------------------------------------
-;; 1. Composable Multi-SKU NPU Physics Prototype Family (POO `.cc` & JSON ready)
+;; 1. Gantt Event & Receipt POO Contracts
 ;; ---------------------------------------------------------------------------
-
-(.def (NpuPhysicsBase. self [])
-  profile-id:         'npu-generic
-  sram-pools-bytes:   +c-npu-910b-sram-pools-bytes+
-  hbm-bw-gbps:        1600.0
-  l1-bw-gbps:         8000.0
-  ub-bw-gbps:         6400.0
-  cube-tflops:        280.0
-  vec-tflops:         35.0
-  aic-to-aiv-ratio:   2
-  flag-sync-us:       0.004
-  cross-core-sync-us: 0.08
-  pipe-all-drain-us:  0.45)
-
-(.def (Ascend910BPhysics. self [NpuPhysicsBase.])
-  profile-id:         'ascend-910b
-  sram-pools-bytes:   +c-npu-910b-sram-pools-bytes+
-  hbm-bw-gbps:        1600.0
-  l1-bw-gbps:         8000.0
-  ub-bw-gbps:         6400.0
-  cube-tflops:        280.0
-  vec-tflops:         35.0
-  aic-to-aiv-ratio:   2)
-
-(.def (Ascend910CPhysics. self [NpuPhysicsBase.])
-  profile-id:         'ascend-910c
-  sram-pools-bytes:   '((ub . 262144) (l1 . 1048576) (l0a . 65536) (l0b . 65536) (l0c . 262144))
-  hbm-bw-gbps:        3200.0
-  l1-bw-gbps:         16000.0
-  ub-bw-gbps:         12800.0
-  cube-tflops:        750.0
-  vec-tflops:         80.0
-  aic-to-aiv-ratio:   2)
-
-(.def (TpuV5ePhysics. self [NpuPhysicsBase.])
-  profile-id:         'tpu-v5e
-  sram-pools-bytes:   '((ub . 1048576) (l1 . 2097152) (l0a . 131072) (l0b . 131072) (l0c . 262144))
-  hbm-bw-gbps:        819.0
-  l1-bw-gbps:         6400.0
-  ub-bw-gbps:         4800.0
-  cube-tflops:        197.0
-  vec-tflops:         25.0
-  aic-to-aiv-ratio:   1)
-
-(.def (Xdna2Physics. self [NpuPhysicsBase.])
-  profile-id:         'xdna2
-  sram-pools-bytes:   '((ub . 65536) (l1 . 524288) (l0a . 32768) (l0b . 32768) (l0c . 65536))
-  hbm-bw-gbps:        256.0
-  l1-bw-gbps:         2048.0
-  ub-bw-gbps:         1536.0
-  cube-tflops:        50.0
-  vec-tflops:         12.0
-  aic-to-aiv-ratio:   1)
-
-(def (all-npu-physics-profiles)
-  (list Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.))
 
 (define-type NpuGanttEventContract
   (.cc (Record iter:           [NonNegativeInt]
@@ -173,55 +114,6 @@
     ((q8_0 int8)        1.0)
     ((fp16 bf16)        2.0)
     (else               4.0)))
-
-(def (%merge-sram-override base-pools ov)
-  (if (not (%obj? ov))
-    base-pools
-    (map (lambda (kv)
-           (let* ((p (car kv))
-                  (v (%get ov (symbol->string p) p (cdr kv))))
-             (cons p (if (and (fixnum? v) (fx> v 0)) v (cdr kv)))))
-         base-pools)))
-
-;; Resolve a named NPU SKU physics prototype and optionally apply L1 Dynamic
-;; Config overrides via `.cc` (fail-closed on unknown profile names).
-(def (resolve-npu-physics profile-id (override #f))
-  (let* ((psym (cond ((object? profile-id) #f)
-                     ((symbol? profile-id) profile-id)
-                     ((string? profile-id) (string->symbol profile-id))
-                     (else (error "resolve-npu-physics: profile-id must be symbol, string, or physics object" profile-id))))
-         (base (cond
-                 ((object? profile-id) profile-id)
-                 ((eq? psym 'ascend-910b) Ascend910BPhysics.)
-                 ((eq? psym 'ascend-910c) Ascend910CPhysics.)
-                 ((eq? psym 'tpu-v5e)     TpuV5ePhysics.)
-                 ((eq? psym 'xdna2)       Xdna2Physics.)
-                 ((eq? psym 'npu-generic) NpuPhysicsBase.)
-                 (else (error "resolve-npu-physics: unknown NPU SKU profile" profile-id)))))
-    (if (not (%obj? override))
-      base
-      (let* ((hbm  (%get override "hbm_bw_gbps"        'hbm-bw-gbps        (.@ base hbm-bw-gbps)))
-             (l1b  (%get override "l1_bw_gbps"         'l1-bw-gbps         (.@ base l1-bw-gbps)))
-             (ubb  (%get override "ub_bw_gbps"         'ub-bw-gbps         (.@ base ub-bw-gbps)))
-             (ctf  (%get override "cube_tflops"        'cube-tflops        (.@ base cube-tflops)))
-             (vtf  (%get override "vec_tflops"         'vec-tflops         (.@ base vec-tflops)))
-             (rat  (%get override "aic_to_aiv_ratio"   'aic-to-aiv-ratio   (.@ base aic-to-aiv-ratio)))
-             (flg  (%get override "flag_sync_us"       'flag-sync-us       (.@ base flag-sync-us)))
-             (xcs  (%get override "cross_core_sync_us" 'cross-core-sync-us (.@ base cross-core-sync-us)))
-             (pdr  (%get override "pipe_all_drain_us"  'pipe-all-drain-us  (.@ base pipe-all-drain-us)))
-             (sp0  (%get override "sram_pools_bytes"   'sram-pools-bytes   #f))
-             (sp   (%merge-sram-override (.@ base sram-pools-bytes) sp0)))
-        (.cc base
-             sram-pools-bytes:   sp
-             hbm-bw-gbps:        (if (and (real? hbm) (> hbm 0)) (exact->inexact hbm) (.@ base hbm-bw-gbps))
-             l1-bw-gbps:         (if (and (real? l1b) (> l1b 0)) (exact->inexact l1b) (.@ base l1-bw-gbps))
-             ub-bw-gbps:         (if (and (real? ubb) (> ubb 0)) (exact->inexact ubb) (.@ base ub-bw-gbps))
-             cube-tflops:        (if (and (real? ctf) (> ctf 0)) (exact->inexact ctf) (.@ base cube-tflops))
-             vec-tflops:         (if (and (real? vtf) (> vtf 0)) (exact->inexact vtf) (.@ base vec-tflops))
-             aic-to-aiv-ratio:   (if (and (fixnum? rat) (fx>= rat 1)) rat (.@ base aic-to-aiv-ratio))
-             flag-sync-us:       (if (and (real? flg) (>= flg 0)) (exact->inexact flg) (.@ base flag-sync-us))
-             cross-core-sync-us: (if (and (real? xcs) (>= xcs 0)) (exact->inexact xcs) (.@ base cross-core-sync-us))
-             pipe-all-drain-us:  (if (and (real? pdr) (>= pdr 0)) (exact->inexact pdr) (.@ base pipe-all-drain-us)))))))
 
 (def (%rejected-gantt (why : :symbol) (prof-id : :symbol) (iters : :fixnum) (db : :fixnum) (sync-m : :symbol)
                       (hw-alist : :list) (ov-pools : :list))
@@ -546,6 +438,10 @@
          (cube-tf  (flmax 1.0   (exact->inexact (.@ physics cube-tflops))))
          (vec-tf   (flmax 0.5   (exact->inexact (.@ physics vec-tflops))))
          (aiv-cnt  (exact->inexact (fxmax 1 (.@ physics aic-to-aiv-ratio))))
+         (dag-has-xc?
+           (let lp ((xs dag))
+             (and (pair? xs) (or (memq (caar xs) '(cross-set cross-wait)) (lp (cdr xs))))))
+         (aiv-eff  (if dag-has-xc? aiv-cnt 1.0))
          (flag-us  (exact->inexact (.@ physics flag-sync-us)))
          (xc-us    (exact->inexact (.@ physics cross-core-sync-us)))
          (pall-us  (exact->inexact (.@ physics pipe-all-drain-us)))
@@ -569,8 +465,8 @@
         ((MTE2)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
         ((MTE1)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* l1-bw  1000.0))))
         ((Cube)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* cube-tf 1.0e6))))
-        ((Vector) (flmax 0.005 (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-cnt) 1.0e6))
-                                      (fl/ (fl* 4.0 (exact->inexact mag)) (fl* ub-bw 1000.0)))))
+        ((Vector) (flmax 0.005 (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                      (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
         ((MTE3)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
         (else 0.005)))
     (def (max-all-free)
@@ -701,6 +597,76 @@
                    ("use_pipe_all" has-pall?))
              physics)))))))
 
+;; ---------------------------------------------------------------------------
+;; 5. Static CST Critical-Path Bottleneck Attribution
+;; ---------------------------------------------------------------------------
+
+(def (analyze-cst-npu-bottleneck rcpt)
+  (if (not (.@ rcpt admitted?))
+    (.o admitted?: #f
+        dominant-pipe: 'None
+        dominant-util-pct: 0.0
+        bound-regime: (.@ rcpt reason)
+        wait-bubble-ratio: 0.0
+        recommendation: (if (eq? (.@ rcpt reason) 'npu-sram-pool-overflow)
+                          'shrink-tile-or-disable-double-buffer
+                          'fix-pipe-linear-contract))
+    (let* ((utils  (.@ rcpt pipe-utilizations))
+           (tot-u  (flmax 0.001 (exact->inexact (.@ rcpt total-us))))
+           (bub-u  (exact->inexact (.@ rcpt exposed-wait-bubble-us)))
+           (ov-pct (exact->inexact (.@ rcpt overlap-efficiency-pct)))
+           (smode  (.@ rcpt sync-mode))
+           (db     (.@ rcpt double-buffer))
+           (bub-r  (%round-3 (fl/ bub-u tot-u)))
+           (best   (let lp ((xs utils) (bp 'MTE2) (bu -1.0))
+                     (if (null? xs)
+                       (cons bp bu)
+                       (let ((u (exact->inexact (cdar xs))))
+                         (if (fl> u bu) (lp (cdr xs) (caar xs) u) (lp (cdr xs) bp bu))))))
+           (dom-p  (car best))
+           (dom-u  (%round-3 (cdr best)))
+           (regime (cond
+                     ((eq? smode 'pipe-all-barrier) 'sync-barrier-bound)
+                     ((and (eq? smode 'aic-aiv-workspace-pingpong) (fl< ov-pct 5.0) (fl< dom-u 45.0))
+                      'cross-core-sync-bound)
+                     ((and (fl>= ov-pct 25.0) (fl>= dom-u 55.0))
+                      (case dom-p
+                        ((MTE2)   'hbm-bandwidth-bound)
+                        ((MTE1)   'l1-bandwidth-bound)
+                        ((Cube)   'cube-compute-bound)
+                        ((Vector) 'vector-aiv-bound)
+                        ((MTE3)   'writeback-bandwidth-bound)
+                        (else     'balanced-overlap)))
+                     (else
+                      (case dom-p
+                        ((MTE2)   'hbm-bandwidth-bound)
+                        ((MTE1)   'l1-bandwidth-bound)
+                        ((Cube)   'cube-compute-bound)
+                        ((Vector) 'vector-aiv-bound)
+                        ((MTE3)   'writeback-bandwidth-bound)
+                        (else     'balanced-overlap)))))
+           (rec    (cond
+                     ((eq? smode 'pipe-all-barrier) 'remove-pipe-all)
+                     ((eq? regime 'cross-core-sync-bound) 'fuse-aic-aiv-small-tile)
+                     ((and (fx= db 1) (fl< ov-pct 15.0)) 'enable-double-buffer)
+                     ((and (eq? dom-p 'MTE2) (fl< ov-pct 25.0)) 'widen-tile-k)
+                     ((and (fl< ov-pct 15.0) (fx< (.@ rcpt iterations) 8)) 'increase-k-tiles)
+                     (else 'admitted-balanced))))
+      (.o admitted?: #t
+          dominant-pipe: (if (eq? smode 'pipe-all-barrier) 'Sync dom-p)
+          dominant-util-pct: dom-u
+          bound-regime: regime
+          wait-bubble-ratio: bub-r
+          recommendation: rec))))
+
+(def (npu-bottleneck-report->hash rep)
+  (hash ("admitted"          (.@ rep admitted?))
+        ("dominant_pipe"     (symbol->string (.@ rep dominant-pipe)))
+        ("dominant_util_pct" (.@ rep dominant-util-pct))
+        ("bound_regime"      (symbol->string (.@ rep bound-regime)))
+        ("wait_bubble_ratio" (.@ rep wait-bubble-ratio))
+        ("recommendation"    (symbol->string (.@ rep recommendation)))))
+
 (def (%alist->str-hash al)
   (let ((ht (make-hash-table)))
     (for-each (lambda (p) (hash-put! ht (symbol->string (car p)) (cdr p))) al)
@@ -717,6 +683,7 @@
         ("exposed_wait_bubble_us"     (.@ rcpt exposed-wait-bubble-us))
         ("overlap_efficiency_pct"     (.@ rcpt overlap-efficiency-pct))
         ("aic_aiv_load_balance_ratio" (.@ rcpt aic-aiv-load-balance-ratio))
+        ("bottleneck"                 (npu-bottleneck-report->hash (analyze-cst-npu-bottleneck rcpt)))
         ("pipe_utilizations"          (%alist->str-hash (.@ rcpt pipe-utilizations)))
         ("sram_high_water_bytes"      (%alist->str-hash (.@ rcpt sram-high-water-bytes)))
         ("sram_overflow_pools"
@@ -736,5 +703,4 @@
               (.@ rcpt timeline-events)))))
 
 (for-each force-object
-          (list NpuPhysicsBase. Ascend910BPhysics. Ascend910CPhysics. TpuV5ePhysics. Xdna2Physics.
-                PlainListType NpuGanttEventContract NpuPipeGanttReceiptContract))
+          (list PlainListType NpuGanttEventContract NpuPipeGanttReceiptContract))

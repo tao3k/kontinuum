@@ -16,7 +16,9 @@
         "geometry.ss"
         "contract.ss"
         "pipe-loop.ss"
+        "npu-physics.ss"
         "pipe-gantt.ss"
+        "npu-pareto.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -31,7 +33,9 @@
   (import: "geometry.ss")
   (import: "contract.ss")
   (import: "pipe-loop.ss")
+  (import: "npu-physics.ss")
   (import: "pipe-gantt.ss")
+  (import: "npu-pareto.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -83,6 +87,8 @@
         require-npu-pipe-audit?: #t))
   .extract-cst-dag:    extract-c-tree-npu-event-dag
   .simulate-gantt:     simulate-npu-5pipe-gantt
-  .simulate-cst-gantt: simulate-c-tree-npu-5pipe-gantt)
+  .simulate-cst-gantt: simulate-c-tree-npu-5pipe-gantt
+  .analyze-bottleneck: analyze-cst-npu-bottleneck
+  .auto-tune-npu:      auto-tune-npu-tile-schedule)
 
 (force-object STileLang.)
