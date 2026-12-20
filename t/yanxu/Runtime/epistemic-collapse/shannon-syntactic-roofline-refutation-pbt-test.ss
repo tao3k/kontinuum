@@ -520,6 +520,14 @@
       (check (oopp-prefill-deadline-exceeded? 5000.0 5001.0) => #t)
       (check (oopp-prefill-deadline-exceeded? 5000.0 33600.0) => #t)
       (check (fl> (oopp-prefill-default-timeout-ms) 0.0) => #t)
+      ;; Token-scaled prefill deadline law: preserves 5s short-prompt & <1s test budgets,
+      ;; scales monotonically for 12k+ char / multi-thousand-token prompts up to 300s cap.
+      (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 256 #t) 5000.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 512 #t) 5000.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 50.0 9000 #t) 50.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 9000 #t) 30464.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 9000 #f) 72904.0) => #t)
+      (check (fl= (oopp-prefill-effective-timeout-ms 5000.0 200000 #f) 300000.0) => #t)
       ;; 2. DFlash single-calibration non-compounding once `total-blocks >= 4`
       (check (fl< (dflash-effective-cal-scale 554 0) 0.90) => #t)
       (check (fl< (dflash-effective-cal-scale 554 3) 0.90) => #t)

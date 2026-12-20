@@ -507,4 +507,81 @@ theorem frspec_tail_idempotent_zero_dispatch :
     simp [frspecRepackDispatches]
     omega
 
+/-! ## Section 6: Token-Scaled Prefill Deadline & Client-Server Ordering
+
+  Refutes the prompt-length-blind `5000 ms` prefill deadline bug that caused
+  healthy 12k-char (~6k..9k token) pasted prompts to abort with `Request timed out.`.
+  Proves:
+  - Short prompts (`estToks <= 512`) and tight explicit test budgets (`baseMs < 1000`)
+    preserve exact `baseMs` fail-fast stall detection.
+  - Long prompts scale monotonically (`+3 ms/tok` In-RAM, `+8 ms/tok` Over-RAM,
+    capped at `300,000 ms`) so healthy `1,600 tok/s` prefill NEVER false-aborts.
+  - Client timeout (`+3.5 / +8.5 ms/tok`, represented in tenth-ms) strictly
+    dominates server timeout before the cap so structured server diagnostics
+    always precede a blind client socket timeout. -/
+
+def serverPrefillBudgetMs (baseMs estToks : Nat) (inram : Bool) : Nat :=
+  let b := max 1 baseMs
+  if b < 1000 ∨ estToks ≤ 512 then
+    b
+  else
+    let rate := if inram then 3 else 8
+    min 300000 (b + (estToks - 512) * rate)
+
+def clientPrefillBudgetTenthMs (baseMs estToks : Nat) (inram cold : Bool) : Nat :=
+  let b := max 1 baseMs
+  if b < 1000 then
+    b * 10
+  else
+    let rate := if inram then 35 else 85
+    let extra := if estToks ≤ 512 then 0 else (estToks - 512) * rate
+    let coldPad := if cold then 120000 else 0
+    min 3000000 (b * 10 + extra + coldPad)
+
+/-- T19: Short prompts (`<= 512` tokens) preserve strict `5000 ms` fail-fast stall detection. -/
+theorem prefill_budget_short_prompt_strict (baseMs estToks : Nat) (inram : Bool)
+    (hb : baseMs ≥ 1000) (ht : estToks ≤ 512) :
+    serverPrefillBudgetMs baseMs estToks inram = baseMs := by
+  have hm : max 1 baseMs = baseMs := by omega
+  simp [serverPrefillBudgetMs, hm, ht]
+
+/-- T20: Tight explicit test deadlines (`< 1000 ms`) are honored verbatim. -/
+theorem prefill_budget_tight_test_exact (baseMs estToks : Nat) (inram : Bool)
+    (hb1 : baseMs ≥ 1) (hb2 : baseMs < 1000) :
+    serverPrefillBudgetMs baseMs estToks inram = baseMs := by
+  have hm : max 1 baseMs = baseMs := by omega
+  simp [serverPrefillBudgetMs, hm, hb2]
+
+/-- T21 (Refutation of constant 5000ms deadline on 12k-char paste):
+    A healthy 9,000-token In-RAM prefill at 1,600 tok/s takes `5,625 ms` (> 5,000 ms,
+    which falsely timed out under a constant 5s deadline), while the token-scaled
+    server budget (`30,464 ms`) and client budget (`34,708 ms`) safely admit it
+    with `> 5x` headroom and still catch true stalls (`< 333 tok/s`). -/
+theorem refutation_constant_5s_deadline_on_12k_paste :
+    5625 > 5000 ∧
+    serverPrefillBudgetMs 5000 9000 true = 30464 ∧
+    5625 < serverPrefillBudgetMs 5000 9000 true ∧
+    clientPrefillBudgetTenthMs 5000 9000 true false = 347080 ∧
+    serverPrefillBudgetMs 5000 9000 true * 10 < clientPrefillBudgetTenthMs 5000 9000 true false := by
+  decide
+
+/-- T22: Monotone non-decreasing server budget in prompt token count. -/
+theorem prefill_budget_monotone (baseMs n1 n2 : Nat) (inram : Bool)
+    (hb : baseMs ≥ 1000) (hbCap : baseMs ≤ 300000) (hle : n1 ≤ n2) :
+    serverPrefillBudgetMs baseMs n1 inram ≤ serverPrefillBudgetMs baseMs n2 inram := by
+  have hm : max 1 baseMs = baseMs := by omega
+  have hnb : ¬ baseMs < 1000 := by omega
+  cases inram <;> simp [serverPrefillBudgetMs, hm, hnb] <;>
+    by_cases h1 : n1 ≤ 512 <;> by_cases h2 : n2 ≤ 512 <;> simp [h1, h2] <;> omega
+
+/-- T23: Client budget never undercuts server budget for any prompt length `>= 0`. -/
+theorem client_dominates_server_prefill_budget (baseMs estToks : Nat) (inram cold : Bool)
+    (hb : baseMs ≥ 1000) (hbCap : baseMs ≤ 300000) :
+    serverPrefillBudgetMs baseMs estToks inram * 10 ≤
+      clientPrefillBudgetTenthMs baseMs estToks inram cold := by
+  have hm : max 1 baseMs = baseMs := by omega
+  have hnb : ¬ baseMs < 1000 := by omega
+  cases inram <;> cases cold <;> simp [serverPrefillBudgetMs, clientPrefillBudgetTenthMs, hm, hnb] <;>
+    by_cases h1 : estToks ≤ 512 <;> simp [h1] <;> omega
+
 end ShannonEntropyBpat.AsymmetricRegimeDecouplingSafety

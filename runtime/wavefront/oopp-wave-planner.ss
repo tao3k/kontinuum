@@ -50,6 +50,7 @@
   +oopp-prefill-rc-timeout+
   current-oopp-prefill-deadline-ms
   oopp-prefill-default-timeout-ms
+  oopp-prefill-effective-timeout-ms
   oopp-prefill-deadline-exceeded?
   oopp-post-chunk-sync-required?
   oopp-swa-rope-horizon-reset-required?
@@ -106,6 +107,25 @@
       (let ((v (string->number raw)))
         (if (and (real? v) (> v 0)) (:- (exact->inexact v) :flonum) 5000.0))
       5000.0)))
+
+;; Pure Token-Scaled Prefill Deadline Law (formalized in Lean 4):
+;;   - Tight explicit test budgets (`base-ms < 1000.0`) and short prompts (`est-toks <= 512`)
+;;     preserve `base-ms` verbatim (strict `< 5s` short-prompt stall detector).
+;;   - Larger prompts (`> 512` tokens, e.g. 12k+ char pastes) scale linearly above `base-ms`
+;;     (`+3.0 ms/tok` In-RAM = `>= 333 tok/s` floor; `+8.0 ms/tok` Over-RAM = `>= 125 tok/s`
+;;     floor, capped at `300,000 ms`), preventing false aborts on healthy multi-thousand-token
+;;     prefill while still aborting genuine hangs fail-closed.
+(def (oopp-prefill-effective-timeout-ms
+       (base-ms : :flonum)
+       (est-toks : :fixnum)
+       (inram? : :boolean)) => :flonum
+  (let ((b (flmax 1.0 base-ms)))
+    (if (or (fl< b 1000.0) (fx<= est-toks 512))
+      b
+      (let* ((extra  (exact->inexact (fx- est-toks 512)))
+             (rate   (if inram? 3.0 8.0))
+             (scaled (fl+ b (fl* extra rate))))
+        (flmin 300000.0 scaled)))))
 
 (def (oopp-prefill-deadline-exceeded? deadline-ms (now-ms : :flonum)) => :boolean
   (and (real? deadline-ms)
@@ -909,7 +929,6 @@
             (gpu-prog-release-tickets! prog)
             (cond
               ((not (= dr 0)) -41)
-              ((oopp-prefill-deadline-exceeded? dl-ms (now-ms)) +oopp-prefill-rc-timeout+)
               (else
                (when (and pc-hook (> if-cb 0)) (pc-hook prog if-c0 if-cb total-pf))
                0)))

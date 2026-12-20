@@ -942,6 +942,42 @@ def _append_uncensored_enhance_log(
         return False, "ok"
 
 
+def compute_effective_ttft_timeout(
+    base_ttft_s: float,
+    messages: List[Dict[str, str]],
+    *,
+    is_overram: bool = False,
+    first_turn_cold: bool = False,
+) -> float:
+    """Scale TTFT/prefill timeout proportionally for large prompts while preserving
+    strict short-prompt fail-fast detection (`<= 512` chars/tokens -> `base_ttft_s`).
+
+    Strictly dominates server `oopp-prefill-effective-timeout-ms` (`+3.5 ms/tok` In-RAM,
+    `+8.5 ms/tok` Over-RAM vs server `3.0 / 8.0 ms/tok`) so structured server errors
+    always arrive before a blind client socket timeout.
+    """
+    base = max(0.05, float(base_ttft_s))
+    if base < 1.0:
+        return base
+    total_chars = sum(len(str(m.get("content") or "")) for m in messages)
+    last_chars = len(str(messages[-1].get("content") or "")) if messages else 0
+    est_toks = max(total_chars, last_chars)
+    rate_s_per_tok = 0.0085 if is_overram else 0.0035
+    extra_s = max(0, est_toks - 512) * rate_s_per_tok
+    cold_pad_s = 12.0 if first_turn_cold else 0.0
+    return min(300.0, base + extra_s + cold_pad_s)
+
+
+def _make_stream_http_timeout(read_timeout_s: float) -> Any:
+    """Return a structured `httpx.Timeout` with explicit read budget (or float fallback)."""
+    rt = max(0.05, float(read_timeout_s))
+    try:
+        import httpx  # type: ignore[import-not-found]
+        return httpx.Timeout(connect=10.0, read=rt, write=30.0, pool=10.0)
+    except Exception:
+        return rt
+
+
 def run_turn(
     client: OpenAI,
     model: str,
@@ -959,6 +995,8 @@ def run_turn(
     debug_base_url: Optional[str] = None,
     debug_turn: int = 1,
     ttft_timeout: float = 5.0,
+    is_overram: bool = False,
+    first_turn_cold: bool = False,
 ) -> Tuple[str, int, int, float, float, bool, Optional[str]]:
     """Execute one request and return (text, prompt_toks, comp_toks, ttft_s, total_s, exact_usage, finish_reason)."""
     t0 = time.perf_counter()
@@ -989,7 +1027,13 @@ def run_turn(
     )
     renderer = _ThinkingStreamRenderer(enable_thinking and not raw_completions)
     active_resp: Any = None
-    stream_timeout = max(0.05, float(ttft_timeout))
+    stream_timeout = compute_effective_ttft_timeout(
+        ttft_timeout,
+        messages,
+        is_overram=is_overram,
+        first_turn_cold=first_turn_cold,
+    )
+    http_stream_timeout = _make_stream_http_timeout(stream_timeout)
     nonstream_timeout = max(stream_timeout, 60.0)
     wait_ind.start()
     try:
@@ -1002,7 +1046,7 @@ def run_turn(
                     max_tokens=max_tokens,
                     temperature=temperature,
                     stream=True,
-                    timeout=stream_timeout,
+                    timeout=http_stream_timeout,
                     **extra_stream,  # type: ignore[arg-type]
                 )
                 active_resp = resp
@@ -1051,7 +1095,7 @@ def run_turn(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 stream=True,
-                timeout=stream_timeout,
+                timeout=http_stream_timeout,
                 **extra_stream,  # type: ignore[arg-type]
                 **extra_body,  # type: ignore[arg-type]
             )
@@ -1211,7 +1255,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--ttft-timeout",
         type=float,
         default=5.0,
-        help="Strict fail-fast prefill/TTFT timeout in seconds (default: 5.0; >5s is abnormal)",
+        help="Base short-prompt (<=512 chars) fail-fast prefill/TTFT timeout in seconds (default: 5.0; auto-scales for larger prompts up to 300s)",
     )
     p.add_argument(
         "--warm-timeout",
@@ -1291,10 +1335,13 @@ def run_chat_session(
     is_idwr = spec is not None and spec.engine == "idwr-sse"
     ttft_timeout = max(0.05, float(getattr(args, "ttft_timeout", 5.0)))
     warm_timeout = max(1.0, float(getattr(args, "warm_timeout", 45.0)))
-    client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=max(ttft_timeout, 60.0))
+    client = make_openai_client(base_url, args.api_key, is_idwr, timeout_s=max(ttft_timeout, 300.0))
     preferred = spec.default_model if spec is not None else None
     silence_boot = (server is not None and is_idwr and args.prompt is None)
     model = args.model or preferred or (resolve_model(client, args.model, preferred=preferred) if not silence_boot else "kontinuum")
+    def _is_overram_model(m_id: str) -> bool:
+        lo = (m_id or "").lower()
+        return any(k in lo for k in ("35b", "70b", "72b", "120b", "235b"))
     stream = not args.no_stream
     max_tokens = max(1, args.max_tokens)
     temperature = args.temperature
@@ -1355,6 +1402,8 @@ def run_chat_session(
                 debug_base_url=base_url,
                 debug_turn=1,
                 ttft_timeout=ttft_timeout,
+                is_overram=_is_overram_model(model),
+                first_turn_cold=bool(getattr(args, "no_warm", False) or getattr(args, "warm_async", False)),
             )
         except Exception as _texc:
             print(f"\n[timeout/error: {type(_texc).__name__}: {_texc}]", file=sys.stderr, flush=True)
@@ -1580,6 +1629,8 @@ def run_chat_session(
                 debug_base_url=base_url,
                 debug_turn=tot_turns + 1,
                 ttft_timeout=ttft_timeout,
+                is_overram=_is_overram_model(model),
+                first_turn_cold=(tot_turns == 0 and silence_boot),
             )
         except KeyboardInterrupt:
             print("\n[interrupted — generation aborted]\n")

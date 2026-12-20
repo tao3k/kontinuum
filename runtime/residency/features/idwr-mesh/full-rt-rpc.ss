@@ -72,7 +72,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder-cache-hits-set! graph-tape-encoder-cache-misses-set!)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-                 +oopp-prefill-rc-timeout+ current-oopp-prefill-deadline-ms oopp-prefill-default-timeout-ms
+                 +oopp-prefill-rc-timeout+ current-oopp-prefill-deadline-ms
+                 oopp-prefill-default-timeout-ms oopp-prefill-effective-timeout-ms
                  current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled? oopp-prewarm-psos!)
         "wave-session-runner.ss"
         (only-in "../idwr-span-stream/span-stream.ss"
@@ -794,14 +795,18 @@
                                        (length ids))))))
                 (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                   (set! turns-str eff-turns)
-                  (let* ((env-pf-raw (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f))
-                         (pg-pre0    (and rt-pre0 (model-session-graph rt-pre0)))
-                         (pdrv-pre0  (and pg-pre0 (pre-wired-expert-slab-driver-for-prog pg-pre0)))
-                         (inram-pre? (and pdrv-pre0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pre0)))
-                         (pf-budget-ms (if (or (string? env-pf-raw)
-                                               (and (oopp-prefill-enabled?) inram-pre?))
-                                         (oopp-prefill-default-timeout-ms)
-                                         60000.0))
+                  (let* ((env-pf-raw  (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f))
+                         (pg-pre0     (and rt-pre0 (model-session-graph rt-pre0)))
+                         (pdrv-pre0   (and pg-pre0 (pre-wired-expert-slab-driver-for-prog pg-pre0)))
+                         (inram-pre?  (and pdrv-pre0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pre0)))
+                         (est-pf-toks (if (and (vector? pe-box) (list? (vector-ref pe-box 2)))
+                                        (length (vector-ref pe-box 2))
+                                        (string-length eff-turns)))
+                         (base-pf-ms  (if (or (string? env-pf-raw)
+                                              (and (oopp-prefill-enabled?) inram-pre?))
+                                        (oopp-prefill-default-timeout-ms)
+                                        60000.0))
+                         (pf-budget-ms (oopp-prefill-effective-timeout-ms base-pf-ms est-pf-toks inram-pre?))
                          (tf-ms (quotient (max 0 (- (%now-us) tf0)) 1000))
                          (tl0   (%now-us)))
               (let-values (((ntoks saved-toks)
