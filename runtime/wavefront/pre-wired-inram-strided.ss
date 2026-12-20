@@ -50,6 +50,8 @@
                  wavefront-inram-coal-aware-min-verify-gg-batch
                  wavefront-inram-zero-ulp-coal-ind-admissible?
                  wavefront-inram-asymmetric-row-floors
+                 wavefront-inram-speculative-union-cap
+                 wavefront-inram-effective-union-cap-pct
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -258,7 +260,7 @@
 (def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder) tag
                     (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum) (lm? : :boolean) (akb : :fixnum)
                     (fl-root : :fixnum := +ir-q16-exact+) (fl-spec : :fixnum := +ir-q16-exact+) (kmin : :fixnum := 0)
-                    (bk-buf : :fixnum := -1))
+                    (bk-buf : :fixnum := -1) (u-cap : :fixnum := 0))
   (let* ((comp? (graph-tape-oopp-compacted? enc))
          (rev   (fx+ (object-state-revision (graph-tape-encoder-lib-state enc))
                      (object-state-revision (graph-tape-encoder-tape-state enc)))))
@@ -284,7 +286,7 @@
                (save-r (if (gpu-program-wave-save-recur-in? prog) 1 0))
                (gdn-ro (:- (gpu-program-wave-gdn-readonly? prog) :fixnum))
                (lin?   (and (gpu-program-last-plan-linear? prog) #t)))
-          (list tag B op-start op-end lm? akb fl-root fl-spec kmin comp? save-r gdn-ro lin?
+          (list tag B op-start op-end lm? akb fl-root fl-spec kmin u-cap comp? save-r gdn-ro lin?
                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (if lm? (graph-tape-encoder-shortlist-buf-id enc) -1)
                 (if lm? (graph-tape-encoder-shortlist-len enc) 0)
@@ -427,7 +429,8 @@
        (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
        (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
-       (allow-coal? : :boolean := #t)) => :fixnum
+       (allow-coal? : :boolean := #t)
+       (u-cap : :fixnum := 0)) => :fixnum
   (let* ((m      (vector-length lvec))
          (sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
          (su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
@@ -436,7 +439,7 @@
          (tb     (and (fx= B 1) (current-fused-lmhead-tail-tape)))
          (tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
          (ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
-         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind) B op-start op-end lm? akb fl-root fl-spec kmin)))
+         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind) B op-start op-end lm? akb fl-root fl-spec kmin -1 u-cap)))
          (ht     (pre-wired-inram-strided-ctx-ind-cache ctx))
          (ent    (and ckey (hash-get ht ckey))))
     (let-values (((tape base-nd)
@@ -506,7 +509,8 @@
                                        fl-root fl-spec
                                        (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
                                        (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
-                                       (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum))))
+                                       (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
+                                       u-cap)))
                                   (sp?
                                    (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
                                      (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
@@ -603,6 +607,8 @@
       (let-values (((fl-root fl-spec wu?)
                     (wavefront-inram-asymmetric-row-floors #t ck B res-floor-q16)))
         (let* ((kmin   (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+               (u-cap  (wavefront-inram-speculative-union-cap
+                         #t wu? fl-spec B K E0 (wavefront-inram-effective-union-cap-pct)))
                (min-gb (wavefront-inram-coal-aware-min-verify-gg-batch
                          coal? wu? E0 K (:- (.@ WavefrontInRamStridedPolicy. min-verify-grouped-gemm-batch) :fixnum)))
                (use-coal-b? (and (not sp?) coal?
@@ -629,7 +635,7 @@
                  c prog enc s lvec op-start op-end B pos0 lm? akb fl-root fl-spec kmin
                  lay-idx-fn lay-gu-op-fn lay-merge-lo-fn lay-b-hm-fn lay-b-ids-fn lay-b-w-fn
                  lay-b-act-fn lay-b-ym-fn lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
-                 use-coal-b?))
+                 use-coal-b? u-cap))
               (else #f))))))))
 
 ;; Single-CB OOPP prefill inline MoE emitter (`AR-3`, `AR-9`):

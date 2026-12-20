@@ -211,44 +211,88 @@
        (fresh? : :boolean)
        (h-mbits : :fixnum)
        (margin-milli : :fixnum))
-  (if (or (not asym-root-exact?) (not in-protected-span?))
-    (stream-next-cert-state
-      cur-gov-rank caller-floor-rank span-guard-rank calm-dwell
-      in-protected-span? fresh? h-mbits margin-milli)
-    (let* ((c  (fxmax 0 (fxmin 2 cur-gov-rank)))
-           (f  (fxmax 0 (fxmin 2 caller-floor-rank)))
-           (g  (fxmax 0 (fxmin 2 span-guard-rank)))
-           (dw (fxmax 0 calm-dwell))
-           (sf (fxmax f +stream-cert-rank-argmax+)))
-      (cond
-        ((or (not fresh?)
-             (fx< h-mbits 0)
-             (fx> h-mbits +stream-cert-h-hi-mbits+)
-             (fx< margin-milli +stream-cert-min-margin-asym-span-milli+))
-         (let ((snap (fxmax f g)))
-           (values snap snap 0)))
-        ((fx> h-mbits +stream-cert-h-lo-mbits+)
-         (cond
-           ((fx< c +stream-cert-rank-argmax+)
-            (values +stream-cert-rank-argmax+ sf 0))
-           ((and (fx= c +stream-cert-rank-zero-ulp+)
-                 (fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-hi-mbits+))
-            (if (fx>= dw +stream-cert-min-dwell+)
-              (values +stream-cert-rank-argmax+ sf 0)
-              (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
-           (else
-            (values (fxmax +stream-cert-rank-argmax+ c) (fxmax sf c) 0))))
-        (else
-         (cond
-           ((fx<= c +stream-cert-rank-argmax+)
-            (values +stream-cert-rank-argmax+ sf (fx+ dw 1)))
-           ((fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-lo-mbits+)
-            (if (fx>= dw +stream-cert-min-dwell+)
-              (let ((nxt (fxmax +stream-cert-rank-argmax+ (fx- c 1))))
-                (values nxt (fxmax sf nxt) 0))
-              (values c (fxmax sf c) (fx+ dw 1))))
-           (else
-            (values c (fxmax sf c) 0))))))))
+  (cond
+    ((not asym-root-exact?)
+     (stream-next-cert-state
+       cur-gov-rank caller-floor-rank span-guard-rank calm-dwell
+       in-protected-span? fresh? h-mbits margin-milli))
+    ;; Asymmetric Root-Exact prose wave (`in-protected-span? = #f`):
+    ;; Row 0 is ALWAYS 100% 0-ULP exact (`65536/65536`), so narrow-margin waves with
+    ;; bounded entropy tighten speculative rows to `ArgmaxInvariant` (`1`) instead of
+    ;; `ZeroUlpExact` (`2`, `u_cap = 0`, `+25ms/wave` cliff), while stale sensors and
+    ;; genuine high entropy (`h > +stream-cert-h-hi-mbits+`) still fail-closed to `2`.
+    ((not in-protected-span?)
+     (let* ((c  (fxmax 0 (fxmin 2 cur-gov-rank)))
+            (f  (fxmax 0 (fxmin 2 caller-floor-rank)))
+            (dw (fxmax 0 calm-dwell)))
+       (cond
+         ((or (not fresh?)
+              (fx< h-mbits 0)
+              (fx> h-mbits +stream-cert-h-hi-mbits+))
+          (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ 0))
+         ((fx< margin-milli +stream-cert-min-margin-milli+)
+          (let ((tgt (fxmax f +stream-cert-rank-argmax+)))
+            (values tgt tgt 0)))
+         ((fx> h-mbits +stream-cert-h-lo-mbits+)
+          (cond
+            ((fx< c +stream-cert-rank-argmax+)
+             (let ((tgt (fxmax f +stream-cert-rank-argmax+)))
+               (values tgt tgt 0)))
+            ((and (fx= c +stream-cert-rank-zero-ulp+)
+                  (fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-hi-mbits+))
+             (if (fx>= dw +stream-cert-min-dwell+)
+               (let ((tgt (fxmax f +stream-cert-rank-argmax+)))
+                 (values tgt tgt 0))
+               (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
+            (else
+             (let ((tgt (fxmax f c)))
+               (values tgt tgt 0)))))
+         (else
+          (cond
+            ((fx<= c f)
+             (values f f (fx+ dw 1)))
+            ((fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-lo-mbits+)
+             (if (fx>= dw +stream-cert-min-dwell+)
+               (let ((nxt (fxmax f (fx- c 1))))
+                 (values nxt nxt 0))
+               (values c (fxmax f c) (fx+ dw 1))))
+            (else
+             (values c (fxmax f c) 0)))))))
+    (else
+     (let* ((c  (fxmax 0 (fxmin 2 cur-gov-rank)))
+            (f  (fxmax 0 (fxmin 2 caller-floor-rank)))
+            (g  (fxmax 0 (fxmin 2 span-guard-rank)))
+            (dw (fxmax 0 calm-dwell))
+            (sf (fxmax f +stream-cert-rank-argmax+)))
+       (cond
+         ((or (not fresh?)
+              (fx< h-mbits 0)
+              (fx> h-mbits +stream-cert-h-hi-mbits+)
+              (fx< margin-milli +stream-cert-min-margin-asym-span-milli+))
+          (let ((snap (fxmax f g)))
+            (values snap snap 0)))
+         ((fx> h-mbits +stream-cert-h-lo-mbits+)
+          (cond
+            ((fx< c +stream-cert-rank-argmax+)
+             (values +stream-cert-rank-argmax+ sf 0))
+            ((and (fx= c +stream-cert-rank-zero-ulp+)
+                  (fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-hi-mbits+))
+             (if (fx>= dw +stream-cert-min-dwell+)
+               (values +stream-cert-rank-argmax+ sf 0)
+               (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
+            (else
+             (values (fxmax +stream-cert-rank-argmax+ c) (fxmax sf c) 0))))
+         (else
+          (cond
+            ((fx<= c +stream-cert-rank-argmax+)
+             (values +stream-cert-rank-argmax+ sf (fx+ dw 1)))
+            ((fx<= (fx+ h-mbits +stream-cert-hyst-mbits+) +stream-cert-h-lo-mbits+)
+             (if (fx>= dw +stream-cert-min-dwell+)
+               (let ((nxt (fxmax +stream-cert-rank-argmax+ (fx- c 1))))
+                 (values nxt (fxmax sf nxt) 0))
+               (values c (fxmax sf c) (fx+ dw 1))))
+            (else
+             (values c (fxmax sf c) 0)))))))))
 
 ;; Authority-dominated and witnessed causal-defeat rectification guard.
 (def (memory-rectification-admissible?

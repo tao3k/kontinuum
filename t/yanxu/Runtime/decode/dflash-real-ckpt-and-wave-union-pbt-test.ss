@@ -73,8 +73,10 @@
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast TileLoweringBase.)))
         (check (%sexp-has-any? base-ast +forbidden-vendor-syms+) => #f)
-        (check (%sexp-has-sym? base-ast 'tg_freq) => #t)
-        (check (%sexp-has-sym? base-ast 'tg_cnt) => #t)
+        (check (%sexp-has-sym? base-ast 'tg_gain) => #t)
+        (check (%sexp-has-sym? base-ast 'tg_keep_k) => #t)
+        (check (%sexp-has-sym? base-ast 'u_cap) => #t)
+        (check (%sexp-has-sym? base-ast 'exact_row) => #t)
         (check (%sexp-has-sym? base-ast 'mg_q4_k_sb2) => #t)))
 
     (test-case "3. Shortlist q-byt=640 keeps 1-byte printable ASCII even with 256 byte-fallback tokens"

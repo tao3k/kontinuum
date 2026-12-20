@@ -4,5 +4,6 @@
   "min-prefill-1cb-batch": 16,
   "min-verify-grouped-gemm-batch": 8,
   "prefill-chunk-target": 512,
-  "max-moe-tmp-mib": 64
+  "max-moe-tmp-mib": 64,
+  "speculative-union-cap-pct": 150
 }

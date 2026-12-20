@@ -27,6 +27,8 @@
   wavefront-inram-dflash-decode-cert-rank
   wavefront-inram-asymmetric-row-floors
   wavefront-inram-dflash-asymmetric-floor-rank
+  wavefront-inram-speculative-union-cap
+  wavefront-inram-effective-union-cap-pct
   wavefront-gqa-vgrp-admissible?
   wavefront-dual-bucket-coal-meta-words
   wavefront-inram-strided-dispatch-mode
@@ -183,6 +185,45 @@
     ((and inram-strided? dflash-active?) 2)
     (else base-rank)))
 
+;; Pure Lean-bound Root-Exact + Global Affinity-Union Expert Cap
+;; (`AffinityUnionExpertCapSafety.lean`):
+;;   - Strictly disabled (`0`, unbounded) under `ZeroUlpExact` (`fl-spec-q16 >= 65536`),
+;;     Over-RAM (`inram-strided? = #f`), `B = 1`, `B > 16`, or `cap-pct <= 0`.
+;;   - Otherwise returns a model-blind cap `<= min(E, 255)` derived solely from
+;;     `(K, E, cap-pct)` that fits into `meta_pack[0..7]` with zero ABI expansion.
+(def (wavefront-inram-speculative-union-cap
+       (inram-strided? : :boolean)
+       (wave-union? : :boolean)
+       (fl-spec-q16 : :fixnum)
+       (B : :fixnum)
+       (K : :fixnum)
+       (E : :fixnum)
+       (cap-pct : :fixnum := 150)) => :fixnum
+  (if (or (not inram-strided?)
+          (not wave-union?)
+          (fx>= fl-spec-q16 65536)
+          (fx< B 2) (fx> B 16)
+          (fx<= K 0) (fx<= cap-pct 0))
+    0
+    (let* ((eff-pct (fxmax 100 (fxmin 300 cap-pct)))
+           (raw-cap (fxquotient (fx+ (fx* K eff-pct) 99) 100))
+           (min-cap (fx+ K (if (fx>= K 4) 2 1)))
+           (bounded (fxmax min-cap raw-cap))
+           (lim-e   (if (fx> E 0) (fxmin bounded E) bounded)))
+      (fxmin 255 lim-e))))
+
+(def (wavefront-inram-effective-union-cap-pct) => :fixnum
+  (let* ((pol (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum))
+         (raw (getenv "KONTINUUM_SPEC_UNION_CAP_PCT" #f))
+         (num (and (string? raw) (string->number raw))))
+    (if (fixnum? num)
+      (let ((n (:- num :fixnum)))
+        (cond
+          ((fx= n 0) 0)
+          ((and (fx>= n 100) (fx<= n 300)) n)
+          (else pol)))
+      pol)))
+
 ;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) occupancy floor
 ;; (`gqaVgrpOccupancyAdmissible` in Section 13): requires `B >= 5` AND `gsize >= 4`
 ;; so KV SRAM sharing amortizes >=4x per KV head without under-occupying GPU cores
@@ -280,7 +321,8 @@
       (list 'min-prefill-1cb-batch         ProtoInteger 16)
       (list 'min-verify-grouped-gemm-batch ProtoInteger 8)
       (list 'prefill-chunk-target          ProtoInteger 512)
-      (list 'max-moe-tmp-mib               ProtoInteger 64))))
+      (list 'max-moe-tmp-mib               ProtoInteger 64)
+      (list 'speculative-union-cap-pct     ProtoInteger 150))))
 
 (def WavefrontInRamStridedDefaultJson
   (json-proto WavefrontInRamStridedContract

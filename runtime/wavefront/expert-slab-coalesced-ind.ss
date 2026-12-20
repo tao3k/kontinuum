@@ -136,13 +136,14 @@
        (fl-root-q16 : :fixnum) (fl-spec-q16 : :fixnum)
        (gbuf : :fixnum) (dbuf : :fixnum) (wbuf : :fixnum) (h-mf : :fixnum)
        (b-hm : :fixnum) (b-ids : :fixnum) (b-w : :fixnum)
-       (b-act : :fixnum) (b-ym : :fixnum)) => :fixnum
+       (b-act : :fixnum) (b-ym : :fixnum)
+       (u-cap : :fixnum := 0)) => :fixnum
   (let ((h-cm  (%h-dev (expert-slab-coal-ind-state-coal-meta-buf s)))
         (h-bv  (%h-dev (expert-slab-coal-ind-state-bk-valid-buf s)))
         (h-ymp (%h-dev (expert-slab-coal-ind-state-ym-tmp-buf s)))
         (bkp   (fxior (fxarithmetic-shift-left B 8) (fxand K 255)))
         (mpk   (fxior (fxarithmetic-shift-left li 16)
-                      (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand act 255)))))
+                      (fxior (fxarithmetic-shift-left (fxand kmin 255) 8) (fxand u-cap 255)))))
     ;; 1. Parallel 128-thread Dual-Bucket Cold/Hot coalescer (`< 5 us`, ZERO `O((BK)^2)` serial stall)
     (pack-gpu-dispatch-256b! tape cur +dev-disp-tg+ (expert-slab-coal-ind-state-pso-coal s) 1 1 1 128 1 1
       (list (list 0 (%h-dev gbuf)) (list 1 (%h-dev b-ids)) (list 2 (%h-dev b-w))

@@ -23,13 +23,17 @@
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-checkpointed-mode-b-admissible?)
-        (only-in :clan/poo/object .+ .o object?)
+        (only-in :clan/poo/object .+ .o .@ object?)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-single-cb-batch-admissible?
                  split-ind-row-floor-q16)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
                  epistemic-mtp-roi-admissible-with-split-ind?)
+        (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
+                 asymmetric-stream-next-cert-state)
+        (only-in :tao3k/kontinuum/reasoning/evolution/features/causal-anti-collapse/objects
+                 causal-clause-fuzzy-collapse?)
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         (only-in :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter mimo-flash-select-splits)
         (only-in :tao3k/kontinuum/std/cjk/objects +CJK-FLAG-IDEOGRAPH+)
@@ -915,4 +919,43 @@
         (check (and (member "mg_moe_down_ind_q6_k" req) #t) => #t))
       ;; 5. Forced POO coordinator client (`make-remote-moe-worker-client`) materializes slots eagerly
       (let ((cli (make-remote-moe-worker-client 19427)))
-        (check (object? cli) => #t)))))
+        (check (object? cli) => #t)))
+
+    (test-case "Section 24: Root-Exact + Global Affinity-Union Expert Cap (ZeroUlpExact invariance & Coupon-Collector bound)"
+      ;; 1. ZeroUlpExact, Over-RAM, B=1, B>16, and cap-pct=0 strictly disable cap (`0` = unbounded)
+      (check (wavefront-inram-speculative-union-cap #t #t 65536 8 8 128 150) => 0)
+      (check (wavefront-inram-speculative-union-cap #t #f 39322 8 8 128 150) => 0)
+      (check (wavefront-inram-speculative-union-cap #f #t 39322 8 8 128 150) => 0)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 1 8 128 150) => 0)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 17 8 128 150) => 0)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 8 8 128 0) => 0)
+      ;; 2. Model-blind calibrations match Lean 4 `concrete_union_cap_calibrations`
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 8 8 128 150) => 12)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 8 8 128 175) => 14)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 4 2   8 150) => 3)
+      (check (wavefront-inram-speculative-union-cap #t #t 39322 8 4  64 150) => 6)
+      ;; 3. Byte-packing (`<= 255`), expert bound (`<= E`), & root headroom (`> K`)
+      (check (fx<= (wavefront-inram-speculative-union-cap #t #t 39322 8 8 10 200) 10) => #t)
+      (check (fx<= (wavefront-inram-speculative-union-cap #t #t 39322 8 128 512 300) 255) => #t)
+      (check (fx>  (wavefront-inram-speculative-union-cap #t #t 39322 8 8 128 100) 8) => #t)
+      ;; 4. Policy contract default
+      (check (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum) => 150))
+
+    (test-case "Section 25: Asymmetric prose margin-snap decoupling, CJK high-diversity fuzzy separator, & Over-RAM recurrent 1-CB floor"
+      ;; 1. Asymmetric prose narrow-margin with bounded entropy tightens to ArgmaxInvariant (1), NOT ZeroUlpExact (2)
+      (let-values (((g1 e1 d1) (asymmetric-stream-next-cert-state #t 0 0 2 0 #f #t 1200 120)))
+        (check g1 => 1)
+        (check e1 => 1)
+        (check d1 => 0))
+      ;; High entropy or stale sensor still fail-closed to ZeroUlpExact (2); explicit floor=2 stays 2
+      (let-values (((g2 e2 _d2) (asymmetric-stream-next-cert-state #t 0 0 2 0 #f #t 3800 1500))
+                   ((g3 e3 _d3) (asymmetric-stream-next-cert-state #t 0 0 2 0 #f #f 600 1500))
+                   ((g4 e4 _d4) (asymmetric-stream-next-cert-state #t 2 2 2 4 #f #t 500 1500)))
+        (check e2 => 2)
+        (check e3 => 2)
+        (check e4 => 2))
+      ;; 2. High-diversity CJK technical prose & short comma sub-clauses NEVER false-trigger fuzzy collapse
+      (check (causal-clause-fuzzy-collapse? #f #f 4 7000 7000 1000) => #f)
+      (check (causal-clause-fuzzy-collapse? #f #f 8 9200 9400 1000) => #f)
+      ;; Real low-diversity fuzzy/paraphrase collapse (`>= 6` tokens, low novel bigram, low d3) IS caught
+      (check (causal-clause-fuzzy-collapse? #f #f 8 6800 7200 1500) => #t))))

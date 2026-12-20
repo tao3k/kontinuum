@@ -73,6 +73,7 @@
   causal-skeleton-normalize
   causal-decaying-repulsion-delta
   causal-clause-genuinely-novel?
+  causal-clause-fuzzy-collapse?
   causal-next-collapse-debt
   causal-classify-regime
   causal-liveness-hard-stop?
@@ -195,6 +196,25 @@
        (fx>= rolling-d3-bp 5800)
        (fx>= novel-bigram-bp (causal-anti-collapse-policy-novel-bigram-min-bp pol))))
 
+;; Bit-identical to Lean 4 `clauseFuzzyCollapseTriggered`:
+;; short comma-separated CJK sub-clauses (`< 6` tokens) and globally diverse prose
+;; (`rolling-d3-bp >= 8500` AND `recent32-d3-bp >= 8500`) NEVER trigger false fuzzy loops,
+;; while real low-diversity paraphrase collapse remains 100% caught.
+(def (causal-clause-fuzzy-collapse?
+       (exact-dup? : :boolean)
+       (skel-dup? : :boolean)
+       (clause-tokens : :fixnum)
+       (rolling-d3-bp : :fixnum)
+       (recent32-d3-bp : :fixnum)
+       (novel-bigram-bp : :fixnum)
+       (pol : causal-anti-collapse-policy := (current-causal-anti-collapse-policy))) => :boolean
+  (and (not exact-dup?)
+       (not skel-dup?)
+       (fx>= clause-tokens 6)
+       (fx< novel-bigram-bp (causal-anti-collapse-policy-novel-bigram-min-bp pol))
+       (or (fx< rolling-d3-bp 8500)
+           (fx< recent32-d3-bp 8500))))
+
 ;; Bit-identical to Lean 4 `nextLivenessGatedDebt`:
 ;; Recent-32 liveness gate prevents stale 96-token sliding-window false truncations
 ;; while guaranteeing strict monotone termination on unrecoverable recent collapse.
@@ -302,7 +322,7 @@
          (cap   (s32vector-length ring))
          (avail (fxmin len cap))
          (hist-n (fxmax 0 (fx- avail cn))))
-    (if (or (fx< cn 3) (fx< hist-n 16))
+    (if (or (fx< cn 6) (fx< hist-n 16))
       10000
       (let ((hht (make-hash-table)))
         (let lp-h ((i 0))
@@ -537,16 +557,19 @@
                                     (fx> sk-cnt 0)
                                     (not exact-dup?)))
                    (d3-bp    (%compute-rolling-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
+                   (r32-bp   (%compute-recent32-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
+                   (cl-cnt   (length s.clause-toks-rev))
                    (nov-bi   (%compute-clause-novel-bigram-bp
                                s.tok-ring s.tok-ring-pos s.tok-ring-len s.clause-toks-rev))
-                   (gen-nov? (causal-clause-genuinely-novel? exact-dup? skel-dup? d3-bp nov-bi)))
+                   (fuzzy?   (causal-clause-fuzzy-collapse? exact-dup? skel-dup? cl-cnt d3-bp r32-bp nov-bi))
+                   (gen-nov? (and (not exact-dup?) (not skel-dup?) (not fuzzy?) (fx>= d3-bp 5800))))
               (set! s.rolling-d3-bp d3-bp)
               (set! s.clause-toks-rev '())
               (hash-put! s.seen-exact-ht ex-dig (fx+ ex-cnt 1))
               (when (fx>= (string-length sk-str) 8)
                 (hash-put! s.seen-skeleton-ht sk-dig (fx+ sk-cnt 1)))
               (cond
-                ((or exact-dup? skel-dup? (not gen-nov?))
+                ((or exact-dup? skel-dup? fuzzy?)
                  (cond
                    (skel-dup?
                     (set! s.skeleton-loops (fx+ s.skeleton-loops 1))
@@ -564,7 +587,7 @@
                          (cond (skel-dup? "structural-skeleton-template-loop")
                                (exact-dup? "duplicate-causal-clause")
                                (else "fuzzy-paraphrase-novelty-collapse")))))
-                (else
+                (gen-nov?
                  ;; Genuinely novel causal clause discovered: advance |K_r| and surgically rehabilitate!
                  (let* ((next-k    (fxmin s.k-max (fx+ s.known-k 1)))
                         (next-lyap (make-epistemic-lyapunov-state s.k-max next-k 0 0)))

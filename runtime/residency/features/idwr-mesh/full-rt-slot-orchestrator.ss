@@ -634,7 +634,7 @@
                                 (pre-wired-pool-state-n-experts pl)
                                 0
                                 (:- (.@ ChatWaveConvergenceSpec. exact-min-cap-pct) :fixnum)))))
-             (rec-min  (if (gpu-prog-has-recurrent? prog) 1 0))
+             (rec-min  (if (and (gpu-prog-has-recurrent? prog) wide-uma?) 1 0))
              (ans-rk   (fxmax rec-min (if (and think-val (%feat think-oopp allow-think-bkl?) wide-uma? (not asym-wu?)) (fxmax dec-rk0 1) dec-rk0)))
              (tg       (%feat think-oopp create-stream-guard prog think-val ans-rk
                          (lambda (th?) (model-session-encode-chat-tokens rt (string-append (string (integer->char 1)) "user" (string (integer->char 2)) "hi") th?))
