@@ -54,6 +54,7 @@
   snapshot-profile-physics
   tile-descriptor-admissible?
   tile-solver-lmhead-q6k-spill-penalty
+  tile-solver-underoccupancy-penalty
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
@@ -194,6 +195,22 @@
                (and (eq? op-kind 'linear)  (fx>= bm 2))))
     2.20
     1.0))
+
+;; Pure Lean-bound profile-parameterized under-occupancy penalty (`ZB-1`,
+;; `underOccupancyPenaltyPct` in `ZeroBarrierDenseWaveAndKmslSealLaw.lean`):
+;; scales effective latency when `grid-tgs = ceil(N / bn) < cus * min-tgs`
+;; (e.g. wide `BN=64` AMX on narrow `N=1024..2048` leaving GPU cores idle),
+;; parameterized strictly by hardware profile `(cus, min-tgs)` with zero hardcodes.
+(def (tile-solver-underoccupancy-penalty
+       (N : :fixnum) (bn : :fixnum) (cus : :fixnum) (min-tgs : :fixnum)) => :flonum
+  (if (or (fx<= N 0) (fx<= bn 0) (fx<= cus 0) (fx<= min-tgs 0))
+    1.0
+    (let* ((grid-tgs   (%cdiv N bn))
+           (target-tgs (fx* cus min-tgs)))
+      (if (fx>= grid-tgs target-tgs)
+        1.0
+        (let ((pct (fxmin 300 (fxquotient (fx+ (fx* target-tgs 100) (fx- grid-tgs 1)) grid-tgs))))
+          (* 0.01 (exact->inexact pct)))))))
 
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
@@ -353,6 +370,8 @@
                        1.0))
          (starv-pen
            (cond
+             ((and mma? (fx< tot-tgs (fx* cus min-tgs)))
+              (tile-solver-underoccupancy-penalty N bn cus min-tgs))
              ((fx< tot-tgs cus)
               (/ (exact->inexact cus) (exact->inexact (fxmax 1 tot-tgs))))
              ((fx< tot-warps need-warps)

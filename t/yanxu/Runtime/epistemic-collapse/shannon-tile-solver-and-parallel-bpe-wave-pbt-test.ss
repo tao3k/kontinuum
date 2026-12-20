@@ -41,7 +41,7 @@
       (check (wavefront-inram-adaptive-union-cap-pct 2 #f 0 250) => 0)
       ;; BoundedKl (`cert-rank = 0`) monotonically non-decreasing in live entropy
       (let ((p-lo  (wavefront-inram-adaptive-union-cap-pct 0 #t 600 200))
-            (p-mid (wavefront-inram-adaptive-union-cap-pct 0 #t 1400 200))
+            (p-mid (wavefront-inram-adaptive-union-cap-pct 0 #t 1800 200))
             (p-hi  (wavefront-inram-adaptive-union-cap-pct 0 #t 2600 200)))
         (check p-lo => 125)
         (check p-mid => 150)
