@@ -18,9 +18,10 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import (only-in :clan/poo/object .def .@ .call force-object object?)
+        :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/testing/syntax
+        :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
-        :tao3k/kontinuum/reasoning/evolution/features/optimizer/parallel-wave
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/kernel/s-tile-lang/objects
         "hardware-timing.ss")
@@ -29,6 +30,8 @@
   STileSoftmaxMetalSpec.
   STileRmsNormSwiGluMetalSpec.
   STileRmsNormSwiGluAscendSpec.
+  release-s-tile-operator-gpu-fixtures!
+  s-tile-operator-gpu-fixture-stats
   run-s-tile-operator-optimization!
   run-s-tile-operator-parallel-wave!
   s-tile-lang-operator-specs-catalog
@@ -201,7 +204,8 @@
     (.call Lm .kernel-1d-tid fn-sym
            (tile-args Lm ((ro float X 0) (rw float Y 1) (const uint cols 2)))
            (append
-             (list (.call Lm .local-arr 'float 'smem n-sgs))
+             (list (.call Lm .local-arr 'float 'smem_max n-sgs)
+                   (.call Lm .local-arr 'float 'smem_sum n-sgs))
              (if use-reg? (list `(array-decl float xv ,elems)) '())
              (list
                `(decl uint row_off (* tgid cols))
@@ -215,9 +219,9 @@
                  `(for (decl uint idx tid) (< idx cols) (+= idx (u ,tg-size))
                     (set! lmax (call fmax lmax (ref X (+ row_off idx))))))
                `(set! lmax ,(.call Lm .warp-max 'lmax))
-               `(if (== lane (u 0)) ((set! (ref smem sg) lmax)))
+               `(if (== lane (u 0)) ((set! (ref smem_max sg) lmax)))
                (.call Lm .local-sync)
-               `(decl float gmax (?: (< lane (u ,n-sgs)) (ref smem lane) (f -1.0e30)))
+               `(decl float gmax (?: (< lane (u ,n-sgs)) (ref smem_max lane) (f -1.0e30)))
                `(set! gmax ,(.call Lm .warp-max 'gmax))
                `(decl float lsum (f 0.0))
                (if use-reg?
@@ -234,9 +238,9 @@
                     (set! (ref Y (+ row_off idx)) e)
                     (+= lsum e)))
                `(set! lsum ,(.call Lm .warp-sum 'lsum))
-               `(if (== lane (u 0)) ((set! (ref smem sg) lsum)))
+               `(if (== lane (u 0)) ((set! (ref smem_sum sg) lsum)))
                (.call Lm .local-sync)
-               `(decl float gsum (?: (< lane (u ,n-sgs)) (ref smem lane) (f 0.0)))
+               `(decl float gsum (?: (< lane (u ,n-sgs)) (ref smem_sum lane) (f 0.0)))
                `(set! gsum ,(.call Lm .warp-sum 'gsum))
                `(decl float inv_s (/ (f 1.0) gsum))
                (if use-reg?
@@ -246,61 +250,136 @@
                  `(for (decl uint idx tid) (< idx cols) (+= idx (u ,tg-size))
                     (set! (ref Y (+ row_off idx)) (* (ref Y (+ row_off idx)) inv_s)))))))))
 
-(def %softmax-fixture-cache #f)
-(def (%get-softmax-fixture)
-  (or %softmax-fixture-cache
-      (let* ((rows 2048) (cols 512) (n (fx* rows cols)))
-        (let-values (((u8-x fv-x) (%seed-f32-vec n 6.0 0.0 #x2468ACE1)))
-          (let ((ref (%cpu-softmax-rows fv-x rows cols)))
-            (set! %softmax-fixture-cache (vector rows cols n u8-x ref))
-            %softmax-fixture-cache)))))
+;; ── Persistent POO Lazy Dependency Graph for CPU References & Metal GPU Buffers ──
+;;
+;; Eliminates per-trial 32+ MB Metal buffer alloc/upload/free churn across
+;; optimization waves: CPU fixtures and GPU buffers are hydrated once on demand
+;; via `lazy-dep-ref` (wait-free O(1) atomic acquire hit thereafter), while
+;; `release-s-tile-operator-gpu-fixtures!` patches `'metal-device` to surgically
+;; evict & free GPU buffers without discarding expensive CPU reference tensors.
 
-(def (%eval-stl-softmax-metal cfg)
+(def %operator-fixture-graph
+  (let ((g (create-lazy-dep-graph 's-tile-operator-fixtures)))
+    (lazy-dep-register! g 'metal-device '() (lambda (_g) #t)
+                        tier: 'root initial-value: #t initially-ready?: #t)
+    (lazy-dep-register! g 'softmax-cpu-fixture '()
+      (lambda (_g)
+        (let* ((rows 2048) (cols 512) (n (fx* rows cols)))
+          (let-values (((u8-x fv-x) (%seed-f32-vec n 6.0 0.0 #x2468ACE1)))
+            (vector rows cols n u8-x (%cpu-softmax-rows fv-x rows cols)))))
+      tier: 'pinned)
+    (lazy-dep-register! g 'softmax-gpu-fixture '(metal-device softmax-cpu-fixture)
+      (lambda (dep-ref)
+        (let* ((fx     (dep-ref 'softmax-cpu-fixture))
+               (n      (vector-ref fx 2))
+               (u8-x   (vector-ref fx 3))
+               (nbytes (fx* n 4))
+               (b-x    ((.@ MetalTapeActuator. buf-alloc!) nbytes))
+               (b-y    ((.@ MetalTapeActuator. buf-alloc!) nbytes)))
+          ((.@ MetalTapeActuator. buf-xfer!) b-x 0 u8-x nbytes 1)
+          (vector b-x b-y nbytes)))
+      tier: 'derived
+      on-evict: (lambda (v)
+                  (when (vector? v)
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 0))
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 1)))))
+    (lazy-dep-register! g 'rmsswiglu-cpu-fixture '()
+      (lambda (_g)
+        (let* ((rows 2048) (D 2048) (n (fx* rows D)))
+          (let-values (((u8-x fv-x) (%seed-f32-vec n 2.5 0.0 #x11223344))
+                       ((u8-w fv-w) (%seed-f32-vec D 0.5 1.0 #x55667788))
+                       ((u8-u fv-u) (%seed-f32-vec n 2.0 0.0 #x99AABBCC)))
+            (vector rows D n u8-x u8-w u8-u (%cpu-rmsnorm-swiglu-rows fv-x fv-w fv-u 16 D)))))
+      tier: 'pinned)
+    (lazy-dep-register! g 'rmsswiglu-gpu-fixture '(metal-device rmsswiglu-cpu-fixture)
+      (lambda (dep-ref)
+        (let* ((fx   (dep-ref 'rmsswiglu-cpu-fixture))
+               (D    (vector-ref fx 1))
+               (n    (vector-ref fx 2))
+               (u8-x (vector-ref fx 3))
+               (u8-w (vector-ref fx 4))
+               (u8-u (vector-ref fx 5))
+               (nb-n (fx* n 4))
+               (nb-w (fx* D 4))
+               (b-x  ((.@ MetalTapeActuator. buf-alloc!) nb-n))
+               (b-w  ((.@ MetalTapeActuator. buf-alloc!) nb-w))
+               (b-u  ((.@ MetalTapeActuator. buf-alloc!) nb-n))
+               (b-h  ((.@ MetalTapeActuator. buf-alloc!) nb-n))
+               (b-y  ((.@ MetalTapeActuator. buf-alloc!) nb-n)))
+          ((.@ MetalTapeActuator. buf-xfer!) b-x 0 u8-x nb-n 1)
+          ((.@ MetalTapeActuator. buf-xfer!) b-w 0 u8-w nb-w 1)
+          ((.@ MetalTapeActuator. buf-xfer!) b-u 0 u8-u nb-n 1)
+          (vector b-x b-w b-u b-h b-y nb-n nb-w)))
+      tier: 'derived
+      on-evict: (lambda (v)
+                  (when (vector? v)
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 0))
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 1))
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 2))
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 3))
+                    ((.@ MetalTapeActuator. buf-free!) (vector-ref v 4)))))
+    g))
+
+(def (release-s-tile-operator-gpu-fixtures!)
+  (lazy-dep-apply-patch! %operator-fixture-graph
+                         '(metal-device)
+                         reason: 'release-operator-gpu-fixtures
+                         overrides: '((metal-device . #t))))
+
+(def (s-tile-operator-gpu-fixture-stats)
+  (lazy-dep-graph-stats %operator-fixture-graph))
+
+(def (%prepare-stl-softmax-metal cfg)
   (if (not (fx= ((.@ MetalTapeActuator. is-healthy)) 1))
-    (make-operator-eval-report 's-tile-softmax-metal 'apple-metal cfg
-                               compile-ok?: #f diagnostics: "MetalTapeActuator unhealthy")
+    (vector 'unhealthy -1)
     (let* ((exp-mode (operator-config-ref cfg 'exp-mode 'exp))
            (tg-size  (operator-config-ref cfg 'tg-size 256))
            (unroll   (operator-config-ref cfg 'unroll 1))
-           (fx       (%get-softmax-fixture))
-           (rows     (vector-ref fx 0))
-           (cols     (vector-ref fx 1))
-           (n        (vector-ref fx 2))
-           (u8-x     (vector-ref fx 3))
-           (ref-y    (vector-ref fx 4))
-           (nbytes   (fx* n 4))
            (kname    (%c-ident-safe
                        (string-append "stl_opt_sm_" (symbol->string exp-mode) "_"
                                       (number->string tg-size) "_" (number->string unroll))))
-           (ast      (%build-stl-softmax-ast (string->symbol kname) exp-mode tg-size unroll))
-           (b-x      ((.@ MetalTapeActuator. buf-alloc!) nbytes))
-           (b-y      ((.@ MetalTapeActuator. buf-alloc!) nbytes)))
-      (unwind-protect
-        (let-values (((pso _msl) (%compile-stl-metal! ast kname)))
-          (if (fx< pso 0)
-            (make-operator-eval-report 's-tile-softmax-metal 'apple-metal cfg
-                                       compile-ok?: #f diagnostics: "MTLDevice JIT compile failed")
-            (begin
-              ((.@ MetalTapeActuator. buf-xfer!) b-x 0 u8-x nbytes 1)
-              (let* ((ops   (%pack-ops (list (list pso rows tg-size (list b-x b-y) (list cols)))))
-                     (us    (%median-gpu-us ops 1 25 5))
-                     ;; Read X (4MB) + Write Y (4MB) = 8.39 MB architectural traffic
-                     (bytes (fx* nbytes 2))
-                     (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
-                (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 32 cols))))
-                  (make-operator-eval-report
-                    's-tile-softmax-metal 'apple-metal cfg
-                    compile-ok?: #t audit-ok?: #t
-                    parity-ok?: (and (fx= bad 0) (fl<= merr 1.0e-4))
-                    max-abs-err: merr nan-inf-count: bad
-                    latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
-                    launch-count: 1
-                    sfu-op-count: (if (eq? exp-mode 'exp) 1 0)
-                    reg-reread-count: (if (fx= unroll 1) 2 0)
-                    diagnostics: "live-apple-metal-3"))))))
-        (begin
-          ((.@ MetalTapeActuator. buf-free!) b-x)
-          ((.@ MetalTapeActuator. buf-free!) b-y))))))
+           (ast      (%build-stl-softmax-ast (string->symbol kname) exp-mode tg-size unroll)))
+      (let-values (((pso _msl) (%compile-stl-metal! ast kname)))
+        (vector (if (fx< pso 0) 'compile-fail 'ok) pso)))))
+
+(def (%measure-stl-softmax-metal cfg prepared)
+  (let ((status (if (vector? prepared) (vector-ref prepared 0) 'invalid))
+        (pso    (if (vector? prepared) (vector-ref prepared 1) -1)))
+    (cond
+      ((eq? status 'unhealthy)
+       (make-operator-eval-report 's-tile-softmax-metal 'apple-metal cfg
+                                  compile-ok?: #f diagnostics: "MetalTapeActuator unhealthy"))
+      ((or (not (eq? status 'ok)) (fx< pso 0))
+       (make-operator-eval-report 's-tile-softmax-metal 'apple-metal cfg
+                                  compile-ok?: #f diagnostics: "MTLDevice JIT compile failed"))
+      (else
+       (let* ((exp-mode (operator-config-ref cfg 'exp-mode 'exp))
+              (tg-size  (operator-config-ref cfg 'tg-size 256))
+              (unroll   (operator-config-ref cfg 'unroll 1))
+              (fx       (lazy-dep-ref %operator-fixture-graph 'softmax-cpu-fixture))
+              (gfx      (lazy-dep-ref %operator-fixture-graph 'softmax-gpu-fixture))
+              (rows     (vector-ref fx 0))
+              (cols     (vector-ref fx 1))
+              (ref-y    (vector-ref fx 4))
+              (b-x      (vector-ref gfx 0))
+              (b-y      (vector-ref gfx 1))
+              (nbytes   (vector-ref gfx 2))
+              (ops      (%pack-ops (list (list pso rows tg-size (list b-x b-y) (list cols)))))
+              (us       (%median-gpu-us ops 1 25 5))
+              ;; Read X (4MB) + Write Y (4MB) = 8.39 MB architectural traffic
+              (bytes    (fx* nbytes 2))
+              (gb-s     (fl/ (exact->inexact bytes) (fl* us 1000.0))))
+         (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 32 cols))))
+           (make-operator-eval-report
+             's-tile-softmax-metal 'apple-metal cfg
+             compile-ok?: #t audit-ok?: #t
+             parity-ok?: (and (fx= bad 0) (fl<= merr 1.0e-4))
+             max-abs-err: merr nan-inf-count: bad
+             latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
+             launch-count: 1
+             sfu-op-count: (if (eq? exp-mode 'exp) 1 0)
+             reg-reread-count: (if (fx= unroll 1) 2 0)
+             diagnostics: "live-apple-metal-3-exclusive-gpu")))))))
 
 (define-operator-spec STileSoftmaxMetalSpec. [OperatorVerificationSpec.]
   backend: 'apple-metal
@@ -321,7 +400,8 @@
       (make-operator-factor-axis
         'unroll '(1 2) 1 'memory-caching
         "1=multi-pass global/L1 re-read of X and Y; 2=thread-private register cache xv[] single-pass"))
-  .evaluate-candidate: %eval-stl-softmax-metal)
+  .prepare-candidate: %prepare-stl-softmax-metal
+  .measure-candidate: %measure-stl-softmax-metal)
 
 ;; ── 2. Live Apple Silicon Metal RMSNorm + SwiGLU Spec (2048x2048) ───────────
 
@@ -446,101 +526,88 @@
                       (decl float silu ,(%silu-expr 'g silu-mode))
                       (set! (ref Y (+ row_off idx)) (* silu u))))))))))
 
-(def %rmsswiglu-fixture-cache #f)
-(def (%get-rmsswiglu-fixture)
-  (or %rmsswiglu-fixture-cache
-      (let* ((rows 2048) (D 2048) (n (fx* rows D)))
-        (let-values (((u8-x fv-x) (%seed-f32-vec n 2.5 0.0 #x11223344))
-                     ((u8-w fv-w) (%seed-f32-vec D 0.5 1.0 #x55667788))
-                     ((u8-u fv-u) (%seed-f32-vec n 2.0 0.0 #x99AABBCC)))
-          (let ((ref (%cpu-rmsnorm-swiglu-rows fv-x fv-w fv-u 16 D)))
-            (set! %rmsswiglu-fixture-cache (vector rows D n u8-x u8-w u8-u ref))
-            %rmsswiglu-fixture-cache)))))
-
-(def (%eval-stl-rmsswiglu-metal cfg)
+(def (%prepare-stl-rmsswiglu-metal cfg)
   (if (not (fx= ((.@ MetalTapeActuator. is-healthy)) 1))
-    (make-operator-eval-report 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
-                               compile-ok?: #f diagnostics: "MetalTapeActuator unhealthy")
+    (vector 'unhealthy -1 -1)
     (let* ((fmode (operator-config-ref cfg 'fusion-mode 'unfused))
            (smode (operator-config-ref cfg 'silu-mode 'exp))
            (vw    (operator-config-ref cfg 'vec-width 1))
-           (tg    (operator-config-ref cfg 'tg-size 256))
-           (fx    (%get-rmsswiglu-fixture))
-           (rows  (vector-ref fx 0))
-           (D     (vector-ref fx 1))
-           (n     (vector-ref fx 2))
-           (u8-x  (vector-ref fx 3))
-           (u8-w  (vector-ref fx 4))
-           (u8-u  (vector-ref fx 5))
-           (ref-y (vector-ref fx 6))
-           (nb-n  (fx* n 4))
-           (nb-w  (fx* D 4))
-           (b-x   ((.@ MetalTapeActuator. buf-alloc!) nb-n))
-           (b-w   ((.@ MetalTapeActuator. buf-alloc!) nb-w))
-           (b-u   ((.@ MetalTapeActuator. buf-alloc!) nb-n))
-           (b-h   ((.@ MetalTapeActuator. buf-alloc!) nb-n))
-           (b-y   ((.@ MetalTapeActuator. buf-alloc!) nb-n)))
-      (unwind-protect
-        (begin
-          ((.@ MetalTapeActuator. buf-xfer!) b-x 0 u8-x nb-n 1)
-          ((.@ MetalTapeActuator. buf-xfer!) b-w 0 u8-w nb-w 1)
-          ((.@ MetalTapeActuator. buf-xfer!) b-u 0 u8-u nb-n 1)
-          (if (eq? fmode 'unfused)
-            (let ((n1 (%c-ident-safe (string-append "stl_opt_rms_u_" (number->string tg))))
-                  (n2 (%c-ident-safe (string-append "stl_opt_swi_u_" (symbol->string smode) "_" (number->string tg)))))
-              (let-values (((p1 _m1) (%compile-stl-metal! (%build-stl-rms-unfused (string->symbol n1) tg) n1))
-                           ((p2 _m2) (%compile-stl-metal! (%build-stl-swiglu-unfused (string->symbol n2) tg smode) n2)))
-                (if (or (fx< p1 0) (fx< p2 0))
-                  (make-operator-eval-report 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
-                                             compile-ok?: #f diagnostics: "unfused MTLDevice JIT compile failed")
-                  (let* ((ops   (%pack-ops (list (list p1 rows tg (list b-x b-w b-h) (list D))
-                                                 (list p2 rows tg (list b-h b-u b-y) (list D)))))
-                         (us    (%median-gpu-us ops 2 20 5))
-                         (bytes (fx+ (fx* nb-n 4) nb-w))
-                         (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
-                    (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 16 D))))
-                      (make-operator-eval-report
-                        's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
-                        compile-ok?: #t audit-ok?: #t
-                        parity-ok?: (and (fx= bad 0) (fl<= merr 2.0e-4))
-                        max-abs-err: merr nan-inf-count: bad
-                        latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
-                        launch-count: 2
-                        sfu-op-count: (if (eq? smode 'exp) 1 0)
-                        reg-reread-count: 2
-                        diagnostics: "live-apple-metal-3-unfused"))))))
-            (let ((kn (%c-ident-safe
-                        (string-append "stl_opt_f_" (symbol->string fmode) "_"
-                                       (symbol->string smode) "_v" (number->string vw)
-                                       "_t" (number->string tg)))))
-              (let-values (((pf _mf) (%compile-stl-metal!
-                                       (%build-stl-rms-swiglu-fused (string->symbol kn) fmode smode vw tg)
-                                       kn)))
-                (if (fx< pf 0)
-                  (make-operator-eval-report 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
-                                             compile-ok?: #f diagnostics: "fused MTLDevice JIT compile failed")
-                  (let* ((ops   (%pack-ops (list (list pf rows tg (list b-x b-w b-u b-y) (list D)))))
-                         (us    (%median-gpu-us ops 1 20 5))
-                         ;; X + U + Y = 50.3 MB fused UMA traffic
-                         (bytes (fx+ (fx* nb-n 3) nb-w))
-                         (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
-                    (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 16 D))))
-                      (make-operator-eval-report
-                        's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
-                        compile-ok?: #t audit-ok?: #t
-                        parity-ok?: (and (fx= bad 0) (fl<= merr 2.0e-4))
-                        max-abs-err: merr nan-inf-count: bad
-                        latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
-                        launch-count: 1
-                        sfu-op-count: (if (eq? smode 'exp) 1 0)
-                        reg-reread-count: (if (eq? fmode 'fused-regcache) 0 1)
-                        diagnostics: "live-apple-metal-3-fused"))))))))
-        (begin
-          ((.@ MetalTapeActuator. buf-free!) b-x)
-          ((.@ MetalTapeActuator. buf-free!) b-w)
-          ((.@ MetalTapeActuator. buf-free!) b-u)
-          ((.@ MetalTapeActuator. buf-free!) b-h)
-          ((.@ MetalTapeActuator. buf-free!) b-y))))))
+           (tg    (operator-config-ref cfg 'tg-size 256)))
+      (if (eq? fmode 'unfused)
+        (let ((n1 (%c-ident-safe (string-append "stl_opt_rms_u_" (number->string tg))))
+              (n2 (%c-ident-safe (string-append "stl_opt_swi_u_" (symbol->string smode) "_" (number->string tg)))))
+          (let-values (((p1 _m1) (%compile-stl-metal! (%build-stl-rms-unfused (string->symbol n1) tg) n1))
+                       ((p2 _m2) (%compile-stl-metal! (%build-stl-swiglu-unfused (string->symbol n2) tg smode) n2)))
+            (vector (if (or (fx< p1 0) (fx< p2 0)) 'compile-fail 'unfused-ok) p1 p2)))
+        (let ((kn (%c-ident-safe
+                    (string-append "stl_opt_f_" (symbol->string fmode) "_"
+                                   (symbol->string smode) "_v" (number->string vw)
+                                   "_t" (number->string tg)))))
+          (let-values (((pf _mf) (%compile-stl-metal!
+                                   (%build-stl-rms-swiglu-fused (string->symbol kn) fmode smode vw tg)
+                                   kn)))
+            (vector (if (fx< pf 0) 'compile-fail 'fused-ok) pf -1)))))))
+
+(def (%measure-stl-rmsswiglu-metal cfg prepared)
+  (let ((status (if (vector? prepared) (vector-ref prepared 0) 'invalid))
+        (p1     (if (vector? prepared) (vector-ref prepared 1) -1))
+        (p2     (if (vector? prepared) (vector-ref prepared 2) -1)))
+    (cond
+      ((eq? status 'unhealthy)
+       (make-operator-eval-report 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
+                                  compile-ok?: #f diagnostics: "MetalTapeActuator unhealthy"))
+      ((not (or (eq? status 'unfused-ok) (eq? status 'fused-ok)))
+       (make-operator-eval-report 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
+                                  compile-ok?: #f diagnostics: "MTLDevice JIT compile failed"))
+      (else
+       (let* ((fmode (operator-config-ref cfg 'fusion-mode 'unfused))
+              (smode (operator-config-ref cfg 'silu-mode 'exp))
+              (tg    (operator-config-ref cfg 'tg-size 256))
+              (fx    (lazy-dep-ref %operator-fixture-graph 'rmsswiglu-cpu-fixture))
+              (gfx   (lazy-dep-ref %operator-fixture-graph 'rmsswiglu-gpu-fixture))
+              (rows  (vector-ref fx 0))
+              (D     (vector-ref fx 1))
+              (ref-y (vector-ref fx 6))
+              (b-x   (vector-ref gfx 0))
+              (b-w   (vector-ref gfx 1))
+              (b-u   (vector-ref gfx 2))
+              (b-h   (vector-ref gfx 3))
+              (b-y   (vector-ref gfx 4))
+              (nb-n  (vector-ref gfx 5))
+              (nb-w  (vector-ref gfx 6)))
+         (if (eq? status 'unfused-ok)
+           (let* ((ops   (%pack-ops (list (list p1 rows tg (list b-x b-w b-h) (list D))
+                                          (list p2 rows tg (list b-h b-u b-y) (list D)))))
+                  (us    (%median-gpu-us ops 2 20 5))
+                  (bytes (fx+ (fx* nb-n 4) nb-w))
+                  (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
+             (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 16 D))))
+               (make-operator-eval-report
+                 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
+                 compile-ok?: #t audit-ok?: #t
+                 parity-ok?: (and (fx= bad 0) (fl<= merr 2.0e-4))
+                 max-abs-err: merr nan-inf-count: bad
+                 latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
+                 launch-count: 2
+                 sfu-op-count: (if (eq? smode 'exp) 1 0)
+                 reg-reread-count: 2
+                 diagnostics: "live-apple-metal-3-unfused-exclusive-gpu")))
+           (let* ((ops   (%pack-ops (list (list p1 rows tg (list b-x b-w b-u b-y) (list D)))))
+                  (us    (%median-gpu-us ops 1 20 5))
+                  ;; X + U + Y = 50.3 MB fused UMA traffic
+                  (bytes (fx+ (fx* nb-n 3) nb-w))
+                  (gb-s  (fl/ (exact->inexact bytes) (fl* us 1000.0))))
+             (let-values (((merr bad) (%read-f32-max-err b-y ref-y (fx* 16 D))))
+               (make-operator-eval-report
+                 's-tile-rmsnorm-swiglu-metal 'apple-metal cfg
+                 compile-ok?: #t audit-ok?: #t
+                 parity-ok?: (and (fx= bad 0) (fl<= merr 2.0e-4))
+                 max-abs-err: merr nan-inf-count: bad
+                 latency-us: us achieved-gb-s: gb-s memory-bytes: bytes
+                 launch-count: 1
+                 sfu-op-count: (if (eq? smode 'exp) 1 0)
+                 reg-reread-count: (if (eq? fmode 'fused-regcache) 0 1)
+                 diagnostics: "live-apple-metal-3-fused-exclusive-gpu")))))))))
 
 (define-operator-spec STileRmsNormSwiGluMetalSpec. [OperatorVerificationSpec.]
   backend: 'apple-metal
@@ -564,7 +631,8 @@
       (make-operator-factor-axis
         'tg-size '(128 256) 256 'occupancy
         "Threadgroup threads per 2048-element row (128=16 elems/thread; 256=8 elems/thread)"))
-  .evaluate-candidate: %eval-stl-rmsswiglu-metal)
+  .prepare-candidate: %prepare-stl-rmsswiglu-metal
+  .measure-candidate: %measure-stl-rmsswiglu-metal)
 
 ;; ── 3. Huawei Ascend 910B/910C Bare-CCE CST Operator Spec ───────────────────
 
@@ -625,14 +693,48 @@
          (hist (opt-run-loop! sess proposer max-iters)))
     (values sess hist (opt-session-summary sess))))
 
+;; Composes the 3 orthogonal layers with zero boundary conflation:
+;;   1. Proposer / Agent Core (`optimizer-propose-batch` on `proposer`) selects K candidates
+;;   2. Actor Core (`Runtime.Concurrency` `StagedDevicePipeline.` over Chase-Lev `WSDeque`
+;;      Actor Pool) runs parallel CPU compile || exclusive single-lane GPU timing
+;;   3. Evolution Ledger (`opt-commit-batch!`) commits results deterministically in
+;;      canonical order into the monotone non-regression ledger & taboo memory.
 (def (run-s-tile-operator-parallel-wave! spec
+                                         proposer: (proposer KernelFactorGuidedOptimizer.)
                                          max-candidates: (max-candidates : :fixnum := 6)
                                          max-workers: (max-workers : :fixnum := 4))
-  (let* ((sess (create-opt-session spec))
-         (wrec (opt-run-parallel-ablation-wave! sess
-                                                max-candidates: max-candidates
-                                                max-workers: max-workers)))
-    (values sess wrec (opt-session-summary sess))))
+  (let* ((sess      (create-opt-session spec))
+         (props     (optimizer-propose-batch proposer sess max-candidates))
+         (resolved  (opt-resolve-batch-configs sess props))
+         (two-stg?  (operator-spec-two-stage? spec))
+         (receipt
+          (if two-stg?
+            (run-staged-device-pipeline!
+              resolved
+              (lambda (pair _idx)
+                (let ((cfg (cdr pair)))
+                  (if cfg (prepare-operator-candidate spec cfg) 'invalid)))
+              (lambda (pair _idx st payload)
+                (let ((cfg (cdr pair)))
+                  (if (and cfg (eq? st 'ok) (not (eq? payload 'invalid)))
+                    (measure-operator-candidate spec cfg payload)
+                    #f)))
+              max-workers: max-workers)
+            (run-parallel-ws-items!
+              resolved
+              (lambda (pair _idx)
+                (let ((cfg (cdr pair)))
+                  (if cfg (evaluate-operator-candidate spec cfg) #f)))
+              max-workers: max-workers)))
+         (res-vec   (staged-pipeline-receipt-results receipt))
+         (entries   (let lp ((xs resolved) (i 0) (acc '()))
+                      (if (null? xs)
+                        (reverse acc)
+                        (let ((pair (car xs)))
+                          (lp (cdr xs) (fx+ i 1)
+                              (cons (list (car pair) (cdr pair) (vector-ref res-vec i)) acc)))))))
+    (let-values (((_recs _proms _rejs) (opt-commit-batch! sess entries)))
+      (values sess receipt (opt-session-summary sess)))))
 
 (def s-tile-lang-operator-specs-catalog
   (list STileSoftmaxMetalSpec.

@@ -4,9 +4,11 @@
 ;;;
 ;;; Yuanxu Implementation Objects for `runtime/wavefront/` (`runtime/wavefront/objects.ss`).
 
-(import "types.ss")
+(import "types.ss"
+        "./lazy-residency-view.ss")
 
 (export
+  (import: "./lazy-residency-view.ss")
   wavefront-substrate-id
   wavefront-active-features)
 

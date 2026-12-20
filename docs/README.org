@@ -47,7 +47,7 @@ chronological LLM construction diaries (=Wave-N=, =Phase N=, burndown logs).
 | =00-09= | =docs/README.org=, =docs/00-09-rfcs/=, =contracts/=, =templates/= | =kontinuum.rfc.v1= / =kontinuum.johnny-decimal.v1= | =00.00= root index, 6 capability RFCs (=01.01..01.06=), 10 contracts, 5 templates |
 | =10-19= | =docs/10-19-users/= | =kontinuum.user-guide.v1= / =kontinuum.sdd.user-guide.v1= | 3 topology & SDK user guides (=11.01..13.01=) |
 | =20-29= | =docs/20-29-contributing/= | =kontinuum.contrib-guide.v1= / =kontinuum.sdd.contrib-guide.v1= | 5 POO abstraction-ladder contributor guides (=21.01..25.01=) |
-| =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 7 consolidated architectural views (=31.01..31.07=) |
+| =30-39= | =docs/30-39-architecture/= | =kontinuum.arch-spec.v1= / =kontinuum.sdd.architecture.v1= | 8 consolidated architectural views (=31.01..31.08=) |
 | =40-49= | =docs/40-49-specs/= | =kontinuum.settled-spec.v1= / =kontinuum.sdd.settled-spec.v1= | 14 settled subsystem specs (=41.01..48.01=, 271 SysML =REQ-*=s) |
 | =50-59= | =docs/50-59-decisions/= | =kontinuum.adr-strict.v1= / =kontinuum.sdd.adr.v1= | 8 binding domain decision records (=51.01..58.01=) |
 
@@ -85,6 +85,7 @@ Consolidated from 37 legacy architectural and audit documents alongside the 5 fo
 - [[file:30-39-architecture/31.05-red-blue-paradigm-audit-and-formal-verification.org][31.05 Red-Blue Paradigm Falsification Matrix & Four-Layer Mechanized Proof Stack]]
 - [[file:30-39-architecture/31.06-s-tile-lang-vs-python-tilelang-comparison.org][31.06 S-Tile-Lang vs. Python TileLang: Engineering Architecture Comparison]]
 - [[file:30-39-architecture/31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org][31.07 Huawei Ascend NPU Architectural Moat: Kontinuum vs. vLLM & SGLang]]
+- [[file:30-39-architecture/31.08-native-scheme-parallel-pillars-and-silicon-overlap.org][31.08 Three Native Scheme Parallel-Computing Pillars and Silicon Overlap Architecture]]
 - Foundational Capability RFCs (=docs/00-09-rfcs/=):
   - [[file:00-09-rfcs/01.01-continuation-native-inference-architecture.org][01.01 RFC-0001: Continuation-Native Inference Architecture]]
   - [[file:00-09-rfcs/01.02-continuation-aware-joint-compilation.org][01.02 RFC-0002: Continuation-Aware Joint Compilation and Scheduling]]

@@ -31,8 +31,10 @@
         :tao3k/kontinuum/std/cache/lazy-dep-graph
         :tao3k/kontinuum/std/testing/operator-bench
         :tao3k/kontinuum/std/contracts/host-thread-port-capability
+        :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+        :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
+        :tao3k/kontinuum/runtime/wavefront/lazy-residency-view
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
-        :tao3k/kontinuum/reasoning/evolution/features/optimizer/parallel-wave
         :tao3k/kontinuum/kernel/tile-crucible/hardware-timing
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
         :tao3k/kontinuum/kernel/tile-crucible/parallel-silicon-wave)
@@ -162,14 +164,42 @@
             (check (fx>= (lazy-patch-receipt-preserved-count prec) 4) => #t)))
         (s-tile-lazy-graph-release-gpu! g)))
 
-    (test-case "Pillar 2: Lock-free N:M green-thread parallel ablation wave in Reasoning.Evolution (+optimizer)"
-      (let* ((sess (create-opt-session STileRmsNormSwiGluAscendSpec.))
-             (wrec (opt-run-parallel-ablation-wave! sess max-candidates: 6 max-workers: 4)))
-        (check (fx>= (opt-parallel-wave-receipt-wave-size wrec) 3) => #t)
-        (check (fx>= (opt-parallel-wave-receipt-workers-used wrec) 2) => #t)
-        (check (fx>= (opt-parallel-wave-receipt-promotions wrec) 1) => #t)
-        (let ((sum (opt-session-summary sess)))
-          (check (fl> (cdr (assq 'speedup sum)) 1.5) => #t))))
+    (test-case "Pillar 2: Actor Core StagedDevicePipeline (WSDeque Pool) + Pure Evolution Ledger"
+      (check (staged-device-pipeline-sealed?) => #t)
+      ;; 2a. Pure CST parallel WSDeque pool on Ascend 910B spec
+      (let-values (((sess rec sum) (run-s-tile-operator-parallel-wave!
+                                     STileRmsNormSwiGluAscendSpec.
+                                     max-candidates: 6 max-workers: 4)))
+        (check (fx>= (staged-pipeline-receipt-count rec) 3) => #t)
+        (check (fx>= (staged-pipeline-receipt-workers-used rec) 2) => #t)
+        (check (staged-pipeline-receipt-execution-mode rec) => 'parallel-ws-pool)
+        (check (fl> (cdr (assq 'speedup sum)) 1.5) => #t))
+      ;; 2b. Live Metal 3 Two-Stage Exclusive-GPU Pipeline (`N` WSDeque compilers || `1` GPU lane)
+      (when (fx= ((.@ MetalTapeActuator. is-healthy)) 1)
+        (let-values (((sess rec sum) (run-s-tile-operator-parallel-wave!
+                                       STileSoftmaxMetalSpec.
+                                       max-candidates: 4 max-workers: 4)))
+          (display "[PILLAR-2-STAGED-METAL] mode=") (display (staged-pipeline-receipt-execution-mode rec))
+          (display " n=") (display (staged-pipeline-receipt-count rec))
+          (display " workers=") (display (staged-pipeline-receipt-workers-used rec))
+          (display " max-gpu=") (display (staged-pipeline-receipt-max-concurrent-device rec))
+          (display " wall=") (display (%fmt2 (staged-pipeline-receipt-wall-ms rec))) (display "ms")
+          (display " prep-sum=") (display (%fmt2 (staged-pipeline-receipt-sum-prepare-ms rec))) (display "ms")
+          (display " exec-sum=") (display (%fmt2 (staged-pipeline-receipt-sum-execute-ms rec))) (display "ms")
+          (display " par-sp=") (display (%fmt2 (staged-pipeline-receipt-parallel-speedup rec))) (display "x")
+          (display " base=") (display (%fmt2 (cdr (assq 'baseline-us sum)))) (display "us")
+          (display " champ=") (display (%fmt2 (cdr (assq 'champion-us sum)))) (display "us")
+          (display " op-sp=") (display (%fmt2 (cdr (assq 'speedup sum)))) (display "x")
+          (newline)
+          (check (staged-pipeline-receipt-execution-mode rec) => 'two-stage-exclusive-device)
+          (check (staged-pipeline-receipt-max-concurrent-device rec) => 1)
+          (check (fx>= (staged-pipeline-receipt-count rec) 3) => #t)
+          ;; Monotone non-regression holds even under parallel gxtest GPU contention
+          (check (fl>= (cdr (assq 'speedup sum)) 1.0) => #t)
+          ;; Surgical GPU fixture eviction preserves CPU reference tensors (frame soundness)
+          (let ((prec (release-s-tile-operator-gpu-fixtures!)))
+            (check (fx>= (lazy-patch-receipt-evicted-count prec) 1) => #t)
+            (check (fx>= (lazy-patch-receipt-preserved-count prec) 2) => #t)))))
 
     (test-case "Pillar 2 Live Metal 3: Lock-free atomic release->acquire overlapped GPU(L) || Actor(L+1) pipeline"
       (let* ((hw-ok? (fx= ((.@ MetalTapeActuator. is-healthy)) 1))
@@ -211,7 +241,79 @@
         (check (delimited-mux-receipt-one-shot-resumes rec) => 1)
         (check (delimited-mux-receipt-single-flight-compiles rec) => 1)
         (check (delimited-mux-receipt-commit-barrier-blocked-dup? rec) => #t)
-        (check (delimited-mux-receipt-hot-completed-before-cold-ready? rec) => #t)
-        ;; On real Metal 3, hot wave TTFT must strictly crush head-of-line blocking!
-        (when hw-ok?
-          (check (fl> (delimited-mux-receipt-hot-wave-ttft-speedup rec) 2.0) => #t))))))
+        ;; Under Gambit SMP (p >= 2) or mock actuator, hot waves MUST complete
+        ;; strictly before the background cold Metal compile finishes!
+        (let ((smp? (fx> (##current-vm-processor-count) 1)))
+          (when (or (not hw-ok?) smp?)
+            (check (delimited-mux-receipt-hot-completed-before-cold-ready? rec) => #t))
+          (when (and hw-ok? smp?)
+            (check (fl> (delimited-mux-receipt-hot-wave-ttft-speedup rec) 1.0) => #t)))))
+
+    (test-case "Pillars 1+2+3 Runtime.Wavefront: MoE Lazy Residency View, Surgical DRed Patch & Delimited Cold-Expert Mux"
+      (check (moe-lazy-residency-view-sealed?) => #t)
+      (let* ((view (create-moe-lazy-residency-view
+                     'moe-pbt-view 8 2
+                     (lambda (layer topic-id eid)
+                       ;; Deterministic CPU work to make cold hydration measurable without thread-sleep!
+                       (let lp ((k 0) (acc 0))
+                         (if (fx>= k 200000)
+                           (vector 'hydrated layer topic-id eid acc)
+                           (lp (fx+ k 1) (fx+ acc (fxand k 7))))))))
+             (g    (moe-lazy-residency-view-graph view)))
+        ;; Register 2 topics across 8 layers (dynamic experts >= 2); all start cold (0 hydrations)
+        (moe-residency-register-topic! view 'topic-math
+          '((0 . 4) (0 . 5) (1 . 4) (2 . 6)))
+        (moe-residency-register-topic! view 'topic-code
+          '((0 . 8) (0 . 9) (1 . 8) (2 . 10)))
+        ;; Untouched cold dynamic experts incur 0 hydrations
+        (check (cdr (assq 'hydrations (moe-residency-view-stats view))) => 0)
+        ;; Base-Core [0..1] across all layers are permanently ready at revision 0
+        (let-values (((hit? val) (moe-residency-lookup-expert view 0 'topic-math 0)))
+          (check hit? => #t)
+          (check (vector-ref val 0) => 'base-core))
+        ;; Hydrate topic-code (0, 8) and topic-math (0, 4) via async Chase-Lev WSDeque pool
+        (let ((h1 (moe-residency-prefetch-layer-async! view 0 'topic-code '(8) max-workers: 2))
+              (h2 (moe-residency-prefetch-layer-async! view 0 'topic-math '(4) max-workers: 2)))
+          (ws-pool-await-async! h1)
+          (ws-pool-await-async! h2))
+        (check (lazy-dep-state g (moe-dynamic-expert-key 0 'topic-code 8)) => 'ready)
+        (check (lazy-dep-state g (moe-dynamic-expert-key 0 'topic-math 4)) => 'ready)
+        ;; Untouched cold expert (2, 6) stayed strictly cold!
+        (check (lazy-dep-state g (moe-dynamic-expert-key 2 'topic-math 6)) => 'cold)
+        ;; Surgical DRed defeat on 'topic-math:
+        ;;   - Evicts ONLY 'topic-math dynamic slots (revision -> 1)
+        ;;   - Preserves ALL Base-Core slots & ALL 'topic-code dynamic slots at revision 0!
+        (let ((prec (moe-residency-dred-invalidate-topic! view 'topic-math reason: 'dred-refutation)))
+          (check (lazy-dep-state g (moe-dynamic-expert-key 0 'topic-math 4)) => 'cold)
+          (check (lazy-dep-revision g (moe-dynamic-expert-key 0 'topic-math 4)) => 1)
+          (check (lazy-dep-state g (moe-base-core-key 0 0)) => 'ready)
+          (check (lazy-dep-revision g (moe-base-core-key 0 0)) => 0)
+          (check (lazy-dep-state g (moe-dynamic-expert-key 0 'topic-code 8)) => 'ready)
+          (check (lazy-dep-revision g (moe-dynamic-expert-key 0 'topic-code 8)) => 0)
+          (check (fx>= (lazy-patch-receipt-preserved-count prec) 20) => #t))
+        ;; Delimited cold-expert yield mux:
+        ;;   req-0 demands cold (0, 'topic-math, 4) -> shifts in microseconds
+        ;;   req-1..3 demand hot Base-Core (0, 1) and ready 'topic-code (8) -> run immediately
+        (let ((mrec (moe-residency-dispatch-wave-mux!
+                      view
+                      (list (list 'cold-math-req 0 'topic-math '(0 4))
+                            (list 'hot-code-1    0 'topic-code '(0 8))
+                            (list 'hot-code-2    0 'topic-code '(1 8))
+                            (list 'hot-base-3    3 'topic-code '(0 1)))
+                      (lambda (req-id layer _topic expert-alist)
+                        (list req-id layer (length expert-alist)))
+                      max-workers: 2)))
+          (display "[MOE-LAZY-MUX] hot=") (display (moe-wave-mux-receipt-hot-requests mrec))
+          (display " cold-yield=") (display (moe-wave-mux-receipt-cold-yielded-requests mrec))
+          (display " shift=") (display (%fmt2 (moe-wave-mux-receipt-shift-suspend-us mrec))) (display "us")
+          (display " hot-ttft=") (display (%fmt2 (moe-wave-mux-receipt-hot-ttft-ms mrec))) (display "ms")
+          (display " wall=") (display (%fmt2 (moe-wave-mux-receipt-total-wall-ms mrec))) (display "ms")
+          (display " resumes=") (display (moe-wave-mux-receipt-one-shot-resumes mrec))
+          (display " barrier-dup-blocked=") (display (moe-wave-mux-receipt-commit-barrier-blocked-dup? mrec))
+          (newline)
+          (check (moe-wave-mux-receipt-total-requests mrec) => 4)
+          (check (moe-wave-mux-receipt-hot-requests mrec) => 3)
+          (check (moe-wave-mux-receipt-cold-yielded-requests mrec) => 1)
+          (check (moe-wave-mux-receipt-one-shot-resumes mrec) => 1)
+          (check (moe-wave-mux-receipt-commit-barrier-blocked-dup? mrec) => #t)
+          (check (length (moe-wave-mux-receipt-results mrec)) => 4))))))

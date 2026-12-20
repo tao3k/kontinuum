@@ -53,6 +53,9 @@
   operator-config-ref
   ;; Evaluation, non-regression gate & factor attribution
   classify-operator-bottleneck
+  operator-spec-two-stage?
+  prepare-operator-candidate
+  measure-operator-candidate
   evaluate-operator-candidate
   check-operator-non-regression
   diagnose-operator-factors
@@ -488,6 +491,51 @@
 ;; 6. POO `OperatorVerificationSpec.` Prototype & `:std/test` Integration
 ;; -------------------------------------------------------------------------
 
+(def (operator-spec-two-stage? spec) => :boolean
+  (if (and (object? spec)
+           (procedure? (.@ spec .prepare-candidate))
+           (procedure? (.@ spec .measure-candidate)))
+    #t
+    #f))
+
+(def (prepare-operator-candidate spec overrides)
+  (let* ((axes (.@ spec factor-axes))
+         (cfg  (operator-config-merge axes (.@ spec baseline-config) overrides))
+         (prep (.@ spec .prepare-candidate)))
+    (if (not (procedure? prep))
+      (cons 'unimplemented cfg)
+      (with-catch
+        (lambda (ex)
+          (atomic-fxbox-fetch-add! *operator-bench-fault-count* 1 (memory-order relaxed))
+          (cons 'prepare-error
+                (call-with-output-string (lambda (p) (display "prepare-exception: " p) (display ex p)))))
+        (lambda ()
+          (cons 'ok (.call spec .prepare-candidate cfg)))))))
+
+(def (measure-operator-candidate spec overrides prepared)
+  (let* ((axes (.@ spec factor-axes))
+         (cfg  (operator-config-merge axes (.@ spec baseline-config) overrides)))
+    (cond
+      ((and (pair? prepared) (eq? (car prepared) 'prepare-error))
+       (make-operator-eval-report
+         (.@ spec operator-name) (.@ spec backend) cfg
+         compile-ok?: #f audit-ok?: #f parity-ok?: #f
+         latency-us: 0.0
+         diagnostics: (if (string? (cdr prepared)) (cdr prepared) "prepare-error")))
+      ((and (pair? prepared) (eq? (car prepared) 'ok) (procedure? (.@ spec .measure-candidate)))
+       (with-catch
+         (lambda (ex)
+           (atomic-fxbox-fetch-add! *operator-bench-fault-count* 1 (memory-order relaxed))
+           (make-operator-eval-report
+             (.@ spec operator-name) (.@ spec backend) cfg
+             compile-ok?: #f audit-ok?: #f parity-ok?: #f
+             latency-us: 0.0
+             diagnostics: (call-with-output-string (lambda (p) (display "measure-exception: " p) (display ex p)))))
+         (lambda ()
+           (.call spec .measure-candidate cfg (cdr prepared)))))
+      (else
+       (evaluate-operator-candidate spec cfg)))))
+
 (def (evaluate-operator-candidate spec overrides)
   (let* ((axes (.@ spec factor-axes))
          (cfg  (operator-config-merge axes (.@ spec baseline-config) overrides)))
@@ -513,10 +561,17 @@
   peak-bandwidth-gb-s: 150.0
   peak-tflops: 10.0
 
+  .prepare-candidate: #f
+  .measure-candidate: #f
+
   .evaluate-candidate:
   (lambda (cfg)
-    (make-operator-eval-report (.@ self operator-name) (.@ self backend) cfg
-                               compile-ok?: #f diagnostics: "unimplemented .evaluate-candidate")))
+    (let ((prep (.@ self .prepare-candidate))
+          (meas (.@ self .measure-candidate)))
+      (if (and (procedure? prep) (procedure? meas))
+        (meas cfg (prep cfg))
+        (make-operator-eval-report (.@ self operator-name) (.@ self backend) cfg
+                                   compile-ok?: #f diagnostics: "unimplemented .evaluate-candidate")))))
 
 (def (verify-operator-spec-in-test-suite! spec (candidate-overrides-list '()))
   (let ((oname (symbol->string (.@ spec operator-name))))
@@ -548,7 +603,10 @@
 
 (def OperatorBenchEngine.
   (force-object
-    (.o evaluate-candidate:     evaluate-operator-candidate
+    (.o two-stage?:             operator-spec-two-stage?
+        prepare-candidate:      prepare-operator-candidate
+        measure-candidate:      measure-operator-candidate
+        evaluate-candidate:     evaluate-operator-candidate
         check-non-regression:   check-operator-non-regression
         diagnose-factors:       diagnose-operator-factors
         classify-bottleneck:    classify-operator-bottleneck

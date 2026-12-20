@@ -41,6 +41,7 @@
   (import: "types.ss")
   ;; CLOS-MOP General Optimization Protocol
   optimizer-propose-next
+  optimizer-propose-batch
   optimizer-build-prompt
   optimizer-format-feedback
   ;; General Optimizer Prototypes (Superclass Hierarchy)
@@ -65,7 +66,9 @@
   create-opt-session
   opt-session-taboo?
   opt-session-attributions
+  opt-resolve-batch-configs
   opt-commit-evaluated-step!
+  opt-commit-batch!
   opt-step!
   opt-run-loop!
   opt-session-summary
@@ -427,12 +430,19 @@
 ;; -------------------------------------------------------------------------
 
 (.defgeneric optimizer-propose-next (proposer session))
+(.defgeneric optimizer-propose-batch (proposer session max-candidates))
 (.defgeneric optimizer-build-prompt (proposer session))
 (.defgeneric optimizer-format-feedback (proposer session step-record))
 
 (.def (OptimizerProposerBase. @ [])
   proposer-id: 'base-optimizer
   domain-label: "General Closed-Loop Optimization under Non-Regression Guard")
+
+(.defmethod (optimizer-propose-batch (p (prototype OptimizerProposerBase.)) session max-candidates)
+  (if (fx<= max-candidates 0)
+    '()
+    (let ((one (optimizer-propose-next p session)))
+      (if one (list one) '()))))
 
 (.defmethod (optimizer-build-prompt (p (prototype OptimizerProposerBase.)) session)
   (build-optimizer-llm-prompt session (.@ p domain-label)))
@@ -487,16 +497,17 @@
 (.def (FactorGuidedOptimizer. @ [OptimizerProposerBase.])
   proposer-id: 'factor-guided-optimizer)
 
-(.defmethod (optimizer-propose-next (p (prototype FactorGuidedOptimizer.)) session)
+(.defmethod (optimizer-propose-batch (p (prototype FactorGuidedOptimizer.)) session max-candidates)
   (let* ((spec     (opt-session-spec session))
          (axes     (.@ spec factor-axes))
          (inc-cfg  (opt-session-incumbent-config session))
          (tried-ht (opt-session-tried-configs-ht session))
          (attrs    (opt-session-attributions session))
-         (pid      (.@ p proposer-id)))
-    (let lp-a ((as attrs))
-      (if (null? as)
-        #f
+         (pid      (.@ p proposer-id))
+         (limit    (fxmax 0 max-candidates)))
+    (let lp-a ((as attrs) (acc '()) (cnt 0))
+      (if (or (null? as) (fx>= cnt limit))
+        (reverse acc)
         (let* ((at  (car as))
                (nm  (OperatorFactorAttribution-factor-name at))
                (ax  (let f ((xs axes))
@@ -505,22 +516,27 @@
                             (else (f (cdr xs))))))
                (dom (if ax (OperatorFactorAxis-domain ax) '()))
                (cur (operator-config-ref inc-cfg nm #f)))
-          (let lp-v ((vs dom))
-            (if (null? vs)
-              (lp-a (cdr as))
+          (let lp-v ((vs dom) (a acc) (c cnt))
+            (if (or (null? vs) (fx>= c limit))
+              (lp-a (cdr as) a c)
               (let ((v (car vs)))
                 (if (or (equal? v cur)
                         (opt-session-taboo? session nm v))
-                  (lp-v (cdr vs))
+                  (lp-v (cdr vs) a c)
                   (let ((cand-cfg (operator-config-merge axes inc-cfg (list (cons nm v)))))
                     (if (hash-key? tried-ht (%sexpr->str cand-cfg))
-                      (lp-v (cdr vs))
-                      (make-opt-proposal
-                        pid
-                        (list (cons nm v))
-                        (string-append "ablate highest-headroom factor " (symbol->string nm)
-                                       " -> " (%sexpr->str v))
-                        "" #t))))))))))))
+                      (lp-v (cdr vs) a c)
+                      (let ((prop (make-opt-proposal
+                                    pid
+                                    (list (cons nm v))
+                                    (string-append "ablate highest-headroom factor " (symbol->string nm)
+                                                   " -> " (%sexpr->str v))
+                                    "" #t)))
+                        (lp-v (cdr vs) (cons prop a) (fx+ c 1))))))))))))))
+
+(.defmethod (optimizer-propose-next (p (prototype FactorGuidedOptimizer.)) session)
+  (let ((xs (optimizer-propose-batch p session 1)))
+    (if (pair? xs) (car xs) #f)))
 
 ;; 4c. General OpenAI-Compatible LLM Agent Optimizer
 (.def (OpenAiAgentOptimizer. @ [OptimizerProposerBase.])
@@ -643,6 +659,40 @@
 ;; -------------------------------------------------------------------------
 ;; 6. Multi-Turn Optimization Loop & Summary
 ;; -------------------------------------------------------------------------
+
+;; Pure dependency-inversion batch helpers (ZERO thread spawning / scheduling):
+;; callers (Agent Core, Runtime.Concurrency Actor Core, or sequential harness)
+;; resolve canonical configs, execute evaluation via their chosen concurrency
+;; engine, and commit results deterministically in canonical order via
+;; `opt-commit-batch!`.
+(def (opt-resolve-batch-configs (sess : opt-session) (proposals : :list)) => :list
+  (let* ((spec    (opt-session-spec sess))
+         (axes    (.@ spec factor-axes))
+         (inc-cfg (opt-session-incumbent-config sess)))
+    (map (lambda (p)
+           (let ((ovs (opt-proposal-factor-overrides p)))
+             (cons p (if (and (opt-proposal-valid-proposal? p)
+                              (operator-config-valid? axes ovs))
+                       (operator-config-merge axes inc-cfg ovs)
+                       #f))))
+         proposals)))
+
+(def (opt-commit-batch! (sess : opt-session) (evaluated-entries : :list))
+  (let ((prom-before (opt-session-promotions sess))
+        (rej-before  (opt-session-rejections sess)))
+    (let lp ((xs evaluated-entries) (recs '()))
+      (if (null? xs)
+        (values (reverse recs)
+                (fx- (opt-session-promotions sess) prom-before)
+                (fx- (opt-session-rejections sess) rej-before))
+        (let* ((entry (car xs))
+               (prop  (car entry))
+               (cfg   (cadr entry))
+               (rep   (caddr entry))
+               (rec   (if (and cfg (OperatorEvalReport? rep))
+                        (opt-commit-evaluated-step! sess prop cfg rep)
+                        (opt-step! sess prop))))
+          (lp (cdr xs) (cons rec recs)))))))
 
 (def (opt-run-loop! (sess : opt-session) proposer (max-iters : :fixnum := 6))
   (let lp ((i 0))

@@ -71,6 +71,7 @@
         "ple-host-gather"
         "tile-pipeline-runner"
         "types"
+        "lazy-residency-view"
         "objects"
         "interface"
         "unified-wave-compiler"

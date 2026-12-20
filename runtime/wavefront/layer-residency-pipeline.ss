@@ -22,9 +22,11 @@
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
                  actor-staging-copy-inner-stripes
-                 actor-staging-worker-fanout))
+                 actor-staging-worker-fanout)
+        "./lazy-residency-view.ss")
 
 (export
+  (import: "./lazy-residency-view.ss")
   WaveLayerResidency.
   make-wave-layer-residency
   (struct-out wave-layer-residency-cache)

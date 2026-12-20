@@ -53,6 +53,7 @@
         "topic-directory"
         "types"
         "ws-steal-pool"
+        "staged-device-pipeline"
         "features/actor-continuation-lane/lane"
         "features/actor-worker-pool/draft-staging"
         "features/actor-dispatch-pool/pool"

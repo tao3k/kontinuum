@@ -16,7 +16,8 @@
         "./micro-stream.ss"
         "./topic-directory.ss"
         "./race-coordinator.ss"
-        "./credit-stock.ss")
+        "./credit-stock.ss"
+        "./staged-device-pipeline.ss")
 (export (import: :tao3k/kontinuum/std/ops/atomic-cell-ops)
         (import: :tao3k/kontinuum/std/ops/control-ops)
         (import: "./continuation-core.ss")
@@ -27,4 +28,5 @@
         (import: "./micro-stream.ss")
         (import: "./topic-directory.ss")
         (import: "./race-coordinator.ss")
-        (import: "./credit-stock.ss"))
+        (import: "./credit-stock.ss")
+        (import: "./staged-device-pipeline.ss"))
