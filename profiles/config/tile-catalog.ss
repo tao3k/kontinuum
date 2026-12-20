@@ -108,6 +108,26 @@
        (>= (exact->inexact v) 0.25)
        (<= (exact->inexact v) 4.0)))
 
+(def (%str-prefix? (s : :string) (pfx : :string)) => :boolean
+  (let ((n (string-length s))
+        (m (string-length pfx)))
+    (and (fx>= n m)
+         (string=? (substring s 0 m) pfx))))
+
+(def (%npu-platform-symbol? sym) => :boolean
+  (if (and (symbol? sym)
+           (let ((s (symbol->string sym)))
+             (or (memq sym '(ascend-discrete-cube discrete-cube ascend-910b ascend-910c tpu-v5e xdna2))
+                 (%str-prefix? s "ascend-")
+                 (%str-prefix? s "npu-")
+                 (%str-prefix? s "tpu-")
+                 (%str-prefix? s "xdna"))))
+    #t
+    #f))
+
+(def (%platform-max-sram-ceiling-bytes plat-id) => :fixnum
+  (if (%npu-platform-symbol? plat-id) 524288 65536))
+
 (def (validate-tile-catalog-proto! proto)
   (let ((prof-id (.@ proto profile-id))
         (plat-id (.@ proto target-platform-id))
@@ -125,9 +145,11 @@
       (error "TileCatalog: profile-id must be a safe non-empty symbol" prof-id))
     (unless (%safe-nonempty-symbol? plat-id)
       (error "TileCatalog: target-platform-id must be a safe non-empty symbol" plat-id))
-    (unless (and (fixnum? sram-b) (fx>= sram-b 8192) (fx<= sram-b 65536)
-                 (fx= (fxmodulo sram-b 256) 0))
-      (error "TileCatalog: max-sram-ceiling-bytes violates [8192, 65536] 256B-aligned hardware bound" sram-b))
+    (let ((max-sram-hi (%platform-max-sram-ceiling-bytes plat-id)))
+      (unless (and (fixnum? sram-b) (fx>= sram-b 8192) (fx<= sram-b max-sram-hi)
+                   (fx= (fxmodulo sram-b 256) 0))
+        (error "TileCatalog: max-sram-ceiling-bytes violates platform 256B-aligned hardware bound"
+               plat-id sram-b max-sram-hi)))
     (unless (%safe-catalog-dir-str? bdir)
       (error "TileCatalog: catalog-bundle-dir must be a safe control-char-free path string" bdir))
     (unless (%valid-cal-factor? cn-fac)

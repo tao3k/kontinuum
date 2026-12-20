@@ -32,6 +32,7 @@ inductive SiliconPlatform where
   | cudaTensor
   | rocmMatrix
   | vulkanSpirv
+  | ascendCubeNpu
   deriving DecidableEq, Repr
 
 structure FourLayerOption (α : Type) where
@@ -340,5 +341,178 @@ theorem pareto_monotonicity_and_trusted_did_block_rogue_and_regressive_gossip
   · simp [h3]
   · have hNotLt : ¬ (localBps < cap.peerSpeedupBps) := by omega
     simp [hNotLt]
+
+-- =========================================================================
+-- Part 5: NPU Shadow Firewall, Fractal `nZ == zN` Equivalence, 4-Arm ABBA
+--         Linear Thermal Drift Cancellation & Scoped Knowledge Ledger
+-- =========================================================================
+
+def isGpuPlatform : SiliconPlatform → Bool
+  | .ascendCubeNpu => false
+  | _              => true
+
+/-- Theorem 11: Constitutional Law `R2-2` enforces strict bidirectional
+    GPU <-> NPU catalog firewall isolation. -/
+theorem r22_gpu_npu_cross_silicon_firewall_isolation
+    (gpuPlat : SiliconPlatform) (localSram localBps : Nat)
+    (cap : FederatedCatalogCapsule)
+    (hGpu : isGpuPlatform gpuPlat = true) :
+    (cap.peerPlatform = gpuPlat →
+      admitFederatedCapsule .ascendCubeNpu localSram localBps cap = false) ∧
+    (cap.peerPlatform = .ascendCubeNpu →
+      admitFederatedCapsule gpuPlat localSram localBps cap = false) := by
+  have hNe : gpuPlat ≠ .ascendCubeNpu := by
+    intro hEq
+    subst hEq
+    simp [isGpuPlatform] at hGpu
+  constructor
+  · intro hCap
+    apply r22_homogeneous_firewall_blocks_cross_silicon_and_sram_mismatch
+    left
+    rw [hCap]
+    exact hNe
+  · intro hCap
+    apply r22_homogeneous_firewall_blocks_cross_silicon_and_sram_mismatch
+    left
+    rw [hCap]
+    exact hNe.symm
+
+structure NpuShadowFirewallCandidate where
+  localPlatform        : SiliconPlatform
+  peerPlatform         : SiliconPlatform
+  localSramBytes       : Nat
+  peerSramBytes        : Nat
+  fivePoolSramOk       : Bool
+  linearPipeSymmetryOk : Bool
+  cannHygieneClean     : Bool
+  ledgerNotBanned      : Bool
+  abbaSpeedupOk        : Bool
+  abbaMemcpyCount      : Nat
+  deriving DecidableEq, Repr
+
+def admitNpuShadowCandidate (c : NpuShadowFirewallCandidate) : Bool :=
+  (c.localPlatform == .ascendCubeNpu) &&
+  (c.peerPlatform == c.localPlatform) &&
+  (c.peerSramBytes == c.localSramBytes) &&
+  (8192 ≤ c.localSramBytes) &&
+  (c.localSramBytes ≤ 524288) &&
+  (c.localSramBytes % 256 == 0) &&
+  c.fivePoolSramOk &&
+  c.linearPipeSymmetryOk &&
+  c.cannHygieneClean &&
+  c.ledgerNotBanned &&
+  c.abbaSpeedupOk &&
+  (c.abbaMemcpyCount ≤ 5)
+
+/-- Theorem 12: Fail-closed monotonicity of the NPU Shadow Firewall —
+    violating ANY NPU hardware/hygiene/SRAM/pipe/ledger/ABBA invariant
+    strictly blocks promotion into `tile-catalog`. -/
+theorem npu_shadow_firewall_fail_closed_monotonicity
+    (c : NpuShadowFirewallCandidate)
+    (hFault : c.localPlatform ≠ .ascendCubeNpu ∨
+              c.peerPlatform ≠ c.localPlatform ∨
+              c.peerSramBytes ≠ c.localSramBytes ∨
+              c.fivePoolSramOk = false ∨
+              c.linearPipeSymmetryOk = false ∨
+              c.cannHygieneClean = false ∨
+              c.ledgerNotBanned = false ∨
+              c.abbaSpeedupOk = false ∨
+              c.abbaMemcpyCount > 5) :
+    admitNpuShadowCandidate c = false := by
+  unfold admitNpuShadowCandidate
+  rcases hFault with h1 | h2 | h3 | h4 | h5 | h6 | h7 | h8 | h9
+  · have hF : (c.localPlatform == .ascendCubeNpu) = false := by
+      cases lp : c.localPlatform <;> simp_all
+    simp [hF]
+  · have hF : (c.peerPlatform == c.localPlatform) = false := by
+      cases pp : c.peerPlatform <;> cases lp : c.localPlatform <;> simp_all
+    simp [hF]
+  · have hF : (c.peerSramBytes == c.localSramBytes) = false := by
+      simp [BEq.beq, h3]
+    simp [hF]
+  · simp [h4]
+  · simp [h5]
+  · simp [h6]
+  · simp [h7]
+  · simp [h8]
+  · have hNotLe : ¬ (c.abbaMemcpyCount ≤ 5) := by omega
+    simp [hNotLe]
+
+/-- Physical element offset in fractal `nZ(R, C)`: outer 16x16 blocks col-major,
+    inner elements row-major. -/
+def offNz (r c R : Nat) : Nat :=
+  let r1 := r / 16
+  let r0 := r % 16
+  let c1 := c / 16
+  let c0 := c % 16
+  (c1 * (R / 16) + r1) * 256 + 16 * r0 + c0
+
+/-- Physical element offset in fractal `zN(C, R)` at `(r', c')`: outer blocks
+    row-major, inner elements col-major. -/
+def offZn (rp cp Rorig : Nat) : Nat :=
+  let rp1 := rp / 16
+  let rp0 := rp % 16
+  let cp1 := cp / 16
+  let cp0 := cp % 16
+  (rp1 * (Rorig / 16) + cp1) * 256 + 16 * cp0 + rp0
+
+/-- Theorem 13: Exact zero-byte bitwise fractal layout equivalence
+    `nZ(R, C)[r, c] == zN(C, R)[c, r]` for ALL coordinates and dimensions. -/
+theorem fractal_nz_eq_zn_transpose_exact (r c R : Nat) :
+    offNz r c R = offZn c r R := by
+  rfl
+
+/-- Theorem 14: Exact linear thermal/clock drift cancellation of 4-arm
+    interleaved `A1 -> B1 -> B2 -> A2` paired timing (`ABBA`). -/
+theorem abba_cancels_linear_thermal_drift_exact (a b delta : Nat) :
+    let a1 := a
+    let b1 := b + delta
+    let b2 := b + 2 * delta
+    let a2 := a + 3 * delta
+    (a1 + a2 = 2 * a + 3 * delta) ∧
+    (b1 + b2 = 2 * b + 3 * delta) ∧
+    ((a1 + a2 > b1 + b2) ↔ (a > b)) ∧
+    ((a1 + a2 = b1 + b2) ↔ (a = b)) := by
+  dsimp
+  refine ⟨by omega, by omega, by omega, by omega⟩
+
+inductive LedgerStatus where
+  | active
+  | narrowed
+  | overturned
+  deriving DecidableEq, Repr
+
+structure KnowledgeLedgerEntry where
+  entryId      : Nat
+  status       : LedgerStatus
+  supersedesId : Option Nat
+  deriving DecidableEq, Repr
+
+def isSuperseded (entries : List KnowledgeLedgerEntry) (eid : Nat) : Bool :=
+  entries.any (fun e => e.supersedesId == some eid)
+
+def isActiveBan (entries : List KnowledgeLedgerEntry) (e : KnowledgeLedgerEntry) : Bool :=
+  (!isSuperseded entries e.entryId) &&
+  (e.status == .active || e.status == .narrowed)
+
+/-- Theorem 15: Appending an `overturned` revision targeting `old.entryId`
+    lifts the stale ban while strictly preserving append-only ledger history. -/
+theorem ledger_overturn_lifts_stale_ban_and_preserves_history
+    (hist : List KnowledgeLedgerEntry)
+    (old : KnowledgeLedgerEntry)
+    (newId : Nat) :
+    let rev : KnowledgeLedgerEntry :=
+      { entryId := newId, status := .overturned, supersedesId := some old.entryId }
+    let hist' := hist ++ [rev]
+    isActiveBan hist' old = false ∧
+    isActiveBan hist' rev = false ∧
+    hist'.length = hist.length + 1 := by
+  dsimp
+  refine ⟨?_, ?_, ?_⟩
+  · unfold isActiveBan isSuperseded
+    simp
+  · unfold isActiveBan
+    simp
+  · simp
 
 end Kontinuum.TileCatalogGovernanceAndFederatedGossipSafety

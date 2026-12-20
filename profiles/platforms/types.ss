@@ -185,7 +185,8 @@
                CudaSm90KernelProfile.: [KernelProfileConfigType]
                UniversalMachine.: [MachineProfileContract]
                AppleSiliconProMachine.: [MachineProfileContract]
-               CudaTensorMachine.: [MachineProfileContract])
+               CudaTensorMachine.: [MachineProfileContract]
+               AscendCubeMachine.: [MachineProfileContract])
        identity: 'profiles-platforms/scope
        sealed: #t))
 

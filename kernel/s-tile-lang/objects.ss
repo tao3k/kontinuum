@@ -22,6 +22,7 @@
         "npu-physics.ss"
         "pipe-gantt.ss"
         "npu-pareto.ss"
+        "npu-shadow-firewall.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -40,6 +41,7 @@
   (import: "npu-physics.ss")
   (import: "pipe-gantt.ss")
   (import: "npu-pareto.ss")
+  (import: "npu-shadow-firewall.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -98,7 +100,14 @@
   .validate-cst!:     c-tree-validate!
   .audit-0ulp?:       c-tree-audit-0ulp-clean?
   .audit-npu-pipe?:   c-tree-audit-npu-pipe-deadlock-free?
+  .audit-npu-hygiene?: c-tree-audit-npu-hygiene-clean?
   .audit-sram-pools:  c-tree-audit-sram-pools
+  .fractal-nz-offset: npu-fractal-nz-offset
+  .fractal-zn-offset: npu-fractal-zn-offset
+  .fractal-nz-zn-invariant?: npu-fractal-nz-zn-transpose-invariant?
+  .evaluate-abba-gate: evaluate-npu-abba-gate
+  .resolve-knowledge-ledger: resolve-npu-knowledge-ledger
+  .admit-npu-shadow-candidate: admit-npu-shadow-candidate
   .audit-npu-cst:
     (lambda (tree (db 2) (budgets +c-npu-910b-sram-pools-bytes+))
       (analyze-c-tree-resources tree
@@ -118,6 +127,8 @@
              (ulp-ok?  (c-tree-audit-0ulp-clean? cst0))
              (pipe-rep (c-tree-audit-npu-pipe-deadlock-report cst0 forbid-pipe-all?: #t))
              (pipe-ok? (null? pipe-rep))
+             (hyg-rep  (c-tree-audit-npu-hygiene-report cst0))
+             (hyg-ok?  (null? hyg-rep))
              (pool-rep (c-tree-audit-sram-pools cst0
                          pool-budgets: (.@ physics sram-pools-bytes)
                          double-buffer: db))
@@ -125,11 +136,12 @@
              (gantt0   (simulate-c-tree-npu-5pipe-gantt cst0
                          double-buffer: db quant-dtype: qdt physics: physics))
              (bneck0   (analyze-cst-npu-bottleneck gantt0))
-             (adm?     (and v-ok? ulp-ok? pipe-ok? sram-ok? (.@ gantt0 admitted?))))
+             (adm?     (and v-ok? ulp-ok? pipe-ok? hyg-ok? sram-ok? (.@ gantt0 admitted?))))
         (.cc ReceiptBase.
              receipt-kind: 'npu-certification
              admitted?: adm?
              reason: (cond (adm? 'admitted)
+                           ((not hyg-ok?)  'npu-hygiene-trap-rejected)
                            ((not sram-ok?) 'npu-sram-pool-overflow)
                            ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
                            ((not ulp-ok?)  'ulp-safety-violation)
@@ -138,6 +150,8 @@
              zero-ulp-safe?: ulp-ok?
              pipe-safe?: pipe-ok?
              pipe-violations: pipe-rep
+             hygiene-clean?: hyg-ok?
+             hygiene-violations: hyg-rep
              sram-safe?: sram-ok?
              sram-report: pool-rep
              gantt: gantt0

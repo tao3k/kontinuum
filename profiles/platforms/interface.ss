@@ -36,5 +36,6 @@
         CudaSm90KernelProfile.
         UniversalMachine.
         AppleSiliconProMachine.
-        CudaTensorMachine.))
+        CudaTensorMachine.
+        AscendCubeMachine.))
   features: (.o))

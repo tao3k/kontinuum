@@ -278,9 +278,15 @@
                (gantt    (and npu-spec (.call STileLang. .simulate-gantt npu-spec)))
                (par-spec (and (hash-key? j "npu_pareto_tune") (hash-get j "npu_pareto_tune")))
                (pareto   (and par-spec (.call STileLang. .auto-tune-npu par-spec)))
+               (fw-spec  (and (hash-key? j "npu_shadow_firewall") (hash-get j "npu_shadow_firewall")))
+               (fw-rcpt  (and fw-spec (.call STileLang. .admit-npu-shadow-candidate fw-spec)))
+               (ab-spec  (and (hash-key? j "npu_abba_gate") (hash-get j "npu_abba_gate")))
+               (ab-rcpt  (and ab-spec (.call STileLang. .evaluate-abba-gate ab-spec)))
                (adm?     (and (.@ rcpt admitted?)
                               (or (not gantt) (.@ gantt admitted?))
-                              (or (not pareto) (.@ pareto admitted?))))
+                              (or (not pareto) (.@ pareto admitted?))
+                              (or (not fw-rcpt) (.@ fw-rcpt admitted?))
+                              (or (not ab-rcpt) (.@ ab-rcpt admitted?))))
                (out      (wave-boundary-receipt->hash rcpt)))
           (when gantt
             (hash-put! out "npu_pipe_gantt" (npu-pipe-gantt-receipt->hash gantt))
@@ -292,6 +298,16 @@
             (unless (.@ pareto admitted?)
               (hash-put! out "admitted" #f)
               (hash-put! out "reason" (symbol->string (.@ pareto reason)))))
+          (when fw-rcpt
+            (hash-put! out "npu_shadow_firewall" (npu-shadow-firewall-receipt->hash fw-rcpt))
+            (unless (.@ fw-rcpt admitted?)
+              (hash-put! out "admitted" #f)
+              (hash-put! out "reason" (symbol->string (.@ fw-rcpt reason)))))
+          (when ab-rcpt
+            (hash-put! out "npu_abba_gate" (npu-abba-receipt->hash ab-rcpt))
+            (unless (.@ ab-rcpt admitted?)
+              (hash-put! out "admitted" #f)
+              (hash-put! out "reason" (symbol->string (.@ ab-rcpt reason)))))
           (%tc-json-resp adm? (if adm? 200 422) out))))))
 
 (def (%handle-crucible-measure-wave! (body : :string))

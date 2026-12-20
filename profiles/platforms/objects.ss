@@ -17,13 +17,15 @@
         "./funcs.ss"
         "./universal.ss"
         "./apple-silicon-pro.ss"
-        "./cuda-tensor.ss")
+        "./cuda-tensor.ss"
+        "./ascend-cube.ss")
 
 (export (import: "./types.ss")
         (import: "./funcs.ss")
         (import: "./universal.ss")
         (import: "./apple-silicon-pro.ss")
         (import: "./cuda-tensor.ss")
+        (import: "./ascend-cube.ss")
         MacOSAppleSiliconHardwareProfile.
         MacOSAppleSiliconM4MaxHardwareProfile.
         CudaSm89HardwareProfile.
@@ -174,3 +176,4 @@
 
 (register-machine-profile! AppleSiliconProMachine.)
 (register-machine-profile! CudaTensorMachine.)
+(register-machine-profile! AscendCubeMachine.)

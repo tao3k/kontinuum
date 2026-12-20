@@ -26,6 +26,7 @@
 :RELATIONS:
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_CONFIG_GUIDE :: [[file:21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25 LLM-Adaptive Operator Tuning]]
+- PEER_ARCHITECTURE :: [[file:../30-39-architecture/31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07][31.07 Huawei Ascend NPU Architectural Moat & iKernel Credits]]
 - POO_PROTOTYPE :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
 - SETTLEMENT_GATE :: [[file:../../t/yanxu/Kernel/s-tile-lang/poo-algebra-and-multiwave-super-tile-pbt-test.ss][poo-algebra-and-multiwave-super-tile-pbt-test.ss]]
 :END:
@@ -126,3 +127,12 @@ Every contributed operator PR MUST pass all four gates before merge:
 4. *Module Meta-Coherence*: Register any new =kernel/s-tile-lang/= file in
    [[file:../../kernel/s-tile-lang/build.ss][build.ss]], re-export through
    [[file:../../kernel/s-tile-lang/objects.ss][objects.ss]], and keep every file $\le 800$ LOC.
+
+*Acknowledgements (Huawei Ascend NPU)*: Structural CANN 9.2 / Bare-CCE hygiene
+rules in [[file:../../compiler/abi/c/npu-audit.ss][npu-audit.ss]] and the
+=nZ==zN= layout equivalence, 4-arm =ABBA= timing gate, and scoped falsification
+ledger in [[file:../../kernel/s-tile-lang/npu-shadow-firewall.ss][npu-shadow-firewall.ss]]
+credit and adapt empirical Ascend 910C hardware science from *iKernel* (Harbin
+Institute of Technology, Shenzhen, 2026;
+[[https://ikernel.pages.dev/ikernel.git][https://ikernel.pages.dev/ikernel.git]];
+see [[file:../30-39-architecture/31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07-40][31.07.40]]).

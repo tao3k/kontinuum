@@ -353,6 +353,8 @@
           (not (not (and tree
                          (c-tree-validate! tree)
                          (or (not audit-0ulp?) (c-tree-audit-0ulp-clean? tree))
+                         (or (not (string=? bid "ascend"))
+                             (c-tree-audit-npu-hygiene-clean? tree))
                          (fx>= sram 0)
                          (fx<= sram local-sram-b)
                          rep
@@ -394,6 +396,32 @@
 (def (%verify-5-backend-shadow-specs? (specs : :list) hw (local-sram-b : :fixnum))
   => :boolean
   (not (not (hash-get (audit-federated-op-5-backends specs hw local-sram-b) "admitted"))))
+
+(def (%verify-npu-capsule-shadow-firewall?
+       (local-plat : :symbol) (local-sram : :fixnum) local-hw (ov-json : :string))
+  => :boolean
+  (let* ((dc      (and (object? local-hw) (.slot? local-hw 'device-class)
+                       (.@ local-hw device-class)))
+         (is-npu? (or (eq? dc 'npu) (and (string? dc) (string=? dc "npu"))))
+         (ov-ht   (with-catch %crucible-cadence-gossip-record-fault-false!
+                              (lambda () (string->json ov-json %fcg-json-opts))))
+         (npu-sch (and (hash-table? ov-ht) (hash-get ov-ht "npu_pipe_schedule")))
+         (npu-ab  (and (hash-table? ov-ht) (hash-get ov-ht "npu_abba_trace"))))
+    (if (not (or is-npu? npu-sch npu-ab))
+      #t
+      (let* ((cand (if (hash-table? npu-sch)
+                     npu-sch
+                     (hash ("target_platform_id"      (symbol->string local-plat))
+                           ("max_sram_ceiling_bytes"  local-sram))))
+             (rcpt (with-catch
+                     %crucible-cadence-gossip-record-fault-false!
+                     (lambda ()
+                       (.call STileLang. .admit-npu-shadow-candidate
+                              cand
+                              local-platform-id:        local-plat
+                              local-sram-ceiling-bytes: local-sram
+                              abba-spec:                npu-ab)))))
+        (and (object? rcpt) (eq? (.@ rcpt admitted?) #t))))))
 
 (def (partition-ensemble-peers-by-silicon-cohort (peer-descriptors : :list))
   (let ((cohorts (make-hash-table)))
@@ -517,6 +545,8 @@
             ((not (and (%fcg-valid-factor? cn) (%fcg-valid-factor? zs) (%fcg-valid-factor? fp)))
              (rej 'invalid-calibration-envelope))
             ((not (%verify-5-backend-shadow-specs? specs local-hw local-sram))
+             (rej 'local-shadow-synthesis-rejected))
+            ((not (%verify-npu-capsule-shadow-firewall? local-plat local-sram local-hw ov-json))
              (rej 'local-shadow-synthesis-rejected))
             (else
              (let-values (((m-ok? adapted-mach)

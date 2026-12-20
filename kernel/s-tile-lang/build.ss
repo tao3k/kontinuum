@@ -22,6 +22,7 @@
         "pipe-dag"
         "pipe-gantt"
         "npu-pareto"
+        "npu-shadow-firewall"
         "types"
         "objects"
         "interface")))

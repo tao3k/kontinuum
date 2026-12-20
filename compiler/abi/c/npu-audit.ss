@@ -29,6 +29,8 @@
   c-tree-audit-sram-pools
   c-tree-audit-npu-pipe-deadlock-report
   c-tree-audit-npu-pipe-deadlock-free?
+  c-tree-audit-npu-hygiene-report
+  c-tree-audit-npu-hygiene-clean?
   c-npu-audit-sealed?)
 
 ;; Default single-core Ascend 910B multi-pool SRAM budgets (bytes).
@@ -542,3 +544,142 @@
        forbid-pipe-all?: (forbid-pipe-all? : :boolean := #t))
   => :boolean
   (null? (c-tree-audit-npu-pipe-deadlock-report unit forbid-pipe-all?: forbid-pipe-all?)))
+
+;; ---------------------------------------------------------------------------
+;; 3. Structural Bare-CCE / CANN 9.2 Hardware Hygiene Gate (CST-level)
+;; ---------------------------------------------------------------------------
+
+(def (%c-node-text-contains? node (needle : :string)) => :boolean
+  (let ((nlen (string-length needle)))
+    (def (str-has? s)
+      (let ((slen (string-length s)))
+        (let lp ((i 0))
+          (cond
+            ((fx> (fx+ i nlen) slen) #f)
+            ((string=? (substring s i (fx+ i nlen)) needle) #t)
+            (else (lp (fx+ i 1)))))))
+    (cond
+      ((c-tok? node) (str-has? (c-tok-lexeme node)))
+      ((c-field? node)
+       (let lp ((xs (c-field-children node)))
+         (and (pair? xs) (or (%c-node-text-contains? (car xs) needle) (lp (cdr xs))))))
+      ((c-node? node)
+       (let lp ((xs (c-node-children node)))
+         (and (pair? xs) (or (%c-node-text-contains? (car xs) needle) (lp (cdr xs))))))
+      (else #f))))
+
+(def (%hygiene-parse-uint-lit (s : :string))
+  (let ((n (string-length s)))
+    (if (fx= n 0)
+      #f
+      (let lp-end ((end n))
+        (if (and (fx> end 0)
+                 (let ((ch (string-ref s (fx- end 1))))
+                   (or (char=? ch #\u) (char=? ch #\U) (char=? ch #\l) (char=? ch #\L))))
+          (lp-end (fx- end 1))
+          (if (fx= end 0)
+            #f
+            (%npu-parse-int-strict (substring s 0 end))))))))
+
+(def (%hygiene-unwrap-uint n)
+  (cond
+    ((c-node-of? n 'NumberExpr)
+     (let ((lx (c-field-first-lex (c-find-field (c-node-children n) 'value))))
+       (and lx (%hygiene-parse-uint-lit lx))))
+    ((c-node-of? n 'GroupedExpr)
+     (let ((x (%first-child-of-field (c-node-children n) 'expr))) (and x (%hygiene-unwrap-uint x))))
+    ((c-node-of? n 'CastExpr)
+     (let ((x (%first-child-of-field (c-node-children n) 'operand))) (and x (%hygiene-unwrap-uint x))))
+    (else #f)))
+
+(def (%is-copy-ubuf-to-gm-sym? cn) => :boolean
+  (and (symbol? cn)
+       (let ((s (symbol->string cn)))
+         (and (fx>= (string-length s) 15)
+              (string=? (substring s 0 15) "copy_ubuf_to_gm")))))
+
+(def (c-tree-audit-npu-hygiene-report (unit : c-node)) => :list
+  (let ((violations '()))
+    (def (violate! kind detail)
+      (set! violations (cons (cons kind detail) violations)))
+    (def (audit-kernel kdecl)
+      (let ((has-vnchwconv?       #f)
+            (has-pipe-v-to-s?     #f)
+            (has-copy-ub-to-gm?   #f)
+            (has-pipe-mte3-sync?  #f))
+        (def (walk n)
+          (cond
+            ((c-field? n) (for-each walk (c-field-children n)))
+            ((c-node? n)
+             (let ((k (c-node-kind n))
+                   (cs (c-node-children n)))
+               (cond
+                 ((eq? k 'CallExpr)
+                  (let ((cn (%call-callee n))
+                        (args (%call-args n)))
+                    (cond
+                      ((memq cn '(aclrtSynchronizeStream aclrtMemcpy aclrtMemcpyAsync))
+                       (violate! 'npu-host-api-in-device-kernel cn))
+                      ((eq? cn 'pipe_barrier)
+                       (let ((a0 (and (pair? args) (%arg->sym (car args)))))
+                         (when (or (not a0) (eq? a0 'PIPE_ALL))
+                           (violate! 'npu-pipe-all-serialization-hazard (or a0 'PIPE_ALL)))))
+                      ((memq cn '(CrossCoreSetFlag CrossCoreWaitFlag))
+                       (let ((id (and (fx>= (length args) 2) (%arg->int (list-ref args 1)))))
+                         (when (and id (fx= id 9))
+                           (violate! 'npu-reserved-barrier-flag-9 (list cn id)))))
+                      ((memq cn '(SetFlag WaitFlag set_flag wait_flag))
+                       (when (fx>= (length args) 2)
+                         (let ((sp (%arg->sym (list-ref args 0)))
+                               (dp (%arg->sym (list-ref args 1))))
+                           (when (and (eq? sp 'PIPE_V) (eq? dp 'PIPE_S))
+                             (set! has-pipe-v-to-s? #t))
+                           (when (or (and (eq? sp 'PIPE_MTE3) (eq? dp 'PIPE_V))
+                                     (and (eq? sp 'PIPE_V) (eq? dp 'PIPE_MTE3)))
+                             (set! has-pipe-mte3-sync? #t)))))
+                      ((eq? cn 'vnchwconv)
+                       (set! has-vnchwconv? #t))
+                      ((%is-copy-ubuf-to-gm-sym? cn)
+                       (set! has-copy-ub-to-gm? #t)
+                       (when (and (fx>= (length args) 2)
+                                  (%c-node-text-contains? (list-ref args 1) "__gm__"))
+                         (violate! 'npu-dma-ubuf-to-gm-wrong-as-cast cn))))))
+                 ((eq? k 'CastExpr)
+                  (let ((tf (c-find-field cs 'type))
+                        (op (%first-child-of-field cs 'operand)))
+                    (when (and tf op
+                               (%c-node-text-contains? tf "__ubuf__")
+                               (let ((iv (%hygiene-unwrap-uint op)))
+                                 (and iv (fx>= iv 0) (fx< iv 512))))
+                      (violate! 'npu-ub-zero-base-pointer-hazard 'ub-base-lt-512))))
+                 ((eq? k 'VarDeclInit)
+                  (let* ((nf (c-find-field cs 'name))
+                         (nm (and nf (c-field-first-lex nf)))
+                         (iv (%hygiene-unwrap-uint (%first-child-of-field cs 'init))))
+                    (when (and nm (string=? nm "half"))
+                      (violate! 'npu-half-type-shadowing 'half))
+                    (when (and nm (string=? nm "blkStride") iv (fx= iv 8))
+                      (violate! 'npu-ub-8way-bank-conflict 'blkStride=8))))
+                 ((eq? k 'AssignExpr)
+                  (let ((lhs (%arg->sym (%first-child-of-field cs 'left)))
+                        (rhs (%hygiene-unwrap-uint (%first-child-of-field cs 'right))))
+                    (when (and (eq? lhs 'blkStride) rhs (fx= rhs 8))
+                      (violate! 'npu-ub-8way-bank-conflict 'blkStride=8)))))
+               (for-each walk cs)))))
+        (let ((bf (c-find-field (c-node-children kdecl) 'body)))
+          (when bf (walk bf))
+          (when (and has-vnchwconv? (not has-pipe-v-to-s?))
+            (violate! 'npu-vnchwconv-missing-pipe-v-to-s-sync 'vnchwconv))
+          (when (and has-copy-ub-to-gm? (not has-pipe-mte3-sync?))
+            (violate! 'npu-copy-ubuf-to-gm-missing-pipe-sync 'copy_ubuf_to_gm)))))
+    (if (c-node-of? unit 'TranslationUnit)
+      (for-each (lambda (it)
+                  (when (or (c-node-of? it 'KernelDecl) (c-node-of? it 'InlineFnDecl))
+                    (audit-kernel it)))
+                (c-node-children unit))
+      (when (or (c-node-of? unit 'KernelDecl) (c-node-of? unit 'InlineFnDecl))
+        (audit-kernel unit)))
+    (using (vs (reverse violations) :- :list) vs)))
+
+(def (c-tree-audit-npu-hygiene-clean? (unit : c-node)) => :boolean
+  (null? (c-tree-audit-npu-hygiene-report unit)))

@@ -18,5 +18,6 @@
         "universal"
         "apple-silicon-pro"
         "cuda-tensor"
+        "ascend-cube"
         "objects"
         "interface")))

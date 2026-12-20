@@ -59,6 +59,10 @@
   ShannonBoundaryFormalUnit.
   TileCrucibleCasCoherencyQuintUnit.
   ShannonBoundaryOpenTuningQuintUnit.
+  STileLangNpuPipeFormalUnit.
+  STileLangNpuThreeStageRingFormalUnit.
+  STileLangPooAlgebraFormalUnit.
+  STileLangNpuBulkPipeQuintUnit.
   formal-cas-node-path
   formal-cas-disk-hit?
   formal-cas-write-receipt!
@@ -221,6 +225,36 @@
   invariant:   "invAll"
   proof-files: '("dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning.qnt"
                  "dev/proofs/quint/shannon-boundary-open-tuning/shannon_boundary_open_tuning_adversarial.qnt"))
+
+(.def (STileLangNpuPipeFormalUnit. self [FormalProofUnitBase.])
+  unit-id:     's-tile-lang-npu-pipe-safety
+  node-id:     'lean/STileLangNpuPipeSafety
+  family:      'lean
+  role:        'suite
+  proof-files: '("dev/proofs/lean/STileLangNpuPipeSafety.lean"))
+
+(.def (STileLangNpuThreeStageRingFormalUnit. self [FormalProofUnitBase.])
+  unit-id:     's-tile-lang-npu-three-stage-ring-law
+  node-id:     'lean/STileLangNpuThreeStageRingLaw
+  family:      'lean
+  role:        'suite
+  proof-files: '("dev/proofs/lean/STileLangNpuThreeStageRingLaw.lean"))
+
+(.def (STileLangPooAlgebraFormalUnit. self [FormalProofUnitBase.])
+  unit-id:     's-tile-lang-poo-algebra-law
+  node-id:     'lean/STileLangPooAlgebraLaw
+  family:      'lean
+  role:        'suite
+  proof-files: '("dev/proofs/lean/STileLangPooAlgebraLaw.lean"))
+
+(.def (STileLangNpuBulkPipeQuintUnit. self [FormalProofUnitBase.])
+  unit-id:     's-tile-lang-npu-bulk-pipe-safety
+  node-id:     'quint/sim/s-tile-lang-npu-bulk-pipe-safety
+  family:      'quint
+  role:        'sim
+  flags:       '("--max-steps=25" "--max-samples=2000")
+  invariant:   "invAll"
+  proof-files: '("dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt"))
 
 ;; ---------------------------------------------------------------------------
 ;; 4. L2 Crash-Atomic Disk CAS Helpers (Byte-Compatible with `verify-formal-funflow.ss`)

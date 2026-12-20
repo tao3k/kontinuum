@@ -25,6 +25,7 @@
 :RELATIONS:
 - UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
 - PEER_ARCHITECTURE :: [[file:31.02-constitutional-four-laws-and-fractal-tile-solver.org::#jd-31-02][31.02 Constitutional Four Laws & Fractal Tile Solver]]
+- PEER_ARCHITECTURE :: [[file:31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07][31.07 Huawei Ascend NPU Architectural Moat & vLLM/SGLang Comparison]]
 - PEER_CONTRIB_GUIDE :: [[file:../20-29-contributing/23.01-tile-ir-primitives-and-wave-schedule.org::#jd-23-01][23.01 Authoring S-Tile-Lang Operators]]
 - PEER_CONFIG_GUIDE :: [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25 LLM-Adaptive json-proto Tuning]]
 - CODE_CONTRACT :: [[file:../../kernel/s-tile-lang/objects.ss::STileLang.][STileLang.]]
@@ -177,7 +178,8 @@ kernel/s-tile-lang/              # CORE LANGUAGE & NPU ALGEBRA (Single public im
 ├── npu-memory.ss                # 5-tier NPU address-space & legal DMA routing algebra
 ├── pipe-loop.ss                 # Orthogonal POO NpuSchedule mixins (one canonical .emit-aic-kstep)
 ├── npu-physics.ss / receipt-base.ss  # Multi-SKU physics prototypes (.cc) & polymorphic ReceiptBase.
-└── pipe-dag.ss / pipe-gantt.ss / npu-pareto.ss  # CST Event-DAG simulator & certified Pareto solver
+├── pipe-dag.ss / pipe-gantt.ss / npu-pareto.ss  # CST Event-DAG simulator & certified Pareto solver
+└── npu-shadow-firewall.ss       # NPU shadow firewall, nZ==zN equivalence, 4-arm ABBA & scoped ledger
 
 kernel/tile-pipeline/features/tile-op-lattice/  # SHARED OPERATOR & ALGORITHM LIBRARY
 ├── tile-op-ports-and-prologue.ss # Linear DPS ports & prologue mixins (RMSNorm, RoPE, Gather, Unpack)
@@ -213,3 +215,9 @@ dev/proofs/lean/ & t/{yanxu,conformance}/        # Lean 4 theorems, Quint projec
   mechanically proved deadlock/WAR/0-ULP safety, native =1 AIC : 2 AIV= low-bit
   3-stage NPU rings, algebraic POO reuse without template duplication, and
   offline LLM-driven multi-SKU adaptation.
+- *Credits (Huawei Ascend NPU)*: Kontinuum's Ascend 910C CANN 9.2 structural CST
+  hygiene checks, zero-byte =nZ(R,C) == zN(C,R)= layout equivalence, 4-arm =ABBA=
+  drift-cancelled timing gate, and condition-scoped hardware falsification ledger
+  credit and build upon *iKernel* (Harbin Institute of Technology, Shenzhen,
+  2026; [[https://ikernel.pages.dev/ikernel.git][https://ikernel.pages.dev/ikernel.git]],
+  detailed in [[file:31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07-40][31.07.40]]).
