@@ -2,6 +2,14 @@
   "schema": "kontinuum-attack-catalog/v1",
   "suite": "shannon-syntactic-roofline-refutation",
   "lean_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean",
+  "lean_modules": [
+    "dev/proofs/lean/ShannonEntropyBpat/ShannonSyntacticRooflineRefutationAndLayerLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/ElasticResidencyAndBpatSolverLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/DflashObserverAndSpeculativeGovernanceLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/PrefillSafetyAndPostHookClosureLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/CoalescedMoeAndHoistedSuperblockKernelLaw.lean",
+    "dev/proofs/lean/ShannonEntropyBpat/RecurrentOverRamAndIndCacheClosureLaw.lean"
+  ],
   "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_syntactic_roofline_refutation_spec.qnt",
   "attacks": [
     {

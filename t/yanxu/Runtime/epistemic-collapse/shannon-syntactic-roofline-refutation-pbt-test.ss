@@ -98,8 +98,8 @@
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects all-tile-lowerings)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  spec-qmm-plan spec-glu-plan spec-lmhead-q6k-plan set-prefill-audit-exact!)
-        (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
-                 create-kont-fiber-scheduler actor-exec-run-fiber! actor-exec-fiber-scheduler-suspended-count)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
+                 create-kont-actor-scheduler actor-exec-run-actor! actor-exec-scheduler-suspended-count)
         (only-in :tao3k/kontinuum/std/ops/control-ops with-commit-barrier)
         (only-in :tao3k/kontinuum/server/delimited-control/serve parse-delimited-serve-args)
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
@@ -305,13 +305,13 @@
       (check (bpat-fiber-park-admissible? 4 2 #t) => #f)
       (check (bpat-fiber-park-admissible? 4 2 #f) => #t)
       (let* ((slv   (create-bpat-wave-solver 2 3 32 32))
-             (sched (create-kont-fiber-scheduler 'bpat-test-prompt 32)))
+             (sched (create-kont-actor-scheduler 'bpat-test-prompt 32)))
         (bpat-wave-solver-enter-wave! slv)
         (bpat-wave-solver-enter-wave! slv)
         (bpat-wave-solver-enter-wave! slv)
         ;; Inside commit barrier: MUST NOT park (zero duplicate SSE token emission)
         (let-values (((st1 res1)
-                      (actor-exec-run-fiber! sched 0
+                      (actor-exec-run-actor! sched 0
                         (lambda ()
                           (with-commit-barrier 'sse-flushed
                             (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-barrier")))))))
@@ -320,11 +320,11 @@
           (check (bpat-wave-solver-active-k slv) => 3))
         ;; Outside commit barrier with active-k=3 > k*=2: parks ONCE via SRFI-226 shift, active-k -> 2!
         (let-values (((st2 _fb)
-                      (actor-exec-run-fiber! sched 0
+                      (actor-exec-run-actor! sched 0
                         (lambda () (bpat-wave-admit-or-park-fiber! slv sched "req-park")))))
           (check st2 => 'suspended)
           (check (bpat-wave-solver-active-k slv) => 2)
-          (check (actor-exec-fiber-scheduler-suspended-count sched) => 1))
+          (check (actor-exec-scheduler-suspended-count sched) => 1))
         ;; Now active-k == k* == 2: next fiber MUST be admitted (anti-thundering-herd, zero livelock!)
         (check (bpat-wave-admit-or-park-fiber! slv #f "req-stay") => 'admitted)
         (check (bpat-wave-solver-active-k slv) => 2)
