@@ -730,7 +730,13 @@
                 (unless (vector-ref nf-b 11) (emit-text-str! (string-append "\n\n" (vector-ref nf-b 0))))
                 (%feat idwr-natural-fork summary-vec nf-b em-f w-f ms-f dp-f da-f egov cb))
               (vector em-f w-f dp-f da-f (inexact->exact (round (* av-f 100.0))) (inexact->exact (round ms-f)) egov cb)))
-          (finally (%feat think-oopp finalize! tg)))))))
+          (finally
+            (if (and cb pdrv-cb (%feat think-oopp in-think-phase? tg))
+              ;; Single Certificate Authority (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean`
+              ;; Theorems 13-15): route mid-think turn-exit restoration through `EntropyCertificateBridge.`
+              ;; so `(cs32, holo, pdrv)` stay strictly in `tri-parity = #t`!
+              (entropy-certificate-bridge-reset! cb (rk->c ans-rk))
+              (%feat think-oopp finalize! tg))))))))
 
 ;; Transport-agnostic post-turn quiescent maintenance (only runs when `active_turns == 0`).
 (def (full-rt-post-turn-quiescent-maintenance!

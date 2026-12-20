@@ -71,6 +71,8 @@
         dflash-engine-observe-cert-tau! dflash-engine-clear-telemetry!
         dflash-fifo-pipeline-safe? dflash-async-ground-write-safe?
         dflash-tap-scatter-b-imm-offset dflash-effective-cal-scale
+        dflash-hw-tau-bucket dflash-stepped-tau-for-width
+        dflash-inram-unprefetched-predraft-admissible?
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         DFlashBlockDrafter.)
 
@@ -200,19 +202,12 @@
                           (dflash-cert-stratified-tau-select v 0)
                           (dflash-cert-stratified-tau-select v 2))
                         (dflash-cert-stratified-tau-select v eff)))))
-          (let-values (((t2 t4 t8 t16)
-                        (dflash-monotone-tau-quad
-                          (sel e.tau-b2-by-cert 2)
-                          (sel e.tau-b4-by-cert 4)
-                          (sel e.tau-b8-by-cert 8)
-                          (sel e.tau-b16-by-cert 16))))
-            (cond
-              ((fx<= B 1) 1.0)
-              ((fx= B 2)  t2)
-              ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
-              ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
-              ((fx<= B 16) (fl+ t8 (fl* (fl/ (exact->inexact (fx- B 8)) 8.0) (fl- t16 t8))))
-              (else (fl+ t16 (fl* 0.12 (exact->inexact (fx- B 16))))))))))))
+          (dflash-stepped-tau-for-width
+            B
+            (sel e.tau-b2-by-cert 2)
+            (sel e.tau-b4-by-cert 4)
+            (sel e.tau-b8-by-cert 8)
+            (sel e.tau-b16-by-cert 16)))))))
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
@@ -227,11 +222,11 @@
                  (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk))
                  (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
                  (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
-            (cond
-              ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
-              ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
-              ((fx<= B 9) (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))
-              (else       (dflash-cert-stratified-tau-update! e.tau-b16-by-cert eff r)))
+            (case (dflash-hw-tau-bucket B)
+              ((2)  (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
+              ((4)  (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
+              ((8)  (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))
+              (else (dflash-cert-stratified-tau-update! e.tau-b16-by-cert eff r)))
             (when (fx>= eff 2)
               (set! e.lane2-obs (fx+ e.lane2-obs 1)))
             (let-values (((m2 m4 m8 m16)
@@ -315,17 +310,27 @@
         ;;     throughput authority (stale inner `cooldown-rem` / `pre-draft-skips` overridden!).
         ;;   - On Over-RAM (`ir? = #f`), inner cooldown & pre-draft live-entropy gate stay active.
         (let* ((canary (if ir? 4 8))
+               (pf-hit? (dflash-prefetch-reuse-admissible?
+                          e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
+                          anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))
                (overram-pre-ok?
                  (or ir?
                      (shannon-dflash-adaptive-pre-draft-admissible? #f lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
-               (adm? (dflash-single-authority-admissible? ir? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?)))
+               (inram-pre-ok?
+                 (or (not ir?)
+                     (dflash-inram-unprefetched-predraft-admissible?
+                       pf-hit? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
+               (adm? (and inram-pre-ok?
+                          (dflash-single-authority-admissible? ir? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?))))
           (if (not adm?)
             (begin
               (when (fx> e.veto-cooldown-rem 0)
                 (set! e.veto-cooldown-rem (fx- e.veto-cooldown-rem 1)))
               (when (fx> e.cooldown-rem 0)
                 (set! e.cooldown-rem (fx- e.cooldown-rem 1)))
-              (when (and (not ir?) (fx= e.veto-cooldown-rem 0) (fx= e.cooldown-rem 0) (not overram-pre-ok?))
+              (when (and (fx= e.veto-cooldown-rem 0) (fx= e.cooldown-rem 0)
+                         (or (and (not ir?) (not overram-pre-ok?))
+                             (and ir? (not inram-pre-ok?))))
                 (set! e.pre-draft-skips (fx+ e.pre-draft-skips 1)))
               (values 1 0 1.0))
             (begin

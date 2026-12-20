@@ -52,7 +52,10 @@
   dflash-attn-regime-bucket
   dflash-tape-patch-safe?
   dflash-tap-scatter-b-imm-offset
-  dflash-renewal-reward-ms-per-tok)
+  dflash-renewal-reward-ms-per-tok
+  dflash-hw-tau-bucket
+  dflash-stepped-tau-for-width
+  dflash-inram-unprefetched-predraft-admissible?)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -455,4 +458,53 @@
 ;; single source of truth delegating to `speculative-roi-gate-renewal-reward-cost`.
 (def (dflash-renewal-reward-ms-per-tok (sum-time-ms : :flonum) (sum-toks : :flonum)) => :flonum
   (speculative-roi-gate-renewal-reward-cost (flmax 0.5 sum-time-ms) sum-toks))
+
+;; Pure Lean-bound Hardware-Aligned Stepped `tau(B)` Buckets
+;; (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean` Theorems 4-8):
+;; maps verify width `B` strictly onto exact GPU kernel tile tiers (`2`, `3..4`, `5..8`, `>= 9`)
+;; with ZERO off-by-one cross-tier poisoning (`B=3` never writes `b2`; `B=5` never writes `b4`).
+(def (dflash-hw-tau-bucket (B : :fixnum)) => :fixnum
+  (cond
+    ((fx<= B 1) 0)
+    ((fx= B 2)  2)
+    ((fx<= B 4) 4)
+    ((fx<= B 8) 8)
+    (else       16)))
+
+;; Monotone hardware-stepped `tau(B)` query matching exact tile-tier ceilings
+;; (`B=5..8` priced honestly at `e8` instead of linear under-pricing `(e4+e8)/2`).
+(def (dflash-stepped-tau-for-width
+       (B : :fixnum) (t2 : :flonum) (t4 : :flonum) (t8 : :flonum) (t16 : :flonum)) => :flonum
+  (let* ((e16 (flmax 1.0 t16))
+         (e8  (flmin e16 (flmax 1.0 t8)))
+         (e4  (flmin e8  (flmax 1.0 t4)))
+         (e2  (flmin e4  (flmax 1.0 t2)))
+         (bk  (dflash-hw-tau-bucket B)))
+    (cond
+      ((fx= bk 0)  1.0)
+      ((fx= bk 2)  e2)
+      ((fx= bk 4)  e4)
+      ((fx= bk 8)  e8)
+      ((fx<= B 16) e16)
+      (else (fl+ e16 (fl* 0.12 (exact->inexact (fx- B 16))))))))
+
+;; Pure Lean-bound Two-Stage In-RAM Pre-Draft Gate
+;; (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean` Theorems 9-12):
+;; ALWAYS preserves already-prefetched drafts (`prefetch-hit? = #t`, 0 ms marginal cost),
+;; skips unhidden GPU diffusion on unprefetched high-entropy waves (`live-h-mbits > 2400`)
+;; up to `canary-interval`, and guarantees periodic canary wakeup (`skips >= canary-interval`).
+(def +dflash-inram-unprefetched-h-gate-mbits+ 2400)
+
+(def (dflash-inram-unprefetched-predraft-admissible?
+       (prefetch-hit? : :boolean)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (pre-draft-skips : :fixnum)
+       (canary-interval : :fixnum)
+       (force-unthrottled? : :boolean := #f)) => :boolean
+  (or force-unthrottled?
+      prefetch-hit?
+      (not live-h-valid?)
+      (and (fx> canary-interval 0) (fx>= pre-draft-skips canary-interval))
+      (fx<= live-h-mbits +dflash-inram-unprefetched-h-gate-mbits+)))
 

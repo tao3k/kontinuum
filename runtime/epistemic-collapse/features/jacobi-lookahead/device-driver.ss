@@ -71,6 +71,7 @@
   jacobi-device-mtp-in-cooldown?
   jacobi-device-mtp-sync-overram-infeasible!
   jacobi-device-direct-b1-pruner-admitted?
+  pruner-full-vocab-overflow-fast-reject?
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
@@ -405,6 +406,16 @@
       (and (jacobi-device-direct-b1-pruner-admitted? elig? d.pruner-roi-state d.pruner-roi-ok?)
            d.pruner-opt))))
 
+;; Pure Lean-bound 1-wave full-vocab overflow fast-reject predicate
+;; (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean` Theorems 16-18):
+;; locks out `ExactBitplaneLmHeadPruner.` immediately on Probe Wave 1 whenever
+;; hardware overflow occurred (`ovf? = #t`) OR `survivors >= vocab-size`.
+(def (pruner-full-vocab-overflow-fast-reject?
+       (ovf? : :boolean)
+       (survivors : :fixnum)
+       (vocab-size : :fixnum)) => :boolean
+  (or ovf? (and (fx> vocab-size 0) (fx>= survivors vocab-size))))
+
 (def (jacobi-device-observe-b1-pruner-us!
        (drv : jacobi-device-driver)
        (used-prn? : :boolean)
@@ -413,13 +424,22 @@
   (using (d drv :- jacobi-device-driver)
     (when (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt)
                (not cold-tape?))
-      (let ((w-i (fxmax 1 (inexact->exact (round w-us)))))
+      (let* ((prn (:- d.pruner-opt exact-lmhead-pruner))
+             (st  (exact-lmhead-pruner-stats-u32 prn))
+             (ovf? (fx= (u32vector-ref st 4) 1))
+             (surv (u32vector-ref st 3))
+             (vsz  (exact-lmhead-pruner-vocab-size prn))
+             (full-ovf? (and used-prn? (pruner-full-vocab-overflow-fast-reject? ovf? surv vsz)))
+             (w-i (fxmax 1 (inexact->exact (round w-us)))))
         ;; NOTE: `gpu-prog-run-step!` ALREADY calls `exact-lmhead-pruner-record-outcome!`
         ;; once whenever `use-p? = #t`; never double-read `indir-buf` or double-count here!
         (cond
           ((and (fx= d.pruner-roi-state 0) (not used-prn?))
            (set! d.pruner-native-us w-i)
            (set! d.pruner-roi-state 1))
+          ((and (or (fx= d.pruner-roi-state 1) (fx= d.pruner-roi-state 2)) full-ovf?)
+           (set! d.pruner-roi-ok? #f)
+           (set! d.pruner-roi-state 3))
           ((and (fx= d.pruner-roi-state 1) used-prn?)
            (set! d.pruner-roi-state 2))
           ((and (fx= d.pruner-roi-state 2) used-prn?)

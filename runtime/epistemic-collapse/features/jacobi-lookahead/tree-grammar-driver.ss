@@ -58,6 +58,7 @@
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
   pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
+  b1-isolated-wave-us
   EpistemicWaveDriver.)
 
 (def (%now-us) => :flonum
@@ -405,10 +406,22 @@
         s.sx-roi-gate #t n-acc 0.0 w-ms 0.0 t1-ms cold-tape? #t proposed-width)))
   (void))
 
+;; Pure Lean-bound isolated `B=1` GPU step duration in microseconds (`>= 1000.0` us = 1 ms),
+;; invariant to pre-step DFlash `eblk` draft, FIFO drain, or `pb-session-flush!` latency
+;; (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean` Theorems 1-3).
+(def (b1-isolated-wave-us (t-b1-0-us : :flonum) (t-b1-1-us : :flonum)) => :flonum
+  (flmax 1000.0 (fl- t-b1-1-us t-b1-0-us)))
+
 (def (%pb-finish-b1-step! (s : epistemic-wave-session) (cur-tok : :fixnum)
                           (out-accepted : :s32vector) (nt : :fixnum) (t0 : :flonum)
-                          (cold-tape? : :boolean := #f)) => :void
-  (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
+                          (cold-tape? : :boolean := #f)
+                          (isolated-b1-us : :flonum := -1.0)) => :void
+  (let* ((w-us   (if (fl> isolated-b1-us 0.0)
+                   (flmax 1000.0 isolated-b1-us)
+                   (flmax 1.0 (fl- (%now-us) t0))))
+         (b1-ms  (if (fl> isolated-b1-us 0.0)
+                   (fl/ w-us 1000.0)
+                   (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)))))
     (s32vector-set! out-accepted 0 nt)
     (when s.eagle-opt (eagle-engine-commit-wave! s.eagle-opt #f out-accepted 1))
     (when s.dflash-opt (dflash-engine-commit-wave! s.dflash-opt 1 #f nt))
@@ -417,7 +430,7 @@
     (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us cold-tape?)
     (unless cold-tape?
       (entropy-governor-observe-wave!
-        s.entropy-gov 1 1 (flmax 1.0 (fl- (fl/ w-us 1000.0) s.last-eagle-obs)) s.last-eagle-obs))
+        s.entropy-gov 1 1 b1-ms s.last-eagle-obs))
     (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
     (set! s.accept-streak 0)
     (set! s.total-waves (fx+ s.total-waves 1))
@@ -765,10 +778,10 @@
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
                          (let* ((cold? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
-                                (w-us  (flmax 1.0 (fl- t-b1-1 t-b1-0))))
+                                (w-us  (b1-isolated-wave-us t-b1-0 t-b1-1)))
                            (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?)
                            (%pb-finish-b1-step! s cur-tok out-accepted
-                                                (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold?)
+                                                (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us)
                            (values 1 0 'direct-b1)))))
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else
