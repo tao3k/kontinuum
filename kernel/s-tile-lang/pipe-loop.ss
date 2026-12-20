@@ -39,9 +39,11 @@
        (.has? L execution-model)
        (eq? (.@ L execution-model) 'npu-bulk-pipe)))
 
-(def (%check-kloop-dims! (k-tiles : :fixnum) (tm : :fixnum) (tn : :fixnum) (tk : :fixnum) (db : :fixnum))
+(def (%check-kloop-dims! (k-tiles : :fixnum) (tm : :fixnum) (tn : :fixnum) (tk : :fixnum) (db : :fixnum) (waves : :fixnum))
   (unless (and (fixnum? k-tiles) (fx>= k-tiles 1) (fx<= k-tiles 64))
     (error "emit-npu-pingpong-kloop: k-tiles must be in [1, 64]" k-tiles))
+  (unless (and (fixnum? waves) (fx>= waves 1) (fx<= waves 16))
+    (error "emit-npu-pingpong-kloop: wave-tiles must be in [1, 16]" waves))
   (unless (and (fixnum? db) (or (fx= db 1) (fx= db 2)))
     (error "emit-npu-pingpong-kloop: double-buffer must be 1 or 2" db))
   (unless (and (fixnum? tm) (fx>= tm 16) (fx= (fxmodulo tm 16) 0)
@@ -59,9 +61,12 @@
     base-sym
     `(+ ,base-sym (int ,tile-elems))))
 
-;; Emit a Lean-4-certified K-loop statement list for `k = 0 .. k-tiles - 1`
-;; supporting both `double-buffer: 1` (WAR-serialized single-slot) and
-;; `double-buffer: 2` (2-slot ping-pong with same-slot `k+2` WAR barriers).
+;; Emit a Lean-4-certified K-loop statement list for `w = 0 .. wave-tiles - 1`
+;; and `k = 0 .. k-tiles - 1`:
+;;   - `double-buffer: 1` (Theorem 9) or `2` (Theorem 10) with explicit L1 & L0 WAR barriers
+;;   - `wave-tiles >= 2` + `disaggregated?: #t` (Theorem 12) emits 2-slot cross-core
+;;     workspace ping-pong (`fid 0/1` AIC->AIV RAW, `fid 2/3` AIV->AIC WAR for `w + 2 < W`)
+;;     plus intra-AIC `PIPE_FIX -> PIPE_M` L0C WAR reuse barriers across waves.
 (def (emit-npu-pingpong-kloop-stmts
        L
        (k-tiles : :fixnum)
@@ -74,8 +79,9 @@
        ws-gm-sym:      (ws-gm-sym 'WS_gm)
        epilogue-vec:   (epilogue-vec #f)
        double-buffer:  (db 2)
+       wave-tiles:     (waves 1)
        disaggregated?: (disagg? #f))
-  (%check-kloop-dims! k-tiles tm tn tk db)
+  (%check-kloop-dims! k-tiles tm tn tk db waves)
   (let* ((a-elems (fx* tm tk))
          (b-elems (fx* tn tk))
          (c-elems (fx* tm tn))
@@ -99,115 +105,182 @@
     (assert-npu-dma-route-legal! d-c-l0c d-c-gm  c-bytes)
     (assert-npu-dma-route-legal! d-c-ub  d-c-gm  c-bytes)
     (if (%npu-bulk-lowering? L)
-      (let* ((kloop-body
-               (if (fx= db 1)
-                 ;; Theorem 9 (`db = 1`): single-slot serialized K-loop with explicit L1 & L0 WAR barriers.
-                 (let lp ((k 0) (acc '()))
-                   (if (fx>= k k-tiles)
-                     (apply append (reverse acc))
-                     (let ((step
-                             (append
-                               (if (fx> k 0)
-                                 (list (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_MTE2 0))
-                                 '())
-                               (list
-                                 (.call L .tile-dma-copy d-a-l1 d-a-gm 'l1_a (%ptr-at a-gm-sym (fx* k a-elems)) a-bytes)
-                                 (.call L .tile-dma-copy d-b-l1 d-b-gm 'l1_b (%ptr-at b-gm-sym (fx* k b-elems)) b-bytes)
-                                 (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
-                                 (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0))
-                               (if (fx> k 0)
-                                 (list (.call L .pipe-flag-wait 'PIPE_M 'PIPE_MTE1 0))
-                                 '())
-                               (list
-                                 (.call L .tile-dma-copy d-a-l0a d-a-l1 'l0a_buf 'l1_a a-bytes)
-                                 (.call L .tile-dma-copy d-b-l0b d-b-l1 'l0b_buf 'l1_b b-bytes))
-                               (if (fx< (fx+ k 1) k-tiles)
-                                 (list (.call L .pipe-flag-set 'PIPE_MTE1 'PIPE_MTE2 0))
-                                 '())
-                               (list
-                                 (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
-                                 (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0)
-                                 (.call L .cube-mmad-16x16 'l0c_acc 'l0a_buf 'l0b_buf tm tk tn (fx= k 0)))
-                               (if (fx< (fx+ k 1) k-tiles)
-                                 (list (.call L .pipe-flag-set 'PIPE_M 'PIPE_MTE1 0))
-                                 '()))))
-                       (lp (fx+ k 1) (cons step acc)))))
-                 ;; Theorem 10 (`db = 2`): 2-slot ping-pong K-loop with same-slot `k+2` L1 & L0 WAR barriers.
-                 (let* ((emit-prefetch
-                          (lambda (k)
-                            (let ((sl (fxmodulo k 2)))
-                              (append
-                                (if (fx>= k 2)
-                                  (list (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_MTE2 sl))
-                                  '())
-                                (list
-                                  (.call L .tile-dma-copy d-a-l1 d-a-gm (%slot-ptr 'l1_a sl a-elems) (%ptr-at a-gm-sym (fx* k a-elems)) a-bytes)
-                                  (.call L .tile-dma-copy d-b-l1 d-b-gm (%slot-ptr 'l1_b sl b-elems) (%ptr-at b-gm-sym (fx* k b-elems)) b-bytes)
-                                  (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_MTE1 sl))))))
-                        (prologue (emit-prefetch 0))
-                        (steady
-                          (let lp ((k 0) (acc '()))
-                            (if (fx>= k k-tiles)
-                              (apply append (reverse acc))
-                              (let* ((sl (fxmodulo k 2))
-                                     (pref-next (if (fx< (fx+ k 1) k-tiles) (emit-prefetch (fx+ k 1)) '()))
-                                     (consume
-                                       (append
-                                         (list (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 sl))
-                                         (if (fx>= k 2)
-                                           (list (.call L .pipe-flag-wait 'PIPE_M 'PIPE_MTE1 sl))
-                                           '())
-                                         (list
-                                           (.call L .tile-dma-copy d-a-l0a d-a-l1 (%slot-ptr 'l0a_buf sl a-elems) (%slot-ptr 'l1_a sl a-elems) a-bytes)
-                                           (.call L .tile-dma-copy d-b-l0b d-b-l1 (%slot-ptr 'l0b_buf sl b-elems) (%slot-ptr 'l1_b sl b-elems) b-bytes))
-                                         (if (fx< (fx+ k 2) k-tiles)
-                                           (list (.call L .pipe-flag-set 'PIPE_MTE1 'PIPE_MTE2 sl))
-                                           '())
-                                         (list
-                                           (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M sl)
-                                           (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M sl)
-                                           (.call L .cube-mmad-16x16 'l0c_acc (%slot-ptr 'l0a_buf sl a-elems) (%slot-ptr 'l0b_buf sl b-elems) tm tk tn (fx= k 0)))
-                                         (if (fx< (fx+ k 2) k-tiles)
-                                           (list (.call L .pipe-flag-set 'PIPE_M 'PIPE_MTE1 sl))
-                                           '()))))
-                                (lp (fx+ k 1) (cons (append pref-next consume) acc)))))))
-                   (append prologue steady))))
-             (aic-drain
-               (list
-                 (.call L .pipe-flag-set 'PIPE_M 'PIPE_FIX 0)
-                 (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-                 (.call L .tile-dma-copy d-c-gm d-c-l0c (if (or disagg? epilogue-vec) ws-gm-sym c-out-sym) 'l0c_acc c-bytes)))
-             (aic-core (append kloop-body aic-drain)))
+      (let* ((emit-aic-wave
+               (lambda (w out-ptr wait-fix-war? emit-fix-war? wait-ws-war? xcore-war-fid)
+                 (let* ((a-base (fx* w (fx* k-tiles a-elems)))
+                        (b-base (fx* w (fx* k-tiles b-elems)))
+                        (kloop-body
+                          (if (fx= db 1)
+                            ;; Theorem 9 (`db = 1`): single-slot serialized K-loop with explicit L1 & L0 WAR barriers.
+                            (let lp ((k 0) (acc '()))
+                              (if (fx>= k k-tiles)
+                                (apply append (reverse acc))
+                                (let ((step
+                                        (append
+                                          (if (fx> k 0)
+                                            (list (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_MTE2 0))
+                                            '())
+                                          (list
+                                            (.call L .tile-dma-copy d-a-l1 d-a-gm 'l1_a (%ptr-at a-gm-sym (fx+ a-base (fx* k a-elems))) a-bytes)
+                                            (.call L .tile-dma-copy d-b-l1 d-b-gm 'l1_b (%ptr-at b-gm-sym (fx+ b-base (fx* k b-elems))) b-bytes)
+                                            (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_MTE1 0)
+                                            (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 0))
+                                          (if (fx> k 0)
+                                            (list (.call L .pipe-flag-wait 'PIPE_M 'PIPE_MTE1 0))
+                                            '())
+                                          (list
+                                            (.call L .tile-dma-copy d-a-l0a d-a-l1 'l0a_buf 'l1_a a-bytes)
+                                            (.call L .tile-dma-copy d-b-l0b d-b-l1 'l0b_buf 'l1_b b-bytes))
+                                          (if (fx< (fx+ k 1) k-tiles)
+                                            (list (.call L .pipe-flag-set 'PIPE_MTE1 'PIPE_MTE2 0))
+                                            '())
+                                          (list
+                                            (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M 0)
+                                            (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M 0))
+                                          (if (and (fx= k 0) wait-fix-war?)
+                                            (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0))
+                                            '())
+                                          (list
+                                            (.call L .cube-mmad-16x16 'l0c_acc 'l0a_buf 'l0b_buf tm tk tn (fx= k 0)))
+                                          (if (fx< (fx+ k 1) k-tiles)
+                                            (list (.call L .pipe-flag-set 'PIPE_M 'PIPE_MTE1 0))
+                                            '()))))
+                                  (lp (fx+ k 1) (cons step acc)))))
+                            ;; Theorem 10 (`db = 2`): 2-slot ping-pong K-loop with same-slot `k+2` L1 & L0 WAR barriers.
+                            (let* ((emit-prefetch
+                                     (lambda (k)
+                                       (let ((sl (fxmodulo k 2)))
+                                         (append
+                                           (if (fx>= k 2)
+                                             (list (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_MTE2 sl))
+                                             '())
+                                           (list
+                                             (.call L .tile-dma-copy d-a-l1 d-a-gm (%slot-ptr 'l1_a sl a-elems) (%ptr-at a-gm-sym (fx+ a-base (fx* k a-elems))) a-bytes)
+                                             (.call L .tile-dma-copy d-b-l1 d-b-gm (%slot-ptr 'l1_b sl b-elems) (%ptr-at b-gm-sym (fx+ b-base (fx* k b-elems))) b-bytes)
+                                             (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_MTE1 sl))))))
+                                   (prologue (emit-prefetch 0))
+                                   (steady
+                                     (let lp ((k 0) (acc '()))
+                                       (if (fx>= k k-tiles)
+                                         (apply append (reverse acc))
+                                         (let* ((sl (fxmodulo k 2))
+                                                (pref-next (if (fx< (fx+ k 1) k-tiles) (emit-prefetch (fx+ k 1)) '()))
+                                                (consume
+                                                  (append
+                                                    (list (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_MTE1 sl))
+                                                    (if (fx>= k 2)
+                                                      (list (.call L .pipe-flag-wait 'PIPE_M 'PIPE_MTE1 sl))
+                                                      '())
+                                                    (list
+                                                      (.call L .tile-dma-copy d-a-l0a d-a-l1 (%slot-ptr 'l0a_buf sl a-elems) (%slot-ptr 'l1_a sl a-elems) a-bytes)
+                                                      (.call L .tile-dma-copy d-b-l0b d-b-l1 (%slot-ptr 'l0b_buf sl b-elems) (%slot-ptr 'l1_b sl b-elems) b-bytes))
+                                                    (if (fx< (fx+ k 2) k-tiles)
+                                                      (list (.call L .pipe-flag-set 'PIPE_MTE1 'PIPE_MTE2 sl))
+                                                      '())
+                                                    (list
+                                                      (.call L .pipe-flag-set  'PIPE_MTE1 'PIPE_M sl)
+                                                      (.call L .pipe-flag-wait 'PIPE_MTE1 'PIPE_M sl))
+                                                    (if (and (fx= k 0) wait-fix-war?)
+                                                      (list (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_M 0))
+                                                      '())
+                                                    (list
+                                                      (.call L .cube-mmad-16x16 'l0c_acc (%slot-ptr 'l0a_buf sl a-elems) (%slot-ptr 'l0b_buf sl b-elems) tm tk tn (fx= k 0)))
+                                                    (if (fx< (fx+ k 2) k-tiles)
+                                                      (list (.call L .pipe-flag-set 'PIPE_M 'PIPE_MTE1 sl))
+                                                      '()))))
+                                           (lp (fx+ k 1) (cons (append pref-next consume) acc)))))))
+                              (append prologue steady))))
+                        (aic-drain
+                          (append
+                            (if wait-ws-war?
+                              (list (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_FIX 0))
+                              '())
+                            (if xcore-war-fid
+                              (list (.call L .cross-core-flag-wait 2 xcore-war-fid))
+                              '())
+                            (list
+                              (.call L .pipe-flag-set 'PIPE_M 'PIPE_FIX 0)
+                              (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
+                              (.call L .tile-dma-copy d-c-gm d-c-l0c out-ptr 'l0c_acc c-bytes))
+                            (if emit-fix-war?
+                              (list (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_M 0))
+                              '()))))
+                   (append kloop-body aic-drain)))))
         (cond
           (disagg?
+           ;; Theorem 12: 2-slot cross-core workspace ping-pong over `w = 0 .. waves - 1`.
+           ;; AIV releases `WS[ws_slot]` immediately after `AIV_MTE2` finishes copying it into UB;
+           ;; AIC waits for `WS[ws_slot]` immediately before `Fixpipe` writes it (zero WAR stall).
            (let* ((vec-op (or epilogue-vec 'silu))
-                  (aic-stmts (append aic-core (list (.call L .cross-core-flag-set 2 0))))
+                  (aic-stmts
+                    (let lp ((w 0) (acc '()))
+                      (if (fx>= w waves)
+                        (apply append (reverse acc))
+                        (let* ((ws-slot (fxmodulo w 2))
+                               (ws-ptr  (if (fx> waves 1)
+                                          (%slot-ptr ws-gm-sym ws-slot c-elems)
+                                          ws-gm-sym))
+                               (war-fid (and (fx>= w 2) (fx+ 2 ws-slot)))
+                               (body    (emit-aic-wave w ws-ptr (fx> w 0) (fx< (fx+ w 1) waves) #f war-fid))
+                               (raw-set (list (.call L .cross-core-flag-set 2 ws-slot))))
+                          (lp (fx+ w 1) (cons (append body raw-set) acc))))))
                   (aiv-stmts
-                    (list
-                      (.call L .cross-core-flag-wait 2 0)
-                      (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes)
-                      (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
-                      (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
-                      (.call L .tile-vec-map vec-op (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
-                      (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
-                      (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
-                      (.call L .tile-dma-copy d-c-gm d-c-ub c-out-sym 'ub_out c-bytes))))
+                    (let lp ((w 0) (acc '()))
+                      (if (fx>= w waves)
+                        (apply append (reverse acc))
+                        (let* ((ws-slot (fxmodulo w 2))
+                               (ws-ptr  (if (fx> waves 1)
+                                          (%slot-ptr ws-gm-sym ws-slot c-elems)
+                                          ws-gm-sym))
+                               (out-ptr (%ptr-at c-out-sym (fx* w c-elems)))
+                               (wave-aiv
+                                 (append
+                                   (list
+                                     (.call L .cross-core-flag-wait 2 ws-slot)
+                                     (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-ptr c-bytes)
+                                     (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
+                                     (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0))
+                                   (if (fx< (fx+ w 2) waves)
+                                     (list (.call L .cross-core-flag-set 2 (fx+ 2 ws-slot)))
+                                     '())
+                                   (list
+                                     (.call L .tile-vec-map vec-op (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
+                                     (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
+                                     (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+                                     (.call L .tile-dma-copy d-c-gm d-c-ub out-ptr 'ub_out c-bytes)))))
+                          (lp (fx+ w 1) (cons wave-aiv acc)))))))
              (list (.call L .aic-aiv-split aic-stmts aiv-stmts))))
           (epilogue-vec
-           ;; Fused single-core epilogue (zero CrossCore sync; 1x local vector pipe).
-           (append
-             aic-core
-             (list
-               (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_MTE2 0)
-               (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_MTE2 0)
-               (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes)
-               (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
-               (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
-               (.call L .tile-vec-map epilogue-vec (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
-               (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
-               (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
-               (.call L .tile-dma-copy d-c-gm d-c-ub c-out-sym 'ub_out c-bytes))))
-          (else aic-core)))
+           ;; Fused single-core multi-wave epilogue (zero CrossCore sync; 1x local vector pipe).
+           (let lp ((w 0) (acc '()))
+             (if (fx>= w waves)
+               (apply append (reverse acc))
+               (let* ((out-ptr (%ptr-at c-out-sym (fx* w c-elems)))
+                      (body    (emit-aic-wave w ws-gm-sym (fx> w 0) (fx< (fx+ w 1) waves) (fx> w 0) #f))
+                      (epi     (append
+                                 (list
+                                   (.call L .pipe-flag-set 'PIPE_FIX 'PIPE_MTE2 0)
+                                   (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_MTE2 0)
+                                   (.call L .tile-dma-copy d-c-ub d-c-gm 'ub_in ws-gm-sym c-bytes))
+                                 (if (fx< (fx+ w 1) waves)
+                                   (list (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_FIX 0))
+                                   '())
+                                 (list
+                                   (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_V 0)
+                                   (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
+                                   (.call L .tile-vec-map epilogue-vec (cons d-c-ub 'ub_out) (cons d-c-ub 'ub_in) c-elems)
+                                   (.call L .pipe-flag-set 'PIPE_V 'PIPE_MTE3 0)
+                                   (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+                                   (.call L .tile-dma-copy d-c-gm d-c-ub out-ptr 'ub_out c-bytes)))))
+                 (lp (fx+ w 1) (cons (append body epi) acc))))))
+          (else
+           ;; Pure Cube multi-wave without vector epilogue.
+           (let lp ((w 0) (acc '()))
+             (if (fx>= w waves)
+               (apply append (reverse acc))
+               (let* ((out-ptr (%ptr-at c-out-sym (fx* w c-elems)))
+                      (body    (emit-aic-wave w out-ptr (fx> w 0) (fx< (fx+ w 1) waves) #f #f)))
+                 (lp (fx+ w 1) (cons body acc))))))))
       ;; Portable GPU lowering (Metal / CUDA / ROCm / Vulkan): cooperative local SRAM (`db` slots).
       (let lp ((k 0) (acc '()))
         (if (fx>= k k-tiles)
@@ -222,7 +295,7 @@
             (lp (fx+ k 1) (cons step acc))))))))
 
 ;; Emit a complete compilable `c-node`-ready kernel AST with typed SRAM pool arrays
-;; and the Lean-4-certified K-loop body (`double-buffer` in {1, 2}).
+;; and the Lean-4-certified K-loop body (`double-buffer` in {1, 2}, `wave-tiles` in [1, 16]).
 (def (emit-npu-pingpong-gemm-kernel-ast
        L
        (kname : :symbol)
@@ -232,8 +305,9 @@
        (tk : :fixnum)
        epilogue-vec:   (epilogue-vec #f)
        double-buffer:  (db 2)
+       wave-tiles:     (waves 1)
        disaggregated?: (disagg? #t))
-  (%check-kloop-dims! k-tiles tm tn tk db)
+  (%check-kloop-dims! k-tiles tm tn tk db waves)
   (let* ((a-elems (fx* tm tk))
          (b-elems (fx* tn tk))
          (c-elems (fx* tm tn))
@@ -261,6 +335,7 @@
                   L k-tiles tm tn tk
                   epilogue-vec: epilogue-vec
                   double-buffer: db
+                  wave-tiles: waves
                   disaggregated?: disagg?)))
     (if (%npu-bulk-lowering? L)
       (.call L .kernel-npu-bulk kname args (append decls stmts))

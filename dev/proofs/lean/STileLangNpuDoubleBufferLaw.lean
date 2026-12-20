@@ -358,4 +358,236 @@ theorem pareto_sram_overlap_phase_boundary
   · intro h1fit h2ov
     exact ⟨by omega, h1fit⟩
 
+-- ============================================================================
+-- Section 4: Theorems 12 & 13 — Multi-Wave (`W >= 1`) Cross-Core 1 AIC : 2 AIV
+-- Workspace Ping-Pong Safety & Exact Wave-Count Amdahl Crossover Phase Boundary
+-- ============================================================================
+
+/-- Finite 6-bit operational state for 2-slot cross-core workspace ping-pong:
+    - `raw0`, `raw1`: AIC -> AIV RAW flags (`CrossCoreSetFlag/WaitFlag(2, 0|1)`)
+    - `war0`, `war1`: AIV -> AIC WAR flags (`CrossCoreSetFlag/WaitFlag(2, 2|3)`)
+    - `ws0`,  `ws1`:  workspace slot liveness (`true` while AIC has written data
+                      that AIV has not yet finished consuming). Writing a slot
+                      while `ws = true` models a workspace WAR clobber fault. -/
+structure XCoreState where
+  raw0 : Bool
+  raw1 : Bool
+  war0 : Bool
+  war1 : Bool
+  ws0  : Bool
+  ws1  : Bool
+  deriving DecidableEq
+
+def emptyXCoreState : XCoreState :=
+  { raw0 := false, raw1 := false, war0 := false, war1 := false, ws0 := false, ws1 := false }
+
+def getRaw (st : XCoreState) (s : Bool) : Bool := if s then st.raw1 else st.raw0
+def getWar (st : XCoreState) (s : Bool) : Bool := if s then st.war1 else st.war0
+def getWs  (st : XCoreState) (s : Bool) : Bool := if s then st.ws1  else st.ws0
+
+def setRaw (st : XCoreState) (s v : Bool) : XCoreState :=
+  if s then { st with raw1 := v } else { st with raw0 := v }
+
+def setWar (st : XCoreState) (s v : Bool) : XCoreState :=
+  if s then { st with war1 := v } else { st with war0 := v }
+
+def setWs (st : XCoreState) (s v : Bool) : XCoreState :=
+  if s then { st with ws1 := v } else { st with ws0 := v }
+
+inductive XCoreAction where
+  | aicWaitWar        (slot : Bool)
+  | aicWriteAndSetRaw (slot : Bool)
+  | aivWaitRawAndRead (slot : Bool) (emitWar : Bool)
+  deriving DecidableEq
+
+/-- Operational semantics for cross-core workspace ping-pong.
+    Returns `none` on ANY of:
+      1. Unmatched `CrossCoreWaitFlag` (deadlock),
+      2. Re-entrant `CrossCoreSetFlag` on an already-pending flag slot,
+      3. Workspace WAR clobber (AIC writes `WS[slot]` while `ws[slot] = true`). -/
+def stepXCore (st : XCoreState) : XCoreAction → Option XCoreState
+  | .aicWaitWar s =>
+      if getWar st s then some (setWar st s false) else none
+  | .aicWriteAndSetRaw s =>
+      if !getWs st s && !getRaw st s then
+        some (setRaw (setWs st s true) s true)
+      else
+        none
+  | .aivWaitRawAndRead s emitWar =>
+      if getRaw st s && getWs st s then
+        let st1 := setWs (setRaw st s false) s false
+        if emitWar then
+          if !getWar st1 s then some (setWar st1 s true) else none
+        else
+          some st1
+      else
+        none
+
+def runXCore (st : XCoreState) : List XCoreAction → Option XCoreState
+  | []      => some st
+  | a :: as =>
+      match stepXCore st a with
+      | none     => none
+      | some st' => runXCore st' as
+
+private theorem runXCore_append (st : XCoreState) (xs ys : List XCoreAction) :
+    runXCore st (xs ++ ys) =
+      match runXCore st xs with
+      | none     => none
+      | some st' => runXCore st' ys := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons a as ih =>
+      simp only [List.cons_append, runXCore]
+      cases stepXCore st a with
+      | none     => rfl
+      | some st' => exact ih st'
+
+private def optXAct (b : Bool) (a : XCoreAction) : List XCoreAction :=
+  if b then [a] else []
+
+/-- Single pipelined wave step `w` in a `W`-wave 2-slot cross-core schedule:
+    AIC overlaps wave `w + 1` in opposite slot `!(slotOf w)` (waiting on its
+    WAR flag once `w + 1 >= 2`) while AIV consumes wave `w` from `slotOf w`
+    and emits its WAR release flag iff `w + 2 < W`. -/
+def xcoreWaveActions (W w : Nat) : List XCoreAction :=
+  let sCur  := slotOf w
+  let sNext := !sCur
+  let aicNext :=
+    if w + 1 < W then
+      optXAct (decide (2 ≤ w + 1)) (.aicWaitWar sNext) ++ [.aicWriteAndSetRaw sNext]
+    else
+      []
+  aicNext ++ [.aivWaitRawAndRead sCur (decide (w + 2 < W))]
+
+def xcoreLoopFrom (W w : Nat) : Nat → List XCoreAction
+  | 0     => []
+  | r + 1 => xcoreWaveActions W w ++ xcoreLoopFrom W (w + 1) r
+
+def multiWaveXCoreSchedule (W : Nat) : List XCoreAction :=
+  [.aicWriteAndSetRaw false] ++ xcoreLoopFrom W 0 W
+
+private def xcoreEntryState (W w : Nat) : XCoreState :=
+  let s := slotOf w
+  let warPrev := decide (1 ≤ w ∧ w + 1 < W)
+  { raw0 := !s,
+    raw1 := s,
+    war0 := if s then warPrev else false,
+    war1 := if s then false else warPrev,
+    ws0  := !s,
+    ws1  := s }
+
+private theorem xcoreWave_step_next (W w : Nat) (hlt : w + 1 < W) :
+    runXCore (xcoreEntryState W w) (xcoreWaveActions W w) =
+      some (xcoreEntryState W (w + 1)) := by
+  have h1 : decide (1 ≤ w ∧ w + 1 < W) = decide (1 ≤ w) := by
+    simp [hlt]
+  have h2 : decide (2 ≤ w + 1) = decide (1 ≤ w) := by
+    cases h : decide (1 ≤ w) <;> simp_all <;> omega
+  have h3 : decide (1 ≤ w + 1 ∧ w + 1 + 1 < W) = decide (w + 2 < W) := by
+    simp
+  unfold xcoreWaveActions xcoreEntryState optXAct
+  rw [slotOf_succ, h1, h2, h3]
+  simp only [hlt, ↓reduceIte]
+  cases slotOf w <;> cases decide (1 ≤ w) <;> cases decide (w + 2 < W) <;> rfl
+
+private theorem xcoreWave_step_last (W w : Nat) (hlast : w + 1 = W) :
+    runXCore (xcoreEntryState W w) (xcoreWaveActions W w) = some emptyXCoreState := by
+  have hnot1 : ¬ (w + 1 < W) := by omega
+  have hnot2 : decide (w + 2 < W) = false := by
+    simp [show ¬ (w + 2 < W) by omega]
+  have hnotPrev : decide (1 ≤ w ∧ w + 1 < W) = false := by
+    simp [hnot1]
+  unfold xcoreWaveActions xcoreEntryState
+  rw [hnot2, hnotPrev]
+  simp only [hnot1, ↓reduceIte]
+  cases slotOf w <;> rfl
+
+private theorem xcoreLoopFrom_sound (W : Nat) :
+    ∀ rem w, w + rem = W → rem ≥ 1 →
+      runXCore (xcoreEntryState W w) (xcoreLoopFrom W w rem) = some emptyXCoreState := by
+  intro rem
+  induction rem with
+  | zero => intro _ _ h; omega
+  | succ r ih =>
+      intro w hw _
+      unfold xcoreLoopFrom
+      cases r with
+      | zero =>
+          rw [runXCore_append, xcoreWave_step_last W w (by omega)]
+          rfl
+      | succ r' =>
+          rw [runXCore_append, xcoreWave_step_next W w (by omega)]
+          exact ih (w + 1) (by omega) (by omega)
+
+/-- Theorem 12 (Multi-Wave `1 AIC : 2 AIV` Workspace Ping-Pong Safety):
+    For EVERY wave count `W >= 1`, the 2-slot cross-core workspace ping-pong
+    schedule (`raw` flags `0/1` AIC->AIV, `war` flags `2/3` AIV->AIC) starts
+    and terminates in `emptyXCoreState` with zero unmatched cross-core waits,
+    zero flag re-entrancy, zero leaked flags, and zero workspace WAR clobber
+    while AIV is reading. -/
+theorem multi_wave_cross_core_pingpong_zero_deadlock_zero_war_clobber
+    (W : Nat) (hW : W ≥ 1) :
+    runXCore emptyXCoreState (multiWaveXCoreSchedule W) = some emptyXCoreState := by
+  unfold multiWaveXCoreSchedule
+  rw [runXCore_append]
+  have hpro : runXCore emptyXCoreState [.aicWriteAndSetRaw false] = some (xcoreEntryState W 0) := rfl
+  rw [hpro]
+  exact xcoreLoopFrom_sound W W 0 (by omega) hW
+
+/-- Multi-wave makespan of fused single-core execution over `W >= 1` output tile waves. -/
+def fusedMultiWaveMakespan (W tAic tVecFused : Nat) : Nat :=
+  W * (tAic + tVecFused)
+
+/-- Multi-wave pipelined makespan of `1 AIC : 2 AIV` 2-slot workspace ping-pong
+    over `W >= 1` output tile waves: steady-state wave step is `max tAic tVecDisagg`
+    plus one initial/drain latency `tSync + tVecDisagg`. -/
+def disaggPipelinedMakespan (W tAic tVecDisagg tSync : Nat) : Nat :=
+  (W - 1) * max tAic tVecDisagg + tAic + tSync + tVecDisagg
+
+/-- Theorem 13a (Multi-Wave `1 AIC : 2 AIV` Strict Pipelined Dominance):
+    In the AIC-dominant pipelined regime (`tVecDisagg <= tAic`), whenever total
+    fused vector epilogue work across `W >= 1` waves exceeds one cross-core handoff
+    plus one disaggregated epilogue drain (`tSync + tVecDisagg < W * tVecFused`),
+    multi-wave `1 AIC : 2 AIV` workspace ping-pong STRICTLY beats fused execution. -/
+theorem multi_wave_disaggregation_strictly_dominates_fused
+    (W tAic tVecFused tVecDisagg tSync : Nat)
+    (hW : W ≥ 1) (hHide : tVecDisagg ≤ tAic)
+    (hGain : tSync + tVecDisagg < W * tVecFused) :
+    disaggPipelinedMakespan W tAic tVecDisagg tSync <
+    fusedMultiWaveMakespan W tAic tVecFused := by
+  unfold disaggPipelinedMakespan fusedMultiWaveMakespan
+  have hmax : max tAic tVecDisagg = tAic := Nat.max_eq_left hHide
+  rw [hmax]
+  have hWmul : (W - 1) * tAic + tAic = W * tAic := by
+    cases W with
+    | zero => omega
+    | succ k => simp [Nat.succ_mul]
+  have hDist : W * (tAic + tVecFused) = W * tAic + W * tVecFused := Nat.mul_add W tAic tVecFused
+  omega
+
+/-- Theorem 13b (Exact Wave-Count Amdahl Crossover Phase Boundary):
+    1. Single-wave regime (`W = 1`): whenever `tVecFused <= tSync + tVecDisagg`,
+       fused execution is at least as fast as disaggregated execution (cross-core
+       handoff is unamortized).
+    2. Multi-wave regime (`W >= 2`): whenever `tVecDisagg <= tAic` and
+       `tSync + tVecDisagg < W * tVecFused`, `1 AIC : 2 AIV` multi-wave ping-pong
+       strictly dominates fused execution. -/
+theorem amdahl_wave_count_phase_boundary
+    (W tAic tVecFused tVecDisagg tSync : Nat) :
+    (tVecFused ≤ tSync + tVecDisagg →
+      fusedMultiWaveMakespan 1 tAic tVecFused ≤
+      disaggPipelinedMakespan 1 tAic tVecDisagg tSync) ∧
+    (W ≥ 2 → tVecDisagg ≤ tAic → tSync + tVecDisagg < W * tVecFused →
+      disaggPipelinedMakespan W tAic tVecDisagg tSync <
+      fusedMultiWaveMakespan W tAic tVecFused) := by
+  constructor
+  · intro h1
+    unfold fusedMultiWaveMakespan disaggPipelinedMakespan
+    simp only [Nat.sub_self, Nat.zero_mul, Nat.zero_add, Nat.one_mul]
+    omega
+  · intro hW hHide hGain
+    exact multi_wave_disaggregation_strictly_dominates_fused
+            W tAic tVecFused tVecDisagg tSync (by omega) hHide hGain
+
 end Kontinuum.STileLang.NpuDoubleBufferLaw

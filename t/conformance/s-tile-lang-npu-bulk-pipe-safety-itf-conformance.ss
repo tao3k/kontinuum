@@ -33,13 +33,14 @@
                   (ko   (jref st "kOrderFault"))
                   (pu   (jref st "paretoUnsafeWinner"))
                   (wc   (jref st "warClobberFault"))
+                  (wsw  (jref st "wsWarClobberFault"))
                   (aic  (itf-int (jref st "aicCrossSent")))
                   (aiv  (itf-int (jref st "aivCrossWaited")))
                   (l0a  (itf-int (jref st "l0aUsedBytes")))
                   (ub   (itf-int (jref st "ubUsedBytes")))
                   (db   (itf-int (jref st "doubleBuffer")))
                   (kacc (itf-int (jref st "kAccumCount"))))
-              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t) (eq? pu #t) (eq? wc #t))
+              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t) (eq? pu #t) (eq? wc #t) (eq? wsw #t))
                 (error "ITF state violates NPU bulk-pipe safety fault flags" st))
               (unless (and (fx>= aiv 0) (fx<= aiv aic)
                            (fx= kacc aic)
@@ -79,13 +80,22 @@
                    (rep    (.call STileLang. .audit-sram-pools ov-cst double-buffer: 2)))
               (when (npu-sram-pool-report-admitted? rep)
                 (error "attack succeeded: L0A double-buffer overflow admitted")))
-            ;; 4. Orphaned CrossCoreWaitFlag without CrossCoreSetFlag MUST fail pipe audit.
+            ;; 4. Orphaned CrossCoreWaitFlag and mismatched per-flag-ID cross-core counts MUST fail pipe audit.
             (let* ((bad-xc-ast
                      (.call L .kernel-npu-bulk 'bad_xc '()
                        (list (.call L .cross-core-flag-wait 2 0))))
-                   (bad-xc-cst (.call STileLang. .lower-cst "ascend" bad-xc-ast)))
+                   (bad-xc-cst (.call STileLang. .lower-cst "ascend" bad-xc-ast))
+                   (bad-cnt-ast
+                     (.call L .kernel-npu-bulk 'bad_xc_cnt '()
+                       (list (.call L .aic-aiv-split
+                               (list (.call L .cross-core-flag-set 2 0)
+                                     (.call L .cross-core-flag-set 2 0))
+                               (list (.call L .cross-core-flag-wait 2 0))))))
+                   (bad-cnt-cst (.call STileLang. .lower-cst "ascend" bad-cnt-ast)))
               (when (.call STileLang. .audit-npu-pipe? bad-xc-cst)
-                (error "attack succeeded: orphaned CrossCoreWaitFlag admitted")))
+                (error "attack succeeded: orphaned CrossCoreWaitFlag admitted"))
+              (when (.call STileLang. .audit-npu-pipe? bad-cnt-cst)
+                (error "attack succeeded: mismatched multi-wave CrossCoreSetFlag count admitted")))
             (emit-refute-probe! "backward-refute"
               "s-tile-lang-npu-bulk-pipe-safety:attack:illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")
             (displayln "CONFORMANCE-ATTACK-REJECTED illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")
@@ -160,7 +170,18 @@
                 (unless (<= (.@ w wave-total-us) (.@ c wave-total-us))
                   (error "Pareto auto-tuner violated Theorem 7b makespan dominance" sku))))
             (.@ tun candidates))))
-      '(ascend-910b ascend-910c tpu-v5e xdna2)))
+      '(ascend-910b ascend-910c tpu-v5e xdna2))
+    ;; 4. Multi-wave `1 AIC : 2 AIV` workspace ping-pong (Theorems 12 & 13a):
+    ;;    On Ascend 910B (`256x256x256`, W=8), disaggregated strictly beats fused!
+    (let* ((mw-tun (.call STileLang. .auto-tune-npu
+                     (hash ("npu_profile" "ascend-910b")
+                           ("m_dim" 256) ("n_dim" 256) ("k_dim" 256)
+                           ("epilogue_vec" "silu")
+                           ("candidate_tiles" '((64 128 64))))))
+           (mw-w   (.@ mw-tun winner))
+           (mw-ax  (.@ mw-tun amdahl-crossover)))
+      (unless (and (.@ mw-tun admitted?) (.@ mw-w disaggregated?) (.@ mw-ax disaggregation-wins?))
+        (error "Multi-wave 1 AIC:2 AIV workspace ping-pong failed Theorem 13a crossover" mw-tun))))
   (emit-refute-probe! "boundary" "s-tile-lang-npu-bulk-pipe-safety:pingpong-kloop-multi-sku-pareto-and-cst-gantt-bounds"))
 
 (def (check-concurrency-probe!)

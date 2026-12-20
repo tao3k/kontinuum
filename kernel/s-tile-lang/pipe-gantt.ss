@@ -29,13 +29,14 @@
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/npu-audit
-        "npu-physics.ss")
+        "npu-physics.ss"
+        "pipe-dag.ss")
 
 (export
   (import: "npu-physics.ss")
+  (import: "pipe-dag.ss")
   NpuGanttEventContract
   NpuPipeGanttReceiptContract
-  extract-c-tree-npu-event-dag
   simulate-npu-5pipe-gantt
   simulate-c-tree-npu-5pipe-gantt
   analyze-cst-npu-bottleneck
@@ -307,253 +308,8 @@
                         timeline-events: (reverse events))))))))))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. Static CST-to-Gantt Exact Event-Graph Extractor
-;;    Directly extracts hardware ops + directed SetFlag/WaitFlag/CrossCore/PIPE_ALL
-;;    edges from any compiled `c-node` CST and simulates exact critical-path timing.
+;; 4. Static CST-to-Gantt Exact Event-Graph Simulation (delegated to `pipe-dag.ss`)
 ;; ---------------------------------------------------------------------------
-
-(def (%cst-first-child cs fname)
-  (let ((f (c-find-field cs fname)))
-    (and f (pair? (c-field-children f)) (car (c-field-children f)))))
-
-(def (%cst-callee node)
-  (and (c-node-of? node 'CallExpr)
-       (let ((c0 (%cst-first-child (c-node-children node) 'callee)))
-         (cond ((c-node-of? c0 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children c0) 'name)))
-               ((c-tok? c0) (string->symbol (c-tok-lexeme c0)))
-               (else #f)))))
-
-(def (%cst-args node)
-  (if (c-node-of? node 'CallExpr)
-    (let lp ((cs (c-node-children node)) (acc '()))
-      (cond ((null? cs) (reverse acc))
-            ((and (c-field-of? (car cs) 'argument) (pair? (c-field-children (car cs))))
-             (lp (cdr cs) (cons (car (c-field-children (car cs))) acc)))
-            (else (lp (cdr cs) acc))))
-    '()))
-
-(def (%cst-arg-sym n)
-  (cond ((c-node-of? n 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children n) 'name)))
-        ((c-node-of? n 'GroupedExpr)
-         (let ((x (%cst-first-child (c-node-children n) 'expr))) (and x (%cst-arg-sym x))))
-        ((c-tok? n) (string->symbol (c-tok-lexeme n)))
-        (else #f)))
-
-(def (%cst-parse-uint s)
-  (let ((n (string-length s)))
-    (let lp ((i 0) (acc 0))
-      (if (fx>= i n)
-        acc
-        (let ((cp (char->integer (string-ref s i))))
-          (if (and (fx>= cp 48) (fx<= cp 57))
-            (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- cp 48)))
-            acc))))))
-
-(def (%cst-arg-int n default)
-  (cond ((c-node-of? n 'NumberExpr)
-         (let ((lx (c-field-first-lex (c-find-field (c-node-children n) 'value))))
-           (if lx (%cst-parse-uint lx) default)))
-        ((c-node-of? n 'GroupedExpr)
-         (let ((x (%cst-first-child (c-node-children n) 'expr))) (if x (%cst-arg-int x default) default)))
-        (else default)))
-
-(def (%pipe-sym->track s)
-  (case s
-    ((PIPE_MTE2) 'MTE2)
-    ((PIPE_MTE1) 'MTE1)
-    ((PIPE_M)    'Cube)
-    ((PIPE_V)    'Vector)
-    ((PIPE_MTE3 PIPE_FIX) 'MTE3)
-    (else #f)))
-
-(def (%sym-has-prefix? sym (pfx : :string)) => :boolean
-  (if (not (symbol? sym))
-    #f
-    (let ((s (symbol->string sym)) (n (string-length pfx)))
-      (and (fx>= (string-length s) n) (string=? (substring s 0 n) pfx)))))
-
-(def (%cst-vec-op? callee) => :boolean
-  (if (memq callee '(Add Sub Mul Div Exp Silu ReduceMax ReduceSum ShiftRight BitwiseAnd Cast
-                     kont_npu_vec_add kont_npu_vec_mul kont_npu_vec_exp kont_npu_vec_silu
-                     kont_npu_vec_reduce_max kont_npu_vec_reduce_sum))
-    #t #f))
-
-;; Walk a compiled `c-node` CST and extract an ordered list of NPU hardware DAG events:
-;;   (op 'MTE2 bytes) | (op 'MTE1 bytes) | (op 'Cube flops) | (op 'Vector elems) | (op 'MTE3 bytes)
-;;   (set-flag src-track dst-track ev) | (wait-flag src-track dst-track ev)
-;;   (cross-set flag-id) | (cross-wait flag-id) | (pipe-all)
-(def (extract-c-tree-npu-event-dag (unit : c-node)) => :list
-  (let ((acc '()))
-    (def (emit! ev) (set! acc (cons ev acc)))
-    (def (walk x)
-      (cond
-        ((c-node-of? x 'CallExpr)
-         (let ((callee (%cst-callee x))
-               (args   (%cst-args x)))
-           (cond
-             ((and (eq? callee 'SetFlag) (fx>= (length args) 3))
-              (let ((st (%pipe-sym->track (%cst-arg-sym (car args))))
-                    (dt (%pipe-sym->track (%cst-arg-sym (cadr args))))
-                    (ev (%cst-arg-int (caddr args) 0)))
-                (when (and st dt) (emit! (list 'set-flag st dt ev)))))
-             ((and (eq? callee 'WaitFlag) (fx>= (length args) 3))
-              (let ((st (%pipe-sym->track (%cst-arg-sym (car args))))
-                    (dt (%pipe-sym->track (%cst-arg-sym (cadr args))))
-                    (ev (%cst-arg-int (caddr args) 0)))
-                (when (and st dt) (emit! (list 'wait-flag st dt ev)))))
-             ((and (eq? callee 'CrossCoreSetFlag) (fx>= (length args) 2))
-              (emit! (list 'cross-set (%cst-arg-int (cadr args) 0))))
-             ((and (eq? callee 'CrossCoreWaitFlag) (fx>= (length args) 2))
-              (emit! (list 'cross-wait (%cst-arg-int (cadr args) 0))))
-             ((and (eq? callee 'pipe_barrier) (pair? args) (eq? (%cst-arg-sym (car args)) 'PIPE_ALL))
-              (emit! '(pipe-all)))
-             ((and (memq callee '(DataCopyPad DataCopy)) (fx>= (length args) 3))
-              (let* ((src-s (%cst-arg-sym (cadr args)))
-                     (bytes (fxmax 32 (%cst-arg-int (caddr args) 4096)))
-                     (trk   (if (%sym-has-prefix? src-s "ub_") 'MTE3 'MTE2)))
-                (emit! (list 'op trk bytes))))
-             ((and (eq? callee 'LoadData2D) (fx>= (length args) 3))
-              (emit! (list 'op 'MTE1 (fxmax 32 (%cst-arg-int (caddr args) 4096)))))
-             ((and (eq? callee 'Mmad) (fx>= (length args) 6))
-              (let ((m (fxmax 16 (%cst-arg-int (list-ref args 3) 64)))
-                    (k (fxmax 16 (%cst-arg-int (list-ref args 4) 64)))
-                    (n (fxmax 16 (%cst-arg-int (list-ref args 5) 64))))
-                (emit! (list 'op 'Cube (fx* 2 (fx* m (fx* k n)))))))
-             ((and (eq? callee 'Fixpipe) (fx>= (length args) 3))
-              (emit! (list 'op 'MTE3 (fxmax 32 (%cst-arg-int (caddr args) 4096)))))
-             ((%cst-vec-op? callee)
-              (let ((cnt (if (fx>= (length args) 3) (fxmax 16 (%cst-arg-int (caddr args) 1024)) 1024)))
-                (emit! (list 'op 'Vector cnt)))))
-           (for-each walk (c-node-children x))))
-        ((c-node? x)  (for-each walk (c-node-children x)))
-        ((c-field? x) (for-each walk (c-field-children x)))))
-    (walk unit)
-    (reverse acc)))
-
-(def (%simulate-extracted-cst-dag dag physics (db : :fixnum) (hw-alist : :list))
-  (let* ((prof-id  (if (.has? physics profile-id) (.@ physics profile-id) 'ascend-910b))
-         (hbm-bw   (flmax 10.0  (exact->inexact (.@ physics hbm-bw-gbps))))
-         (l1-bw    (flmax 50.0  (exact->inexact (.@ physics l1-bw-gbps))))
-         (ub-bw    (flmax 50.0  (exact->inexact (.@ physics ub-bw-gbps))))
-         (cube-tf  (flmax 1.0   (exact->inexact (.@ physics cube-tflops))))
-         (vec-tf   (flmax 0.5   (exact->inexact (.@ physics vec-tflops))))
-         (aiv-cnt  (exact->inexact (fxmax 1 (.@ physics aic-to-aiv-ratio))))
-         (dag-has-xc?
-           (let lp ((xs dag))
-             (and (pair? xs) (or (memq (caar xs) '(cross-set cross-wait)) (lp (cdr xs))))))
-         (aiv-eff  (if dag-has-xc? aiv-cnt 1.0))
-         (flag-us  (exact->inexact (.@ physics flag-sync-us)))
-         (xc-us    (exact->inexact (.@ physics cross-core-sync-us)))
-         (pall-us  (exact->inexact (.@ physics pipe-all-drain-us)))
-         (free-t   (make-hash-table-eq))
-         (wait-t   (make-hash-table-eq))
-         (busy-t   (make-hash-table-eq))
-         (flag-t   (make-hash-table))
-         (cross-t  (make-hash-table))
-         (events   '())
-         (bubble-sum 0.0)
-         (has-pall? #f)
-         (has-xc?   #f)
-         (seq-idx   0))
-    (for-each (lambda (p)
-                (hash-put! free-t p 0.0)
-                (hash-put! wait-t p 0.0)
-                (hash-put! busy-t p 0.0))
-              '(MTE2 MTE1 Cube Vector MTE3))
-    (def (op-dur trk mag)
-      (case trk
-        ((MTE2)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
-        ((MTE1)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* l1-bw  1000.0))))
-        ((Cube)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* cube-tf 1.0e6))))
-        ((Vector) (flmax 0.005 (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
-                                      (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
-        ((MTE3)   (flmax 0.005 (fl/ (exact->inexact mag) (fl* hbm-bw 1000.0))))
-        (else 0.005)))
-    (def (max-all-free)
-      (let lp ((ps '(MTE2 MTE1 Cube Vector MTE3)) (m 0.0))
-        (if (null? ps) m (lp (cdr ps) (flmax m (hash-ref free-t (car ps) 0.0))))))
-    (for-each
-      (lambda (item)
-        (case (car item)
-          ((op)
-           (let* ((trk (cadr item))
-                  (mag (caddr item))
-                  (pf  (hash-ref free-t trk 0.0))
-                  (dr  (hash-ref wait-t trk 0.0))
-                  (st  (flmax pf dr))
-                  (dur (op-dur trk mag))
-                  (en  (fl+ st dur))
-                  (bub (flmax 0.0 (fl- st pf))))
-             (hash-put! free-t trk en)
-             (hash-put! busy-t trk (fl+ (hash-ref busy-t trk 0.0) dur))
-             (set! bubble-sum (fl+ bubble-sum bub))
-             (set! events (cons (.o iter: seq-idx slot: (fxmodulo seq-idx db) pipe: trk
-                                    start-us: (%round-3 st)
-                                    end-us:   (%round-3 en)
-                                    wait-bubble-us: (%round-3 bub))
-                                events))
-             (set! seq-idx (fx+ seq-idx 1))))
-          ((set-flag)
-           (let* ((st (cadr item)) (dt (caddr item)) (ev (cadddr item))
-                  (k  (list st dt ev))
-                  (t  (fl+ (hash-ref free-t st 0.0) flag-us)))
-             (hash-put! flag-t k t)))
-          ((wait-flag)
-           (let* ((st (cadr item)) (dt (caddr item)) (ev (cadddr item))
-                  (k  (list st dt ev))
-                  (t  (hash-ref flag-t k 0.0)))
-             (hash-put! wait-t dt (flmax (hash-ref wait-t dt 0.0) t))))
-          ((cross-set)
-           (set! has-xc? #t)
-           (let* ((fid (cadr item))
-                  (t   (fl+ (flmax (hash-ref free-t 'Cube 0.0) (hash-ref free-t 'MTE3 0.0)) xc-us)))
-             (hash-put! cross-t fid t)))
-          ((cross-wait)
-           (set! has-xc? #t)
-           (let* ((fid (cadr item))
-                  (t   (hash-ref cross-t fid 0.0)))
-             (for-each (lambda (p) (hash-put! wait-t p (flmax (hash-ref wait-t p 0.0) t)))
-                       '(MTE2 Vector MTE3))))
-          ((pipe-all)
-           (set! has-pall? #t)
-           (let ((t (fl+ (max-all-free) pall-us)))
-             (for-each (lambda (p) (hash-put! wait-t p (flmax (hash-ref wait-t p 0.0) t)))
-                       '(MTE2 MTE1 Cube Vector MTE3))))))
-      dag)
-    (let* ((tot-u    (flmax 0.001 (max-all-free)))
-           (b-mte2   (hash-ref busy-t 'MTE2   0.0))
-           (b-mte1   (hash-ref busy-t 'MTE1   0.0))
-           (b-cube   (hash-ref busy-t 'Cube   0.0))
-           (b-vec    (hash-ref busy-t 'Vector 0.0))
-           (b-mte3   (hash-ref busy-t 'MTE3   0.0))
-           (serial-u (fl+ b-mte2 (fl+ b-mte1 (fl+ b-cube (fl+ b-vec b-mte3)))))
-           (ov-pct   (%round-3 (flmin 100.0 (flmax 0.0 (fl* 100.0 (fl/ (fl- serial-u tot-u)
-                                                                       (flmax 0.001 serial-u)))))))
-           (aic-busy (fl+ b-mte1 b-cube))
-           (aiv-busy (fl+ b-vec  b-mte3))
-           (bal-rat  (%round-3 (fl/ (flmin aic-busy aiv-busy) (flmax 0.001 (flmax aic-busy aiv-busy)))))
-           (u-pct    (lambda (b) (%round-3 (flmin 100.0 (fl* 100.0 (fl/ b tot-u))))))
-           (smode    (cond (has-pall? 'pipe-all-barrier)
-                           (has-xc?   'aic-aiv-workspace-pingpong)
-                           (else      'directed-pingpong))))
-      (.o admitted?: #t
-          reason: 'admitted
-          profile-id: prof-id
-          iterations: (fxmax 1 seq-idx)
-          double-buffer: db
-          sync-mode: smode
-          total-us: (%round-3 tot-u)
-          exposed-wait-bubble-us: (%round-3 bubble-sum)
-          overlap-efficiency-pct: ov-pct
-          aic-aiv-load-balance-ratio: bal-rat
-          pipe-utilizations: (list (cons 'MTE2   (u-pct b-mte2))
-                                   (cons 'MTE1   (u-pct b-mte1))
-                                   (cons 'Cube   (u-pct b-cube))
-                                   (cons 'Vector (u-pct b-vec))
-                                   (cons 'MTE3   (u-pct b-mte3)))
-          sram-high-water-bytes: hw-alist
-          sram-overflow-pools: '()
-          timeline-events: (reverse events)))))
 
 ;; Derive a 5-pipe Gantt trace directly from any compiled S-Tile-Lang `c-node` CST!
 ;; Uses exact CST event-DAG extraction whenever the CST contains native NPU pipe ops,
@@ -587,7 +343,7 @@
               (has-op? (let lp ((xs dag))
                          (and (pair? xs) (or (eq? (caar xs) 'op) (lp (cdr xs)))))))
          (if has-op?
-           (%simulate-extracted-cst-dag dag physics db (npu-sram-pool-report-pool-usage-bytes pool-rep))
+           (simulate-extracted-cst-dag dag physics db (npu-sram-pool-report-pool-usage-bytes pool-rep))
            (simulate-npu-5pipe-gantt
              (hash ("iterations" iters)
                    ("double_buffer" db)

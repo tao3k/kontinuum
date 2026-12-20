@@ -82,43 +82,48 @@
        (db0 : :fixnum) (disagg0? : :boolean)
        (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
        (qdt : :symbol) epilogue-vec physics)
-  (let* ((full-k   (fxmax 1 (%ceil-div k0 tk0)))
-         (kt0      (fxmin 16 full-k))
-         (k-scale  (fl/ (exact->inexact full-k) (exact->inexact kt0)))
-         (grid-cnt (fx* (%ceil-div m0 tm0) (%ceil-div n0 tn0)))
-         (ast      (emit-npu-pingpong-gemm-kernel-ast
-                     AscendPipeTileLowering. 'kont_npu_pareto_cand
-                     kt0 tm0 tn0 tk0
-                     epilogue-vec: epilogue-vec
-                     double-buffer: db0
-                     disaggregated?: disagg0?))
-         (cst      (tile-kernel-ast->c-tree "ascend" ast))
-         (ulp-ok?  (c-tree-audit-0ulp-clean? cst))
-         (pipe-ok? (c-tree-audit-npu-pipe-deadlock-free? cst forbid-pipe-all?: #t))
-         (pool-rep (c-tree-audit-sram-pools cst
-                     pool-budgets: (.@ physics sram-pools-bytes)
-                     double-buffer: db0))
-         (sram-ok? (npu-sram-pool-report-admitted? pool-rep))
-         (gantt    (simulate-c-tree-npu-5pipe-gantt cst
-                     iterations: kt0 double-buffer: db0
-                     tile-m: tm0 tile-n: tn0 tile-k: tk0
-                     quant-dtype: qdt physics: physics))
-         (bneck    (analyze-cst-npu-bottleneck gantt))
-         (adm?     (and ulp-ok? pipe-ok? sram-ok? (.@ gantt admitted?)))
-         (tile-us  (exact->inexact (.@ gantt total-us)))
-         (wave-us  (if adm?
-                     (%round-3 (fl* (exact->inexact grid-cnt) (fl* k-scale tile-us)))
-                     0.0))
-         (why      (cond
-                     (adm? 'admitted)
-                     ((not sram-ok?) 'npu-sram-pool-overflow)
-                     ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
-                     ((not ulp-ok?)  'ulp-safety-violation)
-                     (else (.@ gantt reason)))))
+  (let* ((full-k     (fxmax 1 (%ceil-div k0 tk0)))
+         (kt0        (fxmin 16 full-k))
+         (k-scale    (fl/ (exact->inexact full-k) (exact->inexact kt0)))
+         (grid-cnt   (fx* (%ceil-div m0 tm0) (%ceil-div n0 tn0)))
+         (sim-w      (fxmin 8 grid-cnt))
+         (wave-scale (fl/ (exact->inexact grid-cnt) (exact->inexact sim-w)))
+         (ast        (emit-npu-pingpong-gemm-kernel-ast
+                       AscendPipeTileLowering. 'kont_npu_pareto_cand
+                       kt0 tm0 tn0 tk0
+                       epilogue-vec: epilogue-vec
+                       double-buffer: db0
+                       wave-tiles: sim-w
+                       disaggregated?: disagg0?))
+         (cst        (tile-kernel-ast->c-tree "ascend" ast))
+         (ulp-ok?    (c-tree-audit-0ulp-clean? cst))
+         (pipe-ok?   (c-tree-audit-npu-pipe-deadlock-free? cst forbid-pipe-all?: #t))
+         (pool-rep   (c-tree-audit-sram-pools cst
+                       pool-budgets: (.@ physics sram-pools-bytes)
+                       double-buffer: db0))
+         (sram-ok?   (npu-sram-pool-report-admitted? pool-rep))
+         (gantt      (simulate-c-tree-npu-5pipe-gantt cst
+                       iterations: kt0 double-buffer: db0
+                       tile-m: tm0 tile-n: tn0 tile-k: tk0
+                       quant-dtype: qdt physics: physics))
+         (bneck      (analyze-cst-npu-bottleneck gantt))
+         (adm?       (and ulp-ok? pipe-ok? sram-ok? (.@ gantt admitted?)))
+         (sim-us     (exact->inexact (.@ gantt total-us)))
+         (tile-us    (fl/ sim-us (exact->inexact sim-w)))
+         (wave-us    (if adm?
+                       (%round-3 (fl* wave-scale (fl* k-scale sim-us)))
+                       0.0))
+         (why        (cond
+                       (adm? 'admitted)
+                       ((not sram-ok?) 'npu-sram-pool-overflow)
+                       ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
+                       ((not ulp-ok?)  'ulp-safety-violation)
+                       (else (.@ gantt reason)))))
     (.o admitted?: adm?
         reason: why
         tm: tm0 tn: tn0 tk: tk0
         k-tiles: kt0
+        sim-waves: sim-w
         double-buffer: db0
         disaggregated?: disagg0?
         grid-tiles: grid-cnt
@@ -273,6 +278,7 @@
           ("tn"                     (.@ c tn))
           ("tk"                     (.@ c tk))
           ("k_tiles"                (.@ c k-tiles))
+          ("sim_waves"              (.@ c sim-waves))
           ("double_buffer"          (.@ c double-buffer))
           ("disaggregated"          (.@ c disaggregated?))
           ("grid_tiles"             (.@ c grid-tiles))

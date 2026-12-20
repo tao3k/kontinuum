@@ -450,20 +450,30 @@
           (for-each (lambda (p) (violate! 'pipe-dangling-set-flag (car p))) (vector-ref st 0))
           (for-each (lambda (p) (violate! 'tque-leaked-tensor (car p))) (vector-ref st 1))
           (for-each (lambda (p) (violate! 'tque-dangling-enque (car p))) (vector-ref st 2))
-          ;; Cross-core AIC <-> AIV conservation: every cross-core signal set by one
-          ;; core type must be waited by its peer core type (zero orphaned waits).
-          (let ((check-xcore
-                  (lambda (sets waits tag-set tag-wait)
-                    (for-each
-                      (lambda (id)
-                        (unless (memv id waits)
-                          (violate! tag-set id)))
-                      sets)
-                    (for-each
-                      (lambda (id)
-                        (unless (memv id sets)
-                          (violate! tag-wait id)))
-                      waits))))
+          ;; Cross-core AIC <-> AIV exact per-flag-ID count conservation:
+          ;; every CrossCoreSetFlag(id) emitted by one core role must be matched
+          ;; 1:1 by the exact same count of CrossCoreWaitFlag(id) on the peer role.
+          (let* ((count-ids
+                   (lambda (ids)
+                     (let ((ht (make-hash-table-eq)))
+                       (for-each (lambda (id) (hash-put! ht id (fx+ (hash-ref ht id 0) 1))) ids)
+                       ht)))
+                 (check-xcore
+                   (lambda (sets waits tag-set tag-wait)
+                     (let ((sc (count-ids sets))
+                           (wc (count-ids waits)))
+                       (hash-for-each
+                         (lambda (id nset)
+                           (let ((nwait (hash-ref wc id 0)))
+                             (when (fx> nset nwait)
+                               (violate! tag-set (list id nset nwait)))))
+                         sc)
+                       (hash-for-each
+                         (lambda (id nwait)
+                           (let ((nset (hash-ref sc id 0)))
+                             (when (fx> nwait nset)
+                               (violate! tag-wait (list id nset nwait)))))
+                         wc)))))
             (check-xcore aic-sets aiv-waits 'cross-core-aic-set-unwaited-by-aiv 'cross-core-aiv-wait-unset-by-aic)
             (check-xcore aiv-sets aic-waits 'cross-core-aiv-set-unwaited-by-aic 'cross-core-aic-wait-unset-by-aiv)
             (check-xcore any-sets any-waits 'cross-core-unscoped-set-unmatched 'cross-core-unscoped-wait-unmatched)))))

@@ -25,6 +25,7 @@ module s_tile_lang_npu_pipe_core {
   var kOrderFault: bool
   var paretoUnsafeWinner: bool
   var warClobberFault: bool
+  var wsWarClobberFault: bool
 
   action init = all {
     illegalDmaAdmitted' = false,
@@ -41,6 +42,7 @@ module s_tile_lang_npu_pipe_core {
     kOrderFault' = false,
     paretoUnsafeWinner' = false,
     warClobberFault' = false,
+    wsWarClobberFault' = false,
   }
 
   action legalDmaGmToL1: bool = all {
@@ -48,7 +50,7 @@ module s_tile_lang_npu_pipe_core {
     slot0Pending' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action waitSlot0AndLoadL0A: bool = all {
@@ -58,6 +60,7 @@ module s_tile_lang_npu_pipe_core {
     l0aUsedBytes' = (l0aUsedBytes + 16384),
     illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+    wsWarClobberFault' = wsWarClobberFault,
   }
 
   action setSlot1Mte1ToCube: bool = all {
@@ -65,7 +68,7 @@ module s_tile_lang_npu_pipe_core {
     slot1Pending' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action waitSlot1AndEmitCrossCore: bool = all {
@@ -75,7 +78,7 @@ module s_tile_lang_npu_pipe_core {
     aicCrossSent' = (aicCrossSent + 1),
     kAccumCount' = (kAccumCount + 1),
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes,
-    ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+    ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action aivConsumeCrossCoreAndAllocUb: bool = all {
@@ -85,6 +88,7 @@ module s_tile_lang_npu_pipe_core {
     ubUsedBytes' = (ubUsedBytes + 32768),
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     l0aUsedBytes' = l0aUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+    wsWarClobberFault' = wsWarClobberFault,
   }
 
   action releaseTilePools: bool = all {
@@ -93,6 +97,7 @@ module s_tile_lang_npu_pipe_core {
     ubUsedBytes' = 0,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     aivCrossWaited' = aivCrossWaited, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+    wsWarClobberFault' = wsWarClobberFault,
   }
 
   action baseStep = any {
@@ -123,6 +128,7 @@ module s_tile_lang_npu_pipe_core {
   }
   val invParetoWinnerAdmitsOnlySafe = not(paretoUnsafeWinner)
   val invNoBufferWarClobber = not(warClobberFault)
+  val invNoWorkspaceWarClobber = not(wsWarClobberFault)
 
   val invAll = all {
     invNoIllegalDmaRoute,
@@ -132,6 +138,7 @@ module s_tile_lang_npu_pipe_core {
     invKLoop0UlpSequentialOrder,
     invParetoWinnerAdmitsOnlySafe,
     invNoBufferWarClobber,
+    invNoWorkspaceWarClobber,
   }
 }
 
@@ -149,7 +156,7 @@ module neg_illegal_gm_to_l0c_bypass_admitted {
     illegalDmaAdmitted' = true,
     slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -166,7 +173,7 @@ module neg_reentrant_setflag_same_event_slot {
     reentryFault' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -184,6 +191,7 @@ module neg_double_buffer_l0a_sram_overflow {
     l0aUsedBytes' = (l0aUsedBytes + 40960),
     illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
     ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+    wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -203,7 +211,7 @@ module neg_orphaned_aiv_cross_core_wait_deadlock {
     aivCrossWaited' = (aivCrossWaited + 1),
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -224,7 +232,7 @@ module neg_out_of_order_kloop_fp32_accum {
     kOrderFault' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, paretoUnsafeWinner' = paretoUnsafeWinner,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -241,7 +249,7 @@ module neg_pareto_selects_unsafe_overflow_candidate {
     paretoUnsafeWinner' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault,
-    warClobberFault' = warClobberFault,
+    warClobberFault' = warClobberFault, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
@@ -258,11 +266,28 @@ module neg_mte2_overwrites_l1_before_mte1_war_barrier {
     warClobberFault' = true,
     illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
     aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault,
-    paretoUnsafeWinner' = paretoUnsafeWinner,
+    paretoUnsafeWinner' = paretoUnsafeWinner, wsWarClobberFault' = wsWarClobberFault,
   }
 
   action step = any {
     baseStep,
     bugOverwriteL1BeforeWarBarrier,
+  }
+}
+
+module neg_aic_overwrites_workspace_before_aiv_cross_core_war {
+  import s_tile_lang_npu_pipe_core.*
+
+  action bugOverwriteWorkspaceBeforeAivWar: bool = all {
+    (aivCrossWaited < aicCrossSent),
+    wsWarClobberFault' = true,
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
+    aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer, kAccumCount' = kAccumCount, kOrderFault' = kOrderFault,
+    paretoUnsafeWinner' = paretoUnsafeWinner, warClobberFault' = warClobberFault,
+  }
+
+  action step = any {
+    baseStep,
+    bugOverwriteWorkspaceBeforeAivWar,
   }
 }

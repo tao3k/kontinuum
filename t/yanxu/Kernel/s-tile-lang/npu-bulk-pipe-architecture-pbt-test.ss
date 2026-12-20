@@ -602,4 +602,90 @@
               (check (fx= (length mmads) 4) => #t)
               (check (.@ gantt admitted?) => #t)
               (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)))
-          (list NpuQ4_0BitplanePrologue. NpuQ2Lm64BitplanePrologue.))))))
+          (list NpuQ4_0BitplanePrologue. NpuQ2Lm64BitplanePrologue.)))
+
+      (test-case "Phase 5: Multi-wave 1 AIC : 2 AIV workspace ping-pong, cross-core count conservation & Amdahl crossover (Theorems 12-13)"
+        (let ((L (.@ (.@ STileLang. backends) ascend-pipe)))
+          ;; 1. Exact per-flag-ID cross-core count conservation catches leaked 2nd CrossCoreSetFlag!
+          (let* ((bad-cnt-ast
+                   (.call L .kernel-npu-bulk 'bad_xcore_count '()
+                     (list (.call L .aic-aiv-split
+                             (list (.call L .cross-core-flag-set 2 0)
+                                   (.call L .cross-core-flag-set 2 0))
+                             (list (.call L .cross-core-flag-wait 2 0))))))
+                 (bad-cnt-cst (.call STileLang. .lower-cst "ascend" bad-cnt-ast))
+                 (rep         (c-tree-audit-npu-pipe-deadlock-report bad-cnt-cst)))
+            (check (.call STileLang. .audit-npu-pipe? bad-cnt-cst) => #f)
+            (check (and (assq 'cross-core-aic-set-unwaited-by-aiv rep) #t) => #t))
+
+          ;; 2. Dynamic dual-core cross-core deadlock detection fails closed on cyclic waits.
+          (let* ((cyc-dag (list '(cross-wait 2 aic) '(cross-set 0 aic)
+                                '(cross-wait 0 aiv) '(cross-set 2 aiv)))
+                 (cyc-res (simulate-extracted-cst-dag cyc-dag Ascend910BPhysics. 2 '())))
+            (check (.@ cyc-res admitted?) => #f)
+            (check (.@ cyc-res reason) => 'npu-cross-core-runtime-deadlock))
+
+          ;; 3. Theorem 12 & Theorem 13b wave-count phase transition on Ascend 910B:
+          ;;    W=1 -> fused wins; W=4 and W=8 -> 1 AIC : 2 AIV workspace ping-pong strictly wins!
+          (for-each
+            (lambda (w)
+              (let* ((af (.call STileLang. .emit-kloop-kernel L 'mw_f 4 64 128 64
+                           epilogue-vec: 'silu double-buffer: 2 wave-tiles: w disaggregated?: #f))
+                     (ad (.call STileLang. .emit-kloop-kernel L 'mw_d 4 64 128 64
+                           epilogue-vec: 'silu double-buffer: 2 wave-tiles: w disaggregated?: #t))
+                     (cf (.call STileLang. .lower-cst "ascend" af))
+                     (cd (.call STileLang. .lower-cst "ascend" ad))
+                     (gf (.call STileLang. .simulate-cst-gantt cf iterations: 4 double-buffer: 2
+                           tile-m: 64 tile-n: 128 tile-k: 64 physics: Ascend910BPhysics.))
+                     (gd (.call STileLang. .simulate-cst-gantt cd iterations: 4 double-buffer: 2
+                           tile-m: 64 tile-n: 128 tile-k: 64 physics: Ascend910BPhysics.)))
+                (.call STileLang. .validate-cst! cf)
+                (.call STileLang. .validate-cst! cd)
+                (check (.call STileLang. .audit-0ulp? cf) => #t)
+                (check (.call STileLang. .audit-0ulp? cd) => #t)
+                (check (.call STileLang. .audit-npu-pipe? cf forbid-pipe-all?: #t) => #t)
+                (check (.call STileLang. .audit-npu-pipe? cd forbid-pipe-all?: #t) => #t)
+                (check (.@ gf admitted?) => #t)
+                (check (.@ gd admitted?) => #t)
+                (cond
+                  ((fx= w 1)
+                   (check (< (.@ gf total-us) (.@ gd total-us)) => #t))
+                  ((fx>= w 4)
+                   (check (< (.@ gd total-us) (.@ gf total-us)) => #t)
+                   (check (> (.@ gd overlap-efficiency-pct) (.@ gf overlap-efficiency-pct)) => #t)))))
+            '(1 2 4 8))
+
+          ;; 4. Four-SKU Multi-Wave Pareto Auto-Tuner (256x256x256 FP16 + SiLU):
+          ;;    - Ascend 910B & Ascend 910C (1 AIC : 2 AIV): flip to disaggregated (`disaggregation-wins?: #t`)!
+          ;;    - TPU v5e (1:1 unified): stays fused (`db = 2`)!
+          ;;    - XDNA2 (1:1 unified, 64 KiB UB): stays fused AND enforces `db = 1` SRAM boundary!
+          (let* ((mw-spec (hash ("m_dim" 256) ("n_dim" 256) ("k_dim" 256)
+                                ("epilogue_vec" "silu")
+                                ("candidate_tiles" '((32 64 64) (64 64 64) (64 128 64)))))
+                 (r910b (.call STileLang. .auto-tune-npu mw-spec physics: Ascend910BPhysics.))
+                 (r910c (.call STileLang. .auto-tune-npu mw-spec physics: Ascend910CPhysics.))
+                 (rtpu  (.call STileLang. .auto-tune-npu mw-spec physics: TpuV5ePhysics.))
+                 (rxdna (.call STileLang. .auto-tune-npu mw-spec physics: Xdna2Physics.)))
+            (for-each
+              (lambda (r)
+                (check (.@ r admitted?) => #t)
+                (check (.@ (.@ r winner) disaggregated?) => #t)
+                (check (.@ (.@ r winner) double-buffer) => 2)
+                (check (.@ (.@ r amdahl-crossover) disaggregation-wins?) => #t)
+                (check (> (.@ (.@ r amdahl-crossover) amdahl-net-gain-us) 0.0) => #t))
+              (list r910b r910c))
+            ;; Unified 1:1 SKUs stay fused; XDNA2 enforces `db = 1` SRAM fallback.
+            (check (.@ (.@ rtpu winner) disaggregated?) => #f)
+            (check (.@ (.@ rtpu winner) double-buffer) => 2)
+            (check (.@ (.@ rtpu amdahl-crossover) disaggregation-wins?) => #f)
+            (check (.@ (.@ rxdna winner) disaggregated?) => #f)
+            (check (.@ (.@ rxdna winner) double-buffer) => 1)
+            (check (.@ (.@ rxdna amdahl-crossover) disaggregation-wins?) => #f)
+            ;; Single-wave regime (W=1) on Ascend 910B & 910C stays fused (Theorem 13b(1)).
+            (let* ((sw-spec (hash ("m_dim" 64) ("n_dim" 128) ("k_dim" 256)
+                                  ("epilogue_vec" "silu")
+                                  ("candidate_tiles" '((64 128 64)))))
+                   (s910b (.call STileLang. .auto-tune-npu sw-spec physics: Ascend910BPhysics.))
+                   (s910c (.call STileLang. .auto-tune-npu sw-spec physics: Ascend910CPhysics.)))
+              (check (.@ (.@ s910b winner) disaggregated?) => #f)
+              (check (.@ (.@ s910c winner) disaggregated?) => #f))))))))
