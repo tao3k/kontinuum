@@ -16,6 +16,7 @@
         "geometry-plans"
         "geometry"
         "contract"
+        "pipe-loop"
         "pipe-gantt"
         "types"
         "objects"

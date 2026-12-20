@@ -15,6 +15,7 @@
         "syntax.ss"
         "geometry.ss"
         "contract.ss"
+        "pipe-loop.ss"
         "pipe-gantt.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
@@ -29,6 +30,7 @@
   (import: "syntax.ss")
   (import: "geometry.ss")
   (import: "contract.ss")
+  (import: "pipe-loop.ss")
   (import: "pipe-gantt.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
@@ -41,7 +43,8 @@
   analyze-c-tree-resources)
 
 ;; Convergent `:clan/poo`-style prototype facade: ONE extensible object exposing
-;; backends, physics, NPU memory algebra, CST lowering, static audits, and Gantt.
+;; backends, multi-SKU physics, NPU memory algebra, ping-pong K-loops, CST lowering,
+;; static audits, and CST event-DAG Gantt simulation.
 (.def (STileLang. self)
   identity: 's-tile-lang
   backends: (.o base:        TileLoweringBase.
@@ -51,12 +54,20 @@
                 ascend:      AscendTileLowering.
                 ascend-pipe: AscendPipeTileLowering.
                 vulkan:      VulkanTileLowering.)
-  physics:  (.o ascend-910b: Ascend910BPhysics.)
+  physics:  (.o base:        NpuPhysicsBase.
+                ascend-910b: Ascend910BPhysics.
+                ascend-910c: Ascend910CPhysics.
+                tpu-v5e:     TpuV5ePhysics.
+                xdna2:       Xdna2Physics.)
   .resolve:           resolve-tile-lowering
   .resolve-npu:       resolve-npu-tile-lowering
+  .resolve-physics:   resolve-npu-physics
   .all-backends:      all-tile-lowerings
+  .all-physics:       all-npu-physics-profiles
   .tile-desc:         make-checked-npu-tile-desc
   .dma-pipe:          npu-pipe-for-route
+  .emit-kloop:        emit-npu-pingpong-kloop-stmts
+  .emit-kloop-kernel: emit-npu-pingpong-gemm-kernel-ast
   .lower-cst:         tile-kernel-ast->c-tree
   .render-cst:        c-tree->string
   .validate-cst!:     c-tree-validate!
@@ -70,6 +81,7 @@
         double-buffer: db
         require-audit-0ulp?: #t
         require-npu-pipe-audit?: #t))
+  .extract-cst-dag:    extract-c-tree-npu-event-dag
   .simulate-gantt:     simulate-npu-5pipe-gantt
   .simulate-cst-gantt: simulate-c-tree-npu-5pipe-gantt)
 

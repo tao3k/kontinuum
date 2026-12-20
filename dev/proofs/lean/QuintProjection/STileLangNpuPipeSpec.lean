@@ -37,7 +37,9 @@ def baseVars : List QntVar :=
     { name := "aivCrossWaited",     ty := .int,  init := .int 0 },
     { name := "l0aUsedBytes",       ty := .int,  init := .int 0 },
     { name := "ubUsedBytes",        ty := .int,  init := .int 0 },
-    { name := "doubleBuffer",       ty := .int,  init := .int 2 } ]
+    { name := "doubleBuffer",       ty := .int,  init := .int 2 },
+    { name := "kAccumCount",        ty := .int,  init := .int 0 },
+    { name := "kOrderFault",        ty := .bool, init := .bool false } ]
 
 def baseActions : List QntAction :=
   [ { name := "legalDmaGmToL1",
@@ -57,7 +59,8 @@ def baseActions : List QntAction :=
       guards := [v "slot1Pending", QntExpr.lt (v "aicCrossSent") (.int 8)],
       updates :=
         [ ("slot1Pending", .bool false),
-          ("aicCrossSent", QntExpr.add (v "aicCrossSent") (.int 1)) ] },
+          ("aicCrossSent", QntExpr.add (v "aicCrossSent") (.int 1)),
+          ("kAccumCount", QntExpr.add (v "kAccumCount") (.int 1)) ] },
     { name := "aivConsumeCrossCoreAndAllocUb",
       guards :=
         [ QntExpr.lt (v "aivCrossWaited") (v "aicCrossSent"),
@@ -85,7 +88,11 @@ def baseInvariants : List QntInv :=
     { name := "invCrossCoreCausalOrder",
       expr := .conj
         [ QntExpr.ge (v "aivCrossWaited") (.int 0),
-          QntExpr.le (v "aivCrossWaited") (v "aicCrossSent") ] } ]
+          QntExpr.le (v "aivCrossWaited") (v "aicCrossSent") ] },
+    { name := "invKLoop0UlpSequentialOrder",
+      expr := .conj
+        [ QntExpr.not (v "kOrderFault"),
+          QntExpr.eq (v "kAccumCount") (v "aicCrossSent") ] } ]
 
 def positiveSpec : QntSpec :=
   { moduleName := "s_tile_lang_npu_bulk_pipe_safety_spec",
@@ -122,6 +129,13 @@ def mutantOrphanedAivCrossWait : QntSpec :=
         { name := "aivConsumeCrossCoreAndAllocUb",
           updates := [("aivCrossWaited", QntExpr.add (v "aivCrossWaited") (.int 1))] }) ]
 
+def mutantOutOfOrderKAccum : QntSpec :=
+  QntSpec.deriveMutant positiveSpec "neg_out_of_order_kloop_fp32_accum"
+    [ QntSpec.injectAction
+        { name := "bugReassociatePingPongKAccum",
+          guards := [QntExpr.ge (v "kAccumCount") (.int 1)],
+          updates := [("kOrderFault", .bool true)] } ]
+
 theorem mutantIllegalGmToL0C_preserves_oracle :
     mutantIllegalGmToL0C.vars = positiveSpec.vars ∧
     mutantIllegalGmToL0C.invariants = positiveSpec.invariants := by
@@ -150,6 +164,13 @@ theorem mutantOrphanedAivCrossWait_preserves_oracle :
   intro m hm; simp only [List.mem_singleton] at hm; subst hm
   exact QntSpec.overrideAction_oraclePreserving _ _
 
+theorem mutantOutOfOrderKAccum_preserves_oracle :
+    mutantOutOfOrderKAccum.vars = positiveSpec.vars ∧
+    mutantOutOfOrderKAccum.invariants = positiveSpec.invariants := by
+  apply QntSpec.deriveMutant_preserves_oracle
+  intro m hm; simp only [List.mem_singleton] at hm; subst hm
+  exact QntSpec.injectAction_oraclePreserving _
+
 def artifact : QntArtifact where
   relPath := "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt"
   header :=
@@ -157,13 +178,14 @@ def artifact : QntArtifact where
     "// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later\n" ++
     "//\n" ++
     "// GENERATED FROM `dev/proofs/lean/QuintProjection/STileLangNpuPipeSpec.lean`.\n" ++
-    "// S-Tile-Lang NPU Bulk-Tile, 5-Tier Routing, Linear Pipe & 1 AIC:2 AIV Safety."
+    "// S-Tile-Lang NPU Bulk-Tile, 5-Tier Routing, Ping-Pong K-Loop & 1 AIC:2 AIV Safety."
   positive := positiveSpec
   mutants :=
     [ mutantIllegalGmToL0C,
       mutantPipeReentry,
       mutantL0AOverflow,
-      mutantOrphanedAivCrossWait ]
+      mutantOrphanedAivCrossWait,
+      mutantOutOfOrderKAccum ]
   deltaBase := some "s_tile_lang_npu_pipe_core"
 
 end Kontinuum.QuintProjection.STileLangNpuPipe

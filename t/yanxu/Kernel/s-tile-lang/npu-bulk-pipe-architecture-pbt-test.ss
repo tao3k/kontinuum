@@ -274,12 +274,15 @@
         (check (.@ ov-rcpt reason) => 'npu-sram-pool-overflow)
         (check (pair? (.@ ov-rcpt sram-overflow-pools)) => #t))
 
-      ;; Direct CST -> 5-Pipe Gantt simulation on our disaggregated Attention wave
+      ;; Direct CST -> 5-Pipe Gantt exact event-DAG simulation on our disaggregated Attention wave
       (let* ((npu-tree (tile-kernel-ast->c-tree "ascend"
                          (emit-disaggregated-wave-ast AttentionSuperTileOp. AscendPipeTileLowering.)))
-             (gantt    (simulate-c-tree-npu-5pipe-gantt npu-tree iterations: 4 double-buffer: 2)))
+             (dag      (extract-c-tree-npu-event-dag npu-tree))
+             (op-cnt   (length (filter (lambda (e) (eq? (car e) 'op)) dag)))
+             (gantt    (simulate-c-tree-npu-5pipe-gantt npu-tree double-buffer: 2)))
         (check (.@ gantt admitted?) => #t)
-        (check (fx= (length (.@ gantt timeline-events)) 20) => #t))
+        (check (fx> op-cnt 0) => #t)
+        (check (fx= (length (.@ gantt timeline-events)) op-cnt) => #t))
 
       ;; HTTP POST /v1/tile-crucible/verify-boundary exports `npu_pipe_gantt` AND accepts `aic-aiv-workspace-pingpong`
       (let ((body (json->string
@@ -295,7 +298,8 @@
                                        ("epistemic_min_bytes" 256) ("preserved_epistemic_bytes" 256)
                                        ("num_tiles" 4) ("per_tile_us" 4.0) ("sm_contention_us" 0.0))))
                           ("npu_pipe_schedule"
-                           (hash ("iterations" 4) ("double_buffer" 2)
+                           (hash ("npu_profile" "ascend-910c")
+                                 ("iterations" 4) ("double_buffer" 2)
                                  ("tile_m" 64) ("tile_n" 64) ("tile_k" 64)
                                  ("quant_dtype" "q2_lm64")
                                  ("aic_aiv_disaggregated" #t)
@@ -309,4 +313,92 @@
             (check (hash-get resp "admitted") => #t)
             (check (hash-table? gantt) => #t)
             (check (hash-get gantt "admitted") => #t)
-            (check (fx= (length (hash-get gantt "timeline_events")) 20) => #t)))))))
+            (check (hash-get gantt "profile_id") => "ascend-910c")
+            (check (fx= (length (hash-get gantt "timeline_events")) 20) => #t)))))
+
+    (test-case "Phase 2: Certified Ping-Pong K-Loop, Multi-SKU Physics & Exact CST Event-DAG Gantt"
+      ;; 1. Certified Ping-Pong K-Loop across K in {1, 2, 3, 4, 8}:
+      ;;    zero re-entrancy, zero PIPE_ALL, 0-ULP sequential init_zero order, disaggregated & portable GPU.
+      (let ((L (.call STileLang. .resolve-npu "ascend")))
+        (for-each
+          (lambda (k-tiles)
+            (let* ((ast   (.call STileLang. .emit-kloop-kernel L 'pp_kloop_gemm k-tiles 64 64 64 disaggregated?: #t))
+                   (tree  (.call STileLang. .lower-cst "ascend" ast))
+                   (code  (.call STileLang. .render-cst tree))
+                   (dag   (.call STileLang. .extract-cst-dag tree))
+                   (mmads (filter (lambda (e) (and (eq? (car e) 'op) (eq? (cadr e) 'Cube))) dag))
+                   (gantt (.call STileLang. .simulate-cst-gantt tree double-buffer: 2)))
+              (.call STileLang. .validate-cst! tree)
+              (check (.call STileLang. .audit-0ulp? tree) => #t)
+              (check (.call STileLang. .audit-npu-pipe? tree forbid-pipe-all?: #t) => #t)
+              (check (%str-contains? code "PIPE_ALL") => #f)
+              (check (%str-contains? code "kont_ascend_lane_id") => #f)
+              (check (%str-contains? code "ASCEND_IS_AIC") => #t)
+              (check (%str-contains? code "ASCEND_IS_AIV") => #t)
+              (check (fx= (length mmads) k-tiles) => #t)
+              (check (%str-contains? code "true") => #t)
+              (check (.@ gantt admitted?) => #t)
+              (check (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong) => #t)
+              (when (fx>= k-tiles 8)
+                ;; Steady-state K-loop (K >= 8) amortizes the one-shot 80ns AIC->AIV cross-core epilogue,
+                ;; yielding strictly positive net overlap efficiency directly from extracted CST edges!
+                (check (> (.@ gantt overlap-efficiency-pct) 0.0) => #t))))
+          '(1 2 3 4 8))
+
+        ;; 2. Real CST Event-DAG Gantt proves directed ping-pong K-loop strictly beats PIPE_ALL CST!
+        (let* ((pp-ast   (.call STileLang. .emit-kloop-kernel L 'pp_fast 4 32 32 32 disaggregated?: #f))
+               (pp-tree  (.call STileLang. .lower-cst "ascend" pp-ast))
+               (pp-gantt (.call STileLang. .simulate-cst-gantt pp-tree double-buffer: 2))
+               (d-gm     (.call STileLang. .tile-desc 'gm  'row-major  32 32 2 align-bytes: 32))
+               (d-l1     (.call STileLang. .tile-desc 'l1  'fractal-nz 32 32 2 align-bytes: 512))
+               (d-l0a    (.call STileLang. .tile-desc 'l0a 'fractal-zz 32 32 2 align-bytes: 512))
+               (d-l0b    (.call STileLang. .tile-desc 'l0b 'fractal-zn 32 32 2 align-bytes: 512))
+               (pall-body
+                 (apply append
+                   (map (lambda (k)
+                          (list (.call L .tile-dma-copy d-l1 d-gm 'l1_a 'A_gm 2048)
+                                (.call L .tile-dma-copy d-l1 d-gm 'l1_b 'B_gm 2048)
+                                '(call-stmt pipe_barrier PIPE_ALL)
+                                (.call L .tile-dma-copy d-l0a d-l1 'l0a_buf 'l1_a 2048)
+                                (.call L .tile-dma-copy d-l0b d-l1 'l0b_buf 'l1_b 2048)
+                                '(call-stmt pipe_barrier PIPE_ALL)
+                                (.call L .cube-mmad-16x16 'l0c_acc 'l0a_buf 'l0b_buf 32 32 32 (fx= k 0))
+                                '(call-stmt pipe_barrier PIPE_ALL)))
+                        '(0 1 2 3))))
+               (pall-ast  (.call L .kernel-npu-bulk 'pp_slow '() pall-body))
+               (pall-tree (.call STileLang. .lower-cst "ascend" pall-ast))
+               (pall-g    (.call STileLang. .simulate-cst-gantt pall-tree double-buffer: 2)))
+          (check (.@ pp-gantt admitted?) => #t)
+          (check (.@ pall-g admitted?) => #t)
+          (check (eq? (.@ pall-g sync-mode) 'pipe-all-barrier) => #t)
+          (check (< (.@ pp-gantt total-us) (.@ pall-g total-us)) => #t)
+          (check (> (.@ pp-gantt overlap-efficiency-pct) (.@ pall-g overlap-efficiency-pct)) => #t)))
+
+      ;; 3. Multi-SKU NPU Physics Family + L1 Dynamic `.cc` Overrides + SRAM Monotonicity:
+      ;;    (tile 64x80x64 fits Ascend 910B, Ascend 910C, TPU v5e; overflows XDNA2 64KiB UB!).
+      (let* ((spec   (hash ("iterations" 4) ("double_buffer" 2)
+                           ("tile_m" 64) ("tile_n" 80) ("tile_k" 64) ("quant_dtype" "fp16")))
+             (g910b  (.call STileLang. .simulate-gantt spec Ascend910BPhysics.))
+             (g910c  (.call STileLang. .simulate-gantt spec Ascend910CPhysics.))
+             (gtpu   (.call STileLang. .simulate-gantt spec TpuV5ePhysics.))
+             (gxdna  (.call STileLang. .simulate-gantt spec Xdna2Physics.))
+             (custom (.call STileLang. .resolve-physics "ascend-910b"
+                       (hash ("hbm_bw_gbps" 4000.0) ("cube_tflops" 900.0))))
+             (gcust  (.call STileLang. .simulate-gantt spec custom)))
+        (check (.@ g910b admitted?) => #t)
+        (check (.@ g910c admitted?) => #t)
+        (check (.@ gtpu  admitted?) => #t)
+        (check (.@ gxdna admitted?) => #f)
+        (check (.@ gxdna reason) => 'npu-sram-pool-overflow)
+        (check (< (.@ g910c total-us) (.@ g910b total-us)) => #t)
+        (check (< (.@ gcust total-us) (.@ g910b total-us)) => #t))
+
+      ;; 4. Portable GPU K-Loop Emission via the exact same `STileLang.` combinator
+      (for-each
+        (lambda (bid)
+          (let* ((L    (.call STileLang. .resolve bid))
+                 (ast  (.call STileLang. .emit-kloop-kernel L 'gpu_pp 2 32 32 32 disaggregated?: #f))
+                 (tree (.call STileLang. .lower-cst bid ast)))
+            (.call STileLang. .validate-cst! tree)
+            (check (.call STileLang. .audit-0ulp? tree) => #t)))
+        '("metal" "cuda" "rocm" "vulkan")))))

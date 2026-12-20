@@ -1,0 +1,184 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
+;;; binding `dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt`
+;;; to REAL `:tao3k/kontinuum/kernel/s-tile-lang/objects` (`STileLang.` facade).
+
+(import :std/sync/threads
+        :std/misc/ports
+        (only-in :std/encoding/json/util read-json json->alist)
+        (only-in :clan/poo/object .@ .call)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
+
+(include "itf-harness.ss")
+
+(def (itf-int x) (jint x))
+(def (jstr st key) (let ((v (jref st key))) (if (string? v) v "")))
+(def (raises? thunk) (with-catch (lambda (_e) #t) (lambda () (thunk) #f)))
+
+(def (replay-one-itf-trace! path)
+  (let ((doc (call-with-input-string (read-file-string path) read-json)))
+    (if (equal? (jstr doc "schema") "leanpoo.attack-trace.v1")
+      (run-attack-doc! doc)
+      (let ((states (jlist (jref doc "states"))))
+        (when (or (not (list? states)) (null? states))
+          (error "ITF trace missing states" path))
+        (for-each
+          (lambda (st)
+            (let ((ill  (jref st "illegalDmaAdmitted"))
+                  (re   (jref st "reentryFault"))
+                  (uw   (jref st "unmatchedWaitFault"))
+                  (ko   (jref st "kOrderFault"))
+                  (aic  (itf-int (jref st "aicCrossSent")))
+                  (aiv  (itf-int (jref st "aivCrossWaited")))
+                  (l0a  (itf-int (jref st "l0aUsedBytes")))
+                  (ub   (itf-int (jref st "ubUsedBytes")))
+                  (db   (itf-int (jref st "doubleBuffer")))
+                  (kacc (itf-int (jref st "kAccumCount"))))
+              (when (or (eq? ill #t) (eq? re #t) (eq? uw #t) (eq? ko #t))
+                (error "ITF state violates NPU bulk-pipe safety fault flags" st))
+              (unless (and (fx>= aiv 0) (fx<= aiv aic)
+                           (fx= kacc aic)
+                           (fx<= (fx* l0a db) 65536)
+                           (fx<= (fx* ub  db) 196608))
+                (error "ITF state violates NPU SRAM / cross-core / K-order invariants" st))))
+          states)))))
+
+(def (run-attack-doc! doc)
+  (let ((steps (jlist (jref doc "steps")))
+        (L     (.call STileLang. .resolve-npu "ascend")))
+    (for-each
+      (lambda (step)
+        (let* ((st  (jref step "state"))
+               (act (jstr step "action"))
+               (ill (jref st "illegalDmaAdmitted")))
+          (when (or (eq? ill #t) (equal? act "bugAdmitGmToL0C"))
+            ;; 1. Illegal GM -> L0C bypass MUST fail closed at AST construction.
+            (let ((d-gm  (.call STileLang. .tile-desc 'gm  'row-major  32 32 2 align-bytes: 32))
+                  (d-l0c (.call STileLang. .tile-desc 'l0c 'fractal-nz 32 32 4 align-bytes: 1024)))
+              (unless (and (not (.call STileLang. .dma-pipe 'gm 'l0c))
+                           (raises? (lambda () (assert-npu-dma-route-legal! d-gm d-l0c 4096))))
+                (error "attack succeeded: illegal GM->L0C route admitted")))
+            ;; 2. Reentrant SetFlag(0); SetFlag(0) MUST fail static pipe deadlock audit.
+            (let* ((bad-re-ast
+                     (.call L .kernel-npu-bulk 'bad_re '()
+                       (list (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_MTE1 0)
+                             (.call L .pipe-flag-set 'PIPE_MTE2 'PIPE_MTE1 0))))
+                   (bad-re-cst (.call STileLang. .lower-cst "ascend" bad-re-ast)))
+              (when (.call STileLang. .audit-npu-pipe? bad-re-cst)
+                (error "attack succeeded: reentrant SetFlag slot 0 admitted")))
+            ;; 3. L0A 40960B * double-buffer(2) > 65536B MUST fail multi-pool SRAM audit.
+            (let* ((ov-ast
+                     (.call L .kernel-npu-bulk 'ov_l0a '()
+                       (list '(ascend-mem-array __ca__ half l0a_big 20480))))
+                   (ov-cst (.call STileLang. .lower-cst "ascend" ov-ast))
+                   (rep    (.call STileLang. .audit-sram-pools ov-cst double-buffer: 2)))
+              (when (npu-sram-pool-report-admitted? rep)
+                (error "attack succeeded: L0A double-buffer overflow admitted")))
+            ;; 4. Orphaned CrossCoreWaitFlag without CrossCoreSetFlag MUST fail pipe audit.
+            (let* ((bad-xc-ast
+                     (.call L .kernel-npu-bulk 'bad_xc '()
+                       (list (.call L .cross-core-flag-wait 2 0))))
+                   (bad-xc-cst (.call STileLang. .lower-cst "ascend" bad-xc-ast)))
+              (when (.call STileLang. .audit-npu-pipe? bad-xc-cst)
+                (error "attack succeeded: orphaned CrossCoreWaitFlag admitted")))
+            (emit-refute-probe! "backward-refute"
+              "s-tile-lang-npu-bulk-pipe-safety:attack:illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")
+            (displayln "CONFORMANCE-ATTACK-REJECTED illegal-dma-reentry-sram-overflow-and-cross-core-deadlock")
+            (exit 1))))
+      steps)
+    (displayln "CONFORMANCE-ATTACK-UNEXPECTED-ACCEPT")
+    (exit 0)))
+
+(def (check-boundary-probes!)
+  (let ((L (.call STileLang. .resolve-npu "ascend")))
+    ;; 1. Certified Ping-Pong K-Loop for K in {1, 2, 3, 4, 8}: zero deadlock, zero PIPE_ALL,
+    ;;    0-ULP clean, zero SRAM overflow, and real CST event-DAG Gantt extraction.
+    (for-each
+      (lambda (k-tiles)
+        (let* ((ast   (.call STileLang. .emit-kloop-kernel L 'pp_gemm k-tiles 32 32 32 disaggregated?: #t))
+               (cst   (.call STileLang. .lower-cst "ascend" ast))
+               (src   (.call STileLang. .render-cst cst))
+               (dag   (.call STileLang. .extract-cst-dag cst))
+               (gantt (.call STileLang. .simulate-cst-gantt cst double-buffer: 2)))
+          (.call STileLang. .validate-cst! cst)
+          (unless (.call STileLang. .audit-0ulp? cst)
+            (error "ping-pong K-loop failed 0-ULP audit" k-tiles))
+          (unless (.call STileLang. .audit-npu-pipe? cst forbid-pipe-all?: #t)
+            (error "ping-pong K-loop failed linear pipe audit" k-tiles))
+          (unless (and (pair? dag) (.@ gantt admitted?) (> (.@ gantt total-us) 0.0)
+                       (eq? (.@ gantt sync-mode) 'aic-aiv-workspace-pingpong))
+            (error "ping-pong K-loop CST Gantt failed" k-tiles))
+          ;; Multi-SKU monotonicity: Ascend 910B fit implies Ascend 910C & TPU v5e fit.
+          (for-each
+            (lambda (sku)
+              (let ((g-sku (.call STileLang. .simulate-cst-gantt cst double-buffer: 2 physics: sku)))
+                (unless (.@ g-sku admitted?)
+                  (error "multi-SKU monotonicity violated" sku k-tiles))))
+            '(ascend-910b ascend-910c tpu-v5e))
+          ;; Confirm real CST rendered AscendC hardware primitives (no SIMT lane emulation).
+          (when (or (not (string? src)) (fx= (string-length src) 0))
+            (error "empty CST rendering" k-tiles))))
+      '(1 2 3 4 8))
+    ;; 2. All 4 NPU physics profiles resolve cleanly & reject unknown profile fail-closed.
+    (unless (fx= (length (.call STileLang. .all-physics)) 4)
+      (error "expected 4 NPU physics SKU profiles"))
+    (unless (raises? (lambda () (.call STileLang. .resolve-physics "unknown-npu-sku")))
+      (error "unknown NPU physics SKU wrongly admitted")))
+  (emit-refute-probe! "boundary" "s-tile-lang-npu-bulk-pipe-safety:pingpong-kloop-multi-sku-and-cst-gantt-bounds"))
+
+(def (check-concurrency-probe!)
+  (let* ((skus   (vector 'ascend-910b 'ascend-910c 'tpu-v5e))
+         (errors (make-vector 8 #f))
+         (threads
+           (let lp ((tid 0) (acc '()))
+             (if (fx>= tid 8)
+               (reverse acc)
+               (let ((my-id tid))
+                 (lp (fx+ tid 1)
+                     (cons
+                       (spawn
+                         (lambda ()
+                           (with-catch
+                             (lambda (e) (vector-set! errors my-id e))
+                             (lambda ()
+                               (let ((L (.call STileLang. .resolve-npu "ascend")))
+                                 (let loop ((i 0))
+                                   (when (fx< i 8)
+                                     (let* ((kt  (fx+ 1 (fxmodulo (fx+ my-id i) 4)))
+                                            (sku (vector-ref skus (fxmodulo (fx+ my-id i) 3)))
+                                            (ast (.call STileLang. .emit-kloop-kernel L 'conc_pp kt 32 32 32 disaggregated?: #t))
+                                            (cst (.call STileLang. .lower-cst "ascend" ast))
+                                            (g   (.call STileLang. .simulate-cst-gantt cst double-buffer: 2 physics: sku)))
+                                       (unless (and (.call STileLang. .audit-npu-pipe? cst forbid-pipe-all?: #t)
+                                                    (.@ g admitted?))
+                                         (error "concurrent NPU ping-pong verification failed")))
+                                     (loop (fx+ i 1)))))))))
+                       acc)))))))
+    (for-each thread-join! threads)
+    (let lp ((i 0))
+      (when (fx< i 8)
+        (let ((e (vector-ref errors i))) (when e (raise e)))
+        (lp (fx+ i 1)))))
+  (emit-refute-probe! "concurrency" "s-tile-lang-npu-bulk-pipe-safety:concurrent-8thread-pingpong-audit-and-gantt-storm"))
+
+(def (main . args)
+  (cond
+    ((and (pair? args) (equal? (car args) "--attack-trace") (pair? (cdr args)))
+     (run-attack-doc! (call-with-input-string (read-file-string (cadr args)) read-json)))
+    ((and (pair? args) (equal? (car args) "--batch-traces"))
+     (for-each replay-one-itf-trace! (cdr args))
+     (check-boundary-probes!)
+     (check-concurrency-probe!)
+     (displayln "CONFORMANCE-OK s-tile-lang-npu-bulk-pipe-safety"))
+    ((pair? args)
+     (replay-one-itf-trace! (car args))
+     (check-boundary-probes!)
+     (check-concurrency-probe!)
+     (displayln "CONFORMANCE-OK s-tile-lang-npu-bulk-pipe-safety"))
+    (else
+     (check-boundary-probes!)
+     (check-concurrency-probe!)
+     (displayln "CONFORMANCE-OK s-tile-lang-npu-bulk-pipe-safety"))))
