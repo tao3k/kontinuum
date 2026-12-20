@@ -31,6 +31,8 @@
   wavefront-inram-effective-union-cap-pct
   wavefront-gqa-vgrp-admissible?
   wavefront-dual-bucket-coal-meta-words
+  wavefront-coal-hot-reg-fastpath-admissible?
+  wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
   wavefront-inram-zero-deficit-authorities
@@ -312,6 +314,25 @@
         (sb (max 0 speculative-b))
         (cb (max 0 file-backed-b)))
     (+ fb pb (min (+ ib sb) cb))))
+
+;; Pure Lean-bound Low-Multiplicity Hot-Expert Zero-Barrier Register Fast-Path Predicate
+;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):
+;; routes `2 <= cnt <= 4` Q4_0 shared experts inside `mg_moe_{gu,down}_ind_hot_amx_q4_0`
+;; to the zero-barrier register-hoisted FP32 0-ULP zero-shift path (eliminating `BM=8` AMX
+;; 50-75% zero-padding and `2*ceil(K/32)` SRAM barriers), while preserving `BM=8/16` AMX for `cnt >= 5`.
+(def (wavefront-coal-hot-reg-fastpath-admissible?
+       (dtype : :symbol)
+       (cnt : :fixnum)) => :boolean
+  (and (eq? dtype 'q4_0)
+       (fx>= cnt 2)
+       (fx<= cnt 4)))
+
+;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate
+;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):
+;; under `fl >= 65536` (`ZeroUlpExact`), each TG checks only its own `bk` residency in `O(1)`
+;; and writes exact `eff_w[bk] = wk` with fail-closed `miss_flag`, avoiding redundant `O(K^2)` scans.
+(def (wavefront-ind-gu-zero-ulp-fast-prologue? (floor-q16 : :fixnum)) => :boolean
+  (fx>= floor-q16 65536))
 
 (def WavefrontInRamStridedContract
   (ProtoRecord

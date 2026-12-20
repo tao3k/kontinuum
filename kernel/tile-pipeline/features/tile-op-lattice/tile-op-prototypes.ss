@@ -541,7 +541,7 @@
       (let* ((bm-v (caar xs)) (bn-v (cdar xs)) (lo-v (fx+ prev 1))
              (dt   (.@ q dtype-sym))
              (ws-v (cond
-                     ((and (eq? dt 'q4_0) (fx>= bm-v 4) (fx>= bn-v 8)) 4)
+                     ((and (eq? dt 'q4_0) (fx>= bm-v 4) (or (fx>= bn-v 8) (eq? kind 'gated-linear-unit))) 4)
                      ((and (eq? dt 'q6_k) (memq kind '(linear lm-head))) 4)
                      ((and (eq? dt 'q4_k) (memq kind '(linear gated-linear-unit)) (fx>= bm-v 2)) 4)
                      (else 2)))
@@ -554,7 +554,7 @@
 (def +zshift-hoisted-op-catalog+
   (append
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_0. '((1 . 4) (2 . 8) (4 . 8)))
-    (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_0. '((1 . 4) (2 . 4)))
+    (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_0. '((1 . 4) (2 . 4) (4 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4)))
     (%mix-zshift-catalog SwiGluEpilogue.      'gated-linear-unit    "mg_glu_zshift_"     QuantQ4_K. '((1 . 4) (2 . 4) (4 . 4)))
     (%mix-zshift-catalog LinearStoreEpilogue. 'linear               "mg_qmm_zshift_"     QuantQ6_K. '((1 . 4) (2 . 4)))

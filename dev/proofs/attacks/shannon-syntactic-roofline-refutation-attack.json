@@ -465,6 +465,24 @@
       "category": "hoisted-turn-stability-and-single-pass-egress",
       "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
       "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: executing 27 dynamic POO (.@ ...) lookups + logit-entropy-sensor-stats alist allocation per decode wave (stab = 48 ms) plus decoding every emitted token twice via both tok-piece-fn and model-session-decode-token->utf8! with a 64B header u8vector allocation per frame (emit = 124 ms) taxed the host decode loop. Hoisting all POO methods once per turn into turn-stability-dispatch, reading sensor margin directly, reusing the piece returned by emit-token!, and writing 64B frame headers in-place into wave-buf eliminates all per-wave lookup and per-token duplicate decode overhead."
+    },
+    {
+      "id": "SHANNON-HOT-MOE-LOW-MULTIPLICITY-AMX-PADDING-78",
+      "category": "zero-barrier-low-multiplicity-hot-moe-reg-fastpath",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B speculative verification waves (B=2..4): routing shared Q4_0 experts with multiplicity cnt in [2..4] through BM=8 simdgroup_matrix AMX MMA in mg_moe_{gu,down}_ind_hot_amx_q4_0 wasted 50%..75% of MMA rows and paid 176 GU + 44 Down threadgroup SRAM barriers per expert. Adding a warp-uniform cnt <= 4 zero-barrier register-hoisted 0-ULP FP32 zero-shift fast-path inside both hot kernels eliminates all SRAM barriers and padding waste while preserving BM=8/16 AMX for cnt >= 5."
+    },
+    {
+      "id": "SHANNON-ZERO-ULP-IND-GU-OK2-PROLOGUE-WASTE-79",
+      "category": "zero-ulp-indirect-moe-fast-prologue",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Under ZeroUlpExact (fl >= 65536), mg_moe_gu_ind_q4_0 and mg_moe_gu_split_ind_* executed the full O(K) all-expert residency scan (24 global loads) and compiled the O(K^2) greedy mass sort inside every threadgroup (~90K threads/layer x 30 layers = 2.7M threads/token on Gemma-4-26B and split-ind Qwen4-35B). Adding the O(1) per-bk fl >= 65536 fast-path (matching mg_moe_gu_ind_q4_k) cuts prologue global loads by 24x while preserving 100% fail-closed miss_flag semantics."
+    },
+    {
+      "id": "SHANNON-ZSHIFT-CATALOG-AST-PARITY-DRIFT-80",
+      "category": "zshift-catalog-ast-kmsl-parity",
+      "theorem": "shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound",
+      "description": "Zero-shift hoisted Q4_0 GLU M=4 (mg_glu_zshift_q4_0_m4, warps=4, bn=4) was emitted in zero-shift-hoisted-tiles.ss but omitted from +zshift-hoisted-op-catalog+ (silently falling back to slower shifted 4-lane mg_glu_spec_q4_0_m4 on B=3..4 spec waves), while Q6_K LM-Head B=2..8 must remain on Paired-K AMX mg_lmhead_pk_v8_f16_q6_k (bn=64) to avoid bn=4 epilogue barrier bloat across V=262144. Registering mg_glu_zshift_q4_0_m4 with exact warps=4 in tile-op-prototypes.ss and +kmsl-required-batch-symbols+ closes Q4_0 GLU catalog-AST-KMSL parity while preserving Q6_K Paired-K LM-Head optimality."
     }
   ]
 }

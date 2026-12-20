@@ -70,6 +70,10 @@
                    (Feature SilenceWarmFeature))
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
                  emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-tiles
+                 emit-per-expert-sliced-moe-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
+                 emit-per-expert-sliced-moe-split-ind-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-grouped-tiles
                  emit-per-expert-sliced-moe-split-grouped-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
@@ -1103,4 +1107,44 @@
       (check (overram-linear-checkpointed-mode-b-admissible? #f #t #t #t #t 9 8 1 75 256 8 75 0 28) => #f)
       ;; 6. Decoupled `turn-cert-observer` cleanly exported and constructible
       (check (procedure? create-turn-cert-observer) => #t)
-      (check (procedure? turn-cert-observer-on-piece!) => #t))))
+      (check (procedure? turn-cert-observer-on-piece!) => #t))
+
+    (test-case "Section 30: Zero-barrier hot-MoE reg fast-path (cnt=2..4), ZeroUlp O(1) GU prologue, & zshift Q4_0 GLU M=4 catalog parity"
+      ;; 1. Low-multiplicity hot-expert register fast-path predicate (`2 <= cnt <= 4` Q4_0 only)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 1) => #f)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 2) => #t)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 3) => #t)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 4) => #t)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 5) => #f)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_0 16) => #f)
+      (check (wavefront-coal-hot-reg-fastpath-admissible? 'q4_k 3) => #f)
+      ;; 2. ZeroUlpExact O(1) indirect GU fast-prologue predicate
+      (check (wavefront-ind-gu-zero-ulp-fast-prologue? 65536) => #t)
+      (check (wavefront-ind-gu-zero-ulp-fast-prologue? 52429) => #f)
+      (check (wavefront-ind-gu-zero-ulp-fast-prologue? 39322) => #f)
+      ;; 3. Multi-backend AST emission parity for upgraded hot-MoE, ZeroUlp GU, and Q4_0 GLU M=4
+      (for-each
+        (lambda (L)
+          (let ((c-ast (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast L))
+                (t-ast (emit-per-expert-sliced-moe-tiles-ast L))
+                (s-ast (emit-per-expert-sliced-moe-split-ind-tiles-ast L))
+                (z-ast (emit-zero-shift-hoisted-tiles-ast L)))
+            (check (and (find (lambda (x) (and (pair? x) (eq? (cadr x) 'mg_moe_gu_ind_hot_amx_q4_0))) c-ast) #t) => #t)
+            (check (and (find (lambda (x) (and (pair? x) (eq? (cadr x) 'mg_moe_down_ind_hot_amx_q4_0))) c-ast) #t) => #t)
+            (check (and (find (lambda (x) (and (pair? x) (eq? (cadr x) 'mg_moe_gu_ind_q4_0))) t-ast) #t) => #t)
+            (check (and (find (lambda (x) (and (pair? x) (eq? (cadr x) 'mg_moe_gu_split_ind_q4_k))) s-ast) #t) => #t)
+            (check (and (find (lambda (x) (and (pair? x) (eq? (cadr x) 'mg_glu_zshift_q4_0_m4))) z-ast) #t) => #t)))
+        (all-tile-lowerings))
+      ;; 4. Live solver selection + exact tg=128 (4 warps) + `.kmsl` required symbol guard parity
+      ;;    (while preserving Paired-K AMX `mg_lmhead_pk_v8_f16_q6_k` for Q6_K LM-Head B=2..8!)
+      (let ((g3  (spec-glu-plan 'q4_0 3 #t 2816 2816))
+            (g4  (spec-glu-plan 'q4_0 4 #t 2816 2816))
+            (lm2 (spec-lmhead-q6k-plan 'q6_k 2 #t 262144 2816))
+            (lm4 (spec-lmhead-q6k-plan 'q6_k 4 #t 262144 2816))
+            (req (kmsl-required-batch-symbols)))
+        (check (and (pair? g3) (string=? (car g3) "mg_glu_zshift_q4_0_m4")) => #t)
+        (check (and (pair? g4) (string=? (car g4) "mg_glu_zshift_q4_0_m4")) => #t)
+        (check (and (pair? g4) (fx= (cadddr g4) 128)) => #t)
+        (check (and (pair? lm2) (string=? (car lm2) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
+        (check (and (pair? lm4) (string=? (car lm4) "mg_lmhead_pk_v8_f16_q6_k")) => #t)
+        (check (and (member "mg_glu_zshift_q4_0_m4" req) #t) => #t)))))
