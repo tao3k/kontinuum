@@ -885,19 +885,31 @@
                             (%oopp-reset-expired-swa-kv-cursors! prog meta c0 cb total-pf))
                           0)))))))))))))
 
-;; Keep the active tail wave <= 1280 tokens (`oopp_swa_rope_horizon_reset_and_dyadic_tail_sound`):
-;; when `last-c > 1280`, emit dyadic interior-first `(1024, last-c - 1024)` so every interior chunk
-;; is a prewarmed power-of-two (`1024`/`2048`, 0 cold interior compiles) and the trailing wave stays
-;; non-sliver in `[257, 1024]`.
+;; Keep the active tail wave <= 1280 tokens (`oopp_swa_rope_horizon_reset_and_dyadic_tail_sound`)
+;; AND decompose un-prewarmed non-dyadic flat tails in `(64, 256) \ {128}` (e.g. `228 -> (128 64 36)`)
+;; into prewarmed power-of-two / dyadic batch-class sub-chunks (`0` cold flat-tail tape misses,
+;; exact token sum conservation):
+;;   - `last-c > 1280` -> `(1024, last-c - 1024)` (interior power-of-two + non-sliver tail in `[257, 1024]`)
+;;   - `128 < last-c < 256` -> `(128, 64, last-c - 192)` if `last-c > 192`, else `(128, last-c - 128)`
+;;   - `64 < last-c < 128` -> `(64, last-c - 64)`
+;;   - `last-c <= 64`, `last-c == 128`, or `256 <= last-c <= 1280` -> unchanged `(last-c)`
 (def (oopp-split-tail-chunks chunks)
   (if (null? chunks)
     '()
     (let lp ((xs chunks) (acc '()))
       (if (null? (cdr xs))
         (let ((last-c (car xs)))
-          (if (> last-c 1280)
-            (reverse (cons (- last-c 1024) (cons 1024 acc)))
-            (reverse (cons last-c acc))))
+          (cond
+            ((> last-c 1280)
+             (reverse (cons (- last-c 1024) (cons 1024 acc))))
+            ((and (> last-c 192) (< last-c 256))
+             (reverse (cons (- last-c 192) (cons 64 (cons 128 acc)))))
+            ((and (> last-c 128) (<= last-c 192))
+             (reverse (cons (- last-c 128) (cons 128 acc))))
+            ((and (> last-c 64) (< last-c 128))
+             (reverse (cons (- last-c 64) (cons 64 acc))))
+            (else
+             (reverse (cons last-c acc)))))
         (lp (cdr xs) (cons (car xs) acc))))))
 
 ;; Async Double-Buffered `N=2` Ticket Ring Prefill Executor:

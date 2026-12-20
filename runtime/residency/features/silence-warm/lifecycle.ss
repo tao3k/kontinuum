@@ -40,6 +40,7 @@
   silence-warm-overram-calib-tokens
   silence-warm-overram-fallback-prime-needed?
   silence-warm-post-hook-reclosure-needed?
+  silence-warm-oopp-psos-prewarmed?
   silence-warm-effective-inram-prime-batch
   silence-warm-execute-phases!
   (struct-out silence-warm-controller)
@@ -154,6 +155,15 @@
        (fx>= rev-after-tapes 0)
        (fx>= rev-after-hook 0)
        (not (fx= rev-after-hook rev-after-tapes))))
+
+;; Pure Lean-bound single-source OOPP PSO prewarm parity predicate:
+;; Guarantees `oopp-prewarm-psos!` and `silence-warm-effective-inram-prime-batch`
+;; consume the exact same boolean (`oopp-on? || compile-only-prewarm?`), refuting
+;; the `oopp-on? = #f` 320-token cold-SSD warm-prime timeout that preempts DFlash!
+(def (silence-warm-oopp-psos-prewarmed?
+       (oopp-on? : :boolean)
+       (compile-only-prewarm? : :boolean)) => :boolean
+  (or oopp-on? compile-only-prewarm?))
 
 ;; Pure Lean-bound Compile-Only OOPP Prime Cap
 ;; (`shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound`):

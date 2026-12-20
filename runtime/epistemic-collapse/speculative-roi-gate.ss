@@ -33,6 +33,7 @@
   speculative-roi-policy-valid?
   speculative-roi-catastrophic-loss-fast-exit?
   speculative-roi-oracle-impossible-fast-exit?
+  speculative-roi-fast-exit-backoff
   speculative-roi-gate-renewal-reward-cost
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
@@ -142,6 +143,21 @@
   (and (fx= obs-cnt 1)
        (fx< obs-cnt min-obs)
        (fl> raw-t (fl* 4.0 (fl* thr-cost (flmax 1.0 w-toks))))))
+
+;; Pure Lean-bound fast-exit backoff scaling:
+;;   - Shannon `oracle-impossible?` (`raw-t > 4.0 * thr * max(1, w-toks)`): even a 100%-accurate
+;;     zero-entropy oracle cannot break even without a residency change, so escalate directly to
+;;     `min(max-backoff, max(min-backoff, 8 * min-backoff))` (`128` vs `32`), eliminating wasted
+;;     mid-turn Over-RAM canary waves (`-538 ms` per turn on `Qwen4-35B-A3B`).
+;;   - Mild 2-wave `catastrophic-loss`: preserves `min(max-backoff, max(min-backoff, 2 * min-backoff))`.
+(def (speculative-roi-fast-exit-backoff
+       (oracle-impossible? : :boolean)
+       (min-backoff : :fixnum)
+       (max-backoff : :fixnum)) => :fixnum
+  (let* ((lo   (fxmax 1 min-backoff))
+         (hi   (fxmax lo max-backoff))
+         (mult (if oracle-impossible? 8 2)))
+    (fxmin hi (fxmax lo (fx* lo mult)))))
 
 ;; mode: 0 = active, 1 = canary, 2 = probe/probation
 (defstruct speculative-roi-gate
@@ -359,10 +375,12 @@
                 (set! s.backoff-cur s.min-backoff)
                 (set! s.skip-rem s.min-backoff)
                 (set! s.mode 0))
-               ((or (speculative-roi-oracle-impossible-fast-exit? cnt1 s.min-obs raw-t w-toks thr)
-                    (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr))
-                (let ((fast-bk (fxmin s.max-backoff (fxmax s.min-backoff (fx* s.min-backoff 2)))))
-                  (set! s.backoff-cur fast-bk)
-                  (set! s.skip-rem fast-bk)
-                  (set! s.mode 0))))))))))
+               (else
+                (let ((ora? (speculative-roi-oracle-impossible-fast-exit? cnt1 s.min-obs raw-t w-toks thr)))
+                  (when (or ora?
+                            (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr))
+                    (let ((fast-bk (speculative-roi-fast-exit-backoff ora? s.min-backoff s.max-backoff)))
+                      (set! s.backoff-cur fast-bk)
+                      (set! s.skip-rem fast-bk)
+                      (set! s.mode 0))))))))))))
   (void))

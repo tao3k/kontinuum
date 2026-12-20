@@ -133,6 +133,13 @@
         (lambda (ws)
           (jacobi-device-escape-ood-exhausted? (epistemic-wave-session-jdrv ws))))
       (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)
+      (dual-sensor-poll-outcome := jacobi-dual-sensor-poll-outcome)
+      (pb-pruner-wave-nonce :=
+        (lambda (ws)
+          (jacobi-device-pruner-wave-nonce (epistemic-wave-session-jdrv ws))))
+      (pb-poll-pruner-margin! :=
+        (lambda (ws (last-nonce 0))
+          (jacobi-device-poll-pruner-margin! (epistemic-wave-session-jdrv ws) last-nonce)))
       (dflash-policy := DFlashDrafterPolicy.)
       (dflash-engine? := dflash-block-engine?)
       (dflash-has-weights? := dflash-block-engine-has-weights?)

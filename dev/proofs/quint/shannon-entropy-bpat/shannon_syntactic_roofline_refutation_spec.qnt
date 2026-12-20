@@ -39,6 +39,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var cpuIndCacheBatchColdCapHostZeroAllocViolations: int
   var hotMoeRegZeroUlpCatalogViolations: int
   var shannonPrunerStashOracleViolations: int
+  var dualSensorWarmParityOracleBackoffFlatTailViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -67,6 +68,7 @@ module shannon_syntactic_roofline_refutation_spec {
     cpuIndCacheBatchColdCapHostZeroAllocViolations' = 0,
     hotMoeRegZeroUlpCatalogViolations' = 0,
     shannonPrunerStashOracleViolations' = 0,
+    dualSensorWarmParityOracleBackoffFlatTailViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -127,6 +129,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -172,6 +175,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -213,6 +217,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -263,6 +268,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -317,6 +323,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -366,6 +373,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -420,6 +428,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -483,6 +492,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -529,6 +539,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -587,6 +598,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -645,6 +657,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -711,6 +724,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -772,6 +786,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -823,6 +838,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -878,6 +894,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -932,6 +949,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -997,6 +1015,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1060,6 +1079,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1127,6 +1147,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1192,6 +1213,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1258,6 +1280,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1316,6 +1339,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1379,6 +1403,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1439,6 +1464,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = if (bad) cpuIndCacheBatchColdCapHostZeroAllocViolations + 1 else cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1492,6 +1518,7 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = if (bad) hotMoeRegZeroUlpCatalogViolations + 1 else hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1549,6 +1576,80 @@ module shannon_syntactic_roofline_refutation_spec {
       cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
       hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
       shannonPrunerStashOracleViolations' = if (bad) shannonPrunerStashOracleViolations + 1 else shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' = dualSensorWarmParityOracleBackoffFlatTailViolations,
+    }
+  }
+
+  // Action 27: OOPP prewarm parity, dual-sensor B=1 entropy closure, oracle-impossible backoff escalation,
+  // & dyadic flat-tail conservation/zero-miss coverage.
+  action checkDualSensorWarmParityOracleBackoffFlatTail = {
+    nondet ooppOn = oneOf(Set(true, false))
+    nondet compileOnly = oneOf(Set(true, false))
+    nondet sensFresh = oneOf(Set(true, false))
+    nondet prunerPresent = oneOf(Set(true, false))
+    nondet pNonce = oneOf(Set(4, 5))
+    nondet lastPNonce = oneOf(Set(4, 5))
+    nondet oraImp = oneOf(Set(true, false))
+    nondet minBk = oneOf(Set(8, 16))
+    nondet maxBk = oneOf(Set(64, 128))
+    nondet lastC = oneOf(Set(65, 100, 128, 180, 192, 193, 228, 255))
+    val ooppPrewarmed = ooppOn or compileOnly
+    val effPb = if (ooppPrewarmed) 16 else 320
+    val badWarm = (compileOnly and not(ooppPrewarmed)) or (compileOnly and (effPb > 16))
+    val outcome =
+      if (sensFresh) 0
+      else if (prunerPresent and (pNonce > lastPNonce)) 1
+      else 2
+    val badSens =
+      (sensFresh and (outcome != 0)) or
+      (not(sensFresh) and prunerPresent and (pNonce > lastPNonce) and (outcome != 1)) or
+      (not(sensFresh) and (not(prunerPresent) or (pNonce <= lastPNonce)) and (outcome != 2))
+    val rawBk = if (oraImp) minBk * 8 else minBk * 2
+    val effBk = if (rawBk <= maxBk) rawBk else maxBk
+    val mildBk = if (minBk * 2 <= maxBk) minBk * 2 else maxBk
+    val badBk = (effBk < minBk) or (effBk > maxBk) or (oraImp and (effBk < mildBk))
+    val subSum =
+      if ((lastC > 192) and (lastC < 256)) 128 + 64 + (lastC - 192)
+      else if ((lastC > 128) and (lastC <= 192)) 128 + (lastC - 128)
+      else if ((lastC > 64) and (lastC < 128)) 64 + (lastC - 64)
+      else lastC
+    val tailRem =
+      if ((lastC > 192) and (lastC < 256)) lastC - 192
+      else if ((lastC > 128) and (lastC <= 192)) lastC - 128
+      else if ((lastC > 64) and (lastC < 128)) lastC - 64
+      else 0
+    val badTail = (subSum != lastC) or (tailRem > 64)
+    val bad = badWarm or badSens or badBk or badTail
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
+      hotMoeRegZeroUlpCatalogViolations' = hotMoeRegZeroUlpCatalogViolations,
+      shannonPrunerStashOracleViolations' = shannonPrunerStashOracleViolations,
+      dualSensorWarmParityOracleBackoffFlatTailViolations' =
+        if (bad) dualSensorWarmParityOracleBackoffFlatTailViolations + 1
+        else dualSensorWarmParityOracleBackoffFlatTailViolations,
     }
   }
 
@@ -1579,6 +1680,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkCpuIndCacheBatchColdCapAndHoistedEgress,
     checkHotMoeRegFastpathZeroUlpPrologueAndZshiftCatalog,
     checkShannonPrunerCertActiveB1PrefetchAndOracleFastExit,
+    checkDualSensorWarmParityOracleBackoffFlatTail,
   }
 
   val invAll =
@@ -1607,5 +1709,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (catastrophicRoiStridedTapPrimeViolations == 0) and
     (cpuIndCacheBatchColdCapHostZeroAllocViolations == 0) and
     (hotMoeRegZeroUlpCatalogViolations == 0) and
-    (shannonPrunerStashOracleViolations == 0)
+    (shannonPrunerStashOracleViolations == 0) and
+    (dualSensorWarmParityOracleBackoffFlatTailViolations == 0)
 }

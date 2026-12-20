@@ -63,6 +63,9 @@
   jacobi-device-pruner-for-b1
   jacobi-device-observe-b1-pruner-us!
   jacobi-device-b1-pruner-cert-admissible?
+  jacobi-dual-sensor-poll-outcome
+  jacobi-device-pruner-wave-nonce
+  jacobi-device-poll-pruner-margin!
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
   jacobi-device-mtp-in-cooldown?
@@ -334,6 +337,42 @@
        (cert-kind : :symbol)) => :boolean
   (or (not has-slab-driver?)
       (eq? cert-kind 'bounded-kl)))
+
+;; Pure Lean-bound Zero-Blind-Spot Dual-Sensor Silicon Entropy Selector:
+;; Prefers fresh `LogitEntropySensor.` (`'logit-sensor`), falls back to monotonic
+;; `ExactBitplaneLmHeadPruner.` wave nonce (`'pruner-margin`, 4B exact margin read,
+;; 0 extra weight DRAM / 0 GPU dispatches on pruned `B=1` waves where op 20 is skipped),
+;; and fails closed (`'stale`) strictly when neither monotonic wave nonce advanced.
+(def (jacobi-dual-sensor-poll-outcome
+       (sens-fresh? : :boolean)
+       (pruner-present? : :boolean)
+       (pruner-nonce : :fixnum)
+       (last-pruner-nonce : :fixnum)) => :symbol
+  (cond
+    (sens-fresh? 'logit-sensor)
+    ((and pruner-present? (fx> pruner-nonce last-pruner-nonce)) 'pruner-margin)
+    (else 'stale)))
+
+(def (jacobi-device-pruner-wave-nonce (drv : jacobi-device-driver)) => :fixnum
+  (using (d drv :- jacobi-device-driver)
+    (if (exact-lmhead-pruner? d.pruner-opt)
+      (exact-lmhead-pruner-wave-nonce (:- d.pruner-opt exact-lmhead-pruner))
+      0)))
+
+;; Poll fresh 4B exact `out_margin[0]` from attached `ExactBitplaneLmHeadPruner.`
+;; iff its monotonic wave nonce advanced past `last-nonce`.
+;; Returns `(values fresh? conservative-h-bits margin-f32 new-nonce)`.
+(def (jacobi-device-poll-pruner-margin! (drv : jacobi-device-driver)
+                                        (last-nonce : :fixnum := 0))
+  (using (d drv :- jacobi-device-driver)
+    (let* ((has-p? (exact-lmhead-pruner? d.pruner-opt))
+           (cur    (if has-p? (exact-lmhead-pruner-wave-nonce (:- d.pruner-opt exact-lmhead-pruner)) 0))
+           (kind   (jacobi-dual-sensor-poll-outcome #f has-p? cur last-nonce)))
+      (if (eq? kind 'pruner-margin)
+        (let* ((mrg (exact-lmhead-pruner-last-margin (:- d.pruner-opt exact-lmhead-pruner) 0))
+               (h   (exact-margin->conservative-entropy-bits mrg)))
+          (values #t h mrg cur))
+        (values #f 0.0 0.0 last-nonce)))))
 
 (def (%prog-b1-pruner-cert-admissible? prog) => :boolean
   (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))

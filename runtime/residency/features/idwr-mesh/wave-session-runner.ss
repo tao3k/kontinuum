@@ -488,6 +488,9 @@
          (df-ok? (and ((.@ jl dflash-engine?) df) #t))
          (df-eblk-fn (.@ jl dflash-entropy-blocked))
          (poll-rows-fn (.@ jl greedy-sensor-poll-rows))
+         (pb-prn-nonce (.@ jl pb-pruner-wave-nonce))
+         (pb-poll-prn! (.@ jl pb-poll-pruner-margin!))
+         (last-prn-nonce (pb-prn-nonce ws))
          (pb-set-post-close! (.@ jl pb-set-post-close-ban-toks!))
          (pb-set-eos-redir!  (.@ jl pb-set-in-think-eos-redirect!))
          (ds-adv-egress!     (and stab (.@ ds advance-egress!)))
@@ -634,19 +637,33 @@
                             (flush-wave!)
                             (let ((tp0 (%now-ms)))
                               (set! emit-ms (fl+ emit-ms (flmax 0.0 (fl- tp0 ts1))))
-                              ;; Closed-loop committed-span `LogitEntropySensor.` -> `EntropyCertificateBridge.`
-                              ;; polling AFTER `scan` updates `span-tr` (0-wave code-fence guard already armed!).
-                              ;; Polls strictly `eff-n <= n-acc` committed rows (never rejected/vetoed rows).
-                              (when (and (logit-entropy-sensor? sens) (or cb egov))
+                              ;; Closed-loop committed-span dual-sensor silicon entropy polling:
+                              ;; 1. Prefers fresh `LogitEntropySensor.` (`op 20` ran).
+                              ;; 2. Falls back to monotonic `ExactBitplaneLmHeadPruner.` `4 B` exact margin
+                              ;;    on pruned `B = 1` waves where `op 20` is skipped (eliminating 98% false
+                              ;;    `ZeroUlpExact` snaps and frozen `gov ewma`!).
+                              ;; 3. Fails closed (`#f`) strictly when neither monotonic wave nonce advanced.
+                              (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
                                 (let-values (((fresh? _mx sh mm)
-                                              (logit-entropy-sensor-poll-wave!
-                                                sens (poll-rows-fn eff-n n-acc))))
+                                              (if (logit-entropy-sensor? sens)
+                                                (logit-entropy-sensor-poll-wave!
+                                                  sens (poll-rows-fn eff-n n-acc))
+                                                (values #f 0.0 0.0 0.0))))
                                   (if fresh?
                                     (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
                                           (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
                                       (when egov (entropy-governor-observe-silicon-entropy! egov sh))
                                       (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
-                                    (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
+                                    (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
+                                      (if pf?
+                                        (begin
+                                          (set! last-prn-nonce pnonce)
+                                          (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
+                                                (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
+                                            (when egov (entropy-governor-observe-silicon-entropy! egov ph))
+                                            (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
+                                        (when (and (logit-entropy-sensor? sens) cb)
+                                          (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))))
                               (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))
                           (when stab
                             (ds-adv-egress! stab em))

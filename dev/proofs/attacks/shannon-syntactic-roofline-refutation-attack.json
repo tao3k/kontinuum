@@ -501,6 +501,30 @@
       "category": "shannon-oracle-impossibility-fast-exit",
       "theorem": "shannon_pruner_cert_active_b1_prefetch_and_oracle_fast_exit_sound",
       "description": "On live Over-RAM Qwen4-35B silicon, MTP and Suffix ROI gates independently waited for obs-cnt >= 2 while the 3.0x outlier clamp hid 4.85x catastrophic waves (459 ms vs 92.7 ms B=1), wasting 4 waves (1,836 ms = 17.8% of total decode time) where even a 100%-acceptance B=4 zero-entropy oracle cannot break even. Checking speculative-roi-oracle-impossible-fast-exit? on unclamped raw-t (> 4.0x break-even) at obs-cnt = 1 and synchronizing sibling Over-RAM drafter cooldown via speculative-roi-gate-sync-overram-infeasible! eliminates 75% of catastrophic Over-RAM probe waves while preserving 2-wave smoothing for <= 4.0x and staying silent on In-RAM 1.5x..2.5x bimodal misses."
+    },
+    {
+      "id": "SHANNON-SILENCE-WARM-OOPP-PREWARM-PARITY-DRIFT-84",
+      "category": "silence-warm-oopp-prewarm-parity",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: full-rt-slot-orchestrator called oopp-prewarm-psos! whenever (oopp-on? || compile-only-prewarm?) was true, but passed only oopp-on? (#f by default) to silence-warm-effective-inram-prime-batch, leaking pb=320 cold SSD tokens (prime=15,278ms -> warm=47,455ms > 45s timeout -> yielded=1 -> dflash=0ms starved). Unifying both sites via silence-warm-oopp-psos-prewarmed? bounds pb <= 16 and eliminates the 15s warm timeout and DFlash starvation."
+    },
+    {
+      "id": "SHANNON-B1-PRUNER-SINGLE-SENSOR-BLINDNESS-85",
+      "category": "dual-sensor-silicon-entropy-closure",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: wave-session-runner polled only LogitEntropySensor, which is skipped whenever ExactBitplaneLmHeadPruner fuses B=1 without op 20, causing 157/160 (98.1%) waves to report fresh=#f, locking EntropyCertificateBridge in ZeroUlpExact and freezing gov ewma at 0.45b. Routing through jacobi-dual-sensor-poll-outcome and pb-poll-pruner-margin! (monotonic pruner wave nonce + 4B exact margin -> conservative Shannon entropy bound) achieves 100% silicon entropy coverage while keeping wave-session-runner decoupled from exact-lmhead-pruner."
+    },
+    {
+      "id": "SHANNON-ORACLE-IMPOSSIBLE-CANARY-BLEED-86",
+      "category": "oracle-impossible-backoff-escalation",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "On live Over-RAM Qwen4-35B silicon, using 2x min-backoff (32 waves) after a wave violated the Shannon B=4 zero-entropy oracle-impossibility bound (4.85x / 538 ms) woke a redundant mid-turn canary on wave 34 that burned another 538 ms (10% of decode time). Escalating oracle-impossible fast-exit via speculative-roi-fast-exit-backoff to min(max-backoff, max(min-backoff, 8 * min-backoff)) (128 waves) eliminates the redundant Over-RAM canary while preserving 2x backoff for mild 2-wave losses."
+    },
+    {
+      "id": "SHANNON-NON-DYADIC-FLAT-TAIL-MISS-CLIFF-87",
+      "category": "dyadic-flat-tail-decomposition",
+      "theorem": "shannon_dual_sensor_warm_parity_oracle_backoff_and_flat_tail_sound",
+      "description": "Observed directly on live Gemma-4-26B 4K prefill (4324 = 2048 + 2048 + 228): oopp-split-tail-chunks left flat tails in (64, 256) \\ {128} intact, missing all prewarmed power-of-two and <=64 dyadic batch templates and incurring 34 cold tape misses per turn. Decomposing (64, 256) \\ {128} greedily into {128, 64, <=64} (e.g. 228 -> (128 64 36)) strictly conserves total tokens and eliminates all 34 cold flat-tail misses."
     }
   ]
 }

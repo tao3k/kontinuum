@@ -23,6 +23,7 @@
                  make-speculative-roi-gate-from-policy
                  speculative-roi-catastrophic-loss-fast-exit?
                  speculative-roi-oracle-impossible-fast-exit?
+                 speculative-roi-fast-exit-backoff
                  speculative-roi-gate-observe!
                  speculative-roi-gate-sync-overram-infeasible!
                  speculative-roi-gate-skip-rem
@@ -30,7 +31,8 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-direct-b1-pruner-admitted?
-                 jacobi-device-b1-pruner-cert-admissible?)
+                 jacobi-device-b1-pruner-cert-admissible?
+                 jacobi-dual-sensor-poll-outcome)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
@@ -1185,4 +1187,36 @@
         (check (speculative-roi-gate-skip-rem g-df) => 0))
       ;; 5. Number-free `thermodynamic-stratum-*` residency exports parity
       (check (thermodynamic-stratum-use-inram? 32768 6144 2560 240 14000) => #t)
-      (check (thermodynamic-stratum-cbf-margin-mib 32768 6144 2560 240 28000) => 0))))
+      (check (thermodynamic-stratum-cbf-margin-mib 32768 6144 2560 240 28000) => 0))
+
+    (test-case "Section 32: OOPP prewarm parity, dual-sensor B=1 entropy closure, oracle-impossible backoff escalation, & dyadic flat-tail decomposition"
+      ;; 1. Single-source OOPP PSO prewarm parity refutes 320-token cold-SSD prime timeout
+      (check (silence-warm-oopp-psos-prewarmed? #f #t) => #t)
+      (check (silence-warm-oopp-psos-prewarmed? #t #f) => #t)
+      (check (silence-warm-oopp-psos-prewarmed? #f #f) => #f)
+      (check (silence-warm-effective-inram-prime-batch 320 0 (silence-warm-oopp-psos-prewarmed? #f #t) 16) => 16)
+      (check (silence-warm-effective-inram-prime-batch 320 0 #f 16) => 320)
+      ;; 2. Zero-blind-spot dual-sensor silicon entropy selection (closes 98% B=1 pruner blind spot)
+      (check (jacobi-dual-sensor-poll-outcome #t #t 5 4) => 'logit-sensor)
+      (check (jacobi-dual-sensor-poll-outcome #f #t 5 4) => 'pruner-margin)
+      (check (jacobi-dual-sensor-poll-outcome #f #t 4 4) => 'stale)
+      (check (jacobi-dual-sensor-poll-outcome #f #f 5 4) => 'stale)
+      ;; 3. Shannon oracle-impossible backoff escalation (8x vs 2x, bounded in [minBk, maxBk])
+      (check (speculative-roi-fast-exit-backoff #t 16 128) => 128)
+      (check (speculative-roi-fast-exit-backoff #f 16 128) => 32)
+      (check (speculative-roi-fast-exit-backoff #t 16 64) => 64)
+      (let ((g-mtp (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        (speculative-roi-gate-observe! g-mtp #t 1 0.0 459000.0 0.0 92700.0 #f #t)
+        (check (fx>= (speculative-roi-gate-skip-rem g-mtp) 128) => #t))
+      ;; 4. Dyadic flat-tail decomposition conserves total tokens & eliminates non-dyadic (64, 256) misses
+      (check (oopp-split-tail-chunks '(2048 2048 228)) => '(2048 2048 128 64 36))
+      (check (oopp-split-tail-chunks '(2048 180)) => '(2048 128 52))
+      (check (oopp-split-tail-chunks '(2048 100)) => '(2048 64 36))
+      (check (oopp-split-tail-chunks '(2048 128)) => '(2048 128))
+      (check (oopp-split-tail-chunks '(2048 256)) => '(2048 256))
+      (do ((c 65 (fx+ c 1))) ((fx>= c 256))
+        (let ((parts (oopp-split-tail-chunks (list c))))
+          (check (apply + parts) => c)
+          (for-each
+            (lambda (p) (check (or (fx<= p 64) (fx= p 128)) => #t))
+            parts))))))
