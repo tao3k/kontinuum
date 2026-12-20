@@ -107,7 +107,9 @@
                 q2-lm64:     Q2Lm64PrologueMixin.
                 no-epi:      NoEpilogueMixin.
                 silu:        SiluEpilogueMixin.
-                exp:         ExpEpilogueMixin.)
+                exp:         ExpEpilogueMixin.
+                exp2-poly:    Exp2PolyEpilogueMixin.
+                silu-vrec-nr: SiluVrecNrEpilogueMixin.)
   .compose-schedule:        compose-npu-schedule
   .resolve:           resolve-tile-lowering
   .resolve-npu:       resolve-npu-tile-lowering
@@ -122,6 +124,13 @@
   .emit-kloop-kernel:       emit-npu-pingpong-gemm-kernel-ast
   .emit-3stage-ring:        emit-npu-3stage-quant-ring-stmts
   .emit-3stage-ring-kernel: emit-npu-3stage-quant-ring-kernel-ast
+  .emit-chunked-vec:        emit-chunked-vec-op-stmts
+  .emit-softmax-exp2-poly:  emit-softmax-exp2-poly-stmts
+  .emit-silu-vrec-nr:       emit-silu-vrec-nr-stmts
+  .emit-vnchwconv-pingpong: emit-vnchwconv-pingpong-stmts
+  .emit-staggered-ub-decls: emit-staggered-ub-decls
+  .extract-cst-metrics:     extract-c-tree-cst-metrics
+  .benchmark-cst-fused:     benchmark-cst-fused-vs-unfused
   .lower-cst:               tile-kernel-ast->c-tree
   .render-cst:        c-tree->string
   .validate-cst!:     c-tree-validate!
@@ -158,41 +167,9 @@
   .simulate-cst-gantt: simulate-c-tree-npu-5pipe-gantt
   .analyze-bottleneck: analyze-cst-npu-bottleneck
   .auto-tune-npu:      auto-tune-npu-tile-schedule
+  .certify-npu-cst:    certify-npu-cst
   .certify-npu-kernel:
     (lambda (ast (physics Ascend910BPhysics.) (db 2) (qdt 'fp16))
-      (let* ((cst0     (tile-kernel-ast->c-tree "ascend" ast))
-             (v-ok?    (begin (c-tree-validate! cst0) #t))
-             (ulp-ok?  (c-tree-audit-0ulp-clean? cst0))
-             (pipe-rep (c-tree-audit-npu-pipe-deadlock-report cst0 forbid-pipe-all?: #t))
-             (pipe-ok? (null? pipe-rep))
-             (hyg-rep  (c-tree-audit-npu-hygiene-report cst0))
-             (hyg-ok?  (null? hyg-rep))
-             (pool-rep (c-tree-audit-sram-pools cst0
-                         pool-budgets: (.@ physics sram-pools-bytes)
-                         double-buffer: db))
-             (sram-ok? (npu-sram-pool-report-admitted? pool-rep))
-             (gantt0   (simulate-c-tree-npu-5pipe-gantt cst0
-                         double-buffer: db quant-dtype: qdt physics: physics))
-             (bneck0   (analyze-cst-npu-bottleneck gantt0))
-             (adm?     (and v-ok? ulp-ok? pipe-ok? hyg-ok? sram-ok? (.@ gantt0 admitted?))))
-        (.cc ReceiptBase.
-             receipt-kind: 'npu-certification
-             admitted?: adm?
-             reason: (cond (adm? 'admitted)
-                           ((not hyg-ok?)  'npu-hygiene-trap-rejected)
-                           ((not sram-ok?) 'npu-sram-pool-overflow)
-                           ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
-                           ((not ulp-ok?)  'ulp-safety-violation)
-                           (else (.@ gantt0 reason)))
-             cst: cst0
-             zero-ulp-safe?: ulp-ok?
-             pipe-safe?: pipe-ok?
-             pipe-violations: pipe-rep
-             hygiene-clean?: hyg-ok?
-             hygiene-violations: hyg-rep
-             sram-safe?: sram-ok?
-             sram-report: pool-rep
-             gantt: gantt0
-             bottleneck: bneck0))))
+      (certify-npu-kernel-ast ast physics: physics double-buffer: db quant-dtype: qdt)))
 
 (force-object STileLang.)

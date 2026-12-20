@@ -36,7 +36,15 @@
   NoEpilogueMixin.
   SiluEpilogueMixin.
   ExpEpilogueMixin.
+  Exp2PolyEpilogueMixin.
+  SiluVrecNrEpilogueMixin.
   compose-npu-schedule
+  ;; Real cross-backend CST lowering primitives (repeat<=240 chunking + mask restore,
+  ;; pure-ALU minimax exp2_poly, vrec+NR SiLU, alternating VA0..3/VA4..7 vnchwconv)
+  emit-chunked-vec-op-stmts
+  emit-softmax-exp2-poly-stmts
+  emit-silu-vrec-nr-stmts
+  emit-vnchwconv-pingpong-stmts
   ;; Single-source quant bit-width helper (delegating to `contract.ss`)
   quant-dtype->bits
   ;; Canonical combinators delegating directly to `compose-npu-schedule`
@@ -100,6 +108,8 @@
 (.def (NoEpilogueMixin.   self []) epilogue-vec: #f)
 (.def (SiluEpilogueMixin. self []) epilogue-vec: 'silu)
 (.def (ExpEpilogueMixin.  self []) epilogue-vec: 'exp)
+(.def (Exp2PolyEpilogueMixin.   self []) epilogue-vec: 'exp2-poly)
+(.def (SiluVrecNrEpilogueMixin. self []) epilogue-vec: 'silu-vrec-nr)
 
 ;; ---------------------------------------------------------------------------
 ;; 2. `NpuScheduleBase.`: Safety-Owned Invariants + ONE Canonical `.emit-aic-kstep`
@@ -205,9 +215,15 @@
                  (let* ((wsl  (fxmodulo wi 2))
                         (wsp  (%ptr-off wsout-sym wsl c-elems))
                         (yout (%ptr-off c-sym wi c-elems))
-                        (vops (if epi-vec
-                                (list (.call L .tile-vec-map epi-vec (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems))
-                                (list (.call L .tile-vec-map 'add    (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems)))))
+                        (vops (cond
+                                ((eq? epi-vec 'exp2-poly)
+                                 (emit-softmax-exp2-poly-stmts L 'ub_out 'ub_in 'ub_in 'ub_out c-elems))
+                                ((eq? epi-vec 'silu-vrec-nr)
+                                 (emit-silu-vrec-nr-stmts L 'ub_out 'ub_in 'ub_out c-elems))
+                                (epi-vec
+                                 (list (.call L .tile-vec-map epi-vec (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems)))
+                                (else
+                                 (list (.call L .tile-vec-map 'add    (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems))))))
                    (append
                      (list (.call L .cross-core-flag-wait 2 (fx+ raw-base wsl))
                            (.call L .tile-dma-copy ub-c gm-c 'ub_in wsp c-bytes)
@@ -410,10 +426,12 @@
                   ((q2_lm64) Q2Lm64PrologueMixin.)
                   ((q4_0)    Q4_0PrologueMixin.)
                   (else      Fp16PrologueMixin.)))
-        (e-m    (cond ((eq? epi 'exp)  ExpEpilogueMixin.)
-                      ((eq? epi 'silu) SiluEpilogueMixin.)
-                      ((not epi)       NoEpilogueMixin.)
-                      (else            (.cc NoEpilogueMixin. epilogue-vec: epi)))))
+        (e-m    (cond ((eq? epi 'exp)          ExpEpilogueMixin.)
+                      ((eq? epi 'exp2-poly)    Exp2PolyEpilogueMixin.)
+                      ((eq? epi 'silu)         SiluEpilogueMixin.)
+                      ((eq? epi 'silu-vrec-nr) SiluVrecNrEpilogueMixin.)
+                      ((not epi)               NoEpilogueMixin.)
+                      (else                    (.cc NoEpilogueMixin. epilogue-vec: epi)))))
     (.mix buf-m topo-m q-m e-m NpuScheduleBase.)))
 
 ;; Single-core body helper (used inside AIC blocks of `npu-disaggregated-waves.ss`
@@ -495,9 +513,161 @@
                  epilogue-vec: epi-vec)))
     (.call sched .emit-kernel-ast L kname k-tiles tm tn tk wave-tiles: w-in)))
 
+;; ---------------------------------------------------------------------------
+;; 4. Real Cross-Backend CST Primitives (Auto-Chunked Vector, exp2_poly,
+;;    vrec+NR SiLU, Alternating VA-Bank Ping-Pong)
+;; ---------------------------------------------------------------------------
+
+(def (%npu-bulk-lowering? L)
+  (eq? (.@ L execution-model) 'npu-bulk-pipe))
+
+(def (%ptr+ base off)
+  (if (fx= off 0) base `(+ ,base (u ,off))))
+
+;; Emits real CST statements for any vector op over `total-elems`:
+;; - On NPU Bulk-Pipe: chunks repeat counts strictly to `<= max-reps` (default 240,
+;;   preventing `(uint8_t)256 == 0` wraparound) and emits a masked tail + mandatory
+;;   `set_vector_mask(0ULL, ~0ULL)` restoration (preventing tail-mask leaks).
+;; - On GPU SIMT (Metal/CUDA/ROCm/Vulkan): emits coalesced lane-strided loop.
+(def (emit-chunked-vec-op-stmts
+       L op-callee dst src0 src1 (total-elems : :fixnum)
+       lane-width: (lw : :fixnum := 64)
+       max-reps:   (mrep : :fixnum := 240)
+       scalar-arg: (sarg #f)
+       simt-stride:(sstride : :fixnum := 32))
+  => :list
+  (unless (and (fx> total-elems 0) (fx> lw 0) (fx>= mrep 1) (fx<= mrep 240) (fx> sstride 0))
+    (error "emit-chunked-vec-op-stmts: invalid bounds" total-elems lw mrep sstride))
+  (if (%npu-bulk-lowering? L)
+    (let* ((full-reps (fxquotient total-elems lw))
+           (tail      (fxmodulo total-elems lw))
+           (mk-call   (lambda (off rep)
+                        (cond
+                          (sarg `(call-stmt ,op-callee ,(%ptr+ dst off) ,(%ptr+ src0 off)
+                                            ,sarg (u ,rep) (u 1) (u 1) (u 8) (u 8)))
+                          (src1 `(call-stmt ,op-callee ,(%ptr+ dst off) ,(%ptr+ src0 off)
+                                            ,(%ptr+ src1 off) (u ,rep) (u 1) (u 1) (u 1) (u 8) (u 8) (u 8)))
+                          (else `(call-stmt ,op-callee ,(%ptr+ dst off) ,(%ptr+ src0 off)
+                                            (u ,rep) (u 1) (u 1) (u 8) (u 8))))))
+           (chunks    (let lp ((rem full-reps) (off 0) (acc '()))
+                        (if (fx<= rem 0)
+                          (reverse acc)
+                          (let ((r (fxmin rem mrep)))
+                            (lp (fx- rem r) (fx+ off (fx* r lw))
+                                (cons (mk-call off r) acc))))))
+           (tail-st   (if (fx> tail 0)
+                        (let ((tmask (fx- (fxarithmetic-shift-left 1 tail) 1))
+                              (toff  (fx* full-reps lw)))
+                          (list `(call-stmt set_vector_mask (ul 0) (ul ,tmask))
+                                (mk-call toff 1)
+                                `(call-stmt set_vector_mask (ul 0) (bit-not (ul 0)))))
+                        '())))
+      (append chunks tail-st))
+    ;; SIMT GPU portable lowering (Metal / CUDA / ROCm / Vulkan)
+    (let* ((i-sym 'kont_vi)
+           (rhs   (cond
+                    (sarg `(call ,op-callee (ref ,src0 ,i-sym) ,sarg))
+                    (src1 `(call ,op-callee (ref ,src0 ,i-sym) (ref ,src1 ,i-sym)))
+                    (else `(call ,op-callee (ref ,src0 ,i-sym))))))
+      (list `(for (decl uint ,i-sym tid) (< ,i-sym (u ,total-elems)) (+= ,i-sym (u ,sstride))
+               (set! (ref ,dst ,i-sym) ,rhs))))))
+
+(def (%simt-exp2-callee L)
+  (if (memq (.@ L backend-sym) '(cuda rocm)) 'exp2f 'exp2))
+
+;; Real pure-ALU degree-3 minimax Horner `exp2(x * log2e)` exploiting the exact
+;; online-softmax invariant `x - max(x) <= 0` (zero upper-bound overflow branch,
+;; zero slow hardware `vexp`, non-const scalar floats for CANN 9.2 hygiene).
+(def (emit-softmax-exp2-poly-stmts
+       L dst-sym src-sym tmp-f-sym tmp-k-sym (total-elems : :fixnum)
+       simt-stride: (sstride : :fixnum := 32))
+  => :list
+  (if (%npu-bulk-lowering? L)
+    (list
+      `(scope
+         ,@(append
+             (list `(decl float s_log2e  (f 1.44269504))
+                   `(decl float s_cllo   (f -88.0))
+                   `(decl float s_d3     (f 0.0558011))
+                   `(decl float s_d2     (f 0.2402265))
+                   `(decl float s_d1     (f 0.6931472))
+                   `(decl float s_d0     (f 1.0))
+                   `(decl int   s_bias32 (int 127))
+                   `(call-stmt set_vector_mask (ul 0) (bit-not (ul 0))))
+             (emit-chunked-vec-op-stmts L 'vmuls dst-sym src-sym #f total-elems scalar-arg: 's_log2e)
+             (emit-chunked-vec-op-stmts L 'vmaxs dst-sym dst-sym #f total-elems scalar-arg: 's_cllo)
+             (emit-chunked-vec-op-stmts L 'vconv_f322s32r tmp-k-sym dst-sym #f total-elems)
+             (emit-chunked-vec-op-stmts L 'vconv_s322f32  tmp-f-sym tmp-k-sym #f total-elems)
+             (emit-chunked-vec-op-stmts L 'vadds tmp-k-sym tmp-k-sym #f total-elems scalar-arg: 's_bias32)
+             (emit-chunked-vec-op-stmts L 'vsub  tmp-f-sym dst-sym tmp-f-sym total-elems)
+             (emit-chunked-vec-op-stmts L 'vshl  tmp-k-sym tmp-k-sym #f total-elems scalar-arg: '(u 23))
+             (emit-chunked-vec-op-stmts L 'vmuls dst-sym tmp-f-sym #f total-elems scalar-arg: 's_d3)
+             (emit-chunked-vec-op-stmts L 'vadds dst-sym dst-sym   #f total-elems scalar-arg: 's_d2)
+             (emit-chunked-vec-op-stmts L 'vmul  dst-sym dst-sym tmp-f-sym total-elems)
+             (emit-chunked-vec-op-stmts L 'vadds dst-sym dst-sym   #f total-elems scalar-arg: 's_d1)
+             (emit-chunked-vec-op-stmts L 'vmul  dst-sym dst-sym tmp-f-sym total-elems)
+             (emit-chunked-vec-op-stmts L 'vadds dst-sym dst-sym   #f total-elems scalar-arg: 's_d0)
+             (emit-chunked-vec-op-stmts L 'vmul  dst-sym dst-sym tmp-k-sym total-elems))))
+    ;; SIMT GPU: hardware SFU `exp2` (Metal/Vulkan) / `exp2f` (CUDA/ROCm) on clamped `x * log2e <= 0`
+    (let ((fn (%simt-exp2-callee L)))
+      (list `(for (decl uint kont_ei tid) (< kont_ei (u ,total-elems)) (+= kont_ei (u ,sstride))
+               (decl float kont_z (* (ref ,src-sym kont_ei) (f 1.44269504)))
+               (decl float kont_zc (?: (< kont_z (f -88.0)) (f -88.0) kont_z))
+               (set! (ref ,dst-sym kont_ei) (call ,fn kont_zc)))))))
+
+;; Real `vrec + 1 Newton-Raphson` SiLU CST emitter (eliminates slow `vdiv` on NPU,
+;; achieves 24-bit FP32 accuracy: `rec = rec * (2.0f - denom * rec)`).
+(def (emit-silu-vrec-nr-stmts
+       L dst-sym src-sym rec-sym (total-elems : :fixnum)
+       simt-stride: (sstride : :fixnum := 32))
+  => :list
+  (if (%npu-bulk-lowering? L)
+    (list
+      `(scope
+         ,@(append
+             (list `(decl float s_neg1 (f -1.0))
+                   `(decl float s_cap  (f 88.0))
+                   `(decl float s_one  (f 1.0))
+                   `(decl float s_two  (f 2.0))
+                   `(call-stmt set_vector_mask (ul 0) (bit-not (ul 0))))
+             (emit-chunked-vec-op-stmts L 'vmuls dst-sym src-sym #f total-elems scalar-arg: 's_neg1)
+             (emit-chunked-vec-op-stmts L 'vmins dst-sym dst-sym #f total-elems scalar-arg: 's_cap)
+             (emit-chunked-vec-op-stmts L 'vexp  dst-sym dst-sym #f total-elems)
+             (emit-chunked-vec-op-stmts L 'vadds dst-sym dst-sym #f total-elems scalar-arg: 's_one)
+             (emit-chunked-vec-op-stmts L 'vrec  rec-sym dst-sym #f total-elems)
+             (emit-chunked-vec-op-stmts L 'vmul  dst-sym dst-sym rec-sym total-elems)
+             (emit-chunked-vec-op-stmts L 'vmuls dst-sym dst-sym #f total-elems scalar-arg: 's_neg1)
+             (emit-chunked-vec-op-stmts L 'vadds dst-sym dst-sym #f total-elems scalar-arg: 's_two)
+             (emit-chunked-vec-op-stmts L 'vmul  rec-sym rec-sym dst-sym total-elems)
+             (emit-chunked-vec-op-stmts L 'vmul  dst-sym src-sym rec-sym total-elems))))
+    (list `(for (decl uint kont_si tid) (< kont_si (u ,total-elems)) (+= kont_si (u ,sstride))
+             (decl float kont_x (ref ,src-sym kont_si))
+             (set! (ref ,dst-sym kont_si)
+                   (/ kont_x (+ (f 1.0) (expf (- (f 0.0) kont_x)))))))))
+
+;; Real alternating VA0..3 / VA4..7 ping-pong `scatter_vnchwconv_b16` CST emitter
+;; with explicit `PIPE_V -> PIPE_S` event drain (eliminates async-burst VA races).
+(def (emit-vnchwconv-pingpong-stmts
+       L dst16-sym src16-sym (rep : :fixnum) (d-stride : :fixnum) (s-stride : :fixnum)
+       (bank-idx : :fixnum) drain-prev?: (drain-prev? : :boolean := #f))
+  => :list
+  (let* ((b0? (fx= (fxmodulo bank-idx 2) 0))
+         (va-d0 (if b0? 'VA0 'VA4)) (va-d1 (if b0? 'VA1 'VA5))
+         (va-s0 (if b0? 'VA2 'VA6)) (va-s1 (if b0? 'VA3 'VA7))
+         (ev    (if b0? 0 1)))
+    (append
+      (if drain-prev? (list (.call L .pipe-flag-wait 'PIPE_V 'PIPE_S ev)) '())
+      (list `(call-stmt set_va_reg_sb ,va-d0 ,dst16-sym)
+            `(call-stmt set_va_reg_sb ,va-d1 (+ ,dst16-sym (u 8)))
+            `(call-stmt set_va_reg_sb ,va-s0 ,src16-sym)
+            `(call-stmt set_va_reg_sb ,va-s1 (+ ,src16-sym (u 8)))
+            `(call-stmt scatter_vnchwconv_b16 ,va-d0 ,va-s0 (u ,rep) (u ,d-stride) (u ,s-stride))
+            (.call L .pipe-flag-set 'PIPE_V 'PIPE_S ev)))))
+
 (for-each force-object
           (list NpuScheduleBase.
                 SingleBuffer1Mixin. DoubleBuffer2Mixin.
                 FusedCoreTopologyMixin. DualCoreDisaggTopologyMixin. TriCoreRingTopologyMixin.
                 Fp16PrologueMixin. Q4_0PrologueMixin. Q2Lm64PrologueMixin.
-                NoEpilogueMixin. SiluEpilogueMixin. ExpEpilogueMixin.))
+                NoEpilogueMixin. SiluEpilogueMixin. ExpEpilogueMixin.
+                Exp2PolyEpilogueMixin. SiluVrecNrEpilogueMixin.))

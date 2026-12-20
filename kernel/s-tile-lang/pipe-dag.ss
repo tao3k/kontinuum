@@ -23,6 +23,7 @@
 
 (export
   extract-c-tree-npu-event-dag
+  extract-c-tree-cst-metrics
   simulate-extracted-cst-dag)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -125,11 +126,37 @@
   (if (memq callee '(Add Sub Mul Div Exp Silu Rsqrt ReduceMax ReduceSum ReduceMin
                      ShiftRight And BitwiseAnd Cast
                      kont_npu_vec_add kont_npu_vec_mul kont_npu_vec_exp kont_npu_vec_silu
-                     kont_npu_vec_reduce_max kont_npu_vec_reduce_sum))
+                     kont_npu_vec_reduce_max kont_npu_vec_reduce_sum
+                     vadd vsub vmul vdiv vexp vrec vmuls vadds vmaxs vmins vector_dup
+                     vshl vconv_f162f32 vconv_f322f16r vconv_bf162f32 vconv_f322bf16r
+                     vconv_f322s32r vconv_s322f32 vcgadd vcgmax
+                     scatter_vnchwconv_b16 scatter_vnchwconv_b32))
     #t #f))
 
 (def (%cst-vec-lowbit-unpack? callee) => :boolean
   (if (memq callee '(ShiftRight And BitwiseAnd Cast)) #t #f))
+
+(def (%cst-vec-bare-alu? callee) => :boolean
+  (if (memq callee '(vadd vsub vmul vmuls vadds vmaxs vmins vector_dup vrec vshl
+                     vconv_f162f32 vconv_f322f16r vconv_bf162f32 vconv_f322bf16r
+                     vconv_f322s32r vconv_s322f32 vcgadd vcgmax
+                     scatter_vnchwconv_b16 scatter_vnchwconv_b32))
+    #t #f))
+
+(def (%cst-vec-transcendental? callee) => :boolean
+  (if (memq callee '(Exp Div Silu Rsqrt vexp vdiv kont_npu_vec_exp kont_npu_vec_silu))
+    #t #f))
+
+(def (%cst-bare-vec-elems callee args)
+  (cond
+    ((memq callee '(scatter_vnchwconv_b16 scatter_vnchwconv_b32))
+     (fx* 256 (fxmax 1 (if (fx>= (length args) 3) (%cst-arg-int (list-ref args 2) 1) 1))))
+    ((memq callee '(vexp vrec vconv_f162f32 vconv_f322f16r vconv_bf162f32 vconv_f322bf16r
+                    vconv_f322s32r vconv_s322f32 vcgadd vcgmax))
+     (fx* 64 (fxmax 1 (if (fx>= (length args) 3) (%cst-arg-int (list-ref args 2) 1) 1))))
+    ((memq callee '(vadd vsub vmul vdiv vmax vmuls vadds vmaxs vmins vector_dup vshl))
+     (fx* 64 (fxmax 1 (if (fx>= (length args) 4) (%cst-arg-int (list-ref args 3) 1) 1))))
+    (else (if (fx>= (length args) 3) (fxmax 16 (%cst-arg-int (list-ref args 2) 1024)) 1024))))
 
 (def (%tag-ev base role)
   (if (eq? role 'unified) base (append base (list role))))
@@ -198,15 +225,100 @@
                      (bytes (fxmax 32 (%cst-arg-int (caddr args) 4096)))
                      (tier  (if (%sym-has-prefix? dst-s "WS_") 'l2 'hbm)))
                 (emit! (%tag-op 'MTE3 bytes role tier))))
+             ((and (memq callee '(copy_gm_to_ubuf_align_b16 copy_gm_to_ubuf_align_b32
+                                  copy_ubuf_to_gm_align_b16 copy_ubuf_to_gm_align_b32))
+                   (fx>= (length args) 5))
+              (let* ((dst-s (%cst-arg-sym (car args)))
+                     (src-s (%cst-arg-sym (cadr args)))
+                     (nrows (fxmax 1 (%cst-arg-int (list-ref args 3) 1)))
+                     (bytes (fx* nrows (fxmax 32 (%cst-arg-int (list-ref args 4) 1024))))
+                     (trk   (if (memq callee '(copy_ubuf_to_gm_align_b16 copy_ubuf_to_gm_align_b32))
+                              'MTE3 'MTE2))
+                     (tier  (if (or (%sym-has-prefix? dst-s "WS_") (%sym-has-prefix? src-s "WS_"))
+                              'l2 'hbm)))
+                (emit! (%tag-op trk bytes role tier))))
              ((%cst-vec-op? callee)
-              (let* ((cnt  (if (fx>= (length args) 3) (fxmax 16 (%cst-arg-int (caddr args) 1024)) 1024))
-                     (tier (if (%cst-vec-lowbit-unpack? callee) 'vec-unpack 'hbm)))
+              (let* ((cnt  (%cst-bare-vec-elems callee args))
+                     (tier (cond ((%cst-vec-lowbit-unpack? callee) 'vec-unpack)
+                                 ((%cst-vec-bare-alu? callee)      'vec-alu)
+                                 ((%cst-vec-transcendental? callee) 'vec-trans)
+                                 (else 'hbm))))
                 (emit! (%tag-op 'Vector cnt role tier)))))
            (for-each (lambda (ch) (walk ch role)) (c-node-children x))))
         ((c-node? x)  (for-each (lambda (ch) (walk ch role)) (c-node-children x)))
         ((c-field? x) (for-each (lambda (ch) (walk ch role)) (c-field-children x)))))
     (walk unit 'unified)
     (reverse acc)))
+
+;; Extract exact instruction-level CST metrics directly from compiled `c-node`
+;; (HBM/L2 DMA bytes, Cube FLOPs, pure-ALU vs transcendental vector ops, and real
+;; `PIPE_S` scalar control/mask-toggle instruction counts).
+(def (extract-c-tree-cst-metrics (unit : c-node))
+  (let ((n-hbm 0) (n-l2 0) (n-cube 0)
+        (n-valu 0) (n-vtr 0) (n-sca 0)
+        (n-sf 0) (n-xc 0) (n-pa 0))
+    (def (walk x)
+      (cond
+        ((c-node-of? x 'ForStmt)
+         (set! n-sca (fx+ n-sca 2))
+         (for-each walk (c-node-children x)))
+        ((c-node-of? x 'WhileStmt)
+         (set! n-sca (fx+ n-sca 3))
+         (for-each walk (c-node-children x)))
+        ((c-node-of? x 'IfStmt)
+         (set! n-sca (fx+ n-sca 1))
+         (for-each walk (c-node-children x)))
+        ((c-node-of? x 'CallExpr)
+         (let ((cn (%cst-callee x)) (args (%cst-args x)))
+           (cond
+             ((memq cn '(set_vector_mask set_mask_norm set_va_reg_sb set_atomic_none set_mov_pad_val))
+              (set! n-sca (fx+ n-sca 1)))
+             ((memq cn '(SetFlag WaitFlag set_flag wait_flag))
+              (set! n-sf (fx+ n-sf 1)))
+             ((memq cn '(CrossCoreSetFlag CrossCoreWaitFlag))
+              (set! n-xc (fx+ n-xc 1)))
+             ((and (eq? cn 'pipe_barrier) (pair? args) (eq? (%cst-arg-sym (car args)) 'PIPE_ALL))
+              (set! n-pa (fx+ n-pa 1)))
+             ((and (memq cn '(DataCopyPad DataCopy Fixpipe)) (fx>= (length args) 3))
+              (let* ((dst-s (%cst-arg-sym (car args)))
+                     (src-s (%cst-arg-sym (cadr args)))
+                     (bytes (fxmax 32 (%cst-arg-int (caddr args) 4096))))
+                (if (or (%sym-has-prefix? dst-s "WS_") (%sym-has-prefix? src-s "WS_"))
+                  (set! n-l2  (fx+ n-l2  bytes))
+                  (set! n-hbm (fx+ n-hbm bytes)))))
+             ((and (memq cn '(copy_gm_to_ubuf_align_b16 copy_gm_to_ubuf_align_b32
+                              copy_ubuf_to_gm_align_b16 copy_ubuf_to_gm_align_b32))
+                   (fx>= (length args) 5))
+              (let* ((dst-s (%cst-arg-sym (car args)))
+                     (src-s (%cst-arg-sym (cadr args)))
+                     (nrows (fxmax 1 (%cst-arg-int (list-ref args 3) 1)))
+                     (bytes (fx* nrows (fxmax 32 (%cst-arg-int (list-ref args 4) 1024)))))
+                (if (or (%sym-has-prefix? dst-s "WS_") (%sym-has-prefix? src-s "WS_"))
+                  (set! n-l2  (fx+ n-l2  bytes))
+                  (set! n-hbm (fx+ n-hbm bytes)))))
+             ((and (eq? cn 'Mmad) (fx>= (length args) 6))
+              (let ((m (fxmax 16 (%cst-arg-int (list-ref args 3) 64)))
+                    (k (fxmax 16 (%cst-arg-int (list-ref args 4) 64)))
+                    (n (fxmax 16 (%cst-arg-int (list-ref args 5) 64))))
+                (set! n-cube (fx+ n-cube (fx* 2 (fx* m (fx* k n)))))))
+             ((%cst-vec-transcendental? cn)
+              (set! n-vtr (fx+ n-vtr 1)))
+             ((%cst-vec-op? cn)
+              (set! n-valu (fx+ n-valu 1)))))
+         (for-each walk (c-node-children x)))
+        ((c-node? x)  (for-each walk (c-node-children x)))
+        ((c-field? x) (for-each walk (c-field-children x)))))
+    (walk unit)
+    (.o hbm-dma-bytes:    n-hbm
+        l2-dma-bytes:     n-l2
+        cube-flops:       n-cube
+        vec-alu-ops:      n-valu
+        vec-trans-ops:    n-vtr
+        scalar-ops:       n-sca
+        scalar-issue-us:  (%round-3 (fl* (exact->inexact n-sca) 0.0025))
+        sync-flags:       n-sf
+        cross-core-flags: n-xc
+        pipe-all-count:   n-pa)))
 
 (def (%ev-role item)
   (let ((tag (car item)))
@@ -311,11 +423,19 @@
           ((MTE2)   (fl+ issue (fl/ (exact->inexact mag) (fl* bw 1000.0))))
           ((MTE1)   (fl+ issue (fl/ (exact->inexact mag) (fl* l1-bw 1000.0))))
           ((Cube)   (fl+ issue (fl/ (exact->inexact mag) (fl* cube-tf 1.0e6))))
-          ((Vector) (if (eq? tier 'vec-unpack)
-                      (fl+ issue (flmax (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
-                                        (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0))))
-                      (fl+ issue (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
-                                        (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0))))))
+          ((Vector) (cond
+                      ((eq? tier 'vec-unpack)
+                       (fl+ issue (flmax (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                         (fl/ (fl* 2.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
+                      ((eq? tier 'vec-alu)
+                       (fl+ issue (flmax (fl/ (fl* 1.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                         (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
+                      ((eq? tier 'vec-trans)
+                       (fl+ issue (flmax (fl/ (fl* 24.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                         (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))
+                      (else
+                       (fl+ issue (flmax (fl/ (fl* 6.0 (exact->inexact mag)) (fl* (fl* vec-tf aiv-eff) 1.0e6))
+                                         (fl/ (fl* 4.0 (exact->inexact mag)) (fl* (fl* ub-bw aiv-eff) 1000.0)))))))
           ((MTE3)   (fl+ issue (fl/ (exact->inexact mag) (fl* bw 1000.0))))
           (else issue))))
     (def (max-trks trks)

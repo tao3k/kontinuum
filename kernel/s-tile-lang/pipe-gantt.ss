@@ -26,6 +26,8 @@
         (only-in :clan/poo/number Real)
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c-ast
+        :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c/npu-audit
         "contract.ss"
         "receipt-base.ss"
@@ -40,6 +42,8 @@
   simulate-npu-5pipe-gantt
   simulate-c-tree-npu-5pipe-gantt
   analyze-cst-npu-bottleneck
+  certify-npu-cst
+  certify-npu-kernel-ast
   npu-bottleneck-report->hash
   npu-pipe-gantt-receipt->hash)
 
@@ -390,6 +394,64 @@
           bound-regime: regime
           wait-bubble-ratio: bub-r
           recommendation: rec))))
+
+(def (certify-npu-cst
+       (cst0 : c-node)
+       physics:          (phys Ascend910BPhysics.)
+       double-buffer:    (db : :fixnum := 2)
+       quant-dtype:      (qdt : :symbol := 'fp16)
+       ub-ceiling-bytes: (ub-ceil #f))
+  (let* ((v-ok?    (begin (c-tree-validate! cst0) #t))
+         (ulp-ok?  (c-tree-audit-0ulp-clean? cst0))
+         (pipe-rep (c-tree-audit-npu-pipe-deadlock-report cst0 forbid-pipe-all?: #t))
+         (pipe-ok? (null? pipe-rep))
+         (hyg-rep  (c-tree-audit-npu-hygiene-report cst0))
+         (hyg-ok?  (null? hyg-rep))
+         (pool-rep (c-tree-audit-sram-pools cst0
+                     pool-budgets: (.@ phys sram-pools-bytes)
+                     double-buffer: db))
+         (ub-pk    (let ((u (assq 'ub (npu-sram-pool-report-pool-usage-bytes pool-rep))))
+                     (if u (cdr u) 0)))
+         (sram-ok? (and (npu-sram-pool-report-admitted? pool-rep)
+                        (or (not ub-ceil) (fx<= ub-pk ub-ceil))))
+         (gantt0   (simulate-c-tree-npu-5pipe-gantt cst0
+                     double-buffer: db quant-dtype: qdt physics: phys))
+         (g-ok?    (.@ gantt0 admitted?))
+         (bneck0   (analyze-cst-npu-bottleneck gantt0))
+         (met0     (extract-c-tree-cst-metrics cst0))
+         (adm?     (and v-ok? ulp-ok? pipe-ok? hyg-ok? sram-ok? g-ok?))
+         (why      (cond (adm?           'admitted)
+                         ((not hyg-ok?)  'npu-hygiene-trap-rejected)
+                         ((not sram-ok?) 'npu-sram-pool-overflow)
+                         ((not pipe-ok?) 'npu-pipe-deadlock-hazard)
+                         ((not ulp-ok?)  'ulp-safety-violation)
+                         (else           (.@ gantt0 reason)))))
+    (.cc ReceiptBase.
+         receipt-kind:       'npu-certification
+         admitted?:          adm?
+         reason:             why
+         cst:                cst0
+         valid-cst?:         v-ok?
+         zero-ulp-safe?:     ulp-ok?
+         pipe-safe?:         pipe-ok?
+         pipe-violations:    pipe-rep
+         hygiene-clean?:     hyg-ok?
+         hygiene-violations: hyg-rep
+         sram-safe?:         sram-ok?
+         sram-report:        pool-rep
+         ub-peak-bytes:      ub-pk
+         gantt:              gantt0
+         bottleneck:         bneck0
+         cst-metrics:        met0)))
+
+(def (certify-npu-kernel-ast
+       ast
+       physics:          (phys Ascend910BPhysics.)
+       double-buffer:    (db : :fixnum := 2)
+       quant-dtype:      (qdt : :symbol := 'fp16)
+       ub-ceiling-bytes: (ub-ceil #f))
+  (certify-npu-cst (tile-kernel-ast->c-tree "ascend" ast)
+    physics: phys double-buffer: db quant-dtype: qdt ub-ceiling-bytes: ub-ceil))
 
 (def (npu-bottleneck-report->hash rep)
   (hash ("admitted"          (.@ rep admitted?))

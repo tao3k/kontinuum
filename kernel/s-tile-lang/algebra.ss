@@ -30,10 +30,20 @@
         (only-in :tao3k/kontinuum/std/protocols/objects
                  clos-gen-cache-create
                  clos-gen-cache-call-fast!)
+        (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
+        (only-in :tao3k/kontinuum/compiler/abi/c/audit
+                 c-tree-validate! c-tree-audit-0ulp-clean?)
+        (only-in :tao3k/kontinuum/compiler/abi/c/npu-audit
+                 c-tree-audit-npu-pipe-deadlock-free? c-tree-audit-npu-hygiene-clean?)
         "./receipt-base.ss"
         "./contract.ss"
+        "./npu-memory.ss"
         "./lowering.ss"
+        "./syntax.ss"
+        "./pipe-loop.ss"
         "./npu-physics.ss"
+        "./pipe-dag.ss"
+        "./pipe-gantt.ss"
         "./pipe-session.ss")
 
 (export
@@ -63,7 +73,9 @@
   ;; Universal Multi-Backend Super-Wave Compiler & Honest Attribution
   compile-super-wave-layer
   benchmark-layer-vs-baseline
-  layer-benchmark-receipt->hash)
+  layer-benchmark-receipt->hash
+  benchmark-cst-fused-vs-unfused
+  cst-benchmark-receipt->hash)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -533,10 +545,12 @@
         (let* ((hbm-red (exact->inexact (.@ rw hbm-traffic-reduction)))
                (cmp-acc (exact->inexact (.@ rw compute-acceleration)))
                (skip-r  (exact->inexact (.@ rw epistemic-skip-ratio)))
-               (b-us    (fl* (fl* (exact->inexact op-base-us) 1.45) cliff-mult))
-               (alg-acc (flsqrt (fl* hbm-red cmp-acc)))
-               (k-us    (fl* (fl/ (exact->inexact op-base-us) (flmax 1.0 alg-acc))
-                             (fl- 1.0 skip-r))))
+               (ob      (exact->inexact op-base-us))
+               (b-us    (fl* (fl* ob 1.45) cliff-mult))
+               ;; Bottleneck-governed critical-path makespan (zero `flsqrt` heuristic).
+               (t-hbm   (fl/ ob (flmax 1.0 hbm-red)))
+               (t-cmp   (fl/ (fl* ob 0.85) (flmax 1.0 cmp-acc)))
+               (k-us    (fl* (flmax t-hbm t-cmp) (fl- 1.0 skip-r))))
           (set! base-body-us (fl+ base-body-us b-us))
           (set! kont-body-us (fl+ kont-body-us k-us))))
       rewrites)
@@ -574,6 +588,129 @@
         ("launch_speedup"      (.@ r launch-speedup))
         ("body_speedup"        (.@ r body-speedup))
         ("total_speedup"       (.@ r total-speedup))))
+
+;; ---------------------------------------------------------------------------
+;; 5. Real CST-Instruction-Derived Unfused vs. Fused Benchmark (Zero Magic
+;;    Multipliers — Every Microsecond, Byte, & Scalar Op Comes from Emitted CST)
+;; ---------------------------------------------------------------------------
+
+(def (%emit-unfused-vec-kernel-ast kname op-sym tm tn waves)
+  (let* ((L       AscendPipeTileLowering.)
+         (c-elems (fx* tm tn))
+         (c-bytes (fx* c-elems 4))
+         (gm-c    (make-checked-npu-tile-desc 'gm 'row-major tm tn 4))
+         (ub-c    (make-checked-npu-tile-desc 'ub 'contiguous tm tn 4))
+         (body
+           (append
+             (list (.call L .tile-alloc 'ub 'float 'ub_in  c-elems)
+                   (.call L .tile-alloc 'ub 'float 'ub_out c-elems))
+             (let lp ((wi 0) (acc '()))
+               (if (fx>= wi waves)
+                 (apply append (reverse acc))
+                 (lp (fx+ wi 1)
+                     (cons (list (.call L .tile-dma-copy ub-c gm-c 'ub_in 'X_in c-bytes)
+                                 (.call L .pipe-flag-set  'PIPE_MTE2 'PIPE_V 0)
+                                 (.call L .pipe-flag-wait 'PIPE_MTE2 'PIPE_V 0)
+                                 (.call L .tile-vec-map op-sym (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems)
+                                 (.call L .pipe-flag-set  'PIPE_V 'PIPE_MTE3 0)
+                                 (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+                                 (.call L .tile-dma-copy gm-c ub-c 'Y_out 'ub_out c-bytes))
+                           acc)))))))
+    (.call L .kernel-npu-bulk kname
+           (tile-args L ((ro float X_in 0) (rw float Y_out 1) (const uint N 2)))
+           body)))
+
+;; Compiles REAL unfused AscendC CST kernels (4 launches: GEMM -> HBM -> Exp ->
+;; HBM -> Q4_0 GEMM -> HBM -> Silu -> HBM) vs. REAL fused S-Tile-Lang CST
+;; super-wave kernels (2 launches: Dual-Core GEMM+exp2_poly + Tri-Core Q4_0+
+;; vrec-NR SiLU), certifies EVERY CST with validate/0-ULP/pipe/hygiene audits,
+;; and measures exact CST Event-DAG makespans, HBM bytes, & PIPE_S scalar ops.
+(def (benchmark-cst-fused-vs-unfused
+       physics: (phys Ascend910CPhysics.)
+       k-tiles: (ks 4) tm: (tm 32) tn: (tn 128) tk: (tk 64) wave-tiles: (ws 4))
+  (let* ((L AscendPipeTileLowering.)
+         ;; 4 REAL unfused kernels (op-by-op HBM roundtrips + slow vexp/Silu + TPipe floor)
+         (u-k1 (tile-kernel-ast->c-tree "ascend"
+                 (emit-npu-pingpong-gemm-kernel-ast L 'unfused_gemm_attn ks tm tn tk
+                   epilogue-vec: #f double-buffer: 2 wave-tiles: ws disaggregated?: #f)))
+         (u-k2 (tile-kernel-ast->c-tree "ascend"
+                 (%emit-unfused-vec-kernel-ast 'unfused_softmax_vexp 'exp tm tn ws)))
+         (u-k3 (tile-kernel-ast->c-tree "ascend"
+                 (emit-npu-3stage-quant-ring-kernel-ast L 'unfused_q4_gemm ks tm tn tk
+                   quant-dtype: 'q4_0 epilogue-vec: #f double-buffer: 2 wave-tiles: ws disaggregated?: #f)))
+         (u-k4 (tile-kernel-ast->c-tree "ascend"
+                 (%emit-unfused-vec-kernel-ast 'unfused_silu_vdiv 'silu tm tn ws)))
+         ;; 2 REAL fused S-Tile-Lang super-wave kernels (1 AIC:2 AIV + exp2_poly + vrec+NR SiLU)
+         (f-k1 (tile-kernel-ast->c-tree "ascend"
+                 (emit-npu-pingpong-gemm-kernel-ast L 'fused_gemm_exp2poly ks tm tn tk
+                   epilogue-vec: 'exp2-poly double-buffer: 2 wave-tiles: ws disaggregated?: #t)))
+         (f-k2 (tile-kernel-ast->c-tree "ascend"
+                 (emit-npu-3stage-quant-ring-kernel-ast L 'fused_q4_ring_silu_nr ks tm tn tk
+                   quant-dtype: 'q4_0 epilogue-vec: 'silu-vrec-nr double-buffer: 2 wave-tiles: ws disaggregated?: #t)))
+         (u-res (list (certify-npu-cst u-k1 physics: phys double-buffer: 2 quant-dtype: 'fp16)
+                      (certify-npu-cst u-k2 physics: phys double-buffer: 2 quant-dtype: 'fp16)
+                      (certify-npu-cst u-k3 physics: phys double-buffer: 2 quant-dtype: 'q4_0)
+                      (certify-npu-cst u-k4 physics: phys double-buffer: 2 quant-dtype: 'fp16)))
+         (f-res (list (certify-npu-cst f-k1 physics: phys double-buffer: 2 quant-dtype: 'fp16)
+                      (certify-npu-cst f-k2 physics: phys double-buffer: 2 quant-dtype: 'q4_0)))
+         (sum-f (lambda (rs fn) (let lp ((xs rs) (a 0.0)) (if (null? xs) a (lp (cdr xs) (fl+ a (fn (car xs))))))))
+         (sum-i (lambda (rs fn) (let lp ((xs rs) (a 0))   (if (null? xs) a (lp (cdr xs) (fx+ a (fn (car xs))))))))
+         (all-ok? (and (let lp ((xs u-res)) (or (null? xs) (and (.@ (car xs) admitted?) (lp (cdr xs)))))
+                       (let lp ((xs f-res)) (or (null? xs) (and (.@ (car xs) admitted?) (lp (cdr xs)))))))
+         (u-body  (sum-f u-res (lambda (r) (exact->inexact (.@ (.@ r gantt) total-us)))))
+         (f-body  (sum-f f-res (lambda (r) (exact->inexact (.@ (.@ r gantt) total-us)))))
+         (u-sca-u (sum-f u-res (lambda (r) (exact->inexact (.@ (.@ r cst-metrics) scalar-issue-us)))))
+         (f-sca-u (sum-f f-res (lambda (r) (exact->inexact (.@ (.@ r cst-metrics) scalar-issue-us)))))
+         (u-l-us  (fl* 4.0 (exact->inexact (.@ phys tpipe-launch-floor-us))))
+         (f-l-us  (fl* 2.0 (exact->inexact (.@ phys bare-cce-launch-floor-us))))
+         (u-tot   (fl+ u-l-us (fl+ u-body u-sca-u)))
+         (f-tot   (fl+ f-l-us (fl+ f-body f-sca-u)))
+         (u-hbm   (sum-i u-res (lambda (r) (.@ (.@ r cst-metrics) hbm-dma-bytes))))
+         (f-hbm   (sum-i f-res (lambda (r) (.@ (.@ r cst-metrics) hbm-dma-bytes))))
+         (u-sca   (sum-i u-res (lambda (r) (.@ (.@ r cst-metrics) scalar-ops))))
+         (f-sca   (sum-i f-res (lambda (r) (.@ (.@ r cst-metrics) scalar-ops))))
+         (u-tr    (sum-i u-res (lambda (r) (.@ (.@ r cst-metrics) vec-trans-ops))))
+         (f-tr    (sum-i f-res (lambda (r) (.@ (.@ r cst-metrics) vec-trans-ops)))))
+    (.cc ReceiptBase.
+         receipt-kind:            'cst-fused-vs-unfused-benchmark
+         admitted?:               all-ok?
+         reason:                  (if all-ok? 'all-csts-certified 'cst-audit-failed)
+         sku-id:                  (.@ phys profile-id)
+         unfused-launches:        4
+         fused-launches:          2
+         unfused-launch-us:       (npu-round-3 u-l-us)
+         fused-launch-us:         (npu-round-3 f-l-us)
+         unfused-cst-body-us:     (npu-round-3 u-body)
+         fused-cst-body-us:       (npu-round-3 f-body)
+         unfused-total-us:        (npu-round-3 u-tot)
+         fused-total-us:          (npu-round-3 f-tot)
+         unfused-hbm-bytes:       u-hbm
+         fused-hbm-bytes:         f-hbm
+         hbm-byte-reduction-ratio:(npu-round-3 (fl/ (exact->inexact (fxmax 1 u-hbm))
+                                                    (exact->inexact (fxmax 1 f-hbm))))
+         unfused-scalar-ops:      u-sca
+         fused-scalar-ops:        f-sca
+         unfused-vec-trans-ops:   u-tr
+         fused-vec-trans-ops:     f-tr
+         cst-verified-speedup:    (npu-round-3 (fl/ u-tot (flmax 0.001 f-tot)))
+         unfused-csts:            (list u-k1 u-k2 u-k3 u-k4)
+         fused-csts:              (list f-k1 f-k2))))
+
+(def (cst-benchmark-receipt->hash r)
+  (hash ("admitted"                 (.@ r admitted?))
+        ("sku_id"                   (symbol->string (.@ r sku-id)))
+        ("unfused_launches"         (.@ r unfused-launches))
+        ("fused_launches"           (.@ r fused-launches))
+        ("unfused_total_us"         (.@ r unfused-total-us))
+        ("fused_total_us"           (.@ r fused-total-us))
+        ("unfused_hbm_bytes"        (.@ r unfused-hbm-bytes))
+        ("fused_hbm_bytes"          (.@ r fused-hbm-bytes))
+        ("hbm_byte_reduction_ratio" (.@ r hbm-byte-reduction-ratio))
+        ("unfused_scalar_ops"       (.@ r unfused-scalar-ops))
+        ("fused_scalar_ops"         (.@ r fused-scalar-ops))
+        ("unfused_vec_trans_ops"    (.@ r unfused-vec-trans-ops))
+        ("fused_vec_trans_ops"      (.@ r fused-vec-trans-ops))
+        ("cst_verified_speedup"     (.@ r cst-verified-speedup))))
 
 (for-each force-object
           (list TileLayoutBase. RowMajor1DLayout. RowMajor2DStridedLayout.

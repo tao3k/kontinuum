@@ -245,7 +245,7 @@ milestones* grounded directly in hardware physics.
      absorption, exact RMSNorm scale absorption into =Q4_0=/=Q2_LM64= dequant,
      multiplicative full-layer speedup compounding, and fail-closed CLOS-MOP
      =contract-and= / =around= safety monotonicity.
-   - *Verified Full-Layer Compounding vs. Mainstream Op-by-Op Stacks*
+   - *Analytical Full-Layer Compounding Model vs. Op-by-Op Baselines*
      (=STileLang. .benchmark-layer=, verified by
      [[file:../../t/yanxu/Kernel/s-tile-lang/mop-algebraic-ascend-gap-pbt-test.ss][mop-algebraic-ascend-gap-pbt-test.ss]]):
 
@@ -261,6 +261,56 @@ milestones* grounded directly in hardware physics.
    zero-=TPipe= Bare-CCE launch fusion (=11.2x= launch reduction), =512B= L2 RMW
    & =1D= DMA cliff elimination, zero-copy =nZ==zN= L1 KV reuse, and
    =1 AIC:2 AIV= Cube/Vector disaggregation.
+
+*** Real Emitted-CST & Live Apple Silicon Metal Verification Evidence
+To keep analytical roofline projections strictly separated from executable
+evidence, Kontinuum verifies emitted =S-Tile-Lang= code at two concrete tiers
+using a single canonical certifier (=certify-npu-cst= in
+[[file:../../kernel/s-tile-lang/pipe-gantt.ss][pipe-gantt.ss]]):
+
+1. *Real Emitted AscendC CST Benchmark & Bare-CCE Static Audits* (zero attached
+   Ascend silicon; every byte, vector op, transcendental op, and =PIPE_S=
+   scalar op is extracted directly from compiled =c-node= CSTs via
+   =extract-c-tree-cst-metrics= and =STileLang. .benchmark-cst-fused=, verified
+   by [[file:../../t/yanxu/Kernel/s-tile-lang/cst-bare-cce-lowering-and-audit-pbt-test.ss][cst-bare-cce-lowering-and-audit-pbt-test.ss]]):
+   - *4 New Compile-Time Bare-CCE CST Red-Team Audits* in
+     [[file:../../compiler/abi/c/npu-audit.ss][compiler/abi/c/npu-audit.ss]]
+     paired with constructive emitters in
+     [[file:../../kernel/s-tile-lang/pipe-loop.ss][pipe-loop.ss]] and
+     [[file:../../kernel/s-tile-lang/pipe-session.ss][pipe-session.ss]]:
+     =npu-repeat-counter-wraparound= (auto-chunking =<= 240= repeats preventing
+     =(uint8_t)256 == 0=), =npu-tail-mask-leak= (mandatory =~0ULL= restoration),
+     =npu-dma-bounds-exceeded= (=n_rows <= 4095=, =len <= 32768 B=,
+     =right_pad <= 31=), and =npu-va-register-burst-race= (alternating
+     =VA0..3=/=VA4..7= banks with =PIPE_V -> PIPE_S= drain).
+   - *Real CST Unfused (4 kernels) vs. Fused Super-Wave (2 kernels)*:
+     launches =4 -> 2=, HBM DMA =851,968 B -> 589,824 B= (=-30.8%=), slow
+     transcendentals =8 -> 4= (via pure-ALU degree-3 =exp2_poly= + =vrec+NR=
+     SiLU), real =PIPE_S= scalar issue count =0 -> 13= explicitly billed,
+     yielding =8.732 us -> 3.147 us= (*=2.775x=*) on Ascend 910B and
+     =8.438 us -> 3.008 us= (*=2.805x=*) on Ascend 910C.
+
+2. *Live Apple Silicon Metal 3 Silicon Execution & Parity* (real =MTLDevice=
+   JIT compilation and hardware dispatch of =S-Tile-Lang= emitted MSL via
+   =MetalTapeActuator.=, median of 5x30 batched GPU iterations, verified
+   against pure-Scheme IEEE-754 CPU references in
+   [[file:../../t/yanxu/Kernel/s-tile-lang/metal-silicon-execution-and-fusion-pbt-test.ss][metal-silicon-execution-and-fusion-pbt-test.ss]]):
+
+   | Live Metal Silicon Workload (FP32) | Variant (All Emitted by =S-Tile-Lang=) | Wall-Clock (us) | Eff. UMA BW | Speedup | Max CPU Err |
+   |------------------------------------+----------------------------------------+-----------------+-------------+---------+-------------|
+   | Online Softmax (=2048x512=)        | Standard =metal::exp=                  | =439.2 us=      | —           | =1.00x= | =< 1e-5=    |
+   | Online Softmax (=2048x512=)        | =exp2(max(-88, dx * log2e))=           | *=250.7 us=*    | —           | *=1.75x=* | =< 1e-5=  |
+   | =RMSNorm + SwiGLU= (=2048x2048=)   | Unfused 2-kernel (=67.1 MB= traffic)   | =647.0 us=      | =103.7 GB/s= | =1.00x= | =< 1e-4=   |
+   | =RMSNorm + SwiGLU= (=2048x2048=)   | Fused 2-pass scalar (=50.3 MB=)        | =494.5 us=      | =101.8 GB/s= | =1.31x= | =< 1e-4=   |
+   | =RMSNorm + SwiGLU= (=2048x2048=)   | Fused register-cached =xv[8]= (=50.3 MB=) | *=432.7 us=* | *=116.3 GB/s=* | *=1.50x=* | =< 1e-4= |
+   | =RMSNorm + SwiGLU= (=2048x2048=)   | Naive =float4= fused (negative finding) | =636.8 us=     | =79.0 GB/s= | =1.02x= | =< 1e-4=   |
+
+   Live silicon execution also immediately exposed two real MSL lowering bugs
+   (=exp2f= vs. =exp2= and =(call expf ...)= vs. portable unary =(expf ...)=)
+   and disproved the naive =float4= assumption on Apple GPUs (register/SFU
+   pressure cut sustained UMA bandwidth from =116.3 GB/s= down to =79.0 GB/s=),
+   demonstrating why hardware-grounded execution is non-negotiable alongside
+   static CST verification.
 
 *** Remaining Hardware-Bringup Milestones (Live Ascend 910B/910C Silicon)
 1. *Zero-=TPipe= Blind Bare-CCE Actuator, Isolated =.so= & =ACL 507015= Die Quarantine*:

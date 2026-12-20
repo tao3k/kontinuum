@@ -45,6 +45,7 @@
   npu-stagger-ub-offset
   allocate-staggered-ub-layout
   ub-layout-bank-conflict-free?
+  emit-staggered-ub-decls
   make-l1-nz-zn-alias
   npu-uflag-safe?
   npu-l2-fixpipe-line-aligned?
@@ -138,6 +139,21 @@
                         (lp (cdr xs))))))))))
     #t
     #f))
+
+;; Single-source UB pointer CST emitter: generates `(__ubuf__ T*)((uintptr_t)off)`
+;; directly from `allocate-staggered-ub-layout` so device UB offsets and host
+;; workspace byte counts can never drift (`addr >= 1024`, bank-conflict-free).
+(def (emit-staggered-ub-decls layout-rcpt elem-type-alist: (et-alist '())) => :list
+  (unless (ub-layout-bank-conflict-free? layout-rcpt)
+    (error "emit-staggered-ub-decls: UB layout not certified conflict-free"
+           (and (object? layout-rcpt) (.@ layout-rcpt reason))))
+  (map (lambda (alloc)
+         (let* ((nm  (car alloc))
+                (off (cadr alloc))
+                (ty  (let ((p (assq nm et-alist))) (if p (cdr p) 'float))))
+           `(decl (__ubuf__ ,ty *) ,nm
+                  (cast (__ubuf__ ,ty *) (cast uintptr_t (ul ,off))))))
+       (.@ layout-rcpt allocations)))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Zero-Copy `nZ(R, C) == zN(C, R)` L1 Aliasing & 910C Microarch Guards
@@ -262,19 +278,15 @@
                      epilogue-vec:  epi))
          (ast0     (.call sched .emit-kernel-ast AscendPipeTileLowering.
                           kname ks mt nt kt wave-tiles: ws))
-         (cst0     (tile-kernel-ast->c-tree "ascend" ast0))
-         (v-ok?    (begin (c-tree-validate! cst0) #t))
-         (ulp-ok?  (c-tree-audit-0ulp-clean? cst0))
-         (p-rep    (c-tree-audit-npu-pipe-deadlock-report cst0 forbid-pipe-all?: #t))
-         (p-ok?    (null? p-rep))
-         (h-rep    (c-tree-audit-npu-hygiene-report cst0))
-         (h-ok?    (null? h-rep))
-         (pools    (c-tree-audit-sram-pools cst0
-                     pool-budgets: (.@ phys0 sram-pools-bytes)
-                     double-buffer: db))
-         (sram-ok? (npu-sram-pool-report-admitted? pools))
-         (g0       (simulate-c-tree-npu-5pipe-gantt cst0
-                     double-buffer: db quant-dtype: qdt physics: phys0))
+         (cert     (certify-npu-kernel-ast ast0
+                     physics: phys0 double-buffer: db quant-dtype: qdt))
+         (cst0     (.@ cert cst))
+         (v-ok?    (.@ cert valid-cst?))
+         (ulp-ok?  (.@ cert zero-ulp-safe?))
+         (p-ok?    (.@ cert pipe-safe?))
+         (h-ok?    (.@ cert hygiene-clean?))
+         (sram-ok? (.@ cert sram-safe?))
+         (g0       (.@ cert gantt))
          (g-ok?    (.@ g0 admitted?))
          (raw-us   (if g-ok? (exact->inexact (.@ g0 total-us)) 0.0))
          ;; Apply measured 910C microarchitecture multipliers if caller forced a cliff
