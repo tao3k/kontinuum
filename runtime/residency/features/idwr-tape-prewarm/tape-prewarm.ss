@@ -457,25 +457,42 @@
                   (gpu-prog-set-stage-slot! prog 0)
                   ;; Pure CPU-only `ind-cache` closure (`0` GPU submits, `0` page faults, `0` KV mutation):
                   ;; pre-stitches 1-CB indirect/coalesced templates across active decode & verify widths
-                  ;; and horizons (including `Super32`/`Split-K` mode tags) so Turn-1 starts at ~100% hit rate.
-                  (let ((ind-pos (if fast-warm? '(0 256) '(0 256 1088)))
-                        (ind-bws (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16))))
-                    (for-each
-                      (lambda (pos-h)
-                        (for-each
-                          (lambda (bw)
-                            (let ((compile-one!
-                                    (lambda (lin?)
-                                      (let ((body (lambda ()
-                                                    (set! (gpu-program-last-plan-linear? prog) lin?)
-                                                    (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv tenc (list bw) (list pos-h)))))))
-                                        (if cs32
-                                          (slot-super32-with-prewarm-mode! cs32 tenc #t lin? bw pos-h body)
-                                          (body))))))
-                              (compile-one! #f)
-                              (when (fx= bw 1) (compile-one! #t))))
-                          ind-bws))
-                      ind-pos)))
+                  ;; and BOTH `comp? = #f` and `comp? = #t` (OOPP) + Split-K horizons (`CE-SW-5`)
+                  ;; so post-4K/8K OOPP Wave-0 starts at 0 cold `ind-cache` misses!
+                  (let* ((ind-pos    (if fast-warm? '(0 256) '(0 256 1088)))
+                         (sk-ind-pos (if fast-warm? '() (if (gpu-prog-has-recurrent? prog) '(2048) '(1536 2048))))
+                         (ind-bws    (if fast-warm? '(1 2 4 8 12 16) '(1 2 3 4 5 6 7 8 12 16)))
+                         (sk-bws     '(1 2 4 8))
+                         (prewarm-ind-band!
+                           (lambda (pos-list bws)
+                             (for-each
+                               (lambda (pos-h)
+                                 (for-each
+                                   (lambda (bw)
+                                     (let ((compile-one!
+                                             (lambda (lin?)
+                                               (let ((body (lambda ()
+                                                             (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                             (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv tenc (list bw) (list pos-h)))))))
+                                                 (if cs32
+                                                   (slot-super32-with-prewarm-mode! cs32 tenc #t lin? bw pos-h body)
+                                                   (body))))))
+                                       (compile-one! #f)
+                                       (when (fx= bw 1) (compile-one! #t))))
+                                   bws))
+                               pos-list))))
+                    (prewarm-ind-band! ind-pos ind-bws)
+                    (when (pair? sk-ind-pos)
+                      (prewarm-ind-band! sk-ind-pos sk-bws))
+                    (when (and (not fast-warm?) (oopp-prefill-enabled?))
+                      (let ((old-comp? (and (gpu-prog-oopp-compacted? prog) #t)))
+                        (dynamic-wind
+                          (lambda () (gpu-prog-set-oopp-compacted! prog #t))
+                          (lambda ()
+                            (prewarm-ind-band! ind-pos ind-bws)
+                            (when (pair? sk-ind-pos)
+                              (prewarm-ind-band! sk-ind-pos sk-bws)))
+                          (lambda () (gpu-prog-set-oopp-compacted! prog old-comp?)))))))
                 (for-each
                   (lambda (spec)
                     (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))

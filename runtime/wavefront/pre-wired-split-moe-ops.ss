@@ -55,6 +55,7 @@
   pre-wired-split-up-staging-set-layer-stride!
   pre-wired-split-up-staging-stage-chunk!
   pre-wired-split-stage-chunk-with-preadvise!
+  current-wave-actor-scheduler
   pre-wired-split-stage-chunk-overlap-actor!
   pre-wired-split-up-advise-expert!
   pre-wired-split-resolve-layer-psos
@@ -298,14 +299,17 @@
                   (when (fx< s cnt)
                     (stage-3tensors! s)
                     (lp (fx+ s 1))))
-                (default-ws-pool-for-each-range!
-                  eff-w cnt
+                ;; `CE-SW-6`: Route live parallel staging through the cooperative
+                ;; delimited-continuation overlap dispatcher when running inside an
+                ;; active `kont-actor-scheduler` outside any `with-commit-barrier`.
+                (pre-wired-split-stage-chunk-overlap-actor!
+                  (current-wave-actor-scheduler) cnt
                   (lambda (_tid _scratch lo hi)
                     (let lp ((s lo))
                       (when (fx< s hi)
                         (stage-3tensors! s)
                         (lp (fx+ s 1)))))
-                  1)))
+                  copy-ev?)))
             ;; `PL-5` Two-Phase Decoupled Async Eviction: offload serialized `MADV_DONTNEED`
             ;; onto the single-writer green-thread VM-map Actor (`0 ms` critical-path tax,
             ;; `0` `CE-8` `vm_map_lock` contention, `0` `d->lock` contention, `ΔSwapouts = 0`!).
@@ -324,6 +328,10 @@
               (fx+ (pre-wired-transient-staging-stage-copies stg) cnt))))
         e2s))))
 
+;; Dynamic parameter binding the active `kont-actor-scheduler` for zero-copy
+;; delimited-continuation GPU/staging overlap on the live cold-staging path (`CE-SW-6`).
+(def current-wave-actor-scheduler (make-parameter #f))
+
 ;; Cooperative delimited-continuation (`actor-continuation-lane`) + async Actor pool
 ;; (`default-ws-pool-submit-async!`) overlap dispatcher:
 ;; When called inside a `kont-actor-scheduler` prompt outside any active `with-commit-barrier`,
@@ -334,9 +342,10 @@
 (def (pre-wired-split-stage-chunk-overlap-actor!
        (sched-opt : :t)
        (n-items : :fixnum)
-       (worker-fn : :procedure)) => :fixnum
+       (worker-fn : :procedure)
+       (evict-mmap? : :boolean := #f)) => :fixnum
   (let* ((procs (fxmax 1 (host-os-port-processor-count)))
-         (eff-w (actor-staging-worker-fanout n-items procs)))
+         (eff-w (actor-staging-worker-fanout n-items procs 1 evict-mmap?)))
     (cond
      ((fx<= n-items 0) 0)
      ((fx<= eff-w 1)

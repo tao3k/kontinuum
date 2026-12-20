@@ -57,7 +57,8 @@
   dflash-renewal-reward-ms-per-tok
   dflash-hw-tau-bucket
   dflash-stepped-tau-for-width
-  dflash-inram-unprefetched-predraft-admissible?)
+  dflash-inram-unprefetched-predraft-admissible?
+  dflash-effective-post-chunk-window)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -541,4 +542,19 @@
       (not live-h-valid?)
       (and (fx> canary-interval 0) (fx>= pre-draft-skips canary-interval))
       (fx<= live-h-mbits +dflash-inram-unprefetched-h-gate-mbits+)))
+
+;; Pure Lean-bound OOPP-Compacted DFlash Post-Chunk Window (`CE-SW-4` in
+;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):
+;; On flat prefill, preserves full `max(64, base-win)`. On OOPP-compacted prefill
+;; (`oopp-enabled? = #t`), bounds the trailing sync window to `min(bw, max(64, tail-len))`
+;; so interior 4K chunks (`[2048..3072)`) stay 100% N=2 async double-buffered without
+;; firing a redundant DFlash rebase immediately overwritten by the final tail chunk.
+(def (dflash-effective-post-chunk-window
+       (oopp-enabled? : :boolean)
+       (base-win : :fixnum)
+       (tail-len : :fixnum := 256)) => :fixnum
+  (let ((bw (fxmax 64 base-win)))
+    (if oopp-enabled?
+      (fxmin bw (fxmax 64 tail-len))
+      bw)))
 

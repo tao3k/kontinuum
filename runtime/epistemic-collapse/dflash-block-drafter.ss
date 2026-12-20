@@ -76,6 +76,7 @@
         dflash-tap-scatter-b-imm-offset dflash-effective-cal-scale
         dflash-hw-tau-bucket dflash-stepped-tau-for-width
         dflash-inram-unprefetched-predraft-admissible?
+        dflash-effective-post-chunk-window
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         DFlashBlockDrafter.)
 

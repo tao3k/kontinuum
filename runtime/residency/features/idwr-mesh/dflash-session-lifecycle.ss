@@ -29,6 +29,8 @@
                  model-session-eos-ids)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos)
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
+                 oopp-prefill-enabled?)
         "./full-rt-feature-assembly.ss")
 
 (export
@@ -145,12 +147,15 @@
              (on-ch! df c0 cb tot)
              (void))))))
 
-;; Trailing prompt window (`max-ctx - block-size`) required by DFlash post-chunk grounding.
+;; Trailing prompt window required by DFlash post-chunk grounding (`CE-SW-4`):
+;; bounds OOPP-compacted trailing window to `tail-len` (`256`) so interior 4K chunks
+;; keep full N=2 async Metal double-buffering with zero redundant DFlash rebases.
 (def (full-rt-wave-session-dflash-post-chunk-window prog) => :fixnum
   (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (if (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
-      (fxmax 64 (fx- ((.@ jl dflash-max-ctx) df) ((.@ jl dflash-block-size) df)))
+      (let ((base-win (fxmax 64 (fx- ((.@ jl dflash-max-ctx) df) ((.@ jl dflash-block-size) df)))))
+        (:- ((.@ jl dflash-effective-post-chunk-window) (and (oopp-prefill-enabled?) #t) base-win 256) :fixnum))
       0)))
 
 ;; Dyadic prefill coherence: ground remaining prefill tail rows into DFlash KV.

@@ -34,6 +34,7 @@
                  dflash-engine-reset! dflash-engine-clear-telemetry!
                  dflash-engine-rollback-ctx! dflash-engine-propose-tree!
                  dflash-engine-sample-tap-hamming-dist! dflash-engine-veto-periodic-loop!
+                 dflash-effective-post-chunk-window
                  dflash-engine-stats)
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
@@ -159,6 +160,7 @@
       (dflash-propose-tree! := dflash-engine-propose-tree!)
       (dflash-sample-tap-hamming-dist! := dflash-engine-sample-tap-hamming-dist!)
       (dflash-veto-periodic-loop! := dflash-engine-veto-periodic-loop!)
+      (dflash-effective-post-chunk-window := dflash-effective-post-chunk-window)
       (dflash-stats := dflash-engine-stats)
       (stability-loop-evidence-sound? := stability-loop-evidence-sound?)))
 

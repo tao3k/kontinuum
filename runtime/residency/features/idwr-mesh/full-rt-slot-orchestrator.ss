@@ -44,7 +44,8 @@
                  slab-pool-warm-stage-amx?)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-footprint-kb)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights)
+                 gpu-prog-pos gpu-prog-has-recurrent? gpu-program-weight-dtypes gpu-program-n-weights
+                 gpu-prog-advise-file-range!)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-slab-bridge-coupling-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
@@ -56,13 +57,18 @@
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?
                  pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
                  pre-wired-expert-slab-driver-layers pre-wired-expert-slab-driver-dense-bytes
+                 pre-wired-expert-slab-driver-prefetch-actor
+                 pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off
+                 pre-wired-slab-layer-up-path pre-wired-slab-layer-up-base-off pre-wired-slab-layer-split-gu?
+                 pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off
                  pre-wired-slab-layer-gu-stride pre-wired-slab-layer-up-stride pre-wired-slab-layer-dn-stride
                  pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k
                  pre-wired-expert-slab-driver-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
                  pre-wired-transient-staging? pre-wired-transient-layer-live-hot)
         (only-in :tao3k/kontinuum/runtime/wavefront/layer-residency-pipeline
-                 current-silence-warm-yield?-fn)
+                 current-silence-warm-yield?-fn
+                 layer-prefetch-actor layer-prefetch-actor? layer-prefetch-actor-publish!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-dflash-asymmetric-floor-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
@@ -449,44 +455,60 @@
                                   (cond
                                     ((or (not pdrv) (pre-wired-expert-slab-driver-inram-strided? pdrv))
                                      (when (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv))
-                                       (let ((oopp-on? (and (oopp-prefill-enabled?) #t)))
-                                         (step-fn (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
-                                           (let-values (((pplan _dfp2) (full-rt-resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
-                                             (let ((oopp-pw? (%feat silence-warm oopp-psos-prewarmed?
-                                                                    oopp-on?
-                                                                    (idwr-plan-oopp-compile-only-prewarm? pplan))))
-                                               (when oopp-pw?
-                                                 (oopp-prewarm-psos! prog))
-                                               (let* ((tenc-w (make-metal-tape-encoder prog))
-                                                      (pb     (%feat silence-warm effective-inram-prime-batch
-                                                                     (idwr-plan-effective-warm-prime-batch pplan)
-                                                                     prs oopp-pw?))
-                                                      (ptoks  (make-s32vector pb 1)))
-                                                 (do ((i 0 (fx+ i 1))) ((fx>= i pb))
-                                                   (s32vector-set! ptoks i (fx+ 10 (fxmodulo (fx* i 37) (fxmax 64 (fxmin 2048 vs))))))
-                                                 (dynamic-wind void
-                                                   (lambda ()
-                                                     (parameterize ((current-oopp-prefill-deadline-ms #f))
-                                                       (model-session-prefill-delta! rt ptoks pb))
-                                                     (gpu-prog-sync-forced-span! prog tenc-w '#s32(4 10 11 12 13 14 15 16) 8 1)
-                                                     (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
-                                                     ;; Steady-state pass-2 `B=1` silicon calibration (eliminates hardcoded
-                                                     ;; `t1-ms-ewma` prior lock-in before Turn 1 Wave 0!).
-                                                     (let* ((tb0 (full-rt-slot-now-us))
-                                                            (rc2 (gpu-prog-run-step! prog tenc-w 4 0.0 1 (make-u32vector 4 0) #f))
-                                                            (tb1 (full-rt-slot-now-us))
-                                                            (eg  (full-rt-wave-session-entropy-gov prog)))
-                                                       (when (and (fx= rc2 0) (entropy-tree-governor? eg))
-                                                         (entropy-governor-calibrate-t1!
-                                                           eg (fl/ (exact->inexact (max 1 (- tb1 tb0))) 1000.0))))
-                                                     (let ((mf (model-session-mtp-draft-fn rt)))
-                                                       (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
-                                                   (lambda ()
-                                                     (model-session-reset! rt)
-                                                     (set! (graph-tape-encoder-cache-hits tenc-w) 0)
-                                                     (set! (graph-tape-encoder-cache-misses tenc-w) 0)
-                                                     (set! (full-rt-worker-ctx-live-kv-rev st) '())
-                                                     (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))))))
+                                       (if (%should-yield?)
+                                         (set! ph-yield? #t)
+                                         (let ((oopp-on? (and (oopp-prefill-enabled?) #t)))
+                                           (step-fn (if oopp-on? "warm-prime-oopp" "warm-prime-inram-lossless") (lambda ()
+                                             (let-values (((pplan _dfp2) (full-rt-resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
+                                               (let ((oopp-pw? (%feat silence-warm oopp-psos-prewarmed?
+                                                                      oopp-on?
+                                                                      (idwr-plan-oopp-compile-only-prewarm? pplan))))
+                                                 (when (and (not (%should-yield?)) oopp-pw?)
+                                                   (oopp-prewarm-psos! prog))
+                                                 (if (%should-yield?)
+                                                   (set! ph-yield? #t)
+                                                   (let* ((tenc-w (make-metal-tape-encoder prog))
+                                                          ;; `CE-SW-2`: coherent localized `pb <= 8` prime compiles
+                                                          ;; Grouped-GEMM PSOs without scattering across 128 cold SSD experts!
+                                                          (pb     (%feat silence-warm effective-inram-prime-batch
+                                                                         (idwr-plan-effective-warm-prime-batch pplan)
+                                                                         prs oopp-pw? 8))
+                                                          (ptoks  (make-s32vector pb 1)))
+                                                     (do ((i 0 (fx+ i 1))) ((fx>= i pb))
+                                                       (s32vector-set! ptoks i (%feat silence-warm coherent-prime-token-id i vs 4)))
+                                                     (dynamic-wind void
+                                                       (lambda ()
+                                                         (unless (%should-yield?)
+                                                           (parameterize ((current-oopp-prefill-deadline-ms #f))
+                                                             (model-session-prefill-delta! rt ptoks pb)))
+                                                         (if (%should-yield?)
+                                                           (set! ph-yield? #t)
+                                                           (begin
+                                                             (gpu-prog-sync-forced-span! prog tenc-w '#s32(4 10 11 12 13 14 15 16) 8 1)
+                                                             (if (%should-yield?)
+                                                               (set! ph-yield? #t)
+                                                               (begin
+                                                                 (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
+                                                                 (if (%should-yield?)
+                                                                   (set! ph-yield? #t)
+                                                                   (begin
+                                                                     ;; Steady-state pass-2 `B=1` silicon calibration.
+                                                                     (let* ((tb0 (full-rt-slot-now-us))
+                                                                            (rc2 (gpu-prog-run-step! prog tenc-w 4 0.0 1 (make-u32vector 4 0) #f))
+                                                                            (tb1 (full-rt-slot-now-us))
+                                                                            (eg  (full-rt-wave-session-entropy-gov prog)))
+                                                                       (when (and (fx= rc2 0) (entropy-tree-governor? eg))
+                                                                         (entropy-governor-calibrate-t1!
+                                                                           eg (fl/ (exact->inexact (max 1 (- tb1 tb0))) 1000.0))))
+                                                                     (unless (%should-yield?)
+                                                                       (let ((mf (model-session-mtp-draft-fn rt)))
+                                                                         (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1)))))))))))
+                                                       (lambda ()
+                                                         (model-session-reset! rt)
+                                                         (set! (graph-tape-encoder-cache-hits tenc-w) 0)
+                                                         (set! (graph-tape-encoder-cache-misses tenc-w) 0)
+                                                         (set! (full-rt-worker-ctx-live-kv-rev st) '())
+                                                         (set! (full-rt-worker-ctx-live-kv-len st) 0)))))))))))))
                                     (pdrv
                                      (let-values (((wplan2 _wdfp) (full-rt-resolve-and-publish-slot-module-plan! rt pdrv mname gguf)))
                                        (let* ((act-n (atomic-fxbox-ref active-turns-box (memory-order acquire)))
@@ -574,16 +596,17 @@
                                               (lambda () (atomic-fxbox-ref active-turns-box (memory-order acquire)))
                                               full-rt-live-avail-ram-mb wmin full-rt-live-swap-pressure)))))))))
                         (if ph-yield? 'yielded 'done)))
-                    ;; Phase 2c: Declarative aux-drafter DFlash attachment + 4-tok prime
+                    ;; Phase 2c: Declarative aux-drafter DFlash attachment + preemptible 4-tok prime (`CE-SW-1`)
                     (lambda ()
-                      (when (and dfp wplan (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
+                      (when (and (not (%should-yield?))
+                                 dfp wplan (eq? (idwr-plan-aux-drafter-kind wplan) 'dflash-speculation))
                         (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
-                          (when (%same-slot?)
+                          (when (and (not (%should-yield?)) (%same-slot?))
                             (let* ((rt0   (full-rt-worker-ctx-rt st))
                                    (prog0 (model-session-graph rt0)))
                               (step-fn "warm-dflash" (lambda ()
                                 (full-rt-wave-session-ensure-dflash! prog0 (make-metal-tape-encoder prog0) dfp rt0 mname)
-                                (when (fx= (full-rt-worker-ctx-live-kv-len st) 0)
+                                (when (and (not (%should-yield?)) (fx= (full-rt-worker-ctx-live-kv-len st) 0))
                                   (dynamic-wind void
                                     (lambda () (full-rt-wave-session-warm-prime-dflash! prog0 4))
                                     (lambda () (full-rt-wave-session-reset-dflash! prog0)))))))))))
@@ -598,6 +621,38 @@
                           (if tenc0
                             (:- (object-state-revision (graph-tape-encoder-tape-state tenc0)) :fixnum)
                             -1)))))))
+      ;; `CE-SW-3`: Zero-warm-tax interruptible background single-writer `MADV_WILLNEED`
+      ;; streaming for In-RAM expert layers onto the wait-free `layer-prefetch-actor`
+      ;; (`0 ms` sync warm tax; aborts immediately on live turn arrival or UMA pressure!).
+      (when (and inram0? (not yielded?) (%same-slot?))
+        (let* ((rt-bg   (full-rt-worker-ctx-rt st))
+               (prog-bg (and rt-bg (model-session-graph rt-bg)))
+               (pdrv-bg (and prog-bg (pre-wired-expert-slab-driver-for-prog prog-bg)))
+               (pactor  (and pdrv-bg (pre-wired-expert-slab-driver-prefetch-actor pdrv-bg)))
+               (lays-bg (and pdrv-bg (pre-wired-expert-slab-driver-layers pdrv-bg))))
+          (when (and (layer-prefetch-actor? pactor) (vector? lays-bg) (fx> (vector-length lays-bg) 0))
+            (let ((nl (vector-length lays-bg)))
+              (layer-prefetch-actor-publish!
+                (:- pactor layer-prefetch-actor)
+                (lambda ()
+                  (let lp ((li 0))
+                    (when (and (fx< li nl) (%same-slot?))
+                      (let-values (((swp-bg prs-bg) (full-rt-live-swap-pressure)))
+                        (when (%feat silence-warm bg-advise-layer-admissible?
+                                     #t (%should-yield?)
+                                     (atomic-fxbox-ref active-turns-box (memory-order acquire))
+                                     prs-bg (%live-delta-swapouts swp-bg))
+                          (let* ((lay (vector-ref lays-bg li))
+                                 (ne  (pre-wired-slab-layer-n-experts lay))
+                                 (gb  (* ne (pre-wired-slab-layer-gu-stride lay)))
+                                 (db  (* ne (pre-wired-slab-layer-dn-stride lay))))
+                            (when (> gb 0)
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-gu-path lay) (pre-wired-slab-layer-gu-base-off lay) gb))
+                            (when (and (pre-wired-slab-layer-split-gu? lay) (> (pre-wired-slab-layer-up-stride lay) 0))
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-up-path lay) (pre-wired-slab-layer-up-base-off lay) (* ne (pre-wired-slab-layer-up-stride lay))))
+                            (when (> db 0)
+                              (gpu-prog-advise-file-range! prog-bg (pre-wired-slab-layer-dn-path lay) (pre-wired-slab-layer-dn-base-off lay) db))
+                            (lp (fx+ li 1)))))))))))))
       (host-os-detailed-memory-telemetry)
       (let* ((dt  (max 1 (- (full-rt-slot-now-us) t0)))
              (rss (quotient (host-os-port-footprint-kb) 1024)))

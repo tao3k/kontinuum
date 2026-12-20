@@ -42,6 +42,8 @@
   silence-warm-post-hook-reclosure-needed?
   silence-warm-oopp-psos-prewarmed?
   silence-warm-effective-inram-prime-batch
+  silence-warm-coherent-prime-token-id
+  silence-warm-bg-advise-layer-admissible?
   silence-warm-execute-phases!
   (struct-out silence-warm-controller)
   create-silence-warm-controller
@@ -181,6 +183,35 @@
     (if (or oopp-psos-prewarmed? (fx>= pressure-lvl 1))
       (fxmin pb cap)
       pb)))
+
+;; Pure Lean-bound Coherent Localized In-RAM Prime Token Cycle (`CE-SW-2` in
+;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):
+;; bounds distinct cold token routes to `<= cycle-len` (default 4) during
+;; synchronous Phase-2b prime so Grouped-GEMM PSOs compile without scattering
+;; across ~120/128 cold SSD experts.
+(def (silence-warm-coherent-prime-token-id
+       (idx : :fixnum)
+       (vocab-size : :fixnum)
+       (cycle-len : :fixnum := 4)) => :fixnum
+  (let* ((cyc  (fxmax 1 cycle-len))
+         (span (fxmax 64 (fxmin 2048 vocab-size)))
+         (slot (fxmodulo (fxmax 0 idx) cyc)))
+    (fx+ 10 (fxmodulo (fx* slot 37) span))))
+
+;; Pure Lean-bound Interruptible Single-Writer Background `MADV_WILLNEED` Guard (`CE-SW-3`
+;; in `InRamSilenceWarmAndPostOoppClosureLaw.lean`):
+;; fails closed immediately on any live user turn, yield signal, or UMA pressure/swapout.
+(def (silence-warm-bg-advise-layer-admissible?
+       (inram-strided? : :boolean)
+       (yield-requested? : :boolean)
+       (active-turns : :fixnum)
+       (pressure-lvl : :fixnum)
+       (swapout-rate : :fixnum)) => :boolean
+  (and inram-strided?
+       (not yield-requested?)
+       (fx= active-turns 0)
+       (fx<= pressure-lvl 0)
+       (fx<= swapout-rate 0)))
 
 ;; Encapsulated SRFI-230 single-flight Silence Warm coordinator (zero globals!).
 (defstruct silence-warm-controller
