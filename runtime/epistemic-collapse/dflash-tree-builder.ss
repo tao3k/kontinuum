@@ -42,6 +42,7 @@
   dflash-single-authority-admissible?
   dflash-calibrated-diffusion-el
   dflash-update-diffusion-cal-q16
+  dflash-update-right-censored-cal-q16
   dflash-cert-stratified-tau-select
   dflash-cert-stratified-tau-update!
   dflash-cert-stratified-tau-update
@@ -49,6 +50,8 @@
   dflash-monotone-tau-quad
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
+  dflash-hybrid-tree-target-cap
+  dflash-graft-aux-branch!
   dflash-build-synthetic-safetensors
   dflash-alloc-u8!
   dflash-alloc-f32v!
@@ -253,19 +256,23 @@
 ;;   1. Noise-floor guard: `p1 < 0.30` forces `cal_eff = 1.0` (ZERO inflation of OOD/noisy drafts).
 ;;   2. Bounded calibration: `cal_q16 in [65536, 108134]` (`[1.00x, 1.65x]`), capped at `k`.
 ;;   3. Monotonic auto-retreat: `obs <= raw_el` strictly decays `cal_q16` back toward `65536`.
-(def +dflash-cal-q16-min+     65536)  ;; 1.00x
-(def +dflash-cal-q16-init+    78643)  ;; 1.20x
-(def +dflash-cal-q16-max+    108134)  ;; 1.65x
-(def +dflash-cal-obs-floor+   55705)  ;; 0.85x (allows clean decay when over-confident)
-(def +dflash-cal-p1-floor+    0.30)
+(def +dflash-cal-q16-min+      65536)  ;; 1.00x
+(def +dflash-cal-q16-init+     78643)  ;; 1.20x
+(def +dflash-cal-q16-max+     108134)  ;; 1.65x (legacy uncensored ceiling)
+(def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
+(def +dflash-rc-cal-step+       8192)  ;; +0.125x per 100%-accepted right-censored wave
+(def +dflash-cal-obs-floor+    55705)  ;; 0.85x (allows clean decay when over-confident)
+(def +dflash-cal-p1-floor+     0.30)
 
 (def (dflash-calibrated-diffusion-el (raw-el : :flonum) (p1 : :flonum)
-                                     (width : :fixnum) (cal-q16 : :fixnum)) => :flonum
+                                     (width : :fixnum) (cal-q16 : :fixnum)
+                                     (max-q16 : :fixnum := +dflash-rc-cal-q16-max+)) => :flonum
   (let* ((w   (exact->inexact (fxmax 1 width)))
          (rel (flmax 1.0 (flmin w raw-el)))
+         (hi  (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ max-q16)))
          (cq  (if (fl< p1 +dflash-cal-p1-floor+)
                 +dflash-cal-q16-min+
-                (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ cal-q16))))
+                (fxmax +dflash-cal-q16-min+ (fxmin hi cal-q16))))
          (cf  (fl/ (exact->inexact cq) 65536.0)))
     (flmin w (fl+ 1.0 (fl* (fl- rel 1.0) cf)))))
 
@@ -284,6 +291,26 @@
          (oc   (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-cal-q16-max+ obs)))
          (nxt  (fxquotient (fx+ (fx* 3 pq) oc) 4)))
     (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ nxt))))
+
+;; Pure Lean-bound Right-Censored Marginal->Conditional Diffusion Calibration
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorems 16-18):
+;;   - When a proposed wave (`prop-width >= 2`) achieves 100% acceptance (`real-acc >= prop-width`),
+;;     the observation is right-censored; never deflate `prev-q16` and step upward by at least
+;;     `+8192` (`+0.125x`) up to `+dflash-rc-cal-q16-max+` (`2.25x`), unlocking `B = 6..8`.
+;;   - On uncensored waves (`real-acc < prop-width` or `prop-width < 2`), strictly auto-retreat
+;;     via Laplace-smoothed marginal ratio back toward `1.00x` (`65536`).
+(def (dflash-update-right-censored-cal-q16 (prev-q16 : :fixnum) (real-acc : :fixnum)
+                                           (raw-el : :flonum) (prop-width : :fixnum)) => :fixnum
+  (let* ((pq   (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ prev-q16)))
+         (d-r  (flmax 0.0 (fl- (exact->inexact (fxmax 1 real-acc)) 1.0)))
+         (d-0  (flmax 0.0 (fl- (flmax 1.0 raw-el) 1.0)))
+         (obs  (inexact->exact (round (fl* (fl/ (fl+ d-r 0.25) (fl+ d-0 0.25)) 65536.0))))
+         (oc   (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-rc-cal-q16-max+ obs)))
+         (ewma (fxquotient (fx+ (fx* 3 pq) oc) 4))
+         (nxt  (if (and (fx>= prop-width 2) (fx>= real-acc prop-width))
+                 (fxmax ewma (fx+ pq +dflash-rc-cal-step+))
+                 ewma)))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ nxt))))
 
 ;; Pure Certificate-Stratified `tau(certRank, B)` (`dflash_cert_stratified_tau_isolated`):
 ;; Keeps `BoundedKl (0)`, `ArgmaxInvariant (1)`, and `ZeroUlpExact (2)` latency ratios
@@ -389,10 +416,11 @@
                               (set! best-prob pr) (set! best-kind 1)
                               (set! best-r r) (set! best-par pidx) (set! best-tok t0))))
                         ;; Top-2 sibling fork candidate at slot `r` (parent = spine(r-1));
-                        ;; gate forks to high-confidence alternatives (`p1 >= 0.15`, max 2 forks)
-                        ;; so noisy low-prob siblings never starve primary spine depth!
-                        (when (and allow-branch? (fx< br-acc 2) (fx= (u8vector-ref fk-used r) 0)
-                                   (not (fx= t1k t0)) (fl>= p1 0.15))
+                        ;; gate forks to calibrated alternatives (`p1 >= 0.10`, max 3 forks)
+                        ;; so genuine bilingual/code uncertainty yields multi-branch wins without
+                        ;; starving primary spine depth.
+                        (when (and allow-branch? (fx< br-acc 3) (fx= (u8vector-ref fk-used r) 0)
+                                   (not (fx= t1k t0)) (fl>= p1 0.10))
                           (let ((pr (fl* (f64vector-ref pi-sp (fx- r 1)) p1)))
                             (when (fl> pr best-prob)
                               (set! best-prob pr) (set! best-kind 2)
@@ -462,6 +490,87 @@
                 (s32vector-set! out-toks i (s32vector-ref cand-toks i))
                 (s32vector-set! out-pars i (s32vector-ref cand-pars i))))
             (values res-n res-br res-el)))))))
+
+;; Pure Lean-bound Zero-Cost Dark-Slot Hybrid Tree Target Cap
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorems 8 & 10):
+;; fills unused dark slots inside the current hardware `tau` tile ceiling (`2/4/8/16`),
+;; or upgrades `df-n <= 4` once to `min(cap, 8)` when an orthogonal zero-cost auxiliary
+;; draft (`aux-draft-len >= 3`) can fuse alongside DFlash in ONE verify wave.
+(def (dflash-hybrid-tree-target-cap
+       (df-n : :fixnum)
+       (aux-draft-len : :fixnum)
+       (cap : :fixnum)) => :fixnum
+  (let ((c (fxmax 1 cap))
+        (d (fxmax 1 df-n)))
+    (cond
+      ((or (fx<= aux-draft-len 0) (fx<= c 1)) (fxmin d c))
+      ((fx<= d 1) (fxmin c (fx+ 1 aux-draft-len)))
+      ((and (fx<= d 4) (fx>= aux-draft-len 3) (fx>= c 8)) (fxmin c 8))
+      (else
+       (let ((tile-ceil (cond ((fx= d 2) 2)
+                              ((fx<= d 4) 4)
+                              ((fx<= d 8) 8)
+                              (else 16))))
+         (fxmin c (fxmax d tile-ceil)))))))
+
+;; Pure Lean-bound Topological Zero-Cost Hybrid Tree Union (`T_out = T_df U C_aux`,
+;; `BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorems 8-10):
+;; Shares any matching `(parent, tok)` prefix already in `out-toks`/`out-pars` and
+;; grafts non-duplicate auxiliary nodes strictly within `dflash-hybrid-tree-target-cap`,
+;; preserving `parent[0] = -1`, `0 <= parent[i] < i`, and zero duplicate siblings.
+;; Returns `(values new-n new-br grafted-nodes)`.
+(def (dflash-graft-aux-branch!
+       (out-toks : :s32vector)
+       (out-pars : :s32vector)
+       (df-n : :fixnum)
+       (df-br : :fixnum)
+       (aux-toks : :s32vector)
+       (aux-pars : :s32vector)
+       (aux-n : :fixnum)
+       (cap : :fixnum))
+  (let* ((buf-lim  (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))
+         (eff-cap  (fxmin cap buf-lim))
+         (aux-dlen (fxmax 0 (fx- aux-n 1)))
+         (tgt-cap  (dflash-hybrid-tree-target-cap df-n aux-dlen eff-cap)))
+    (if (or (fx<= aux-n 1) (fx<= df-n 0) (fx>= df-n tgt-cap))
+      (values df-n df-br 0)
+      (let* ((a-lim   (fxmin aux-n (fxmin (s32vector-length aux-toks) (s32vector-length aux-pars))))
+             (idx-map (make-s32vector a-lim -1))
+             (cur-n   df-n)
+             (cur-br  df-br)
+             (grafted 0))
+        (s32vector-set! idx-map 0 0)
+        (let lp ((i 1))
+          (if (or (fx>= i a-lim) (fx>= cur-n tgt-cap))
+            (values cur-n cur-br grafted)
+            (let* ((ap  (s32vector-ref aux-pars i))
+                   (mp  (if (and (fx>= ap 0) (fx< ap i)) (s32vector-ref idx-map ap) -1))
+                   (tok (s32vector-ref aux-toks i)))
+              (if (or (fx< mp 0) (fx>= mp cur-n) (fx< tok 0))
+                (lp (fx+ i 1))
+                ;; Check whether `(mp, tok)` already exists (prefix sharing -> zero duplicate siblings!)
+                (let ((existing (let find ((j (fx+ mp 1)))
+                                  (cond ((fx>= j cur-n) -1)
+                                        ((and (fx= (s32vector-ref out-pars j) mp)
+                                              (fx= (s32vector-ref out-toks j) tok))
+                                         j)
+                                        (else (find (fx+ j 1)))))))
+                  (if (fx>= existing 0)
+                    (begin
+                      (s32vector-set! idx-map i existing)
+                      (lp (fx+ i 1)))
+                    ;; Check whether `mp` already has a child (new sibling fork increments `cur-br`!)
+                    (let ((has-child? (let hc ((j (fx+ mp 1)))
+                                        (cond ((fx>= j cur-n) #f)
+                                              ((fx= (s32vector-ref out-pars j) mp) #t)
+                                              (else (hc (fx+ j 1)))))))
+                      (s32vector-set! out-toks cur-n tok)
+                      (s32vector-set! out-pars cur-n mp)
+                      (s32vector-set! idx-map i cur-n)
+                      (set! cur-n (fx+ cur-n 1))
+                      (set! grafted (fx+ grafted 1))
+                      (when has-child? (set! cur-br (fx+ cur-br 1)))
+                      (lp (fx+ i 1)))))))))))))
 
 ;; Pure-Scheme synthetic `.safetensors` builder (`F16` weights) for zero-Python PBT & silicon harness.
 ;; Supports optional HuggingFace `model.` prefix and Qwen3/Qwen3.5 per-head `q_norm`/`k_norm` (`hd <= 256`).

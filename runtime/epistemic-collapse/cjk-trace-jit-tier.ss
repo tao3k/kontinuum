@@ -108,7 +108,7 @@
       (%tok-is-cjk-ideograph? tier t1)))
 
 ;; Harvest CJK-ideograph-anchored `W_cjk = 2 -> span 4..8` spans from prompt/context tokens
-;; (bounded to trailing 1024 tokens -> `< 0.3 ms` CPU time, zero GPU cost).
+;; (bounded to trailing 4096 tokens -> `< 1 ms` CPU time, zero GPU cost, covering full long-CJK prompts).
 (def (cjk-trace-jit-tier-seed-prompt!
        (tier : cjk-trace-jit-tier)
        (toks : :s32vector)
@@ -121,7 +121,7 @@
     (if (not (procedure? t.tok-flags-fn))
       0
       (let* ((n     (s32vector-length toks))
-             (scan  (fxmin 1024 n))
+             (scan  (fxmin 4096 n))
              (start (fx- n scan))
              (lim   (fx- n (fx+ +cjk-jit-anchor-window+ +cjk-jit-min-span+)))
              (anc   t.anchor-scratch)

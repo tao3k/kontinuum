@@ -509,8 +509,9 @@
                       (if cs32
                         (begin
                           (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw 0 body)
-                          ;; `SB-41`: Full 2D `(batchB x EMUU/ICS posRegime)` closure across Split-K & Super32 horizons!
-                          (when (and lm-last? (or (fx<= bw 8) (fx= bw 16)))
+                          ;; Full 2D `(batchB x EMUU/ICS posRegime)` closure across Split-K & Super32 horizons
+                          ;; including native `block_size = 16` decode widths `12` and `16`.
+                          (when (and lm-last? (or (fx<= bw 8) (fx= bw 12) (fx= bw 16)))
                             (for-each
                               (lambda (ph) (slot-super32-with-prewarm-mode! cs32 tenc lm-last? lin? bw ph body))
                               '(256 1088 1536))))

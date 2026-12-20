@@ -65,7 +65,10 @@
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
-        dflash-frspec-head-size dflash-plan-frspec-tail-pin!
+        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
+        dflash-plan-frspec-tail-pin!
+        dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
+        dflash-update-right-censored-cal-q16
         dflash-pure-verify-wave-ms dflash-topk-splitk-count
         dflash-tree-node-cold-byte-admissible?
         dflash-engine-observe-cert-tau! dflash-engine-clear-telemetry!
@@ -386,7 +389,7 @@
       (when (fx> e.last-prop-n 1)
         (let ((obs (dflash-right-censored-emp-p n-acc e.last-prop-n)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
-          (set! e.diff-cal-q16 (dflash-update-diffusion-cal-q16 e.diff-cal-q16 n-acc e.last-el))
+          (set! e.diff-cal-q16 (dflash-update-right-censored-cal-q16 e.diff-cal-q16 n-acc e.last-el e.last-prop-n))
           (set! e.last-prop-n 0)))
       ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`
       ;; + `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):

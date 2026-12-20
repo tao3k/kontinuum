@@ -210,11 +210,15 @@
           (fx< B 2) (fx> B 16)
           (fx<= K 0) (fx<= cap-pct 0))
     0
-    (let* ((eff-pct (fxmax 100 (fxmin 300 cap-pct)))
-           (raw-cap (fxquotient (fx+ (fx* K eff-pct) 99) 100))
-           (min-cap (fx+ K (if (fx>= K 4) 2 1)))
-           (bounded (fxmax min-cap raw-cap))
-           (lim-e   (if (fx> E 0) (fxmin bounded E) bounded)))
+    (let* ((eff-pct  (fxmax 100 (fxmin 300 cap-pct)))
+           (raw-cap  (fxquotient (fx+ (fx* K eff-pct) 99) 100))
+           (min-cap  (fx+ K (if (fx>= K 4) 2 1)))
+           ;; `B`-proportional union cap (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 22):
+           ;; scales extra expert budget proportionally to `(B - 1) * ceil(K / 4)` so `B = 2..4`
+           ;; never pays `B = 8`'s 20-expert wave-time tax while `B >= 8` gets full `cap-pct`.
+           (b-budget (fx+ K (fx* (fxmax 1 (fx- B 1)) (fxmax 1 (fxquotient (fx+ K 3) 4)))))
+           (bounded  (fxmax min-cap (fxmin raw-cap b-budget)))
+           (lim-e    (if (fx> E 0) (fxmin bounded E) bounded)))
       (fxmin 255 lim-e))))
 
 (def (wavefront-inram-effective-union-cap-pct) => :fixnum

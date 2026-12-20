@@ -66,6 +66,7 @@
   mb-pool-observe-token! mb-pool-observe-pair!
   mb-pool-query-trigram mb-pool-query-bigram-branches mb-pool-stats
   jacobi-build-multibranch-tree-v!
+  mtp-effective-verify-cap
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
@@ -76,6 +77,16 @@
 
 (def (%now-us) => :flonum
   (fl* (host-clock-now-s) 1000000.0))
+
+;; Pure Lean-bound Over-RAM Recurrent MoE MTP Verify Cap
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 20):
+;; bounds Over-RAM recurrent MoE (`has-moe? && has-rec?`) MTP waves to `min(3, room)`
+;; (`B in {2, 3}`), preventing 40-expert miss storms while preserving `B <= 8/16` elsewhere.
+(def (mtp-effective-verify-cap (has-moe? : :boolean) (has-rec? : :boolean) (room : :fixnum)) => :fixnum
+  (let ((hw (cond ((and has-moe? has-rec?) 3)
+                  (has-rec? 8)
+                  (else 16))))
+    (fxmax 1 (fxmin hw room))))
 
 ;; ============================================================================
 ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
@@ -147,77 +158,91 @@
                    (spine-nodes (make-s32vector lim 0))
                    (spine-len 1))
           (s32vector-set! spine-nodes 0 0)
-          ;; 1. Primary spine: soft forced grammar chain (if present) OR multi-hop trigram/bigram!
-          (if (fx> g-forced 0)
-            (let lp ((i 0) (par 0))
-              (when (and (fx< i g-forced) (fx< n spine-lim))
-                (let ((idx (add-node! par (s32vector-ref g-buf i))))
-                  (when idx
-                    (set! gram-n (fx+ gram-n 1))
-                    (s32vector-set! spine-nodes spine-len idx)
-                    (set! spine-len (fx+ spine-len 1))
-                    (lp (fx+ i 1) idx)))))
-            ;; Multi-hop exact trigram -> top-1 bigram spine (up to 8 hops!)
-            (let hop ((q2 p2) (q1 p1) (q0 root-tok) (par 0) (hops 0))
-              (when (and (fx< n spine-lim) (fx< hops 8))
-                (let* ((tg (mb-pool-query-trigram pool q2 q1 q0))
-                       (ch (cond
-                             (tg tg)
-                             (else
-                              (let ((bgs (mb-pool-query-bigram-branches pool q1 q0)))
-                                (and (pair? bgs) (car bgs)))))))
-                  (when (and (s32vector? ch) (fx> (s32vector-length ch) 0))
-                    (let ((clen (s32vector-length ch)))
-                      (let lp ((i 0) (cp par) (c2 q2) (c1 q1) (c0 q0))
-                        (if (or (fx>= i clen) (fx>= n spine-lim))
-                          (when (not (fx= cp par))
-                            (hop c2 c1 c0 cp (fx+ hops 1)))
-                          (let* ((tk  (s32vector-ref ch i))
-                                 (idx (add-node! cp tk)))
-                            (if idx
-                              (begin
-                                (s32vector-set! spine-nodes spine-len idx)
-                                (set! spine-len (fx+ spine-len 1))
-                                (lp (fx+ i 1) idx c1 c0 tk))
-                              (when (not (fx= cp par))
-                                (hop c2 c1 c0 cp (fx+ hops 1)))))))))))))
-          ;; 2. Root sibling forks from multi-continuation bigram pool (branches #2, #3)!
-          (when (and (pair? root-bg) (fx< n lim))
-            (for-each
-              (lambda (ch)
-                (when (and (s32vector? ch) (fx> (s32vector-length ch) 0) (fx< n lim))
-                  (let ((idx (add-node! 0 (s32vector-ref ch 0))))
-                    (when (and idx (fx> (s32vector-length ch) 1) (fx< n lim))
-                      (add-node! idx (s32vector-ref ch 1))))))
-              root-bg))
-          ;; 3. Root structural grammar closed-set branches (`StructuralGrammarOracleIface`)!
-          (when (and (fx> g-closed 0) (fx< n lim))
-            (let ((g-take (fxmin g-closed (if (fx<= lim 8) 3 5))))
-              (do ((i 0 (fx+ i 1))) ((or (fx>= i g-take) (fx>= n lim)))
-                (when (add-node! 0 (s32vector-ref g-closed-buf i))
-                  (set! gram-n (fx+ gram-n 1))))))
-          ;; 4. Internal spine bifurcation forks (depth >= 1) when slots remain!
-          (when (and (fx>= spine-len 2) (fx< n lim))
-            (do ((si 1 (fx+ si 1))) ((or (fx>= si spine-len) (fx>= n lim)))
-              (let* ((s-idx (s32vector-ref spine-nodes si))
-                     (p-idx (s32vector-ref out-pars s-idx))
-                     (bgs   (mb-pool-query-bigram-branches
-                              pool (s32vector-ref out-toks p-idx) (s32vector-ref out-toks s-idx))))
-                (when (and (pair? bgs) (pair? (cdr bgs)))
-                  (let ((alt (cadr bgs)))
-                    (when (and (s32vector? alt) (fx> (s32vector-length alt) 0))
-                      (add-node! s-idx (s32vector-ref alt 0))))))))
-          ;; 5. ROI-gated `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`) chain when spine is empty!
-          (when (and (fx= n 1) (fx> roi-budget 0)
-                     sub-ms-slot-opt (SubMsDraftSlotIface? sub-ms-slot-opt))
-            (let* ((want  (fxmin 3 (fx- lim 1)))
-                   (s-tmp (make-s32vector want 0))
-                   (sn    (fxmax 0 (fxmin want
-                                          (:- (SubMsDraftSlotIface-propose-lookahead!
-                                                sub-ms-slot-opt root-tok s-tmp want)
-                                              :fixnum)))))
-              (append-chain! 0 s-tmp sn)))
-          (values n branches gram-n))))))))
+          ;; 1. Primary spine priority (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 20):
+          ;;    (a) soft forced grammar chain (exact structural constraint), else
+          ;;    (b) active neural `SubMsDraftSlotIface` (MTP) FIRST when `roi-budget > 0`
+          ;;        (never starved behind uncalibrated stale `mb-pool` bigrams!), else
+          ;;    (c) multi-hop exact trigram -> top-1 bigram spine (up to 8 hops).
+          (let ((neural-spine? #f))
+            (cond
+              ((fx> g-forced 0)
+               (let lp ((i 0) (par 0))
+                 (when (and (fx< i g-forced) (fx< n spine-lim))
+                   (let ((idx (add-node! par (s32vector-ref g-buf i))))
+                     (when idx
+                       (set! gram-n (fx+ gram-n 1))
+                       (s32vector-set! spine-nodes spine-len idx)
+                       (set! spine-len (fx+ spine-len 1))
+                       (lp (fx+ i 1) idx))))))
+              ((and (fx> roi-budget 0) sub-ms-slot-opt (SubMsDraftSlotIface? sub-ms-slot-opt))
+               (let* ((want  (fxmin 3 (fx- lim 1)))
+                      (s-tmp (make-s32vector want 0))
+                      (sn    (fxmax 0 (fxmin want
+                                             (:- (SubMsDraftSlotIface-propose-lookahead!
+                                                   sub-ms-slot-opt root-tok s-tmp want)
+                                                 :fixnum)))))
+                 (let lp ((i 0) (par 0))
+                   (when (and (fx< i sn) (fx< n lim))
+                     (let ((idx (add-node! par (s32vector-ref s-tmp i))))
+                       (when idx
+                         (set! neural-spine? #t)
+                         (s32vector-set! spine-nodes spine-len idx)
+                         (set! spine-len (fx+ spine-len 1))
+                         (lp (fx+ i 1) idx)))))))
+              (else (void)))
+            (when (fx= n 1)
+              ;; Multi-hop exact trigram -> top-1 bigram spine (up to 8 hops!)
+              (let hop ((q2 p2) (q1 p1) (q0 root-tok) (par 0) (hops 0))
+                (when (and (fx< n spine-lim) (fx< hops 8))
+                  (let* ((tg (mb-pool-query-trigram pool q2 q1 q0))
+                         (ch (cond
+                               (tg tg)
+                               (else
+                                (let ((bgs (mb-pool-query-bigram-branches pool q1 q0)))
+                                  (and (pair? bgs) (car bgs)))))))
+                    (when (and (s32vector? ch) (fx> (s32vector-length ch) 0))
+                      (let ((clen (s32vector-length ch)))
+                        (let lp ((i 0) (cp par) (c2 q2) (c1 q1) (c0 q0))
+                          (if (or (fx>= i clen) (fx>= n spine-lim))
+                            (when (not (fx= cp par))
+                              (hop c2 c1 c0 cp (fx+ hops 1)))
+                            (let* ((tk  (s32vector-ref ch i))
+                                   (idx (add-node! cp tk)))
+                              (if idx
+                                (begin
+                                  (s32vector-set! spine-nodes spine-len idx)
+                                  (set! spine-len (fx+ spine-len 1))
+                                  (lp (fx+ i 1) idx c1 c0 tk))
+                                (when (not (fx= cp par))
+                                  (hop c2 c1 c0 cp (fx+ hops 1)))))))))))))
+            ;; 2. Root sibling forks from multi-continuation bigram pool (skip when neural MTP
+            ;;    already built a tight recurrent chain to avoid Over-RAM expert-union bloat!).
+            (when (and (not (and neural-spine? has-rec?)) (pair? root-bg) (fx< n lim))
+              (for-each
+                (lambda (ch)
+                  (when (and (s32vector? ch) (fx> (s32vector-length ch) 0) (fx< n lim))
+                    (let ((idx (add-node! 0 (s32vector-ref ch 0))))
+                      (when (and idx (fx> (s32vector-length ch) 1) (fx< n lim))
+                        (add-node! idx (s32vector-ref ch 1))))))
+                root-bg))
+            ;; 3. Root structural grammar closed-set branches (`StructuralGrammarOracleIface`)!
+            (when (and (fx> g-closed 0) (fx< n lim))
+              (let ((g-take (fxmin g-closed (if (fx<= lim 8) 3 5))))
+                (do ((i 0 (fx+ i 1))) ((or (fx>= i g-take) (fx>= n lim)))
+                  (when (add-node! 0 (s32vector-ref g-closed-buf i))
+                    (set! gram-n (fx+ gram-n 1))))))
+            ;; 4. Internal spine bifurcation forks (depth >= 1) when slots remain!
+            (when (and (not (and neural-spine? has-rec?)) (fx>= spine-len 2) (fx< n lim))
+              (do ((si 1 (fx+ si 1))) ((or (fx>= si spine-len) (fx>= n lim)))
+                (let* ((s-idx (s32vector-ref spine-nodes si))
+                       (p-idx (s32vector-ref out-pars s-idx))
+                       (bgs   (mb-pool-query-bigram-branches
+                                pool (s32vector-ref out-toks p-idx) (s32vector-ref out-toks s-idx))))
+                  (when (and (pair? bgs) (pair? (cdr bgs)))
+                    (let ((alt (cadr bgs)))
+                      (when (and (s32vector? alt) (fx> (s32vector-length alt) 0))
+                        (add-node! s-idx (s32vector-ref alt 0))))))))
+            (values n branches gram-n)))))))))
 
 ;; ============================================================================
 ;; 3. Unified Epistemic Wave Session (`R1` + Tree `V ∪ J` + CEGAR + Sparse MoE)
@@ -742,17 +767,38 @@
                                    (let-values (((en el _hb) (eagle-engine-propose-tree! s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-m? 8 16) room))))
                                      (set! s.last-eagle-el el) (set! s.last-eagle-obs (eagle-tree-draft-engine-last-roll-ms s.eagle-opt)) (values en (if (fx> en 2) 1 0) 0 'other)))
                                   ((and df-on? (dflash-engine-roi-admit? s.dflash-opt))
-                                   (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf (fxmin (fxmin df-vcap df-hw) room) df-br? #f)))
-                                     (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
-                                     (if (fx<= dn 1)
-                                       (cond ((and (fx> ec-n 1) (or (not has-m?) (%pb-sx-roi-admit? s))) (values ec-n ec-br 0 'other))
-                                             ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not has-m?) (%pb-sx-roi-admit? s))) (values fed-n fed-br 0 'other))
-                                             (else (values 1 0 0 'none)))
-                                       (values dn dbr 0 'dflash))))
+                                   ;; Snapshot any zero-cost auxiliary candidate (`ec` / `suffix` / `trace-jit`)
+                                   ;; BEFORE DFlash writes `v-toks-buf`/`v-pars-buf`, so we can fuse BOTH into
+                                   ;; ONE zero-cost hybrid multi-branch tree (`dflash-graft-aux-branch!`)!
+                                   (let* ((aux-n  (cond ((fx> ec-n 1) ec-n)
+                                                        ((or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) fed-n)
+                                                        (else 1)))
+                                          (aux-ok? (and (fx> aux-n 1) (or (not has-m?) (%pb-sx-roi-admit? s))))
+                                          (aux-t  (and aux-ok?
+                                                       (let ((v (make-s32vector aux-n 0)))
+                                                         (do ((i 0 (fx+ i 1))) ((fx>= i aux-n) v)
+                                                           (s32vector-set! v i (s32vector-ref s.v-toks-buf i))))))
+                                          (aux-p  (and aux-ok?
+                                                       (let ((v (make-s32vector aux-n -1)))
+                                                         (do ((i 0 (fx+ i 1))) ((fx>= i aux-n) v)
+                                                           (s32vector-set! v i (s32vector-ref s.v-pars-buf i))))))
+                                          (df-cap (fxmin (fxmin df-vcap df-hw) room)))
+                                     (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
+                                       (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
+                                       (if (fx<= dn 1)
+                                         (cond ((and (fx> ec-n 1) (or (not has-m?) (%pb-sx-roi-admit? s))) (values ec-n ec-br 0 'other))
+                                               ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) (or (not has-m?) (%pb-sx-roi-admit? s))) (values fed-n fed-br 0 'other))
+                                               (else (values 1 0 0 'none)))
+                                         (if (and aux-t aux-p)
+                                           (let-values (((hn hbr _gn)
+                                                         (dflash-graft-aux-branch!
+                                                           s.v-toks-buf s.v-pars-buf dn dbr aux-t aux-p aux-n df-cap)))
+                                             (values hn hbr 0 'dflash))
+                                           (values dn dbr 0 'dflash))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d))
                                    (set! mtp-admitted? #t)
                                    (let* ((tm-d0 (%now-us)))
-                                     (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
+                                     (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (mtp-effective-verify-cap has-m? has-r? room) has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
                                        (set! mtp-draft-us (flmax 0.0 (fl- (%now-us) tm-d0)))
                                        (values vn br gn 'mtp))))
                                   (turn-0? (values 1 0 0 'none))

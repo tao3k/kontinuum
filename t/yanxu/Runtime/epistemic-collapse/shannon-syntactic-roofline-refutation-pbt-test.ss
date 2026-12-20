@@ -972,8 +972,8 @@
       (check (fx<= (wavefront-inram-speculative-union-cap #t #t 39322 8 8 10 200) 10) => #t)
       (check (fx<= (wavefront-inram-speculative-union-cap #t #t 39322 8 128 512 300) 255) => #t)
       (check (fx>  (wavefront-inram-speculative-union-cap #t #t 39322 8 8 128 100) 8) => #t)
-      ;; 4. Policy contract default
-      (check (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum) => 150))
+      ;; 4. Policy contract default (`B`-proportional union cap: `B=2->10, B=4->14, B=8->20`)
+      (check (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum) => 250))
 
     (test-case "Section 25: Asymmetric prose margin-snap decoupling, CJK high-diversity fuzzy separator, & Over-RAM recurrent 1-CB floor"
       ;; 1. Asymmetric prose narrow-margin with bounded entropy tightens to ArgmaxInvariant (1), NOT ZeroUlpExact (2)

@@ -47,6 +47,8 @@
   %dflash-inram-strided?
   %dflash-coal-ready?
   dflash-frspec-head-size
+  dflash-adaptive-frspec-k
+  dflash-effective-block-size
   %build-frspec-core-set
   dflash-plan-frspec-tail-pin!
   dflash-attn-regime-bucket
@@ -283,13 +285,13 @@
     (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
       (cond
         ((fx<= width-bucket 2)
-         (cond ((fx= lane 0) 1.25) ((fx= lane 1) 1.35) (else 1.45)))
+         (cond ((fx= lane 0) 1.20) ((fx= lane 1) 1.30) (else 1.40)))
         ((fx<= width-bucket 4)
-         (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.75) (else 1.95)))
+         (cond ((fx= lane 0) 1.45) ((fx= lane 1) 1.60) (else 1.80)))
         ((fx<= width-bucket 8)
-         (cond ((fx= lane 0) 1.95) ((fx= lane 1) 2.25) (else 2.55)))
+         (cond ((fx= lane 0) 1.68) ((fx= lane 1) 1.90) (else 2.20)))
         (else
-         (cond ((fx= lane 0) 2.40) ((fx= lane 1) 2.80) (else 3.20)))))
+         (cond ((fx= lane 0) 2.25) ((fx= lane 1) 2.60) (else 3.00)))))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
 
 (def (%dflash-inram-strided? prog) => :boolean
@@ -311,6 +313,38 @@
   (if (and (fx>= k-fr 256) (fx>= max-pin 0) (fx<= max-pin (fxquotient k-fr 8)))
     (fx- k-fr max-pin)
     k-fr))
+
+;; Pure Lean-bound RAM-budget-derived adaptive 64-aligned FR-Spec capacity
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorems 1-4):
+;; selects the largest 64-aligned `K_fr <= min(vocab-size, req-k, 65536)` whose
+;; `Q4_0_GPU` tile footprint fits inside `ram-lim-mb - base-mb` (`S <= 32`, `<= 8` regs/thread).
+(def (dflash-adaptive-frspec-k
+       (vocab-size : :fixnum)
+       (req-k : :fixnum)
+       (ram-lim-mb : :fixnum)
+       (base-mb : :fixnum)
+       (hidden-dim : :fixnum)) => :fixnum
+  (let* ((raw-cap     (fxmin (fxmax 0 vocab-size)
+                             (fxmin 65536 (fxmax 256 (fx* (fxquotient (fxmax 0 req-k) 64) 64)))))
+         (aligned-cap (fx* (fxquotient raw-cap 64) 64)))
+    (if (or (fx< hidden-dim 64) (fx<= ram-lim-mb base-mb))
+      (fxmin aligned-cap 256)
+      (let* ((avail-bytes    (* (fx- ram-lim-mb base-mb) 1048576))
+             (row-pair-bytes (* (fxquotient hidden-dim 64) 1152 2)))
+        (if (<= row-pair-bytes 0)
+          aligned-cap
+          (let* ((fit-k (* (quotient avail-bytes row-pair-bytes) 64))
+                 (eff   (fxmin aligned-cap (fxmin 65536 fit-k))))
+            (if (fx>= eff 256) eff (fxmin aligned-cap 256))))))))
+
+;; Pure Lean-bound native checkpoint block-diffusion horizon alignment
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 7):
+;; respects both config and checkpoint `block_size` in `{4, 8, 16}` without overrunning smaller checkpoints.
+(def (dflash-effective-block-size (cfg-blk : :fixnum) (ckpt-blk : :fixnum)) => :fixnum
+  (let ((raw (if (fx> ckpt-blk 0) (fxmin cfg-blk ckpt-blk) cfg-blk)))
+    (cond ((fx>= raw 16) 16)
+          ((fx>= raw 8)   8)
+          (else           4))))
 
 (def (%build-frspec-core-set (ids : :u32vector) (k-fr : :fixnum))
   (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))

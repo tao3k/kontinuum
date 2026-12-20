@@ -76,7 +76,9 @@
        'trace-jit
        'suffix))
     ((eq? tj-tier 'cjk2)
-     (if (and (fx= sb 0) (fx>= tn (fx* 2 sn)))
+     (if (and (fx= sb 0)
+              (or (and (fx<= sd 2) (fx>= tn 4) (fx>= tn sn))
+                  (fx>= tn (fx* 2 sn))))
        'trace-jit
        'suffix))
     (else 'suffix)))

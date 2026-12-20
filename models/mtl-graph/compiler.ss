@@ -45,6 +45,7 @@
   *mtp-force-compile-on-tight-uma*
   *mtp-shared-mmap-min-avail-mib*
   mtp-uma-compile-admissible?
+  mtp-advance-bonus-required?
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
   compile-model-proto->builder
@@ -63,6 +64,15 @@
                                   (eff-avail-mib : :fixnum)
                                   (min-avail-mib : :fixnum := +mtp-tight-uma-min-avail-mib+)) => :boolean
   (or (not pre-wired?) force? (fx>= eff-avail-mib min-avail-mib)))
+
+;; Pure Lean-bound Exact NextN MTP Advance Bonus Condition
+;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 21):
+;; a synchronous bonus KV sync (`run_lm = 0`) is required IFF a speculative MTP wave
+;; drafted `last-drafted > 0` tokens AND ALL drafts plus the target bonus were accepted
+;; (`n-acc > last-drafted` and `n-acc >= 2`). On every `B = 1` wave (`last-drafted == 0`),
+;; returns `#f`, eliminating both duplicate `(h_P, t_{P+1})` KV writes and `B = 1` stalls!
+(def (mtp-advance-bonus-required? (n-acc : :fixnum) (last-drafted : :fixnum)) => :boolean
+  (and (fx> last-drafted 0) (fx> n-acc last-drafted) (fx>= n-acc 2)))
 ;; Pure decoupled sidecar MTP path resolution (`decoupled_sidecar_mtp_mmap_and_quant_sound`):
 ;; given `dir/Model.gguf`, returns `dir/mtp-Model.gguf` (model-blind, zero hardcodes).
 (def (resolve-decoupled-mtp-sidecar-path (primary-path : :string))
@@ -306,10 +316,11 @@
                        (keep (if (> dr 0) (min n-acc dr) 0))
                        (np0  (min (- max-seq-len 2) (+ bp0 keep)))
                        (dakb (*mtp-draft-topk*)))
-                  ;; If `n-acc > dr` (full draft accept or suffix/B=1 step), sync the missing bonus KV slot (`run_lm=0`)
-                  ;; so `blk.40` RoPE position NEVER drifts behind the main model!
+                  ;; Only run the synchronous bonus KV sync (`run_lm=0`) when a speculative MTP
+                  ;; wave (`dr > 0`) accepted ALL drafts plus the bonus token (`n-acc > dr >= 1`);
+                  ;; NEVER run on `B = 1` (`dr == 0`) waves (zero duplicate KV & zero `B=1` stall!).
                   (let ((bonus
-                          (if (and (> n-acc keep) (< (+ np0 2) max-seq-len)
+                          (if (and (mtp-advance-bonus-required? n-acc dr) (< (+ np0 2) max-seq-len)
                                    (pair? rest) (pair? (car rest)) (>= (length (car rest)) n-acc))
                             (let* ((toks (car rest))
                                    (prev-tok (if (>= n-acc 2) (list-ref toks (- n-acc 2)) (car toks)))

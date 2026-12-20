@@ -36,7 +36,7 @@
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
 (def +dflash-stash-base+ 448) (def +dflash-stash-cap+ 64) (def +dflash-tap-buf-rows+ 512)
-(def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 32768) (def +dflash-q4gpu-tile-bytes+ 1152)
+(def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 65536) (def +dflash-q4gpu-tile-bytes+ 1152)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum (fxquotient (fx+ a (fx- b 1)) b))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))

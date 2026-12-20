@@ -180,7 +180,14 @@
                         (begin (hash-put! seen t #t) (lp (cdr xs) (cons t acc)))
                         (lp (cdr xs) acc))))))
          (np    (length pin-l))
-         (rem   (fxmax 0 (fx- lim np)))
+         ;; Tail-Safe Bilingual Core Partition (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Thm 5):
+         ;; budget core buckets (`bytes + cjk1 + cjkN + asc`) strictly inside `[0 .. k-head)` where
+         ;; `k-head = lim - min(1024, lim / 8)`, placing overflow `biling-v`/`extra-v` in `[k-head .. lim)`
+         ;; so dynamic prompt tail-pinning NEVER evicts core `cjkN` or high-frequency `asc` tokens!
+         (pin-tail (if (fx>= lim 256) (fxmin 1024 (fxquotient lim 8)) 0))
+         (core-lim (fxmax np (fx- lim pin-tail)))
+         (rem      (fxmax 0 (fx- core-lim np)))
+         (tot-rem  (fxmax 0 (fx- lim np)))
          (quota  (cjk-plan-shortlist-quota rem cjk-ratio ascii-ratio 60))
          ;; Rare-Hanzi-capped bilingual shortlist (`shortlist_quota_capped_conservation`):
          ;; cap `cjk-single` at 4096 (covering GB2312 L1 + common Trad/JP) and overflow excess
@@ -194,8 +201,8 @@
          (asc-v   (make-u32vector (fxmax 1 q-asc) 0))
          (cjk1-v  (make-u32vector (fxmax 1 q-cjk1) 0))
          (cjkN-v  (make-u32vector (fxmax 1 q-cjkN) 0))
-         (biling-v (make-u32vector (fxmax 1 rem) 0))
-         (extra-v (make-u32vector (fxmax 1 rem) 0))
+         (biling-v (make-u32vector (fxmax 1 tot-rem) 0))
+         (extra-v (make-u32vector (fxmax 1 tot-rem) 0))
          (nb 0) (na 0) (nc1 0) (ncN 0) (nbl 0) (ne 0)
          (tmp (make-u8vector 256 0)))
     (let lp ((tid 0))
@@ -204,7 +211,7 @@
                            (fx>= na q-asc)
                            (fx>= nc1 q-cjk1)
                            (fx>= ncN q-cjkN)
-                           (fx>= (fx+ nb (fx+ na (fx+ nc1 (fx+ ncN nbl)))) rem))))
+                           (fx>= (fx+ nb (fx+ na (fx+ nc1 (fx+ ncN nbl)))) tot-rem))))
         (unless (hash-get seen tid)
           (let* ((blen-raw (decode-tok-fn tid tmp))
                  (blen (if (fixnum? blen-raw) blen-raw 0))
@@ -214,13 +221,13 @@
                (u32vector-set! bytes-v nb tid) (set! nb (fx+ nb 1)))
               ((and (or (eq? cls 'cjk-single) (eq? cls 'cjk-punct)) (fx< nc1 q-cjk1))
                (u32vector-set! cjk1-v nc1 tid) (set! nc1 (fx+ nc1 1)))
-              ((and (cjk-token-class-is-cjk? cls) (fx< ncN q-cjkN))
+              ((and (eq? cls 'cjk-multi) (fx< ncN q-cjkN))
                (u32vector-set! cjkN-v ncN tid) (set! ncN (fx+ ncN 1)))
               ((and (eq? cls 'ascii) (fx< na q-asc))
                (u32vector-set! asc-v na tid) (set! na (fx+ na 1)))
-              ((and (or (eq? cls 'ascii) (cjk-token-class-is-cjk? cls)) (fx< nbl rem))
+              ((and (or (eq? cls 'ascii) (cjk-token-class-is-cjk? cls)) (fx< nbl tot-rem))
                (u32vector-set! biling-v nbl tid) (set! nbl (fx+ nbl 1)))
-              ((and (not (eq? cls 'unused)) (fx< ne rem))
+              ((and (not (eq? cls 'unused)) (fx< ne tot-rem))
                (u32vector-set! extra-v ne tid) (set! ne (fx+ ne 1))))))
         (lp (fx+ tid 1))))
     (let* ((base-n  (fx+ np (fx+ nb (fx+ na (fx+ nc1 ncN)))))
