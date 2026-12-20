@@ -48,6 +48,7 @@
   dflash-effective-tap-cap
   dflash-tail-aligned-tap-source-row
   dflash-prefill-ground-plan
+  dflash-effective-chunk-tap-bounds
   dflash-chunk-ground-plan
   dflash-tap-sample-fresh?
   dflash-aligned-verify-cap
@@ -249,6 +250,19 @@
                   #f)
           (let ((g (fxmin tr (fxmin kp max-span))))
             (values (fx- kp g) g (fx- tr g) g #t)))))))
+
+;; Pure Warm-Tape Chunk Tap Bounds resolver (`dflashEffectiveChunkTapBounds` in Lean 4 Section 17):
+;; On warm `ind-cache` tape hits, the compile-time post-tap hook does not re-execute so
+;; `(tap-min, tap-max) == (0, 0)` while every tap layer executed the cached dyadic `rows = last-tap`
+;; kernel; resolve `(0, 0)` to `(last-tap, last-tap)` while keeping misaligned `tap-min != tap-max`
+;; strictly fail-closed `(0, 0)`.
+(def (dflash-effective-chunk-tap-bounds (tap-min : :fixnum) (tap-max : :fixnum) (last-tap : :fixnum))
+  (cond
+    ((and (fx= tap-min 0) (fx= tap-max 0))
+     (let ((lt (fxmax 0 last-tap))) (values lt lt)))
+    ((and (fx> tap-min 0) (fx= tap-min tap-max))
+     (values tap-min tap-max))
+    (else (values 0 0))))
 
 ;; Pure Multi-Chunk Prefill Continuity planner (bound 1-to-1 with `dflashChunkGroundPlan`):
 ;; Given a completed prefill chunk `[chunk-c0, chunk-c0 + chunk-cb)` within `total-pf`,

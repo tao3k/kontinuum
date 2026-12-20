@@ -450,6 +450,7 @@
                                            (model-session-prefill-delta! rt ptoks pb))
                                          (full-rt-wave-session-sync-dflash-prefill! prog 0)
                                          (full-rt-wave-session-warm-prime-dflash! prog 4)
+                                         (gpu-prog-sync-forced-span! prog tenc-w '#s32(4 10 11 12 13 14 15 16) 8 1)
                                          (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
                                          (let ((mf (model-session-mtp-draft-fn rt))) (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
                                        (lambda ()

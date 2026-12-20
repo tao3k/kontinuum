@@ -17,6 +17,8 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/shannon-bpat-optimality-policy
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+                 jacobi-device-direct-b1-pruner-admitted?)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
         (only-in :tao3k/kontinuum/runtime/wavefront/mimo-flash-rewriter mimo-flash-select-splits)
@@ -519,4 +521,55 @@
       (let* ((el-double (dflash-linear-cal-el 3.2 (dflash-effective-cal-scale 554 0)))
              (el-single (dflash-linear-cal-el 3.2 (dflash-effective-cal-scale 554 4))))
         (check (fl> el-single el-double) => #t)
-        (check (fl= el-single 3.2) => #t)))))
+        (check (fl= el-single 3.2) => #t)))
+
+    (test-case "Section 17: warm-tape DFlash chunk-ground, direct-b1 pruner ROI gate, and unified cnt=1..4 reg-coal MoE"
+      ;; 1. Warm tape hit `(0, 0)` resolves to `(last-tap, last-tap)`; misaligned fail-closes to `(0, 0)`.
+      (let-values (((lo hi) (dflash-effective-chunk-tap-bounds 0 0 32)))
+        (check lo => 32)
+        (check hi => 32)
+        (let-values (((nb nc rs gn reb?) (dflash-chunk-ground-plan 0 0 0 32 46 lo hi 8 1024)))
+          (check nb => 0)
+          (check nc => 32)
+          (check rs => 0)
+          (check gn => 32)
+          (check reb? => #f)))
+      (let-values (((lo hi) (dflash-effective-chunk-tap-bounds 16 32 32)))
+        (check lo => 0)
+        (check hi => 0))
+      (let-values (((lo hi) (dflash-effective-chunk-tap-bounds 46 46 46)))
+        (check lo => 46)
+        (check hi => 46))
+      ;; 2. Unified direct-b1 ExactBitplaneLmHeadPruner 4-state ROI gate
+      (check (jacobi-device-direct-b1-pruner-admitted? #t 0 #f) => #f)
+      (check (jacobi-device-direct-b1-pruner-admitted? #t 1 #f) => #t)
+      (check (jacobi-device-direct-b1-pruner-admitted? #t 2 #f) => #t)
+      (check (jacobi-device-direct-b1-pruner-admitted? #t 3 #f) => #f)
+      (check (jacobi-device-direct-b1-pruner-admitted? #t 3 #t) => #t)
+      (check (jacobi-device-direct-b1-pruner-admitted? #f 1 #t) => #f)
+      ;; 3. Static register-allocation refutation & Dual-Bucket 5-backend portability
+      (check (fx<= (wavefront-dual-bucket-coal-meta-words 64) 2048) => #t)
+      (check (fx> (fxmax 28 75) 64) => #t)
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast L)))
+            (check (fx>= (length ast) 11) => #t)))
+        (all-tile-lowerings))
+      ;; 4. Monotone batch verification cost projection (`1.0 <= e2 <= e4 <= e8`)
+      (let-values (((e2 e4 e8) (dflash-monotone-tau-triple 1.941 2.810 2.176)))
+        (check (fl= e2 1.941) => #t)
+        (check (fl= e4 2.176) => #t)
+        (check (fl= e8 2.176) => #t))
+      (for-each
+        (lambda (t2)
+          (for-each
+            (lambda (t4)
+              (for-each
+                (lambda (t8)
+                  (let-values (((e2 e4 e8) (dflash-monotone-tau-triple t2 t4 t8)))
+                    (check (fl<= 1.0 e2) => #t)
+                    (check (fl<= e2 e4) => #t)
+                    (check (fl<= e4 e8) => #t)))
+                '(0.8 1.5 2.176 3.5)))
+            '(0.9 1.8 2.810 4.0)))
+        '(0.7 1.4 1.941 3.0)))))

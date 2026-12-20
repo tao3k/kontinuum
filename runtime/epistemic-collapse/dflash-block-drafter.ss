@@ -19,7 +19,7 @@
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?)
         "eagle-keg3-codec.ss" "eagle-safetensors-loader.ss" "dflash-tree-builder.ss" "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan dflash-ground-rebase-needed?
-                 dflash-prefill-ground-plan dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
+                 dflash-prefill-ground-plan dflash-effective-chunk-tap-bounds dflash-chunk-ground-plan dflash-tap-grid-rows dflash-effective-tap-cap
                  dflash-tap-sample-fresh? dflash-frspec-q4gpu-pack-admissible? dflash-effective-step-obs-ms)
         "features/jacobi-lookahead/types.ss" "features/jacobi-lookahead/engine.ss"
         (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss"
@@ -512,15 +512,18 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
-                        ;; Dual-regime warm-prime closure (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`):
-                        ;; pre-compile BOTH short-context (`ctx = 1`, non-Split-K attention) AND Split-K
-                        ;; (`ctx = wctx`) diffusion tapes so Turn 0 Step 0 NEVER hits a cold Metal compile spike!
+                        ;; Tri-regime warm-prime closure (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`):
+                        ;; pre-compile short (`ctx = 1`, `reg = 0`), mid Split-K (`ctx = 64`, `reg = 1`),
+                        ;; and long Split-K (`ctx = wctx`, `reg = 2`) diffusion tapes so Turn 0 NEVER hits a cold compile!
                         (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
                           (dynamic-wind
                             void
                             (lambda ()
                               (set! e.ctx-len 1)
                               (%dflash-run-block-diffusion! eng 0)
+                              (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 e.block-size)))
+                                (set! e.ctx-len 64)
+                                (%dflash-run-block-diffusion! eng 0))
                               (when (fx> wctx 1)
                                 (set! e.ctx-len wctx)
                                 (%dflash-run-block-diffusion! eng 0)))
@@ -733,14 +736,16 @@
   (using (e eng :- dflash-block-engine)
     (if (not e.has-weights?) 0
       (begin (%dflash-flush-stash! e)
-        (let-values (((nb _nc row-start ground-n rebased?)
-                      (dflash-chunk-ground-plan e.base-pos e.ctx-len chunk-c0 chunk-cb total-pf e.tap-rows-min e.tap-rows-max e.block-size e.max-ctx)))
-          (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
-          (if (fx<= ground-n 0) 0
-            (begin
-              (when rebased? (set! e.ctx-len 0) (set! e.base-pos nb) (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
-              (when (fx> ground-n 1) (set! e.consec-blocks 0) (set! e.cooldown-rem 0) (set! e.emp-p-ewma 0.72))
-              (if (dflash-engine-ground-context-rows! eng #f ground-n row-start) ground-n 0))))))))
+        (let-values (((eff-tmin eff-tmax)
+                      (dflash-effective-chunk-tap-bounds e.tap-rows-min e.tap-rows-max e.last-tap-rows)))
+          (let-values (((nb _nc row-start ground-n rebased?)
+                        (dflash-chunk-ground-plan e.base-pos e.ctx-len chunk-c0 chunk-cb total-pf eff-tmin eff-tmax e.block-size e.max-ctx)))
+            (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
+            (if (fx<= ground-n 0) 0
+              (begin
+                (when rebased? (set! e.ctx-len 0) (set! e.base-pos nb) (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
+                (when (fx> ground-n 1) (set! e.consec-blocks 0) (set! e.cooldown-rem 0) (set! e.emp-p-ewma 0.72))
+                (if (dflash-engine-ground-context-rows! eng #f ground-n row-start) ground-n 0)))))))))
 
 (def (dflash-engine-sync-prefill-context! (eng : dflash-block-engine)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -1013,16 +1018,18 @@
   (let ((rk (%dflash-active-cert-rank e.prog)))
     (if (fx< rk 0)
       (entropy-governor-tau-for-width e.governor B)
-      (let* ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
-             (t2  (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff))
-             (t4  (dflash-cert-stratified-tau-select e.tau-b4-by-cert eff))
-             (t8  (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff)))
-        (cond
-          ((fx<= B 1) 1.0)
-          ((fx= B 2)  t2)
-          ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
-          ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
-          (else (fl+ t8 (fl* 0.25 (exact->inexact (fx- B 8))))))))))
+      (let ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk)))
+        (let-values (((t2 t4 t8)
+                      (dflash-monotone-tau-triple
+                        (dflash-cert-stratified-tau-select e.tau-b2-by-cert eff)
+                        (dflash-cert-stratified-tau-select e.tau-b4-by-cert eff)
+                        (dflash-cert-stratified-tau-select e.tau-b8-by-cert eff))))
+          (cond
+            ((fx<= B 1) 1.0)
+            ((fx= B 2)  t2)
+            ((fx<= B 4) (fl+ t2 (fl* (fl/ (exact->inexact (fx- B 2)) 2.0) (fl- t4 t2))))
+            ((fx<= B 8) (fl+ t4 (fl* (fl/ (exact->inexact (fx- B 4)) 4.0) (fl- t8 t4))))
+            (else (fl+ t8 (fl* 0.25 (exact->inexact (fx- B 8)))))))))))
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
@@ -1031,12 +1038,21 @@
     (when (and (not cold-tape?) (fx>= B 2) (fl> wave-ms 0.0) (fl> t1-ms 0.5))
       (let ((rk (%dflash-active-cert-rank e.prog)))
         (when (fx>= rk 0)
-          (let ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
-                (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
+          (let* ((eff (dflash-effective-cert-rank (%dflash-inram-strided? e.prog) rk))
+                 (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
+                 (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
             (cond
               ((fx<= B 3) (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
               ((fx<= B 5) (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
-              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))))))))
+              (else       (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r)))
+            (let-values (((m2 m4 m8)
+                          (dflash-monotone-tau-triple
+                            (f64vector-ref e.tau-b2-by-cert idx)
+                            (f64vector-ref e.tau-b4-by-cert idx)
+                            (f64vector-ref e.tau-b8-by-cert idx))))
+              (f64vector-set! e.tau-b2-by-cert idx m2)
+              (f64vector-set! e.tau-b4-by-cert idx m4)
+              (f64vector-set! e.tau-b8-by-cert idx m8)))))))
   (void))
 
 ;; Zero-regret online DFlash ms/tok ROI gate (`dflash_roi_cooldown_triggers_on_open_cjk_regression`):

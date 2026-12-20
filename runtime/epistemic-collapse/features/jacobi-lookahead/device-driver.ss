@@ -60,6 +60,7 @@
   jacobi-device-observe-b1-pruner-us!
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
+  jacobi-device-direct-b1-pruner-admitted?
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
 
@@ -317,6 +318,16 @@
         (set! d.soft-ban-toks '()))
       res)))
 
+;; Pure 4-state `direct-b1` ExactBitplaneLmHeadPruner ROI gate (`directB1PrunerAdmitted`):
+;; single source of truth shared by `jacobi-device-pruner-for-b1` and `jacobi-device-exec-wave!`.
+(def (jacobi-device-direct-b1-pruner-admitted? (eligible? : :boolean)
+                                               (state : :fixnum)
+                                               (roi-ok? : :boolean)) => :boolean
+  (and eligible?
+       (or (fx= state 1)
+           (fx= state 2)
+           (and (fx>= state 3) roi-ok?))))
+
 ;; Unified 4-state warm-probe ROI gate for `ExactBitplaneLmHeadPruner.` shared by BOTH
 ;; `jacobi-device-exec-wave!` and `tree-grammar-driver` `pure-b1?` fast paths
 ;; (`pruner_roi_gate_rejects_slower_pruner_on_pure_b1`).
@@ -328,10 +339,7 @@
                       (exact-lmhead-pruner-q6k? d.pruner-opt)
                       (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                       (exact-lmhead-pruner-should-use? d.pruner-opt))))
-      (and elig?
-           (or (fx= d.pruner-roi-state 1)
-               (fx= d.pruner-roi-state 2)
-               (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?))
+      (and (jacobi-device-direct-b1-pruner-admitted? elig? d.pruner-roi-state d.pruner-roi-ok?)
            d.pruner-opt))))
 
 (def (jacobi-device-observe-b1-pruner-us!
@@ -720,10 +728,8 @@
              (prn-elig? (and (not hard-esc?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                              (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
-             (use-prn?  (and prn-elig?
-                             (or (fx= d.pruner-roi-state 1)
-                                 (fx= d.pruner-roi-state 2)
-                                 (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?)))))
+             (use-prn?  (jacobi-device-direct-b1-pruner-admitted?
+                          prn-elig? d.pruner-roi-state d.pruner-roi-ok?)))
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)

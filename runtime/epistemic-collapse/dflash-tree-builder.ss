@@ -43,6 +43,7 @@
   dflash-cert-stratified-tau-select
   dflash-cert-stratified-tau-update!
   dflash-cert-stratified-tau-update
+  dflash-monotone-tau-triple
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-build-synthetic-safetensors
@@ -261,6 +262,16 @@
   (let ((cp (f64vector-copy v)))
     (dflash-cert-stratified-tau-update! cp cert-rank obs-tau)
     cp))
+
+;; Pure Monotone Batch Verification Cost Projection (`dflashMonotoneTauTripleMilli` in Section 17):
+;; Enforces `1.0 <= tau(2) <= tau(4) <= tau(8)` by projecting downward from `tau(8)`,
+;; refuting the non-monotonic EWMA starvation lockout (`tau-b4 = 2.81 > tau-b8 = 2.17`)
+;; where a single transient `B=4` glitch locks `B=4` out permanently!
+(def (dflash-monotone-tau-triple (t2 : :flonum) (t4 : :flonum) (t8 : :flonum))
+  (let* ((e8 (flmax 1.0 t8))
+         (e4 (flmin e8 (flmax 1.0 t4)))
+         (e2 (flmin e4 (flmax 1.0 t2))))
+    (values e2 e4 e8)))
 
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)

@@ -249,6 +249,30 @@
       "category": "dflash-single-calibration-non-compounding",
       "theorem": "shannon_prefill_deadline_warm_prime_and_single_cal_sound",
       "description": "Multiplying el-raw by both cal-scale (emp-p-ewma / 0.65) and live diff-cal-q16 (already calibrated directly against observed n-acc / el-raw) double-discounted expected accepted length by 15% on server turns (6 false entropy-blocked waves and 17 canary sleep waves); returning 1.0 from dflash-effective-cal-scale once total-blocks >= 4 eliminates double-calibration while keeping cold bootstrap guarded."
+    },
+    {
+      "id": "SHANNON-DFLASH-WARM-TAPE-CHUNK-GROUND-42",
+      "category": "dflash-warm-tape-chunk-ground-closure",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Resetting tap-rows-min/max to (0, 0) in pre-submit-hook before every chunk caused warm ind-cache tape hits (where the compile-time post-tap hook does not re-execute) to pass (0, 0) to dflash-chunk-ground-plan, silently dropping Chunk 1 (pos 0..31) of every warm server prompt (df-base=32, df-ctx=14) and collapsing DFlash acceptance from 5.25 tok/w down to 1.875 tok/w with 85% block rejections; resolving (0, 0) to (last-tap-rows, last-tap-rows) via dflash-effective-chunk-tap-bounds while keeping misaligned tap-min != tap-max fail-closed restores full-prompt DFlash grounding across every warm turn."
+    },
+    {
+      "id": "SHANNON-DIRECT-B1-PRUNER-ROI-GATE-43",
+      "category": "direct-b1-pruner-roi-gate-unification",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Passing jacobi-device-driver-pruner-opt directly into gpu-prog-run-step! on the direct-b1 fast path bypassed jacobi-device-driver's 4-state warm-probe ROI latch, paying +2.3..3.4 ms negative ROI on every Q6_K B=1 decode step (31.33 ms vs 27.92 ms) and poisoning t1_ewma; routing direct-b1 through the unified 4-state ROI gate permanently latches negative-ROI pruners OFF after a single warm probe."
+    },
+    {
+      "id": "SHANNON-COLD-WARM-BRANCH-REGISTER-SPILL-REFUTATION-44",
+      "category": "static-register-allocation-refutation-and-magic-bias-hot-amx",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Empirically refuted on Apple M2 Pro Metal 3.1 silicon: merging a high-register cnt=2..4 multi-token branch (~75 FP32 regs) into the cnt=1 zero-spill indirect kernel caused static GPU register allocation to price the entire kernel at max(coldRegs, warmRegs), slashing cnt=1 occupancy and regressing B=8 by +18.5 ms (67.7 -> 86.2 ms); keeping cnt=1 in its dedicated zero-spill kernel while upgrading Q4_K, Q5_0, Q8_0, and Q4_0 Hot-AMX and B=1/Cold GEMV helpers to 0-ULP IEEE-754 0x64006400 magic-bias half2 unpack eliminates scalar int->half/float casts without inflating register pressure."
+    },
+    {
+      "id": "SHANNON-NONMONOTONIC-TAU-STARVATION-LOCKOUT-45",
+      "category": "monotone-batch-verify-tau-projection-and-verify-warm-prime",
+      "theorem": "shannon_warm_tape_ground_b1_roi_and_reg_split_sound",
+      "description": "Observed directly on live Gemma-4-26B silicon: updating tau-b2, tau-b4, and tau-b8 independently allowed a single transient B=4 contention/JIT spike to poison tau-b4 = 2.810 > tau-b8 = 2.176, permanently locking B=4 out of Maxwell's Demon admission (entropy-blocked 13 -> 20, waves 98 -> 134, decode collapsing to 31.6 tok/s) because rejected B=4 waves can never re-observe their true steady-state latency; projecting (tau-b2, tau-b4, tau-b8) via dflash-monotone-tau-triple (1.0 <= e2 <= e4 <= e8) and adding one B=8 verify pre-warm pass inside /v1/models/warm eliminates both cold verify JIT spikes and non-monotonic starvation lockouts."
     }
   ]
 }
