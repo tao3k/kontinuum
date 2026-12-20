@@ -314,18 +314,23 @@
                  (decl uint hsh1 (+ hsh0 (u 2)))
                  (decl ,(.call L .gptr-ro 'uchar) pl0 (+ (+ bp (* hi_i (u 64))) off))
                  (decl ,(.call L .gptr-ro 'uchar) ph0 (+ (+ (+ bp (u 128)) (* hi_i (u 32))) off))
+                 ;; Hoist `qh_a` (`ph0 + 0`, shared by sub-blocks 0 & 2) and `qh_b` (`ph0 + 16`,
+                 ;; shared by sub-blocks 1 & 3) ONCE, cutting high-bitplane global loads by 50%
+                 ;; (`Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorem 3).
+                 (decl uint qh_a (bit-or (call uint ,(.call L .ld-ro 'ushort 'ph0))
+                                         (shl (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 2)))) (u 16))))
+                 (decl uint qh_b (bit-or (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 16))))
+                                         (shl (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 18)))) (u 16))))
                  ,@(apply append
-                     (map (lambda (sub-i pl-off ph-off sc-sym hsh-sym dst-off)
+                     (map (lambda (sub-i pl-off qh-sym sc-sym hsh-sym dst-off)
                             `((scope
                                 (decl uint ql (bit-or (call uint ,(.call L .ld-ro 'ushort `(+ pl0 (u ,pl-off))))
                                                       (shl (call uint ,(.call L .ld-ro 'ushort `(+ pl0 (u ,(+ pl-off 2))))) (u 16))))
-                                (decl uint qh (bit-or (call uint ,(.call L .ld-ro 'ushort `(+ ph0 (u ,ph-off))))
-                                                      (shl (call uint ,(.call L .ld-ro 'ushort `(+ ph0 (u ,(+ ph-off 2))))) (u 16))))
                                 (decl uint qls (shr ql lsh))
-                                (decl uint qhs (shr qh ,hsh-sym))
+                                (decl uint qhs (shr ,qh-sym ,hsh-sym))
                                 (decl uint qlh (shr qls (u 16)))
                                 (decl uint qhh (shr qhs (u 16)))
                                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u ,dst-off))
                                         `(call half4 ,(q6-2 'qls 'qhs sc-sym) ,(q6-2 'qlh 'qhh sc-sym))))))
-                          '(0 1 2 3) '(0 16 32 48) '(0 16 0 16) '(hsc0 hsc1 hsc2 hsc3) '(hsh0 hsh0 hsh1 hsh1) '(0 16 32 48)))))))))
+                          '(0 1 2 3) '(0 16 32 48) '(qh_a qh_b qh_a qh_b) '(hsc0 hsc1 hsc2 hsc3) '(hsh0 hsh0 hsh1 hsh1) '(0 16 32 48)))))))))
     `((if (< ,row-expr ,n-sym) ,ld-body ,z-body))))

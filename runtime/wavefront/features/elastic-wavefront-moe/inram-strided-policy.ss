@@ -32,6 +32,7 @@
   wavefront-gqa-vgrp-admissible?
   wavefront-dual-bucket-coal-meta-words
   wavefront-coal-hot-reg-fastpath-admissible?
+  wavefront-coal-hot-pk-reg-fastpath-admissible?
   wavefront-ind-gu-zero-ulp-fast-prologue?
   wavefront-inram-strided-dispatch-mode
   wavefront-strided-expert-addr
@@ -227,11 +228,13 @@
       pol)))
 
 ;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) occupancy floor
-;; (`gqaVgrpOccupancyAdmissible` in Section 13): requires `B >= 5` AND `gsize >= 4`
-;; so KV SRAM sharing amortizes >=4x per KV head without under-occupying GPU cores
-;; on low-GQA (`gsize <= 2`, e.g., 16-TG) models.
+;; (`Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 8-9):
+;; admits `B >= 5 && gsize >= 4` OR high-width SWA `B >= 12 && gsize >= 2`
+;; (`gsize * B >= 20`, >= 24..32 full 8-warp TGs on Gemma-4-26B SWA at B=12..16,
+;; preserving `B=8, gsize=2 => #f` against low-TG under-occupancy).
 (def (wavefront-gqa-vgrp-admissible? (B : :fixnum) (gsize : :fixnum)) => :boolean
-  (and (fx>= B 5) (fx>= gsize 4)))
+  (or (and (fx>= B 5) (fx>= gsize 4))
+      (and (fx>= B 12) (fx>= gsize 2))))
 
 ;; Pure Lean-bound dual-bucket `coal_meta` descriptor word count (`dualBucketCoalMetaWords`
 ;; in Section 13): `288 + n-hot * 20 <= 1568 <= 2048` words (`8192 B`, zero overflow).
@@ -326,6 +329,20 @@
   (and (eq? dtype 'q4_0)
        (fx>= cnt 2)
        (fx<= cnt 4)))
+
+;; Pure Lean-bound Default Paired-K Hot-MoE Zero-Barrier Register Fast-Path Predicate
+;; (`Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 5-7):
+;; routes `cnt == 2` shared experts inside `mg_moe_{gu,down}_ind_hot_pk_f32_{q4_0,q4_k,q5_0,q8_0}`
+;; to the zero-barrier register-hoisted FP32 0-ULP path (eliminating `2*ceil(K/64)` SRAM barriers
+;; and 75% `BM=8` AMX padding waste), keeping Paired-K `BK=64` AMX for `cnt >= 3`.
+(def (wavefront-coal-hot-pk-reg-fastpath-admissible?
+       (dtype : :symbol)
+       (cnt : :fixnum)) => :boolean
+  (and (or (eq? dtype 'q4_0)
+           (eq? dtype 'q4_k)
+           (eq? dtype 'q5_0)
+           (eq? dtype 'q8_0))
+       (fx= cnt 2)))
 
 ;; Pure Lean-bound Zero-ULP Indirect MoE Fast-Prologue Predicate
 ;; (`shannon_hot_moe_reg_fastpath_zero_ulp_prologue_and_zshift_catalog_sound`):

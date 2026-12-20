@@ -334,30 +334,37 @@
        (inner-cd-rem : :fixnum)
        (veto-cd-rem : :fixnum)
        (has-room? : :boolean)
-       (clean-obs-calibrated? : :boolean := #t)) => :boolean
+       (clean-obs-calibrated? : :boolean := #t)
+       (last-wave-eblk? : :boolean := #f)) => :boolean
   (and (fx= n-acc 1)
        has-room?
-       (or (not clean-obs-calibrated?)
+       (or last-wave-eblk?
+           (not clean-obs-calibrated?)
            roi-in-cooldown?
            (fx> inner-cd-rem 0)
            (fx> veto-cd-rem 0)
            (fx< next-anchor 0))))
 
 ;; Pure Lean-bound 1-CB fused async ground + block-diffusion prefetch admissibility
-;; (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`):
-;; Admits ANY `1 <= n-acc <= +dflash-ground-chunk-rows+` (including `n-acc = 1` / `pure-b1`!)
-;; outside active veto/ROI cooldown so post-commit ground + next-wave diffusion fuse into ONE CB.
+;; (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean` +
+;;  `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):
+;; Admits ANY `1 <= n-acc <= +dflash-ground-chunk-rows+` outside active veto/ROI cooldown,
+;; EXCEPT when the immediately preceding proposal was entropy-blocked (`last-wave-eblk? = #t`)
+;; and `n-acc <= 1` (where launching fused diffusion would stall the next B=1 wave in Metal's
+;; serial FIFO queue; falls back to zero-diffusion `0.05ms` lazy B=1 stash).
 (def (dflash-fused-ground-diffusion-admissible?
        (has-weights? : :boolean) (real-mtap? : :boolean)
        (n-acc : :fixnum) (max-chunk-rows : :fixnum)
        (next-anchor : :fixnum) (pending-stash : :fixnum)
        (veto-cd : :fixnum) (roi-cooldown? : :boolean)
-       (ctx-len : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum)) => :boolean
+       (ctx-len : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum)
+       (last-wave-eblk? : :boolean := #f)) => :boolean
   (let ((eff-ctx (if (dflash-ground-rebase-needed? ctx-len n-acc block-size max-ctx) 0 ctx-len)))
     (and has-weights? real-mtap?
          (fx> n-acc 0) (fx<= n-acc max-chunk-rows)
          (fx>= next-anchor 0)
          (fx= pending-stash 0) (fx= veto-cd 0) (not roi-cooldown?)
+         (not (and last-wave-eblk? (fx<= n-acc 1)))
          (fx<= (fx+ eff-ctx (fx+ n-acc block-size)) max-ctx))))
 
 ;; Pure Lean-bound tap-hamming readback coherence with in-flight async/fused CBs:

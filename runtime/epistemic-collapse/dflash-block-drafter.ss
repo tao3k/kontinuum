@@ -342,6 +342,7 @@
                         ;; report wasted draft ONLY to outer `SpeculativeRoiGate` (no double inner cooldown!).
                         (let ((b-cd (if ir? 4 8))
                               (m-cd (dflash-canary-cooldown-cap ir?)))
+                          (set! e.last-wave-eblk? #t)
                           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
                           (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
                           (unless force-unthrottled?
@@ -355,6 +356,7 @@
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))))
                           (values 1 0 1.0))
                         (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                          (set! e.last-wave-eblk? #f)
                           (set! e.consec-blocks nc) (set! e.last-prop-n vn)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
                           (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
@@ -368,10 +370,12 @@
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-q16 (dflash-update-diffusion-cal-q16 e.diff-cal-q16 n-acc e.last-el))
           (set! e.last-prop-n 0)))
-      ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`):
-      ;; Covers BOTH `n-acc = 1` (pure-b1 / 1-accept spec) and `n-acc >= 2` in ONE single Metal CB
-      ;; whenever DFlash is active outside cooldown; falls back to zero-diffusion lazy `B=1` stash
-      ;; strictly during cooldown/veto or when `next-anchor < 0`.
+      ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`
+      ;; + `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):
+      ;; Covers productive `n-acc >= 1` waves outside cooldown, while denying post-`eblk` `n-acc = 1`
+      ;; waves (falling back to zero-diffusion `0.05ms` lazy B=1 stash so the next B=1 wave never stalls).
+      (let ((was-eblk? e.last-wave-eblk?))
+        (set! e.last-wave-eblk? #f)
       (cond
         ((and (fl> e.clean-diff-ms-ewma 0.01)
               (fx= e.cooldown-rem 0)
@@ -379,7 +383,7 @@
                 e.has-weights? e.real-mtap? n-acc +dflash-ground-chunk-rows+
                 next-anchor e.pending-stash e.veto-cooldown-rem
                 (speculative-roi-gate-in-cooldown? e.roi-gate)
-                e.ctx-len e.block-size e.max-ctx))
+                e.ctx-len e.block-size e.max-ctx was-eblk?))
          (%dflash-submit-fused-ground-and-prefetch! e n-acc acc-nodes next-anchor))
         ((and e.real-mtap?
               (or (not acc-nodes) (and (s32vector? acc-nodes) (fx= (s32vector-ref acc-nodes 0) 0)))
@@ -388,7 +392,8 @@
                 (speculative-roi-gate-in-cooldown? e.roi-gate)
                 e.cooldown-rem e.veto-cooldown-rem
                 (fx< (fx+ e.ctx-len (fx+ e.pending-stash e.block-size)) e.max-ctx)
-                (fl> e.clean-diff-ms-ewma 0.01)))
+                (fl> e.clean-diff-ms-ewma 0.01)
+                was-eblk?))
          (%dflash-drain-prefetch! e)
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
@@ -398,7 +403,7 @@
          (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f)
          (when (fx>= next-anchor 0)
            (%dflash-launch-prefetch-async! e next-anchor)))
-        (else (dflash-engine-ground-context-span! e 0 n-acc))))) (void))
+        (else (dflash-engine-ground-context-span! e 0 n-acc)))))) (void))
 
 (def (dflash-engine-reset! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
@@ -419,7 +424,8 @@
           (f64vector-set! e.tau-b16-by-cert k (dflash-init-tau-for-cert ir? k 16)))))
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
     (speculative-roi-gate-reset! e.roi-gate)
-    (set! e.roi-backoff-h-mbits 0)) (void))
+    (set! e.roi-backoff-h-mbits 0)
+    (set! e.last-wave-eblk? #f)) (void))
 (def (dflash-engine-stats (eng : dflash-block-engine)) => :list
   (using (e eng :- dflash-block-engine)
     `((has-weights? . ,e.has-weights?) (real-mtap? . ,e.real-mtap?) (packed-q4gpu? . ,e.packed-q4gpu?)

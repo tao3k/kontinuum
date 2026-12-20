@@ -293,8 +293,16 @@
                     (finish-reason         . ,(if (= (%get-u32 frm 12) 1) 'length 'stop))
                     (acceleration          . ,accel)))))
          (else
-          (remote-moe-full-stream-close! h)
-          (error "remote-moe-full-stream-next!: worker stream error status" st)))))))
+          (let* ((ecod (%get-u32 frm 4))
+                 (elen (%get-u32 frm 5))
+                 (ebuf (and (fx> elen 0) (fx<= elen 1024) (%read-exact-bytes conn elen)))
+                 (emsg (and ebuf (utf8-decode-slice ebuf 0 (u8vector-length ebuf)))))
+            (remote-moe-full-stream-close! h)
+            (if (and (string? emsg) (fx> (string-length emsg) 0))
+              (error (string-append "remote-moe-full-stream-next!: worker stream error (status="
+                                    (number->string st) ", code=" (number->string ecod) "): " emsg)
+                     st ecod)
+              (error "remote-moe-full-stream-next!: worker stream error status" st ecod)))))))))
 
 (def (remote-moe-full-warm! client slot async?: (async? #f))
   (let* ((seq  (%client-next-seq! client))

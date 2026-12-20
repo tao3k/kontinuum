@@ -106,6 +106,7 @@
    (clean-diff-ms-ewma : :flonum)
    (roi-gate : speculative-roi-gate)
    (roi-backoff-h-mbits : :fixnum)
+   (last-wave-eblk? : :boolean)
    (diff-tape-cache : :t))
   transparent: #t final: #t)
 
@@ -224,6 +225,7 @@
                 (make-speculative-roi-gate-from-policy
                   (if (%dflash-inram-strided? prog) InramDflashSpeculativeRoiPolicy. DflashSpeculativeRoiPolicy.))
                 0
+                #f
                 (make-hash-table)))))))))
 
 
@@ -233,7 +235,7 @@
     (%dflash-drain-pending-ground! e)
     (let* ((tp (fxmax 0 target-pos)) (tot (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
       (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
-      (set! e.consec-blocks 0)
+      (set! e.consec-blocks 0) (set! e.last-wave-eblk? #f)
       (when (fx> tot tp)
         (let ((drop (fx- tot tp)))
           (if (fx<= drop e.pending-stash) (set! e.pending-stash (fx- e.pending-stash drop))
