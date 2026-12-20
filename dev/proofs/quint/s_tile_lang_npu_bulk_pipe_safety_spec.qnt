@@ -1,0 +1,194 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// GENERATED FROM `dev/proofs/lean/QuintProjection/STileLangNpuPipeSpec.lean`.
+// S-Tile-Lang NPU Bulk-Tile, 5-Tier Routing, Linear Pipe & 1 AIC:2 AIV Safety.
+
+module s_tile_lang_npu_pipe_core {
+  pure val CAP_UB = 196608
+  pure val CAP_L1 = 524288
+  pure val CAP_L0A = 65536
+  pure val CAP_L0B = 65536
+  pure val CAP_L0C = 131072
+
+  var illegalDmaAdmitted: bool
+  var slot0Pending: bool
+  var slot1Pending: bool
+  var reentryFault: bool
+  var unmatchedWaitFault: bool
+  var aicCrossSent: int
+  var aivCrossWaited: int
+  var l0aUsedBytes: int
+  var ubUsedBytes: int
+  var doubleBuffer: int
+
+  action init = all {
+    illegalDmaAdmitted' = false,
+    slot0Pending' = false,
+    slot1Pending' = false,
+    reentryFault' = false,
+    unmatchedWaitFault' = false,
+    aicCrossSent' = 0,
+    aivCrossWaited' = 0,
+    l0aUsedBytes' = 0,
+    ubUsedBytes' = 0,
+    doubleBuffer' = 2,
+  }
+
+  action legalDmaGmToL1: bool = all {
+    not(slot0Pending),
+    slot0Pending' = true,
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action waitSlot0AndLoadL0A: bool = all {
+    slot0Pending,
+    (((l0aUsedBytes + 16384) * doubleBuffer) <= CAP_L0A),
+    slot0Pending' = false,
+    l0aUsedBytes' = (l0aUsedBytes + 16384),
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action setSlot1Mte1ToCube: bool = all {
+    not(slot1Pending),
+    slot1Pending' = true,
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action waitSlot1AndEmitCrossCore: bool = all {
+    slot1Pending,
+    (aicCrossSent < 8),
+    slot1Pending' = false,
+    aicCrossSent' = (aicCrossSent + 1),
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aivCrossWaited' = aivCrossWaited, l0aUsedBytes' = l0aUsedBytes,
+    ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action aivConsumeCrossCoreAndAllocUb: bool = all {
+    (aivCrossWaited < aicCrossSent),
+    (((ubUsedBytes + 32768) * doubleBuffer) <= CAP_UB),
+    aivCrossWaited' = (aivCrossWaited + 1),
+    ubUsedBytes' = (ubUsedBytes + 32768),
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
+    l0aUsedBytes' = l0aUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action releaseTilePools: bool = all {
+    (aivCrossWaited == aicCrossSent),
+    l0aUsedBytes' = 0,
+    ubUsedBytes' = 0,
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
+    aivCrossWaited' = aivCrossWaited, doubleBuffer' = doubleBuffer,
+  }
+
+  action baseStep = any {
+    legalDmaGmToL1,
+    waitSlot0AndLoadL0A,
+    setSlot1Mte1ToCube,
+    waitSlot1AndEmitCrossCore,
+    aivConsumeCrossCoreAndAllocUb,
+    releaseTilePools,
+  }
+
+  val invNoIllegalDmaRoute = not(illegalDmaAdmitted)
+  val invNoPipeDeadlockOrReentry = and {
+    not(reentryFault),
+    not(unmatchedWaitFault)
+  }
+  val invMultiPoolSramZeroOverflow = and {
+    ((l0aUsedBytes * doubleBuffer) <= CAP_L0A),
+    ((ubUsedBytes * doubleBuffer) <= CAP_UB)
+  }
+  val invCrossCoreCausalOrder = and {
+    (aivCrossWaited >= 0),
+    (aivCrossWaited <= aicCrossSent)
+  }
+
+  val invAll = all {
+    invNoIllegalDmaRoute,
+    invNoPipeDeadlockOrReentry,
+    invMultiPoolSramZeroOverflow,
+    invCrossCoreCausalOrder,
+  }
+}
+
+module s_tile_lang_npu_bulk_pipe_safety_spec {
+  import s_tile_lang_npu_pipe_core.*
+  export s_tile_lang_npu_pipe_core.*
+
+  action step = baseStep
+}
+
+module neg_illegal_gm_to_l0c_bypass_admitted {
+  import s_tile_lang_npu_pipe_core.*
+
+  action bugAdmitGmToL0C: bool = all {
+    illegalDmaAdmitted' = true,
+    slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action step = any {
+    baseStep,
+    bugAdmitGmToL0C,
+  }
+}
+
+module neg_reentrant_setflag_same_event_slot {
+  import s_tile_lang_npu_pipe_core.*
+
+  action bugReentrantSetFlag0: bool = all {
+    slot0Pending,
+    reentryFault' = true,
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action step = any {
+    baseStep,
+    bugReentrantSetFlag0,
+  }
+}
+
+module neg_double_buffer_l0a_sram_overflow {
+  import s_tile_lang_npu_pipe_core.*
+
+  action waitSlot0AndLoadL0A__mut: bool = all {
+    slot0Pending,
+    slot0Pending' = false,
+    l0aUsedBytes' = (l0aUsedBytes + 40960),
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent, aivCrossWaited' = aivCrossWaited,
+    ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action step = any {
+    legalDmaGmToL1,
+    waitSlot0AndLoadL0A__mut,
+    setSlot1Mte1ToCube,
+    waitSlot1AndEmitCrossCore,
+    aivConsumeCrossCoreAndAllocUb,
+    releaseTilePools,
+  }
+}
+
+module neg_orphaned_aiv_cross_core_wait_deadlock {
+  import s_tile_lang_npu_pipe_core.*
+
+  action aivConsumeCrossCoreAndAllocUb__mut: bool = all {
+    aivCrossWaited' = (aivCrossWaited + 1),
+    illegalDmaAdmitted' = illegalDmaAdmitted, slot0Pending' = slot0Pending, slot1Pending' = slot1Pending, reentryFault' = reentryFault, unmatchedWaitFault' = unmatchedWaitFault, aicCrossSent' = aicCrossSent,
+    l0aUsedBytes' = l0aUsedBytes, ubUsedBytes' = ubUsedBytes, doubleBuffer' = doubleBuffer,
+  }
+
+  action step = any {
+    legalDmaGmToL1,
+    waitSlot0AndLoadL0A,
+    setSlot1Mte1ToCube,
+    waitSlot1AndEmitCrossCore,
+    aivConsumeCrossCoreAndAllocUb__mut,
+    releaseTilePools,
+  }
+}

@@ -107,6 +107,7 @@
         "features/graph-ast/graph-moe-algebra"
         "features/graph-ast/sxhalf-quant-tiles"
         "features/msl-staging/msl-staging"
+        "features/tile-op-lattice/npu-disaggregated-waves"
         "features/tile-op-lattice/tile-op-prototypes"
         "features/vpt-shaders/shader-bundles-vpt"
         "features/attention-moe-ast/flash-gqa-wide-ast"

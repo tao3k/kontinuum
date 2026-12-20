@@ -23,7 +23,7 @@
 ;;;        Metal, CUDA, ROCm, Ascend CANN, and Vulkan via `TileLoweringBase.`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-moe-lookahead-confinement-tiles-ast)
 

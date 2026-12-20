@@ -9,7 +9,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-lookahead-confinement-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast

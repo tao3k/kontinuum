@@ -4,14 +4,14 @@
 ;;;
 ;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
 ;;; binding `dev/proofs/quint/tile_geometry_layout_safety_spec.qnt` to REAL
-;;; `kernel/tile-lang/geometry-layout.ss`.
+;;; `kernel/s-tile-lang/geometry-layout.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json json->alist)
         (only-in :clan/poo/object .o)
-        :tao3k/kontinuum/kernel/tile-lang/lowering
-        :tao3k/kontinuum/kernel/tile-lang/geometry-layout)
+        :tao3k/kontinuum/kernel/s-tile-lang/lowering
+        :tao3k/kontinuum/kernel/s-tile-lang/geometry-layout)
 
 (include "itf-harness.ss")
 

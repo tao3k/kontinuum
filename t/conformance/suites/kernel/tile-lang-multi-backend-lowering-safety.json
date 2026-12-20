@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/tile_lang_multi_backend_lowering_safety_spec.qnt",
   "main": "tile_lang_multi_backend_lowering_safety_spec",
   "sources": [
-    "kernel/tile-lang/lowering.ss"
+    "kernel/s-tile-lang/lowering.ss"
   ],
   "fault": {
     "anchor": "unsafeLowering' = if (rejectedCount < 0) true else unsafeLowering,",

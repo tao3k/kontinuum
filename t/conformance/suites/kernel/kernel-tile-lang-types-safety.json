@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/kernel_tile_lang_types_safety_spec.qnt",
   "main": "kernel_tile_lang_types_safety_spec",
   "sources": [
-    "kernel/tile-lang/types.ss"
+    "kernel/s-tile-lang/types.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (bi < 0 or bi > 5 or st != c + p or regs > 32 or w > 32) true else unsafeObserved,",

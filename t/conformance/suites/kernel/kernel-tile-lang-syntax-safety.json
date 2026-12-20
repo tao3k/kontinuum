@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/kernel_tile_lang_syntax_safety_spec.qnt",
   "main": "kernel_tile_lang_syntax_safety_spec",
   "sources": [
-    "kernel/tile-lang/syntax.ss"
+    "kernel/s-tile-lang/syntax.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (ok < 1 or ok > 3 or ar < 0 or ar > 6) true else unsafeObserved,",

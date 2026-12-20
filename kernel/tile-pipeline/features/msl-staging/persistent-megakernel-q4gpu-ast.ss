@@ -20,10 +20,10 @@
 ;;;     (`<= 16 KiB`, 2 co-resident `256t` TGs fit cleanly per 32 KiB GPU core).
 ;;;   - Single-Source-of-Truth `emit-q4-gpu-unpack-ktrans-reg4` (zero duplicated unpack math).
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI).
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  emit-q4-gpu-unpack-ktrans-reg4))
 

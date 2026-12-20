@@ -12,7 +12,7 @@
 (import (only-in :clan/poo/object .def .o .@ .call force-object)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  fnv64-f32vector f32-bit-equal?)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
                  emit-msl-sexpr)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-annihilation-ast

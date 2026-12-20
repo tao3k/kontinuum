@@ -11,11 +11,11 @@
 ;;;   - Lean 4: `PerLayerStrictFallbackSafety.lean` (`[RED-NEG 116..120]`)
 ;;;   - Lean 4: `ZeroOverheadFallbackAndHalfFourSafety.lean` (`[RED-NEG 121..125]`)
 ;;;
-;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST:
+;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST:
 ;;; ZERO C/FFI, ZERO raw string shader templates, ZERO CPU K/V readbacks.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-batch-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/mimo-kv-shared-flash-ast

@@ -13,7 +13,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/kernel/tile-lang/objects TileLoweringBase.)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects TileLoweringBase.)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
                  emit-dflash-block-diffusion-tiles-ast)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps

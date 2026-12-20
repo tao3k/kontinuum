@@ -16,7 +16,7 @@
 ;;;   - ZERO raw vendor tokens: lowers across Metal, CUDA, ROCm, Ascend CANN, and Vulkan!
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats)
 
 (export

@@ -18,11 +18,11 @@
 ;;;       * Zero-overhead direct exact `0-ULP` fallback when `kept_cnt == 0` or
 ;;;         `is_tree == 2` (`cb_mode`).
 ;;;
-;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST:
+;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST:
 ;;; ZERO C/FFI, ZERO raw string shader templates, ZERO CPU K/V readbacks.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-gqa-super-topm-plan-struct
         emit-gqa-super-topm-batch-f16-kernels)

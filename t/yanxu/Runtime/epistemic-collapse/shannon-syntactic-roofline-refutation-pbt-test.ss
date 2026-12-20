@@ -82,7 +82,7 @@
                  emit-zero-shift-hoisted-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/superstage-norm-merge-tiles
                  emit-superstage-norm-merge-tiles-ast)
-        (only-in :tao3k/kontinuum/kernel/tile-lang/objects all-tile-lowerings)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects all-tile-lowerings)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
                  spec-qmm-plan spec-glu-plan spec-lmhead-q6k-plan set-prefill-audit-exact!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane

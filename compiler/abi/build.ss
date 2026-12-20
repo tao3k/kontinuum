@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("c-ast"
+        "c/npu-audit"
         "c/audit"
         "c/grammar"
         "c/tree"

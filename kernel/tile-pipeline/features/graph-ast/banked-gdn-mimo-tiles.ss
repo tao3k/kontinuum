@@ -17,7 +17,7 @@
 ;;; ROCm, Ascend CANN, Vulkan Compute), ZERO C/FFI, ZERO digits in filename.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   emit-banked-gdn-mimo-tiles-ast)

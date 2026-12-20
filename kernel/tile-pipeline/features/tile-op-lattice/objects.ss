@@ -20,6 +20,7 @@
          'tile-op-mixins
          'tile-op-ports-and-prologue
          'tile-op-prototypes
+         'npu-disaggregated-waves
          'tile-op-spec-frontend))))
 
 (def (EnableTilePipelineTileOpLattice (inherited :~ object?))

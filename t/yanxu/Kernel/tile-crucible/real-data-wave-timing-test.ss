@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .@ .cc .call)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/platforms/objects
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-crucible/objects
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/server/http-plane/tile-crucible-serving)

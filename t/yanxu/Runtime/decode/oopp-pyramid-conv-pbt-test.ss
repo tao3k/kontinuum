@@ -12,7 +12,7 @@
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/oopp-pyramid-conv-tiles

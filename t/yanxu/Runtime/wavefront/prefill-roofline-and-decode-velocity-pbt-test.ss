@@ -12,7 +12,7 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-split-ind-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/batch-router-select

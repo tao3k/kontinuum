@@ -2,11 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Sealed POO types & scope contract for `Kernel.TileLang` (`kernel/tile-lang/types.ss`).
+;;; Sealed POO types & scope contract for `Kernel.STileLang` (`kernel/s-tile-lang/types.ss`).
 
 (import (only-in :clan/poo/object .cc .@ .has? object? force-object)
-        (only-in :clan/poo/type define-type Type. Function. Record Symbol List)
+        (only-in :clan/poo/type define-type Type. Function. Record Object Symbol String Bool List)
         (only-in :clan/poo/number Integer)
+        (only-in "./npu-memory.ss"
+                 NpuMemSpaceSymbol NpuLayoutSymbol NpuPipeSymbol NpuTileDescriptorType)
+        (only-in "./pipe-gantt.ss" NpuPipeGanttReceiptContract)
         (only-in "./geometry.ss"
                  tile-layout? tile-layout-rows tile-layout-cols tile-layout-pad
                  tile-layout-elem-bytes tile-layout-stride
@@ -37,7 +40,11 @@
         RegisterStreamPlanType
         OnlineAttentionPlanType
         ChunkRecurrentPlanType
-        TileLangScopeType
+        NpuMemSpaceSymbol
+        NpuLayoutSymbol
+        NpuPipeSymbol
+        NpuTileDescriptorType
+        STileLangScopeType
         tile-lowering-backend-id-valid?
         tile-layout-coherent?
         coop-copy-plan-coherent?
@@ -193,38 +200,23 @@
 (define-type (ChunkRecurrentPlanType @ Type.)
   .element?: chunk-recurrent-plan-coherent?)
 
-;; Mirrors the `exports:` shape of `TileLang` in `interface.ss` (`prototypes:` + `functions:`).
-(define-type TileLangScopeType
+;; Mirrors the converged POO `exports:` shape of `STileLang` in `interface.ss`.
+(define-type STileLangScopeType
   (.cc (Record
+         facade: [Object]
          prototypes:
-         [(.cc (Record tile-lowering-base:   [TileLoweringType]
-                       metal-tile-lowering:  [TileLoweringType]
-                       cuda-tile-lowering:   [TileLoweringType]
-                       rocm-tile-lowering:   [TileLoweringType]
-                       ascend-tile-lowering: [TileLoweringType]
-                       vulkan-tile-lowering: [TileLoweringType]))]
-         functions:
-         [(.cc (Record
-                 make-affine-tile-layout:   [(.cc Function. inputs: [Integer Integer] optional: [Integer Integer]
-                                                            outputs: [TileLayoutType])]
-                 make-coop-copy-plan:       [(.cc Function. inputs: [Integer Integer Integer] optional: [Integer]
-                                                            outputs: [CoopCopyPlanType])]
-                 make-mma-warp-grid:        [(.cc Function. inputs: [Integer Integer Integer Integer Symbol]
-                                                            optional: [Integer Integer Integer Integer]
-                                                            outputs: [MmaWarpGridType])]
-                 make-register-stream-plan: [(.cc Function. inputs: [Integer Integer Integer] optional: [Symbol]
-                                                            outputs: [RegisterStreamPlanType])]
-                 make-online-attention-plan: [(.cc Function. inputs: [Integer Integer Integer] optional: [Integer Integer]
-                                                            outputs: [OnlineAttentionPlanType])]
-                 make-chunk-recurrent-plan:  [(.cc Function. inputs: [Integer Integer] optional: [Integer Integer]
-                                                            outputs: [ChunkRecurrentPlanType])]
-                 coop-copy-plan-num-passes: [(.cc Function. inputs: [CoopCopyPlanType] outputs: [Integer])]
-                 resolve-tile-lowering:     [(.cc Function. inputs: [Symbol] outputs: [TileLoweringType])]
-                 all-tile-lowerings:        [(.cc Function. inputs: [] outputs: [(List TileLoweringType)])]))])
-       identity: 'tile-lang/scope
+         [(.cc (Record tile-lowering-base:        [TileLoweringType]
+                       metal-tile-lowering:       [TileLoweringType]
+                       cuda-tile-lowering:        [TileLoweringType]
+                       rocm-tile-lowering:        [TileLoweringType]
+                       ascend-tile-lowering:      [TileLoweringType]
+                       ascend-pipe-tile-lowering: [TileLoweringType]
+                       vulkan-tile-lowering:      [TileLoweringType]
+                       ascend-910b-physics:       [Object]))])
+       identity: 's-tile-lang/scope
        sealed: #t))
 
 (for-each force-object
           (list TileLoweringType TileLayoutType CoopCopyPlanType MmaWarpGridType
                 RegisterStreamPlanType OnlineAttentionPlanType ChunkRecurrentPlanType
-                TileLangScopeType))
+                STileLangScopeType))

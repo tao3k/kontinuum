@@ -5,7 +5,7 @@
 ;;; Yuanxu Feature refinement object for `(tile-schedule +pareto-tile-engine)`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver)
 
 (export TileScheduleParetoEngineExports

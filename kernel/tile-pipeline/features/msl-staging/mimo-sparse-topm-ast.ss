@@ -16,11 +16,11 @@
 ;;;     and threadgroup-uniform `strict_fs` fail-closed fallback into exact double-tile
 ;;;     MIMO Split-K attention.
 ;;;
-;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST:
+;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST:
 ;;; ZERO C/FFI, ZERO raw string shader templates, ZERO CPU K/V readbacks.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/mimo-kv-shared-flash-ast)
 
 (export emit-gqa-mimo-sparse-topm-f16-kernels)

@@ -11,7 +11,7 @@
 ;;; with zero monolithic expert tensor allocation and zero register spill.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-multiquant-tiles-ast)
 

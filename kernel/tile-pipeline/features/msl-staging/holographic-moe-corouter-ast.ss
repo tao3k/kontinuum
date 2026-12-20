@@ -38,10 +38,10 @@
 ;;;     every non-zero off-spine row `b >= spine_rows` retains at least
 ;;;     `min_surv_mass_q16 / 65536` of its routing probability mass.
 ;;;   - TG SRAM: `3 * 512 * 4 + 4 = 6,148 B` (`<< 32 KiB`), `0` DRAM stack spill.
-;;;   - Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang/objects`.
+;;;   - Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang/objects`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   emit-holographic-moe-corouter-kernels)

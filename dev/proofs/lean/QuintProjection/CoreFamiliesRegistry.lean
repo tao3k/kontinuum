@@ -28,6 +28,7 @@ import QuintProjection.DelimitedControlDynamicConfigSpec
 import QuintProjection.EmmuZeroCopyPersistenceRecoverySpec
 import QuintProjection.ActorDirectForwardDispatchSpec
 import QuintProjection.ActorFullServerConvergenceSpec
+import QuintProjection.STileLangNpuPipeSpec
 
 /-!
 SPDX-FileCopyrightText: 2026 tao3k team and Contributors
@@ -57,6 +58,10 @@ def targets : List LazyVerifyTarget :=
       "dev/proofs/quint/zero-wind-lease-http-tiers/zero_wind_lease_http_tiers.qnt"
       "zero_wind_lease_http_tiers"
       (fun _ => ZeroWindLeaseHttpTiers.artifact),
+    mkTarget
+      "dev/proofs/quint/s_tile_lang_npu_bulk_pipe_safety_spec.qnt"
+      "s_tile_lang_npu_bulk_pipe_safety_spec"
+      (fun _ => STileLangNpuPipe.artifact),
     mkTarget
       "dev/proofs/quint/post-bandwidth-prose-moe/asp_marlin_turn_overlay_spec.qnt"
       "asp_marlin_turn_overlay_spec"

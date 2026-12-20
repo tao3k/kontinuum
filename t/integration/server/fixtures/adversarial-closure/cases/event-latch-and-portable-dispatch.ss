@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/std/contracts/execution-platform-port-capability
         :tao3k/kontinuum/runtime/residency/interface
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/objects)
 
 (def (%assert! cond? msg)

@@ -65,6 +65,7 @@
     (for-each (lambda (p) (hash-put! ht (car p) (cdr p)))
       '((device . device) (constant . constant) (threadgroup . threadgroup)
         (thread . thread) (__gm__ . __gm__) (__ubuf__ . __ubuf__)
+        (__cbuf__ . __cbuf__) (__ca__ . __ca__) (__cb__ . __cb__) (__cc__ . __cc__)
         (vk-ssbo-ro . vk_ssbo_ro) (vk-ssbo-rw . vk_ssbo_rw)
         (vk-shared-ro . vk_shared_ro) (vk-shared-rw . vk_shared_rw) (vk-push . vk_push)))
     ht))
@@ -107,7 +108,7 @@
 
 (def (c-ast-sealed?) => :boolean
   (and (fx= (hash-length +cuda-type-sym-lut+) 4)
-       (fx= (hash-length +c-space-token-lut+) 11)
+       (fx= (hash-length +c-space-token-lut+) 15)
        (fx= (hash-length +gpu-builtin-attr-set+) 9)
        (fx= (hash-length +c-binary-op-lut+) 18)
        (fx= (hash-length +c-unit-kind-lut+) 5)))
@@ -732,6 +733,11 @@
                                                   (map (lambda (s) (%sexpr->stmts s #f)) (cdddr form)) #f)))
                     ((eq? (car form) 'ascend-ub-array)
                      (list (c-shared-array-space '__ubuf__ (cadr form) (caddr form) (cadddr form) #f)))
+                    ((eq? (car form) 'ascend-mem-array)
+                     (let ((sp (cadr form)))
+                       (unless (memq sp '(__ubuf__ __cbuf__ __ca__ __cb__ __cc__))
+                         (error "ascend-mem-array requires valid NPU on-chip space" sp))
+                       (list (c-shared-array-space sp (caddr form) (cadddr form) (car (cddddr form)) #f))))
                     ((eq? (car form) 'vk-compute-kernel)
                      (list (c-lower-vendor-kernel '(kont_vk_kernel) (cadr form) (caddr form)
                                                   (map (lambda (s) (%sexpr->stmts s #f)) (cdddr form)) #f)))

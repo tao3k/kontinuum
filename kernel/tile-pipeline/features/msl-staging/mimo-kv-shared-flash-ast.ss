@@ -19,11 +19,11 @@
 ;;;   - `kont_gqa_mimo_f16_reduce`: Barrier-free, `0 B` SRAM `simd_shuffle`
 ;;;     exact Split-K log-sum-exp reduction + optional `gated_q` sigmoid.
 ;;;
-;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST:
+;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST:
 ;;; ZERO C/FFI, ZERO raw string shader templates, ZERO CPU K/V readbacks.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-topm-batch-ast)
 

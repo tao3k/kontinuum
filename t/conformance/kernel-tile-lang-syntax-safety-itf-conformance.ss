@@ -3,15 +3,15 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `kernel/tile-lang/syntax.ss`.
+;;; `kernel/s-tile-lang/syntax.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/kernel/tile-lang/lowering
-        :tao3k/kontinuum/kernel/tile-lang/syntax)
+        :tao3k/kontinuum/kernel/s-tile-lang/lowering
+        :tao3k/kontinuum/kernel/s-tile-lang/syntax)
 
 (include "conformance-funflow-runner.ss")
 
@@ -24,7 +24,7 @@
 
 (.def (KernelTileLangSyntaxSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "kernel-tile-lang-syntax-safety"
-  source-path:          "kernel/tile-lang/syntax.ss"
+  source-path:          "kernel/s-tile-lang/syntax.ss"
   boundary-probe-id:    "kernel-tile-lang-syntax-safety:bounds"
   concurrency-probe-id: "kernel-tile-lang-syntax-safety:p8-storm"
 

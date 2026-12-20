@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/kernel_tile_lang_contract_algebra_safety_spec.qnt",
   "main": "kernel_tile_lang_contract_algebra_safety_spec",
   "sources": [
-    "kernel/tile-lang/contract.ss"
+    "kernel/s-tile-lang/contract.ss"
   ],
   "fault": {
     "anchor": "unsafeObserved' = if (tm <= 0 or tn <= 0 or sn <= 0 or sn > tn or tk <= 0 or pad < 0 or wpt <= 0) true else unsafeObserved,",

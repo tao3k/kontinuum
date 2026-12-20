@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/kernel_tile_algebra_and_command_ring_safety_spec.qnt",
   "main": "kernel_tile_algebra_and_command_ring_safety_spec",
   "sources": [
-    "kernel/tile-lang/contract.ss",
+    "kernel/s-tile-lang/contract.ss",
     "kernel/ring-buffer/objects.ss"
   ],
   "fault": {

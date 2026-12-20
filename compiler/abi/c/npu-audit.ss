@@ -1,0 +1,483 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Static NPU Hardware Redline Verifier (`compiler/abi/c/npu-audit.ss`):
+;;;   1. Multi-Pool On-Chip SRAM Vector Budget Accounting (`c-tree-static-sram-pools`,
+;;;      `c-tree-audit-sram-pools`): tracks separate `(ub, l1, l0a, l0b, l0c, shared)`
+;;;      pools with `double-buffer` (1 or 2) multiplier against per-pool NPU caps
+;;;      (default Ascend 910B single-core: UB 192 KiB, L1 512 KiB, L0A 64 KiB,
+;;;      L0B 64 KiB, L0C 128 KiB).
+;;;   2. Linear Directed Pipeline Event-Pairing & Deadlock-Freedom Audit
+;;;      (`c-tree-audit-npu-pipe-deadlock-report`, `c-tree-audit-npu-pipe-deadlock-free?`):
+;;;      - 1:1 linear conservation of `SetFlag`/`WaitFlag` per `(src-pipe, dst-pipe, ev-id)`
+;;;        with ping-pong `ev-id in {0, 1}` non-reentrancy.
+;;;      - 1:1 linear conservation of `AllocTensor`/`FreeTensor` and `EnQue`/`DeQue`.
+;;;      - Control-flow branch confluence (`IfStmt`) and loop-invariant balance (`ForStmt`/`WhileStmt`).
+;;;      - Cross-core `1 AIC : 2 AIV` `CrossCoreSetFlag`/`CrossCoreWaitFlag` pairing balance.
+;;;      - Optional rejection of throughput-destroying global `pipe_barrier(PIPE_ALL)`.
+;;;   Zero `:gerbil-parser` or `:clan/poo` runtime imports (AOT Actor-Fanout safe).
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import "./tree.ss")
+
+(export
+  +c-npu-910b-sram-pools-bytes+
+  (struct-out npu-sram-pool-report)
+  c-tree-static-sram-pools
+  c-tree-audit-sram-pools
+  c-tree-audit-npu-pipe-deadlock-report
+  c-tree-audit-npu-pipe-deadlock-free?
+  c-npu-audit-sealed?)
+
+;; Default single-core Ascend 910B multi-pool SRAM budgets (bytes).
+(def +c-npu-910b-sram-pools-bytes+
+  '((ub  . 196608)
+    (l1  . 524288)
+    (l0a . 65536)
+    (l0b . 65536)
+    (l0c . 131072)))
+
+(def +c-npu-valid-pipe-set+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s #t))
+              '(PIPE_S PIPE_V PIPE_M PIPE_MTE1 PIPE_MTE2 PIPE_MTE3 PIPE_FIX))
+    ht))
+
+(def +c-npu-scalar-bytes-lut+
+  (let ((ht (make-hash-table-eq)))
+    (for-each (lambda (s) (hash-put! ht s 1)) '(bool char uchar int8_t uint8_t))
+    (for-each (lambda (s) (hash-put! ht s 2)) '(short ushort int16_t uint16_t half __half float16_t))
+    (for-each (lambda (s) (hash-put! ht s 4)) '(int uint int32_t uint32_t float half2 f16vec2 uchar4 char4))
+    (for-each (lambda (s) (hash-put! ht s 8)) '(long ulong int64_t uint64_t double float2 uint2 int2 half4 f16vec4 ushort4 short4))
+    (for-each (lambda (s) (hash-put! ht s 16)) '(float4 vec4 uint4 int4 half8 ulong2 long2))
+    ht))
+
+(def (c-npu-audit-sealed?) => :boolean
+  (fx= (hash-length +c-npu-valid-pipe-set+) 7))
+
+(def (%npu-parse-uint (s : :string)) => :fixnum
+  (let ((n (string-length s)))
+    (let lp ((i 0) (acc 0))
+      (if (fx>= i n)
+        acc
+        (let ((cp (char->integer (string-ref s i))))
+          (if (and (fx>= cp 48) (fx<= cp 57))
+            (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- cp 48)))
+            acc))))))
+
+(def (%npu-parse-int-strict (s : :string))
+  (let ((n (string-length s)))
+    (if (fx= n 0)
+      #f
+      (let* ((neg? (char=? (string-ref s 0) #\-))
+             (start (if neg? 1 0)))
+        (if (fx>= start n)
+          #f
+          (let lp ((i start) (acc 0))
+            (if (fx>= i n)
+              (if neg? (fx- 0 acc) acc)
+              (let ((cp (char->integer (string-ref s i))))
+                (if (and (fx>= cp 48) (fx<= cp 57))
+                  (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- cp 48)))
+                  #f)))))))))
+
+(def (%first-child-of-field cs fname)
+  (let ((f (c-find-field cs fname)))
+    (and f (pair? (c-field-children f)) (car (c-field-children f)))))
+
+(def (%call-callee node)
+  (and (c-node-of? node 'CallExpr)
+       (let ((c0 (%first-child-of-field (c-node-children node) 'callee)))
+         (cond ((c-node-of? c0 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children c0) 'name)))
+               ((c-tok? c0) (string->symbol (c-tok-lexeme c0)))
+               (else #f)))))
+
+(def (%call-args node)
+  (if (c-node-of? node 'CallExpr)
+    (let lp ((cs (c-node-children node)) (acc '()))
+      (cond ((null? cs) (reverse acc))
+            ((and (c-field-of? (car cs) 'argument) (pair? (c-field-children (car cs))))
+             (lp (cdr cs) (cons (car (c-field-children (car cs))) acc)))
+            (else (lp (cdr cs) acc))))
+    '()))
+
+(def (%arg->sym n)
+  (cond
+    ((c-node-of? n 'IdentExpr) (c-field-first-sym (c-find-field (c-node-children n) 'name)))
+    ((c-node-of? n 'GroupedExpr)
+     (let ((x (%first-child-of-field (c-node-children n) 'expr))) (and x (%arg->sym x))))
+    ((c-tok? n) (string->symbol (c-tok-lexeme n)))
+    (else #f)))
+
+(def (%arg->int n)
+  (cond
+    ((c-node-of? n 'NumberExpr)
+     (let ((lx (c-field-first-lex (c-find-field (c-node-children n) 'value))))
+       (and lx (%npu-parse-int-strict lx))))
+    ((c-node-of? n 'UnaryExpr)
+     (let* ((cs (c-node-children n))
+            (op (c-field-first-lex (c-find-field cs 'operator)))
+            (opnd (%first-child-of-field cs 'operand))
+            (v (and opnd (%arg->int opnd))))
+       (if (and (equal? op "-") v) (fx- 0 v) v)))
+    ((c-node-of? n 'GroupedExpr)
+     (let ((x (%first-child-of-field (c-node-children n) 'expr))) (and x (%arg->int x))))
+    (else #f)))
+
+;; ---------------------------------------------------------------------------
+;; 1. Multi-Pool On-Chip SRAM Accounting (`ub / l1 / l0a / l0b / l0c / shared`)
+;; ---------------------------------------------------------------------------
+
+(defstruct npu-sram-pool-report
+  ((admitted?            : :boolean)
+   (double-buffer        : :fixnum)
+   (pool-usage-bytes     : :list)
+   (pool-budget-bytes    : :list)
+   (overflow-pools       : :list)
+   (peak-utilization-bps : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#npu-sram-pool-report)
+
+(def (%space-sym->pool (sp : :symbol)) => :symbol
+  (case sp
+    ((__ubuf__) 'ub)
+    ((__cbuf__) 'l1)
+    ((__ca__)   'l0a)
+    ((__cb__)   'l0b)
+    ((__cc__)   'l0c)
+    (else       'shared)))
+
+(def (%add-pool-bytes! tbl (pool : :symbol) (bytes : :fixnum))
+  (hash-put! tbl pool (fx+ (hash-ref tbl pool 0) bytes)))
+
+(def (%accum-node-sram-pools! x tbl)
+  (cond
+    ((c-node-of? x 'SharedDecl)
+     (let* ((cs   (c-node-children x))
+            (sp   (or (c-field-first-sym (c-find-field cs 'space)) 'threadgroup))
+            (ety  (c-field-first-sym (c-find-field cs 'elem-type)))
+            (tail (let lp ((r cs))
+                    (cond ((null? r) #f)
+                          ((c-node-of? (car r) 'SharedArrayTail) (car r))
+                          (else (lp (cdr r)))))))
+       (when (and ety tail)
+         (let* ((tcs (c-node-children tail))
+                (d0l (c-field-first-lex (c-find-field tcs 'dim0)))
+                (d1l (c-field-first-lex (c-find-field tcs 'dim1)))
+                (d0  (if d0l (%npu-parse-uint d0l) 0))
+                (d1  (if d1l (%npu-parse-uint d1l) 1))
+                (eb  (hash-ref +c-npu-scalar-bytes-lut+ ety 4))
+                (tot (fx* (fx* d0 d1) eb)))
+           (%add-pool-bytes! tbl (%space-sym->pool sp) tot)))))
+    ((c-node? x)  (for-each (lambda (ch) (%accum-node-sram-pools! ch tbl)) (c-node-children x)))
+    ((c-field? x) (for-each (lambda (ch) (%accum-node-sram-pools! ch tbl)) (c-field-children x)))))
+
+(def (%kernel-sram-pools kdecl)
+  (let ((tbl (make-hash-table-eq)))
+    (%accum-node-sram-pools! kdecl tbl)
+    tbl))
+
+(def (c-tree-static-sram-pools (unit : c-node)) => :list
+  (let ((peak (make-hash-table-eq)))
+    (def (merge-max! tbl)
+      (hash-for-each
+        (lambda (k v)
+          (when (fx> v (hash-ref peak k 0))
+            (hash-put! peak k v)))
+        tbl))
+    (if (c-node-of? unit 'TranslationUnit)
+      (for-each
+        (lambda (it)
+          (when (or (c-node-of? it 'KernelDecl) (c-node-of? it 'InlineFnDecl))
+            (merge-max! (%kernel-sram-pools it))))
+        (c-node-children unit))
+      (merge-max! (%kernel-sram-pools unit)))
+    (map (lambda (p) (cons p (hash-ref peak p 0)))
+         '(ub l1 l0a l0b l0c shared))))
+
+(def (c-tree-audit-sram-pools
+       (unit : c-node)
+       pool-budgets:  (budgets +c-npu-910b-sram-pools-bytes+)
+       double-buffer: (db : :fixnum := 1))
+  => npu-sram-pool-report
+  (unless (and (list? budgets) (fixnum? db) (or (fx= db 1) (fx= db 2)))
+    (error "c-tree-audit-sram-pools: budgets must be alist and double-buffer in {1, 2}" budgets db))
+  (let* ((raw-usage (c-tree-static-sram-pools unit))
+         (eff-usage (map (lambda (kv) (cons (car kv) (fx* (cdr kv) db))) raw-usage))
+         (overflows '())
+         (peak-bps  0))
+    (for-each
+      (lambda (kv)
+        (let* ((pool (car kv))
+               (used (cdr kv))
+               (bpair (assq pool budgets)))
+          (when (and bpair (fixnum? (cdr bpair)))
+            (let ((cap (cdr bpair)))
+              (when (fx< cap 0)
+                (error "c-tree-audit-sram-pools: negative pool budget" pool cap))
+              (when (fx> used cap)
+                (set! overflows (cons (list pool used cap) overflows)))
+              (when (fx> cap 0)
+                (let ((bps (quotient (* used 10000) cap)))
+                  (when (fx> bps peak-bps) (set! peak-bps bps))))))))
+      eff-usage)
+    (make-npu-sram-pool-report
+      (null? overflows)
+      db
+      eff-usage
+      budgets
+      (reverse overflows)
+      peak-bps)))
+
+;; ---------------------------------------------------------------------------
+;; 2. Linear Directed Pipeline Event-Pairing & Deadlock-Freedom Audit
+;; ---------------------------------------------------------------------------
+
+(def (%alist-copy al)
+  (map (lambda (p) (cons (car p) (cdr p))) al))
+
+(def (%alist-equal? a b) => :boolean
+  (if (and (fx= (length a) (length b))
+           (let lp ((xs a))
+             (cond ((null? xs) #t)
+                   ((let ((hit (assoc (caar xs) b)))
+                      (and hit (equal? (cdr hit) (cdar xs))))
+                    (lp (cdr xs)))
+                   (else #f))))
+    #t #f))
+
+(def (%state-diff-keys a b)
+  (let ((diffs '()))
+    (for-each
+      (lambda (p)
+        (let ((hit (assoc (car p) b)))
+          (unless (and hit (equal? (cdr hit) (cdr p)))
+            (set! diffs (cons (car p) diffs)))))
+      a)
+    (for-each
+      (lambda (p)
+        (unless (assoc (car p) a)
+          (set! diffs (cons (car p) diffs))))
+      b)
+    (reverse diffs)))
+
+(def (%cond-core-role cond-field)
+  (and cond-field
+       (pair? (c-field-children cond-field))
+       (let ((c0 (car (c-field-children cond-field))))
+         (cond
+           ((c-node-of? c0 'CallExpr)
+            (let ((nm (%call-callee c0)))
+              (cond ((eq? nm 'ASCEND_IS_AIC) 'aic)
+                    ((eq? nm 'ASCEND_IS_AIV) 'aiv)
+                    (else #f))))
+           ((c-node-of? c0 'IdentExpr)
+            (let ((nm (c-field-first-sym (c-find-field (c-node-children c0) 'name))))
+              (cond ((eq? nm 'ASCEND_IS_AIC) 'aic)
+                    ((eq? nm 'ASCEND_IS_AIV) 'aiv)
+                    (else #f))))
+           (else #f)))))
+
+(def (c-tree-audit-npu-pipe-deadlock-report
+       (unit : c-node)
+       forbid-pipe-all?: (forbid-pipe-all? : :boolean := #t))
+  => :list
+  (let ((violations '()))
+    (def (violate! kind detail)
+      (set! violations (cons (list kind detail) violations)))
+    (def (audit-kernel kdecl)
+      ;; Linear event state = (flags-alist allocs-alist enques-alist)
+      ;; Cross-core ledger  = (aic-sets aic-waits aiv-sets aiv-waits)
+      (let ((aic-sets '()) (aic-waits '())
+            (aiv-sets '()) (aiv-waits '())
+            (any-sets '()) (any-waits '()))
+        (def (handle-call! cnode st core-role)
+          (let* ((cn    (%call-callee cnode))
+                 (args  (%call-args cnode))
+                 (flags (vector-ref st 0))
+                 (alloc (vector-ref st 1))
+                 (enq   (vector-ref st 2)))
+            (cond
+              ((eq? cn 'pipe_barrier)
+               (let ((arg0 (and (pair? args) (%arg->sym (car args)))))
+                 (when (and forbid-pipe-all? (or (not arg0) (eq? arg0 'PIPE_ALL)))
+                   (violate! 'pipe-all-throughput-hazard (or arg0 'PIPE_ALL)))))
+              ((eq? cn 'SetFlag)
+               (if (not (fx= (length args) 3))
+                 (violate! 'pipe-flag-malformed-arity (list 'SetFlag (length args)))
+                 (let ((sp (%arg->sym (list-ref args 0)))
+                       (dp (%arg->sym (list-ref args 1)))
+                       (ev (%arg->int (list-ref args 2))))
+                   (cond
+                     ((not (and sp dp (hash-ref +c-npu-valid-pipe-set+ sp #f)
+                                (hash-ref +c-npu-valid-pipe-set+ dp #f)))
+                      (violate! 'pipe-flag-invalid-pipe (list sp dp)))
+                     ((eq? sp dp)
+                      (violate! 'pipe-flag-self-edge sp))
+                     ((not (and ev (fx>= ev 0) (fx<= ev 1)))
+                      (violate! 'pipe-flag-invalid-event-id (list sp dp ev)))
+                     (else
+                      (let ((key (list sp dp ev)))
+                        (if (assoc key flags)
+                          (violate! 'pipe-flag-reentry key)
+                          (vector-set! st 0 (cons (cons key #t) flags)))))))))
+              ((eq? cn 'WaitFlag)
+               (if (not (fx= (length args) 3))
+                 (violate! 'pipe-flag-malformed-arity (list 'WaitFlag (length args)))
+                 (let ((sp (%arg->sym (list-ref args 0)))
+                       (dp (%arg->sym (list-ref args 1)))
+                       (ev (%arg->int (list-ref args 2))))
+                   (cond
+                     ((not (and sp dp (hash-ref +c-npu-valid-pipe-set+ sp #f)
+                                (hash-ref +c-npu-valid-pipe-set+ dp #f)))
+                      (violate! 'pipe-flag-invalid-pipe (list sp dp)))
+                     ((not (and ev (fx>= ev 0) (fx<= ev 1)))
+                      (violate! 'pipe-flag-invalid-event-id (list sp dp ev)))
+                     (else
+                      (let ((key (list sp dp ev)))
+                        (if (not (assoc key flags))
+                          (violate! 'pipe-flag-unmatched-wait key)
+                          (vector-set! st 0 (filter (lambda (p) (not (equal? (car p) key))) flags)))))))))
+              ((eq? cn 'AllocTensor)
+               (if (fx< (length args) 2)
+                 (violate! 'tque-malformed-arity (list 'AllocTensor (length args)))
+                 (let ((key (list (%arg->sym (list-ref args 0)) (%arg->sym (list-ref args 1)))))
+                   (if (assoc key alloc)
+                     (violate! 'tque-double-alloc key)
+                     (vector-set! st 1 (cons (cons key #t) alloc))))))
+              ((eq? cn 'FreeTensor)
+               (if (fx< (length args) 2)
+                 (violate! 'tque-malformed-arity (list 'FreeTensor (length args)))
+                 (let ((key (list (%arg->sym (list-ref args 0)) (%arg->sym (list-ref args 1)))))
+                   (if (not (assoc key alloc))
+                     (violate! 'tque-unmatched-free key)
+                     (vector-set! st 1 (filter (lambda (p) (not (equal? (car p) key))) alloc))))))
+              ((eq? cn 'EnQue)
+               (if (fx< (length args) 2)
+                 (violate! 'tque-malformed-arity (list 'EnQue (length args)))
+                 (let ((key (list (%arg->sym (list-ref args 0)) (%arg->sym (list-ref args 1)))))
+                   (if (assoc key enq)
+                     (violate! 'tque-double-enque key)
+                     (vector-set! st 2 (cons (cons key #t) enq))))))
+              ((eq? cn 'DeQue)
+               (if (fx< (length args) 2)
+                 (violate! 'tque-malformed-arity (list 'DeQue (length args)))
+                 (let ((key (list (%arg->sym (list-ref args 0)) (%arg->sym (list-ref args 1)))))
+                   (if (not (assoc key enq))
+                     (violate! 'tque-unmatched-deque key)
+                     (vector-set! st 2 (filter (lambda (p) (not (equal? (car p) key))) enq))))))
+              ((eq? cn 'CrossCoreSetFlag)
+               (if (not (fx= (length args) 2))
+                 (violate! 'cross-core-flag-malformed-arity (list 'CrossCoreSetFlag (length args)))
+                 (let ((md (%arg->int (list-ref args 0)))
+                       (id (%arg->int (list-ref args 1))))
+                   (if (not (and md id (fx>= md 0) (fx>= id 0) (fx<= id 15)))
+                     (violate! 'cross-core-flag-invalid-id (list md id))
+                     (case core-role
+                       ((aic) (set! aic-sets (cons id aic-sets)))
+                       ((aiv) (set! aiv-sets (cons id aiv-sets)))
+                       (else  (set! any-sets (cons id any-sets))))))))
+              ((eq? cn 'CrossCoreWaitFlag)
+               (if (not (fx= (length args) 2))
+                 (violate! 'cross-core-flag-malformed-arity (list 'CrossCoreWaitFlag (length args)))
+                 (let ((md (%arg->int (list-ref args 0)))
+                       (id (%arg->int (list-ref args 1))))
+                   (if (not (and md id (fx>= md 0) (fx>= id 0) (fx<= id 15)))
+                     (violate! 'cross-core-flag-invalid-id (list md id))
+                     (case core-role
+                       ((aic) (set! aic-waits (cons id aic-waits)))
+                       ((aiv) (set! aiv-waits (cons id aiv-waits)))
+                       (else  (set! any-waits (cons id any-waits)))))))))))
+        (def (clone-state st)
+          (vector (%alist-copy (vector-ref st 0))
+                  (%alist-copy (vector-ref st 1))
+                  (%alist-copy (vector-ref st 2))))
+        (def (walk-stmts stmts st core-role)
+          (for-each
+            (lambda (s)
+              (cond
+                ((c-node-of? s 'Block)
+                 (walk-stmts (c-node-children s) st core-role))
+                ((c-node-of? s 'ExprStmt)
+                 (let ((e0 (%first-child-of-field (c-node-children s) 'expr)))
+                   (when (c-node-of? e0 'CallExpr)
+                     (handle-call! e0 st core-role))))
+                ((c-node-of? s 'IfStmt)
+                 (let* ((cs   (c-node-children s))
+                        (cf   (c-find-field cs 'cond))
+                        (tf   (c-find-field cs 'then-body))
+                        (ef   (c-find-field cs 'else-body))
+                        (role (or (%cond-core-role cf) core-role))
+                        (st-t (clone-state st))
+                        (st-e (clone-state st)))
+                   (when tf (walk-stmts (c-field-children tf) st-t role))
+                   (when ef (walk-stmts (c-field-children ef) st-e core-role))
+                   ;; Both branches must converge to identical linear flag/queue state.
+                   (unless (%alist-equal? (vector-ref st-t 0) (vector-ref st-e 0))
+                     (violate! 'pipe-branch-flag-imbalance
+                               (%state-diff-keys (vector-ref st-t 0) (vector-ref st-e 0))))
+                   (unless (%alist-equal? (vector-ref st-t 1) (vector-ref st-e 1))
+                     (violate! 'tque-branch-alloc-imbalance
+                               (%state-diff-keys (vector-ref st-t 1) (vector-ref st-e 1))))
+                   (unless (%alist-equal? (vector-ref st-t 2) (vector-ref st-e 2))
+                     (violate! 'tque-branch-enque-imbalance
+                               (%state-diff-keys (vector-ref st-t 2) (vector-ref st-e 2))))
+                   (vector-set! st 0 (vector-ref st-t 0))
+                   (vector-set! st 1 (vector-ref st-t 1))
+                   (vector-set! st 2 (vector-ref st-t 2))))
+                ((or (c-node-of? s 'ForStmt) (c-node-of? s 'WhileStmt))
+                 (let* ((bf    (c-find-field (c-node-children s) 'body))
+                        (entry (clone-state st)))
+                   (when bf (walk-stmts (c-field-children bf) st core-role))
+                   ;; Loop body must preserve exact linear conservation across iterations.
+                   (unless (%alist-equal? (vector-ref st 0) (vector-ref entry 0))
+                     (violate! 'pipe-loop-flag-leak
+                               (%state-diff-keys (vector-ref st 0) (vector-ref entry 0))))
+                   (unless (%alist-equal? (vector-ref st 1) (vector-ref entry 1))
+                     (violate! 'tque-loop-alloc-leak
+                               (%state-diff-keys (vector-ref st 1) (vector-ref entry 1))))
+                   (unless (%alist-equal? (vector-ref st 2) (vector-ref entry 2))
+                     (violate! 'tque-loop-enque-leak
+                               (%state-diff-keys (vector-ref st 2) (vector-ref entry 2))))))))
+            stmts))
+        (let ((bf (c-find-field (c-node-children kdecl) 'body))
+              (st (vector '() '() '())))
+          (when bf (walk-stmts (c-field-children bf) st #f))
+          ;; Exit conservation: zero dangling flags, allocated tensors, or enqueued items.
+          (for-each (lambda (p) (violate! 'pipe-dangling-set-flag (car p))) (vector-ref st 0))
+          (for-each (lambda (p) (violate! 'tque-leaked-tensor (car p))) (vector-ref st 1))
+          (for-each (lambda (p) (violate! 'tque-dangling-enque (car p))) (vector-ref st 2))
+          ;; Cross-core AIC <-> AIV conservation: every cross-core signal set by one
+          ;; core type must be waited by its peer core type (zero orphaned waits).
+          (let ((check-xcore
+                  (lambda (sets waits tag-set tag-wait)
+                    (for-each
+                      (lambda (id)
+                        (unless (memv id waits)
+                          (violate! tag-set id)))
+                      sets)
+                    (for-each
+                      (lambda (id)
+                        (unless (memv id sets)
+                          (violate! tag-wait id)))
+                      waits))))
+            (check-xcore aic-sets aiv-waits 'cross-core-aic-set-unwaited-by-aiv 'cross-core-aiv-wait-unset-by-aic)
+            (check-xcore aiv-sets aic-waits 'cross-core-aiv-set-unwaited-by-aic 'cross-core-aic-wait-unset-by-aiv)
+            (check-xcore any-sets any-waits 'cross-core-unscoped-set-unmatched 'cross-core-unscoped-wait-unmatched)))))
+    (if (c-node-of? unit 'TranslationUnit)
+      (for-each (lambda (it)
+                  (when (or (c-node-of? it 'KernelDecl) (c-node-of? it 'InlineFnDecl))
+                    (audit-kernel it)))
+                (c-node-children unit))
+      (when (or (c-node-of? unit 'KernelDecl) (c-node-of? unit 'InlineFnDecl))
+        (audit-kernel unit)))
+    (using (vs (reverse violations) :- :list) vs)))
+
+(def (c-tree-audit-npu-pipe-deadlock-free?
+       (unit : c-node)
+       forbid-pipe-all?: (forbid-pipe-all? : :boolean := #t))
+  => :boolean
+  (null? (c-tree-audit-npu-pipe-deadlock-report unit forbid-pipe-all?: forbid-pipe-all?)))

@@ -24,10 +24,10 @@
 ;;;   - Per-TG SRAM: `tg_sh[32] (128 B) + tg_tile[1] (4 B) + tg_xn[3072] (12288 B)
 ;;;     + sRed[512] (2048 B) = 14,468 B <= 16 KiB` (covers real 4B `H = 2560`).
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI).
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  emit-q4-gpu-unpack-ktrans-reg4))
 

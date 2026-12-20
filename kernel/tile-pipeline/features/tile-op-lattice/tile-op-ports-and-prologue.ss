@@ -16,7 +16,7 @@
         (only-in :clan/poo/object .def .@ .cc .call .has? object?)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly)
         :tao3k/kontinuum/std/contracts/types
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   ;; Contracts & Domain Symbols

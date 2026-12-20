@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `kernel/tile-lang/contract.ss`.
+;;; `kernel/s-tile-lang/contract.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .def)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/kernel/tile-lang/contract)
+        :tao3k/kontinuum/kernel/s-tile-lang/contract)
 
 (include "conformance-funflow-runner.ss")
 
@@ -20,7 +20,7 @@
 
 (.def (KernelTileLangContractAlgebraSafetySpec. @ ConformanceFunflowSpec.)
   target-name:          "kernel-tile-lang-contract-algebra-safety"
-  source-path:          "kernel/tile-lang/contract.ss"
+  source-path:          "kernel/s-tile-lang/contract.ss"
   boundary-probe-id:    "kernel-tile-lang-contract-algebra-safety:bounds"
   concurrency-probe-id: "kernel-tile-lang-contract-algebra-safety:p8-storm"
 

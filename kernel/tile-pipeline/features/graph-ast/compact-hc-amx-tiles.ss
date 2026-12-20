@@ -19,11 +19,11 @@
 ;;;   - `mg_hc_up_camx_m32_q6_k`: ZERO `sTot` SRAM (`6.75 KiB` vs legacy `15.7 KiB`!)
 ;;;     via L2-resident `x` accumulation across `c = 0..ns-1` + strict `2B`-aligned `Q6_K`
 ;;;   - Accumulator grids, `sg_m/sg_n`, `a_r/a_c`, `sA` staging and K-MAC loops derive
-;;;     from the Lean-4-verified `kernel/tile-lang/geometry.ss` (via `compact-moe-amx-tiles.ss`).
+;;;     from the Lean-4-verified `kernel/s-tile-lang/geometry.ss` (via `compact-moe-amx-tiles.ss`).
 ;;;   - ZERO raw vendor GPU tokens: lowers across Metal, CUDA, ROCm, Ascend, Vulkan!
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/compact-moe-amx-tiles)
 

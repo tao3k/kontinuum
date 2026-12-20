@@ -17,7 +17,7 @@
 ;;;        micro-wave pool (`slot_map[eid] < 65535u`, 2 dispatches per micro-wave!)
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-tiles-ast)
 

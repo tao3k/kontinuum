@@ -17,12 +17,12 @@
 ;;;   - `mg_moe_dn_camx_{q4_0,q4_k}` (`6.75 KiB` -> `4 TGs/core`): 3-tier adaptive
 ;;;     `cnt` (`<=8`, `<=16`, `17..32`), `c0 += 32`, `BN=64`, in-place `sB` store!
 ;;;   - Accumulator grids, `sg_m/sg_n`, `a_r/a_c`, `sA` staging and K-MAC loops are all
-;;;     derived from the Lean-4-verified `kernel/tile-lang/geometry.ss` (`mma-warp-grid`,
+;;;     derived from the Lean-4-verified `kernel/s-tile-lang/geometry.ss` (`mma-warp-grid`,
 ;;;     `coop-copy-plan`, `tile-layout`): ZERO hand-written tile geometry!
 ;;;   - ZERO raw vendor GPU tokens: lowers across Metal, CUDA, ROCm, Ascend, Vulkan!
 
 (import (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats)
 
 (export
@@ -193,7 +193,7 @@
     `((if (< ,row-expr ,n-sym) ,ld-body ,z-body))))
 
 ;; ---------------------------------------------------------------------------
-;; Unified Tile Geometry Algebra bindings (`kernel/tile-lang/geometry.ss`, Lean-4-verified)
+;; Unified Tile Geometry Algebra bindings (`kernel/s-tile-lang/geometry.ss`, Lean-4-verified)
 ;; ---------------------------------------------------------------------------
 
 (def (%cmoe-sa-layout (bm : :fixnum))

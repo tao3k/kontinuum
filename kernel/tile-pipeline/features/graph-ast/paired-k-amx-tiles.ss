@@ -6,7 +6,7 @@
 ;;; Paired-Block Matrix-Engine Tiles (`kernel/tile-pipeline/features/graph-ast/paired-k-amx-tiles.ss`).
 ;;;
 ;;; Recast onto the Lean-4-verified Unified Algebraic Tile Geometry DSL
-;;; (`kernel/tile-lang/geometry.ss` + `kernel/tile-lang/syntax.ss`):
+;;; (`kernel/s-tile-lang/geometry.ss` + `kernel/s-tile-lang/syntax.ss`):
 ;;;   - ZERO hand-written cooperative `tid >> k` / `sA` load loops (`coop-copy-plan`)
 ;;;   - ZERO hand-written accumulator grids, `sg_m/sg_n` shifts, or K-MAC unrolling (`mma-warp-grid`)
 ;;;   - Exact `16,384 B` TG SRAM (`sA[64][64] + sB[64][64]` or `sA + sBg + sBu`), 8 live accs/warp
@@ -14,7 +14,7 @@
 ;;;   - ZERO raw vendor tokens: lowers across Metal, CUDA, ROCm, Ascend, and Vulkan!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/paired-k-dequant-helpers)
 

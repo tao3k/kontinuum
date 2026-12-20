@@ -20,10 +20,12 @@
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/npu-disaggregated-waves
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   (import: :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-mixins)
+  (import: :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/npu-disaggregated-waves)
   (struct-out c-tree-resource-report)
   c-type-gpr-words
   c-tree-has-unsafe-exp-inverse-decay?

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; FunFlow + `Std.Testing` Conformance Oracle for
-;;; `kernel/tile-lang/types.ss`.
+;;; `kernel/s-tile-lang/types.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
@@ -12,8 +12,8 @@
         (only-in :clan/poo/object .def .o .mix)
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/kernel/tile-lang/objects
-        :tao3k/kontinuum/kernel/tile-lang/types)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/types)
 
 (include "conformance-funflow-runner.ss")
 
@@ -37,7 +37,7 @@
 
 (.def (KernelTileLangTypesSpec. @ ConformanceFunflowSpec.)
   target-name:          "kernel-tile-lang-types-safety"
-  source-path:          "kernel/tile-lang/types.ss"
+  source-path:          "kernel/s-tile-lang/types.ss"
   boundary-probe-id:    "kernel-tile-lang-types-safety:bounds"
   concurrency-probe-id: "kernel-tile-lang-types-safety:p8-storm"
   attack-probe-id:      "kernel-tile-lang-types-safety:attack:stride-drift-or-reg-spill"

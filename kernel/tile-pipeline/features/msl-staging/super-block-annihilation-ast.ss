@@ -10,11 +10,11 @@
 ;;;   - `emit-gqa-super-affine-annihilation-msl`: multi-head GQA (`H_q`, `H_kv`)
 ;;;     long-context variant sharing KV envelopes across grouped query heads.
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI,
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI,
 ;;; ZERO raw string shader templates, literal `0-ULP` hardware parity).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core)
 
 (export

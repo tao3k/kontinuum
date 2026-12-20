@@ -12,7 +12,7 @@
 ;;; and preserves exact ascending `k = 0..K-1` fold determinism in SRAM.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-split-tiles-ast)
 

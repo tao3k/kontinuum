@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Native POO + `kernel/tile-lang/syntax.ss` 5-Backend Portable RFC-0005 Dim II/III
+;;; Native POO + `kernel/s-tile-lang/syntax.ss` 5-Backend Portable RFC-0005 Dim II/III
 ;;; Phase-Split Masked MIMO `8x8` Dark-Slot Multiplexing & Coherent Ticketed
 ;;; Super-Stage Handoff Kernels
 ;;; (`kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles.ss`).
@@ -26,7 +26,7 @@
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw locks.
 
 (import (only-in :clan/poo/object .def .@ .cc .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in "./gpu-quant-tiles.ss"
                  +q4gpu-sa-stride+

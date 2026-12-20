@@ -4,13 +4,13 @@
 ;;;
 ;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
 ;;; binding `dev/proofs/quint/tile_mma_warp_grid_and_register_stream_safety_spec.qnt`
-;;; to REAL `kernel/tile-lang/geometry-mma.ss`.
+;;; to REAL `kernel/s-tile-lang/geometry-mma.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json json->alist)
-        :tao3k/kontinuum/kernel/tile-lang/lowering
-        :tao3k/kontinuum/kernel/tile-lang/geometry-mma)
+        :tao3k/kontinuum/kernel/s-tile-lang/lowering
+        :tao3k/kontinuum/kernel/s-tile-lang/geometry-mma)
 
 (include "itf-harness.ss")
 

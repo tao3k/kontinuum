@@ -337,7 +337,7 @@
     :test-dir "./t"
     (ring-buffer)
     (substrate)
-    (tile-lang)
+    (s-tile-lang)
     (tile-pipeline
       +msl-staging
       +tile-op-lattice

@@ -17,7 +17,7 @@
 ;;;   - ZERO raw vendor GPU tokens: lowers cleanly across Metal, CUDA, ROCm, Ascend, Vulkan.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   emit-coalesced-lmhead-mma-tiles-ast)

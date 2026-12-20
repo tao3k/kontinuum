@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tile Language: Online Attention & Chunk Recurrent Geometry Plans
-;;; (`kernel/tile-lang/geometry-plans.ss`).
-;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang/objects`; never import directly.
+;;; (`kernel/s-tile-lang/geometry-plans.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang/objects`; never import directly.
 ;;;
 ;;; Formally verified by `dev/proofs/lean/TileGeometryAlgebraSafety.lean` (Parts 6 & 7):
 ;;;   5. `online-attention-plan` : SRAM-Q Flash-AMX `(Br, Bc, D, BK)` geometry with
@@ -47,7 +47,7 @@
    (qkt-grid      : mma-warp-grid)
    (pv-grid       : mma-warp-grid))
   constructor: :init!
-  id: tao3k/kontinuum/kernel/tile-lang#online-attention-plan
+  id: tao3k/kontinuum/kernel/s-tile-lang#online-attention-plan
   transparent: #t
   final: #t)
 
@@ -182,7 +182,7 @@
    (state-regs-lane   : :fixnum)
    (static-sram-bytes : :fixnum))
   constructor: :init!
-  id: tao3k/kontinuum/kernel/tile-lang#chunk-recurrent-plan
+  id: tao3k/kontinuum/kernel/s-tile-lang#chunk-recurrent-plan
   transparent: #t
   final: #t)
 

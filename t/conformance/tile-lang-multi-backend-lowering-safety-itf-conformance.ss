@@ -4,13 +4,13 @@
 ;;;
 ;;; Executable ITF + Attack-Replay + Boundary + 8-Thread Concurrency Oracle
 ;;; binding `dev/proofs/quint/tile_lang_multi_backend_lowering_safety_spec.qnt`
-;;; to REAL `kernel/tile-lang/lowering.ss`.
+;;; to REAL `kernel/s-tile-lang/lowering.ss`.
 
 (import :std/sync/threads
         :std/misc/ports
         (only-in :std/encoding/json/util read-json json->alist)
         (only-in :clan/poo/object .o .@ .call)
-        :tao3k/kontinuum/kernel/tile-lang/lowering)
+        :tao3k/kontinuum/kernel/s-tile-lang/lowering)
 
 (include "itf-harness.ss")
 

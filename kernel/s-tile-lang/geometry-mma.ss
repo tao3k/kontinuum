@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tile Language: Subgroup MMA Warp-Grid & Register-Stream Algebra
-;;; (`kernel/tile-lang/geometry-mma.ss`).
-;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang/objects`; never import directly.
+;;; (`kernel/s-tile-lang/geometry-mma.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang/objects`; never import directly.
 
 (import (only-in :clan/poo/object .@ .call)
         "./lowering.ss"
@@ -48,7 +48,7 @@
    (up-accs        : :list)
    (live-acc-count : :fixnum))
   constructor: :init!
-  id: tao3k/kontinuum/kernel/tile-lang#mma-warp-grid
+  id: tao3k/kontinuum/kernel/s-tile-lang#mma-warp-grid
   transparent: #t
   final: #t)
 
@@ -464,7 +464,7 @@
    (quant-dtype        : :symbol)
    (hoisted-bias-zero? : :boolean))
   constructor: :init!
-  id: tao3k/kontinuum/kernel/tile-lang#register-stream-plan
+  id: tao3k/kontinuum/kernel/s-tile-lang#register-stream-plan
   transparent: #t
   final: #t)
 

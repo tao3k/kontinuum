@@ -18,7 +18,7 @@
 ;;;          head-role split, `ATTN-4` `epi_score`, `gated_q`, and SWA ring anti-aliasing.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   emit-epistemic-super-attn-tiles-ast)

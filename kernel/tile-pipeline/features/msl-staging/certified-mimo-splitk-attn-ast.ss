@@ -32,11 +32,11 @@
 ;;;      Barrier-free `0 B` SRAM `simd_shuffle` LSE merge over `P_tot in [2..16]`
 ;;;      partials + optional `gated_q` sigmoid, reading `B` from `wave_ctrl[2]`.
 ;;;
-;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST:
+;;; Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST:
 ;;; ZERO C/FFI, ZERO raw string shader templates, ZERO CPU K/V readbacks.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-gqa-certified-mimo-splitk-f16-kernels)
 

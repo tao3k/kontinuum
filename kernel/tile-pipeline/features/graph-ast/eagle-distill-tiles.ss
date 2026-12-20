@@ -19,7 +19,7 @@
 ;;;     into the 1-Layer EAGLE-3 draft head without duplicating target weights.
 
 (import (only-in :clan/poo/object .def .@ .cc)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes)
 
 (export

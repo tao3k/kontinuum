@@ -25,9 +25,16 @@
         (only-in :clan/poo/object .def .o .@ .cc .call .has? object? force-object)
         (only-in :clan/poo/type define-type Record Symbol Bool Or Exactly List)
         (only-in :clan/poo/number Real)
-        :tao3k/kontinuum/std/contracts/types)
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
+  Ascend910BPhysics.
+  NpuGanttEventContract
+  NpuPipeGanttReceiptContract
+  simulate-npu-5pipe-gantt
+  simulate-c-tree-npu-5pipe-gantt
+  npu-pipe-gantt-receipt->hash
   SolverSyncModeSymbol
   WaveMainTopologySymbol
   WaveAuxScheduleSymbol
@@ -50,6 +57,7 @@
 (define-type SolverSyncModeSymbol
   (Or (Exactly 'fused-in-register)
       (Exactly 'tile-lamport-overlap)
+      (Exactly 'aic-aiv-workspace-pingpong)
       (Exactly 'completion-drain)
       (Exactly 'anti-preempt-delayed)))
 

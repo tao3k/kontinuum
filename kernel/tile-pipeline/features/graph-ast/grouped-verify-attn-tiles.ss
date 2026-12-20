@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Native POO + `kernel/tile-lang/syntax.ss` 5-Backend Portable Q-Grouped Single-Read KV
+;;; Native POO + `kernel/s-tile-lang/syntax.ss` 5-Backend Portable Q-Grouped Single-Read KV
 ;;; Verify GQA (`B = 5..32`, `D = 128/256/512`) Kernels
 ;;; (`kernel/tile-pipeline/features/graph-ast/grouped-verify-attn-tiles.ss`).
 ;;;
@@ -19,7 +19,7 @@
 ;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
 
 (import (only-in :clan/poo/object .def .@ .cc)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats)
 

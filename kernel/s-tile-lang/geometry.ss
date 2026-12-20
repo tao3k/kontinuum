@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Tile Language: Unified Algebraic Tile Geometry (`kernel/tile-lang/geometry.ss`).
-;;; Private aggregator layer of `:tao3k/kontinuum/kernel/tile-lang/objects`; never import directly.
+;;; Tile Language: Unified Algebraic Tile Geometry (`kernel/s-tile-lang/geometry.ss`).
+;;; Private aggregator layer of `:tao3k/kontinuum/kernel/s-tile-lang/objects`; never import directly.
 ;;;
 ;;; Aggregates the three focused, Lean-4-verified geometry sub-modules
 ;;; (`dev/proofs/lean/TileGeometryAlgebraSafety.lean`, Parts 1..7):

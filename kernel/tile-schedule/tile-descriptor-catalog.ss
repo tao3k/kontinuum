@@ -15,7 +15,7 @@
                  +cbn-verify-op-catalog+)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  +q4-gpu-op-catalog+)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   +baseline-fallback-tile-descriptors+

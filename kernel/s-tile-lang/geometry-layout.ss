@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tile Language: Affine Tile Layout & Cooperative Copy Partition Algebra
-;;; (`kernel/tile-lang/geometry-layout.ss`).
-;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang/objects`; never import directly.
+;;; (`kernel/s-tile-lang/geometry-layout.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang/objects`; never import directly.
 
 (import (only-in :clan/poo/object .@ .call)
         "./lowering.ss"
@@ -68,7 +68,7 @@
    (pad        : :fixnum)
    (elem-bytes : :fixnum)
    (stride     : :fixnum))
-  id: tao3k/kontinuum/kernel/tile-lang#tile-layout
+  id: tao3k/kontinuum/kernel/s-tile-lang#tile-layout
   transparent: #t
   final: #t)
 
@@ -112,7 +112,7 @@
    (col-mask        : :fixnum)
    (vec-shift       : :fixnum))
   constructor: :init!
-  id: tao3k/kontinuum/kernel/tile-lang#coop-copy-plan
+  id: tao3k/kontinuum/kernel/s-tile-lang#coop-copy-plan
   transparent: #t
   final: #t)
 

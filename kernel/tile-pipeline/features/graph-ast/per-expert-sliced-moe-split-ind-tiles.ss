@@ -18,7 +18,7 @@
 ;;;      mutations), while CPU restores post-`A_m` `b_h4` and runs ONLY `M_m`!
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-split-ind-tiles-ast)
 

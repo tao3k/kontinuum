@@ -28,7 +28,7 @@
                  parse-algebraic-transform-chain)
         :tao3k/kontinuum/compiler/abi/c/audit
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-clos-dispatch
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port))

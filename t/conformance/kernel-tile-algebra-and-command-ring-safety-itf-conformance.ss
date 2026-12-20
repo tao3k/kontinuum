@@ -7,7 +7,7 @@
 ;;; Lean `BackwardSearch` attack trace
 ;;; `dev/proofs/attacks/kernel-tile-algebra-and-command-ring-safety-attack.json`
 ;;; directly to REAL production modules:
-;;;   - `kernel/tile-lang/contract.ss`
+;;;   - `kernel/s-tile-lang/contract.ss`
 ;;;   - `kernel/ring-buffer/objects.ss`
 
 (import :std/sync/atomic
@@ -17,7 +17,7 @@
         (only-in :clan/poo/type element?)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability
                  host-thread-join!)
-        :tao3k/kontinuum/kernel/tile-lang/contract
+        :tao3k/kontinuum/kernel/s-tile-lang/contract
         :tao3k/kontinuum/kernel/ring-buffer/objects)
 
 (include "itf-harness.ss")

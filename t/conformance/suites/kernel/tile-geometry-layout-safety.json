@@ -4,7 +4,7 @@
   "spec": "dev/proofs/quint/tile_geometry_layout_safety_spec.qnt",
   "main": "tile_geometry_layout_safety_spec",
   "sources": [
-    "kernel/tile-lang/geometry-layout.ss"
+    "kernel/s-tile-lang/geometry-layout.ss"
   ],
   "fault": {
     "anchor": "roundTripMismatches' = if (tr * ve != c) roundTripMismatches + 1 else roundTripMismatches,",

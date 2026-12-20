@@ -12,7 +12,7 @@
 ;;;   - ZERO hardcoded macOS/Apple/CUDA thresholds, ZERO raw C enum numbers,
 ;;;     ZERO magic SRAM byte constants, and ZERO model-specific dimension defaults.
 ;;;   - Every tile descriptor's SRAM footprint and live MMA accumulator count are
-;;;     derived algebraically from tile geometry (`kernel/tile-lang/contract.ss`).
+;;;     derived algebraically from tile geometry (`kernel/s-tile-lang/contract.ss`).
 ;;;   - Smooth compute/memory overlap + Little's Law SRAM Occupancy + Register-File
 ;;;     Live-MMA Admissibility Guard parameterized purely by the active
 ;;;     `AcceleratorProfileContract` JSON profile.
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/zero-shift-hoisted-tiles
                  +cbn-verify-op-catalog+)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         "./ascend-davinci-ub-cube-router.ss"
         "./ordered-egraph-cps-mimo.ss"
         "./tile-descriptor-catalog.ss")
@@ -33,7 +33,7 @@
   (import: "./ascend-davinci-ub-cube-router.ss")
   (import: "./ordered-egraph-cps-mimo.ss")
   (import: "./tile-descriptor-catalog.ss")
-  ;; Tile-engine contract vocabulary (owned by `kernel/tile-lang/contract.ss`), re-exported
+  ;; Tile-engine contract vocabulary (owned by `kernel/s-tile-lang/contract.ss`), re-exported
   ;; by name only so dispatch consumers keep one import without pulling the whole language.
   QuantDtypeSymbol TileOperatorSymbol TileFamilySymbol AccumulatorPrecisionSymbol
   BatchCoverageModeSymbol RecurrentCommitPolicySymbol

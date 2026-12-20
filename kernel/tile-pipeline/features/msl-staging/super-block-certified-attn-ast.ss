@@ -28,11 +28,11 @@
 ;;;        - Hardware counters: `stats[0] = skipped`, `stats[1] = evaluated`,
 ;;;          `stats[2] = anchor_eval`.
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI,
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI,
 ;;; ZERO raw string shader templates).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/super-block-certified-attn-batch-ast
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/certified-mimo-splitk-attn-ast

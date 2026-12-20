@@ -25,11 +25,11 @@
 ;;;     only when the final `active_tgs`-th worker exits (zero ABA, zero extra
 ;;;     zeroing dispatch, full cached POD tape reuse).
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI,
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI,
 ;;; ZERO raw string shader templates).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/persistent-megakernel-q4gpu-ast
                  emit-persistent-megakernel-q4gpu-kernels)

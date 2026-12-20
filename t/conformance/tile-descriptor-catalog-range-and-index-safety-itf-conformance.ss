@@ -11,7 +11,7 @@
         (only-in :std/encoding/json/util read-json)
         (only-in :clan/poo/object .def .o .@ .cc)
         :tao3k/kontinuum/std/testing/conformance-funflow
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-descriptor-catalog)
 
 (include "conformance-funflow-runner.ss")

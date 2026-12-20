@@ -9,7 +9,7 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call .cc)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/split-k-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles

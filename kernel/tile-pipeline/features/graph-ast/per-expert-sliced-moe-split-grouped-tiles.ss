@@ -13,7 +13,7 @@
 ;;; exact 0-ULP ascending `k = 0..K-1` fold determinism via `mg_moe_reduce_k_f32`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-per-expert-sliced-moe-split-grouped-tiles-ast)
 

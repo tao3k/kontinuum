@@ -25,10 +25,10 @@
 ;;;   - `dev/proofs/lean/persistent-cps-mimo/WideWaveFusedRmsNormQ4GpuSafety.lean`
 ;;;     (`ww_rmsnorm_prologue_bit_identical`, `ww_sram_and_alias_bounded`).
 ;;;
-;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang` AST (ZERO C/FFI).
+;;; Pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang` AST (ZERO C/FFI).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/gpu-quant-tiles
                  +q4gpu-sa-stride+
                  +q4gpu-sb-stride+

@@ -21,10 +21,10 @@
 ;;;     with fail-closed NaN/Inf detection (`16.0 bits` -> immediate `0`-wave snap to
 ;;;     `ZeroUlpExactCert.`) and monotonic per-wave GPU nonce `stats[0]` (`Theorem LE-3`).
 ;;;   - TG SRAM: `3 * 256 * 4 = 3,072 B` (`<< 32 KiB`), `0` DRAM stack spill.
-;;;   - Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/tile-lang/objects`.
+;;;   - Strictly pure Gerbil Scheme + `:tao3k/kontinuum/kernel/s-tile-lang/objects`.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export
   emit-logit-entropy-sensor-kernels)

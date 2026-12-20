@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tile Language: Multi-Platform POO Tile-IR Lowering Backends
-;;; (`kernel/tile-lang/lowering.ss`, ADR-0158 Anti-C-Escape Rule 3).
-;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang`; never import directly.
+;;; (`kernel/s-tile-lang/lowering.ss`, ADR-0158 Anti-C-Escape Rule 3).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang`; never import directly.
 ;;;
 ;;; SOLE authorized home for GPU vendor syntax mappings across:
 ;;;   - Apple Metal 3 MSL      (`MetalTileLowering.`)
@@ -17,7 +17,8 @@
 ;;; these abstract POO lowering combinators — ZERO raw vendor tokens permitted
 ;;; in portable tile IR (mechanically enforced by `dev/check-actuator-boundary.ss`!).
 
-(import (only-in :clan/poo/object .def .@ .call object?))
+(import (only-in :clan/poo/object .def .@ .call object?)
+        "./npu-memory.ss")
 
 (export
   TileLoweringBase.
@@ -25,9 +26,11 @@
   CudaTileLowering.
   RocmTileLowering.
   AscendTileLowering.
+  AscendPipeTileLowering.
   VulkanTileLowering.
   tile-lowering-valid?
   resolve-tile-lowering
+  resolve-npu-tile-lowering
   all-tile-lowerings)
 
 (def (%check-lowering-slot! who slot)
@@ -45,12 +48,22 @@
     (error (string-append who ": MMA matrix stride must be a positive fixnum") stride))
   stride)
 
-;; Abstract vendor-neutral GPU tile lowering protocol.
+(def (%unwrap-tile-ptr spec)
+  (if (and (pair? spec) (npu-tile-desc? (car spec)))
+    (cdr spec)
+    spec))
+
+;; Abstract vendor-neutral GPU/NPU tile lowering protocol.
 (.def (TileLoweringBase. self)
-  backend-id:   "abstract"
-  warp-size:    32
-  warp-shift:   5
-  warp-mask:    31
+  backend-id:          "abstract"
+  execution-model:     'simt-warp
+  warp-size:           32
+  warp-shift:          5
+  warp-mask:           31
+  cube-fractal-shape:  '(8 8 8)
+  dma-align-bytes:     16
+  fractal-align-bytes: 16
+  sram-pools-bytes:    '((shared . 32768))
   .gptr-ro:     (lambda (elem) `(global-const ,elem *))
   .gptr-rw:     (lambda (elem) `(global-mut ,elem *))
   .gptr-coherent-rw: (lambda (elem) `(global-mut ,elem *))
@@ -110,7 +123,71 @@
   .kernel-1d:   (lambda (name args body) `(kernel ,name ,args ,@body))
   .kernel-1d-tid:(lambda (name args body) `(kernel ,name ,args ,@body))
   .kernel-2d:   (lambda (name args body) `(kernel ,name ,args ,@body))
-  .kernel-2d-tid:(lambda (name args body) `(kernel ,name ,args ,@body)))
+  .kernel-2d-tid:(lambda (name args body) `(kernel ,name ,args ,@body))
+  ;; First-class Bulk-Tile + Directed Pipe-Channel IR primitives (vendor-neutral).
+  ;; GPU backends expand these onto SIMT cooperative loads, MMA fragments, and
+  ;; threadgroup barriers; NPU backends lower 1:1 to DMA engines, 16x16x16 Cube
+  ;; fractals, 256B Vector SIMD, and directed ping-pong event queues.
+  .tile-alloc:
+    (lambda (space elem name len)
+      (%check-lowering-len! "TileLoweringBase.tile-alloc" len)
+      (.call self .local-arr elem name len))
+  .tile-dma-copy:
+    (lambda (dst-desc src-desc dst-ptr src-ptr byte-len)
+      (unless (and (fixnum? byte-len) (fx> byte-len 0))
+        (error "TileLoweringBase.tile-dma-copy: byte-len must be positive fixnum" byte-len))
+      `(call-stmt tile_bulk_copy ,dst-ptr ,src-ptr (u ,byte-len)))
+  .tile-mma:
+    (lambda (dst-spec a-spec b-spec m k n init-zero?)
+      (unless (and (fixnum? m) (fx> m 0) (fixnum? k) (fx> k 0) (fixnum? n) (fx> n 0))
+        (error "TileLoweringBase.tile-mma: matrix dims must be positive fixnums" m k n))
+      (.call self .mma-acc (%unwrap-tile-ptr dst-spec) (%unwrap-tile-ptr a-spec) (%unwrap-tile-ptr b-spec)))
+  .tile-vec-map:
+    (lambda (op dst-spec src-spec count)
+      (unless (and (symbol? op) (fixnum? count) (fx> count 0))
+        (error "TileLoweringBase.tile-vec-map: op must be symbol and count positive" op count))
+      `(call-stmt tile_vec_map ,op ,(%unwrap-tile-ptr dst-spec) ,(%unwrap-tile-ptr src-spec) (u ,count)))
+  .tile-vec-reduce:
+    (lambda (op dst-spec src-spec count)
+      (unless (and (symbol? op) (fixnum? count) (fx> count 0))
+        (error "TileLoweringBase.tile-vec-reduce: op must be symbol and count positive" op count))
+      `(call-stmt tile_vec_reduce ,op ,(%unwrap-tile-ptr dst-spec) ,(%unwrap-tile-ptr src-spec) (u ,count)))
+  .pipe-acquire:
+    (lambda (que-name tensor-name)
+      `(call-stmt tile_pipe_acquire ,que-name ,tensor-name))
+  .pipe-release:
+    (lambda (que-name tensor-name)
+      `(call-stmt tile_pipe_release ,que-name ,tensor-name))
+  .pipe-flag-set:
+    (lambda (src-pipe dst-pipe ev-id)
+      (assert-npu-pipe-event-legal! src-pipe dst-pipe ev-id)
+      (.call self .local-sync))
+  .pipe-flag-wait:
+    (lambda (src-pipe dst-pipe ev-id)
+      (assert-npu-pipe-event-legal! src-pipe dst-pipe ev-id)
+      '(block))
+  .cube-mmad-16x16:
+    (lambda (l0c-dst l0a-src l0b-src m k n init-zero?)
+      (unless (and (fixnum? m) (fx> m 0) (fixnum? k) (fx> k 0) (fixnum? n) (fx> n 0))
+        (error "TileLoweringBase.cube-mmad-16x16: dims must be positive fixnums" m k n))
+      (.call self .mma-acc l0c-dst l0a-src l0b-src))
+  .cross-core-flag-set:
+    (lambda (mode flag-id)
+      (unless (and (fixnum? mode) (fx>= mode 0) (fixnum? flag-id) (fx>= flag-id 0) (fx<= flag-id 15))
+        (error "TileLoweringBase.cross-core-flag-set: invalid mode or flag-id" mode flag-id))
+      (.call self .device-fence))
+  .cross-core-flag-wait:
+    (lambda (mode flag-id)
+      (unless (and (fixnum? mode) (fx>= mode 0) (fixnum? flag-id) (fx>= flag-id 0) (fx<= flag-id 15))
+        (error "TileLoweringBase.cross-core-flag-wait: invalid mode or flag-id" mode flag-id))
+      (.call self .local-sync))
+  .aic-aiv-split:
+    (lambda (aic-stmts aiv-stmts)
+      ;; GPU SIMT backends execute Cube+Vector roles fused in one threadgroup.
+      `(block ,@aic-stmts ,@aiv-stmts))
+  .kernel-npu-bulk:
+    (lambda (name args body)
+      (.call self .kernel-1d name args body)))
 
 ;; 1. Apple Silicon Metal 3 MSL Lowering (emits canonical `compiler/abi/c-ast` nodes).
 (.def (MetalTileLowering. self [TileLoweringBase.])
@@ -190,7 +267,19 @@
          (uint tid thread_index_in_threadgroup)
          (uint sg simdgroup_index_in_threadgroup)
          (uint lane thread_index_in_simdgroup))
-        ,@body)))
+        ,@body))
+  .tile-dma-copy:
+    (lambda (_dst-desc _src-desc dst-ptr src-ptr byte-len)
+      (unless (and (fixnum? byte-len) (fx> byte-len 0))
+        (error "MetalTileLowering.tile-dma-copy: byte-len must be positive" byte-len))
+      `(call-stmt simdgroup_async_copy ,dst-ptr ,src-ptr (u ,byte-len)))
+  .tile-vec-reduce:
+    (lambda (op dst-spec src-spec count)
+      (unless (and (symbol? op) (fixnum? count) (fx> count 0))
+        (error "MetalTileLowering.tile-vec-reduce: invalid op or count" op count))
+      (let ((red (case op ((sum) 'simd_sum) ((max) 'simd_max) ((min) 'simd_min) (else 'simd_sum))))
+        `(set! (ref ,(%unwrap-tile-ptr dst-spec) (u 0))
+               (call ,red (ref ,(%unwrap-tile-ptr src-spec) (u 0)))))))
 
 ;; 2. NVIDIA CUDA C++ Lowering (32-lane warp shuffle + __shared__ + __syncthreads).
 (.def (CudaTileLowering. self [TileLoweringBase.])
@@ -275,7 +364,23 @@
         (decl uint tid  (field threadIdx x))
         (decl uint sg   (shr tid (int ,(.@ self warp-shift))))
         (decl uint lane (bit-and tid (u ,(.@ self warp-mask))))
-        ,@body)))
+        ,@body))
+  .tile-dma-copy:
+    (lambda (_dst-desc _src-desc dst-ptr src-ptr byte-len)
+      (unless (and (fixnum? byte-len) (fx> byte-len 0))
+        (error "CudaTileLowering.tile-dma-copy: byte-len must be positive" byte-len))
+      `(call-stmt cp_async_bulk ,dst-ptr ,src-ptr (u ,byte-len)))
+  .tile-vec-reduce:
+    (lambda (op dst-spec src-spec count)
+      (unless (and (symbol? op) (fixnum? count) (fx> count 0))
+        (error "CudaTileLowering.tile-vec-reduce: invalid op or count" op count))
+      (let* ((sptr (%unwrap-tile-ptr src-spec))
+             (red (case op
+                    ((sum) (.call self .warp-sum `(ref ,sptr (u 0))))
+                    ((max) (.call self .warp-max `(ref ,sptr (u 0))))
+                    ((min) (.call self .warp-min `(ref ,sptr (u 0))))
+                    (else  (.call self .warp-sum `(ref ,sptr (u 0)))))))
+        `(set! (ref ,(%unwrap-tile-ptr dst-spec) (u 0)) ,red))))
 
 ;; 3. AMD ROCm / HIP Lowering (incremental delta over CUDA: 64-lane wavefront!).
 (.def (RocmTileLowering. @ [CudaTileLowering.])
@@ -370,6 +475,117 @@
         (decl uint lane (call kont_ascend_lane_id))
         ,@body)))
 
+;; 4b. Huawei Ascend DaVinci Native Bulk-Tile + Directed 5-Pipeline Lowering.
+;;     Eliminates pseudo-SIMT `kont_ascend_lane_id` and throughput-destroying
+;;     global `pipe_barrier(PIPE_ALL)`. Enforces compile-time 5-tier memory
+;;     routing (`gm -> l1 -> l0a/l0b -> l0c -> fix -> ub`), 32B/512B/1024B
+;;     alignment, 16x16x16 Cube fractal Mmad, and `1 AIC : 2 AIV` spatial split.
+(.def (AscendPipeTileLowering. self [AscendTileLowering.])
+  backend-id:          "ascend"
+  execution-model:     'npu-bulk-pipe
+  cube-fractal-shape:  '(16 16 16)
+  dma-align-bytes:     32
+  fractal-align-bytes: 512
+  sram-pools-bytes:    +ascend-910b-sram-pools-bytes+
+  .tile-alloc:
+    (lambda (space elem name len)
+      (%check-lowering-len! "AscendPipeTileLowering.tile-alloc" len)
+      (unless (and (npu-mem-space? space) (not (eq? space 'gm)))
+        (error "AscendPipeTileLowering.tile-alloc: space must be on-chip NPU tier (ub/l1/l0a/l0b/l0c)" space))
+      `(ascend-mem-array ,(npu-space->c-qualifier space) ,elem ,name ,len))
+  .tile-dma-copy:
+    (lambda (dst-desc src-desc dst-ptr src-ptr byte-len)
+      (let ((pipe (assert-npu-dma-route-legal! src-desc dst-desc byte-len)))
+        (case pipe
+          ((PIPE_MTE2) `(call-stmt DataCopyPad ,dst-ptr ,src-ptr (u ,byte-len)))
+          ((PIPE_MTE1) `(call-stmt LoadData2D  ,dst-ptr ,src-ptr (u ,byte-len)))
+          ((PIPE_MTE3) `(call-stmt DataCopyPad ,dst-ptr ,src-ptr (u ,byte-len)))
+          ((PIPE_FIX)  `(call-stmt Fixpipe     ,dst-ptr ,src-ptr (u ,byte-len)))
+          (else        (error "AscendPipeTileLowering.tile-dma-copy: unexpected pipe" pipe)))))
+  .cube-mmad-16x16:
+    (lambda (l0c-dst l0a-src l0b-src m k n init-zero?)
+      (unless (and (fixnum? m) (fx> m 0) (fx= (fxmodulo m 16) 0)
+                   (fixnum? k) (fx> k 0) (fx= (fxmodulo k 16) 0)
+                   (fixnum? n) (fx> n 0) (fx= (fxmodulo n 16) 0))
+        (error "AscendPipeTileLowering.cube-mmad-16x16: requires 16x16x16 fractal multiples" m k n))
+      `(call-stmt Mmad ,l0c-dst ,l0a-src ,l0b-src
+                  (int ,m) (int ,k) (int ,n) ,(if init-zero? 'true 'false)))
+  .tile-mma:
+    (lambda (dst-spec a-spec b-spec m k n init-zero?)
+      (let ((dst-desc (if (pair? dst-spec) (car dst-spec) #f))
+            (a-desc   (if (pair? a-spec)   (car a-spec)   #f))
+            (b-desc   (if (pair? b-spec)   (car b-spec)   #f))
+            (dst-ptr  (if (pair? dst-spec) (cdr dst-spec) dst-spec))
+            (a-ptr    (if (pair? a-spec)   (cdr a-spec)   a-spec))
+            (b-ptr    (if (pair? b-spec)   (cdr b-spec)   b-spec)))
+        (when (and dst-desc a-desc b-desc)
+          (assert-npu-cube-operands-legal! dst-desc a-desc b-desc m k n))
+        (.call self .cube-mmad-16x16 dst-ptr a-ptr b-ptr m k n init-zero?)))
+  .tile-vec-map:
+    (lambda (op dst-spec src-spec count)
+      (let ((dst-desc (if (pair? dst-spec) (car dst-spec) #f))
+            (src-desc (if (pair? src-spec) (car src-spec) #f))
+            (dst-ptr  (if (pair? dst-spec) (cdr dst-spec) dst-spec))
+            (src-ptr  (if (pair? src-spec) (cdr src-spec) src-spec)))
+        (when dst-desc (assert-npu-vec-space-legal! dst-desc "AscendPipeTileLowering.tile-vec-map(dst)"))
+        (when src-desc (assert-npu-vec-space-legal! src-desc "AscendPipeTileLowering.tile-vec-map(src)"))
+        (unless (and (fixnum? count) (fx> count 0) (fx= (fxmodulo count 16) 0))
+          (error "AscendPipeTileLowering.tile-vec-map: vector count must be positive multiple of 16 (32B aligned)" count))
+        (let ((fn (case op
+                    ((add) 'Add) ((mul) 'Mul) ((exp) 'Exp) ((silu) 'Silu)
+                    ((rsqrt) 'Rsqrt) ((shr) 'ShiftRight) ((bit-and) 'And)
+                    ((cast-f16) 'Cast) ((unpack-q2) 'ShiftRight) ((unpack-q4) 'ShiftRight)
+                    (else (error "AscendPipeTileLowering.tile-vec-map: unsupported vector op" op)))))
+          `(call-stmt ,fn ,dst-ptr ,src-ptr (u ,count)))))
+  .tile-vec-reduce:
+    (lambda (op dst-spec src-spec count)
+      (let ((dst-desc (if (pair? dst-spec) (car dst-spec) #f))
+            (src-desc (if (pair? src-spec) (car src-spec) #f))
+            (dst-ptr  (if (pair? dst-spec) (cdr dst-spec) dst-spec))
+            (src-ptr  (if (pair? src-spec) (cdr src-spec) src-spec)))
+        (when dst-desc (assert-npu-vec-space-legal! dst-desc "AscendPipeTileLowering.tile-vec-reduce(dst)"))
+        (when src-desc (assert-npu-vec-space-legal! src-desc "AscendPipeTileLowering.tile-vec-reduce(src)"))
+        (unless (and (fixnum? count) (fx> count 0) (fx= (fxmodulo count 16) 0))
+          (error "AscendPipeTileLowering.tile-vec-reduce: count must be positive multiple of 16" count))
+        (let ((fn (case op
+                    ((sum) 'ReduceSum) ((max) 'ReduceMax) ((min) 'ReduceMin)
+                    (else (error "AscendPipeTileLowering.tile-vec-reduce: unsupported reduce op" op)))))
+          `(call-stmt ,fn ,dst-ptr ,src-ptr (u ,count)))))
+  .pipe-acquire:
+    (lambda (que-name tensor-name)
+      `(call-stmt AllocTensor ,que-name ,tensor-name))
+  .pipe-release:
+    (lambda (que-name tensor-name)
+      `(call-stmt FreeTensor ,que-name ,tensor-name))
+  .pipe-flag-set:
+    (lambda (src-pipe dst-pipe ev-id)
+      (assert-npu-pipe-event-legal! src-pipe dst-pipe ev-id)
+      `(call-stmt SetFlag ,src-pipe ,dst-pipe (int ,ev-id)))
+  .pipe-flag-wait:
+    (lambda (src-pipe dst-pipe ev-id)
+      (assert-npu-pipe-event-legal! src-pipe dst-pipe ev-id)
+      `(call-stmt WaitFlag ,src-pipe ,dst-pipe (int ,ev-id)))
+  .cross-core-flag-set:
+    (lambda (mode flag-id)
+      (unless (and (fixnum? mode) (fx>= mode 0) (fixnum? flag-id) (fx>= flag-id 0) (fx<= flag-id 15))
+        (error "AscendPipeTileLowering.cross-core-flag-set: invalid mode or flag-id" mode flag-id))
+      `(call-stmt CrossCoreSetFlag (int ,mode) (int ,flag-id)))
+  .cross-core-flag-wait:
+    (lambda (mode flag-id)
+      (unless (and (fixnum? mode) (fx>= mode 0) (fixnum? flag-id) (fx>= flag-id 0) (fx<= flag-id 15))
+        (error "AscendPipeTileLowering.cross-core-flag-wait: invalid mode or flag-id" mode flag-id))
+      `(call-stmt CrossCoreWaitFlag (int ,mode) (int ,flag-id)))
+  .aic-aiv-split:
+    (lambda (aic-stmts aiv-stmts)
+      `(block
+         (if (call ASCEND_IS_AIC) ,aic-stmts)
+         (if (call ASCEND_IS_AIV) ,aiv-stmts)))
+  .kernel-npu-bulk:
+    (lambda (name args body)
+      `(ascend-aicore-kernel ,name ,args
+         (decl uint block_idx (call GetBlockIdx))
+         ,@body)))
+
 ;; 5. Vulkan Compute / SPIR-V Lowering (subgroupAdd + shared + barrier).
 (.def (VulkanTileLowering. self [TileLoweringBase.])
   backend-id:   "vulkan"
@@ -449,7 +665,19 @@
         (decl uint tid  (field gl_LocalInvocationID x))
         (decl uint sg   gl_SubgroupID)
         (decl uint lane gl_SubgroupInvocationID)
-        ,@body)))
+        ,@body))
+  .tile-dma-copy:
+    (lambda (_dst-desc _src-desc dst-ptr src-ptr byte-len)
+      (unless (and (fixnum? byte-len) (fx> byte-len 0))
+        (error "VulkanTileLowering.tile-dma-copy: byte-len must be positive" byte-len))
+      `(call-stmt vk_coop_copy ,dst-ptr ,src-ptr (u ,byte-len)))
+  .tile-vec-reduce:
+    (lambda (op dst-spec src-spec count)
+      (unless (and (symbol? op) (fixnum? count) (fx> count 0))
+        (error "VulkanTileLowering.tile-vec-reduce: invalid op or count" op count))
+      (let ((red (case op ((sum) 'subgroupAdd) ((max) 'subgroupMax) ((min) 'subgroupMin) (else 'subgroupAdd))))
+        `(set! (ref ,(%unwrap-tile-ptr dst-spec) (u 0))
+               (call ,red (ref ,(%unwrap-tile-ptr src-spec) (u 0)))))))
 
 (def (tile-lowering-valid? lo) => :boolean
   (if (and (object? lo)
@@ -484,3 +712,14 @@
     ((string=? backend-id "ascend") AscendTileLowering.)
     ((string=? backend-id "vulkan") VulkanTileLowering.)
     (else (error "resolve-tile-lowering: unsupported GPU backend" backend-id))))
+
+(def (resolve-npu-tile-lowering backend-id)
+  (unless (string? backend-id)
+    (error "resolve-npu-tile-lowering: backend-id must be a string" backend-id))
+  (cond
+    ((or (string=? backend-id "ascend")
+         (string=? backend-id "ascend-pipe")
+         (string=? backend-id "ascend-910b")
+         (string=? backend-id "ascend-910c"))
+     AscendPipeTileLowering.)
+    (else (resolve-tile-lowering backend-id))))

@@ -17,7 +17,7 @@
 ;;;      Canonical ascending `k = 0..K-1` weighted reduction (`0-ULP` FP32 equivalence!).
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/kernel/tile-lang/objects)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
 (export emit-expert-grouped-moe-tiles-ast)
 

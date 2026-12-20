@@ -50,6 +50,7 @@
 (define-type BoundarySyncModeSymbol
   (Or (Exactly 'fused-in-register)
       (Exactly 'tile-lamport-overlap)
+      (Exactly 'aic-aiv-workspace-pingpong)
       (Exactly 'completion-drain)
       (Exactly 'anti-preempt-delayed)))
 
@@ -57,6 +58,7 @@
   (Or (Exactly 'no-migration-needed)
       (Exactly 'emmu/zero-copy-uma-map)
       (Exactly 'emmu/stream-bitplane-unpack)
+      (Exactly 'emmu/npu-simd-bitplane-unpack)
       (Exactly 'emmu/async-mmap-page-in)
       (Exactly 'emmu/explicit-staged-transfer)))
 
@@ -281,10 +283,11 @@
                 (mat-b   (if (eq? mode 'fused-in-register) 0 proj-b))
                 (work-us (* (exact->inexact nt) tus))
                 (wait-us (case mode
-                           ((fused-in-register)    0.0)
-                           ((tile-lamport-overlap) tus)
-                           ((anti-preempt-delayed) (* 0.5 tus))
-                           (else                   (* (exact->inexact nt) tus))))
+                           ((fused-in-register)          0.0)
+                           ((tile-lamport-overlap)       tus)
+                           ((aic-aiv-workspace-pingpong) (* 0.5 tus))
+                           ((anti-preempt-delayed)       (* 0.5 tus))
+                           (else                         (* (exact->inexact nt) tus))))
                 (saved   (max 0.0 (+ (- (* (exact->inexact nt) tus) wait-us) sc-us))))
            (values #t 'admitted
                    (list mode (not (eq? ptier ctier)) mat-b epist-b

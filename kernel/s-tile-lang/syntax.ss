@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tile Language: Compact `defrules` + Table-Driven Portable Tile-IR Syntax
-;;; (`kernel/tile-lang/syntax.ss`).
-;;; Private implementation layer of `:tao3k/kontinuum/kernel/tile-lang`; never import directly.
+;;; (`kernel/s-tile-lang/syntax.ss`).
+;;; Private implementation layer of `:tao3k/kontinuum/kernel/s-tile-lang`; never import directly.
 ;;;
 ;;; Design (strictly obeys `docs/architecture/poo-mop-coding-style.org` Rule 1):
 ;;;   - Domain prototypes use native `:clan/poo/object` `(.def ...)`, `(.mix ...)`,
@@ -28,6 +28,7 @@
   tile-kernel-1d-tid
   tile-kernel-2d
   tile-kernel-2d-tid
+  tile-kernel-npu-bulk
   tile-lang-forbidden-vendor-sym?
   tile-lang-op-known?
   tile-lang-op-arity
@@ -51,6 +52,7 @@
 (defrules tile-kernel-1d-tid () ((_ L name args stmt ...) (tile-kernel .kernel-1d-tid L name args stmt ...)))
 (defrules tile-kernel-2d ()     ((_ L name args stmt ...) (tile-kernel .kernel-2d     L name args stmt ...)))
 (defrules tile-kernel-2d-tid () ((_ L name args stmt ...) (tile-kernel .kernel-2d-tid L name args stmt ...)))
+(defrules tile-kernel-npu-bulk () ((_ L name args stmt ...) (tile-kernel .kernel-npu-bulk L name args stmt ...)))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Table-Driven Portable IR Expander (Compile-Time Arity & Vendor Guard)
@@ -65,7 +67,10 @@
            ("simdgroup_" "multiply_accumulate") ("threadgroup_" "position_in_grid")
            ("simdgroup_" "index_in_threadgroup") ("thread_" "index_in_simdgroup")
            ("__" "shared__") ("__" "syncthreads") ("__" "shfl_xor_sync")
-           ("block" "Idx") ("gl_" "WorkGroupID") ("subgroup" "Add"))))
+           ("block" "Idx") ("gl_" "WorkGroupID") ("subgroup" "Add")
+           ("Set" "Flag") ("Wait" "Flag") ("Data" "CopyPad") ("M" "mad")
+           ("pipe_" "barrier") ("CrossCore" "SetFlag") ("CrossCore" "WaitFlag")
+           ("__" "cbuf__") ("__" "ca__") ("__" "cb__") ("__" "cc__") ("__" "ubuf__"))))
 
   (def %forbidden-vendor-sym-set
     (let ((ht (make-hash-table-eq size: 32)))
@@ -117,7 +122,20 @@
       (local-array    .local-arr      sym  sym  val)
       (mma-mulacc     .mma-acc        expr expr expr)
       (mma-store      .mma-store      expr expr val  expr expr)
-      (mma-load       .mma-load       expr expr val  expr expr val)))
+      (mma-load       .mma-load       expr expr val  expr expr val)
+      ;; Bulk-Tile + Directed Pipe-Channel portable ops
+      (tile-alloc     .tile-alloc     sym  sym  sym  val)
+      (tile-dma-copy  .tile-dma-copy  val  val  expr expr val)
+      (tile-mma       .tile-mma       val  val  val  val  val  val  val)
+      (tile-vec-map   .tile-vec-map   sym  val  val  val)
+      (tile-vec-reduce .tile-vec-reduce sym val val  val)
+      (pipe-acquire   .pipe-acquire   sym  sym)
+      (pipe-release   .pipe-release   sym  sym)
+      (pipe-flag-set  .pipe-flag-set  sym  sym  val)
+      (pipe-flag-wait .pipe-flag-wait sym  sym  val)
+      (cube-mmad-16x16 .cube-mmad-16x16 expr expr expr val val val val)
+      (cross-core-flag-set  .cross-core-flag-set  val val)
+      (cross-core-flag-wait .cross-core-flag-wait val val)))
 
   ;; O(1) compile-time op lookup table: op-sym -> #(method kinds expected-arity).
   (def %lowering-op-spec-lut

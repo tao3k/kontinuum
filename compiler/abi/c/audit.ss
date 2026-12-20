@@ -16,24 +16,17 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import "./tree.ss")
+(import "./tree.ss" "./npu-audit.ss")
 
 (export
-  c-type-is-fp16?
-  c-type-scalar-bytes
-  c-type-gpr-words
-  c-tree-validate!
-  c-tree-static-sram-bytes
-  c-tree-audit-0ulp-report
-  c-tree-audit-0ulp-clean?
-  c-tree-summary
-  c-strip-comments-and-strings
+  (import: "./npu-audit.ss")
+  c-type-is-fp16? c-type-scalar-bytes c-type-gpr-words
+  c-tree-validate! c-tree-static-sram-bytes
+  c-tree-audit-0ulp-report c-tree-audit-0ulp-clean?
+  c-tree-summary c-strip-comments-and-strings
   (struct-out c-tree-resource-report)
-  c-tree-has-unsafe-exp-inverse-decay?
-  analyze-c-tree-resources
-  c-abi-audit-forbidden-fastmath?
-  c-abi-audit-barrier-callee?
-  c-abi-audit-sealed?)
+  c-tree-has-unsafe-exp-inverse-decay? analyze-c-tree-resources
+  c-abi-audit-forbidden-fastmath? c-abi-audit-barrier-callee? c-abi-audit-sealed?)
 
 (def (%make-eq-set syms)
   (let ((ht (make-hash-table-eq)))
@@ -519,15 +512,20 @@
        tg-threads:            (tg-threads 128)
        dram-kloop-bytes:      (dram-kloop-bytes 1152)
        max-sram-bytes:        (max-sram-bytes 32768)
+       sram-pools-bytes:      (sram-pools #f)
+       double-buffer:         (double-buffer 1)
        max-gprs:              (max-gprs #f)
        occupancy-cliff-gprs:  (cliff-gprs 64)
        max-icache-ops:        (max-icache-ops 512)
        require-audit-0ulp?:   (require-0ulp? #t)
+       require-npu-pipe-audit?: (require-npu-pipe? #f)
        forbid-indirect-core?: (forbid-indirect? #f))
   => c-tree-resource-report
   (unless (and (fixnum? tg-threads) (fx> tg-threads 0)
                (fixnum? dram-kloop-bytes) (fx> dram-kloop-bytes 0)
                (fixnum? max-sram-bytes) (fx>= max-sram-bytes 0)
+               (or (not sram-pools) (list? sram-pools))
+               (fixnum? double-buffer) (or (fx= double-buffer 1) (fx= double-buffer 2))
                (fixnum? cliff-gprs) (fx> cliff-gprs 0)
                (fixnum? max-icache-ops) (fx>= max-icache-ops 0)
                (or (not max-gprs) (and (fixnum? max-gprs) (fx> max-gprs 0))))
@@ -535,6 +533,8 @@
            tg-threads dram-kloop-bytes max-sram-bytes max-gprs cliff-gprs max-icache-ops))
   (let* ((eff-max-gprs (or max-gprs (if (fx>= tg-threads 256) 72 104)))
          (sram-b       (c-tree-static-sram-bytes unit))
+         (pool-rep     (and sram-pools (c-tree-audit-sram-pools unit pool-budgets: sram-pools double-buffer: double-buffer)))
+         (pipe-viols   (if require-npu-pipe? (c-tree-audit-npu-pipe-deadlock-report unit) '()))
          (audit-viols  (if require-0ulp? (c-tree-audit-0ulp-report unit) '()))
          (unsafe-exp?  (c-tree-has-unsafe-exp-inverse-decay? unit))
          (barriers     0)
@@ -760,40 +760,26 @@
     (let* ((rho-unpack (fl/ (exact->inexact alu-unpack) (exact->inexact (fxmax 1 dram-kloop-bytes))))
            (cliff?     (fx>= peak-gprs cliff-gprs))
            (blockers   '()))
-      (when unsafe-exp?
-        (set! blockers (cons 'unsafe-exp-inverse-decay blockers)))
-      (when (and forbid-indirect? indirect?)
-        (set! blockers (cons 'varlen-routing-mixed-in-microkernel blockers)))
-      (when (pair? audit-viols)
-        (set! blockers (cons 'audit-0ulp-fastmath-violation blockers)))
-      (when (fx> icache-ops max-icache-ops)
-        (set! blockers (cons 'icache-unroll-exceeded blockers)))
-      (when (fx> peak-gprs eff-max-gprs)
-        (set! blockers (cons 'register-spill-exceeded blockers)))
-      (when (fx> sram-b max-sram-bytes)
-        (set! blockers (cons 'sram-budget-exceeded blockers)))
-      (when (pair? hazards)
-        (set! blockers (cons 'smem-barrier-hazard blockers)))
+      (when unsafe-exp? (set! blockers (cons 'unsafe-exp-inverse-decay blockers)))
+      (when (and forbid-indirect? indirect?) (set! blockers (cons 'varlen-routing-mixed-in-microkernel blockers)))
+      (when (pair? audit-viols) (set! blockers (cons 'audit-0ulp-fastmath-violation blockers)))
+      (when (pair? pipe-viols) (set! blockers (cons 'npu-pipe-deadlock-hazard blockers)))
+      (when (fx> icache-ops max-icache-ops) (set! blockers (cons 'icache-unroll-exceeded blockers)))
+      (when (fx> peak-gprs eff-max-gprs) (set! blockers (cons 'register-spill-exceeded blockers)))
+      (if pool-rep
+        (unless (npu-sram-pool-report-admitted? pool-rep)
+          (set! blockers (cons 'npu-sram-pool-budget-exceeded blockers)))
+        (when (fx> sram-b max-sram-bytes) (set! blockers (cons 'sram-budget-exceeded blockers))))
+      (when (pair? hazards) (set! blockers (cons 'smem-barrier-hazard blockers)))
       (let ((bneck (cond
                      (cliff? 'register-spill-risk)
-                     ((or (and unaligned? (>= rho-unpack 0.015))
-                          (>= rho-unpack 0.08))
-                      'alu-unpack-bound)
-                     ((fx> sram-b (fxquotient max-sram-bytes 3))
+                     ((or (and unaligned? (>= rho-unpack 0.015)) (>= rho-unpack 0.08)) 'alu-unpack-bound)
+                     ((if pool-rep (fx> (npu-sram-pool-report-peak-utilization-bps pool-rep) 7500)
+                          (fx> sram-b (fxquotient max-sram-bytes 3)))
                       'sram-occupancy-bound)
                      (else 'memory-fabric-bound))))
         (make-c-tree-resource-report
-          (null? blockers)
-          (using (bs (reverse blockers) :- :list) bs)
-          bneck
-          sram-b
-          peak-gprs
-          cliff?
-          barriers
+          (null? blockers) (using (bs (reverse blockers) :- :list) bs)
+          bneck sram-b peak-gprs cliff? barriers
           (using (hs (reverse hazards) :- :list) hs)
-          alu-unpack
-          icache-ops
-          rho-unpack
-          unaligned?
-          indirect?
-          unsafe-exp?)))))
+          alu-unpack icache-ops rho-unpack unaligned? indirect? unsafe-exp?)))))

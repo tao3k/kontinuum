@@ -29,13 +29,13 @@
                  TransformChainMixin.
                  eval-algebraic-transform-chain-f64
                  apply-algebraic-transform-chain-f32!)
-        :tao3k/kontinuum/kernel/tile-lang/objects
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-ports-and-prologue
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/spec-quant-formats
         :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/paired-k-dequant-helpers)
 
 (export
-  (import: :tao3k/kontinuum/kernel/tile-lang/objects)
+  (import: :tao3k/kontinuum/kernel/s-tile-lang/objects)
   (import: :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-ports-and-prologue)
   ;; Composable `Record` contracts (open subtyping via `.mix`)
   TileQuantizerContract
