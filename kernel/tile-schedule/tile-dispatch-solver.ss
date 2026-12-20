@@ -231,6 +231,14 @@
                       ((and (eq? fam 'bank-free-half-staging-simd)
                             (memq dt '(q5_k q6_k)))
                        1.65)
+                      ;; Real-silicon `Q6_K` hoisted scalar spill (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
+                      ;; `16` live FP32 weight regs + multi-row accumulators spill above `bm=1` (linear) / `bm=2` (lm-head);
+                      ;; `simdgroup_matrix` (`pk_v8_f16_q6_k` / `_w4` / `_bk128`) wins `1.56x-4.11x` on Apple Silicon.
+                      ((and (eq? fam 'zero-shift-hoisted-gemv)
+                            (eq? dt 'q6_k)
+                            (or (and (eq? d.op-kind 'lm-head) (fx>= bm 4))
+                                (and (eq? d.op-kind 'linear)  (fx>= bm 2))))
+                       2.20)
                       ((and (eq? fam 'register-specialized-gemv)
                             (eq? d.op-kind 'lm-head) (eq? dt 'q6_k) (fx>= bm 2))
                        1.65)

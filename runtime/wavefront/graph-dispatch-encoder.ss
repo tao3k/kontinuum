@@ -349,7 +349,7 @@
                                     196 br)))
                (tape-patch-record-pos! col (fx+ ab0 192))))
            (let* ((gsize (if (fx> u1 0) (fxquotient u0 u1) 1))
-                  (vgrp (and (wavefront-gqa-vgrp-admissible? B gsize) (fx> u1 0)
+                  (vgrp (and (wavefront-gqa-vgrp-admissible? B gsize u2) (fx> u1 0)
                              (case u2 ((128) (%pso enc 1 "mg_gqa_vgrp_d128_b")) ((256) (%pso enc 1 "mg_gqa_vgrp_d256_b")) ((512) (%pso enc 1 "mg_gqa_vgrp_d512_b")) (else #f))))
                   (abufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1))))
                   (base (if vgrp

@@ -233,14 +233,15 @@
           (else pol)))
       pol)))
 
-;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) occupancy floor
-;; (`Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 8-9):
-;; admits `B >= 5 && gsize >= 4` OR high-width SWA `B >= 12 && gsize >= 2`
-;; (`gsize * B >= 20`, >= 24..32 full 8-warp TGs on Gemma-4-26B SWA at B=12..16,
-;; preserving `B=8, gsize=2 => #f` against low-TG under-occupancy).
-(def (wavefront-gqa-vgrp-admissible? (B : :fixnum) (gsize : :fixnum)) => :boolean
-  (or (and (fx>= B 5) (fx>= gsize 4))
-      (and (fx>= B 12) (fx>= gsize 2))))
+;; Pure Lean-bound GQA grouped-verify (`mg_gqa_vgrp_d*_b`) barrier-dominance & occupancy law
+;; (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean` Section 3):
+;; Excludes `head-dim >= 512` (`T_BLK=4`, 1 TG/core, 1,400 barriers at ctx=2800 -> 1.76x slower
+;; than barrier-free 8-warp `mg_gqa_attn_d512_b`) and narrow batches `B < 16`, admitting only
+;; wide-batch (`B >= 16`) moderate-dim (`head-dim <= 256`, `gsize >= 4`) verify waves.
+(def (wavefront-gqa-vgrp-admissible? (B : :fixnum) (gsize : :fixnum) (head-dim : :fixnum := 256)) => :boolean
+  (and (fx<= head-dim 256)
+       (fx>= B 16)
+       (fx>= gsize 4)))
 
 ;; Pure Lean-bound dual-bucket `coal_meta` descriptor word count (`dualBucketCoalMetaWords`
 ;; in Section 13): `288 + n-hot * 20 <= 1568 <= 2048` words (`8192 B`, zero overflow).

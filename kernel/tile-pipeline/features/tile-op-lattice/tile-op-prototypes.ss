@@ -245,6 +245,11 @@
     (lambda (L)
       (let* ((bm       (.@ self bm))
              (bn       (.@ self bn))
+             (bk       (.@ self bk))
+             (bk128?   (fx= bk 128))
+             (k-sh     (if bk128? 7 6))
+             (mr-sh    (if bk128? 5 4))
+             (mc-msk   (if bk128? 31 15))
              (sk       (.@ self stride-k))
              (grid     (.@ self mma-grid))
              (dual?    (fx= (.@ self staged-weights) 2))
@@ -261,15 +266,15 @@
           (decl uint b0 (* (gid-y) (u ,bm)))
           (if (or (>= n0 ,ndim) (>= b0 B)) ((return)))
           (decl uint bm (call min (u ,bm) (- B b0)))
-          (decl uint nk64 (shr ,kdim (u 6)))
+          (decl uint nk64 (shr ,kdim (u ,k-sh)))
           (local-array half sA (* bm sk))
           (if-compile dual?
             ((local-array half sBg (* bn sk))
              (local-array half sBu (* bn sk)))
             ((local-array half sB  (* bn sk))))
           (splice (emit-mma-grid-decls L grid))
-          (decl uint mr0 (shr tid (u 4)))
-          (decl uint mc4 (shl (bit-and tid (u 15)) (u 2)))
+          (decl uint mr0 (shr tid (u ,mr-sh)))
+          (decl uint mc4 (shl (bit-and tid (u ,mc-msk)) (u 2)))
           (if-compile dual?
             ((decl uint is_up (shr tid (u 7)))
              (decl uint t128  (bit-and tid (u 127)))
@@ -280,7 +285,7 @@
             ((decl uint lr (shr tid (u 2)))
              (decl uint wq (bit-and tid (u 3)))))
           (for (decl uint kp (u 0)) (< kp nk64) (++ kp)
-            (decl uint k0 (shl kp (u 6)))
+            (decl uint k0 (shl kp (u ,k-sh)))
             (splice (.call self .emit-load-sa L 'X kdim))
             (if-compile dual?
               ((splice (.call self .emit-pk-stage-w L 'wptr ridx ndim 'nk64 'kp 'wq `(+ wdst (* lr (u ,sk))))))
@@ -499,7 +504,17 @@
       (%mix-verify-catalog SwiGluEpilogue.
         (list QuantQ4_0. QuantQ8_0. QuantQ4_K.) profs)
       (%mix-verify-catalog WarpArgmaxEpilogue.
-        (list QuantQ4_0. QuantQ6_K.) lm-profs))))
+        (list QuantQ4_0. QuantQ6_K.) lm-profs)
+      ;; Single-Read Half-Superblock `BK=128, BN=32, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
+      ;; `Q6_K` verify MMA tiles (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
+      ;; eliminates 56% redundant `ql`/`qh`/`d`/`scales` loads and 50% K-loop barriers.
+      (apply append
+        (map (lambda (ep)
+               (map (lambda (prec-m)
+                      (.cc (.mix prec-m QuantQ6_K. NarrowVerify8Bk128W4Schedule. ep PairedKVerifyMatrixOp.)
+                        bn: 32 custom-tag: "bk128"))
+                    (list Fp16HighThroughput. Fp32ZeroUlp.)))
+             (list LinearStoreEpilogue. WarpArgmaxEpilogue.))))))
 
 (def +paired-k-shortlist-op-catalog+
   (list

@@ -79,13 +79,13 @@
             (check (and k-q80 (%ast-contains-sym? k-q80 'ar3)) => #t)))
         (all-tile-lowerings)))
 
-    (test-case "3. High-width SWA Q-Grouped Verify GQA occupancy extension"
+    (test-case "3. High-width SWA Q-Grouped Verify GQA barrier-dominance & occupancy exclusion"
       (check (wavefront-gqa-vgrp-admissible? 4 8) => #f)
       (check (wavefront-gqa-vgrp-admissible? 8 2) => #f)
-      (check (wavefront-gqa-vgrp-admissible? 8 4) => #t)
-      (check (wavefront-gqa-vgrp-admissible? 8 8) => #t)
-      (check (wavefront-gqa-vgrp-admissible? 12 2) => #t)
-      (check (wavefront-gqa-vgrp-admissible? 16 2) => #t)
+      (check (wavefront-gqa-vgrp-admissible? 8 4) => #f)
+      (check (wavefront-gqa-vgrp-admissible? 8 8 512) => #f)
+      (check (wavefront-gqa-vgrp-admissible? 16 4 512) => #f)
+      (check (wavefront-gqa-vgrp-admissible? 16 4 256) => #t)
       (check (wavefront-gqa-vgrp-admissible? 16 1) => #f))
 
     (test-case "4. Post-eblk zero-FIFO-stall DFlash fused prefetch guard"

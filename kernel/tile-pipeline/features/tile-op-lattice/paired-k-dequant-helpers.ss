@@ -11,7 +11,8 @@
 (import (only-in :clan/poo/object .call))
 
 (export
-  emit-pk-load-w-row)
+  emit-pk-load-w-row
+  emit-pk-q6k-stage-bk128)
 
 (def (emit-pk-load-w-row qname L w-sym row-expr n-sym nk64-sym kp-sym wq-sym dst-expr)
   (let ((z-body
@@ -333,4 +334,81 @@
                                 ,(.call L .st-local 'half4 `(+ (+ ,dst-expr off) (u ,dst-off))
                                         `(call half4 ,(q6-2 'qls 'qhs sc-sym) ,(q6-2 'qlh 'qhh sc-sym))))))
                           '(0 1 2 3) '(0 16 32 48) '(qh_a qh_b qh_a qh_b) '(hsc0 hsc1 hsc2 hsc3) '(hsh0 hsh0 hsh1 hsh1) '(0 16 32 48)))))))))
+    `((if (< ,row-expr ,n-sym) ,ld-body ,z-body))))
+
+;; 5-Backend Portable Half-Superblock Single-Read `Q6_K` `BK=128` Dequantizer
+;; (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean` Section 1):
+;; Loads ONE 128-element half of a 256-element `Q6_K` super-block strictly ONCE
+;; (`ql[0..63]` 1x, `qh[0..31]` 1x, `d` + `scales[0..7]` 1x = 212 B/sb vs 480 B/sb),
+;; unpacking both low nibbles (`dst[0..63]`) and high nibbles (`dst[64..127]`)
+;; directly from registers via exact IEEE-754 FP16 magic-bias `0x64006400 - 1056.0h`.
+(def (emit-pk-q6k-stage-bk128 L w-sym row-expr n-sym nk128-sym kp128-sym wq-sym dst-expr)
+  (let* ((q6-2 (lambda (qls qhs hsc)
+                 `(* (- ,(.call L .u32-as-f16x2
+                           `(bit-or (bit-or (bit-or (bit-and ,qls (u 15))
+                                                    (shl (bit-and ,qls (u 3840)) (u 8)))
+                                            (bit-or (shl (bit-and ,qhs (u 3)) (u 4))
+                                                    (shl (bit-and ,qhs (u 768)) (u 12))))
+                                    (u 1677747200)))
+                        h1056) ,hsc)))
+         (z-body
+           `((decl uint zoff (* ,wq-sym (u 4)))
+             ,@(map (lambda (doff)
+                      (.call L .st-local 'half4
+                        (if (= doff 0) `(+ ,dst-expr zoff) `(+ (+ ,dst-expr zoff) (u ,doff)))
+                        `(call half4 ,(.call L .f16-lit 0.0))))
+                    '(0 16 32 48 64 80 96 112))))
+         (ld-body
+           `((decl uint sb   (shr ,kp128-sym (u 1)))
+             (decl uint hi_i (bit-and ,kp128-sym (u 1)))
+             (decl uint nsb  (shr ,nk128-sym (u 1)))
+             (decl ,(.call L .gptr-ro 'uchar) bp
+                   (+ ,w-sym (* (+ (* (call ulong ,row-expr) (call ulong nsb)) (call ulong sb)) (ul 210))))
+             (decl float d ,(.call L .ld-f16 '(+ bp (u 208))))
+             (decl ,(.call L .gptr-ro 'char) scp ,(.call L .cast-ro 'char '(+ bp (u 192))))
+             (decl uint scb (shl hi_i (u 3)))
+             (decl half2 hsc0 (call half2 (call half (* d (call float (ref scp scb))))))
+             (decl half2 hsc1 (call half2 (call half (* d (call float (ref scp (+ scb (u 1))))))))
+             (decl half2 hsc2 (call half2 (call half (* d (call float (ref scp (+ scb (u 2))))))))
+             (decl half2 hsc3 (call half2 (call half (* d (call float (ref scp (+ scb (u 3))))))))
+             (decl half2 hsc4 (call half2 (call half (* d (call float (ref scp (+ scb (u 4))))))))
+             (decl half2 hsc5 (call half2 (call half (* d (call float (ref scp (+ scb (u 5))))))))
+             (decl half2 hsc6 (call half2 (call half (* d (call float (ref scp (+ scb (u 6))))))))
+             (decl half2 hsc7 (call half2 (call half (* d (call float (ref scp (+ scb (u 7))))))))
+             (decl half2 h1056 (call half2 ,(.call L .f16-lit 1056.0)))
+             (decl uint off (* ,wq-sym (u 4)))
+             (decl ,(.call L .gptr-ro 'uchar) pl0 (+ (+ bp (shl hi_i (u 6))) off))
+             (decl ,(.call L .gptr-ro 'uchar) ph0 (+ (+ (+ bp (u 128)) (shl hi_i (u 5))) off))
+             (decl uint qh_a (bit-or (call uint ,(.call L .ld-ro 'ushort 'ph0))
+                                     (shl (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 2)))) (u 16))))
+             (decl uint qh_b (bit-or (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 16))))
+                                     (shl (call uint ,(.call L .ld-ro 'ushort '(+ ph0 (u 18)))) (u 16))))
+             ,@(apply append
+                 (map (lambda (pl-off qh-sym sc-lo sc-hi hsh-lo hsh-hi dst-lo dst-hi)
+                        `((scope
+                            (decl uint ql (bit-or (call uint ,(.call L .ld-ro 'ushort (if (= pl-off 0) 'pl0 `(+ pl0 (u ,pl-off)))))
+                                                  (shl (call uint ,(.call L .ld-ro 'ushort `(+ pl0 (u ,(+ pl-off 2))))) (u 16))))
+                            ;; Low nibble (sub-blocks 0..3 -> columns 0..63)
+                            (decl uint qhs_lo ,(if (= hsh-lo 0) qh-sym `(shr ,qh-sym (u ,hsh-lo))))
+                            (decl uint qlh_lo (shr ql (u 16)))
+                            (decl uint qhh_lo (shr qhs_lo (u 16)))
+                            ,(.call L .st-local 'half4
+                              (if (= dst-lo 0) `(+ ,dst-expr off) `(+ (+ ,dst-expr off) (u ,dst-lo)))
+                              `(call half4 ,(q6-2 'ql 'qhs_lo sc-lo) ,(q6-2 'qlh_lo 'qhh_lo sc-lo)))
+                            ;; High nibble (sub-blocks 4..7 -> columns 64..127) from the SAME register `ql`!
+                            (decl uint ql_hi  (shr ql (u 4)))
+                            (decl uint qhs_hi (shr ,qh-sym (u ,hsh-hi)))
+                            (decl uint qlh_hi (shr ql_hi (u 16)))
+                            (decl uint qhh_hi (shr qhs_hi (u 16)))
+                            ,(.call L .st-local 'half4
+                              `(+ (+ ,dst-expr off) (u ,dst-hi))
+                              `(call half4 ,(q6-2 'ql_hi 'qhs_hi sc-hi) ,(q6-2 'qlh_hi 'qhh_hi sc-hi))))))
+                      '(0 16 32 48)
+                      '(qh_a qh_b qh_a qh_b)
+                      '(hsc0 hsc1 hsc2 hsc3)
+                      '(hsc4 hsc5 hsc6 hsc7)
+                      '(0 0 2 2)
+                      '(4 4 6 6)
+                      '(0 16 32 48)
+                      '(64 80 96 112))))))
     `((if (< ,row-expr ,n-sym) ,ld-body ,z-body))))

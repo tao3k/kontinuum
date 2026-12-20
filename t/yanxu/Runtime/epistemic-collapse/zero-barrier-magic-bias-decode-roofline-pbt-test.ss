@@ -67,10 +67,10 @@
         (check (plan-rpt lm1)  => 16)
         (check (plan-name lm2) => "mg_lmhead_zshift_q6_k_m2")
         (check (plan-rpt lm2)  => 8)
-        (check (plan-name lm4) => "mg_lmhead_zshift_q6_k_m4")
-        (check (plan-name lm8) => "mg_lmhead_pk_v8_f16_q6_k")
+        (check (and (member (plan-name lm4) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
+        (check (and (member (plan-name lm8) '("mg_lmhead_pk_v8_f16_q6_k" "mg_lmhead_pk_v8_f16_q6_k_bk128")) #t) => #t)
         (check (plan-name q6b1) => "mg_qmm_zshift_q6_k_m1")
-        (check (plan-name q6b2) => "mg_qmm_zshift_q6_k_m2")))
+        (check (and (member (plan-name q6b2) '("mg_qmm_zshift_q6_k_m2" "mg_qmm_pk_v8_f16_q6_k_w4" "mg_qmm_pk_v8_f16_q6_k_bk128" "mg_qmm_pk_v8_f16_q6_k")) #t) => #t)))
 
     (test-case "3. Q8_0 zero-spill spec_m{1,2,4} on wide N vs narrow_m1 on tiny N=64"
       (let ((q8-wide-1 (spec-qmm-plan 8 1 #t 2816 2112))

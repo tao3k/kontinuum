@@ -58,6 +58,10 @@
   dflash-hw-tau-bucket
   dflash-stepped-tau-for-width
   dflash-inram-unprefetched-predraft-admissible?
+  dflash-fused-prefetch-entropy-admissible?
+  dflash-shannon-predraft-h-cap-mbits
+  dflash-inram-eblk-next-state
+  dflash-inram-eblk-pause-wakeup?
   dflash-effective-post-chunk-window)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
@@ -523,12 +527,48 @@
       ((fx<= B 16) e16)
       (else (fl+ e16 (fl* 0.12 (exact->inexact (fx- B 16))))))))
 
-;; Pure Lean-bound Two-Stage In-RAM Pre-Draft Gate
-;; (`LiveGovernanceSunkCostTriParityAndTauStepSafety.lean` Theorems 9-12):
-;; ALWAYS preserves already-prefetched drafts (`prefetch-hit? = #t`, 0 ms marginal cost),
-;; skips unhidden GPU diffusion on unprefetched high-entropy waves (`live-h-mbits > 2400`)
-;; up to `canary-interval`, and guarantees periodic canary wakeup (`skips >= canary-interval`).
-(def +dflash-inram-unprefetched-h-gate-mbits+ 2400)
+;; Pure Lean-bound Two-Stage In-RAM Pre-Draft Gate & Beyond-Bandwidth Entropy Governance
+;; (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean` Section 4):
+;; - `dflash-fused-prefetch-entropy-admissible?`: suppresses doomed speculative diffusion
+;;   prefetch behind `commit-wave!` when `live-h-mbits > 1950`.
+;; - `dflash-shannon-predraft-h-cap-mbits`: monotone non-increasing pre-draft Shannon
+;;   ceiling in `tau(2)` (`2100 mbits` at `tau(2) <= 1.35`, `1750 mbits` at `tau(2) >= 1.50`).
+;; - `dflash-inram-eblk-next-state` / `dflash-inram-eblk-pause-wakeup?`: bounded `<= 3`-wave
+;;   In-RAM consecutive-`eblk` short pause (`trigger=3, pause=3`), waking immediately at
+;;   `live-h-mbits <= 900`.
+(def +dflash-inram-unprefetched-h-gate-mbits+ 2100)
+(def +dflash-prefetch-h-gate-mbits+           1950)
+(def +dflash-inram-eblk-trigger-count+        3)
+(def +dflash-inram-eblk-pause-waves+          3)
+(def +dflash-inram-eblk-wake-h-mbits+         900)
+
+(def (dflash-fused-prefetch-entropy-admissible?
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)) => :boolean
+  (or (not live-h-valid?)
+      (fx<= live-h-mbits +dflash-prefetch-h-gate-mbits+)))
+
+(def (dflash-shannon-predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
+  (cond
+    ((fx<= tau2-milli 1350) 2100)
+    ((fx>= tau2-milli 1500) 1750)
+    (else (fx- 2100 (fxquotient (fx* (fx- tau2-milli 1350) 350) 150)))))
+
+(def (dflash-inram-eblk-next-state (is-eblk? : :boolean) (consec : :fixnum))
+  (if (not is-eblk?)
+    (values 0 0)
+    (let ((nc (fx+ (fxmax 0 consec) 1)))
+      (if (fx>= nc +dflash-inram-eblk-trigger-count+)
+        (values 0 +dflash-inram-eblk-pause-waves+)
+        (values nc 0)))))
+
+(def (dflash-inram-eblk-pause-wakeup?
+       (pause-rem : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)) => :boolean
+  (and (fx> pause-rem 0)
+       live-h-valid?
+       (fx<= live-h-mbits +dflash-inram-eblk-wake-h-mbits+)))
 
 (def (dflash-inram-unprefetched-predraft-admissible?
        (prefetch-hit? : :boolean)
@@ -536,12 +576,13 @@
        (live-h-mbits : :fixnum)
        (pre-draft-skips : :fixnum)
        (canary-interval : :fixnum)
-       (force-unthrottled? : :boolean := #f)) => :boolean
+       (force-unthrottled? : :boolean := #f)
+       (h-cap-mbits : :fixnum := +dflash-inram-unprefetched-h-gate-mbits+)) => :boolean
   (or force-unthrottled?
       prefetch-hit?
       (not live-h-valid?)
       (and (fx> canary-interval 0) (fx>= pre-draft-skips canary-interval))
-      (fx<= live-h-mbits +dflash-inram-unprefetched-h-gate-mbits+)))
+      (fx<= live-h-mbits h-cap-mbits)))
 
 ;; Pure Lean-bound OOPP-Compacted DFlash Post-Chunk Window (`CE-SW-4` in
 ;; `InRamSilenceWarmAndPostOoppClosureLaw.lean`):

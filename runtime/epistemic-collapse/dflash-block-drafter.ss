@@ -76,6 +76,10 @@
         dflash-tap-scatter-b-imm-offset dflash-effective-cal-scale
         dflash-hw-tau-bucket dflash-stepped-tau-for-width
         dflash-inram-unprefetched-predraft-admissible?
+        dflash-fused-prefetch-entropy-admissible?
+        dflash-shannon-predraft-h-cap-mbits
+        dflash-inram-eblk-next-state
+        dflash-inram-eblk-pause-wakeup?
         dflash-effective-post-chunk-window
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
@@ -304,27 +308,28 @@
              (lh-ok? (entropy-tree-governor-live-h-valid? e.governor))
              (lh-mb  (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0)))
         (when (and (not force-unthrottled?)
-                   (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem e.cooldown-rem lh-ok? lh-mb e.backoff-h-mbits))
+                   (or (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem e.cooldown-rem lh-ok? lh-mb e.backoff-h-mbits)
+                       (and ir? (fx= e.veto-cooldown-rem 0)
+                            (dflash-inram-eblk-pause-wakeup? e.cooldown-rem lh-ok? lh-mb))))
           (set! e.cooldown-rem 0)
           (set! e.backoff-h-mbits 0)
           (set! e.consec-blocks 0))
-        ;; Single-authority governor (`singleAuthorityDflashAdmissible` in
-        ;; `PhaseADeterministicLeverageSafety.lean`):
-        ;;   - Hard periodic-loop veto (`veto-cooldown-rem > 0`) ALWAYS blocks.
-        ;;   - On In-RAM Strided (`ir? = #t`), outer `SpeculativeRoiGate` is the sole
-        ;;     throughput authority (stale inner `cooldown-rem` / `pre-draft-skips` overridden!).
-        ;;   - On Over-RAM (`ir? = #f`), inner cooldown & pre-draft live-entropy gate stay active.
+        ;; Single-authority governor + bounded In-RAM `eblk` short pause (`<= 3` waves) &
+        ;; monotone tau(2)-aware pre-draft Shannon cap (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
         (let* ((canary (if ir? 4 8))
                (pf-hit? (dflash-prefetch-reuse-admissible?
                           e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
                           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))
+               (tau2-m  (inexact->exact (round (fl* (%dflash-tau-for-width e 2) 1000.0))))
+               (h-cap   (dflash-shannon-predraft-h-cap-mbits tau2-m))
                (overram-pre-ok?
                  (or ir?
                      (shannon-dflash-adaptive-pre-draft-admissible? #f lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
                (inram-pre-ok?
                  (or (not ir?)
-                     (dflash-inram-unprefetched-predraft-admissible?
-                       pf-hit? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled?)))
+                     (and (or force-unthrottled? (fx= e.cooldown-rem 0))
+                          (dflash-inram-unprefetched-predraft-admissible?
+                            pf-hit? lh-ok? lh-mb e.pre-draft-skips canary force-unthrottled? h-cap))))
                (adm? (and inram-pre-ok?
                           (dflash-single-authority-admissible? ir? force-unthrottled? #t e.veto-cooldown-rem e.cooldown-rem overram-pre-ok?))))
           (if (not adm?)
@@ -371,14 +376,20 @@
                           (unless force-unthrottled?
                             (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
                           (if ir?
-                            (set! e.consec-blocks 0)
+                            (let-values (((nc np) (dflash-inram-eblk-next-state #t e.consec-blocks)))
+                              (set! e.consec-blocks nc)
+                              (when (fx> np 0)
+                                (set! e.cooldown-rem np)
+                                (set! e.backoff-h-mbits (if lh-ok? lh-mb 0))))
                             (let-values (((nc ncd) (shannon-bpat-dflash-canary-backoff-next #t e.consec-blocks 3 b-cd m-cd)))
                               (set! e.consec-blocks nc)
                               (when (fx> ncd 0)
                                 (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))))
                           (values 1 0 1.0))
-                        (let-values (((nc _ncd) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                        (let-values (((nc _ncd) (if ir?
+                                                  (dflash-inram-eblk-next-state #f e.consec-blocks)
+                                                  (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?)))))
                           (set! e.last-wave-eblk? #f)
                           (set! e.consec-blocks nc) (set! e.last-prop-n vn)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
@@ -397,11 +408,15 @@
       ;; + `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):
       ;; Covers productive `n-acc >= 1` waves outside cooldown, while denying post-`eblk` `n-acc = 1`
       ;; waves (falling back to zero-diffusion `0.05ms` lazy B=1 stash so the next B=1 wave never stalls).
-      (let ((was-eblk? e.last-wave-eblk?))
+      (let* ((was-eblk? e.last-wave-eblk?)
+             (lh-ok?    (entropy-tree-governor-live-h-valid? e.governor))
+             (lh-mb     (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0))
+             (pf-h-ok?  (dflash-fused-prefetch-entropy-admissible? lh-ok? lh-mb)))
         (set! e.last-wave-eblk? #f)
       (cond
         ((and (fl> e.clean-diff-ms-ewma 0.01)
               (fx= e.cooldown-rem 0)
+              pf-h-ok?
               (dflash-fused-ground-diffusion-admissible?
                 e.has-weights? e.real-mtap? n-acc +dflash-ground-chunk-rows+
                 next-anchor e.pending-stash e.veto-cooldown-rem
@@ -416,7 +431,7 @@
                 e.cooldown-rem e.veto-cooldown-rem
                 (fx< (fx+ e.ctx-len (fx+ e.pending-stash e.block-size)) e.max-ctx)
                 (fl> e.clean-diff-ms-ewma 0.01)
-                was-eblk?))
+                (or was-eblk? (not pf-h-ok?))))
          (%dflash-drain-prefetch! e)
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
@@ -424,7 +439,7 @@
         (e.real-mtap?
          (%dflash-flush-stash! e async?: #t)
          (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f)
-         (when (fx>= next-anchor 0)
+         (when (and (fx>= next-anchor 0) pf-h-ok? (fx= e.cooldown-rem 0))
            (%dflash-launch-prefetch-async! e next-anchor)))
         (else (dflash-engine-ground-context-span! e 0 n-acc)))))) (void))
 
