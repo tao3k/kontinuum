@@ -536,4 +536,118 @@ theorem incremental_clean_layer_skip_sound (g : LayerReconcileGuard)
   rcases hok with ⟨⟨⟨⟨hd, hu⟩, hm⟩, hq⟩, hs⟩
   exact ⟨hd, by omega⟩
 
+/-! ## Section 11: Over-RAM Worktree-Invariant Sediment, Zero-Hole B=1 MTP Pre-Sync & Linear PLE RO-GDN -/
+
+/-- Canonical model identity key `(basename, fileSize)` for `expert-model-identity-digest`:
+    depends ONLY on `(basename, fileSize)` and NEVER on mount directory / worktree prefix. -/
+structure ModelPathDesc where
+  worktreePrefix : String
+  basename       : String
+  fileSize       : Nat
+  deriving DecidableEq, Repr
+
+def canonicalModelIdentityKey (d : ModelPathDesc) : String × Nat :=
+  (d.basename, d.fileSize)
+
+/-- Theorem 22 (`worktree_invariant_model_digest_sound`):
+    Two mounts of the same model file across arbitrary worktree directories (or relative vs.
+    absolute paths) produce the exact same canonical identity key, while distinct basenames or
+    file sizes remain strictly distinct. -/
+theorem worktree_invariant_model_digest_sound
+    (p1 p2 : ModelPathDesc) (hb : p1.basename = p2.basename) (hs : p1.fileSize = p2.fileSize) :
+    canonicalModelIdentityKey p1 = canonicalModelIdentityKey p2 := by
+  unfold canonicalModelIdentityKey
+  simp [hb, hs]
+
+/-- Pure silence-warm calibration token selector gated on `sedimentAdmissible` (not bare `fileExists`). -/
+def silenceWarmCalibTokens (sedimentAdmissible : Bool) (liveHot requested : Nat) : Nat :=
+  if sedimentAdmissible then 0
+  else
+    let req := max 1 requested
+    if liveHot = 0 then min 8 req else min 12 req
+
+/-- Theorem 23 (`sediment_admissible_breaks_double_deadlock`):
+    Gating Over-RAM silence-warm calibration on `sedimentAdmissible` guarantees that either
+    (a) a digest-verified sediment file hydrates directly (`sedimentAdmissible = true`), OR
+    (b) bounded calibration executes (`1 <= tokens <= 12`), eliminating the 0-bound deadlock
+    when a stale legacy path-hash sediment file exists on disk. -/
+theorem sediment_admissible_breaks_double_deadlock
+    (sedimentAdmissible : Bool) (liveHot requested : Nat) :
+    sedimentAdmissible = true ∨
+      (1 ≤ silenceWarmCalibTokens sedimentAdmissible liveHot requested ∧
+       silenceWarmCalibTokens sedimentAdmissible liveHot requested ≤ 12) := by
+  cases sedimentAdmissible with
+  | true => exact Or.inl rfl
+  | false =>
+    right
+    unfold silenceWarmCalibTokens
+    by_cases h0 : liveHot = 0 <;> simp [h0] <;> omega
+
+/-- Pure inductive MTP KV alignment invariant & non-MTP `B = 1` pre-sync guard
+    (`models/mtl-graph/compiler.ss`: `mtp-kv-aligned?`, `mtp-b1-presync-required?`). -/
+def mtpKvAligned (basePos mainPos : Nat) : Bool :=
+  decide (1 ≤ mainPos) && decide (basePos + 1 = mainPos)
+
+def mtpB1PreSyncRequired (basePos mainPos lastDrafted maxSeq : Nat) : Bool :=
+  mtpKvAligned basePos mainPos && decide (lastDrafted = 0) && decide (basePos + 2 < maxSeq)
+
+/-- Theorem 24 (`mtp_b1_presync_preserves_kv_alignment`):
+    1. If `mtpB1PreSyncRequired basePos mainPos lastDrafted maxSeq = true`, then
+       advancing `basePos' = basePos + 1` via 1-token `run_lm = 0` pre-sync followed by
+       a `B = 1` target step `mainPos' = mainPos + 1` strictly preserves `mtpKvAligned basePos' mainPos'`
+       (zero KV holes across Wave 0 and every non-MTP `B = 1` wave!).
+    2. On any speculative MTP wave (`lastDrafted > 0`), `mtpB1PreSyncRequired = false`
+       (zero duplicate KV writes!). -/
+theorem mtp_b1_presync_preserves_kv_alignment
+    (basePos mainPos lastDrafted maxSeq : Nat) :
+    (mtpB1PreSyncRequired basePos mainPos lastDrafted maxSeq = true →
+      mtpKvAligned (basePos + 1) (mainPos + 1) = true) ∧
+    (0 < lastDrafted →
+      mtpB1PreSyncRequired basePos mainPos lastDrafted maxSeq = false) := by
+  constructor
+  · intro hpre
+    unfold mtpB1PreSyncRequired mtpKvAligned at *
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hpre ⊢
+    rcases hpre with ⟨⟨⟨hm, ha⟩, _hd⟩, _hs⟩
+    exact ⟨by omega, by omega⟩
+  · intro hdr
+    unfold mtpB1PreSyncRequired
+    have hne : decide (lastDrafted = 0) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    simp [hne]
+
+/-- Pure Linear-Chain PLE Read-Only GDN admission (`jacobi-ro-gdn-linear-ple-admissible?`). -/
+def roGdnLinearPleAdmissible (hasRec : Bool) (effN : Nat) (hasPle isTree : Bool) : Bool :=
+  hasRec && decide (1 < effN) && decide (effN ≤ 8) && (!hasPle || !isTree)
+
+/-- Theorem 25 (`ro_gdn_linear_ple_split_ind_sound`):
+    1. Linear speculative chains (`isTree = false`, `2 ≤ effN ≤ 8`) on recurrent PLE models
+       (`hasRec = true, hasPle = true`, e.g. Qwen4-35B-A3B) are admitted to zero-mutation
+       read-only GDN (`gdn-ro = 1`), unlocking Over-RAM 1-CB Split-Indirect `B = 2..8`.
+    2. Branching trees (`isTree = true`) on PLE models (`hasPle = true`) remain strictly forbidden. -/
+theorem ro_gdn_linear_ple_split_ind_sound (effN : Nat) :
+    ((2 ≤ effN ∧ effN ≤ 8) → roGdnLinearPleAdmissible true effN true false = true) ∧
+    (roGdnLinearPleAdmissible true effN true true = false) := by
+  constructor
+  · intro ⟨hlo, hhi⟩
+    simp [roGdnLinearPleAdmissible]
+    omega
+  · unfold roGdnLinearPleAdmissible
+    simp
+
+/-- Pure MTP ROI observation guard (`tree-grammar-driver.ss` L1135):
+    charges the MTP ROI gate iff `draftSrcIsMtp = true` AND `effVn > 1`. -/
+def mtpRoiShouldObserve (draftSrcIsMtp : Bool) (effVn : Nat) : Bool :=
+  draftSrcIsMtp && decide (1 < effVn)
+
+/-- Theorem 26 (`mtp_empty_draft_zero_roi_poison`):
+    Whenever MTP produces 0 draft tokens (`effVn ≤ 1`), `mtpRoiShouldObserve = false`,
+    guaranteeing empty drafts never poison the MTP ROI gate into false cooldown. -/
+theorem mtp_empty_draft_zero_roi_poison (draftSrcIsMtp : Bool) (effVn : Nat) (h : effVn ≤ 1) :
+    mtpRoiShouldObserve draftSrcIsMtp effVn = false := by
+  unfold mtpRoiShouldObserve
+  have hf : decide (1 < effVn) = false := by
+    simp only [decide_eq_false_iff_not]; omega
+  simp [hf]
+
 end Kontinuum.SchemeParallelPillars

@@ -76,6 +76,8 @@
   jacobi-planner-roi-snapshot
   jacobi-planner-reset!
   jacobi-planner-attach-sub-ms-slot!
+  jacobi-planner-set-b1-presync-fn!
+  jacobi-planner-sync-b1-pre!
   jacobi-planner-telemetry-snapshot
   DisjointJacobiLookaheadEngine.)
 
@@ -473,6 +475,7 @@
    (last-wave-had-j?      : :boolean)
    (pool                  : jacobi-ngram-pool)
    (sub-ms-slot-box       : :t)
+   (b1-presync-box        : :t)
    (scratch-j-toks        : :s32vector)
    (state-gen-ab          : :t))
   transparent: #t
@@ -503,6 +506,7 @@
       1.0 1.0 #f #f
       (make-jacobi-ngram-pool-empty pool-capacity)
       (make-atomic-box slot)
+      (make-atomic-box #f)
       (make-s32vector 16 0)
       (make-atomic-fxbox 0))))
 
@@ -512,6 +516,18 @@
       (atomic-box-set! (jacobi-lookahead-planner-sub-ms-slot-box planner) slot-opt (memory-order release))
       #t)
     #f))
+
+(def (jacobi-planner-set-b1-presync-fn! (planner : jacobi-lookahead-planner) fn-opt) => :boolean
+  (if (or (not fn-opt) (procedure? fn-opt))
+    (begin
+      (atomic-box-set! (jacobi-lookahead-planner-b1-presync-box planner) fn-opt (memory-order release))
+      #t)
+    #f))
+
+(def (jacobi-planner-sync-b1-pre! (planner : jacobi-lookahead-planner) (cur-tok : :fixnum)) => :void
+  (let ((fn (atomic-box-ref (jacobi-lookahead-planner-b1-presync-box planner) (memory-order acquire))))
+    (when (procedure? fn) (fn cur-tok)))
+  (void))
 
 (def (jacobi-planner-reset! (planner : jacobi-lookahead-planner)
                             (initial-budget : :fixnum := 2))

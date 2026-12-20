@@ -510,7 +510,7 @@
                 (set! ts.stable-core-promotions (fx+ ts.stable-core-promotions promos))
                 (when (fx> (string-length sediment-path) 0)
                   (let ((mdig (if (= model-digest 0)
-                                (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv))
+                                (expert-model-identity-digest (pre-wired-expert-slab-driver-gguf-path drv))
                                 model-digest))
                         (base-l (let lp ((li 0) (acc '()))
                                   (if (fx>= li nl) (reverse acc)
@@ -639,7 +639,7 @@
 
 ;; 4. Temporal-Decay Pruning, Cross-Session Sediment, Rectification & Cert Budget
 (def (%model-digest-or-default (drv : pre-wired-expert-slab-driver) (model-digest : :integer)) => :integer
-  (if (= model-digest 0) (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path drv)) model-digest))
+  (if (= model-digest 0) (expert-model-identity-digest (pre-wired-expert-slab-driver-gguf-path drv)) model-digest))
 
 (def (topic-lifecycle-prune-stale-entries! prog) => :fixnum
   (let ((st (topic-lifecycle-for-prog prog)))

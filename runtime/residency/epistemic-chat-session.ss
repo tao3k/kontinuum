@@ -277,11 +277,10 @@
                              (df (dflash-engine-create g block-size: df-blk max-frspec-k: df-kfr frspec-ids-opt: df-ids)))
                         (and df (dflash-engine-load-safetensors! df df-pth)
                              (begin (dflash-engine-install-tap-hook! df tenc) df)))))
-         (eff-sl (or sub-ms-slot
-                     (and (not keg3-path) (not dflash) (make-mtp-sub-ms-draft-slot sess))))
-         (jdrv   (create-jacobi-device-driver g tenc max-j: 0 init-budget: 0
-                                             pruner-opt: prn sub-ms-slot: eff-sl
-                                             quotient-opt: qsess))
+         (eff-sl (or sub-ms-slot (and (not keg3-path) (not dflash) (make-mtp-sub-ms-draft-slot sess))))
+         (jdrv   (create-jacobi-device-driver g tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: eff-sl quotient-opt: qsess))
+         (_bp    (when (and eff-sl (not sub-ms-slot) (not keg3-path) (not dflash))
+                   (jacobi-device-set-b1-presync-fn! jdrv (lambda (tk) (model-session-mtp-sync-b1-pre! sess tk)))))
          (tjb    (cond
                    ((trace-jit-wave-bridge? trace-jit-opt)
                     (when qsess (trace-jit-bridge-set-quotient! (:- trace-jit-opt trace-jit-wave-bridge) qsess))

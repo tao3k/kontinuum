@@ -74,6 +74,8 @@
   pruner-full-vocab-overflow-fast-reject?
   jacobi-device-reset-mtp-roi-gate!
   jacobi-device-begin-turn-mtp-roi-gate!
+  jacobi-device-set-b1-presync-fn!
+  jacobi-ro-gdn-linear-ple-admissible?
   jacobi-device-driver-stats
   JacobiDeviceDriver.)
 
@@ -477,6 +479,21 @@
     (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem))
   (void))
 
+(def (jacobi-device-set-b1-presync-fn! (drv : jacobi-device-driver) fn-opt) => :boolean
+  (jacobi-planner-set-b1-presync-fn! (jacobi-device-driver-planner drv) fn-opt))
+
+;; Pure Lean-bound Linear-Chain PLE Read-Only GDN Admission (`ro_gdn_linear_ple_split_ind_sound`):
+;; Admits zero-mutation read-only GDN (`save-rec = 2`, `gdn-ro = 1`) on `2 <= B <= 8` linear
+;; speculative chains (`not is-tree?`) even when `has-ple? = #t` (unlocking 1-CB Split-Indirect
+;; on Qwen4-35B-A3B while strictly forbidding branching trees on dilated-conv PLE models!).
+(def (jacobi-ro-gdn-linear-ple-admissible?
+       (has-rec? : :boolean) (eff-n : :fixnum)
+       (has-ple? : :boolean) (is-tree? : :boolean)) => :boolean
+  (and has-rec?
+       (fx> eff-n 1)
+       (fx<= eff-n 8)
+       (or (not has-ple?) (not is-tree?))))
+
 (def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-admit? d.mtp-roi-gate d.b1-cal?)))
@@ -824,10 +841,11 @@
                  (is-tree? (fx= (u8vector-ref plan-u8 1024) 1))
                  ;; Linear chains (`not is-tree?`) run in inline-snapshot write mode (`save-rec=1`)
                  ;; so 100% full-accept waves commit in `0.00 ms` with ZERO replay CB!
-                 ;; Both branching trees (`gdn-ro=2`) and linear speculative chains (`gdn-ro=1`)
+                 ;; Both branching trees (`gdn-ro=2`, non-PLE) and linear speculative chains
+                 ;; (`gdn-ro=1`, including PLE models via `has-ple-snap?` + 1-CB commit replay!)
                  ;; use zero-mutation read-only GDN (`save-rec=2`), unlocking Over-RAM 1-CB
-                 ;; Split-Indirect (`RecurrentLinearReadonlySplitIndSafety.lean`).
-                 (ro-gdn?  (and d.has-rec? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
+                 ;; Split-Indirect (`ro_gdn_linear_ple_split_ind_sound`).
+                 (ro-gdn?  (jacobi-ro-gdn-linear-ple-admissible? d.has-rec? eff-n d.has-ple? is-tree?))
                  (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
                                  (ro-gdn? 2)
                                  (else 1))))

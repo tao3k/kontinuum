@@ -329,7 +329,7 @@
         (let* ((pool (:- (pre-wired-expert-slab-driver-pool r.drv) pre-wired-pool-state))
                (cap  (pre-wired-pool-state-cap-per-layer pool))
                (mdig (if (= model-digest 0)
-                       (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path r.drv))
+                       (expert-model-identity-digest (pre-wired-expert-slab-driver-gguf-path r.drv))
                        model-digest))
                (part (nd11-resolve-base-partition base-profile cap))
                (bcap (nd11-base-partition-base-core-cap part))
@@ -448,7 +448,7 @@
       #f
       (using (r rel :- lineage-expert-reloader)
         (let* ((th   (expert-fnv64-string tenant-domain))
-               (mdig (if (= model-digest 0) (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path r.drv)) model-digest))
+               (mdig (if (= model-digest 0) (expert-model-identity-digest (pre-wired-expert-slab-driver-gguf-path r.drv)) model-digest))
                (pay  '()))
           (hash-for-each
             (lambda (_k ent)
@@ -474,7 +474,7 @@
       0
       (using (r rel :- lineage-expert-reloader)
         (let* ((th   (expert-fnv64-string tenant-domain))
-               (mdig (if (= model-digest 0) (expert-fnv64-string (pre-wired-expert-slab-driver-gguf-path r.drv)) model-digest)))
+               (mdig (if (= model-digest 0) (expert-model-identity-digest (pre-wired-expert-slab-driver-gguf-path r.drv)) model-digest)))
           (let-values (((ok? pay) (expert-sediment-load path mdig r.n-layers r.n-experts #f th corpus-epoch active-branch)))
             (if (not ok?) 0
               (let ((loaded 0))

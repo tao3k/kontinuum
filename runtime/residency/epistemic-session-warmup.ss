@@ -30,11 +30,18 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-wave-epoch
+                 pre-wired-expert-slab-driver-pool pre-wired-expert-slab-driver-staging
+                 pre-wired-expert-slab-driver-layers pre-wired-expert-slab-driver-wave-epoch
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-shared-chunk-mode?
                  pre-wired-expert-slab-driver-quiescent-promote!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
+                 pre-wired-transient-staging? pre-wired-transient-layer-live-hot)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+                 expert-extract-top-candidates expert-fill-free-dynamic-layers!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
+                 topic-lifecycle-export-sediment-records)
         (only-in :tao3k/kontinuum/runtime/config/cli-bridge
                  active-headroom-bkl-single-cb-min-cap-pct)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
@@ -47,6 +54,8 @@
                  pre-wired-pool-state pre-wired-pool-state? pre-wired-pool-complete-epoch!
                  pre-wired-pool-state-cap-per-layer pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
+                 lineage-expert-reloader? lineage-expert-reloader-for-prog
+                 lineage-expert-reloader-base-core-cap
                  lineage-expert-reloader-remove-overlay!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree)
@@ -60,6 +69,7 @@
   epistemic-mtp-roi-admissible-with-split-ind?
   epistemic-session-mtp-roi-admissible?
   epistemic-session-quiescent-promote-turn-end!
+  epistemic-session-premount-hydrated-topic-slots!
   EpistemicSessionWarmup.)
 
 (def +epistemic-warmup-pow2-batches+ '(1 2 4 8 16 32))
@@ -241,6 +251,61 @@
         (if (wave-gov-quiescent-promote-admissible? #t swp prs)
           (pre-wired-expert-slab-driver-quiescent-promote! pdrv max-per-layer)
           0)))))
+
+;; Pre-mount top-ranked hydrated `nd13` topic-sediment experts into FREE dynamic
+;; Tier-1 slots `[bcap .. cap - 1]` during Over-RAM silence-warm (`0` evictions,
+;; reserves `>= 16` dynamic slots per layer for Turn-1 lazy expansion, and lifts
+;; `hot0 >= 34%` so Split-Ind `1-CB` + native `B = 2` MTP activate on Turn 1 Wave 1!).
+(def (epistemic-session-premount-hydrated-topic-slots!
+       prog (max-per-layer : :fixnum := 52)) => :fixnum
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (if (or (not (pre-wired-expert-slab-driver? pdrv))
+            (pre-wired-expert-slab-driver-inram-strided? pdrv)
+            (fx<= max-per-layer 0))
+      0
+      (let* ((pool (pre-wired-expert-slab-driver-pool pdrv))
+             (stg  (pre-wired-expert-slab-driver-staging pdrv))
+             (lays (pre-wired-expert-slab-driver-layers pdrv))
+             (rel  (lineage-expert-reloader-for-prog prog))
+             (nl   (if (vector? lays) (vector-length lays) 0))
+             (cap  (if (pre-wired-pool-state? pool) (pre-wired-pool-state-cap-per-layer pool) 0))
+             (E    (if (pre-wired-pool-state? pool) (pre-wired-pool-state-n-experts pool) 0))
+             (bcap (if (lineage-expert-reloader? rel) (lineage-expert-reloader-base-core-cap rel) (fxquotient cap 2)))
+             (hot0 (if (pre-wired-transient-staging? stg) (pre-wired-transient-layer-live-hot stg 0) 0))
+             (recs (if (and (fx> nl 0) (fx> E 0) (fx> cap 16))
+                     (topic-lifecycle-export-sediment-records prog)
+                     '()))
+             ;; Target `>= 34%` of `E` resident while keeping `>= 16` free dynamic slots per layer.
+             (tgt  (fxmin (fxmax 0 (fx- cap 16))
+                          (fxmax hot0 (fxquotient (fx+ (fx* E 34) 99) 100))))
+             (want (fxmin max-per-layer (fxmax 0 (fx- tgt hot0)))))
+        (if (or (null? recs) (fx<= want 0))
+          0
+          (let ((sv-vec (make-vector nl #f))
+                (lvec   (make-vector nl '())))
+            (do ((li 0 (fx+ li 1))) ((fx>= li nl))
+              (vector-set! sv-vec li (make-s32vector E 0)))
+            (for-each
+              (lambda (rec)
+                (when (and (list? rec) (fx>= (length rec) 8))
+                  (let ((lscores (list-ref rec 7)))
+                    (when (vector? lscores)
+                      (let ((lim (fxmin nl (vector-length lscores))))
+                        (do ((li 0 (fx+ li 1))) ((fx>= li lim))
+                          (let ((src (vector-ref lscores li))
+                                (dst (:- (vector-ref sv-vec li) :s32vector)))
+                            (when (s32vector? src)
+                              (let ((en (fxmin E (s32vector-length src))))
+                                (do ((e 0 (fx+ e 1))) ((fx>= e en))
+                                  (let ((v (s32vector-ref src e)))
+                                    (when (fx> v 0)
+                                      (s32vector-set! dst e (fx+ (s32vector-ref dst e) v))))))))))))))
+              recs)
+            (do ((li 0 (fx+ li 1))) ((fx>= li nl))
+              (vector-set! lvec li
+                (map car (expert-extract-top-candidates
+                           (:- (vector-ref sv-vec li) :s32vector) E 1 (fxmin E (fx+ want 16))))))
+            (expert-fill-free-dynamic-layers! pdrv nl E bcap lvec want)))))))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])
   feature-name:        'residency-pow2-gpu-session-warmup

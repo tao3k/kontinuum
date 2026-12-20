@@ -840,6 +840,9 @@
               (begin
                 (pb-session-flush! s)
                 (%pb-upload-r1-shortlist! s prog n-cl-direct)
+                (let ((p-r1 (jacobi-device-driver-planner d)))
+                  (when (and (jacobi-lookahead-planner-sub-ms-slot-opt p-r1) (not (jacobi-device-mtp-in-cooldown? d)))
+                    (jacobi-planner-sync-b1-pre! p-r1 cur-tok)))
                 (let* ((seed s.step-seed)
                        (rc   (dynamic-wind
                                (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl-direct))
@@ -1064,6 +1067,8 @@
                           (moe-certified-sparse-driver-supported? s.moe-sparse-opt))
                      (when (and s.cegar-opt (cegar-exit-has-pending-tail? s.cegar-opt))
                        (pb-session-flush! s))
+                     (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
+                       (jacobi-planner-sync-b1-pre! planner cur-tok))
                      (let* ((seed s.step-seed)
                             (rc   (moe-sparse-exec-step! s.moe-sparse-opt cur-tok 0.0 seed s.meta4)))
                        (set! s.step-seed (fx+ seed 1))
@@ -1088,6 +1093,8 @@
                     ;; (`pruner_roi_gate_rejects_slower_pruner_on_pure_b1`).
                     (pure-b1?
                      (pb-session-flush! s)
+                     (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
+                       (jacobi-planner-sync-b1-pre! planner cur-tok))
                      (let* ((seed   s.step-seed)
                             (tm0    (graph-tape-encoder-cache-misses tenc))
                             (b1-prn (jacobi-device-pruner-for-b1 d tenc))
@@ -1112,6 +1119,8 @@
                                        ((and has-m? (not hot?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
                                        (else wave-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
+                            (_b1p    (when (and (fx= eff-vn 1) slot (not (jacobi-device-mtp-in-cooldown? d)))
+                                       (jacobi-planner-sync-b1-pre! planner cur-tok)))
                             (tm0     (graph-tape-encoder-cache-misses tenc))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
@@ -1136,7 +1145,7 @@
                                   ;; trigger multi-chunk fallback (`cold-tape? = #t`, 270-369ms/wave);
                                   ;; never blind MTP/Suffix ROI gates to their own recurring miss tax!
                                   (roi-cold?  (and cold-tape? (not (and has-m? has-r?)))))
-                              (when (eq? draft-src 'mtp)
+                              (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))
                                 (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
                                   (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)
                                   (when (and has-m? (not was-cd?) (jacobi-device-mtp-in-cooldown? d))

@@ -47,6 +47,7 @@
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
   mtp-kv-aligned?
+  mtp-b1-presync-required?
   mtp-batched-cb-count
   resolve-decoupled-mtp-sidecar-path
   resolve-mtp-source-kind
@@ -81,6 +82,16 @@
 ;; MTP `blk.N` KV cache is aligned with `main-g` IFF `main-pos >= 1` and `base-pos + 1 == main-pos`.
 (def (mtp-kv-aligned? (mtp-base-pos : :fixnum) (main-pos : :fixnum)) => :boolean
   (and (fx>= main-pos 1) (fx= (fx+ mtp-base-pos 1) main-pos)))
+
+;; Pure Lean-bound Non-MTP `B = 1` Pre-Sync Admission (`mtp_b1_presync_preserves_kv_alignment`):
+;; Before a non-MTP `B = 1` target wave (`last-drafted == 0`, e.g. Wave 0) overwrites
+;; `main-b-h4[0]`, a single `run_lm = 0` `blk.N` KV step advances `base-pos -> base-pos + 1`
+;; iff `base-pos + 1 == main-pos`, preserving zero-hole inductive alignment into Wave 1+!
+(def (mtp-b1-presync-required? (base-pos : :fixnum) (main-pos : :fixnum)
+                               (last-drafted : :fixnum) (max-seq : :fixnum)) => :boolean
+  (and (mtp-kv-aligned? base-pos main-pos)
+       (fx= last-drafted 0)
+       (fx< (fx+ base-pos 2) max-seq)))
 
 (def +mtp-batched-chunk-cap+ 64)
 
@@ -411,7 +422,28 @@
                                     (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))))
                             (lp (+ off cb))))))))
                 (when (>= final-lslot 0)
-                  (atomic-box-set! last-slot-box final-lslot))))))))))))
+                  (atomic-box-set! last-slot-box final-lslot)))
+              ;; 6. sync-b1-pre-fn: (cur-tok) -> advance `blk.N` KV by 1 (`run_lm = 0`) BEFORE
+              ;;    a non-MTP `B = 1` target step overwrites `main-b-h4[last-slot]` (`base-pos + 1 == main-pos`!).
+              (lambda (cur-tok)
+                (let* ((bp (atomic-box-ref base-pos-box))
+                       (mp (gpu-prog-pos main-g))
+                       (dr (atomic-box-ref last-drafted-box))
+                       (ls (atomic-box-ref last-slot-box)))
+                  (when (mtp-b1-presync-required? bp mp dr max-seq-len)
+                    (s32vector-set! tok1-s32 0 cur-tok)
+                    (gpu-prog-set-pos! mg bp)
+                    (mg-copy-buf! main-g main-b-h4 (* ls CH-bytes) mg b-h4-in 0 CH-bytes)
+                    (let* ((rc0 (gpu-prog-begin-wave! mg tok1-s32 1 0 #f))
+                           (tkt (if (= rc0 0) (graph-tape-submit-range! mg-tenc 0 mg-nops 1 bp 0 (*mtp-draft-topk*)) -1))
+                           (rc1 (if (>= tkt 0) (gpu-prog-wait-ticket! mg tkt) -1))
+                           (_rl (gpu-prog-release-tickets! mg))
+                           (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
+                      (when (= rc2 0)
+                        (let ((np (min (- max-seq-len 2) (+ bp 1))))
+                          (atomic-box-set! base-pos-box np)
+                          (when sl-st
+                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))))))))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))

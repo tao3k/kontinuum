@@ -32,6 +32,8 @@
 
 (export
   expert-fnv64-string
+  expert-model-identity-digest
+  expert-sediment-file-admissible?
   expert-overlay-loader-fault-count
   expert-extract-top-candidates
   expert-find-free-t1-slot
@@ -51,37 +53,36 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def +expert-overlay-loader-faults+ (make-atomic-fxbox 0))
-(def (expert-overlay-loader-fault-count) => :fixnum
-  (atomic-fxbox-ref +expert-overlay-loader-faults+ (memory-order acquire)))
+(def (expert-overlay-loader-fault-count) => :fixnum (atomic-fxbox-ref +expert-overlay-loader-faults+ (memory-order acquire)))
 (def (%record-sediment-fault! (label : :string) e) => :void
   (atomic-fxbox-fetch-add! +expert-overlay-loader-faults+ 1 (memory-order acquire-release))
   (display (string-append "[expert-overlay-loader] " label " fault: ") (host-console-error-port))
-  (display-exception e (host-console-error-port))
-  (void))
+  (display-exception e (host-console-error-port)) (void))
 
 ;; Deterministic FNV-1a 64-bit string hash for tenant & model-digest isolation.
 (def (expert-fnv64-string (s : :string)) => :integer
-  (let* ((bv (string->utf8 s))
-         (n  (u8vector-length bv)))
+  (let* ((bv (string->utf8 s)) (n (u8vector-length bv)))
     (let lp ((i 0) (h #xcbf29ce484222325))
-      (if (fx>= i n)
-        h
-        (lp (fx+ i 1)
-            (bitwise-and (* (bitwise-xor h (u8vector-ref bv i)) #x100000001b3)
-                         #xffffffffffffffff))))))
+      (if (fx>= i n) h (lp (fx+ i 1) (bitwise-and (* (bitwise-xor h (u8vector-ref bv i)) #x100000001b3) #xffffffffffffffff))))))
 
-(def (expert-extract-top-candidates (scores : :s32vector) (E : :fixnum)
-                                    (min-score : :fixnum) (limit : :fixnum)) => :list
+;; Worktree-invariant canonical model identity digest (`worktree_invariant_model_digest_sound`):
+;; hashes `(basename(path), file-size)` via `HostStorageCap.` across worktrees & relative/abs paths.
+(def (expert-model-identity-digest (gguf-path : :string)) => :integer
+  (let* ((len (string-length gguf-path))
+         (sl  (let lp ((i (fx- len 1))) (cond ((fx< i 0) -1) ((char=? (string-ref gguf-path i) #\/) i) (else (lp (fx- i 1))))))
+         (base (if (fx>= sl 0) (substring gguf-path (fx+ sl 1) len) gguf-path))
+         (sz   (with-catch (lambda (_) 0) (lambda () (let ((v (host-storage-file-size gguf-path))) (if (integer? v) v 0))))))
+    (expert-fnv64-string (if (> sz 0) (string-append base ":" (number->string sz)) base))))
+
+(def (expert-sediment-file-admissible? (path : :string) (req-mdig : :integer) (nl : :fixnum) (ne : :fixnum) (base? : :boolean)) => :boolean
+  (let-values (((ok? _pay) (expert-sediment-load path req-mdig nl ne base? 0 0 0))) ok?))
+
+(def (expert-extract-top-candidates (scores : :s32vector) (E : :fixnum) (min-score : :fixnum) (limit : :fixnum)) => :list
   (let ((pairs '()))
     (do ((e 0 (fx+ e 1))) ((fx>= e E))
-      (let ((sc (s32vector-ref scores e)))
-        (when (fx>= sc min-score)
-          (set! pairs (cons (cons e sc) pairs)))))
-    (let ((sorted (pre-wired-transient-sort-freq-desc pairs)))
-      (let lp ((xs sorted) (k 0) (acc '()))
-        (if (or (null? xs) (fx>= k limit))
-          (reverse acc)
-          (lp (cdr xs) (fx+ k 1) (cons (car xs) acc)))))))
+      (let ((sc (s32vector-ref scores e))) (when (fx>= sc min-score) (set! pairs (cons (cons e sc) pairs)))))
+    (let lp ((xs (pre-wired-transient-sort-freq-desc pairs)) (k 0) (acc '()))
+      (if (or (null? xs) (fx>= k limit)) (reverse acc) (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))
 
 ;; Prefer empty dynamic slots `[start .. cap - 1]` first; only when none remain,
 ;; reclaim strictly unoccupied (`eid < 0`) Base-Core slots `[0 .. start - 1]` (`0` evictions!).

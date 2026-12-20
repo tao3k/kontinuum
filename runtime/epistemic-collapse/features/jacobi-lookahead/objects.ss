@@ -73,6 +73,8 @@
       (roi-snapshot := jacobi-planner-roi-snapshot)
       (reset-planner! := jacobi-planner-reset!)
       (attach-sub-ms-slot! := jacobi-planner-attach-sub-ms-slot!)
+      (set-b1-presync-fn! := jacobi-planner-set-b1-presync-fn!)
+      (device-set-b1-presync-fn! := jacobi-device-set-b1-presync-fn!)
       (telemetry-snapshot := jacobi-planner-telemetry-snapshot)
       (jacobi-device-driver := JacobiDeviceDriver.)
       (create-device-driver := create-jacobi-device-driver)

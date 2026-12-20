@@ -56,7 +56,7 @@
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-encode-text
-                 model-session-mtp-draft-fn model-session-mtp-advance!)
+                 model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-sync-b1-pre!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
@@ -289,11 +289,10 @@
         hit)
       (let* ((prn  ((.@ jl ensure-q6k-pruner!) prog))
              (mtp  (%make-live-mtp-slot rt-opt prog))
-             (jdrv ((.@ jl create-device-driver)
-                    prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
+             (jdrv ((.@ jl create-device-driver) prog tenc max-j: 0 init-budget: 0 pruner-opt: prn sub-ms-slot: mtp))
+             (_bp  (when (and rt-opt mtp) ((.@ jl device-set-b1-presync-fn!) jdrv (lambda (tk) (model-session-mtp-sync-b1-pre! rt-opt tk)))))
              (ecb  ((.@ jl create-context-bridge) prog pruner-opt: prn))
-             (ws   ((.@ jl create-epistemic-session)
-                    jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
+             (ws   ((.@ jl create-epistemic-session) jdrv trace-jit-opt: tjb-opt epistemic-ctx-opt: ecb)))
         (when ((.@ jl trace-jit?) tjb-opt)
           ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
           (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))

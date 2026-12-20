@@ -75,6 +75,10 @@
                  ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+                 expert-model-identity-digest expert-sediment-file-admissible?)
+        (only-in :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
+                 epistemic-session-premount-hydrated-topic-slots!)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  stream-cert-governance-config-caller-floor-rank
                  stream-cert-governance-config-span-guard-rank)
@@ -530,7 +534,15 @@
                                               (eprof (or (and mprof (model-profile-expert-residency-profile mprof)) ExpertBaseCorePolicy.))
                                               (sed-p (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf)))
                                               (top-p (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf)))
-                                              (sed-ex? (and (host-storage-file-exists? sed-p) #t))
+                                              (pool0 (pre-wired-expert-slab-driver-pool pdrv))
+                                              (lays0 (pre-wired-expert-slab-driver-layers pdrv))
+                                              (nl0   (if (vector? lays0) (vector-length lays0) 0))
+                                              (E0    (if (pre-wired-pool-state? pool0) (pre-wired-pool-state-n-experts pool0) 0))
+                                              ;; Check digest-admissibility (`sediment_admissible_breaks_double_deadlock`),
+                                              ;; never bare `file-exists?`, so stale legacy path-hash files recalibrate!
+                                              (sed-ex? (and (host-storage-file-exists? sed-p)
+                                                            (expert-sediment-file-admissible?
+                                                              sed-p (expert-model-identity-digest gguf) nl0 E0 #t)))
                                               (stg0  (pre-wired-expert-slab-driver-staging pdrv))
                                               (lh0   (if (pre-wired-transient-staging? stg0) (pre-wired-transient-layer-live-hot stg0 0) 0))
                                               (cal-n (%feat silence-warm overram-calib-tokens sed-ex? lh0
@@ -591,6 +603,7 @@
                                                                 (fx> qcap 0)
                                                                 (>= (full-rt-live-avail-ram-mb) qfloor)
                                                                 (wave-gov-quiescent-promote-admissible? #t 0 prs))
+                                                       (epistemic-session-premount-hydrated-topic-slots! prog qcap)
                                                        (pre-wired-expert-slab-driver-quiescent-promote! pdrv qcap))
                                                      (when (%should-yield?) (set! ph-yield? #t))))))
                                              (when (%feat silence-warm overram-fallback-prime-needed? sed-ex? cal-ran? ph-yield?)
