@@ -269,14 +269,20 @@
          (cf  (fl/ (exact->inexact cq) 65536.0)))
     (flmin w (fl+ 1.0 (fl* (fl- rel 1.0) cf)))))
 
+;; Laplace-smoothed marginal speculative gain calibration (`dflashMarginalDiffusionCalQ16`):
+;; `dflash-calibrated-diffusion-el` scales marginal speculative gain `(raw_el - 1)`;
+;; updating via `((real_acc - 1) + 0.25) / ((raw_el - 1) + 0.25)` eliminates the `+1`
+;; root-dilution attenuation bias (`(1 + d_r)/(1 + d_0) < (d_r + 0.25)/(d_0 + 0.25)`
+;; whenever Conditioning Reduces Entropy yields `d_r > d_0 > 0`) while strictly
+;; accelerating monotonic retreat toward `1.0x` (`65536`) when `real_acc <= raw_el`.
 (def (dflash-update-diffusion-cal-q16 (prev-q16 : :fixnum) (real-acc : :fixnum)
                                       (raw-el : :flonum)) => :fixnum
-  (let* ((pq  (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ prev-q16)))
-         (den (flmax 1.0 raw-el))
-         (num (exact->inexact (fxmax 1 real-acc)))
-         (obs (inexact->exact (round (fl* (fl/ num den) 65536.0))))
-         (oc  (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-cal-q16-max+ obs)))
-         (nxt (fxquotient (fx+ (fx* 3 pq) oc) 4)))
+  (let* ((pq   (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ prev-q16)))
+         (d-r  (flmax 0.0 (fl- (exact->inexact (fxmax 1 real-acc)) 1.0)))
+         (d-0  (flmax 0.0 (fl- (flmax 1.0 raw-el) 1.0)))
+         (obs  (inexact->exact (round (fl* (fl/ (fl+ d-r 0.25) (fl+ d-0 0.25)) 65536.0))))
+         (oc   (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-cal-q16-max+ obs)))
+         (nxt  (fxquotient (fx+ (fx* 3 pq) oc) 4)))
     (fxmax +dflash-cal-q16-min+ (fxmin +dflash-cal-q16-max+ nxt))))
 
 ;; Pure Certificate-Stratified `tau(certRank, B)` (`dflash_cert_stratified_tau_isolated`):

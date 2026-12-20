@@ -85,8 +85,13 @@
                 (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
                 (if (!= is_r (u 0))
                   ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
+           ;; Row-0 Multi-Expert Recurrent GDN Sanctity (`splitIndRowAdmitOk`):
+           ;; Committed Row 0 (`b == 0`) strictly enforces `k_admit = k_min` (`>= 2`),
+           ;; banning single-expert `k_admit = 1` (`2.0x` renormalization) recurrent GDN
+           ;; drift while preserving BOTH multi-expert (`res_k >= k_min`) Shannon mass
+           ;; admission paths (`bkl_mass` >= 60% mass, or `top1_res` + >= 2 experts).
            (decl uint fl_admit (?: (>= fl (u 52429)) fl (?: (>= fl (u 42598)) (?: (== b (u 0)) (u 39322) (shr fl (int 1))) (?: (== b (u 0)) (u 32768) (shr fl (int 1))))))
-           (decl uint k_admit  (?: (>= fl (u 52429)) k_min (?: (== b (u 0)) (?: (> k_min (u 1)) (- k_min (u 1)) (u 1)) (u 1))))
+           (decl uint k_admit  (?: (== b (u 0)) k_min (?: (>= fl (u 52429)) k_min (u 1))))
            (decl uint t1_ok    (?: (== b (u 0)) top1_res (u 1)))
            (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_min) (> tot_w (f 0.0))
                                         (>= (* res_w (f 65536.0)) (* tot_w (call float fl)))) (u 1) (u 0)))

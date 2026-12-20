@@ -48,6 +48,8 @@
   create-entropy-tree-governor
   entropy-governor-reset!
   entropy-governor-set-b1-bytes!
+  entropy-governor-next-t1-ms-ewma
+  entropy-governor-calibrate-t1!
   entropy-governor-tau-for-width
   entropy-governor-select-width
   entropy-governor-observe-silicon-entropy!
@@ -302,7 +304,9 @@
    ;; Live silicon Shannon entropy feedback (`Theorems IE-3a..3c`, appended at tail for ABI!)
    (live-h-valid?         : :boolean)
    (live-h-ewma           : :flonum)
-   (live-h-throttles      : :fixnum))
+   (live-h-throttles      : :fixnum)
+   ;; Count of clean live `B=1` silicon timing observations (preserved across turn resets!)
+   (t1-obs-count          : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-tree-governor)
@@ -326,7 +330,32 @@
     (if has-moe? 2.15 2.00)
     (if has-moe? 2.60 2.16)
     (if has-moe? 3.85 3.29)
-    0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0))
+    0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0 0))
+
+;; Pure Lean-bound zero-hardcode first-observation `t1-ms-ewma` calibration
+;; (`entropyGovernorNextT1MsEwma`):
+;;   - `obs-count == 0`: snap `100%` to the first live warm silicon `B=1` timing,
+;;     eliminating hardcoded prior lock-in across arbitrary hardware & models.
+;;   - `obs-count == 1`: fast `0.50 / 0.50` steady-state settle (ignoring `> 3x` spikes).
+;;   - `obs-count >= 2`: smooth `0.80 / 0.20` tracking (ignoring `> 3x` spikes).
+(def (entropy-governor-next-t1-ms-ewma
+       (prev-t1 : :flonum)
+       (wms : :flonum)
+       (obs-count : :fixnum)) => :flonum
+  (let ((w (flmax 0.5 (if (flfinite? wms) wms 1.0)))
+        (p (flmax 0.5 (if (flfinite? prev-t1) prev-t1 1.0))))
+    (cond
+      ((fx<= obs-count 0) w)
+      ((fl> w (fl* 3.0 p)) p)
+      ((fx= obs-count 1) (fl+ (fl* 0.50 p) (fl* 0.50 w)))
+      (else (fl+ (fl* 0.80 p) (fl* 0.20 w))))))
+
+(def (entropy-governor-calibrate-t1! (gov : entropy-tree-governor) (wms : :flonum)) => :void
+  (when (and (flfinite? wms) (fl> wms 0.5))
+    (using (g gov :- entropy-tree-governor)
+      (set! g.t1-ms-ewma (entropy-governor-next-t1-ms-ewma g.t1-ms-ewma wms g.t1-obs-count))
+      (set! g.t1-obs-count (fx+ g.t1-obs-count 1))))
+  (void))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void
   (using (g gov :- entropy-tree-governor)
@@ -503,7 +532,9 @@
       ;; Update EWMA latency ratios `tau(B)` from live GPU waves (skip 0-DRAM R1 lazy waves)
       (when (fl> wby 0.0)
         (if (fx<= B 1)
-          (set! g.t1-ms-ewma (fl+ (fl* 0.80 g.t1-ms-ewma) (fl* 0.20 wms)))
+          (begin
+            (set! g.t1-ms-ewma (entropy-governor-next-t1-ms-ewma g.t1-ms-ewma wms g.t1-obs-count))
+            (set! g.t1-obs-count (fx+ g.t1-obs-count 1)))
           (let ((r (%clamp-fl (fl/ wms (flmax 1.0 g.t1-ms-ewma)) 0.85 6.0)))
             (cond
               ((fx<= B 2) (set! g.tau-b2 (fl+ (fl* 0.80 g.tau-b2) (fl* 0.20 r))))

@@ -37,6 +37,8 @@
                  wave-gov-residency-invariant-collapse-cert-rank
                  wave-gov-warm-hotcore-calibration-admissible?
                  wave-gov-quiescent-promote-admissible?)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-tree-governor? entropy-governor-calibrate-t1!)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  slab-pool-warm-stage-amx?)
@@ -466,6 +468,15 @@
                                                        (model-session-prefill-delta! rt ptoks pb))
                                                      (gpu-prog-sync-forced-span! prog tenc-w '#s32(4 10 11 12 13 14 15 16) 8 1)
                                                      (gpu-prog-run-step! prog tenc-w 4 0.0 0 (make-u32vector 4 0) #f)
+                                                     ;; Steady-state pass-2 `B=1` silicon calibration (eliminates hardcoded
+                                                     ;; `t1-ms-ewma` prior lock-in before Turn 1 Wave 0!).
+                                                     (let* ((tb0 (full-rt-slot-now-us))
+                                                            (rc2 (gpu-prog-run-step! prog tenc-w 4 0.0 1 (make-u32vector 4 0) #f))
+                                                            (tb1 (full-rt-slot-now-us))
+                                                            (eg  (full-rt-wave-session-entropy-gov prog)))
+                                                       (when (and (fx= rc2 0) (entropy-tree-governor? eg))
+                                                         (entropy-governor-calibrate-t1!
+                                                           eg (fl/ (exact->inexact (max 1 (- tb1 tb0))) 1000.0))))
                                                      (let ((mf (model-session-mtp-draft-fn rt)))
                                                        (when mf (model-session-mtp-prefill-chunk! rt '#s32(10) 1 0 0) (mf 10 1))))
                                                    (lambda ()
