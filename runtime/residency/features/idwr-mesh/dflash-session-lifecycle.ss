@@ -1,0 +1,209 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/idwr-mesh/dflash-session-lifecycle
+;;;
+;;; Decoupled Per-Program DFlash Checkpoint Lifecycle, Multilingual FR-Spec
+;;; Shortlist Builder, & Prefill/Warmup Synchronization for `idwr-mesh`.
+;;;
+;;; Composes strictly through canonical `FullRtWorkerFeatures. jacobi-lookahead`
+;;; (ZERO flat `dflash-block-drafter` or `dflash-config-and-taps` imports!).
+
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .@ object?)
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile
+                 model-profile-shortlist-ratios)
+        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
+                 current-epistemic-collapse-think-oopp-spec)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+                 host-storage-file-exists?)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
+                 emmu-shortlist-build-ranked-core)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
+                 tok-decode-piece-into-u8!)
+        (only-in :tao3k/kontinuum/models/mtl-graph/dsl
+                 model-session-ranked-shortlist-core
+                 model-session-vocab-size
+                 model-session-eos-ids)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
+                 gpu-prog-pos)
+        "./full-rt-feature-assembly.ss")
+
+(export
+  full-rt-resolve-profile-obj
+  full-rt-dflash-cache-ref
+  full-rt-dflash-cache-delete!
+  full-rt-wave-session-ensure-dflash!
+  full-rt-wave-session-dflash-post-chunk-hook
+  full-rt-wave-session-dflash-post-chunk-window
+  full-rt-wave-session-sync-dflash-prefill!
+  full-rt-wave-session-dflash-stats
+  full-rt-wave-session-dflash-active?
+  full-rt-wave-session-warm-prime-dflash!
+  full-rt-wave-session-reset-dflash!
+  full-rt-wave-session-rollback-dflash!
+  full-rt-wave-session-reset-dflash-telemetry!)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (full-rt-dflash-cache-ref prog)
+  (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
+
+(def (full-rt-dflash-cache-delete! prog) => :void
+  (when prog (concurrent-table-delete! +full-rt-dflash-cache+ prog))
+  (void))
+
+(def (full-rt-resolve-profile-obj profile-id-opt)
+  (cond
+    ((object? profile-id-opt) profile-id-opt)
+    ((symbol? profile-id-opt) (resolve-model-profile profile-id-opt))
+    ((and (string? profile-id-opt) (fx> (string-length profile-id-opt) 0))
+     (resolve-model-profile (string->symbol profile-id-opt)))
+    (else #f)))
+
+;; Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
+;; ASCII/punctuation + ASCII/code + CJK + EOS) once at DFlash load time.
+(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum) (cjk-r : :real := 0.36) (asc-r : :real := 0.58))
+  (if (or (not (vector? rt-opt)) (fx< (vector-length rt-opt) 7) (fx<= kfr 0))
+    #f
+    (let ((v   (:- (model-session-vocab-size rt-opt) :fixnum))
+          (tok (vector-ref rt-opt 3))
+          (cln (vector-ref rt-opt 6)))
+      (if (or (fx<= v kfr) (not tok))
+        #f
+        (let ((raw-tmp (make-u8vector 256 0)))
+          (emmu-shortlist-build-ranked-core
+            v kfr
+            (lambda (tid buf)
+              (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
+                (if (fx<= rlen 0)
+                  0
+                  (if (procedure? cln)
+                    (let-values (((cb cl) (cln raw-tmp rlen)))
+                      (let ((n (fxmin cl (u8vector-length buf))))
+                        (when (fx> n 0) (subu8vector-move! cb 0 n buf 0))
+                        n))
+                    (let ((n (fxmin rlen (u8vector-length buf))))
+                      (subu8vector-move! raw-tmp 0 n buf 0)
+                      n)))))
+            cjk-r asc-r (model-session-eos-ids rt-opt)))))))
+
+;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
+(def (full-rt-wave-session-ensure-dflash!
+       prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f) (ws-opt #f))
+  (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df?  (.@ jl dflash-engine?))
+         (cur  (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (cond
+      ((df? cur)
+       (when ws-opt
+         ((.@ jl dflash-set-governor!) cur ((.@ jl pb-entropy-gov) ws-opt))
+         ((.@ jl pb-attach-dflash!) ws-opt cur))
+       cur)
+      ((eq? cur 'unavailable) #f)
+      ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
+      (else
+       (let* ((pol    (.@ jl dflash-policy))
+              (df-sp  (current-epistemic-collapse-think-oopp-spec))
+              (df-blk (fxmax 4 (:- (.@ df-sp dflash-block-size) :fixnum)))
+              (df-kfr (fxmax (:- (.@ pol default-frspec-k) :fixnum)
+                             (:- (.@ df-sp dflash-frspec-k) :fixnum)))
+              (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
+              (ratios (model-profile-shortlist-ratios (full-rt-resolve-profile-obj profile-id-opt)))
+              (df-ids (and rt-opt (not fv?)
+                           (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
+                               (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
+              (egov   (and ws-opt ((.@ jl pb-entropy-gov) ws-opt)))
+              (df     ((.@ jl dflash-create) prog
+                        governor: egov
+                        block-size: df-blk
+                        max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
+                        max-frspec-k: df-kfr
+                        frspec-ids-opt: df-ids)))
+         (if (and (df? df)
+                  ((.@ jl dflash-load-safetensors!) df dflash-path-opt shortlist-u32: df-ids))
+           (begin
+             (when tenc ((.@ jl dflash-install-tap-hook!) df tenc))
+             (concurrent-table-set! +full-rt-dflash-cache+ prog df)
+             (when ws-opt ((.@ jl pb-attach-dflash!) ws-opt df))
+             df)
+           (begin
+             (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
+             #f)))))))
+
+;; Per-chunk OOPP/flat prefill hook grounding aligned trailing prompt chunks into DFlash KV.
+(def (full-rt-wave-session-dflash-post-chunk-hook prog)
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df)
+         (let ((on-ch! (.@ jl dflash-on-prefill-chunk!)))
+           (lambda (_p c0 cb tot)
+             (on-ch! df c0 cb tot)
+             (void))))))
+
+;; Trailing prompt window (`max-ctx - block-size`) required by DFlash post-chunk grounding.
+(def (full-rt-wave-session-dflash-post-chunk-window prog) => :fixnum
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (if (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+      (fxmax 64 (fx- ((.@ jl dflash-max-ctx) df) ((.@ jl dflash-block-size) df)))
+      0)))
+
+;; Dyadic prefill coherence: ground remaining prefill tail rows into DFlash KV.
+(def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+      (let ((pos (:- (gpu-prog-pos prog) :fixnum)))
+        (when (fx= pos 0)
+          ((.@ jl dflash-reset!) df))
+        (when (and (fx> saved-toks 0) (fx= pos saved-toks))
+          ((.@ jl dflash-rollback-ctx!) df saved-toks))
+        (when (fx> pos 0)
+          ((.@ jl dflash-sync-prefill-context!) df)))))
+  (void))
+
+(def (full-rt-wave-session-dflash-stats prog)
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-stats) df))))
+
+(def (full-rt-wave-session-dflash-active? prog) => :boolean
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df) #t)))
+
+(def (full-rt-wave-session-warm-prime-dflash! prog (anchor-tok : :fixnum := 4)) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
+      (let ((ot (make-s32vector 16 0))
+            (op (make-s32vector 16 0)))
+        ((.@ jl dflash-propose-tree!) df anchor-tok ot op ((.@ jl dflash-block-size) df) #t #t))))
+  (void))
+
+(def (full-rt-wave-session-reset-dflash! prog) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when ((.@ jl dflash-engine?) df)
+      ((.@ jl dflash-reset!) df)
+      ((.@ jl dflash-clear-telemetry!) df)))
+  (void))
+
+(def (full-rt-wave-session-rollback-dflash! prog (target-pos : :fixnum)) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when ((.@ jl dflash-engine?) df)
+      ((.@ jl dflash-rollback-ctx!) df target-pos)))
+  (void))
+
+(def (full-rt-wave-session-reset-dflash-telemetry! prog) => :void
+  (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
+         (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
+    (when ((.@ jl dflash-engine?) df)
+      ((.@ jl dflash-clear-telemetry!) df)))
+  (void))

@@ -22,6 +22,19 @@
                  epistemic-context-bridge-seed-prompt!
                  epistemic-context-bridge-seed-grounded-nodes!
                  epistemic-context-bridge-seed-focal-facts!)
+        (only-in "../../dflash-config-and-taps.ss"
+                 DFlashDrafterPolicy. stability-loop-evidence-sound?)
+        (only-in "../../dflash-block-drafter.ss"
+                 dflash-block-engine? dflash-block-engine-has-weights?
+                 dflash-block-engine-max-ctx dflash-block-engine-block-size
+                 dflash-block-engine-entropy-blocked dflash-block-engine-governor-set!
+                 dflash-engine-create dflash-engine-load-safetensors!
+                 dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
+                 dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
+                 dflash-engine-reset! dflash-engine-clear-telemetry!
+                 dflash-engine-rollback-ctx! dflash-engine-propose-tree!
+                 dflash-engine-sample-tap-hamming-dist! dflash-engine-veto-periodic-loop!
+                 dflash-engine-stats)
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
         "engine.ss"
@@ -119,7 +132,28 @@
       (pb-escape-ood-exhausted? :=
         (lambda (ws)
           (jacobi-device-escape-ood-exhausted? (epistemic-wave-session-jdrv ws))))
-      (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)))
+      (greedy-sensor-poll-rows := shannon-bpat-greedy-sensor-poll-rows)
+      (dflash-policy := DFlashDrafterPolicy.)
+      (dflash-engine? := dflash-block-engine?)
+      (dflash-has-weights? := dflash-block-engine-has-weights?)
+      (dflash-max-ctx := dflash-block-engine-max-ctx)
+      (dflash-block-size := dflash-block-engine-block-size)
+      (dflash-entropy-blocked := dflash-block-engine-entropy-blocked)
+      (dflash-set-governor! := dflash-block-engine-governor-set!)
+      (dflash-create := dflash-engine-create)
+      (dflash-load-safetensors! := dflash-engine-load-safetensors!)
+      (dflash-refresh-frspec! := dflash-engine-refresh-frspec!)
+      (dflash-install-tap-hook! := dflash-engine-install-tap-hook!)
+      (dflash-on-prefill-chunk! := dflash-engine-on-prefill-chunk!)
+      (dflash-sync-prefill-context! := dflash-engine-sync-prefill-context!)
+      (dflash-reset! := dflash-engine-reset!)
+      (dflash-clear-telemetry! := dflash-engine-clear-telemetry!)
+      (dflash-rollback-ctx! := dflash-engine-rollback-ctx!)
+      (dflash-propose-tree! := dflash-engine-propose-tree!)
+      (dflash-sample-tap-hamming-dist! := dflash-engine-sample-tap-hamming-dist!)
+      (dflash-veto-periodic-loop! := dflash-engine-veto-periodic-loop!)
+      (dflash-stats := dflash-engine-stats)
+      (stability-loop-evidence-sound? := stability-loop-evidence-sound?)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
   (.o (:: self inherited)

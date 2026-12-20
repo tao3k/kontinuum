@@ -24,11 +24,9 @@
         (only-in :clan/poo/object .@ object?)
         (only-in :tao3k/kontinuum/std/cjk/objects cjk-utf8-token-flags)
         (only-in :tao3k/kontinuum/profiles/inference/objects
-                 resolve-model-profile
-                 model-profile-cjk-stability-enabled?
-                 model-profile-shortlist-ratios)
+                 model-profile-cjk-stability-enabled?)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
-                 host-clock-now-s host-storage-file-exists?)
+                 host-clock-now-s)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
                  host-os-detailed-memory-telemetry
                  host-memory-telemetry-total-ram-mib
@@ -47,34 +45,17 @@
                  pre-wired-slab-layer-gu-stride
                  pre-wired-slab-layer-up-stride
                  pre-wired-slab-layer-dn-stride)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
-                 DFlashDrafterPolicy.)
-        (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
-                 current-epistemic-collapse-think-oopp-spec)
         (only-in "./runtime-module-graph.ss"
                  active-idwr-bpat-wave-solver
                  adaptive-os-floor-mib)
         (only-in "./turn-stability-stepper.ss"
                  build-turn-stability-dispatch
                  full-rt-step-decode-wave-stability!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
-                 dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
-                 dflash-block-engine-pending-stash dflash-block-engine-max-ctx dflash-block-engine-block-size
-                 dflash-block-engine-tap-max-rows dflash-block-engine-entropy-blocked
-                 dflash-block-engine-governor-set!
-                 dflash-engine-create dflash-engine-load-safetensors! dflash-engine-refresh-frspec!
-                 dflash-engine-install-tap-hook! dflash-engine-ground-context!
-                 dflash-engine-ground-context-rows! dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
-                 dflash-engine-reset! dflash-engine-clear-telemetry! dflash-engine-rollback-ctx!
-                 dflash-engine-propose-tree!
-                 dflash-engine-stats)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist
-                 emmu-shortlist-build-ranked-core)
+        "./dflash-session-lifecycle.ss"
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 model-session-encode-text model-session-ranked-shortlist-core
-                 model-session-vocab-size model-session-eos-ids
+                 model-session-encode-text
                  model-session-mtp-draft-fn model-session-mtp-advance!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
@@ -138,9 +119,8 @@
 (def (%now-ms) => :flonum
   (fl* (host-clock-now-s) 1000.0))
 
-;; Per-`prog` persistent `EpistemicWaveSession`, `DFlashBlockDrafter.`, & opt-in `stability-wavefront-bridge` caches.
+;; Per-`prog` persistent `EpistemicWaveSession` & opt-in `stability-wavefront-bridge` caches.
 (def +full-rt-wave-session-cache+ (make-concurrent-table 8 eq? eq?-hash))
-(def +full-rt-dflash-cache+ (make-concurrent-table 8 eq? eq?-hash))
 (def +full-rt-stability-bridge-cache+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (%full-rt-ensure-bpat-solver! prog)
@@ -203,38 +183,10 @@
 (def (full-rt-wave-session-release! prog) => :void
   (when prog
     (concurrent-table-delete! +full-rt-wave-session-cache+ prog)
-    (concurrent-table-delete! +full-rt-dflash-cache+ prog)
+    (full-rt-dflash-cache-delete! prog)
     (concurrent-table-delete! +full-rt-stability-bridge-cache+ prog)
     ((.@ (.@ FullRtWorkerFeatures. jacobi-lookahead) unregister-pruner!) prog))
   (void))
-
-;; `DF-10`: Build byte-complete balanced bilingual `FR-Spec` shortlist (`256` single-byte
-;; ASCII/punctuation including Gemma-4 `236700+` + `72%` ASCII/code + `25%` CJK + EOS)
-;; once at DFlash load time via zero-alloc `tok-decode-piece-into-u8!` (`< 40 ms`).
-(def (%build-dflash-ranked-shortlist rt-opt (kfr : :fixnum) (cjk-r : :real := 0.36) (asc-r : :real := 0.58))
-  (if (or (not (vector? rt-opt)) (fx< (vector-length rt-opt) 7) (fx<= kfr 0))
-    #f
-    (let ((v   (:- (model-session-vocab-size rt-opt) :fixnum))
-          (tok (vector-ref rt-opt 3))
-          (cln (vector-ref rt-opt 6)))
-      (if (or (fx<= v kfr) (not tok))
-        #f
-        (let ((raw-tmp (make-u8vector 256 0)))
-          (emmu-shortlist-build-ranked-core
-            v kfr
-            (lambda (tid buf)
-              (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
-                (if (fx<= rlen 0)
-                  0
-                  (if (procedure? cln)
-                    (let-values (((cb cl) (cln raw-tmp rlen)))
-                      (let ((n (fxmin cl (u8vector-length buf))))
-                        (when (fx> n 0) (subu8vector-move! cb 0 n buf 0))
-                        n))
-                    (let ((n (fxmin rlen (u8vector-length buf))))
-                      (subu8vector-move! raw-tmp 0 n buf 0)
-                      n)))))
-            cjk-r asc-r (model-session-eos-ids rt-opt)))))))
 
 (def (%make-rt-cjk-tok-flags-fn rt-opt)
   (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
@@ -283,131 +235,6 @@
                               (let ((s (utf8->string acc 0 alen)))
                                 (set! alen 0)
                                 s)))))))))))))
-
-(def (%resolve-profile-obj profile-id-opt)
-  (cond
-    ((object? profile-id-opt) profile-id-opt)
-    ((symbol? profile-id-opt) (resolve-model-profile profile-id-opt))
-    ((and (string? profile-id-opt) (fx> (string-length profile-id-opt) 0))
-     (resolve-model-profile (string->symbol profile-id-opt)))
-    (else #f)))
-
-;; Load & attach declarative `DFlashBlockDrafter.` checkpoint once per `prog` and install tap hook on `tenc`.
-;; SB-16/34: Always wire byte-complete multilingual ranked shortlist (`32768` CJK+code+256 bytes)
-;; parameterized by `Profiles.Inference` shortlist ratios via shared `Std.Cjk`.
-(def (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt (rt-opt #f) (profile-id-opt #f))
-  (let ((jl  (.@ FullRtWorkerFeatures. jacobi-lookahead))
-        (cur (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (cond
-      ((dflash-block-engine? cur)
-       (let ((ws (concurrent-table-ref +full-rt-wave-session-cache+ prog #f)))
-         (when ws
-           (dflash-block-engine-governor-set! cur ((.@ jl pb-entropy-gov) ws))
-           ((.@ jl pb-attach-dflash!) ws cur)))
-       cur)
-      ((eq? cur 'unavailable) #f)
-      ((not (and prog (string? dflash-path-opt) (host-storage-file-exists? dflash-path-opt))) #f)
-      (else
-       (let* ((pol    DFlashDrafterPolicy.)
-              (df-sp  (current-epistemic-collapse-think-oopp-spec))
-              (df-blk (fxmax 4 (:- (.@ df-sp dflash-block-size) :fixnum)))
-              (df-kfr (fxmax (:- (.@ pol default-frspec-k) :fixnum)
-                             (:- (.@ df-sp dflash-frspec-k) :fixnum)))
-              (fv?    (:- (.@ df-sp dflash-use-full-vocab-amx) :boolean))
-              (ratios (model-profile-shortlist-ratios (%resolve-profile-obj profile-id-opt)))
-              (df-ids (and rt-opt (not fv?)
-                           (or (model-session-ranked-shortlist-core rt-opt df-kfr (car ratios) (cdr ratios))
-                               (%build-dflash-ranked-shortlist rt-opt df-kfr (car ratios) (cdr ratios)))))
-              (ws     (concurrent-table-ref +full-rt-wave-session-cache+ prog #f))
-              (egov   (and ws ((.@ jl pb-entropy-gov) ws)))
-              (df     (dflash-engine-create prog
-                        governor: egov
-                        block-size: df-blk
-                        max-ctx: (:- (.@ pol default-max-ctx) :fixnum)
-                        max-frspec-k: df-kfr
-                        frspec-ids-opt: df-ids)))
-         (if (and (dflash-block-engine? df)
-                  (dflash-engine-load-safetensors! df dflash-path-opt shortlist-u32: df-ids))
-           (begin
-             (when tenc (dflash-engine-install-tap-hook! df tenc))
-             (concurrent-table-set! +full-rt-dflash-cache+ prog df)
-             (when ws ((.@ jl pb-attach-dflash!) ws df))
-             df)
-           (begin
-             (concurrent-table-set! +full-rt-dflash-cache+ prog 'unavailable)
-             #f)))))))
-
-;; Per-chunk OOPP/flat prefill hook grounding aligned trailing prompt chunks into DFlash KV.
-(def (full-rt-wave-session-dflash-post-chunk-hook prog)
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df)
-         (lambda (_p c0 cb tot)
-           (dflash-engine-on-prefill-chunk! df c0 cb tot)
-           (void)))))
-
-;; Trailing prompt window (`max-ctx - block-size`) required by DFlash post-chunk grounding
-;; (`ooppPostChunkSyncRequired`); early bulk chunks strictly outside this window keep full
-;; `N=2` async double-buffered GPU/CPU overlap.
-(def (full-rt-wave-session-dflash-post-chunk-window prog) => :fixnum
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (if (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (fxmax 64 (fx- (dflash-block-engine-max-ctx df) (dflash-block-engine-block-size df)))
-      0)))
-
-;; SB-16 + dyadic prefill coherence: Ground any remaining prefill tail rows into DFlash KV
-;; immediately after prefill (`pre-submit-hook` already streamed earlier dyadic chunks and
-;; rewound on `pos0 < base + ctx`), restoring `base-pos + ctx-len == kvPos`.
-(def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (let ((pos (:- (gpu-prog-pos prog) :fixnum)))
-        (when (fx= pos 0)
-          (dflash-engine-reset! df))
-        (when (and (fx> saved-toks 0) (fx= pos saved-toks))
-          (dflash-engine-rollback-ctx! df saved-toks))
-        (when (fx> pos 0)
-          (dflash-engine-sync-prefill-context! df)))))
-  (void))
-
-(def (full-rt-wave-session-dflash-stats prog)
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (and (dflash-block-engine? df) (dflash-engine-stats df))))
-
-(def (full-rt-wave-session-dflash-active? prog) => :boolean
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df) #t)))
-
-;; Zero-cold-start DFlash diffusion warm-prime (`dflashWarmPrimeClosed` in Section 11):
-;; runs 1 throwaway `dflash-engine-propose-tree!` pass during `/v1/models/warm` so all Metal
-;; diffusion PSOs & cached diffusion tapes are hot before Turn-1 Wave-1 (eliminating `99.95 ms` spike).
-(def (full-rt-wave-session-warm-prime-dflash! prog (anchor-tok : :fixnum := 4)) => :void
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (let ((ot (make-s32vector 16 0))
-            (op (make-s32vector 16 0)))
-        (dflash-engine-propose-tree! df anchor-tok ot op (dflash-block-engine-block-size df) #t #t))))
-  (void))
-
-;; Full post-warm DFlash reset (`dflashWarmPrimeClosed` in Section 11): clears coordinates,
-;; `tap-rows-min/max/last`, `emp-p-ewma`, and telemetry counters while preserving calibrated `tau(B)`.
-(def (full-rt-wave-session-reset-dflash! prog) => :void
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (when (dflash-block-engine? df)
-      (dflash-engine-reset! df)
-      (dflash-engine-clear-telemetry! df)))
-  (void))
-
-(def (full-rt-wave-session-rollback-dflash! prog (target-pos : :fixnum)) => :void
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (when (dflash-block-engine? df)
-      (dflash-engine-rollback-ctx! df target-pos)))
-  (void))
-
-(def (full-rt-wave-session-reset-dflash-telemetry! prog) => :void
-  (let ((df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
-    (when (dflash-block-engine? df)
-      (dflash-engine-clear-telemetry! df)))
-  (void))
 
 (def (%ensure-causal-policy-envelope-registered!)
   (unless (policy-envelope-lookup 'causal-anti-collapse)
@@ -469,10 +296,10 @@
         (when ((.@ jl trace-jit?) tjb-opt)
           ((.@ jl trace-jit-set-eos-ids!) tjb-opt eos-ids)
           (when rt-opt ((.@ jl trace-jit-set-cjk-flags-fn!) tjb-opt (%make-rt-cjk-tok-flags-fn rt-opt))))
-        (let ((df (concurrent-table-ref +full-rt-dflash-cache+ prog #f)))
-          (when (dflash-block-engine? df)
-            ;; `DF-8a`: Always bind DFlash to `ws`'s live `entropy-tree-governor` (never an orphan 16.7ms default!).
-            (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+        (let ((df (full-rt-dflash-cache-ref prog)))
+          (when ((.@ jl dflash-engine?) df)
+            ;; Always bind DFlash to `ws`'s live `entropy-tree-governor` (never an orphan default).
+            ((.@ jl dflash-set-governor!) df ((.@ jl pb-entropy-gov) ws))
             ((.@ jl pb-attach-dflash!) ws df)))
         (concurrent-table-set! +full-rt-wave-session-cache+ prog ws)
         ws))))
@@ -538,7 +365,7 @@
   (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
          (desc (active-serve-dynamical-stability-desc))
          (pol  ((.@ cjk config-desc->policy) desc))
-         (prof (%resolve-profile-obj profile-id-opt))
+         (prof (full-rt-resolve-profile-obj profile-id-opt))
          (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
     ((.@ cjk create-observer)
      policy: pol
@@ -600,7 +427,7 @@
     (let* ((cjk  (.@ FullRtWorkerFeatures. cjk-stability))
            (desc (active-serve-dynamical-stability-desc))
            (pol  ((.@ cjk config-desc->policy) desc))
-           (prof (%resolve-profile-obj profile-id-opt))
+           (prof (full-rt-resolve-profile-obj profile-id-opt))
            (cjk? (or (not prof) (model-profile-cjk-stability-enabled? prof))))
       ((.@ cjk create-token-stopper)
        policy: pol
@@ -642,7 +469,7 @@
        (cb-opt #f))
   (let* ((jl    (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (ws    (full-rt-wave-session-ensure! prog tenc tjb-opt eos-ids rt-opt))
-         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt))
+         (df    (full-rt-wave-session-ensure-dflash! prog tenc dflash-path-opt rt-opt profile-id-opt ws))
          (egov  ((.@ jl pb-entropy-gov) ws))
          (sens  (and (c4-rewriter-stack? c4-opt)
                      (c4-rewriter-stack-active-logit-entropy-sensor c4-opt)))
@@ -658,6 +485,8 @@
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
          (fls!  (.@ jl pb-flush!))
+         (df-ok? (and ((.@ jl dflash-engine?) df) #t))
+         (df-eblk-fn (.@ jl dflash-entropy-blocked))
          (poll-rows-fn (.@ jl greedy-sensor-poll-rows))
          (pb-set-post-close! (.@ jl pb-set-post-close-ban-toks!))
          (pb-set-eos-redir!  (.@ jl pb-set-in-think-eos-redirect!))
@@ -719,13 +548,13 @@
     (beg! ws)
     (%seed-context-bridge-turn! ws rt-opt tg-opt em-st-opt hist-ids seed!)
     (when (pair? hist-ids) (seed! ws hist-ids))
-    (when (and (dflash-block-engine? df) (dflash-block-engine-has-weights? df))
-      (dflash-block-engine-governor-set! df ((.@ jl pb-entropy-gov) ws))
+    (when (and df-ok? ((.@ jl dflash-has-weights?) df))
+      ((.@ jl dflash-set-governor!) df ((.@ jl pb-entropy-gov) ws))
       ((.@ jl pb-attach-dflash!) ws df)
-      (dflash-engine-rollback-ctx! df (:- (gpu-prog-pos prog) :fixnum))
-      (when (pair? hist-ids) (dflash-engine-refresh-frspec! df hist-ids))
+      ((.@ jl dflash-rollback-ctx!) df (:- (gpu-prog-pos prog) :fixnum))
+      (when (pair? hist-ids) ((.@ jl dflash-refresh-frspec!) df hist-ids))
       ;; Ground any remaining prompt tail (`min(gap, last-tap-rows)`) in ONE CB.
-      (dflash-engine-sync-prefill-context! df))
+      ((.@ jl dflash-sync-prefill-context!) df))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
@@ -753,10 +582,10 @@
               (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
             (when bslv (bf-enter! bslv))
             (let ((tw0 (%now-ms))
-                  (eb0 (if (dflash-block-engine? df) (dflash-block-engine-entropy-blocked df) 0)))
+                  (eb0 (if df-ok? (df-eblk-fn df) 0)))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
               (let ((tw1 (%now-ms))
-                    (eb1 (if (dflash-block-engine? df) (dflash-block-engine-entropy-blocked df) 0)))
+                    (eb1 (if df-ok? (df-eblk-fn df) 0)))
                 (let ((dms (flmax 0.0 (fl- tw1 tw0))))
                   (cond
                     ((and (eq? _reg 'direct-b1) (fx> eb1 eb0))

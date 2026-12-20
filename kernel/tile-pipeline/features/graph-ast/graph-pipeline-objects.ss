@@ -180,6 +180,8 @@
     "mg_ple_conv_hist_commit_b"
     "mg_qmm_zshift_q4_k_m2"
     "mg_qmm_zshift_q4_k_m4"
+    "mg_qmm_zshift_q5_0_m1"
+    "mg_qmm_zshift_q5_0_m2"
     "mg_glu_zshift_q4_k_m2"
     "mg_glu_zshift_q4_k_m4"
     "mg_qmm_zshift_q6_k_m1"

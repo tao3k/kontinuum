@@ -18,12 +18,6 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (import (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-config-and-taps
-                 stability-loop-evidence-sound?)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
-                 dflash-block-engine?
-                 dflash-engine-sample-tap-hamming-dist!
-                 dflash-engine-veto-periodic-loop!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
@@ -41,6 +35,10 @@
 (defstruct turn-stability-dispatch
   (pb-set-escape!
    pb-set-soft-ban!
+   df-engine?
+   df-sample-tap-hamming!
+   df-veto-periodic-loop!
+   loop-evidence-sound?
    ds-make-evidence
    ds-step-wave!
    ds-receipt-regime
@@ -76,6 +74,10 @@
   (make-turn-stability-dispatch
     (.@ jl pb-set-escape-directive!)
     (.@ jl pb-set-soft-ban-toks!)
+    (.@ jl dflash-engine?)
+    (.@ jl dflash-sample-tap-hamming-dist!)
+    (.@ jl dflash-veto-periodic-loop!)
+    (.@ jl stability-loop-evidence-sound?)
     (.@ ds make-evidence)
     (.@ ds step-wave!)
     (.@ ds receipt-regime)
@@ -144,8 +146,8 @@
            (exh?   (and (info-exhausted-fn) #t))
            ;; Strided healthy-wave tap observation: 100% immediate when `per? = #t`
            ;; or `ema-init? = #f`; strides healthy waves by 8 (-87.5% GPU D2H stalls).
-           (tap-d  (if (dflash-block-engine? df)
-                     (dflash-engine-sample-tap-hamming-dist! df per? wave-idx: waves)
+           (tap-d  (if (d.df-engine? df)
+                     (d.df-sample-tap-hamming! df per? wave-idx: waves)
                      -1))
            (fresh? (fx>= tap-d 0))
            (d-obs  (cond (fresh? tap-d)
@@ -153,7 +155,7 @@
                          (else 64)))
            ;; Healthy diverse CJK/EN prose (`per? = #f`, `uniq16 >= 6`) NEVER false-triggers loop stop.
            (rec?   (or sad?
-                       (stability-loop-evidence-sound?
+                       (d.loop-evidence-sound?
                          per? fresh? exh? d-obs 6 uniq16 6)))
            (att-tk (if (pair? sad-tk) (car sad-tk)
                      (if (fx> n-acc 0) (s32vector-ref acc 0) -1)))
@@ -259,6 +261,6 @@
                            (gpu-prog-set-pos! prog np)
                            np))
                         (else cur-p))))
-          (when (dflash-block-engine? df)
-            (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
+          (when (d.df-engine? df)
+            (d.df-veto-periodic-loop! df tgt-p (fx> drop 0)))))
       (values cap-n stop? next-esc next-fc)))))

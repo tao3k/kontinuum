@@ -1,0 +1,369 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Pure Lean-Bound DFlash Governance, Tau-Regime, FR-Spec Tail-Pinning,
+;;; 1-CB Fused Ground+Diffusion Admissibility, & Tap-Hamming Coherence Policy
+;;; (`runtime/epistemic-collapse/dflash-governance-policy.ss`).
+;;;
+;;; Strictly ZERO GPU tape submission, ZERO I/O, ZERO C/FFI.
+
+(import (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-coal-ready?)
+        (only-in "dflash-config-and-taps.ss" dflash-ground-rebase-needed?)
+        "speculative-roi-gate.ss"
+        (only-in "features/jacobi-lookahead/shannon-bpat-optimality-policy.ss"
+                 shannon-bpat-dflash-cal-scale-milli
+                 shannon-bpat-marginal-cold-expert-admissible?))
+
+(export
+  dflash-effective-cal-scale
+  dflash-fifo-pipeline-safe?
+  dflash-async-ground-write-safe?
+  dflash-pure-verify-wave-ms
+  dflash-topk-splitk-count
+  dflash-tree-node-cold-byte-admissible?
+  dflash-warm-splitk-ctx
+  dflash-clean-obs-update-admissible?
+  dflash-init-tau-b2
+  dflash-init-tau-b4
+  dflash-init-tau-b8
+  dflash-init-tau-b16
+  dflash-effective-cert-rank
+  dflash-asymmetric-tau-lane
+  dflash-unified-asymmetric-tau-lane
+  dflash-prefetch-reuse-admissible?
+  dflash-fused-ground-diffusion-admissible?
+  dflash-tap-hamming-in-flight-action
+  dflash-tap-hamming-sample-admissible?
+  dflash-init-tau-for-cert
+  dflash-init-tau-for-regime
+  %dflash-inram-strided?
+  %dflash-coal-ready?
+  dflash-frspec-head-size
+  %build-frspec-core-set
+  dflash-plan-frspec-tail-pin!
+  dflash-attn-regime-bucket
+  dflash-tape-patch-safe?
+  dflash-tap-scatter-b-imm-offset
+  dflash-renewal-reward-ms-per-tok)
+
+;; Pure Lean-bound single-calibration non-compounding selector
+;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
+;; once `total-blocks >= 4`, live `diff-cal-q16` directly calibrates `el-raw`
+;; against observed `n-acc / el-raw`; returning `1.0` prevents double-discounting
+;; `cal-scale * diff-cal-q16` that causes false entropy blocks and canary sleeps.
+(def (dflash-effective-cal-scale (emp-p-milli : :fixnum) (total-blocks : :fixnum)) => :flonum
+  (if (fx>= total-blocks 4)
+    1.0
+    (fl/ (:- (exact->inexact (shannon-bpat-dflash-cal-scale-milli emp-p-milli)) :flonum) 1000.0)))
+
+;; Pure Lean-bound serial FIFO GPU queue stash-flush pipelining predicate
+;; (`shannon_adaptive_gg_superwave_and_fifo_pipeline_sound`):
+;; pipelining stash-flush asynchronously right before a waited barrier CB on the
+;; exact same FIFO command queue cuts host waits `2 -> 1` while preserving causal order.
+(def (dflash-fifo-pipeline-safe?
+       (same-fifo-queue? : :boolean) (flush-seq : :fixnum)
+       (bar-seq : :fixnum) (stash-n : :fixnum) (host-waits : :fixnum)) => :boolean
+  (and same-fifo-queue?
+       (fx> stash-n 0)
+       (fx< flush-seq bar-seq)
+       (fx= host-waits 1)))
+
+;; Pure Lean-bound async DFlash context-grounding `acc-idx` hazard-freedom guard
+;; (`shannon_q40_coalesced_ind_and_async_dflash_ground_sound`):
+;; forbids overwriting `acc-idx` on the host while an unwaited async ground ticket is live
+;; unless the ticket is drained first.
+(def (dflash-async-ground-write-safe?
+       (pending-tk-valid? : :boolean)
+       (needs-acc-idx-write? : :boolean)
+       (drained-before-write? : :boolean)) => :boolean
+  (or (not needs-acc-idx-write?)
+      (not pending-tk-valid?)
+      drained-before-write?))
+
+;; Pure Lean-bound isolated target-verify wave timing (`dflash_pure_verify_tau_and_coordinator_mirror_sound`):
+;; sampled strictly `[t-ver0-us .. t-ver1-us]` around `jacobi-device-exec-wave!` so `tau(B)`
+;; is provably invariant to DFlash draft and stash-flush GPU sync durations.
+(def (dflash-pure-verify-wave-ms (t-ver0-us : :flonum) (t-ver1-us : :flonum)) => :flonum
+  (flmax 1.0 (fl/ (flmax 0.0 (fl- t-ver1-us t-ver0-us)) 1000.0)))
+
+;; Pure Lean-bound adaptive Split-K chunk count (`dflash_splitk_partitioned_entropy_merge_exact_sound`):
+;; `S = clamp(cdiv(K_fr, 2048), 1, 32)` (ZERO hardcoded GPU core count; <= 8 regs/thread for K_fr <= 65536).
+(def (dflash-topk-splitk-count (k-fr : :fixnum)) => :fixnum
+  (fxmax 1 (fxmin 32 (fxquotient (fx+ (fxmax 1 k-fr) 2047) 2048))))
+
+;; Pure Lean-bound DFlash cold-byte tree filter (`delimited_control_http_purity_adaptive_headroom_and_dflash_cold_filter_sound`):
+;; In-RAM Strided (`inram-strided? = #t`) executes with ZERO pruning overhead;
+;; Over-RAM / Elastic-VMM (`inram-strided? = #f`) delegates to `shannon-bpat-marginal-cold-expert-admissible?`,
+;; preserving depth-0 `0-ULP` anchors while pruning low-probability cold-DMA forks pre-verify!
+(def (dflash-tree-node-cold-byte-admissible?
+       (inram-strided? : :boolean)
+       (depth : :fixnum)
+       (is-fork? : :boolean)
+       (prob : :flonum)
+       (base-bytes : :fixnum := 2000)
+       (delta-compute-bytes : :fixnum := 200)
+       (d-cold-spine : :fixnum := 1)
+       (d-cold-fork : :fixnum := 3)
+       (exp-bytes : :fixnum := 2)
+       (rho-tier-bps : :fixnum := 500000)
+       (min-gain-bps : :fixnum := 10300)) => :boolean
+  (if inram-strided?
+    #t
+    (let ((pi-bps (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 prob)) 10000.0))))))
+          (d-cold (if is-fork? d-cold-fork d-cold-spine)))
+      (shannon-bpat-marginal-cold-expert-admissible?
+        depth pi-bps base-bytes delta-compute-bytes d-cold exp-bytes rho-tier-bps min-gain-bps))))
+
+;; Pure Lean-bound Split-K DFlash warm-prime context length (`inram_prewarm_closure_sound`):
+;; primes `p-bidir-sw-amx-sk` + `p-bidir-sw-sk-red` (`ctx >= 64`) during load/warm
+;; instead of triggering a 106ms Metal PSO compile spike on live Wave 0!
+(def (dflash-warm-splitk-ctx (real-mtap? : :boolean) (max-ctx : :fixnum) (block-size : :fixnum)) => :fixnum
+  (if (and real-mtap? (fx>= max-ctx (fx+ 128 block-size))) 128 0))
+
+;; Pure Lean-bound guard (`dflash_cold_compile_never_poisons_clean_obs`):
+;; steady-state `clean-diff-ms-ewma` may ONLY be updated on warm tape-cache hits
+;; with zero queued async context-grounding CBs, eliminating cold PSO compile poisoning.
+(def (dflash-clean-obs-update-admissible? (tape-hit? : :boolean) (had-pend? : :boolean)) => :boolean
+  (and tape-hit? (not had-pend?)))
+
+;; Pure Lean-bound In-RAM Strided vs Over-RAM `DFlash` initial `tau(B)` priors & cert-rank invariance
+;; (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`):
+;; On In-RAM Strided (`stage_copies == 0`), all certificate ranks execute identical exact GPU kernels,
+;; so `tau(B)` collapses onto shared lane `0` (breaking the `rk=2` `2.55/3.45` exploration deadlock!);
+;; on Over-RAM staging (`inram-strided? = #f`), strict cert-rank isolation (`0/1/2`) is preserved.
+(def (dflash-init-tau-b2 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.25 1.55))
+(def (dflash-init-tau-b4 (inram-strided? : :boolean)) => :flonum (if inram-strided? 1.70 2.05))
+(def (dflash-init-tau-b8 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.40 2.70))
+(def (dflash-init-tau-b16 (inram-strided? : :boolean)) => :flonum (if inram-strided? 2.90 3.55))
+
+(def (dflash-effective-cert-rank (inram-strided? : :boolean) (cert-rank : :fixnum)) => :fixnum
+  (if inram-strided?
+    0
+    (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+
+;; Pure Lean-bound Regime-Stratified Asymmetric Tau Lane (`AsymmetricRegimeDecouplingSafety.lean`):
+;; Keeps `BoundedKl (0)`, `ArgmaxInvariant (1)`, and `ZeroUlpExact (2)` strictly isolated
+;; whenever In-RAM Asymmetric Wave-Union (`inram-strided? && coal-ready?`) OR Over-RAM is active,
+;; preventing occasional `ZeroUlpExact` snaps from poisoning `BoundedKl` Wave-Union `tau(B)`.
+(def (dflash-asymmetric-tau-lane (inram-strided? : :boolean)
+                                 (coal-ready? : :boolean)
+                                 (cert-rank : :fixnum)) => :fixnum
+  (if (and inram-strided? (not coal-ready?))
+    0
+    (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
+
+;; Pure Lean-bound Unified Asymmetric Tau Lane (`UnifiedDecodeParityAndGovernanceSafety.lean`):
+;; Under In-RAM Strided + Coalesced Root-Exact Wave-Union, both `BoundedKl (0)` and
+;; `ArgmaxInvariant (1)` execute the identical `u_cap` bounded coalesced MoE kernel
+;; (Row 0 0-ULP exact), so both collapse onto shared lane `0` (eliminating mid-turn
+;; margin-snap tau inflation and false `eblk`), while `ZeroUlpExact (2)` (unbounded
+;; experts) stays strictly isolated on lane `2`. Over-RAM preserves all 3 lanes.
+(def (dflash-unified-asymmetric-tau-lane (inram-strided? : :boolean)
+                                         (coal-ready? : :boolean)
+                                         (cert-rank : :fixnum)) => :fixnum
+  (cond
+    ((and inram-strided? coal-ready?)
+     (if (fx>= cert-rank 2) 2 0))
+    (inram-strided? 0)
+    (else
+     (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))))
+
+;; Pure Lean-bound Async Post-Commit Prefetch Coherence Guard
+;; (`UnifiedDecodeParityAndGovernanceSafety.lean`: `prefetchReuseAdmissible`):
+;; Admits prefetched block diffusion strictly iff valid, ticket live, anchor matches,
+;; context epoch unchanged, pending stash empty, and neither stability veto nor hard escape intervened.
+(def (dflash-prefetch-reuse-admissible?
+       (valid? : :boolean)
+       (pf-anchor : :fixnum)
+       (pf-epoch : :fixnum)
+       (pf-tk : :fixnum)
+       (req-anchor : :fixnum)
+       (req-epoch : :fixnum)
+       (pending-stash : :fixnum)
+       (veto-active? : :boolean)
+       (hard-escape? : :boolean)) => :boolean
+  (and valid?
+       (fx>= pf-tk 0)
+       (fx= pf-anchor req-anchor)
+       (fx= pf-epoch req-epoch)
+       (fx= pending-stash 0)
+       (not veto-active?)
+       (not hard-escape?)))
+
+(def (dflash-init-tau-for-cert (inram-strided? : :boolean) (cert-rank : :fixnum) (width-bucket : :fixnum)) => :flonum
+  (let ((eff (dflash-effective-cert-rank inram-strided? cert-rank)))
+    (cond
+      ((fx<= width-bucket 2)
+       (if inram-strided? (dflash-init-tau-b2 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b2 #f)) ((fx= eff 1) 1.75) (else 1.60))))
+      ((fx<= width-bucket 4)
+       (if inram-strided? (dflash-init-tau-b4 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b4 #f)) ((fx= eff 1) 2.35) (else 2.55))))
+      ((fx<= width-bucket 8)
+       (if inram-strided? (dflash-init-tau-b8 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b8 #f)) ((fx= eff 1) 3.15) (else 3.45))))
+      (else
+       (if inram-strided? (dflash-init-tau-b16 #t)
+         (cond ((fx= eff 0) (dflash-init-tau-b16 #f)) ((fx= eff 1) 4.05) (else 4.45)))))))
+
+;; Regime-calibrated double-monotone `tau(lane, B)` initial priors
+;; (`dflashInitTauForRegimeMilli` / `dflashInitTauQuadCoalMilli` in Lean 4).
+(def (dflash-init-tau-for-regime (inram-strided? : :boolean)
+                                 (coal-ready? : :boolean)
+                                 (cert-rank : :fixnum)
+                                 (width-bucket : :fixnum)) => :flonum
+  (if (and inram-strided? coal-ready?)
+    (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
+      (cond
+        ((fx<= width-bucket 2)
+         (cond ((fx= lane 0) 1.25) ((fx= lane 1) 1.35) (else 1.45)))
+        ((fx<= width-bucket 4)
+         (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.75) (else 1.95)))
+        ((fx<= width-bucket 8)
+         (cond ((fx= lane 0) 1.95) ((fx= lane 1) 2.25) (else 2.55)))
+        (else
+         (cond ((fx= lane 0) 2.40) ((fx= lane 1) 2.80) (else 3.20)))))
+    (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
+
+(def (%dflash-inram-strided? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (and (pre-wired-expert-slab-driver? pdrv)
+         (pre-wired-expert-slab-driver-inram-strided? pdrv)
+         #t)))
+
+(def (%dflash-coal-ready? prog) => :boolean
+  (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
+    (and (pre-wired-expert-slab-driver? pdrv)
+         (pre-wired-expert-slab-driver-coal-ready? pdrv)
+         #t)))
+
+;; Pure Lean-bound Prompt-Pinned FR-Spec Tail partition (`frspecHeadSize`):
+;; preserves at least 87.5% of the shortlist (`[0 .. k-head)`) as an immutable
+;; universal bilingual core while reserving `[k-head .. k-fr)` for dynamic prompt tokens.
+(def (dflash-frspec-head-size (k-fr : :fixnum) (max-pin : :fixnum)) => :fixnum
+  (if (and (fx>= k-fr 256) (fx>= max-pin 0) (fx<= max-pin (fxquotient k-fr 8)))
+    (fx- k-fr max-pin)
+    k-fr))
+
+(def (%build-frspec-core-set (ids : :u32vector) (k-fr : :fixnum))
+  (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))
+         (k-head  (dflash-frspec-head-size k-fr max-pin))
+         (lim     (fxmin k-head (u32vector-length ids)))
+         (ht      (make-hash-table-eqv)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i lim) ht)
+      (hash-put! ht (u32vector-ref ids i) #t))))
+
+;; Pure in-place set-idempotent tail planner (`AsymmetricRegimeDecouplingSafety.lean`):
+;; never modifies `[0 .. k-head)`, pins ONLY genuinely missing valid out-of-core prompt
+;; tokens into `[k-head .. k-fr)` (so reordered prompts with the same vocabulary do 0 GPU work),
+;; and returns `(values added-count changed?)`.
+(def (dflash-plan-frspec-tail-pin! (ids : :u32vector) core-ht (k-fr : :fixnum)
+                                   (vocab-size : :fixnum) ctx-toks)
+  (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))
+         (k-head  (dflash-frspec-head-size k-fr max-pin))
+         (tail-n  (fx- (fxmin k-fr (u32vector-length ids)) k-head)))
+    (if (or (fx<= tail-n 0) (not (hash-table? core-ht)) (not (pair? ctx-toks)))
+      (values 0 #f)
+      (let ((cur-tail (make-hash-table-eqv))
+            (seen     (make-hash-table-eqv))
+            (want     (make-u32vector tail-n 0))
+            (wn       0))
+        (do ((i 0 (fx+ i 1))) ((fx>= i tail-n))
+          (hash-put! cur-tail (u32vector-ref ids (fx+ k-head i)) #t))
+        ;; Collect ONLY genuinely missing valid out-of-core tokens (most recent first)
+        (let ((rev (reverse ctx-toks)))
+          (let lp ((xs rev))
+            (when (and (pair? xs) (fx< wn tail-n))
+              (let ((tk (car xs)))
+                (when (and (fixnum? tk) (fx>= tk 0) (fx< tk vocab-size)
+                           (not (hash-key? core-ht tk))
+                           (not (hash-key? cur-tail tk))
+                           (not (hash-key? seen tk)))
+                  (hash-put! seen tk #t)
+                  (u32vector-set! want wn tk)
+                  (set! wn (fx+ wn 1))))
+              (lp (cdr xs)))))
+        (if (fx<= wn 0)
+          (values 0 #f)
+          (let ((filled wn))
+            ;; Preserve existing tail entries after the newly pinned tokens
+            (do ((i 0 (fx+ i 1))) ((or (fx>= i tail-n) (fx>= filled tail-n)))
+              (let ((old-tk (u32vector-ref ids (fx+ k-head i))))
+                (when (and (not (hash-key? core-ht old-tk))
+                           (not (hash-key? seen old-tk)))
+                  (hash-put! seen old-tk #t)
+                  (u32vector-set! want filled old-tk)
+                  (set! filled (fx+ filled 1)))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i filled))
+              (u32vector-set! ids (fx+ k-head i) (u32vector-ref want i)))
+            (values wn #t)))))))
+
+;; Pure Lean-bound cached diffusion tape regime & patch bounds (`dflash_cached_tape_patch_exact_sound`):
+;; strictly separates `ctx < 64` (0), `64 <= ctx < 128` (`nsp = 2`, 1), and `ctx >= 128` (`nsp = 4`, 2).
+(def (dflash-attn-regime-bucket (real-mtap? : :boolean) (has-splitk? : :boolean) (ctx-len : :fixnum)) => :fixnum
+  (cond
+    ((and real-mtap? has-splitk? (fx>= ctx-len 128)) 2)
+    ((and real-mtap? has-splitk? (fx>= ctx-len 64))  1)
+    (else 0)))
+
+(def (dflash-tape-patch-safe? (tape-bytes : :fixnum) (patch-off : :fixnum)) => :boolean
+  (and (fx>= patch-off 0) (fx<= (fx+ patch-off 4) tape-bytes)))
+
+;; Pure Lean-bound immediate byte offset for `B` (slot 1 after `H` at slot 0 = 176)
+;; in 256-byte `GpuDispatch` records for `mg_dflash_tap_scatter_f16`:
+;; `176 + 4 * 1 = 180` (refuting the `176` dyadic-patch corruption of `H := B`!).
+(def (dflash-tap-scatter-b-imm-offset) => :fixnum
+  (fx+ 176 (fx* 4 1)))
+
+
+;; Pure Lean-bound 1-CB fused async ground + block-diffusion prefetch admissibility
+;; (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`):
+;; Admits ANY `1 <= n-acc <= +dflash-ground-chunk-rows+` (including `n-acc = 1` / `pure-b1`!)
+;; outside active veto/ROI cooldown so post-commit ground + next-wave diffusion fuse into ONE CB.
+(def (dflash-fused-ground-diffusion-admissible?
+       (has-weights? : :boolean) (real-mtap? : :boolean)
+       (n-acc : :fixnum) (max-chunk-rows : :fixnum)
+       (next-anchor : :fixnum) (pending-stash : :fixnum)
+       (veto-cd : :fixnum) (roi-cooldown? : :boolean)
+       (ctx-len : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum)) => :boolean
+  (let ((eff-ctx (if (dflash-ground-rebase-needed? ctx-len n-acc block-size max-ctx) 0 ctx-len)))
+    (and has-weights? real-mtap?
+         (fx> n-acc 0) (fx<= n-acc max-chunk-rows)
+         (fx>= next-anchor 0)
+         (fx= pending-stash 0) (fx= veto-cd 0) (not roi-cooldown?)
+         (fx<= (fx+ eff-ctx (fx+ n-acc block-size)) max-ctx))))
+
+;; Pure Lean-bound tap-hamming readback coherence with in-flight async/fused CBs:
+;; healthy waves skip (`'skip`) with 0 GPU stall; periodic/saddle waves drain (`'drain-then-read`).
+(def (dflash-tap-hamming-in-flight-action
+       (freeze-ema? : :boolean)
+       (pending-ground-in-flight? : :boolean)
+       (fused-prefetch-in-flight? : :boolean)) => :symbol
+  (if (or pending-ground-in-flight? fused-prefetch-in-flight?)
+    (if freeze-ema? 'drain-then-read 'skip)
+    'read-direct))
+
+
+;; Pure Lean-bound Strided Healthy-Wave Tap Observer (`shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound`):
+;; ALWAYS samples immediately when `periodic? = #t` (zero-delay recurrence check) or `not ema-init?` (wave-0 EMA init);
+;; on healthy waves (`periodic? = #f` and `ema-init? = #t`), strides GPU D2H readbacks by `stride` (default 8 -> -87.5% stalls).
+(def (dflash-tap-hamming-sample-admissible?
+       (periodic? : :boolean)
+       (ema-init? : :boolean)
+       (wave-idx : :fixnum)
+       (stride : :fixnum := 8)) => :boolean
+  (or periodic?
+      (not ema-init?)
+      (fx< wave-idx 0)
+      (fx= (fxmodulo wave-idx (fxmax 1 stride)) 0)))
+
+
+;; Unbiased Renewal-Reward realized cost per token (`E[T] / E[N]`):
+;; single source of truth delegating to `speculative-roi-gate-renewal-reward-cost`.
+(def (dflash-renewal-reward-ms-per-tok (sum-time-ms : :flonum) (sum-toks : :flonum)) => :flonum
+  (speculative-roi-gate-renewal-reward-cost (flmax 0.5 sum-time-ms) sum-toks))
+

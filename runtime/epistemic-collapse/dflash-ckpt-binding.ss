@@ -1,0 +1,345 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; DFlash HuggingFace Safetensors Loader, Multilingual FR-Spec Shortlist Packer,
+;;; & Target Residual Tap Hook Installer
+;;; (`runtime/epistemic-collapse/dflash-ckpt-binding.ss`).
+
+(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
+        :tao3k/kontinuum/runtime/wavefront/device-program
+        :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
+        "eagle-keg3-codec.ss"
+        "eagle-safetensors-loader.ss"
+        "dflash-tree-builder.ss"
+        "dflash-real-ckpt-loader.ss"
+        (only-in "dflash-config-and-taps.ss"
+                 dflash-tap-grid-rows dflash-effective-tap-cap
+                 dflash-frspec-q4gpu-pack-admissible?)
+        "dflash-governance-policy.ss"
+        "dflash-engine-state.ss"
+        "dflash-diffusion-tapes.ss")
+
+(export
+  dflash-engine-load-safetensors!
+  dflash-engine-set-frspec-shortlist!
+  dflash-engine-refresh-frspec!
+  dflash-engine-install-tap-hook!)
+
+(def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
+(def (%lookup-layer idx (pfx : :string) (l : :fixnum) (suffix : :string))
+  (safetensors-lookup idx (list (string-append pfx "layers." (number->string l) "." suffix))))
+
+(def (%embed-mask-token! (e : dflash-block-engine) (mask-tid : :fixnum) (dst-bid : :fixnum)) => :void
+  (using (tp e.taps :- eagle-hidden-taps)
+    (u32vector-set! e.host-tok1 0 (fxmax 0 (fxmin (fx- tp.vocab-size 1) mask-tid)))
+    (gpu-prog-write-u32! e.prog e.tok1-bid 0 e.host-tok1 1)
+    (pack-gpu-dispatch-256b! e.tape-u8 0 +dev-disp-threads+ e.p-embed e.H 1 1 256 1 1
+      `((0 ,(%h-w tp.embed-wid)) (1 ,(%h-dev dst-bid)) (2 ,(%h-dev e.tok1-bid)))
+      `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list e.H)))
+        (5 ,(u32s->u8v-le (list tp.embed-dtype))) (6 ,(u32s->u8v-le '(1)))
+        (7 ,(u32s->u8v-le (list tp.embed-scale)))))
+    (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+      (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
+      (gpu-prog-release-tickets! e.prog)))
+  (void))
+
+;; Zero-training HuggingFace `.safetensors` + `config.json` loader (legacy 3-tap & real M-tap).
+(def (dflash-engine-load-safetensors! (eng : dflash-block-engine) path-or-u8 shortlist-u32: (shortlist-u32 #f)) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (when (hash-table? e.diff-tape-cache) (hash-clear! e.diff-tape-cache))
+    (let* ((src (dflash-open-st-source path-or-u8)) (cfg (dflash-read-sibling-config path-or-u8)))
+      (if (not src) #f
+        (let* ((idx (dflash-st-source-index src)) (H e.H)
+               (pfx (cond ((safetensors-lookup idx '("layers.0.self_attn.q_proj.weight")) "")
+                          ((safetensors-lookup idx '("model.layers.0.self_attn.q_proj.weight")) "model.")
+                          ((safetensors-lookup idx '("dflash.layers.0.self_attn.q_proj.weight")) "dflash.") (else "")))
+               (e-fc (%lookup-any idx '("fc.weight" "model.fc.weight" "dflash.fc.weight")))
+               (e-hn (%lookup-any idx '("hidden_norm.weight" "model.hidden_norm.weight" "dflash.hidden_norm.weight")))
+               (e-no (%lookup-any idx '("norm.weight" "model.norm.weight" "dflash.norm.weight")))
+               (e-mk (%lookup-any idx '("mask_embedding.weight" "mask_embedding" "model.mask_embedding.weight" "dflash.mask_embedding")))
+               (n-lay (let lp ((l 0))
+                        (if (fx>= l 8) l
+                          (if (and (%lookup-layer idx pfx l "self_attn.q_proj.weight") (%lookup-layer idx pfx l "mlp.gate_proj.weight")) (lp (fx+ l 1)) l)))))
+          (if (or (fx<= n-lay 0) (not e-fc)) #f
+            (let* ((e-q0 (%lookup-layer idx pfx 0 "self_attn.q_proj.weight")) (e-k0 (%lookup-layer idx pfx 0 "self_attn.k_proj.weight"))
+                   (e-g0 (%lookup-layer idx pfx 0 "mlp.gate_proj.weight")) (e-qn0 (%lookup-layer idx pfx 0 "self_attn.q_norm.weight"))
+                   (qdim (:- (car (safetensors-tensor-entry-shape e-q0)) :fixnum)) (kvdim (:- (car (safetensors-tensor-entry-shape e-k0)) :fixnum))
+                   (Id (:- (car (safetensors-tensor-entry-shape e-g0)) :fixnum)) (fc-c (:- (cadr (safetensors-tensor-entry-shape e-fc)) :fixnum))
+                   (hd (cond (e-qn0 (:- (car (safetensors-tensor-entry-shape e-qn0)) :fixnum))
+                             ((and (fx= (fxmodulo kvdim 256) 0) (fx= (fxmodulo qdim 256) 0) (fx>= qdim 4096) (fx>= kvdim 1024)) 256)
+                             ((and (fx= (fxmodulo kvdim 128) 0) (fx= (fxmodulo qdim 128) 0)) 128) (else 64)))
+                   (nq (fxquotient qdim hd)) (nkv (fxquotient kvdim hd)) (qkv-d (+ qdim (* 2 kvdim)))
+                   (fc-m (if (and (fx> H 0) (fx= (fxmodulo fc-c H) 0)) (fxquotient fc-c H) 1))
+                   (tids (dflash-ckpt-config-target-layer-ids cfg))
+                   (real? (and (or (pair? tids) (fx> fc-m 3)) (fx>= fc-m 1) (fx<= fc-m 8)
+                               (fx>= e.p-tap-sc 0) (fx>= e.p-gather 0) (fx>= e.p-ckv-f16 0) (fx>= e.p-bidir-sw 0)))
+                   (tp e.taps)
+                   (can-fr-q4? (and (not e.use-full-vocab?) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0) (fx= (fxmodulo H 64) 0)
+                                    (or (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr (fx>= e.p-frspec-pack 0) #t)
+                                        (and (fx>= e.p-embed 0) (fx>= e.p-f32-q4 0) (fx>= e.p-pack-q4gpu 0)))))
+                   (fr-q4-bytes (if can-fr-q4? (* (%cdiv e.K-fr 32) (fxquotient H 64) +dflash-q4gpu-tile-bytes+) 0))
+                   (kv-extra (if real? (* n-lay (* 2 kvdim) (eagle-qrow-bytes H +eagle-dt-q4-0+)) 0))
+                   (w-bytes (+ (* H (eagle-qrow-bytes fc-c +eagle-dt-q4-0+)) fr-q4-bytes kv-extra
+                               (* n-lay (+ (* qkv-d (eagle-qrow-bytes H +eagle-dt-q4-0+)) (* H (eagle-qrow-bytes qdim +eagle-dt-q4-0+))
+                                           (* 2 Id (eagle-qrow-bytes H +eagle-dt-q4-0+)) (* H (eagle-qrow-bytes Id +eagle-dt-q4-0+))))))
+                   (kv-bytes (if real? (* n-lay 2 e.max-ctx kvdim 2) (* 2 e.max-ctx kvdim 4)))
+                   (tap-ex (if real? (* +dflash-tap-buf-rows+ fc-c 2) 0))
+                   (ram-mb (fxmax 1 (%cdiv (+ w-bytes kv-bytes tap-ex (* 6 1048576)) 1048576)))
+                   (ram-lim (if real? (fxmax +dflash-max-ram-mb+ e.max-ram-mb) 128))
+                   (can-pk? (and (fx>= e.p-pack-q4gpu 0) (fx>= e.p-q4-lin-m8 0) (fx>= e.p-q4-lin-m16 0)
+                                 (fx>= e.p-q4-glu-m8 0) (fx>= e.p-q4-glu-m16 0)
+                                 (fx= (fxmodulo H 64) 0) (fx= (fxmodulo qdim 64) 0) (fx= (fxmodulo Id 64) 0)))
+                   (fc-pk? (and can-pk? (fx= (fxmodulo fc-c 64) 0))))
+              (if (or (fx> ram-mb ram-lim) (fx<= hd 0) (fx> hd 256)
+                      (not (fx= (fxmodulo H 32) 0)) (not (fx= (fxmodulo Id 32) 0)) (not (fx= (fxmodulo qdim 32) 0))
+                      (fx<= nq 0) (fx<= nkv 0) (fx> nkv nq))
+                #f
+                (let* ((max-16 (max (* H fc-c 2) (* qkv-d H 2) (* H qdim 2) (* Id H 2) (* H Id 2)))
+                       (max-q4 (max (* H (eagle-qrow-bytes fc-c +eagle-dt-q4-0+)) (* qkv-d (eagle-qrow-bytes H +eagle-dt-q4-0+))
+                                    (* H (eagle-qrow-bytes qdim +eagle-dt-q4-0+)) (* Id (eagle-qrow-bytes H +eagle-dt-q4-0+))
+                                    (* H (eagle-qrow-bytes Id +eagle-dt-q4-0+)) (if can-fr-q4? (* e.K-fr (eagle-qrow-bytes H +eagle-dt-q4-0+)) 0)))
+                       (bf16-tmp (if (fx>= e.p-bf16-q4 0) (gpu-prog-alloc-raw-buf! e.prog (fxmax 16 max-16) 0) -1))
+                       (q4-tmp (if can-pk? (gpu-prog-alloc-raw-buf! e.prog (fxmax 16 max-q4) 0) -1))
+                       (pk? (and can-pk? (fx>= q4-tmp 0))) (lays (make-vector n-lay #f))
+                       (lsv (dflash-ckpt-config-layer-sliding-v cfg)) (sw (dflash-ckpt-config-sliding-window cfg)) (ok? #t))
+                  (do ((l 0 (fx+ l 1))) ((or (not ok?) (fx>= l n-lay)))
+                    (let* ((eq (%lookup-layer idx pfx l "self_attn.q_proj.weight")) (ek (%lookup-layer idx pfx l "self_attn.k_proj.weight"))
+                           (ev (%lookup-layer idx pfx l "self_attn.v_proj.weight")) (eo (%lookup-layer idx pfx l "self_attn.o_proj.weight"))
+                           (eg (%lookup-layer idx pfx l "mlp.gate_proj.weight")) (eu (%lookup-layer idx pfx l "mlp.up_proj.weight"))
+                           (ed (%lookup-layer idx pfx l "mlp.down_proj.weight")) (na (%lookup-layer idx pfx l "input_layernorm.weight"))
+                           (nf (%lookup-layer idx pfx l "post_attention_layernorm.weight"))
+                           (nqw (%lookup-layer idx pfx l "self_attn.q_norm.weight")) (nkw (%lookup-layer idx pfx l "self_attn.k_norm.weight"))
+                           (is-sw? (and (fx< l (vector-length lsv)) (vector-ref lsv l))))
+                      (if (not (and eq ek ev eo eg eu ed)) (set! ok? #f)
+                        (vector-set! lays l
+                          (make-dflash-layer-bufs
+                            (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src na H))
+                            (dflash-src-upload-q4gpu! e.prog src (list eq ek ev) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8)
+                            (if real? (dflash-src-upload-q4gpu! e.prog src (list ek ev) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8) -1)
+                            (if nqw (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src nqw hd)) -1)
+                            (if nkw (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src nkw hd)) -1)
+                            (dflash-src-upload-q4gpu! e.prog src (list eo) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8)
+                            (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src nf H))
+                            (dflash-src-upload-q4gpu! e.prog src (list eg) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8)
+                            (dflash-src-upload-q4gpu! e.prog src (list eu) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8)
+                            (dflash-src-upload-q4gpu! e.prog src (list ed) pk? e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8)
+                            (if real? (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 2) 0) -1)
+                            (if real? (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 2) 0) -1)
+                            (if (and real? is-sw? (fx> sw 0)) sw 0))))))
+                  (let ((w-fc (and ok? (dflash-src-upload-q4gpu! e.prog src (list e-fc) (and real? fc-pk? pk?) e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8))))
+                    (if (not ok?)
+                      (begin (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp)) #f)
+                      (let* ((ek0 (%lookup-layer idx pfx 0 "self_attn.k_proj.weight")) (ev0 (%lookup-layer idx pfx 0 "self_attn.v_proj.weight"))
+                             (e-ck (%lookup-any idx '("ctx_k_proj.weight" "model.ctx_k_proj.weight" "dflash.ctx_k_proj.weight")))
+                             (e-cv (%lookup-any idx '("ctx_v_proj.weight" "model.ctx_v_proj.weight" "dflash.ctx_v_proj.weight")))
+                             (m-sh (and e-mk (safetensors-tensor-entry-shape e-mk)))
+                             (m-rows (if (and m-sh (pair? (cdr m-sh))) (:- (car m-sh) :fixnum) 1))
+                             (mtid (dflash-ckpt-config-mask-token-id cfg))
+                             (m-bid (if e-mk (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src e-mk (* m-rows H)))
+                                      (let ((mb (gpu-prog-alloc-raw-buf! e.prog (fx* H 4) 0)))
+                                        (if (and (fx>= mtid 0) (fx>= e.p-embed 0) (fx>= (eagle-hidden-taps-embed-wid tp) 0))
+                                          (%embed-mask-token! e mtid mb) (gpu-prog-write-f32! e.prog mb 0 (make-f32vector H 0.0) H)) mb)))
+                             (k0-norm (dflash-layer-bufs-wn-k (vector-ref lays 0))))
+                        (set! e.I-d Id) (set! e.n-q nq) (set! e.n-kv nkv) (set! e.hd hd) (set! e.n-layers n-lay) (set! e.ram-mb ram-mb)
+                        (set! e.fc-in-mult fc-m) (set! e.packed-q4gpu? pk?) (set! e.real-mtap? real?) (set! e.fc-packed-q4gpu? (and real? fc-pk? pk?))
+                        (set! e.eps (dflash-ckpt-config-rms-norm-eps cfg)) (set! e.rope-theta (dflash-ckpt-config-rope-theta cfg))
+                        (set! e.mask-token-id mtid) (set! e.act-kind (dflash-ckpt-config-act-kind cfg))
+                        (set! e.target-layer-ids (and (pair? tids) (list->vector tids)))
+                        (set! e.mask-stride (if (and e-mk (fx>= m-rows (fx- e.block-size 1))) H 0))
+                        (set! e.w-fc-bid w-fc) (set! e.wn-hid-bid (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src e-hn H)))
+                        (set! e.mask-emb-bid m-bid) (set! e.wn-out-bid (dflash-alloc-f32v! e.prog (dflash-src-read-f32v src e-no H))) (set! e.layers lays)
+                        (if real?
+                          (let ((gr +dflash-ground-chunk-rows+))
+                            (set! e.tap-max-rows +dflash-real-tap-max-rows+)
+                            (set! e.tap-mh-f16-bid (gpu-prog-alloc-raw-buf! e.prog (* +dflash-tap-buf-rows+ fc-c 2) 0))
+                            (set! e.ctx-3h-bid (gpu-prog-alloc-raw-buf! e.prog (* gr fc-c 4) 0))
+                            (set! e.ctx-h-bid (gpu-prog-alloc-raw-buf! e.prog (* gr H 4) 0))
+                            (set! e.ctx-kv-tmp-bid (gpu-prog-alloc-raw-buf! e.prog (* gr 2 kvdim 4) 0)))
+                          (begin
+                            (set! e.w-ctx-kv-bid (dflash-src-upload-q4gpu! e.prog src (list (or e-ck ek0) (or e-cv ev0)) #f e.p-bf16-q4 -1 -1 -1 e.tape-u8))
+                            (set! e.wn-ctx-k-bid (if e-ck -1 k0-norm))
+                            (set! e.ctx-kv-tmp-bid (gpu-prog-alloc-raw-buf! e.prog (* +dflash-tap-max-rows+ 2 kvdim 4) 0))
+                            (set! e.ctx-k-bid (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 4) 0))
+                            (set! e.ctx-v-bid (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 4) 0))))
+                        (set! e.blk-qkv-bid (gpu-prog-alloc-raw-buf! e.prog (* e.block-size qkv-d 4) 0))
+                        (set! e.blk-attn-bid (gpu-prog-alloc-raw-buf! e.prog (* e.block-size qdim 4) 0))
+                        (set! e.blk-ffn-bid (gpu-prog-alloc-raw-buf! e.prog (* e.block-size Id 4) 0))
+                        (when (and real? (fx= hd 128) (fx> nkv 0) (fx= (fxmodulo nq nkv) 0))
+                          (let ((max-rows (* nq e.block-size)))
+                            (set! e.split-o-bid (gpu-prog-alloc-raw-buf! e.prog (* max-rows 4 128 4) 0))
+                            (set! e.split-ml-bid (gpu-prog-alloc-raw-buf! e.prog (* max-rows 4 2 4) 0))))
+                        (when (and (u32vector? shortlist-u32) (fx>= e.frspec-ids-bid 0))
+                          (let ((n-sl (fxmin e.K-fr (u32vector-length shortlist-u32))))
+                            (when (fx> n-sl 0)
+                              (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref shortlist-u32 i)))
+                              (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl))))
+                        (when can-fr-q4?
+                          (if (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr (fx>= e.p-frspec-pack 0) #t)
+                            (let ((fbid (gpu-prog-alloc-raw-buf! e.prog fr-q4-bytes 0)))
+                              (when (fx>= fbid 0)
+                                (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient H 64) 128
+                                          `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev fbid)))
+                                          `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H)))))
+                                (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                                  (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk)) (gpu-prog-release-tickets! e.prog))
+                                (set! e.fr-q4gpu-bid fbid)))
+                            (when (and (fx>= bf16-tmp 0) (fx>= q4-tmp 0))
+                              (let ((fbid (dflash-pack-any-lmhead-q4gpu! e.prog (eagle-hidden-taps-lm-wid tp) (eagle-hidden-taps-lm-dtype tp)
+                                            e.frspec-ids-u32 e.K-fr H e.p-embed e.p-f32-q4 e.p-pack-q4gpu bf16-tmp max-16 q4-tmp e.tape-u8)))
+                                (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
+                        (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
+                        (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
+                        ;; Tri-regime warm-prime closure + unpoisoned warm-hit calibration
+                        ;; (`shannon_dflash_warm_prime_and_adaptive_pre_draft_liveness_sound`,
+                        ;; `dflash_cold_compile_never_poisons_clean_obs`):
+                        ;; pre-compile ALL 3 attention regimes (`ctx = 1` reg=0, `ctx = 64` reg=1,
+                        ;; `ctx = wctx` reg=2) so mid-turn `ctx = 64` transitions NEVER cold-compile,
+                        ;; then run ONE warm tape-cache hit pass to seed true `clean-diff-ms-ewma`.
+                        (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size)))
+                          (dynamic-wind
+                            void
+                            (lambda ()
+                              (set! e.ctx-len 1)
+                              (%dflash-run-block-diffusion! eng 0)
+                              (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 e.block-size)))
+                                (set! e.ctx-len 64)
+                                (%dflash-run-block-diffusion! eng 0))
+                              (when (fx> wctx 1)
+                                (set! e.ctx-len wctx)
+                                (%dflash-run-block-diffusion! eng 0))
+                              ;; Warm tape-cache hit pass (`hit = #t`, `had-pend? = #f`) seeds true `clean-diff-ms-ewma`
+                              ;; so post-sleep canary probes never inherit cold shader compile latency.
+                              (set! e.ctx-len 1)
+                              (set! e.clean-diff-ms-ewma 0.0)
+                              (%dflash-run-block-diffusion! eng 0))
+                            (lambda () (set! e.ctx-len 0))))
+                        (let ((warm-clean e.clean-diff-ms-ewma))
+                          (dflash-engine-clear-telemetry! eng)
+                          (set! e.clean-diff-ms-ewma warm-clean)) #t))))))))))))
+
+;; Update byte-complete ranked `FR-Spec` shortlist and repack `Q4_0_GPU` tiles if already packed.
+(def (dflash-engine-set-frspec-shortlist! (eng : dflash-block-engine) (ids-u32 : :u32vector)) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (%dflash-drain-prefetch! e)
+    (when (hash-table? e.diff-tape-cache) (hash-clear! e.diff-tape-cache))
+    (let ((n-sl (if (and (fx>= e.frspec-ids-bid 0) (u32vector? ids-u32)) (fxmin e.K-fr (u32vector-length ids-u32)) 0)))
+      (if (fx<= n-sl 0) #f
+        (begin
+          (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref ids-u32 i)))
+          (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr))
+          (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl)
+          (when (and e.has-weights? (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
+                     (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+            (let ((tp e.taps))
+              (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+                        `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                        `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+              (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
+                (gpu-prog-release-tickets! e.prog))
+              (%dflash-run-block-diffusion! eng 0)
+              (set! e.total-blocks (fxmax 0 (fx- e.total-blocks 1)))))
+          #t)))))
+
+;; Refresh FR-Spec shortlist with active context tokens:
+;;   - Packed Q4_0_GPU mode (`fr-q4gpu-bid >= 0`): pins unique out-of-core prompt tokens
+;;     into `[k-head .. k-fr)` (preserving the immutable universal bilingual core `[0 .. k-head)`),
+;;     repacks in-place on GPU (`~1 ms`) ONLY when tail changes, with ZERO `diff-tape-cache` invalidation!
+;;   - Unpacked direct LM-head gather mode (`fr-q4gpu-bid < 0`): updates `frspec-ids-bid` directly.
+(def (dflash-engine-refresh-frspec! (eng : dflash-block-engine) ctx-toks) => :void
+  (using (e eng :- dflash-block-engine)
+    (%dflash-drain-prefetch! e)
+    (when (and e.has-weights? (not e.use-full-vocab?) (fx>= e.frspec-ids-bid 0))
+      (cond
+        ((fx< e.fr-q4gpu-bid 0)
+         (let-values (((ids n) (eagle-build-frspec-ids-u32 (eagle-hidden-taps-vocab-size e.taps) ctx-toks e.K-fr #f)))
+           (when (fx> n 0) (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 ids n))))
+        ((and (fx>= e.p-frspec-pack 0)
+              (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))
+         (unless (hash-table? e.frspec-core-set)
+           (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+         (let-values (((_added changed?)
+                       (dflash-plan-frspec-tail-pin!
+                         e.frspec-ids-u32 e.frspec-core-set e.K-fr
+                         (eagle-hidden-taps-vocab-size e.taps) ctx-toks)))
+           (when changed?
+             (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
+             (let ((tp e.taps))
+               (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+                         `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                         `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+               (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                 (when (fx>= tk 0) (gpu-prog-wait-ticket! e.prog tk))
+                 (gpu-prog-release-tickets! e.prog))
+               (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1)))))))))
+  (void))
+
+;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-19` dyadic) + streaming prefill observer.
+(def (dflash-engine-install-tap-hook! (eng : dflash-block-engine) tenc) => :void
+  (using (e eng :- dflash-block-engine)
+    (let ((prev-ps (graph-tape-encoder-pre-submit-hook tenc)))
+      (unless (and (pair? prev-ps) (eq? (car prev-ps) 'dflash-tap-rows))
+        (graph-tape-set-pre-submit-hook! tenc 'dflash-tap-rows
+          (lambda (enc op-start op-end B pos0 lm? akb)
+            (when (and (fx= op-start 0) (fx> B 0))
+              (when (and e.has-weights? (fx> e.pending-prefill-rows 0) (fx= pos0 e.pending-prefill-end-pos))
+                (let ((prows e.pending-prefill-rows))
+                  (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
+                  (%dflash-flush-stash! e)
+                  (dflash-engine-ground-context-rows! eng #f prows 0)))
+              (when (and e.has-weights? (fx< pos0 (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
+                (dflash-engine-rollback-ctx! eng pos0))
+              (let ((rows (dflash-tap-grid-rows B e.tap-max-rows)))
+                (set! e.last-tap-rows rows)
+                ;; Clear stale compiled tap-row bounds before each wave so tape-cache hits
+                ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
+                (set! e.tap-rows-min 0)
+                (set! e.tap-rows-max 0)
+                (if (and (not lm?) (fx> B 1))
+                  (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
+                  (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))
+            (when (and (pair? prev-ps) (procedure? (cdr prev-ps)))
+              ((cdr prev-ps) enc op-start op-end B pos0 lm? akb))))))
+    (if (and e.real-mtap? (fx>= e.p-tap-sc 0) (fx>= e.tap-mh-f16-bid 0))
+      (let* ((lops (discover-target-layer-end-ops e.prog)) (nL (vector-length lops)) (M e.fc-in-mult)
+             (tids (if (and (vector? e.target-layer-ids) (fx= (vector-length e.target-layer-ids) M)) e.target-layer-ids
+                     (let ((v (make-vector M 0))) (do ((m 0 (fx+ m 1))) ((fx>= m M) v) (vector-set! v m (fxmin (fx- nL 1) (fxquotient (fx* (fx+ m 1) nL) (fx+ M 1))))))))
+             (op-ht (make-hash-table-eqv)) (H e.H) (dst e.tap-mh-f16-bid) (mrows e.tap-max-rows) (p-sc e.p-tap-sc))
+        (do ((m 0 (fx+ m 1))) ((fx>= m M))
+          (let ((lid (vector-ref tids m)))
+            (when (and (fx>= lid 0) (fx< lid nL))
+              (let ((pr (vector-ref lops lid))) (hash-put! op-ht (car pr) (cons m (cdr pr)))))))
+        (c4-register-post-tap-hook! tenc (list 'dflash-mtap M dst)
+          (lambda (op-i op B emit-tg! mark-nd!)
+            (let ((hit (hash-get op-ht op-i)))
+              (when hit
+                (let* ((m-idx (car hit)) (src-b (cdr hit))
+                       (eff-mr (dflash-effective-tap-cap mrows (:- (current-oopp-active-tail-cap) :fixnum)))
+                       (rows (dflash-tap-grid-rows B eff-mr))
+                       (gx (%cdiv (fx* rows H) 256)))
+                  (if (fx= m-idx 0)
+                    (begin (set! e.tap-rows-min rows) (set! e.tap-rows-max rows))
+                    (begin (set! e.tap-rows-min (fxmin e.tap-rows-min rows))
+                           (set! e.tap-rows-max (fxmax e.tap-rows-max rows))))
+                  (if (and (fx= eff-mr mrows) (fx<= B mrows))
+                    (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx)) H 256 (dflash-tap-scatter-b-imm-offset))
+                    (begin (mark-nd!)
+                           (emit-tg! p-sc gx 1 1 256 1 1 `((0 ,(%h-dev src-b)) (1 ,(%h-dev dst))) `((2 ,H) (3 ,B) (4 ,eff-mr) (5 ,M) (6 ,m-idx))))))))))
+        (graph-tape-invalidate-tapes! tenc))
+      (using (tp e.taps :- eagle-hidden-taps)
+        (when (and tp.supported? (fx>= e.p-tap 0))
+          (let ((H tp.hidden-dim) (p-tap e.p-tap) (lo-i tp.tap-lo-op) (mid-i tp.tap-mid-op) (hi-i tp.tap-hi-op)
+                (lo-b tp.tap-lo-bid) (mid-b tp.tap-mid-bid) (hi-b tp.tap-hi-bid)
+                (dst-lo e.tap-lo-bid) (dst-mid e.tap-mid-bid) (dst-hi e.tap-hi-bid))
+            (c4-register-post-tap-hook! tenc (list 'dflash-taps lo-i mid-i hi-i dst-lo dst-mid dst-hi)
+              (lambda (op-i op B emit-tg! mark-nd!)
+                (let ((pair (cond ((fx= op-i lo-i) (cons lo-b dst-lo)) ((fx= op-i mid-i) (cons mid-b dst-mid)) ((fx= op-i hi-i) (cons hi-b dst-hi)) (else #f))))
+                  (when pair
+                    (mark-nd!)
+                    (let* ((rows (dflash-tap-grid-rows B +dflash-tap-max-rows+)) (gx (%cdiv (fx* rows H) 256)))
+                      (emit-tg! p-tap gx 1 1 256 1 1 `((0 ,(%h-dev (car pair))) (1 ,(%h-dev (cdr pair)))) `((2 ,H) (3 ,B) (4 ,+dflash-tap-max-rows+)))))))))))))
+  (void))
+
