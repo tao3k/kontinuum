@@ -64,7 +64,9 @@
   dflash-inram-eblk-pause-wakeup?
   dflash-effective-post-chunk-window
   dflash-frspec-async-plan-admissible?
-  focal-facts-async-defer-admissible?)
+  focal-facts-async-defer-admissible?
+  dflash-moe-pure-b1-admissible?
+  dflash-b1-pre-drain-required?)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -283,7 +285,7 @@
          (cond ((fx= eff 0) (dflash-init-tau-b16 #f)) ((fx= eff 1) 4.05) (else 4.45)))))))
 
 ;; Regime-calibrated double-monotone `tau(lane, B)` initial priors
-;; (`dflashInitTauForRegimeMilli` / `dflashInitTauQuadCoalMilli` in Lean 4).
+;; (`dflashInitTauCoalMilli` in `ShannonQuantumDecodeAndZeroWasteLaw.lean` `SQ-2c`).
 (def (dflash-init-tau-for-regime (inram-strided? : :boolean)
                                  (coal-ready? : :boolean)
                                  (cert-rank : :fixnum)
@@ -619,4 +621,34 @@
        (archived-snips-count : :fixnum)
        (preseeded? : :boolean)) => :boolean
   (and (fx= archived-snips-count 0) preseeded?))
+
+;; Pure Lean-bound DFlash-owned MoE `v_n = 1` pure-B=1 admission (`SQ-1`,
+;; `dflashMoePureB1Admissible` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
+;; routes skipped/blocked `v_n = 1` MoE waves directly to zero-overhead `direct-b1`
+;; instead of padding them with Jacobi lookahead slots (`effN = 3`, `> 2.1x` slower).
+(def (dflash-moe-pure-b1-admissible?
+       (v-n : :fixnum)
+       (esc-active? : :boolean)
+       (budget : :fixnum)
+       (has-slot? : :boolean)
+       (mtp-admitted? : :boolean)
+       (has-moe? : :boolean)
+       (dflash-on? : :boolean)
+       (canary-due? : :boolean)) => :boolean
+  (and (fx= v-n 1)
+       (not esc-active?)
+       (not canary-due?)
+       (or (fx= budget 0)
+           (and has-slot? (not mtp-admitted?))
+           (and has-moe? dflash-on?))))
+
+;; Pure Lean-bound isolated `B=1` FIFO pre-drain guard (`SQ-4`,
+;; `dflashB1PreDrainRequired` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
+;; drains any in-flight async DFlash FIFO CB strictly before sampling `t-b1-0`
+;; so stale prefetch/ground latency never inflates `t1-ms-ewma`.
+(def (dflash-b1-pre-drain-required?
+       (has-dflash? : :boolean)
+       (prefetch-live? : :boolean)
+       (pending-ground-live? : :boolean)) => :boolean
+  (and has-dflash? (or prefetch-live? pending-ground-live?)))
 

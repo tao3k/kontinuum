@@ -55,6 +55,7 @@
   tile-descriptor-admissible?
   tile-solver-lmhead-q6k-spill-penalty
   tile-solver-underoccupancy-penalty
+  tile-solver-lmhead-tg-overhead-penalty
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
@@ -211,6 +212,19 @@
         1.0
         (let ((pct (fxmin 300 (fxquotient (fx+ (fx* target-tgs 100) (fx- grid-tgs 1)) grid-tgs))))
           (* 0.01 (exact->inexact pct)))))))
+
+;; Pure Lean-bound profile-parameterized wide-vocab `LM-Head` reduction grid law (`SQ-3`,
+;; `lmheadTgOverheadPenaltyPct` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
+;; when `op-kind == 'lm-head`, `bn < 64`, and `grid-tgs = ceil(N / bn) > 32 * cus`,
+;; narrower `bn` doubles argmax reduction blocks and `sA` staging traffic (`1.15x`).
+;; Parameterized strictly by hardware `cus` and tile `bn` (zero hardcoded vocab/core constants).
+(def (tile-solver-lmhead-tg-overhead-penalty
+       (op-kind : :symbol) (N : :fixnum) (bn : :fixnum) (cus : :fixnum)) => :flonum
+  (if (or (not (eq? op-kind 'lm-head)) (fx<= N 0) (fx<= bn 0) (fx<= cus 0) (fx>= bn 64))
+    1.0
+    (if (fx> (%cdiv N bn) (fx* 32 cus))
+      1.15
+      1.0)))
 
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
@@ -377,8 +391,9 @@
              ((fx< tot-warps need-warps)
               (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-warps tot-warps))
                                 (exact->inexact need-warps)))))
-             (else 1.0))))
-    (* t-smooth occ-pen dual-w-pen starv-pen wq-pen))))
+             (else 1.0)))
+         (lm-tg-pen  (tile-solver-lmhead-tg-overhead-penalty d.op-kind N bn cus)))
+    (* t-smooth occ-pen dual-w-pen starv-pen wq-pen lm-tg-pen))))
 
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)
 (defstruct %tile-engine-catalog-state

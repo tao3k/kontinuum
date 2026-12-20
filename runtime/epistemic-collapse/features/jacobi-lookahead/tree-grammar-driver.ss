@@ -1059,8 +1059,9 @@
                        (c-cnt      (jacobi-lookahead-planner-waves-since-shrink planner))
                        (canary-due? (and (not has-m?) (fx> (jacobi-lookahead-planner-max-lookahead-slots planner) 0)
                                          (fx= budget 0) (fx>= (fx+ c-cnt 1) c-int)))
-                       (pure-b1?   (and (fx= v-n 1) (not (jacobi-device-escape-active? d))
-                                        (or (fx= budget 0) (and slot (not mtp-admitted?))) (not canary-due?))))
+                       (pure-b1?   (dflash-moe-pure-b1-admissible?
+                                     v-n (jacobi-device-escape-active? d) budget
+                                     (and slot #t) mtp-admitted? has-m? df-on? canary-due?)))
                   (cond
                     ;; Regime 3a: Campaign 2B `MoECertifiedSparseDriver.` on MoE pure prose!
                     ((and pure-b1? s.moe-sparse-opt
@@ -1095,6 +1096,10 @@
                      (pb-session-flush! s)
                      (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
                        (jacobi-planner-sync-b1-pre! planner cur-tok))
+                     ;; `SQ-4`: Drain any in-flight DFlash FIFO CB before `t-b1-0` so `t1-ms-ewma`
+                     ;; measures pure isolated `B=1` GPU latency without stale prefetch pollution.
+                     (when s.dflash-opt
+                       (dflash-engine-drain-inflight-fifo! s.dflash-opt))
                      (let* ((seed   s.step-seed)
                             (tm0    (graph-tape-encoder-cache-misses tenc))
                             (b1-prn (jacobi-device-pruner-for-b1 d tenc))

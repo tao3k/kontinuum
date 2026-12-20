@@ -48,6 +48,10 @@
   dflash-cert-stratified-tau-update
   dflash-monotone-tau-triple
   dflash-monotone-tau-quad
+  dflash-adaptive-max-forks
+  dflash-adaptive-fork-prob-floor
+  dflash-quantum-ceiling
+  dflash-quantum-fill-width
   dflash-select-entropy-gated-span
   dflash-build-entropy-tree!
   dflash-hybrid-tree-target-cap
@@ -351,6 +355,53 @@
          (e2  (flmin e4  (flmax 1.0 t2))))
     (values e2 e4 e8 e16)))
 
+;; Pure Lean-bound Conditional-Entropy Adaptive Fork Budget (`SQ-2a`,
+;; `dflashAdaptiveMaxForks` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
+;; strictly antitone in first-step top-1 probability `p0-1-milli` (monotone in
+;; conditional entropy `H(X_1 | ctx)`). Low-entropy lock-in (`>= 850`) reserves
+;; 100% of verification slots for a deep zero-compaction linear spine (`0` forks).
+(def (dflash-adaptive-max-forks (p0-1-milli : :fixnum) (allow-branch? : :boolean)) => :fixnum
+  (cond
+    ((not allow-branch?) 0)
+    ((fx>= p0-1-milli 920) 1)
+    ((fx>= p0-1-milli 700) 2)
+    (else 3)))
+
+(def (dflash-adaptive-fork-prob-floor (p0-1-milli : :fixnum) (allow-branch? : :boolean)) => :flonum
+  (cond
+    ((not allow-branch?) 1.01)
+    ((fx>= p0-1-milli 920) 0.16)
+    ((fx>= p0-1-milli 700) 0.12)
+    (else 0.10)))
+
+;; Pure Lean-bound Hardware Tile Quantum Ceiling & Dark-Slot Filling (`SQ-2b`,
+;; `dflashQuantumCeiling` & `dflashQuantumFillWidth` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
+;; fills unused dark verification slots inside the active flat hardware tile quantum
+;; (`3..8 -> min(added, 8)`, `9..16 -> min(added, 16)`) strictly when measured
+;; `tau(ceil)/tau(k) <= quantum-ratio-bps/10000` AND Renewal-Reward strictly improves.
+(def (dflash-quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
+  (cond
+    ((and (fx>= k 3) (fx<= k 8))  (fxmin added 8))
+    ((and (fx>= k 9) (fx<= k 16)) (fxmin added 16))
+    (else k)))
+
+(def (dflash-quantum-fill-width
+       (best-k : :fixnum)
+       (added : :fixnum)
+       (tau-best-milli : :fixnum)
+       (tau-ceil-milli : :fixnum)
+       (el-best-milli : :fixnum)
+       (el-ceil-milli : :fixnum)
+       (c-obs-milli : :fixnum)
+       (quantum-ratio-bps : :fixnum := 10800)) => :fixnum
+  (let ((q-ceil (dflash-quantum-ceiling best-k added)))
+    (if (and (fx> q-ceil best-k)
+             (<= (* tau-ceil-milli 10000) (* tau-best-milli quantum-ratio-bps))
+             (> (* el-ceil-milli (+ tau-best-milli c-obs-milli))
+                (* el-best-milli (+ tau-ceil-milli c-obs-milli))))
+      q-ceil
+      best-k)))
+
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)
 ;; from parallel diffusion Top-2 readback `host-toks[2*r + {0,1}]` and `host-meta[4*r + {0,1}]`.
@@ -399,7 +450,10 @@
           (let ((p0 (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4))))))
             (f64vector-set! pi-sp r (fl* (f64vector-ref pi-sp (fx- r 1)) p0))))
         ;; Greedily add highest-marginal-survival valid frontier nodes in topological order!
-        (let ((added 1) (cum-el 1.0) (br-acc 0))
+        (let* ((p0-1-m    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))) 1000.0))))
+               (max-forks (dflash-adaptive-max-forks p0-1-m allow-branch?))
+               (p1-floor  (dflash-adaptive-fork-prob-floor p0-1-m allow-branch?))
+               (added 1) (cum-el 1.0) (br-acc 0))
           (let build ((step 1))
             (when (fx< added lim)
               (let ((best-prob -1.0) (best-kind 0) (best-r -1) (best-par -1) (best-tok -1))
@@ -415,12 +469,11 @@
                             (when (fl> pr best-prob)
                               (set! best-prob pr) (set! best-kind 1)
                               (set! best-r r) (set! best-par pidx) (set! best-tok t0))))
-                        ;; Top-2 sibling fork candidate at slot `r` (parent = spine(r-1));
-                        ;; gate forks to calibrated alternatives (`p1 >= 0.10`, max 3 forks)
-                        ;; so genuine bilingual/code uncertainty yields multi-branch wins without
-                        ;; starving primary spine depth.
-                        (when (and allow-branch? (fx< br-acc 3) (fx= (u8vector-ref fk-used r) 0)
-                                   (not (fx= t1k t0)) (fl>= p1 0.10))
+                        ;; Conditional-entropy adaptive Top-2 sibling fork (`SQ-2a`):
+                        ;; 0 forks on lock-in (`p0[1] >= 0.85`), 1 strong fork on medium entropy,
+                        ;; up to 3 forks on high-entropy uncertainty.
+                        (when (and allow-branch? (fx< br-acc max-forks) (fx= (u8vector-ref fk-used r) 0)
+                                   (not (fx= t1k t0)) (fl>= p1 p1-floor))
                           (let ((pr (fl* (f64vector-ref pi-sp (fx- r 1)) p1)))
                             (when (fl> pr best-prob)
                               (set! best-prob pr) (set! best-kind 2)
@@ -466,7 +519,28 @@
                             (let lp ((ks '(2 3 4 6 8 12 16))
                                      (best-k 1) (best-g min-g) (best-el 1.0) (best-br 0))
                               (if (null? ks)
-                                (values best-k best-br best-el)
+                                ;; `SQ-2b` Hardware-Quantum Dark-Slot Filling:
+                                ;; if `best-k` sits inside a flat hardware tile quantum (`3..7 -> 8` or `9..15 -> 16`)
+                                ;; with `tau(ceil)/tau(best-k) <= 1.08` and strictly higher Renewal-Reward, fill the quantum!
+                                (let ((q-ceil (dflash-quantum-ceiling best-k added)))
+                                  (if (and (fx>= best-k 3) (fx> q-ceil best-k) (fx<= q-ceil added))
+                                    (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
+                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16))
+                                           (el-cr  (f64vector-ref node-el (fx- q-ceil 1)))
+                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16))
+                                           (tau-b  (flmax 1.0 (:- (tau-fn best-k) :flonum)))
+                                           (tau-c  (flmax 1.0 (:- (tau-fn q-ceil) :flonum)))
+                                           (fk     (dflash-quantum-fill-width
+                                                     best-k added
+                                                     (inexact->exact (round (fl* tau-b 1000.0)))
+                                                     (inexact->exact (round (fl* tau-c 1000.0)))
+                                                     (inexact->exact (round (fl* el-b 1000.0)))
+                                                     (inexact->exact (round (fl* el-c 1000.0)))
+                                                     (inexact->exact (round (fl* (flmax 0.0 c-obs) 1000.0))))))
+                                      (if (fx= fk q-ceil)
+                                        (values q-ceil (s32vector-ref node-br (fx- q-ceil 1)) el-cr)
+                                        (values best-k best-br best-el)))
+                                    (values best-k best-br best-el)))
                                 (let ((k (:- (car ks) :fixnum)))
                                   (if (or (fx<= k 1) (fx> k added))
                                     (lp (cdr ks) best-k best-g best-el best-br)

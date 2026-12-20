@@ -83,6 +83,13 @@
         dflash-effective-post-chunk-window
         dflash-frspec-async-plan-admissible?
         focal-facts-async-defer-admissible?
+        dflash-moe-pure-b1-admissible?
+        dflash-b1-pre-drain-required?
+        dflash-adaptive-max-forks
+        dflash-adaptive-fork-prob-floor
+        dflash-quantum-ceiling
+        dflash-quantum-fill-width
+        dflash-engine-drain-inflight-fifo!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
         DFlashBlockDrafter.)
@@ -444,6 +451,19 @@
          (when (and (fx>= next-anchor 0) pf-h-ok? (fx= e.cooldown-rem 0))
            (%dflash-launch-prefetch-async! e next-anchor)))
         (else (dflash-engine-ground-context-span! e 0 n-acc)))))) (void))
+
+;; `SQ-4`: Drain any in-flight async DFlash FIFO CB strictly before sampling `t-b1-0`
+;; on `direct-b1` so stale prefetch/ground latency never inflates `t1-ms-ewma`.
+(def (dflash-engine-drain-inflight-fifo! (eng : dflash-block-engine)) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (let ((pf-live? (and e.prefetch-valid? (fx>= e.prefetch-tk 0)))
+          (gr-live? (fx>= e.pending-ground-tk 0)))
+      (if (dflash-b1-pre-drain-required? #t pf-live? gr-live?)
+        (begin
+          (when pf-live? (%dflash-drain-prefetch! e))
+          (when (fx>= e.pending-ground-tk 0) (%dflash-drain-pending-ground! e))
+          #t)
+        #f))))
 
 (def (dflash-engine-reset! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
