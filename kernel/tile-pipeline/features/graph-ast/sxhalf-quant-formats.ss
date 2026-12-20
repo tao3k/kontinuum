@@ -20,6 +20,7 @@
   %emit-sx-compute
   SxQuantBase.
   SxQ4Zero.
+  SxQ5Zero.
   SxQ8Zero.
   SxQ4K.
   SxQ5K.
@@ -126,6 +127,55 @@
                (* (- (call half4 (bit-and (shr ,w0 (u 4)) (u 15)) (shr ,w0 (u 12))
                                  (bit-and (shr ,w1 (u 4)) (u 15)) (shr ,w1 (u 12)))
                      (half 8.0))
+                  ,d)))))
+  .dot-m:
+   (lambda (L tag m)
+     (.call L .f16->f32
+            `(+ ,(.call L .dot (%sym "lo_" tag) (%sym "xl_" m))
+                ,(.call L .dot (%sym "hi_" tag) (%sym "xh_" m))))))
+
+;; Q5_0 (tt=6): 32 elems / 22B (strict 2B-aligned), 8 blocks/warp = 176B contiguous!
+;; Formally verified in `CoalescedIndirectSxHalfTileSafety.lean`: 4 lanes/block
+;; (`blk0 = lane >> 2`, `off = (lane & 3) * 4`), lo at `xoff+0..3`, hi at `xoff+16..19`.
+(.def (SxQ5Zero. self [SxQuantBase.])
+  name:       "q5_0"
+  type-id:    6
+  blk-shift:  5
+  blk-bytes:  22
+  sub-block?: #t
+  .lane-init: (lambda ()
+                '((decl uint blk0 (shr lane (int 2)))
+                  (decl uint off  (* (bit-and lane (u 3)) (u 4)))
+                  (decl uint xoff (+ (* blk0 (u 32)) off))))
+  .blk-expr:  (lambda (k0) `(+ (shr ,k0 (int 5)) blk0))
+  .unpack-row:
+   (lambda (L tag row-ptr blk-sym)
+     (let ((bp (%sym "bp_" tag)) (d (%sym "dh_" tag))
+           (qh (%sym "qh_" tag)) (hlo (%sym "hlo_" tag)) (hhi (%sym "hhi_" tag))
+           (w0 (%sym "w0_" tag)) (w1 (%sym "w1_" tag)))
+       `((decl ,(.call L .gptr-ro 'uchar) ,bp (+ ,row-ptr (* (call ulong ,blk-sym) (ul 22))))
+         (decl half   ,d   ,(.call L .ld-f16-raw bp))
+         (decl uint   ,qh  (bit-or (call uint ,(.call L .ld-ro 'ushort `(+ ,bp (u 2))))
+                                   (shl (call uint ,(.call L .ld-ro 'ushort `(+ ,bp (u 4)))) (u 16))))
+         (decl uint   ,hlo (shr ,qh off))
+         (decl uint   ,hhi (shr ,qh (+ off (u 16))))
+         (decl ushort ,w0  ,(.call L .ld-ro 'ushort `(+ (+ ,bp (u 6)) off)))
+         (decl ushort ,w1  ,(.call L .ld-ro 'ushort `(+ (+ ,bp (u 8)) off)))
+         (decl half4 ,(%sym "lo_" tag)
+               (* (- (call half4
+                       (bit-or (bit-and ,w0 (u 15))        (bit-and (shl ,hlo (u 4)) (u 16)))
+                       (bit-or (bit-and (shr ,w0 (u 8)) (u 15)) (bit-and (shl ,hlo (u 3)) (u 16)))
+                       (bit-or (bit-and ,w1 (u 15))        (bit-and (shl ,hlo (u 2)) (u 16)))
+                       (bit-or (bit-and (shr ,w1 (u 8)) (u 15)) (bit-and (shl ,hlo (u 1)) (u 16))))
+                     (half 16.0))
+                  ,d))
+         (decl half4 ,(%sym "hi_" tag)
+               (* (- (call half4
+                       (bit-or (bit-and (shr ,w0 (u 4)) (u 15)) (bit-and (shl ,hhi (u 4)) (u 16)))
+                       (bit-or (shr ,w0 (u 12))                 (bit-and (shl ,hhi (u 3)) (u 16)))
+                       (bit-or (bit-and (shr ,w1 (u 4)) (u 15)) (bit-and (shl ,hhi (u 2)) (u 16)))
+                       (bit-or (shr ,w1 (u 12))                 (bit-and (shl ,hhi (u 1)) (u 16))))
+                     (half 16.0))
                   ,d)))))
   .dot-m:
    (lambda (L tag m)

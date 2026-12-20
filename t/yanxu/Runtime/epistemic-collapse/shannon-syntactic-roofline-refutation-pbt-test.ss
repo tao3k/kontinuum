@@ -59,6 +59,10 @@
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly
         :tao3k/kontinuum/runtime/residency/features/bpat-wave-solver/solver
         :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/sxhalf-quant-tiles
+                 emit-sxhalf-quant-tiles-ast)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+                 spec-shexp-down-plan plan-name)
         (rename-in :tao3k/kontinuum/runtime/residency/features/silence-warm/interface
                    (Feature SilenceWarmFeature))
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/per-expert-sliced-moe-coalesced-ind-tiles
@@ -1027,4 +1031,26 @@
         (check (turn-stability-dispatch? disp) => #t)
         (check (procedure? (turn-stability-dispatch-cjk-eval-wave! disp)) => #t)
         (check (procedure? (turn-stability-dispatch-ds-step-wave! disp)) => #t)
-        (check (procedure? (turn-stability-dispatch-cac-step-wave! disp)) => #t)))))
+        (check (procedure? (turn-stability-dispatch-cac-step-wave! disp)) => #t)))
+
+    (test-case "Section 28: Bank-conflict-free sX[8][264] coalesced-indirect hot MoE, paired-K FP32 AMX, & Q5_0 sX tiles"
+      ;; 1. All 5 `hot_sx` and 5 `hot_pk_f32` indirect MoE kernels & Q5_0 sX kernels appear in AST and `.kmsl` seal
+      (let* ((coal-nms (map cadr (emit-per-expert-sliced-moe-coalesced-ind-tiles-ast)))
+             (sx-nms   (map cadr (emit-sxhalf-quant-tiles-ast)))
+             (req      (kmsl-required-batch-symbols)))
+        (for-each
+          (lambda (sym)
+            (check (and (memq sym coal-nms) #t) => #t)
+            (check (and (member (symbol->string sym) req) #t) => #t))
+          '(mg_moe_gu_ind_hot_sx_q4_k mg_moe_gu_ind_hot_sx_q4_0
+            mg_moe_down_ind_hot_sx_q8_0 mg_moe_down_ind_hot_sx_q5_0 mg_moe_down_ind_hot_sx_q4_0
+            mg_moe_gu_ind_hot_pk_f32_q4_k mg_moe_gu_ind_hot_pk_f32_q4_0
+            mg_moe_down_ind_hot_pk_f32_q8_0 mg_moe_down_ind_hot_pk_f32_q5_0 mg_moe_down_ind_hot_pk_f32_q4_0))
+        (for-each
+          (lambda (sym)
+            (check (and (memq sym sx-nms) #t) => #t)
+            (check (and (member (symbol->string sym) req) #t) => #t))
+          '(mg_shexp_dn_sx_q5_0_m8 mg_qmm_sx_q5_0_m8)))
+      ;; 2. `Q5_0` (`tt=6`) shared-expert-down at `B=8` resolves to `mg_shexp_dn_sx_q5_0_m8` (never BM=32 fallback!)
+      (let ((p (spec-shexp-down-plan 6 8 #t 2816 2112)))
+        (check (and p (plan-name p)) => "mg_shexp_dn_sx_q5_0_m8")))))

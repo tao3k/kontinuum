@@ -722,8 +722,10 @@
                  (is-tree? (fx= (u8vector-ref plan-u8 1024) 1))
                  ;; Linear chains (`not is-tree?`) run in inline-snapshot write mode (`save-rec=1`)
                  ;; so 100% full-accept waves commit in `0.00 ms` with ZERO replay CB!
-                 ;; Branching trees (`is-tree?`) use zero-blit Tree-WY readonly GDN (`save-rec=2`).
-                 (ro-gdn?  (and d.has-rec? is-tree? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
+                 ;; Both branching trees (`gdn-ro=2`) and linear speculative chains (`gdn-ro=1`)
+                 ;; use zero-mutation read-only GDN (`save-rec=2`), unlocking Over-RAM 1-CB
+                 ;; Split-Indirect (`RecurrentLinearReadonlySplitIndSafety.lean`).
+                 (ro-gdn?  (and d.has-rec? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
                  (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
                                  (ro-gdn? 2)
                                  (else 1))))

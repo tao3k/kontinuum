@@ -16,6 +16,7 @@
 (export
   SxQuantBase.
   SxQ4Zero.
+  SxQ5Zero.
   SxQ8Zero.
   SxQ4K.
   SxQ5K.
@@ -201,10 +202,11 @@
                               (* ,(%sym "t0_" m) inv_ns)))))
                   ms)))))))
 
-;; (E) SHEXP_DOWN_ADD (`Q8_0`, `16` rows/TG, `sX[8][264]`)
-(def (%emit-shexp-dn-sx L)
-  (let ((Q SxQ8Zero.) (ms '(0 1 2 3 4 5 6 7)))
-    (.call L .kernel-2d-tid 'mg_shexp_dn_sx_q8_0_m8
+;; (E) SHEXP_DOWN_ADD (`Q8_0` / `Q5_0`, `16` rows/TG, `sX[8][264]`)
+(def (%emit-shexp-dn-sx Q L)
+  (let ((ms '(0 1 2 3 4 5 6 7))
+        (nm (%sym "mg_shexp_dn_sx_" (.@ Q name) "_m8")))
+    (.call L .kernel-2d-tid nm
       (list (.call L .buf-arg (.call L .gptr-ro 'uchar) 'Wd 0)
             (.call L .buf-arg (.call L .gptr-ro 'float) 'act 1)
             (.call L .buf-arg (.call L .gptr-ro 'float) 'sh_gate 2)
@@ -216,8 +218,8 @@
         (decl uint b0 (* ,(.call L .gid-y) (u 8)))
         (if (or (>= (* ,(.call L .gid-x) (u 16)) H) (>= b0 B)) ((return)))
         ,(.call L .local-arr 'half 'sX +sx-elems+)
-        (decl uint nb (shr ff (int 5)))
-        (decl ulong rb (* (call ulong nb) (ul 34)))
+        (decl uint nb (shr ff (int ,(.@ Q blk-shift))))
+        (decl ulong rb (* (call ulong nb) (ul ,(.@ Q blk-bytes))))
         ,@(.call Q .lane-init)
         (decl uint a_row (shr tid (int 5)))
         (decl uint a_off (* (bit-and tid (u 31)) (u 8)))
@@ -425,8 +427,9 @@
 
 (def (emit-sxhalf-quant-tiles-ast (lowering MetalTileLowering.))
   (list
-    ;; LINEAR QMM (`B=5..16`, 6 formats -> 100% of Gemma-4 & Qwen4!)
+    ;; LINEAR QMM (`B=5..16`, 8 formats -> 100% of Gemma-4 & Qwen4!)
     (%emit-qmm-sx SxQ4Zero. lowering)
+    (%emit-qmm-sx SxQ5Zero. lowering)
     (%emit-qmm-sx SxQ8Zero. lowering)
     (%emit-qmm-sx SxQ4K.    lowering)
     (%emit-qmm-sx SxQ5K.    lowering)
@@ -437,10 +440,11 @@
     (%emit-glu-sx SxQ4Zero. lowering)
     (%emit-glu-sx SxQ8Zero. lowering)
     (%emit-glu-sx SxPTQ1.   lowering)
-    ;; Qwen4 HC_DOWN, HC_UP_MIX, SHEXP_DOWN (`B=5..16`)
+    ;; Qwen4 / Gemma-4 HC_DOWN, HC_UP_MIX, SHEXP_DOWN (`B=5..16`)
     (%emit-hc-dn-sx    lowering)
     (%emit-hc-up-sx    lowering)
-    (%emit-shexp-dn-sx lowering)
+    (%emit-shexp-dn-sx SxQ8Zero. lowering)
+    (%emit-shexp-dn-sx SxQ5Zero. lowering)
     ;; LM_HEAD Q6_K & Q4_0 (`B=5..16`)
     (%emit-lmhead-sx SxQ6K.    lowering)
     (%emit-lmhead-sx SxQ4Zero. lowering)

@@ -169,7 +169,7 @@
     ;; Pure FP32 zshift/spec covers `B=1..4` and hardware coalesced AMX covers `B=5..16` for `q4_0`!
     (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q8_0)           16 16 9)
     (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q6_k)           16 8  5)
-    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q5_k q4_k bf16) 16 8  9)
+    (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(q5_k q4_k q5_0 bf16) 16 8  9)
     (%build-sxhalf-simd-family  'linear "mg_qmm_sx_"   '(ptq1_0)         16 64 5)
     (%build-ternary-lut-family  'linear "mg_qmm_tglut_ptq1_m" 16)
 
@@ -211,9 +211,9 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
-    ;; Shared-Expert DOWN_ADD (`Q8_0`)
+    ;; Shared-Expert DOWN_ADD (`Q8_0`, `Q5_0`)
     (%build-register-gemv-family 'shared-expert-down "mg_shexp_down_spec_" '(q8_0) '((1 . 16) (4 . 16) (8 . 8)))
-    (%build-sxhalf-simd-family   'shared-expert-down "mg_shexp_dn_sx_"     '(q8_0) 16 8)
+    (%build-sxhalf-simd-family   'shared-expert-down "mg_shexp_dn_sx_"     '(q8_0 q5_0) 16 8)
     (list
       (make-algebraic-tile-descriptor
         'compact-hyperconnection-mma 'fused-shexp-down-compact-mma
