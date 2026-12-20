@@ -69,6 +69,7 @@
   (struct-out pre-wired-inram-strided-ctx)
   inram-recurrent-save-flag
   pre-wired-inram-strided-create!
+  pre-wired-inram-strided-prewarm-ind-cache!
   pre-wired-inram-strided-submit-1cb!
   pre-wired-inram-strided-emit-oopp-op!
   pre-wired-inram-strided-close!
@@ -417,6 +418,192 @@
       (gpu-prog-submit-tape! prog tape cur
         (inram-recurrent-save-flag (and (gpu-program-wave-save-recur-in? prog) #t) op-end (gpu-prog-op-count prog))))))
 
+;; Pure CPU-only 1-CB Indirect MoE tape compile/lookup (`ZERO` GPU submits, `ZERO` KV mutations):
+;; shared by live `%submit-indirect-1cb!` and CPU-only `Phase 2a` `pre-wired-inram-strided-prewarm-ind-cache!`.
+(def (%compile-or-lookup-indirect-1cb!
+       (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder)
+       (stg : pre-wired-transient-staging) (lvec : :vector)
+       (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum)
+       (lm? : :boolean) (akb : :fixnum)
+       (fl-root : :fixnum) (fl-spec : :fixnum) (kmin : :fixnum)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)
+       (allow-coal? : :boolean := #t)
+       (u-cap : :fixnum := 0)
+       (ext-nd : :fixnum := 0))
+  (let* ((m      (vector-length lvec))
+         (sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
+         (su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
+         (ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
+         (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table stg) expert-slab-ind-table)))
+         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind) B op-start op-end lm? akb fl-root fl-spec kmin -1 u-cap)))
+         (ht     (pre-wired-inram-strided-ctx-ind-cache ctx))
+         (ent    (and ckey (hash-get ht ckey))))
+    (if ent
+      (let ((u (vector-ref ent 0)))
+        (set! (graph-tape-encoder-cache-hits enc) (fx+ (graph-tape-encoder-cache-hits enc) 1))
+        (when (fx>= (vector-length ent) 5)
+          (let ((lnb (:- (vector-ref ent 4) :fixnum)))
+            (when (fx> lnb 0) (set! (graph-tape-encoder-last-lm-nb enc) lnb))))
+        (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
+        (when (graph-tape-oopp-compacted? enc)
+          (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
+        (values u (vector-ref ent 1)))
+      (let* ((_cm (set! (graph-tape-encoder-cache-misses enc)
+                        (fx+ (graph-tape-encoder-cache-misses enc) 1)))
+             (p-gu-v (if sp? (expert-slab-split-ind-table-pso-gu-ind-v ts) (expert-slab-ind-table-pso-gu-ind-v tf)))
+             (p-dn-v (if sp? (expert-slab-split-ind-table-pso-dn-ind-v ts) (expert-slab-ind-table-pso-dn-ind-v tf)))
+             (gbufs  (if sp? (expert-slab-split-ind-table-e2addr-g-bufs ts) (expert-slab-ind-table-e2addr-gu-bufs tf)))
+             (ubufs  (and sp? (expert-slab-split-ind-table-e2addr-u-bufs ts)))
+             (dbufs  (if sp? (expert-slab-split-ind-table-e2addr-d-bufs ts) (expert-slab-ind-table-e2addr-dn-bufs tf)))
+             (wbufs  (if sp? (expert-slab-split-ind-table-eff-w-bufs ts) (expert-slab-ind-table-eff-w-bufs tf)))
+             (h-mf   (%h-dev (if sp? (expert-slab-split-ind-table-miss-flag-buf ts) (expert-slab-ind-table-miss-flag-buf tf))))
+             (lay0   (vector-ref lvec 0))
+             (coal   (and allow-coal? (not sp?) (expert-slab-ind-table-coal-st tf)))
+             (coal?  (and allow-coal? (not sp?) (fx>= B 2)
+                          (expert-slab-coal-ind-admissible?
+                            coal B (:- (lay-H-fn lay0) :fixnum) (:- (lay-K-fn lay0) :fixnum))))
+             (mnd    (if coal? 6 2))
+             (segs   '()) (tot-nd 1))
+        (let lp ((k 0) (cur-op op-start))
+          (if (fx>= k m)
+            (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op op-end B pos0 lm? akb)))
+              (set! segs (cons (vector 'seg tu8 nd) segs)) (set! tot-nd (fx+ tot-nd nd)))
+            (let* ((lay (vector-ref lvec k)) (gu-op (:- (lay-gu-op-fn lay) :fixnum)) (mlo (:- (lay-merge-lo-fn lay) :fixnum)))
+              (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op gu-op B pos0 #f akb)))
+                (set! segs (cons (vector 'moe lay) (cons (vector 'seg tu8 nd) segs)))
+                (set! tot-nd (fx+ tot-nd (fx+ nd mnd))))
+              (lp (fx+ k 1) mlo))))
+        (let ((u (%ir-ensure-tape! ctx (fx+ tot-nd 16))) (cur 1) (p0 '()) (p1 '()) (ok-t? (and ckey #t)))
+          (pack-gpu-dispatch-256b! u 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+          (for-each
+            (lambda (it)
+              (if (eq? (vector-ref it 0) 'seg)
+                (let ((su8 (vector-ref it 1)) (nd (vector-ref it 2)))
+                  (when (fx> nd 0)
+                    (let ((boff (fx* cur +dev-disp-bytes+)))
+                      (subu8vector-move! su8 0 (fx* nd +dev-disp-bytes+) u boff)
+                      (when ok-t?
+                        (let ((tpl (%find-seg-tpl enc su8)))
+                          (if tpl
+                            (let ((v0 (compiled-tape-template-pos0-offs (:- tpl compiled-tape-template)))
+                                  (v1 (compiled-tape-template-pos0p1-offs (:- tpl compiled-tape-template))))
+                              (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v0))) (set! p0 (cons (fx+ boff (u32vector-ref v0 j)) p0)))
+                              (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v1))) (set! p1 (cons (fx+ boff (u32vector-ref v1 j)) p1))))
+                            (set! ok-t? #f))))
+                      (set! cur (fx+ cur nd)))))
+                (let* ((lay (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum))
+                       (H (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
+                       (E (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)) (act (:- (lay-act-fn lay) :fixnum))
+                       (ek  (if (and (fx> kmin 0) (fx<= kmin K)) kmin K))
+                       (mpk (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand ek 255) 8) (fxand act 255)))))
+                  (cond
+                    (coal?
+                     (set! cur
+                       (expert-slab-coal-ind-pack-layer!
+                         (:- coal expert-slab-coal-ind-state) u cur li B H ff-e E K act ek
+                         fl-root fl-spec
+                         (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
+                         (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
+                         (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
+                         u-cap)))
+                    (sp?
+                     (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
+                       (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
+                             (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
+                             (list 4 (%h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 5 (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
+                             (list 6 (%h-dev (s32vector-ref wbufs li))) (list 7 h-mf))
+                       (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 fl-root) (list 13 fl-spec) (list 14 mpk)))
+                     (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
+                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                             (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
+                             (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
+                       (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                     (set! cur (fx+ cur 2)))
+                    (else
+                     (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
+                       (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                             (list 2 (%h-dev (:- (lay-b-w-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
+                             (list 4 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 5 (%h-dev (s32vector-ref wbufs li))) (list 6 h-mf))
+                       (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 fl-root) (list 12 fl-spec) (list 13 mpk)))
+                     (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
+                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                             (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
+                             (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
+                       (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                     (set! cur (fx+ cur 2)))))))
+            (reverse segs))
+          (if (and ok-t? ckey)
+            (let* ((uc  (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0))
+                   (p0v (list->u32vector (reverse p0)))
+                   (p1v (list->u32vector (reverse p1))))
+              (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
+              (when (or (not (graph-tape-oopp-compacted? enc))
+                        (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
+                (hash-put! ht ckey (vector uc cur p0v p1v (graph-tape-encoder-last-lm-nb enc))))
+              (values uc cur))
+            (values u cur)))))))
+
+;; Pure CPU-only `ind-cache` closure (`ZERO` GPU submits, `ZERO` mmap page faults, `ZERO` KV mutation):
+;; populates 1-CB indirect/coalesced templates across active decode & verify widths and horizons
+;; so Turn-1 starts at ~100% hit rate without paying cold GPU warm-step stalls inside `Phase 2a`.
+(def (pre-wired-inram-strided-prewarm-ind-cache!
+       ctx prog (enc : graph-tape-encoder) stg (lvec : :vector)
+       (op-start : :fixnum) (op-end : :fixnum)
+       (widths : :list) (pos-list : :list) (akb : :fixnum)
+       (lay-idx-fn : :procedure) (lay-gu-op-fn : :procedure) (lay-merge-lo-fn : :procedure)
+       (lay-b-hm-fn : :procedure) (lay-b-ids-fn : :procedure) (lay-b-w-fn : :procedure)
+       (lay-b-act-fn : :procedure) (lay-b-ym-fn : :procedure)
+       (lay-H-fn : :procedure) (lay-ffe-fn : :procedure) (lay-E-fn : :procedure)
+       (lay-K-fn : :procedure) (lay-act-fn : :procedure)) => :fixnum
+  (if (or (not (pre-wired-inram-strided-ctx? ctx))
+          (pre-wired-inram-strided-ctx-closed? (:- ctx pre-wired-inram-strided-ctx))
+          (fx<= (vector-length lvec) 0))
+    0
+    (let* ((c    (:- ctx pre-wired-inram-strided-ctx))
+           (s    (:- stg pre-wired-transient-staging))
+           (sp?  (pre-wired-inram-strided-ctx-split-gu? c))
+           (lay0 (vector-ref lvec 0))
+           (H    (:- (lay-H-fn lay0) :fixnum))
+           (E0   (:- (lay-E-fn lay0) :fixnum))
+           (K    (:- (lay-K-fn lay0) :fixnum))
+           (tf   (and (not sp?) (:- (pre-wired-transient-staging-ind-table s) expert-slab-ind-table)))
+           (n    0))
+      (for-each
+        (lambda (pos0)
+          (for-each
+            (lambda (B)
+              (when (and (fx>= B 1) (fx<= B 16))
+                (let* ((coal? (and (not sp?) tf
+                                   (expert-slab-coal-ind-admissible? (expert-slab-ind-table-coal-st tf) B H K)))
+                       (certs (if (fx= B 1) '(zero-ulp-exact) '(zero-ulp-exact bounded-kl))))
+                  (for-each
+                    (lambda (ck)
+                      (let-values (((fl-root fl-spec wu?)
+                                    (wavefront-inram-asymmetric-row-floors #t ck B (if (eq? ck 'bounded-kl) 39322 +ir-q16-exact+))))
+                        (let* ((kmin (if (fx>= fl-spec 65536) K (ect-moe-shannon-k-min K fl-spec)))
+                               (u-cap (wavefront-inram-speculative-union-cap
+                                        #t wu? fl-spec B K E0 (wavefront-inram-effective-union-cap-pct)))
+                               (use-coal-b? (and (not sp?) coal?
+                                                 (if wu?
+                                                   (and (fx>= B 2) (fx<= B 16))
+                                                   (wavefront-inram-zero-ulp-coal-ind-admissible? coal? B 2)))))
+                          (%compile-or-lookup-indirect-1cb!
+                            c prog enc s lvec op-start op-end B pos0 #t akb
+                            fl-root fl-spec kmin
+                            lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
+                            lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
+                            lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+                            use-coal-b? u-cap 0)
+                          (set! n (fx+ n 1)))))
+                    certs))))
+            widths))
+        pos-list)
+      n)))
+
 ;; 1-CB Zero-Miss Cached Indirect MoE for `B = 1..16` (SB-17 certificate-aware Wave-Union + Free-Ride!).
 (def (%submit-indirect-1cb!
        (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder)
@@ -431,122 +618,21 @@
        (lay-K-fn : :procedure) (lay-act-fn : :procedure)
        (allow-coal? : :boolean := #t)
        (u-cap : :fixnum := 0)) => :fixnum
-  (let* ((m      (vector-length lvec))
-         (sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
+  (let* ((sp?    (pre-wired-inram-strided-ctx-split-gu? ctx))
          (su     (and sp? (:- (pre-wired-inram-strided-ctx-stg-up ctx) pre-wired-split-up-staging)))
          (ts     (and sp? (:- (pre-wired-split-up-staging-ind-table su) expert-slab-split-ind-table)))
          (tf     (and (not sp?) (:- (pre-wired-transient-staging-ind-table stg) expert-slab-ind-table)))
          (tb     (and (fx= B 1) (current-fused-lmhead-tail-tape)))
          (tpair  (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
-         (ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0))
-         (ckey   (and (fx<= ext-nd 16) (%ir-cache-key ctx prog enc (if allow-coal? 'ind-coal 'ind) B op-start op-end lm? akb fl-root fl-spec kmin -1 u-cap)))
-         (ht     (pre-wired-inram-strided-ctx-ind-cache ctx))
-         (ent    (and ckey (hash-get ht ckey))))
+         (ext-nd (if (pair? tpair) (:- (cdr tpair) :fixnum) 0)))
     (let-values (((tape base-nd)
-                  (if ent
-                    (let ((u (vector-ref ent 0)))
-                      (set! (graph-tape-encoder-cache-hits enc) (fx+ (graph-tape-encoder-cache-hits enc) 1))
-                      (when (fx>= (vector-length ent) 5)
-                        (let ((lnb (:- (vector-ref ent 4) :fixnum)))
-                          (when (fx> lnb 0) (set! (graph-tape-encoder-last-lm-nb enc) lnb))))
-                      (apply-tape-pos-patches! u (vector-ref ent 2) (vector-ref ent 3) pos0)
-                      (when (graph-tape-oopp-compacted? enc)
-                        (graph-tape-patch-oopp-kv-pos! enc u (vector-ref ent 2) (vector-ref ent 3)))
-                      (values u (vector-ref ent 1)))
-                    (let* ((_cm (set! (graph-tape-encoder-cache-misses enc)
-                                      (fx+ (graph-tape-encoder-cache-misses enc) 1)))
-                           (p-gu-v (if sp? (expert-slab-split-ind-table-pso-gu-ind-v ts) (expert-slab-ind-table-pso-gu-ind-v tf)))
-                           (p-dn-v (if sp? (expert-slab-split-ind-table-pso-dn-ind-v ts) (expert-slab-ind-table-pso-dn-ind-v tf)))
-                           (gbufs  (if sp? (expert-slab-split-ind-table-e2addr-g-bufs ts) (expert-slab-ind-table-e2addr-gu-bufs tf)))
-                           (ubufs  (and sp? (expert-slab-split-ind-table-e2addr-u-bufs ts)))
-                           (dbufs  (if sp? (expert-slab-split-ind-table-e2addr-d-bufs ts) (expert-slab-ind-table-e2addr-dn-bufs tf)))
-                           (wbufs  (if sp? (expert-slab-split-ind-table-eff-w-bufs ts) (expert-slab-ind-table-eff-w-bufs tf)))
-                           (h-mf   (%h-dev (if sp? (expert-slab-split-ind-table-miss-flag-buf ts) (expert-slab-ind-table-miss-flag-buf tf))))
-                           (lay0   (vector-ref lvec 0))
-                           (coal   (and allow-coal? (not sp?) (expert-slab-ind-table-coal-st tf)))
-                           (coal?  (and allow-coal? (not sp?) (fx>= B 2)
-                                        (expert-slab-coal-ind-admissible?
-                                          coal B (:- (lay-H-fn lay0) :fixnum) (:- (lay-K-fn lay0) :fixnum))))
-                           (mnd    (if coal? 6 2))
-                           (segs   '()) (tot-nd 1))
-                      (let lp ((k 0) (cur-op op-start))
-                        (if (fx>= k m)
-                          (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op op-end B pos0 lm? akb)))
-                            (set! segs (cons (vector 'seg tu8 nd) segs)) (set! tot-nd (fx+ tot-nd nd)))
-                          (let* ((lay (vector-ref lvec k)) (gu-op (:- (lay-gu-op-fn lay) :fixnum)) (mlo (:- (lay-merge-lo-fn lay) :fixnum)))
-                            (let-values (((tu8 nd _sr) (graph-tape-compile-or-patch-range! enc cur-op gu-op B pos0 #f akb)))
-                              (set! segs (cons (vector 'moe lay) (cons (vector 'seg tu8 nd) segs)))
-                              (set! tot-nd (fx+ tot-nd (fx+ nd mnd))))
-                            (lp (fx+ k 1) mlo))))
-                      (let ((u (%ir-ensure-tape! ctx (fx+ tot-nd 16))) (cur 1) (p0 '()) (p1 '()) (ok-t? (and ckey #t)))
-                        (pack-gpu-dispatch-256b! u 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
-                        (for-each
-                          (lambda (it)
-                            (if (eq? (vector-ref it 0) 'seg)
-                              (let ((su8 (vector-ref it 1)) (nd (vector-ref it 2)))
-                                (when (fx> nd 0)
-                                  (let ((boff (fx* cur +dev-disp-bytes+)))
-                                    (subu8vector-move! su8 0 (fx* nd +dev-disp-bytes+) u boff)
-                                    (when ok-t?
-                                      (let ((tpl (%find-seg-tpl enc su8)))
-                                        (if tpl
-                                          (let ((v0 (compiled-tape-template-pos0-offs (:- tpl compiled-tape-template)))
-                                                (v1 (compiled-tape-template-pos0p1-offs (:- tpl compiled-tape-template))))
-                                            (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v0))) (set! p0 (cons (fx+ boff (u32vector-ref v0 j)) p0)))
-                                            (do ((j 0 (fx+ j 1))) ((fx>= j (u32vector-length v1))) (set! p1 (cons (fx+ boff (u32vector-ref v1 j)) p1))))
-                                          (set! ok-t? #f))))
-                                    (set! cur (fx+ cur nd)))))
-                              (let* ((lay (vector-ref it 1)) (li (:- (lay-idx-fn lay) :fixnum))
-                                     (H (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
-                                     (E (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)) (act (:- (lay-act-fn lay) :fixnum))
-                                     (ek  (if (and (fx> kmin 0) (fx<= kmin K)) kmin K))
-                                     (mpk (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand ek 255) 8) (fxand act 255)))))
-                                (cond
-                                  (coal?
-                                   (set! cur
-                                     (expert-slab-coal-ind-pack-layer!
-                                       (:- coal expert-slab-coal-ind-state) u cur li B H ff-e E K act ek
-                                       fl-root fl-spec
-                                       (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
-                                       (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
-                                       (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
-                                       u-cap)))
-                                  (sp?
-                                   (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
-                                     (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
-                                           (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
-                                           (list 4 (%h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 5 (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
-                                           (list 6 (%h-dev (s32vector-ref wbufs li))) (list 7 h-mf))
-                                     (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 fl-root) (list 13 fl-spec) (list 14 mpk)))
-                                   (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
-                                     (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                                           (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
-                                           (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
-                                     (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
-                                   (set! cur (fx+ cur 2)))
-                                  (else
-                                   (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
-                                     (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                                           (list 2 (%h-dev (:- (lay-b-w-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
-                                           (list 4 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 5 (%h-dev (s32vector-ref wbufs li))) (list 6 h-mf))
-                                     (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 fl-root) (list 12 fl-spec) (list 13 mpk)))
-                                   (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
-                                     (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                                           (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
-                                           (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
-                                     (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
-                                   (set! cur (fx+ cur 2)))))))
-                          (reverse segs))
-                        (if (and ok-t? ckey)
-                          (let* ((uc  (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0))
-                                 (p0v (list->u32vector (reverse p0)))
-                                 (p1v (list->u32vector (reverse p1))))
-                            (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
-                            (when (or (not (graph-tape-oopp-compacted? enc))
-                                      (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
-                              (hash-put! ht ckey (vector uc cur p0v p1v (graph-tape-encoder-last-lm-nb enc))))
-                            (values uc cur))
-                          (values u cur)))))))
+                  (%compile-or-lookup-indirect-1cb!
+                    ctx prog enc stg lvec op-start op-end B pos0 lm? akb
+                    fl-root fl-spec kmin
+                    lay-idx-fn lay-gu-op-fn lay-merge-lo-fn
+                    lay-b-hm-fn lay-b-ids-fn lay-b-w-fn lay-b-act-fn lay-b-ym-fn
+                    lay-H-fn lay-ffe-fn lay-E-fn lay-K-fn lay-act-fn
+                    allow-coal? u-cap ext-nd)))
       (when (fx> ext-nd 0)
         (subu8vector-move! (car tpair) 0 (fx* ext-nd +dev-disp-bytes+) tape (fx* base-nd +dev-disp-bytes+))
         (vector-set! tb 2 #t))

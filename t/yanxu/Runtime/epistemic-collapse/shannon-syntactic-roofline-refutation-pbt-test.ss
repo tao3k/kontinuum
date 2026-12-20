@@ -49,6 +49,10 @@
                  create-cjk-stability-observer
                  cjk-stability-observer-evaluate!
                  cjk-stability-observer-early-saddle-tokens)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
+                 pre-wired-inram-strided-prewarm-ind-cache!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/thermodynamic-residency-policy
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/runtime-module-graph
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/turn-stability-stepper
@@ -994,4 +998,33 @@
       (check (silence-warm-effective-inram-prime-batch 16  0 #f 16) => 16)
       ;; 4. Extracted modules `thermodynamic-residency-policy` and `turn-stability-stepper` cleanly wired & callable
       (check (procedure? full-rt-step-decode-wave-stability!) => #t)
-      (check (four-stratum-use-inram? 32768 6144 2560 240 14000) => #t))))
+      (check (four-stratum-use-inram? 32768 6144 2560 240 14000) => #t))
+
+    (test-case "Section 27: CPU-only ind-cache closure, batch-proportional Over-RAM prefill cold cap, & hoisted turn-stability dispatch"
+      ;; 1. CPU-only `ind-cache` prewarm entrypoints exist & fail closed cleanly on #f/empty
+      (check (procedure? pre-wired-inram-strided-prewarm-ind-cache!) => #t)
+      (check (procedure? pre-wired-expert-slab-driver-prewarm-inram-ind-cache!) => #t)
+      (check (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! #f #f '(1 2 4 8) '(0 256)) => 0)
+      ;; 2. Scale-invariant batch-proportional Over-RAM prefill cold cap (`nw == 1`, exact spine >= K, 3x SSD cut at B=32)
+      (check (wavefront-over-ram-prefill-batch-cold-cap #t 32  8 48 53 256 32 48 25) => 16)
+      (check (wavefront-over-ram-prefill-batch-cold-cap #t 64  8 48 53 256 32 48 25) => 32)
+      (check (wavefront-over-ram-prefill-batch-cold-cap #t 128 8 48 53 256 32 48 25) => 48)
+      (check (wavefront-over-ram-prefill-batch-cold-cap #t 4   8 48 53 256 32 48 25) => 8)
+      (check (wavefront-over-ram-prefill-batch-cold-cap #f 32  8 48 53 256 32 48 25) => 0)
+      ;; Monotonicity & spine-row floor across arbitrary batch sizes and top-k
+      (for-each
+        (lambda (b)
+          (let ((c (wavefront-over-ram-prefill-batch-cold-cap #t b 8 48 53 256 32 48 25)))
+            (check (and (fx>= c 8) (fx<= c 48)) => #t)))
+        '(2 4 8 16 32 48 64 96 128 256))
+      ;; 3. Hoisted `turn-stability-dispatch` factory cleanly exported and constructs dispatch struct
+      (check (procedure? build-turn-stability-dispatch) => #t)
+      (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
+             (ds   (.@ FullRtWorkerFeatures. dynamical-stability))
+             (cjkf (.@ FullRtWorkerFeatures. cjk-stability))
+             (cac  (.@ FullRtWorkerFeatures. causal-anti-collapse))
+             (disp (build-turn-stability-dispatch jl ds cjkf cac)))
+        (check (turn-stability-dispatch? disp) => #t)
+        (check (procedure? (turn-stability-dispatch-cjk-eval-wave! disp)) => #t)
+        (check (procedure? (turn-stability-dispatch-ds-step-wave! disp)) => #t)
+        (check (procedure? (turn-stability-dispatch-cac-step-wave! disp)) => #t)))))

@@ -426,21 +426,7 @@
                                          full-splitk?: (idwr-plan-warm-full-splitk? wplan #f)
                                          gdn-pool-opt: (full-rt-worker-ctx-mimo-gdn-pool st)
                                          pruner-enabled?: #t
-                                         fast-warm?: #f)
-                                  ;; On post-hook re-closure (after DFlash attached `post-op-hook` and bumped
-                                  ;; `tape-rev`), close `pre-wired-inram-strided-ctx` `ind-cache` for `B=1`
-                                  ;; at the final `tape-rev` (~20ms) so Turn-1 decode starts at ~100% hit rate.
-                                  (when (and (graph-tape-encoder-post-op-hook tenc0)
-                                             (fx= (full-rt-worker-ctx-live-kv-len st) 0))
-                                    (dynamic-wind void
-                                      (lambda ()
-                                        (gpu-prog-run-step! prog0 tenc0 4 0.0 0 (make-u32vector 4 0) #f))
-                                      (lambda ()
-                                        (model-session-reset! rt0)
-                                        (set! (graph-tape-encoder-cache-hits tenc0) 0)
-                                        (set! (graph-tape-encoder-cache-misses tenc0) 0)
-                                        (set! (full-rt-worker-ctx-live-kv-rev st) '())
-                                        (set! (full-rt-worker-ctx-live-kv-len st) 0))))))))))))
+                                         fast-warm?: #f)))))))))
                     ;; Phase 2b: Adaptive swap-free GPU warm-prime / bounded Over-RAM Fisher Hot-Core hydrate
                     (lambda ()
                       (let ((ph-yield? #f))

@@ -55,6 +55,7 @@
                  active-idwr-bpat-wave-solver
                  adaptive-os-floor-mib)
         (only-in "./turn-stability-stepper.ss"
+                 build-turn-stability-dispatch
                  full-rt-step-decode-wave-stability!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-block-drafter
                  dflash-block-engine? dflash-block-engine-has-weights? dflash-block-engine-ctx-len
@@ -650,12 +651,20 @@
          (cjkf  (.@ FullRtWorkerFeatures. cjk-stability))
          (cac   (.@ FullRtWorkerFeatures. causal-anti-collapse))
          (stab  (%full-rt-ensure-stability-bridge! prog stab-br-opt profile-id-opt))
+         (stab-disp (and stab (build-turn-stability-dispatch jl ds cjkf cac)))
          (cobs  (and stab (%full-rt-make-cjk-stability-observer rt-opt profile-id-opt)))
          (hring (and stab (%full-rt-ensure-horizon-ring! prog)))
          (step! (.@ jl pb-step!))
          (seed! (.@ jl pb-seed-tokens!))
          (beg!  (.@ jl pb-begin-turn!))
          (fls!  (.@ jl pb-flush!))
+         (poll-rows-fn (.@ jl greedy-sensor-poll-rows))
+         (pb-set-post-close! (.@ jl pb-set-post-close-ban-toks!))
+         (pb-set-eos-redir!  (.@ jl pb-set-in-think-eos-redirect!))
+         (ds-adv-egress!     (and stab (.@ ds advance-egress!)))
+         (cac-obs-tok!       (and stab (.@ cac observe-token!)))
+         (cac-obs-piece!     (and stab (.@ cac observe-piece!)))
+         (cac-on-exit!       (and stab (.@ cac on-phase-exit!)))
          (s32b  (and (c4-rewriter-stack? c4-opt)
                      (let ((b (c4-rewriter-stack-super32-bank c4-opt)))
                        (and (super32-layer-bank? b) b))))
@@ -670,6 +679,9 @@
                          (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) in-think-phase?) tg-opt) #t)))
          (cgov  (and stab ((.@ cac create-session) in-think?)))
          (bf    (.@ FullRtWorkerFeatures. bpat-wave-solver))
+         (bf-enter!          (.@ bf enter-wave!))
+         (bf-leave!          (.@ bf leave-wave!))
+         (bf-rec-tel!        (.@ bf record-telemetry!))
          (bslv  (%full-rt-ensure-bpat-solver! prog))
          (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
          (_reg-pe0 (when cgov (%ensure-causal-policy-envelope-registered!)))
@@ -738,7 +750,7 @@
             (when (and s32b (fx>= pos 1024)
                        (super32-layer-bank-has-admissible-layer? (:- s32b super32-layer-bank) pos))
               (super32-layer-bank-prepare-wave! (:- s32b super32-layer-bank) pos 1 tenc: tenc))
-            (when bslv ((.@ bf enter-wave!) bslv))
+            (when bslv (bf-enter! bslv))
             (let ((tw0 (%now-ms)))
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
               (let ((tw1 (%now-ms)))
@@ -748,8 +760,8 @@
                     (begin (set! sp-cnt (fx+ sp-cnt 1)) (set! sp-ms (fl+ sp-ms dms)))))
                 (when bslv
                   (let ((w-us (fxmax 1 (inexact->exact (round (fl* (flmax 0.001 (fl- tw1 tw0)) 1000.0))))))
-                    ((.@ bf leave-wave!) bslv)
-                    ((.@ bf record-telemetry!) bslv 0 0 0 (fxmax 0 n-acc) w-us 0 (fx* (fxmax 0 n-acc) 1000) 64)
+                    (bf-leave! bslv)
+                    (bf-rec-tel! bslv 0 0 0 (fxmax 0 n-acc) w-us 0 (fx* (fxmax 0 n-acc) 1000) 64)
                     (when (fx= (fxand waves 15) 0)
                       (%full-rt-refresh-bpat-plan! prog bslv (fxmax 1 n-acc) uma-geom))))
                 (let ((ts0 (%now-ms)))
@@ -764,13 +776,15 @@
                 ;; `ReasoningCausalAntiCollapse` + strided residual tap observer
                 ;; STRICTLY BEFORE `emit-token!` / `flush-wave!`.
                 (let-values (((eff-n stop-by-stability? next-esc next-fc)
-                              (full-rt-step-decode-wave-stability!
-                                prog ws df sens stab cobs hring cgov
-                                jl ds cjkf cac
-                                acc n-acc emitted waves
-                                in-think? close-think-tok eos-ids
-                                esc-used forced-closed?
-                                (lambda () (%full-rt-sensor-info-exhausted? c4-opt)))))
+                              (if stab
+                                (full-rt-step-decode-wave-stability!
+                                  prog ws df sens stab cobs hring cgov
+                                  stab-disp
+                                  acc n-acc emitted waves
+                                  in-think? close-think-tok eos-ids
+                                  esc-used forced-closed?
+                                  (lambda () (%full-rt-sensor-info-exhausted? c4-opt)))
+                                (values n-acc #f esc-used forced-closed?))))
                   (set! esc-used next-esc)
                   (set! forced-closed? next-fc)
                   (let ((ts1 (%now-ms)))
@@ -790,7 +804,7 @@
                               (when (and (logit-entropy-sensor? sens) (or cb egov))
                                 (let-values (((fresh? _mx sh mm)
                                               (logit-entropy-sensor-poll-wave!
-                                                sens ((.@ jl greedy-sensor-poll-rows) eff-n n-acc))))
+                                                sens (poll-rows-fn eff-n n-acc))))
                                   (if fresh?
                                     (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
                                           (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
@@ -799,20 +813,20 @@
                                     (when cb (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))
                               (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))
                           (when stab
-                            ((.@ ds advance-egress!) stab em))
+                            (ds-adv-egress! stab em))
                           (if stop-by-stability?
                             (if (and in-think? (fx>= close-think-tok 0) (fx< (fx+ em 2) max-tokens))
                               (begin
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
-                                ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
-                                (when cgov ((.@ cac on-phase-exit!) cgov))
+                                (pb-set-eos-redir! ws -1)
+                                (when cgov (cac-on-exit! cgov))
                                 (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
                                   (when (pair? eff-pc)
-                                    ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc)))
+                                    (pb-set-post-close! ws eff-pc)))
                                 (emit-token! close-think-tok)
                                 (flush-wave!)
-                                (when stab ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                (when stab (ds-adv-egress! stab (fx+ em 1)))
                                 (lp close-think-tok (fx+ em 1) (fx+ waves 1) next-dp next-da))
                               (begin
                                 (fls! ws)
@@ -826,9 +840,9 @@
                         (let ((tk (s32vector-ref acc i)))
                           (when (and (fx>= close-think-tok 0) (fx= tk close-think-tok))
                             (set! in-think? #f)
-                            ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                            (pb-set-eos-redir! ws -1)
                             ;; Surgically rehabilitate all stale think-phase bans across phase boundary.
-                            (when cgov ((.@ cac on-phase-exit!) cgov))
+                            (when cgov (cac-on-exit! cgov))
                             ;; Arm structural empty-answer EOS barrier until >= 8 non-whitespace Answer
                             ;; tokens are emitted so `\n\n<eos>` right after `</think>` / `<channel|>` never
                             ;; collapses the turn to an empty answer.
@@ -836,7 +850,7 @@
                                             (append pc-bans eos-ids)
                                             pc-bans)))
                               (when (pair? eff-pc)
-                                ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc))))
+                                (pb-set-post-close! ws eff-pc))))
                           (if (memv tk eos-ids)
                             (if (and in-think? (fx>= close-think-tok 0) (fx< (fx+ em 2) max-tokens))
                               ;; Never terminate with `closed=False, hanzi=0` on premature `<eos>` inside `<think>`:
@@ -844,19 +858,19 @@
                               (begin
                                 (set! in-think? #f)
                                 (set! forced-closed? #t)
-                                ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
-                                (when cgov ((.@ cac on-phase-exit!) cgov))
+                                (pb-set-eos-redir! ws -1)
+                                (when cgov (cac-on-exit! cgov))
                                 (let ((eff-pc (if (pair? eos-ids) (append pc-bans eos-ids) pc-bans)))
                                   (when (pair? eff-pc)
-                                    ((.@ jl pb-set-post-close-ban-toks!) ws eff-pc)))
+                                    (pb-set-post-close! ws eff-pc)))
                                 (emit-token! close-think-tok)
                                 (flush-wave!)
-                                (when stab ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                (when stab (ds-adv-egress! stab (fx+ em 1)))
                                 (lp close-think-tok (fx+ em 1) (fx+ waves 1) next-dp next-da))
                               (begin
                                 (flush-wave!)
                                 (when stab
-                                  ((.@ ds advance-egress!) stab em))
+                                  (ds-adv-egress! stab em))
                                 (fls! ws)
                                 (when ((.@ jl trace-jit?) tjb-opt)
                                   ((.@ jl trace-jit-flush-tail!) tjb-opt))
@@ -864,24 +878,27 @@
                                 (vector em (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0)))))
                             (begin
-                              ;; Feed emitted token ID + decoded clause piece into Reasoning Causal Anti-Collapse Governor.
-                              (when cgov ((.@ cac observe-token!) cgov tk))
-                              (let ((pc (if tok-piece-fn (tok-piece-fn tk) "")))
+                              ;; Single-pass UTF-8 token decode: reuse the decoded piece returned by
+                              ;; `emit-token!` when available (`0` duplicate tokenizer decodes per token!).
+                              (when cgov (cac-obs-tok! cgov tk))
+                              (let* ((em-pc (emit-token! tk))
+                                     (pc    (cond ((string? em-pc) em-pc)
+                                                  (tok-piece-fn (tok-piece-fn tk))
+                                                  (else ""))))
                                 (when (and (not in-think?)
                                            (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
                                   (set! ans-emitted (fx+ ans-emitted 1))
                                   (when (or (not tok-piece-fn) (%str-has-nonws? pc))
                                     (set! ans-nonws-emitted (fx+ ans-nonws-emitted 1))
                                     (when (fx= ans-nonws-emitted 8)
-                                      ((.@ jl pb-set-post-close-ban-toks!) ws pc-bans))))
+                                      (pb-set-post-close! ws pc-bans))))
                                 (when (and cgov (fx> (string-length pc) 0))
-                                  ((.@ cac observe-piece!) cgov pc)))
-                              (emit-token! tk)
+                                  (cac-obs-piece! cgov pc)))
                               (if (or (broken-fn) (stop-check-fn))
                                 (begin
                                   (flush-wave!)
                                   (when stab
-                                    ((.@ ds advance-egress!) stab (fx+ em 1)))
+                                    (ds-adv-egress! stab (fx+ em 1)))
                                   (fls! ws)
                                   (log-decode-timing! (fx+ em 1) (fx+ waves 1))
                                   (vector (fx+ em 1) (fx+ waves 1) next-dp next-da

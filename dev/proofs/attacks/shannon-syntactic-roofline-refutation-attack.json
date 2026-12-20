@@ -447,6 +447,24 @@
       "category": "zero-wall-clock-stream-timeout-safety",
       "theorem": "shannon_catastrophic_roi_fast_exit_strided_tap_and_oopp_compile_prime_sound",
       "description": "Observed directly on live chat_bench.py --preset gemma4-26b: comparing (time.perf_counter() - t0) > stream_timeout without guarding stream_timeout is not None raised TypeError on the first SSE chunk whenever default zero-wall-clock-abort returned stream_timeout = None. Guarding stream_timeout is not None restores clean streaming under default zero-abort policy."
+    },
+    {
+      "id": "SHANNON-PHASE2A-LIVE-GPU-INDCACHE-FAULT-LEAK-75",
+      "category": "cpu-only-inram-ind-cache-closure",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: executing a live gpu-prog-run-step! inside Phase-2a (tapes) after DFlash attached post-op-hook paged in cold mmap weights under swap pressure (tapes = 9,058 ms) while only closing B=1 and leaving speculative B in {2,4,8} cold (12 Turn-1 misses). Extracting pure CPU-only %compile-or-lookup-indirect-1cb! and invoking pre-wired-expert-slab-driver-prewarm-inram-ind-cache! inside idwr-tape-prewarm closes all decode/verify widths with 0 GPU submits, 0 KV mutations, and 0 Turn-1 misses."
+    },
+    {
+      "id": "SHANNON-OVERRAM-BATCH-BLIND-PREFILL-COLD-FLOOD-76",
+      "category": "batch-proportional-overram-prefill-cold-cap",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Qwen4-35B silicon: applying a batch-blind Over-RAM cold-boot cap of 48 experts/layer to a short 36-token prompt (B=32 chunk + B=4 uncompacted tail) triggered 48 x 40 = 1,920 cold SSD staging copies (~2.88 GiB -> 6,731 ms lcp_prefill). Scaling the cold-expert budget proportionally via wavefront-over-ram-prefill-batch-cold-cap (min(baseCap, max(topK, ceil(batch/2)))) and compacting tails down to B >= 4 cuts short-prompt SSD reads by 3x (16 vs 48) while keeping the spine row 100% exact and nw = 1."
+    },
+    {
+      "id": "SHANNON-PER-WAVE-POO-LOOKUP-AND-DOUBLE-UTF8-DECODE-77",
+      "category": "hoisted-turn-stability-and-single-pass-egress",
+      "theorem": "shannon_cpu_ind_cache_batch_cold_cap_and_hoisted_egress_sound",
+      "description": "Observed directly on live Apple M2 Pro Gemma-4-26B silicon: executing 27 dynamic POO (.@ ...) lookups + logit-entropy-sensor-stats alist allocation per decode wave (stab = 48 ms) plus decoding every emitted token twice via both tok-piece-fn and model-session-decode-token->utf8! with a 64B header u8vector allocation per frame (emit = 124 ms) taxed the host decode loop. Hoisting all POO methods once per turn into turn-stability-dispatch, reading sensor margin directly, reusing the piece returned by emit-token!, and writing 64B frame headers in-place into wave-buf eliminates all per-wave lookup and per-token duplicate decode overhead."
     }
   ]
 }

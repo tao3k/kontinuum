@@ -27,11 +27,82 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
-                 logit-entropy-sensor? logit-entropy-sensor-stats)
+                 logit-entropy-sensor?
+                 logit-entropy-sensor-fresh-polls
+                 logit-entropy-sensor-last-wave-min-margin)
         "worker-acceleration-telemetry.ss")
 
 (export
+  (struct-out turn-stability-dispatch)
+  build-turn-stability-dispatch
   full-rt-step-decode-wave-stability!)
+
+;; Per-turn hoisted POO feature method table (`0` dynamic `.@` lookups per decode wave!).
+(defstruct turn-stability-dispatch
+  (pb-set-escape!
+   pb-set-soft-ban!
+   ds-make-evidence
+   ds-step-wave!
+   ds-receipt-regime
+   ds-commit-partial-wave!
+   cjk-eval-wave!
+   cjk-early-saddle
+   cjk-para-loop
+   cjk-any-periodic?
+   cjk-hard-stop?
+   cjk-uniq16
+   cjk-sustained-periods
+   cjk-rollback!
+   cjk-ngram-breakers
+   cjk-horizon-observe!
+   cjk-horizon-bans
+   cac-step-wave!
+   cac-stagnant?
+   cac-skeleton-loop?
+   cac-close-think?
+   cac-unrec-stop?
+   cac-excise-pos
+   cac-damping-delta
+   cac-active-damped
+   cac-subspace-bans
+   cac-consec-stalls
+   cac-stats
+   cac-subspace-ttl)
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum/runtime/residency#turn-stability-dispatch)
+
+(def (build-turn-stability-dispatch jl ds cjkf cac) => turn-stability-dispatch
+  (make-turn-stability-dispatch
+    (.@ jl pb-set-escape-directive!)
+    (.@ jl pb-set-soft-ban-toks!)
+    (.@ ds make-evidence)
+    (.@ ds step-wave!)
+    (.@ ds receipt-regime)
+    (.@ ds commit-partial-wave!)
+    (.@ cjkf evaluate-wave!)
+    (.@ cjkf early-saddle-tokens)
+    (.@ cjkf paragraph-loop-tokens)
+    (.@ cjkf verdict-any-periodic?)
+    (.@ cjkf verdict-hard-stop?)
+    (.@ cjkf verdict-uniq16)
+    (.@ cjkf verdict-sustained-periods)
+    (.@ cjkf rollback-observer!)
+    (.@ cjkf ngram-breaker-tokens)
+    (.@ cjkf horizon-observe-obs!)
+    (.@ cjkf horizon-query-ban-toks)
+    (.@ cac step-wave!)
+    (.@ cac verdict-stagnant?)
+    (.@ cac verdict-skeleton-loop?)
+    (.@ cac verdict-close-think?)
+    (.@ cac verdict-unrecoverable-stop?)
+    (.@ cac verdict-excise-to-pos)
+    (.@ cac verdict-damping-delta)
+    (.@ cac verdict-active-damped-toks)
+    (.@ cac verdict-subspace-ban-toks)
+    (.@ cac verdict-consec-stalls)
+    (.@ cac stats)
+    (.@ cac policy-subspace-ttl)))
 
 (def (%filter-non-eos-bans (sub : :list) (base : :list) (eos-ids : :list) (close-think-tok : :fixnum)) => :list
   (if (not (pair? sub))
@@ -52,7 +123,7 @@
 ;; Returns `(values eff-n stop-by-stability? next-esc-used next-forced-closed?)`.
 (def (full-rt-step-decode-wave-stability!
        prog ws df sens stab cobs hring cgov
-       jl ds cjkf cac
+       (disp : turn-stability-dispatch)
        (acc : :s32vector) (n-acc : :fixnum)
        (emitted : :fixnum) (waves : :fixnum)
        (in-think? : :boolean) (close-think-tok : :fixnum) (eos-ids : :list)
@@ -60,15 +131,16 @@
        (info-exhausted-fn : :procedure))
   (if (not stab)
     (values n-acc #f esc-used forced-closed?)
-    (let* ((verd   ((.@ cjkf evaluate-wave!) cobs acc n-acc))
-           (sad-tk0 ((.@ cjkf early-saddle-tokens) cobs))
-           (par-tk  ((.@ cjkf paragraph-loop-tokens) cobs))
+    (using (d disp :- turn-stability-dispatch)
+    (let* ((verd   (d.cjk-eval-wave! cobs acc n-acc))
+           (sad-tk0 (d.cjk-early-saddle cobs))
+           (par-tk  (d.cjk-para-loop cobs))
            (sad-tk  (if (pair? sad-tk0) sad-tk0 par-tk))
            (sad?   (pair? sad-tk))
-           (per?   (or ((.@ cjkf verdict-any-periodic?) verd) sad?))
-           (hard?  ((.@ cjkf verdict-hard-stop?) verd))
-           (uniq16 ((.@ cjkf verdict-uniq16) verd))
-           (sper0  ((.@ cjkf verdict-sustained-periods) verd))
+           (per?   (or (d.cjk-any-periodic? verd) sad?))
+           (hard?  (d.cjk-hard-stop? verd))
+           (uniq16 (d.cjk-uniq16 verd))
+           (sper0  (d.cjk-sustained-periods verd))
            (exh?   (and (info-exhausted-fn) #t))
            ;; Strided healthy-wave tap observation: 100% immediate when `per? = #t`
            ;; or `ema-init? = #f`; strides healthy waves by 8 (-87.5% GPU D2H stalls).
@@ -85,35 +157,35 @@
                          per? fresh? exh? d-obs 6 uniq16 6)))
            (att-tk (if (pair? sad-tk) (car sad-tk)
                      (if (fx> n-acc 0) (s32vector-ref acc 0) -1)))
-           (sil-mm (if (logit-entropy-sensor? sens)
-                     (let* ((st (logit-entropy-sensor-stats sens))
-                            (p  (and (pair? st) (assq 'last-wave-min-margin st))))
-                       (if (and p (real? (cdr p))) (exact->inexact (cdr p)) -1.0))
+           ;; Zero-allocation direct silicon margin read (no per-wave alist construction!).
+           (sil-mm (if (and (logit-entropy-sensor? sens)
+                            (fx> (logit-entropy-sensor-fresh-polls sens) 0))
+                     (logit-entropy-sensor-last-wave-min-margin sens)
                      -1.0))
            (cur-kv (:- (gpu-prog-pos prog) :fixnum))
            ;; Live unbuffered SSE streams CANNOT rewind already-emitted tokens without duplicating text.
-           (cverd  (and cgov ((.@ cac step-wave!) cgov (or per? rec?) hard? uniq16 att-tk
-                              silicon-min-margin: sil-mm
-                              cur-kv-pos: cur-kv
-                              can-excise?: #f)))
-           (c-stag?  (and cverd ((.@ cac verdict-stagnant?) cverd)))
-           (c-skel?  (and cverd ((.@ cac verdict-skeleton-loop?) cverd)))
-           (c-close? (and cverd ((.@ cac verdict-close-think?) cverd)))
-           (c-hstop? (and cverd ((.@ cac verdict-unrecoverable-stop?) cverd)))
-           (c-exc-p  (if cverd ((.@ cac verdict-excise-to-pos) cverd) -1))
-           (c-delta  (if cverd ((.@ cac verdict-damping-delta) cverd) 14.0))
-           (c-dtoks  (if cverd ((.@ cac verdict-active-damped-toks) cverd) '()))
-           (c-sub    (if cverd ((.@ cac verdict-subspace-ban-toks) cverd) '()))
-           (c-stalls (if cverd ((.@ cac verdict-consec-stalls) cverd) 0))
+           (cverd  (and cgov (d.cac-step-wave! cgov (or per? rec?) hard? uniq16 att-tk
+                               silicon-min-margin: sil-mm
+                               cur-kv-pos: cur-kv
+                               can-excise?: #f)))
+           (c-stag?  (and cverd (d.cac-stagnant? cverd)))
+           (c-skel?  (and cverd (d.cac-skeleton-loop? cverd)))
+           (c-close? (and cverd (d.cac-close-think? cverd)))
+           (c-hstop? (and cverd (d.cac-unrec-stop? cverd)))
+           (c-exc-p  (if cverd (d.cac-excise-pos cverd) -1))
+           (c-delta  (if cverd (d.cac-damping-delta cverd) 14.0))
+           (c-dtoks  (if cverd (d.cac-active-damped cverd) '()))
+           (c-sub    (if cverd (d.cac-subspace-bans cverd) '()))
+           (c-stalls (if cverd (d.cac-consec-stalls cverd) 0))
            (_pub-cs  (when (and cgov (fx= (fxand waves 7) 0))
-                       (worker-set-live-causal-stats! ((.@ cac stats) cgov))))
+                       (worker-set-live-causal-stats! (d.cac-stats cgov))))
            (prog?  (and (not per?) (not c-skel?) (or (fx< emitted 16) (fx>= uniq16 6))))
            (spec0  (fxmax 0 (fx- n-acc 1)))
            (sustained-rec? (or hard? c-hstop? (and (or rec? c-skel?) (fx>= c-stalls 2))))
            (sper-ev (if (or c-hstop? (and hard? (not in-think?) (fx>= c-stalls 3)))
                       (fxmax 3 sper0)
                       (if sustained-rec? 1 0)))
-           (ev     ((.@ ds make-evidence)
+           (ev     (d.ds-make-evidence
                     #f                  ;; legal-close?
                     #f                  ;; eos-hazard-active?
                     exh?                ;; innovation-exhausted?
@@ -122,12 +194,12 @@
                     sper-ev             ;; sustained-loop-periods
                     emitted             ;; recurrence-origin
                     #t))                ;; has-matching-gdn-snap?
-           (rcpt   ((.@ ds step-wave!)
+           (rcpt   (d.ds-step-wave!
                     stab ev
                     d-obs: d-obs
                     periodic-draft-span?: (or per? c-skel?)
                     raw-draft-len: spec0))
-           (reg    ((.@ ds receipt-regime) rcpt))
+           (reg    (d.ds-receipt-regime rcpt))
            (esc?   (or per? rec? c-skel? c-stag?
                        (eq? reg 'rollback-excise-and-ban)
                        (eq? reg 'forward-span-mask-and-ban)))
@@ -141,14 +213,14 @@
            (next-esc esc-used)
            (next-fc  forced-closed?))
       (when (and veto? (fx> (fx- n-acc cap-n) 0))
-        ((.@ cjkf rollback-observer!) cobs (fx- n-acc cap-n)))
+        (d.cjk-rollback! cobs (fx- n-acc cap-n)))
       (if esc?
         (let* ((base-ban (if (pair? sad-tk) sad-tk (list (s32vector-ref acc 0))))
-               (ng-esc   ((.@ cjkf ngram-breaker-tokens) cobs))
+               (ng-esc   (d.cjk-ngram-breakers cobs))
                (b1       (if (pair? ng-esc) (append base-ban ng-esc) base-ban))
                (b2       (if (pair? c-dtoks) (append b1 c-dtoks) b1))
                (ban-l    (%filter-non-eos-bans c-sub b2 eos-ids close-think-tok))
-               (eff-ttl  (if (pair? c-sub) ((.@ cac policy-subspace-ttl)) 1))
+               (eff-ttl  (if (pair? c-sub) (d.cac-subspace-ttl) 1))
                (eff-d    (if (fl> c-delta 0.0) c-delta 14.0))
                (ftok     (if (and in-think?
                                   (or c-close? (fx>= c-stalls 3))
@@ -158,11 +230,11 @@
                            -1)))
           (set! next-esc (fx+ esc-used 1))
           (when (fx>= ftok 0) (set! next-fc #t))
-          ((.@ jl pb-set-escape-directive!) ws ban-l eff-ttl ftok eff-d))
+          (d.pb-set-escape! ws ban-l eff-ttl ftok eff-d))
         (begin
-          (when hring ((.@ cjkf horizon-observe-obs!) hring cobs cap-n))
-          (let* ((ng-ban ((.@ cjkf ngram-breaker-tokens) cobs))
-                 (hr-ban (if hring ((.@ cjkf horizon-query-ban-toks) hring cobs) '()))
+          (when hring (d.cjk-horizon-observe! hring cobs cap-n))
+          (let* ((ng-ban (d.cjk-ngram-breakers cobs))
+                 (hr-ban (if hring (d.cjk-horizon-bans hring cobs) '()))
                  (s0     (cond ((null? hr-ban) ng-ban)
                                ((null? ng-ban) hr-ban)
                                (else (append ng-ban hr-ban))))
@@ -170,9 +242,9 @@
                  (all-sb (if (pair? c-dtoks) (append c-dtoks s1) s1))
                  (s-del  (if (pair? s0) (flmax 7.5 c-delta) c-delta)))
             (when (and (pair? all-sb) (fl> s-del 0.0))
-              ((.@ jl pb-set-soft-ban-toks!) ws all-sb s-del)))))
+              (d.pb-set-soft-ban! ws all-sb s-del)))))
       (when (fx> cap-n 1)
-        ((.@ ds commit-partial-wave!) stab (fx- cap-n 1) (fx- cap-n 1)))
+        (d.ds-commit-partial-wave! stab (fx- cap-n 1) (fx- cap-n 1)))
       (when (or veto? (fx>= c-exc-p 0))
         (let* ((cur-p (:- (gpu-prog-pos prog) :fixnum))
                (drop  (fx- n-acc cap-n))
@@ -189,4 +261,4 @@
                         (else cur-p))))
           (when (dflash-block-engine? df)
             (dflash-engine-veto-periodic-loop! df tgt-p (fx> drop 0)))))
-      (values cap-n stop? next-esc next-fc))))
+      (values cap-n stop? next-esc next-fc)))))

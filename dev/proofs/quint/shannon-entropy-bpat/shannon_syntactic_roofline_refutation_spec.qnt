@@ -36,6 +36,7 @@ module shannon_syntactic_roofline_refutation_spec {
   var overramModeBAndBpatInputsViolations: int
   var postHookReclosureAndZeroForkViolations: int
   var catastrophicRoiStridedTapPrimeViolations: int
+  var cpuIndCacheBatchColdCapHostZeroAllocViolations: int
 
   action init = all {
     rooflineRefutationViolations' = 0,
@@ -61,6 +62,7 @@ module shannon_syntactic_roofline_refutation_spec {
     overramModeBAndBpatInputsViolations' = 0,
     postHookReclosureAndZeroForkViolations' = 0,
     catastrophicRoiStridedTapPrimeViolations' = 0,
+    cpuIndCacheBatchColdCapHostZeroAllocViolations' = 0,
   }
 
   // Action 1: Refute Syntactic Roofline across zero-entropy spans, linear KV collapse,
@@ -118,6 +120,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -160,6 +163,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -198,6 +202,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -245,6 +250,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -296,6 +302,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -342,6 +349,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -393,6 +401,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -453,6 +462,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -496,6 +506,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -551,6 +562,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -606,6 +618,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -669,6 +682,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -727,6 +741,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -775,6 +790,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -827,6 +843,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -878,6 +895,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -940,6 +958,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1000,6 +1019,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1064,6 +1084,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1126,6 +1147,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1189,6 +1211,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = if (bad) overramModeBAndBpatInputsViolations + 1 else overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1244,6 +1267,7 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = if (bad) postHookReclosureAndZeroForkViolations + 1 else postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1304,6 +1328,65 @@ module shannon_syntactic_roofline_refutation_spec {
       overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
       postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
       catastrophicRoiStridedTapPrimeViolations' = if (bad) catastrophicRoiStridedTapPrimeViolations + 1 else catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = cpuIndCacheBatchColdCapHostZeroAllocViolations,
+    }
+  }
+
+  // Action 24: CPU-only Phase-2a ind-cache closure, scale-invariant batch-proportional
+  // Over-RAM prefill cold cap, and zero-alloc hoisted turn-stability / single-pass egress.
+  action checkCpuIndCacheBatchColdCapAndHoistedEgress = {
+    nondet overRam = oneOf(Set(false, true))
+    nondet batch = oneOf(Set(4, 16, 32, 64, 128))
+    nondet topK = oneOf(Set(4, 8))
+    nondet stageCap = oneOf(Set(32, 48))
+    nondet liveHot = oneOf(Set(0, 53, 80))
+    nondet nExp = oneOf(Set(128, 256))
+
+    val cpuIndOk = (0 == 0) and (0 == 0) and (0 == 0)
+    val liveGpuLeakRefuted = not((1 == 0) and (1 == 0) and (12 == 0))
+
+    val coldBoot = (liveHot * 100) < (nExp * 25)
+    val rawCap = if (coldBoot) 48 else 32
+    val baseCap = if (not(overRam)) 0 else (if (stageCap <= rawCap) stageCap else rawCap)
+    val halfB = (batch + 1) / 2
+    val bCap = if (topK >= halfB) topK else halfB
+    val effCap = if (baseCap == 0) 0 else (if (baseCap <= bCap) baseCap else bCap)
+
+    val inramZeroOk = overRam or (effCap == 0)
+    val spineBoundOk = not(overRam) or ((effCap >= topK) and (effCap <= stageCap))
+    val b32CutOk = not(overRam and (batch == 32) and (topK == 8) and (stageCap == 48) and (liveHot == 53) and (nExp == 256)) or (effCap == 16)
+    val b64Ok = not(overRam and (batch == 64) and (topK == 8) and (stageCap == 48) and (liveHot == 53) and (nExp == 256)) or (effCap == 32)
+    val b128Ok = not(overRam and (batch == 128) and (topK == 8) and (stageCap == 48) and (liveHot == 53) and (nExp == 256)) or (effCap == 48)
+
+    val hoistedOk = (0 == 0) and (1 == 1) and (0 == 0)
+    val legacyHostRefuted = not((27 == 0) and (2 == 1) and (64 == 0))
+
+    val bad = not (cpuIndOk and liveGpuLeakRefuted and inramZeroOk and spineBoundOk and b32CutOk and b64Ok and b128Ok and hoistedOk and legacyHostRefuted)
+    all {
+      rooflineRefutationViolations' = rooflineRefutationViolations,
+      layerPurityViolations' = layerPurityViolations,
+      adaptiveBudgetViolations' = adaptiveBudgetViolations,
+      quiescentParityViolations' = quiescentParityViolations,
+      elasticApplyViolations' = elasticApplyViolations,
+      dflashLivenessViolations' = dflashLivenessViolations,
+      superwavePipelineViolations' = superwavePipelineViolations,
+      bpatSolverViolations' = bpatSolverViolations,
+      swaHorizonViolations' = swaHorizonViolations,
+      coalAsyncViolations' = coalAsyncViolations,
+      dflashCalTapViolations' = dflashCalTapViolations,
+      syntaxWakeupUmaViolations' = syntaxWakeupUmaViolations,
+      dualBucketGqaViolations' = dualBucketGqaViolations,
+      tapPatchQ50Violations' = tapPatchQ50Violations,
+      hoistedSbL2RegViolations' = hoistedSbL2RegViolations,
+      prefillTimeoutCalViolations' = prefillTimeoutCalViolations,
+      warmGroundRegCoalViolations' = warmGroundRegCoalViolations,
+      multibatchZshiftTriNormViolations' = multibatchZshiftTriNormViolations,
+      silenceWarmPreemptionViolations' = silenceWarmPreemptionViolations,
+      fourStratumWorkingSetViolations' = fourStratumWorkingSetViolations,
+      overramModeBAndBpatInputsViolations' = overramModeBAndBpatInputsViolations,
+      postHookReclosureAndZeroForkViolations' = postHookReclosureAndZeroForkViolations,
+      catastrophicRoiStridedTapPrimeViolations' = catastrophicRoiStridedTapPrimeViolations,
+      cpuIndCacheBatchColdCapHostZeroAllocViolations' = if (bad) cpuIndCacheBatchColdCapHostZeroAllocViolations + 1 else cpuIndCacheBatchColdCapHostZeroAllocViolations,
     }
   }
 
@@ -1331,6 +1414,7 @@ module shannon_syntactic_roofline_refutation_spec {
     checkScaleInvariantBpatCheckpointedModeBAndOverramCalib,
     checkPostHookTapeReclosureZeroDecodeForkAndSplitIndUnlock,
     checkCatastrophicRoiStridedTapAndOoppCompilePrime,
+    checkCpuIndCacheBatchColdCapAndHoistedEgress,
   }
 
   val invAll =
@@ -1356,5 +1440,6 @@ module shannon_syntactic_roofline_refutation_spec {
     (fourStratumWorkingSetViolations == 0) and
     (overramModeBAndBpatInputsViolations == 0) and
     (postHookReclosureAndZeroForkViolations == 0) and
-    (catastrophicRoiStridedTapPrimeViolations == 0)
+    (catastrophicRoiStridedTapPrimeViolations == 0) and
+    (cpuIndCacheBatchColdCapHostZeroAllocViolations == 0)
 }

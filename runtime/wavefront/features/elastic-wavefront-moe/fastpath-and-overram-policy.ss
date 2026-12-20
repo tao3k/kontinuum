@@ -36,6 +36,7 @@
   wavefront-fisher-middle-cap
   wavefront-fisher-layer-caps
   wavefront-over-ram-prefill-cold-cap
+  wavefront-over-ram-prefill-batch-cold-cap
   wavefront-over-ram-prefill-compact-safe?
   wavefront-over-ram-ssd-read-mib
   wavefront-over-ram-ssd-wall-ms)
@@ -248,6 +249,29 @@
            (raw-cap    (if cold-boot? cold-boot-cap warm-cap)))
       (fxmin stage-cap (fxmax 8 raw-cap)))))
 
+;; Scale-invariant batch-proportional Over-RAM prefill cold-expert cap
+;; (`overRamBatchProportionalColdCap` in `ShannonSyntacticRooflineRefutationAndLayerLaw.lean`):
+;; bounds per-layer cold SSD copies proportionally to chunk batch `max(top-k, ceil(batch / 2))`
+;; within `[min(stage-cap, top-k), base-cap]` so short prompts (e.g. `B = 32` on 35B) cut
+;; cold SSD staging by 3x while preserving `100%` exact spine row and `nw == 1`.
+(def (wavefront-over-ram-prefill-batch-cold-cap
+       (over-ram? : :boolean)
+       (batch : :fixnum)
+       (top-k : :fixnum)
+       (stage-cap : :fixnum)
+       (live-hot : :fixnum)
+       (n-experts : :fixnum)
+       (warm-cap : :fixnum := 32)
+       (cold-boot-cap : :fixnum := 48)
+       (cold-boot-live-pct : :fixnum := 25)) => :fixnum
+  (let ((base (wavefront-over-ram-prefill-cold-cap
+                over-ram? stage-cap live-hot n-experts warm-cap cold-boot-cap cold-boot-live-pct)))
+    (if (or (fx<= base 0) (fx<= batch 0))
+      0
+      (let* ((k-fl  (fxmax 1 top-k))
+             (b-cap (fxmax k-fl (fxquotient (fx+ batch 1) 2))))
+        (fxmin base b-cap)))))
+
 ;; Bit-identical to Lean 4 `overRamPrefillCompactSafe` (`OR-3`):
 ;; Over-RAM prefill compaction is admissible ONLY when:
 ;;   1. `over-ram?` is `#t` (In-RAM models are untouched),
@@ -338,6 +362,7 @@
   four-stratum-over-ram-regime?:   wavefront-four-stratum-over-ram-regime?
   fisher-layer-caps:               wavefront-fisher-layer-caps
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
+  over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap
   over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
   over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib
   over-ram-ssd-wall-ms:            wavefront-over-ram-ssd-wall-ms)

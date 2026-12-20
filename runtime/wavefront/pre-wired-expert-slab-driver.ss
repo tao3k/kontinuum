@@ -43,7 +43,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -345,7 +345,7 @@
                             (k-min  (if pf? (bounded-kl-effective-k-min K fl-eff) (ect-moe-shannon-k-min K fl-eff))))
                        (let ((foc (pre-wired-expert-slab-driver-fp-overram drv)))
                          (cond
-                           ((and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx)) pf? (fx>= B 16))
+                           ((and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx)) pf? (fx>= B 4))
                             (pre-wired-overram-prefill-compact! (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) liveh sc fl-eff (if pf? (fx- B 1) 0) (pre-wired-transient-staging-evict-cold-mmap? stg)))
                            ((ect-moe-prefill-union-compact-ok? (or pf? (fx<= fl-eff 39322)) B fl-eff cap liveh E)
                             (live-prefill-residency-union-compact! B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0)))
@@ -819,6 +819,30 @@
   (and (pre-wired-expert-slab-driver? drv)
        (not (pre-wired-expert-slab-driver-closed? drv))
        (pre-wired-split-ind-batch-ready? (pre-wired-expert-slab-driver-split-up drv))))
+(def (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv enc
+                                                            (widths : :list) (pos-list : :list)) => :fixnum
+  (if (or (not (pre-wired-expert-slab-driver? drv))
+          (not (graph-tape-encoder? enc))
+          (pre-wired-expert-slab-driver-closed? drv))
+    0
+    (let* ((prog (pre-wired-expert-slab-driver-prog drv))
+           (stg  (pre-wired-expert-slab-driver-staging drv))
+           (foc  (pre-wired-expert-slab-driver-fp-overram drv))
+           (irx  (and (pre-wired-fastpath-overram-ctx? foc)
+                      (pre-wired-fastpath-overram-ctx-inram-strided (:- foc pre-wired-fastpath-overram-ctx))))
+           (lays (pre-wired-expert-slab-driver-layers drv)))
+      (if (or (not (pre-wired-inram-strided-ctx? irx))
+              (not (pre-wired-transient-staging? stg))
+              (not (vector? lays))
+              (fx<= (vector-length lays) 0))
+        0
+        (pre-wired-inram-strided-prewarm-ind-cache!
+          irx prog enc stg lays 0 (gpu-prog-op-count prog) widths pos-list 0
+          pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo
+          pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w
+          pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym
+          pre-wired-slab-layer-H pre-wired-slab-layer-ff-e
+          pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))

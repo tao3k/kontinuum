@@ -29,6 +29,7 @@
                  wavefront-four-stratum-inram-working-set-mib
                  wavefront-four-stratum-over-ram-regime?
                  wavefront-over-ram-prefill-cold-cap
+                 wavefront-over-ram-prefill-batch-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
                  wavefront-over-ram-ssd-read-mib
                  wavefront-over-ram-ssd-wall-ms)
@@ -224,8 +225,8 @@
        (spine-row : :fixnum) (evict-cold-mmap? : :boolean))
   (let* ((pol     WavefrontFastPathOverRamPolicy.)
          (over?   (pre-wired-fastpath-overram-ctx-over-ram? ctx))
-         (ccap    (wavefront-over-ram-prefill-cold-cap
-                    over? stage-cap live-hot E
+         (ccap    (wavefront-over-ram-prefill-batch-cold-cap
+                    over? B K stage-cap live-hot E
                     (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
                     (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
                     (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum)))

@@ -79,6 +79,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-layers
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-gg-batch-cap
+                 pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
                  pre-wired-slab-layer pre-wired-slab-layer-router-end
                  pre-wired-slab-layer-moe-gu-op
                  pre-wired-slab-layer-dense-lo pre-wired-slab-layer-dense-hi
@@ -453,7 +454,28 @@
                                         to-add))))))
                         ht)
                       (for-each (lambda (p) (hash-put! ht (car p) (cdr p))) to-add)))
-                  (gpu-prog-set-stage-slot! prog 0))
+                  (gpu-prog-set-stage-slot! prog 0)
+                  ;; Pure CPU-only `ind-cache` closure (`0` GPU submits, `0` page faults, `0` KV mutation):
+                  ;; pre-stitches 1-CB indirect/coalesced templates across active decode & verify widths
+                  ;; and horizons (including `Super32`/`Split-K` mode tags) so Turn-1 starts at ~100% hit rate.
+                  (let ((ind-pos (if fast-warm? '(0 256) '(0 256 1088)))
+                        (ind-bws (if fast-warm? '(1 2 4 8) '(1 2 3 4 5 6 7 8))))
+                    (for-each
+                      (lambda (pos-h)
+                        (for-each
+                          (lambda (bw)
+                            (let ((compile-one!
+                                    (lambda (lin?)
+                                      (let ((body (lambda ()
+                                                    (set! (gpu-program-last-plan-linear? prog) lin?)
+                                                    (set! ncmp (fx+ ncmp (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv tenc (list bw) (list pos-h)))))))
+                                        (if cs32
+                                          (slot-super32-with-prewarm-mode! cs32 tenc #t lin? bw pos-h body)
+                                          (body))))))
+                              (compile-one! #f)
+                              (when (fx= bw 1) (compile-one! #t))))
+                          ind-bws))
+                      ind-pos)))
                 (for-each
                   (lambda (spec)
                     (let* ((bw (car spec)) (lin? (cadr spec)) (lm-last? (caddr spec))
