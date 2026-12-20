@@ -77,7 +77,10 @@
         (allowed-inc      '("kont_container_bounds.h" "kont_gpu_device.h"
                             "kont_gpu_dispatch.h" "kont_hotpath_kernels.h"
                             "kont_silicon_concurrency.h"))
-        (allowed-metal    '("metal_device_actuator.m"))
+        (allowed-metal    '("metal_device_actuator.m"
+                            "metal_device_types.h"
+                            "metal_shader_cache.h"
+                            "metal_mmap_and_buffers.h"))
         (metal-dir        (string-append srcdir "/csrc/backends/metal"))
         (max-ffi          13)
         (leaks            '()))
@@ -117,26 +120,38 @@
         (set! leaks (cons (string-append "EXPLICIT_FFI_CAP_EXCEEDED: "
                                          (number->string ffi-cnt) " > " (number->string max-ffi))
                           leaks))))
-    ;; 3. Metal actuator: <= 1 file and zero hardcoded `kernel void` shaders
+    ;; 3. Metal actuator: <= 1 `.m` TU, <= 4 modular files (< 800L each),
+    ;;    zero hardcoded `kernel void` shaders, and zero hidden C/GCD `dispatch_apply`.
     (when (and (file-exists? metal-dir) (eq? (file-type metal-dir) 'directory))
-      (let ((n-files 0))
+      (let ((n-files 0) (n-m-files 0))
         (for-each
           (lambda (name)
             (let ((full (string-append metal-dir "/" name)))
               (when (and (file-exists? full) (not (eq? (file-type full) 'directory)))
                 (set! n-files (fx+ n-files 1))
+                (when (string-suffix? ".m" name)
+                  (set! n-m-files (fx+ n-m-files 1)))
                 (call-with-input-file full
                   (lambda (p)
-                    (let lp ()
+                    (let lp ((n-lines 0))
                       (let ((ln (read-line p)))
-                        (unless (eof-object? ln)
-                          (when (%sub-contains? ln "kernel void")
-                            (set! leaks (cons (string-append "HARDCODED_C_SHADER: " name) leaks)))
-                          (lp)))))))))
+                        (if (eof-object? ln)
+                          (when (fx> n-lines 800)
+                            (set! leaks (cons (string-append "METAL_FILE_LINE_CAP_EXCEEDED: " name " (" (number->string n-lines) " > 800)") leaks)))
+                          (begin
+                            (when (%sub-contains? ln "kernel void")
+                              (set! leaks (cons (string-append "HARDCODED_C_SHADER: " name) leaks)))
+                            (when (%sub-contains? ln "dispatch_apply(")
+                              (set! leaks (cons (string-append "HIDDEN_C_GCD_POOL: " name) leaks)))
+                            (lp (fx+ n-lines 1)))))))))))
           (directory-files metal-dir))
-        (when (fx> n-files 1)
+        (when (fx> n-m-files 1)
+          (set! leaks (cons (string-append "METAL_M_TU_CAP_EXCEEDED: "
+                                           (number->string n-m-files) " > 1")
+                            leaks)))
+        (when (fx> n-files 4)
           (set! leaks (cons (string-append "METAL_DIR_FILE_CAP_EXCEEDED: "
-                                           (number->string n-files) " > 1")
+                                           (number->string n-files) " > 4")
                             leaks)))))
     ;; 4. Sole-edge FFI confinement across ALL 8 production planes:
     ;;    only `runtime/substrate-bridge/blind-gpu-device-adapter.ss` may import `csrc/ffi`.
