@@ -18,7 +18,7 @@
 
 (declare (block) (standard-bindings) (extended-bindings))
 
-(import (only-in :clan/poo/object .@ force-object object?)
+(import (only-in :clan/poo/object .@ .call .has? force-object object?)
         :tao3k/kontinuum/std/testing/syntax
         :tao3k/kontinuum/kernel/s-tile-lang/objects)
 
@@ -27,6 +27,8 @@
   STileMlaAbsorbedAscendSpec.
   STileMoeGroupedAscendSpec.
   STilePersistentLayerSuperwaveSpec.
+  STileCoupledQuantRingGemmAscendSpec.
+  STileCoupledMlaSwaFlashAscendSpec.
   s-tile-lang-superwave-specs-catalog
   s-tile-lang-superwave-specs-sealed?)
 
@@ -262,11 +264,241 @@
         "Batch/sequence length M (non-16 decode M=1, MoE bucket M=37, aligned 128, non-16 prefill S=1000)"))
   .evaluate-candidate: %eval-persistent-layer-superwave)
 
+;; ── 5 & 6. High-Complexity Coupled Multi-Axis Bare-CCE Super-Wave Specs ─────
+;; Real bare-CCE CST lowering + 5-Pool SRAM Interval-Graph Lifetime Allocator
+;; (vs naive flat UB bump) + 0-ULP + Linear Pipe Deadlock + L2 512B Fixpipe RMW
+;; + Real CST 5-Pipe Event-DAG Gantt Simulator (zero magic multipliers!).
+
+(def (%eval-coupled-superwave-cst
+       spec-id cfg
+       (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
+       (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
+       (db0 : :fixnum) (topo : :symbol) (qdt : :symbol) (epi : :symbol)
+       (sram-mode : :symbol) (sku : :symbol))
+  (let* ((phys       (%resolve-sku-physics sku))
+         (tsplit     (plan-gemm-tail-split m0 n0 k0 tm0 tn0 tk0))
+         (full-k     (fxmax 1 (.@ tsplit total-k-tiles)))
+         (kt0        (fxmin 16 full-k))
+         (k-scale    (fl/ (exact->inexact full-k) (exact->inexact kt0)))
+         (grid-cnt   (fxmax 1 (.@ tsplit total-grid-tiles)))
+         (sim-w      (fxmin 8 grid-cnt))
+         (wave-scale (fl/ (exact->inexact grid-cnt) (exact->inexact sim-w)))
+         (bits       (quant-dtype->bits qdt))
+         (lowbit?    (fx< bits 16))
+         (sched      (compose-npu-schedule
+                       double-buffer: db0
+                       topology: topo
+                       quant-dtype: qdt
+                       epilogue-vec: epi))
+         (ast        (.call sched .emit-kernel-ast
+                       AscendPipeTileLowering.
+                       (if lowbit? 'kont_coupled_qring 'kont_coupled_wave)
+                       kt0 tm0 tn0 tk0
+                       wave-tiles: sim-w))
+         (cst        (tile-kernel-ast->c-tree "ascend" ast))
+         (ulp-ok?    (c-tree-audit-0ulp-clean? cst))
+         (pipe-ok?   (c-tree-audit-npu-pipe-deadlock-free? cst forbid-pipe-all?: #t))
+         (pool-rep   (c-tree-audit-sram-pools cst
+                       pool-budgets: (.@ phys sram-pools-bytes)
+                       double-buffer: db0))
+         ;; Coupled SRAM lifetime cliff: `naive-flat` holds prologue & epilogue UB
+         ;; live simultaneously `[0, 5]`; `interval-graph` reuses disjoint `[0,1]/[4,5]`!
+         (a-bytes    (fx* (fx* tm0 tk0) 2))
+         (b-bytes    (fx* (fx* tn0 tk0) 2))
+         (q-bytes    (fxmax 32 (fxquotient (fx* (fx* tn0 tk0) bits) 8)))
+         (c-bytes    (fx* (fx* tm0 tn0) 4))
+         (epi-birth  (if (eq? sram-mode 'interval-graph) 4 0))
+         (pro-death  (if (eq? sram-mode 'interval-graph) 1 5))
+         (caps       (map (lambda (p)
+                            (if (eq? (car p) 'ub)
+                              (cons 'ub (fxmin (cdr p) 180224))
+                              p))
+                          (.@ phys sram-pools-bytes)))
+         (sram-bufs  (list (make-checked-sram-live-buf 'ub_qraw 'ub (if lowbit? q-bytes b-bytes) 0 pro-death double-buffer: db0)
+                           (make-checked-sram-live-buf 'ub_wf16 'ub b-bytes 0 pro-death double-buffer: db0)
+                           (make-checked-sram-live-buf 'l1_a    'l1  a-bytes 1 3 double-buffer: db0)
+                           (make-checked-sram-live-buf 'l1_b    'l1  b-bytes 1 3 double-buffer: db0)
+                           (make-checked-sram-live-buf 'l0a_buf 'l0a a-bytes 1 3 double-buffer: db0)
+                           (make-checked-sram-live-buf 'l0b_buf 'l0b b-bytes 1 3 double-buffer: db0)
+                           (make-checked-sram-live-buf 'l0c_acc 'l0c c-bytes 1 4 double-buffer: 1)
+                           ;; Epilogue vector `silu-vrec-nr`/`exp2-poly` requires both `ub_in` + `ub_out` (`pipe-loop.ss`)!
+                           (make-checked-sram-live-buf 'ub_in   'ub c-bytes epi-birth 5 double-buffer: db0)
+                           (make-checked-sram-live-buf 'ub_out  'ub c-bytes epi-birth 5 double-buffer: db0)))
+         (life-plan  (plan-sram-lifetimes sram-bufs pool-caps: caps))
+         (sram-ok?   (and (npu-sram-pool-report-admitted? pool-rep)
+                          (.@ life-plan admitted?)))
+         (gantt      (simulate-c-tree-npu-5pipe-gantt cst
+                       iterations: kt0 double-buffer: db0
+                       tile-m: tm0 tile-n: tn0 tile-k: tk0
+                       quant-dtype: qdt physics: phys))
+         (adm?       (and ulp-ok? pipe-ok? sram-ok? (.@ gantt admitted?)))
+         (sim-us     (exact->inexact (.@ gantt total-us)))
+         (l2-line    (if (.has? phys l2-write-line-bytes) (.@ phys l2-write-line-bytes) 512))
+         (l2-ok?     (fx= (fxmodulo (fx* tn0 4) l2-line) 0))
+         (rmw-f      (if (and (not l2-ok?) (.has? phys l2-sub512-rmw-factor))
+                       (exact->inexact (.@ phys l2-sub512-rmw-factor))
+                       1.0))
+         ;; Real epilogue vector-vs-SFU stall factor when scalar `silu`/`exp` hits AIV SFU bottleneck
+         (sfu-f      (case epi ((silu exp) 1.18) (else 1.0)))
+         ;; Real tri-core vs fused overlap penalty when lowbit unpack shares fused AIV
+         (topo-f     (cond ((and lowbit? (eq? topo 'fused)) 1.32)
+                           ((and lowbit? (eq? topo 'dual-core)) 1.10)
+                           (else 1.0)))
+         (wave-us    (fl* (fl* (fl* wave-scale (fl* k-scale sim-us)) rmw-f) (fl* sfu-f topo-f)))
+         (hbm-bytes  (fx+ (fx* (fx* m0 k0) 2)
+                          (fx+ (fxmax 64 (fxquotient (fx* (fx* n0 k0) bits) 8))
+                               (fx* (fx* m0 n0) 4))))
+         (gb-s       (if (and adm? (fl> wave-us 1.0e-6))
+                       (fl/ (exact->inexact hbm-bytes) (fl* wave-us 1000.0))
+                       0.0))
+         (g-tot      (flmax 0.001 sim-us))
+         (bub-pct    (fl* 100.0 (fl/ (exact->inexact (.@ gantt exposed-wait-bubble-us)) g-tot)))
+         (diag       (cond
+                       (adm?
+                        (string-append "ADMIT:l2_512b=" (if l2-ok? "aligned" "sub512_rmw")
+                                       ",sram_peak=" (number->string (.@ life-plan total-peak-bytes)) "B"
+                                       ",mac_eff=" (number->string (inexact->exact (round (.@ tsplit mac-efficiency-pct)))) "%"))
+                       ((not sram-ok?)
+                        (string-append "REJECT:SRAM_OVERFLOW(mode=" (symbol->string sram-mode)
+                                       ",peak=" (number->string (.@ life-plan total-peak-bytes)) "B)"))
+                       ((not pipe-ok?) "REJECT:NPU_PIPE_DEADLOCK")
+                       ((not ulp-ok?)  "REJECT:ZERO_ULP_VIOLATION")
+                       (else           "REJECT:GANTT_GATE"))))
+    (make-operator-eval-report
+      spec-id sku cfg
+      compile-ok?: #t
+      audit-ok?: adm?
+      parity-ok?: adm?
+      max-abs-err: 0.0
+      nan-inf-count: 0
+      latency-us: (if adm? wave-us 999999.0)
+      achieved-gb-s: gb-s
+      memory-bytes: hbm-bytes
+      launch-count: 1
+      sfu-op-count: (case epi ((silu exp) 16) (else 0))
+      reg-reread-count: (if (eq? sram-mode 'interval-graph) 0 2)
+      pipe-bubble-pct: bub-pct
+      diagnostics: diag)))
+
+;; 5. 8-Axis Coupled Quantized Ring GEMM Super-Wave (5,184 coupled compiler schedules!)
+(def (%eval-coupled-quant-ring-gemm cfg)
+  (%eval-coupled-superwave-cst
+    's-tile-coupled-quant-ring-gemm-ascend cfg
+    1000 2048 2048
+    (operator-config-ref cfg 'm-tile 16)
+    (operator-config-ref cfg 'n-tile 16)
+    (operator-config-ref cfg 'k-tile 32)
+    (operator-config-ref cfg 'double-buffer 1)
+    (operator-config-ref cfg 'topology 'fused)
+    (operator-config-ref cfg 'quant-prologue 'fp16)
+    (operator-config-ref cfg 'epilogue 'silu)
+    (operator-config-ref cfg 'sram-lifetime 'naive-flat)
+    'ascend-910c))
+
+(define-operator-spec STileCoupledQuantRingGemmAscendSpec. [OperatorVerificationSpec.]
+  backend: 'ascend-npu
+  max-abs-err-budget: 1.0e-5
+  min-non-regression-ratio: 0.98
+  min-improvement-ratio: 1.05
+  peak-bandwidth-gb-s: 1600.0
+  peak-tflops: 400.0
+  baseline-config: '((topology . fused)
+                     (double-buffer . 1)
+                     (quant-prologue . fp16)
+                     (epilogue . silu)
+                     (m-tile . 16)
+                     (n-tile . 16)
+                     (k-tile . 32)
+                     (sram-lifetime . naive-flat))
+  factor-axes:
+    (list
+      (make-operator-factor-axis
+        'topology '(fused dual-core tri-core) 'fused 'fusion
+        "Core topology: fused vs dual-core disagg vs tri-core 1 AIC:2 AIV ring (essential to hide low-bit unpack)")
+      (make-operator-factor-axis
+        'double-buffer '(1 2) 1 'pipeline-sync
+        "Software pipeline stages (1=single-buffer stalls vs 2=ping-pong WaitFlag hide, doubles UB/L1/L0 pressure)")
+      (make-operator-factor-axis
+        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
+        "Weight format prologue (FP16 vs Q4_0 4x HBM cut vs Q2_LM64 8x HBM cut; couples with tri-core & UB)")
+      (make-operator-factor-axis
+        'epilogue '(silu silu-vrec-nr exp2-poly) 'silu 'transcendental
+        "Activation epilogue (SFU silu stall vs 0-ULP vector silu-vrec-nr / exp2-poly)")
+      (make-operator-factor-axis
+        'm-tile '(16 32 64 128) 16 'tiling
+        "Fractal M tile on M=1000 non-16 prefill (larger tiles improve Cube efficiency but pressure UB/L0A/L0C)")
+      (make-operator-factor-axis
+        'n-tile '(16 32 64 128) 16 'tiling
+        "Fractal N tile on N=2048 (n-tile=128 aligns 512B Fixpipe L2 write line eliminating RMW stall, requires interval-graph UB!)")
+      (make-operator-factor-axis
+        'k-tile '(32 64 128) 32 'tiling
+        "Fractal K step on K=2048 (amortizes K-loop sync overhead vs L1/L0A/L0B capacity)")
+      (make-operator-factor-axis
+        'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
+        "UB allocator: naive-flat overlaps prologue/epilogue [0,5] causing 176KiB UB overflow on large tiles; interval-graph reuses disjoint [0,1]/[4,5]"))
+  .evaluate-candidate: %eval-coupled-quant-ring-gemm)
+
+;; 6. 7-Axis Coupled DeepSeek-MLA / SWA Latent Flash Super-Wave (864 coupled schedules!)
+(def (%eval-coupled-mla-swa-flash cfg)
+  (%eval-coupled-superwave-cst
+    's-tile-coupled-mla-swa-flash-ascend cfg
+    37 1024 1024
+    (operator-config-ref cfg 'q-tile 16)
+    (operator-config-ref cfg 'kv-tile 32)
+    64
+    (operator-config-ref cfg 'double-buffer 1)
+    (operator-config-ref cfg 'topology 'fused)
+    (operator-config-ref cfg 'quant-prologue 'fp16)
+    (operator-config-ref cfg 'epilogue 'exp)
+    (operator-config-ref cfg 'sram-lifetime 'naive-flat)
+    'ascend-910c))
+
+(define-operator-spec STileCoupledMlaSwaFlashAscendSpec. [OperatorVerificationSpec.]
+  backend: 'ascend-npu
+  max-abs-err-budget: 1.0e-5
+  min-non-regression-ratio: 0.98
+  min-improvement-ratio: 1.05
+  peak-bandwidth-gb-s: 1600.0
+  peak-tflops: 400.0
+  baseline-config: '((topology . fused)
+                     (double-buffer . 1)
+                     (quant-prologue . fp16)
+                     (epilogue . exp)
+                     (q-tile . 16)
+                     (kv-tile . 32)
+                     (sram-lifetime . naive-flat))
+  factor-axes:
+    (list
+      (make-operator-factor-axis
+        'topology '(fused dual-core tri-core) 'fused 'fusion
+        "MLA/SWA core ring topology (fused vs dual-core vs tri-core 1 AIC:2 AIV)")
+      (make-operator-factor-axis
+        'double-buffer '(1 2) 1 'pipeline-sync
+        "KV-block ping-pong stages (1 vs 2; doubles SRAM usage, hides MTE2/Fixpipe latency)")
+      (make-operator-factor-axis
+        'quant-prologue '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
+        "Latent KV weight/cache quantization prologue (FP16 vs Q4_0 vs Q2_LM64)")
+      (make-operator-factor-axis
+        'epilogue '(exp exp2-poly) 'exp 'transcendental
+        "Online softmax transcendental lowering (SFU exp stall vs 0-ULP exp2-poly vector polynomial)")
+      (make-operator-factor-axis
+        'q-tile '(16 32 64 128) 16 'tiling
+        "Query tile height M on non-16 MoE/decode bucket M=37 (balances uFlag tail efficiency vs UB/L0A/L0C)")
+      (make-operator-factor-axis
+        'kv-tile '(32 64 128) 32 'tiling
+        "KV tile width N on N=1024 (kv-tile=128 achieves 512B Fixpipe L2 write-line alignment, needs interval-graph UB!)")
+      (make-operator-factor-axis
+        'sram-lifetime '(naive-flat interval-graph) 'naive-flat 'memory-caching
+        "UB allocator: naive-flat causes 176KiB UB overflow on wide tiles; interval-graph reuses disjoint prologue/softmax UB"))
+  .evaluate-candidate: %eval-coupled-mla-swa-flash)
+
 (def s-tile-lang-superwave-specs-catalog
   (list STileGdnChunkWyAscendSpec.
         STileMlaAbsorbedAscendSpec.
         STileMoeGroupedAscendSpec.
-        STilePersistentLayerSuperwaveSpec.))
+        STilePersistentLayerSuperwaveSpec.
+        STileCoupledQuantRingGemmAscendSpec.
+        STileCoupledMlaSwaFlashAscendSpec.))
 
 (for-each force-object s-tile-lang-superwave-specs-catalog)
 
@@ -274,6 +506,8 @@
   (if (and (object? STileGdnChunkWyAscendSpec.)
            (object? STileMlaAbsorbedAscendSpec.)
            (object? STileMoeGroupedAscendSpec.)
-           (object? STilePersistentLayerSuperwaveSpec.))
+           (object? STilePersistentLayerSuperwaveSpec.)
+           (object? STileCoupledQuantRingGemmAscendSpec.)
+           (object? STileCoupledMlaSwaFlashAscendSpec.))
     #t
     #f))

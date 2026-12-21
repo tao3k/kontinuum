@@ -409,6 +409,8 @@
         "features/idwr-span-stream/types"
         "features/idwr-span-stream/weight-wiring-scheduler"
         "features/idwr-span-stream/spine-slab-ledger"
+        "features/idwr-span-stream/structural-kv-trigger"
+        "features/idwr-span-stream/org-layer-slab-actuator"
         "features/idwr-span-stream/span-stream"
         "features/idwr-span-stream/objects"
         "features/idwr-span-stream/interface"

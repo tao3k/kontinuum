@@ -30,6 +30,7 @@
         "features/kv-hit-lattice/thermodynamic-router"
         "features/kv-hit-lattice/cross-layer-allocator"
         "features/kv-hit-lattice/selective-fallback-gate"
+        "features/kv-hit-lattice/structural-kv-policy"
         "features/kv-hit-lattice/types"
         "features/kv-hit-lattice/objects"
         "features/kv-hit-lattice/interface"
@@ -37,6 +38,7 @@
         "features/org-gql-context/materializer"
         "features/org-gql-context/org-gql-jump"
         "features/org-gql-context/org-contract"
+        "features/org-gql-context/org-layer-envelope"
         "features/org-gql-context/org-babel-graph"
         "features/org-gql-context/org-babel-gql-compress-core"
         "features/org-gql-context/org-babel-gql-compressor"
@@ -78,10 +80,10 @@
         "features/reasoning-causality/unified-causality-graph"
         "features/reasoning-causality/objects"
         "features/reasoning-causality/interface"
-        ;; Feature 8: Prefix-Stable Org+GQL Context Feed for Evolution.Optimizing
-        "features/context-prefix-feed/types"
-        "features/context-prefix-feed/prefix-feed"
-        "features/context-prefix-feed/objects"
-        "features/context-prefix-feed/interface"
+        ;; Feature 8: Multi-Mode Structural Org+C4+GQL Context Feed
+        "features/structural-context-feed/types"
+        "features/structural-context-feed/context-feed"
+        "features/structural-context-feed/objects"
+        "features/structural-context-feed/interface"
         ;; Top-Level Composed System Assembly
         "system")))

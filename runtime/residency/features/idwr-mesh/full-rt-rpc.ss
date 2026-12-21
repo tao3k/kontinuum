@@ -40,7 +40,7 @@
                  model-session-next-piece! model-session-decode-token->utf8!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq gpu-prog-has-recurrent?
-                 gpu-prog-op-count gpu-prog-read-op +mg-op-gqa-attn+)
+                 gpu-prog-oopp-compacted? gpu-prog-op-count gpu-prog-read-op +mg-op-gqa-attn+)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?)
@@ -63,6 +63,12 @@
                  +oopp-prefill-rc-timeout+ current-oopp-prefill-deadline-ms
                  oopp-prefill-default-timeout-ms oopp-prefill-effective-timeout-ms
                  current-oopp-post-chunk-hook current-oopp-post-chunk-tail-window oopp-prefill-enabled?)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-layer-envelope
+                 current-structural-turn-envelope
+                 org-layer-estimate-hit-layers)
+        (only-in "../idwr-span-stream/structural-kv-trigger.ss"
+                 structural-kv-pool? structural-kv-pool-last-hit-mode
+                 structural-kv-pool-last-blit-ms structural-kv-pool-last-dred-inv)
         (only-in "../idwr-span-stream/span-stream.ss"
                  current-preencoded-prompt-cache
                  make-full-rt-worker-state full-rt-worker-close! full-rt-worker-active?
@@ -71,7 +77,7 @@
                  full-rt-worker-ctx-live-kv-rev full-rt-worker-ctx-live-kv-rev-set!
                  full-rt-worker-ctx-live-kv-len full-rt-worker-ctx-live-kv-len-set!
                  full-rt-worker-ctx-c4-stack full-rt-worker-ctx-trace-jit
-                 full-rt-worker-ctx-spine-slab-ledger
+                 full-rt-worker-ctx-spine-slab-ledger full-rt-worker-ctx-structural-kv
                  full-rt-worker-ctx-emmu-org-gql full-rt-worker-ctx-emmu-org-gql-set!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/engine resolve-decode-strategy)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-orchestrator/engine
@@ -425,7 +431,8 @@
                                                  (length ids))))))
                           (let-values (((eff-turns _f-cnt _m-cnt) (%feat idwr-context-folding prepare-turns! em-st turns-str mseq0 elen-fn)))
                             (set! turns-str eff-turns)
-                            (let* ((env-pf-raw  (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f))
+                            (let* ((turn-env    (%feat idwr-context-folding build-structural-envelope turns-str))
+                                   (env-pf-raw  (getenv "KONTINUUM_PREFILL_TIMEOUT_MS" #f))
                                    (pg-pre0     (and rt-pre0 (model-session-graph rt-pre0)))
                                    (pdrv-pre0   (and pg-pre0 (pre-wired-expert-slab-driver-for-prog pg-pre0)))
                                    (inram-pre?  (and pdrv-pre0 (pre-wired-expert-slab-driver-inram-strided? pdrv-pre0)))
@@ -459,6 +466,7 @@
                                               (parameterize ((current-enable-thinking? think-val)
                                                              (current-oopp-prefill-deadline-ms pf-dl-ms)
                                                              (current-preencoded-prompt-cache pe-box)
+                                                             (current-structural-turn-envelope turn-env)
                                                              (current-oopp-post-chunk-hook dfh)
                                                              (current-oopp-post-chunk-tail-window dfw))
                                                 (%feat idwr-span-stream begin-chat-lcp-locked! st turns-str)))))
@@ -473,11 +481,31 @@
                                                   (%feat idwr-span-stream sync-spine-anchors-locked! st slot saved-toks ntoks turns-str think-val)
                                                   (%feat idwr-context-folding sync-anchors! (full-rt-worker-ctx-emmu-org-gql st) c4-p ntoks))))
                                        (ts-ms (quotient (max 0 (- (full-rt-slot-now-us) ts0)) 1000))
+                                       (sk-st (full-rt-worker-ctx-structural-kv st))
+                                       (hmode (if (structural-kv-pool? sk-st)
+                                                (symbol->string (structural-kv-pool-last-hit-mode sk-st))
+                                                "mode-0-prefix"))
+                                       (bms   (if (structural-kv-pool? sk-st)
+                                                (inexact->exact (round (structural-kv-pool-last-blit-ms sk-st)))
+                                                0))
+                                       (dinv  (if (structural-kv-pool? sk-st)
+                                                (structural-kv-pool-last-dred-inv sk-st)
+                                                0))
+                                       (oopp? (if (and prog (gpu-prog-oopp-compacted? prog)) "1" "0"))
+                                       (lays-s (let-values (((lh lt) (org-layer-estimate-hit-layers turn-env saved-toks ntoks)))
+                                                 (if (fx> lt 0)
+                                                   (string-append " layers=" (number->string lh) "/" (number->string lt))
+                                                   "")))
                                        (_tlog (begin
                                                 (display (string-append "[turn-timing] slot=" (number->string slot)
                                                                         " fold=" (number->string tf-ms) "ms"
                                                                         " lcp_prefill=" (number->string tl-ms) "ms"
                                                                         " saved=" (number->string saved-toks) "/" (number->string ntoks)
+                                                                        " mode=" hmode
+                                                                        lays-s
+                                                                        " blit=" (number->string bms) "ms"
+                                                                        " dred_inv=" (number->string dinv)
+                                                                        " oopp_comp=" oopp?
                                                                         " sync=" (number->string ts-ms) "ms\n")
                                                          (host-console-error-port))
                                                 (force-output (host-console-error-port))))

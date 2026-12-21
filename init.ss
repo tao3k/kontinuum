@@ -217,7 +217,7 @@
       +temporal-residency
       +pyramidal-index
       +reasoning-causality
-      +context-prefix-feed)
+      +structural-context-feed)
     (config
       +governed-reload
       +policy-envelope)

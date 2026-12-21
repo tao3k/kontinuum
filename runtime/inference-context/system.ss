@@ -6,8 +6,8 @@
 ;;; `Runtime.InferenceContext` (`runtime/inference-context/system.ss`).
 ;;;
 ;;; Converges all 8 orthogonal zero-bridge features + Core `org-context-snapshot`
-;;; / `org-packstore` + `+org-gql-context` + `+reasoning-causality` +
-;;; `+context-prefix-feed` behind ONE clean import:
+;;; / `org-packstore` + `+kv-hit-lattice` + `+org-gql-context` +
+;;; `+reasoning-causality` + `+structural-context-feed` behind ONE clean import:
 ;;;   `(import :tao3k/kontinuum/runtime/inference-context/system)`
 
 (import (only-in :clan/poo/object .def)
@@ -19,13 +19,14 @@
         "./features/parser-plugins/objects.ss"
         "./features/kv-hit-lattice/objects.ss"
         "./features/org-gql-context/org-contract.ss"
+        "./features/org-gql-context/org-layer-envelope.ss"
         "./features/org-gql-context/org-gql-jump.ss"
         "./features/org-gql-context/objects.ss"
         "./features/graphar-sediment/objects.ss"
         "./features/temporal-residency/objects.ss"
         "./features/pyramidal-index/objects.ss"
         "./features/reasoning-causality/objects.ss"
-        "./features/context-prefix-feed/objects.ss")
+        "./features/structural-context-feed/objects.ss")
 
 (export
   ;; Top-level unified POO system facade
@@ -34,14 +35,17 @@
   (import: "./types.ss")
   (import: "./objects.ss")
   (import: "./lifecycle.ss")
+  (import: "./features/kv-hit-lattice/objects.ss")
   (import: "./features/org-gql-context/org-contract.ss")
+  (import: "./features/org-gql-context/org-layer-envelope.ss")
   (import: "./features/org-gql-context/org-gql-jump.ss")
   (import: "./features/reasoning-causality/objects.ss")
-  (import: "./features/context-prefix-feed/objects.ss"))
+  (import: "./features/structural-context-feed/objects.ss"))
 
 (.def InferenceContextSystem.
   ir:                       ContextC4AlgebraLibrary.
   hits:                     StructuralKvHitLattice.
+  trigger-policy:           StructuralKvTriggerPolicy.
   pyramid:                  PyramidalSuperBlockIndex.
   allocator:                MultiTierResidencyAllocator.
   resonance:                ContextDecodeResonanceBus.
@@ -53,4 +57,4 @@
   graphar-sediment:         GraphArSedimentFeature.
   temporal-scope-residency: EntropyWeightedTemporalScopeResidencyFeature.
   reasoning-causality:      ReasoningCausalityEngine.
-  context-prefix-feed:      ContextPrefixFeedEngine.)
+  context-feed:             StructuralContextFeedEngine.)

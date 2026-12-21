@@ -13,11 +13,14 @@
         "./pyramidal-index.ss"
         "./thermodynamic-router.ss"
         "./cross-layer-allocator.ss"
-        "./selective-fallback-gate.ss")
+        "./selective-fallback-gate.ss"
+        "./structural-kv-policy.ss")
 
 (export
   StructuralKvHitLattice.
   PyramidalSuperBlockIndex.
+  StructuralKvTriggerPolicy.
+  (import: "./structural-kv-policy.ss")
   structural-kv-hit-lattice-feature
   EnableStructuralKvHitLattice)
 
@@ -78,7 +81,8 @@
   feature: 'structural-kv-hit-lattice
   implementation: 'five-mode-non-prefix-structural-kv-lattice
   lattice: StructuralKvHitLattice.
-  pyramid: PyramidalSuperBlockIndex.)
+  pyramid: PyramidalSuperBlockIndex.
+  trigger-policy: StructuralKvTriggerPolicy.)
 
 (def (EnableStructuralKvHitLattice scope)
   (.mix (.o structural-kv-hit-lattice: structural-kv-hit-lattice-feature)

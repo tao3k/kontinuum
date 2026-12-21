@@ -9,6 +9,9 @@
                  active-serve-kv-ring-max-tokens
                  active-serve-kv-ring-low-ram-tokens)
         (only-in "./prefill-folding-policy.ss" chat-context-resolve-max-seq ChatContextPrefillSpec.)
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-layer-envelope
+                 current-structural-turn-envelope
+                 ics-build-structural-turn-envelope)
         (only-in "./context-folding.ss" create-slot-emmu-org-gql-state slot-emmu-org-gql-close! slot-emmu-org-gql-prepare-turns! slot-emmu-org-gql-sync-anchors! slot-emmu-org-gql-focal-texts slot-emmu-org-gql-salient-archive-texts slot-emmu-org-gql-stats slot-emmu-strip-thinking-trace slot-emmu-encode-turns-wire))
 
 (export IdwrContextFoldingExports
@@ -38,6 +41,8 @@
       (stats := slot-emmu-org-gql-stats)
       (strip-thinking-trace := slot-emmu-strip-thinking-trace)
       (encode-turns-wire := slot-emmu-encode-turns-wire)
+      (build-structural-envelope := ics-build-structural-turn-envelope)
+      (current-structural-envelope := current-structural-turn-envelope)
       (resolve-max-seq := %resolve-max-seq-for-ram)))
 
 (def (EnableIdwrContextFolding (inherited :~ object?))

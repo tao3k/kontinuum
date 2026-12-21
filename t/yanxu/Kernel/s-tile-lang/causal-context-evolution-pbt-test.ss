@@ -4,7 +4,7 @@
 ;;;
 ;;; Yanxu PBT Suite: Unified 3-Pillar Reasoning Causality (`TemporalCausality` +
 ;;; `Evidence` + `Lineage` with `:gerbil-ascent` DAG & Seam-3 Immortal `noneOf`)
-;;; <-> `Runtime.InferenceContext` (`+reasoning-causality` + `+context-prefix-feed`
+;;; <-> `Runtime.InferenceContext` (`+reasoning-causality` + `+structural-context-feed`
 ;;; + `org-context-snapshot` + `org-packstore` + `ics-org-gql-store` + `orgize`)
 ;;; <-> `Evolution.Optimizing` (`+optimizer` Dynamic `oneOf` Byte-DFA Projection).
 ;;;
@@ -44,7 +44,7 @@
 
     (test-case "1. TemporalCausality DReD + Evidence SHA-256 + Lineage Ascent DAG/Immortal noneOf + Prefix Invariance"
       (let* ((sess  (create-opt-session STileGdnChunkWyAscendSpec.))
-             (prop  IcsPrefixFeedSuperwaveOptimizer.)
+             (prop  IcsStructuralContextSuperwaveOptimizer.)
              (msgs0 (optimizer-build-messages prop sess))
              (s0    (hash-get (cadr msgs0) "content"))
              (tel0  (causal-opt-lineage-telemetry sess))
@@ -55,11 +55,12 @@
         (check (gref tel0 'lineage-immortal-bans) => 1)
         (check (gref tel0 'lineage-ascent-dag-valid?) => #t)
         (check (causal-opt-config-tried? sess (opt-session-incumbent-config sess)) => #t)
-        ;; Stratum-0 Prefix is a parser-verified Orgize AST document with `#+BEGIN_SRC gql` & `:EMUU_STRATUM: 0`
+        ;; Stratum-0 Domain Anchor + Stratum-1 Operator Spec & Frontier (3 sections, shared Stratum-0!)
         (let* ((sc0   (org-scan-projection-document s0))
                (secs0 (ics-extract-org-element-sections-from-scanned sc0 "turn-0.org")))
-          (check (fx>= (length secs0) 2) => #t)
+          (check (fx>= (length secs0) 3) => #t)
           (check (and (string-contains s0 ":EMUU_STRATUM: 0") #t) => #t)
+          (check (and (string-contains s0 ":EMUU_STRATUM: 1") #t) => #t)
           (check (and (string-contains s0 "#+BEGIN_SRC gql") #t) => #t))
         ;; Step 1: Promote fusion-mode -> fused (1 AIC : 2 AIV Chunked-WY Cube super-wave)
         (let* ((p1    (make-opt-proposal 'test '((fusion-mode . fused))
@@ -171,9 +172,9 @@
 
     (test-case "4. Top-level InferenceContextSystem composes all 8 orthogonal zero-bridge features"
       (check (.@ InferenceContextSystem. reasoning-causality unifies-temporal-evidence-lineage?) => #t)
-      (check (.@ InferenceContextSystem. context-prefix-feed prefix-stable-append-only?) => #t)
-      (check (.@ InferenceContextSystem. context-prefix-feed orgize-ast-verified?) => #t)
-      (check (ics-context-prefix-feed-sealed?) => #t)
+      (check (.@ InferenceContextSystem. context-feed multimode-c4-org-native?) => #t)
+      (check (.@ InferenceContextSystem. context-feed orgize-ast-verified?) => #t)
+      (check (ics-structural-context-feed-sealed?) => #t)
       (check (superwave-optimizer-sealed?) => #t)
       (check (causal-context-sealed?) => #t)
-      (check (.@ IcsPrefixFeedSuperwaveOptimizer. use-json-schema?) => #t))))
+      (check (.@ IcsStructuralContextSuperwaveOptimizer. use-json-schema?) => #t))))

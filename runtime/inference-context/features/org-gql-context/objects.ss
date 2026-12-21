@@ -22,6 +22,7 @@
         "./materializer.ss"
         "./org-gql-jump.ss"
         "./org-contract.ss"
+        "./org-layer-envelope.ss"
         "./org-babel-gql-compressor.ss"
         "./residency-resonance.ss"
         "./holographic-corouting.ss"
@@ -74,7 +75,8 @@
   ContextDecodeResonanceBus.
   HolographicCoRouting.
   org-gql-jump-materializer-feature
-  EnableOrgGqlJumpMaterializer)
+  EnableOrgGqlJumpMaterializer
+  (import: "./org-layer-envelope.ss"))
 
 (.def OrgGqlJumpMaterializer.
   reuses-native-iso-gql-parser?: #t
@@ -99,6 +101,12 @@
   project-progressive-org-sections: ics-project-progressive-org-sections
   resolve-org-contract-layer-dag: ics-resolve-org-contract-layer-dag
   compute-org-dred-blast-radius: ics-compute-org-dred-blast-radius
+  ;; Native `:clan/poo` C4 Org Object Layers & Structural Turn Envelope
+  build-org-c4-layer: ics-build-org-c4-layer
+  org-layer-precedence-chain: org-layer-precedence-chain
+  select-org-layer-checkpoints: org-layer-select-checkpoints
+  estimate-org-layer-hits: org-layer-estimate-hit-layers
+  build-structural-turn-envelope: ics-build-structural-turn-envelope
   ;; Native POO Org-Babel × ISO GQL Four-Tier Lossless Compressor & Parser-Verified Upsert
   babel-compressor: OrgBabelGqlCompressor.
   extract-babel-graph: ics-extract-org-babel-graph

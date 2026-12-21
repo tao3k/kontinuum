@@ -29,7 +29,17 @@
                  shannon-bpat-inram-prefill-chunk-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-prefill-enabled?)
-        "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "../idwr-context-folding/context-folding.ss"
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-layer-envelope
+                 current-structural-turn-envelope
+                 ics-resolved-turn-envelope?
+                 ics-resolved-turn-envelope-has-org-structure?
+                 ics-resolved-turn-envelope-has-org-c4-layers?
+                 ics-resolved-turn-envelope-verify-track
+                 ics-resolved-turn-envelope-org-spine-spans
+                 ics-resolved-turn-envelope-tenant-tag
+                 ics-resolved-turn-envelope-anchor-digest
+                 ics-build-structural-turn-envelope)
+        "weight-wiring-scheduler.ss" "../idwr-tape-prewarm/tape-prewarm.ss" "../idwr-natural-fork/natural-fork.ss" "spine-slab-ledger.ss" "structural-kv-trigger.ss" "org-layer-slab-actuator.ss" "../idwr-context-folding/context-folding.ss"
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-wave-bridge? create-trace-jit-wave-bridge trace-jit-bridge-set-eos-ids!)
         :tao3k/kontinuum/models/mtl-graph/registry :tao3k/kontinuum/models/mtl-graph/dsl
@@ -94,7 +104,7 @@
    (prefix-hits : :fixnum) (prefix-saved : :fixnum) (prefix-evictions : :fixnum) (prefix-evict-ack : :fixnum)
    prefix-evict-req-b (evict-hook-id : :symbol) evict-cb-box conv-coord c4-stack trace-jit
    (trace-jit-slot : :fixnum) (trace-jit-vocab : :fixnum)
-   wiring actuator mimo-gdn-pool spine-slab-ledger emmu-org-gql)
+   wiring actuator mimo-gdn-pool spine-slab-ledger emmu-org-gql structural-kv)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -106,7 +116,8 @@
       #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 0 -1 0 '() -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator) #f #f 0 0
-      (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16) (create-slot-emmu-org-gql-state))))
+      (create-weight-wiring-state) #f #f (create-slot-spine-slab-ledger 16) (create-slot-emmu-org-gql-state)
+      (create-structural-kv-pool))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -166,6 +177,9 @@
       (set! (full-rt-worker-ctx-eph-tail-th st) -1))
     (when count-evict?
       (slot-spine-slab-ledger-clear! (full-rt-worker-ctx-spine-slab-ledger st))
+      (structural-kv-pool-clear!
+        (full-rt-worker-ctx-structural-kv st)
+        (and (full-rt-worker-ctx-rt st) (model-session-graph (full-rt-worker-ctx-rt st))))
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
       (set! (full-rt-worker-ctx-last-clean-pf-len st) 0)
@@ -225,7 +239,8 @@
               (shadow-demotions       . ,(cdr (assq 'shadow-demotions ctel)))
               (shadow-resumes         . ,(cdr (assq 'shadow-resumes ctel)))
               (demote-copy-bytes      . ,(cdr (assq 'demote-copy-bytes ctel)))
-              (cleanup-faults         . ,(full-rt-span-cleanup-fault-count)))))
+              (cleanup-faults         . ,(full-rt-span-cleanup-fault-count))
+              (structural-kv          . ,(structural-kv-pool-stats w.structural-kv)))))
         :list)))
 
 ;; Atomic-box CAS breaker-hook registration. The hook invokes
@@ -271,6 +286,7 @@
             (%full-rt-span-cleanup-step! "free-c4-stack" (lambda () (c4-rewriter-stack-free-owned! w.c4-stack tenc))))
           (set! w.c4-stack #f))
         (slot-spine-slab-ledger-clear! w.spine-slab-ledger)
+        (structural-kv-pool-close! w.structural-kv (and w.rt (model-session-graph w.rt)))
         (slot-emmu-org-gql-close! w.emmu-org-gql) (set! w.emmu-org-gql #f)
         (slot-natural-fork-release-pool! w.mimo-gdn-pool)
         (set! w.mimo-gdn-pool #f)
@@ -429,120 +445,223 @@
                          (gg-cap  (if inram? (pre-wired-expert-slab-driver-gg-batch-cap pdrv-pf) hi-cap))
                          (eff-cap (if inram?
                                     (if eff-nom (fxmax 64 (fxmin (fxmin hi-cap gg-cap) (fxmax 64 n-pids))) 64)
-                                    (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap))))
-                  (with-prefill-chunk-cap
-                    eff-cap
+                                    (live-prefill-effective-chunk-cap (and pdrv-pf #t) eff-nom n-pids hi-cap)))
+                         (sk-pool (full-rt-worker-ctx-structural-kv w))
+                         (t-env   (or (current-structural-turn-envelope)
+                                      (ics-build-structural-turn-envelope turns-str)))
+                         (vtrack  (if (ics-resolved-turn-envelope? t-env)
+                                    (ics-resolved-turn-envelope-verify-track t-env)
+                                    'strict-bit-zero-ulp))
+                         (sp-sps  (if (ics-resolved-turn-envelope? t-env)
+                                    (ics-resolved-turn-envelope-org-spine-spans t-env)
+                                    '()))
+                         (org-anc-len (if (and (ics-resolved-turn-envelope? t-env)
+                                               (ics-resolved-turn-envelope-has-org-structure? t-env))
+                                        (structural-kv-compute-anchor-tok-len rt t-env think? pids n-pids)
+                                        0))
+                         (org-ttag (if (ics-resolved-turn-envelope? t-env)
+                                     (ics-resolved-turn-envelope-tenant-tag t-env) 1))
+                         (org-adig (if (ics-resolved-turn-envelope? t-env)
+                                     (ics-resolved-turn-envelope-anchor-digest t-env) "")))
+                  (with-structural-six-law-oopp
                     (lambda ()
-                      (let ((pool (model-session-gdn-pool rt)))
-                        (slot-spine-slab-ledger-maybe-spill-branch!
-                          (full-rt-worker-ctx-spine-slab-ledger w) prog pool rl-slot rl-slot rl-ack
-                          nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp
-                          (full-rt-worker-ctx-mt-slot-id w) (full-rt-worker-ctx-mt-slot-epoch w) (full-rt-worker-ctx-mt-pf-toks w) pids best-live
-                          clean-pf-len: (full-rt-worker-ctx-last-clean-pf-len w))
-                        (let ((slab-k (slot-spine-slab-ledger-try-restore-slab!
-                                        (full-rt-worker-ctx-spine-slab-ledger w) prog rl-slot rl-ack rl-evp?
-                                        pids n-pids best-live has-rec?)))
-                        (cond
-                          ((fx> slab-k 0)
-                           (%frt-ack-super32-rewind! w 0)
-                           (let ((dpf (fxmax 0 (fx- n-pids slab-k 1))))
-                             (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
-                                                      rt pids slab-k new-anc (and (fx> new-anc slab-k) snap-mt!))))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))
-                          (exact-sl?
-                           (let-values (((rc _rp _re _rt)
-                                         (gdn-pool-restore-slot-async!
-                                           pool (full-rt-worker-ctx-prefix-slot-id w) 0
-                                           (full-rt-worker-ctx-prefix-slot-epoch w))))
-                             (if (fx= (:- rc :fixnum) 0)
-                               (begin
-                                 (%frt-ack-super32-rewind! w clen)
-                                 (atomic-box-set! wbox 0)
-                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
-                               (begin
-                                 (full-rt-worker-release-prefix-locked! w #f)
-                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                          (mt-sl?
-                           (let-values (((rc _rp _re _rt)
-                                         (gdn-pool-restore-slot-async!
-                                           pool (full-rt-worker-ctx-mt-slot-id w) 0
-                                           (full-rt-worker-ctx-mt-slot-epoch w))))
-                             (if (fx= (:- rc :fixnum) 0)
-                               (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
-                                 (%frt-ack-super32-rewind! w mt-len)
-                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                                 (let-values (((tot sv)
-                                               (model-session-continue-encoded-with-anchor!
-                                                 rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
-                               (begin
-                                 (full-rt-worker-release-prefix-locked! w #f)
-                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                          ((or live-ex? gqa-rw?)
-                           (when gqa-rw?
-                             (gpu-prog-set-pos! prog live-lcp)
-                             (%frt-ack-super32-rewind! w live-lcp))
-                           (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
-                             (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                             (let-values (((tot sv)
-                                           (model-session-continue-encoded-with-anchor!
-                                             rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))
-                          (slot-ok?
-                           (let-values (((rc _rp _re _rt)
-                                         (gdn-pool-restore-slot-async!
-                                           pool (full-rt-worker-ctx-prefix-slot-id w) 0
-                                           (full-rt-worker-ctx-prefix-slot-epoch w))))
-                             (if (fx= (:- rc :fixnum) 0)
-                               (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
-                                 (%frt-ack-super32-rewind! w clen)
-                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                                 (let-values (((tot sv)
-                                               (model-session-continue-encoded-with-anchor!
-                                                 rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
-                               (begin
-                                 (full-rt-worker-release-prefix-locked! w #f)
-                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                          ((and sys-ok? kv-reuse-ok? (fx> sys-len best-live))
-                           ;; `SB-56d` (`RED-NEG-SB-71`): Restore ~6 MiB system-boundary GDN snapshot!
-                           (let-values (((rc _rp _re _rt)
-                                         (gdn-pool-restore-slot-async!
-                                           pool (full-rt-worker-ctx-sys-slot-id w) 0
-                                           (full-rt-worker-ctx-sys-slot-epoch w))))
-                             (if (fx= (:- rc :fixnum) 0)
-                               (let ((dpf (fxmax 0 (fx- n-pids sys-len 1))))
-                                 (%frt-ack-super32-rewind! w sys-len)
-                                 (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
-                                 (let-values (((tot sv)
-                                               (model-session-continue-encoded-with-anchor!
-                                                 rt pids sys-len new-anc (and (fx> new-anc sys-len) snap-mt!))))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum))))
-                               (begin
-                                 (full-rt-worker-release-prefix-locked! w #f)
-                                 (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                                 (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                                   (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                          (else
-                           (full-rt-worker-release-prefix-locked! w #f sys-ok?)
-                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
-                           (if (and has-rec? nominal? (not sys-ok?) (fx>= sys-anc 64) (fx< sys-anc new-anc))
-                             (let ((sys-sub (reverse (%frt-take-rev pids (fx+ sys-anc 1)))))
-                               (let-values (((s-tot _s-sv) (model-session-continue-encoded-with-anchor! rt sys-sub 0 sys-anc snap-sys!)))
-                                 (if (fx<= (:- s-tot :fixnum) 0)
-                                   (cons (:- s-tot :fixnum) 0)
-                                   (let-values (((tot _sv) (model-session-continue-encoded-with-anchor! rt pids sys-anc new-anc snap-mt!)))
-                                     (cons (:- tot :fixnum) 0)))))
-                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum))))))))))))
+                      (with-prefill-chunk-cap
+                        eff-cap
+                        (lambda ()
+                          (let ((pool (model-session-gdn-pool rt)))
+                            (slot-spine-slab-ledger-maybe-spill-branch!
+                              (full-rt-worker-ctx-spine-slab-ledger w) prog pool rl-slot rl-slot rl-ack
+                              nominal? live-ok? rl-evp? has-rec? eph-tail live-toks (full-rt-worker-ctx-live-kv-len w) live-lcp
+                              (full-rt-worker-ctx-mt-slot-id w) (full-rt-worker-ctx-mt-slot-epoch w) (full-rt-worker-ctx-mt-pf-toks w) pids best-live
+                              clean-pf-len: (full-rt-worker-ctx-last-clean-pf-len w))
+                            ;; Tier B: Unified 5-Mode Structural Org+C4+EMUU-KV Section Assembly (Mode 1A / 2 / 3)
+                            (let-values (((sk-ok? sk-tot sk-sv _sk-mode)
+                                          (if (and eff-nom (not rl-evp?))
+                                            (structural-kv-try-execute-turn!
+                                              sk-pool rt prog t-env think? pids n-pids best-live has-rec?)
+                                            (values #f 0 0 'cold-prefill))))
+                              (if sk-ok?
+                                (begin
+                                  (%frt-ack-super32-rewind! w 0)
+                                  (let ((dpf (fxmax 0 (fx- sk-tot sk-sv 1))))
+                                    (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32))))
+                                  (cons sk-tot sk-sv))
+                                ;; Tier B2 / C: Native `:clan/poo` C4 Org Object-Layer Prefix (`P1..P4` hit on `P5` edit!),
+                                ;; Origin-Aligned Stratum-0 `"EMKV2"` Anchor, or Spine Slab Ledger
+                                (let-values (((c4-k _c4-lh _c4-lt)
+                                              (if (and eff-nom (not rl-evp?)
+                                                       (ics-resolved-turn-envelope? t-env)
+                                                       (ics-resolved-turn-envelope-has-org-c4-layers? t-env))
+                                                (org-layer-try-mount-longest-prefix!
+                                                  sk-pool prog t-env pids n-pids best-live)
+                                                (values 0 0 0))))
+                                  (let* ((anc-k  (if (or (fx> c4-k 0) (not eff-nom) rl-evp? (fx<= org-anc-len best-live))
+                                                   0
+                                                   (structural-kv-try-mount-origin-anchor!
+                                                     sk-pool prog org-ttag org-adig pids org-anc-len best-live)))
+                                         (slab-k (if (or (fx> c4-k 0) (fx> anc-k 0))
+                                                   0
+                                                   (slot-spine-slab-ledger-try-restore-slab!
+                                                     (full-rt-worker-ctx-spine-slab-ledger w) prog rl-slot rl-ack rl-evp?
+                                                     pids n-pids best-live has-rec?))))
+                                    (cond
+                                       ((fx> c4-k 0)
+                                        (%frt-ack-super32-rewind! w 0)
+                                        (let ((dpf (fxmax 0 (fx- n-pids c4-k 1))))
+                                          (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                          (let-values (((tot sv)
+                                                        (org-layer-prefill-and-capture-boundaries!
+                                                          sk-pool rt prog t-env think? pids n-pids c4-k new-anc
+                                                          (and (fx> new-anc c4-k) snap-mt!))))
+                                            (when (and (not has-rec?) eff-nom (fx> (:- tot :fixnum) 0))
+                                              (org-layer-capture-completed-top! sk-pool prog t-env pids n-pids))
+                                            (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                                      ((fx> anc-k 0)
+                                     (%frt-ack-super32-rewind! w 0)
+                                     (let ((dpf (fxmax 0 (fx- n-pids anc-k 1))))
+                                       (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                       (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
+                                                                rt pids anc-k new-anc (and (fx> new-anc anc-k) snap-mt!))))
+                                         (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                                    ((fx> slab-k 0)
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'emkv2-slab 0.0 0)
+                                     (%frt-ack-super32-rewind! w 0)
+                                     (let ((dpf (fxmax 0 (fx- n-pids slab-k 1))))
+                                       (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                       (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
+                                                                rt pids slab-k new-anc (and (fx> new-anc slab-k) snap-mt!))))
+                                         (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                                    (exact-sl?
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     (let-values (((rc _rp _re _rt)
+                                                   (gdn-pool-restore-slot-async!
+                                                     pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                                     (full-rt-worker-ctx-prefix-slot-epoch w))))
+                                       (if (fx= (:- rc :fixnum) 0)
+                                         (begin
+                                           (%frt-ack-super32-rewind! w clen)
+                                           (atomic-box-set! wbox 0)
+                                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum))))
+                                         (begin
+                                           (full-rt-worker-release-prefix-locked! w #f)
+                                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                                    (mt-sl?
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     (let-values (((rc _rp _re _rt)
+                                                   (gdn-pool-restore-slot-async!
+                                                     pool (full-rt-worker-ctx-mt-slot-id w) 0
+                                                     (full-rt-worker-ctx-mt-slot-epoch w))))
+                                       (if (fx= (:- rc :fixnum) 0)
+                                         (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
+                                           (%frt-ack-super32-rewind! w mt-len)
+                                           (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                           (let-values (((tot sv)
+                                                         (model-session-continue-encoded-with-anchor!
+                                                           rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum))))
+                                         (begin
+                                           (full-rt-worker-release-prefix-locked! w #f)
+                                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                                    ((or live-ex? gqa-rw?)
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     (when gqa-rw?
+                                       (gpu-prog-set-pos! prog live-lcp)
+                                       (%frt-ack-super32-rewind! w live-lcp))
+                                     ;; Zero-extra-GEMM capture of completed C4 POO round layer at `live-lcp`
+                                     ;; so interleaved multi-operator switches restore ALL prior rounds in 1 CB!
+                                     (when (and (not has-rec?) eff-nom
+                                                (ics-resolved-turn-envelope? t-env)
+                                                (ics-resolved-turn-envelope-has-org-c4-layers? t-env))
+                                       (org-layer-capture-live-boundary!
+                                         sk-pool rt prog t-env think? pids n-pids live-lcp))
+                                     (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
+                                       (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                       (let-values (((tot sv)
+                                                     (model-session-continue-encoded-with-anchor!
+                                                       rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
+                                         (when (and (not has-rec?) eff-nom (fx> (:- tot :fixnum) 0)
+                                                    (ics-resolved-turn-envelope? t-env)
+                                                    (ics-resolved-turn-envelope-has-org-c4-layers? t-env))
+                                           (org-layer-capture-completed-top! sk-pool prog t-env pids n-pids))
+                                         (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                                    (slot-ok?
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     (let-values (((rc _rp _re _rt)
+                                                   (gdn-pool-restore-slot-async!
+                                                     pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                                     (full-rt-worker-ctx-prefix-slot-epoch w))))
+                                       (if (fx= (:- rc :fixnum) 0)
+                                         (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
+                                           (%frt-ack-super32-rewind! w clen)
+                                           (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                           (let-values (((tot sv)
+                                                         (model-session-continue-encoded-with-anchor!
+                                                           rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum))))
+                                         (begin
+                                           (full-rt-worker-release-prefix-locked! w #f)
+                                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                                    ((and sys-ok? kv-reuse-ok? (fx> sys-len best-live))
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'mode-0-prefix 0.0 0)
+                                     ;; `SB-56d` (`RED-NEG-SB-71`): Restore ~6 MiB system-boundary GDN snapshot!
+                                     (let-values (((rc _rp _re _rt)
+                                                   (gdn-pool-restore-slot-async!
+                                                     pool (full-rt-worker-ctx-sys-slot-id w) 0
+                                                     (full-rt-worker-ctx-sys-slot-epoch w))))
+                                       (if (fx= (:- rc :fixnum) 0)
+                                         (let ((dpf (fxmax 0 (fx- n-pids sys-len 1))))
+                                           (%frt-ack-super32-rewind! w sys-len)
+                                           (atomic-box-set! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                           (let-values (((tot sv)
+                                                         (model-session-continue-encoded-with-anchor!
+                                                           rt pids sys-len new-anc (and (fx> new-anc sys-len) snap-mt!))))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum))))
+                                         (begin
+                                           (full-rt-worker-release-prefix-locked! w #f)
+                                           (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                           (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                             (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                                    (else
+                                     (structural-kv-pool-record-hit-mode! sk-pool 'cold-prefill 0.0 0)
+                                     (full-rt-worker-release-prefix-locked! w #f sys-ok?)
+                                     (atomic-box-set! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                     (cond
+                                       ((and has-rec? nominal? (not sys-ok?) (fx>= sys-anc 64) (fx< sys-anc new-anc))
+                                        (let ((sys-sub (reverse (%frt-take-rev pids (fx+ sys-anc 1)))))
+                                          (let-values (((s-tot _s-sv) (model-session-continue-encoded-with-anchor! rt sys-sub 0 sys-anc snap-sys!)))
+                                            (if (fx<= (:- s-tot :fixnum) 0)
+                                              (cons (:- s-tot :fixnum) 0)
+                                              (let-values (((tot _sv) (model-session-continue-encoded-with-anchor! rt pids sys-anc new-anc snap-mt!)))
+                                                (cons (:- tot :fixnum) 0))))))
+                                       ;; Capture origin-aligned `"EMKV2"` checkpoints at `:clan/poo` C4 Org layer boundaries (0 extra GEMM!)
+                                       ((and (not has-rec?) eff-nom
+                                             (ics-resolved-turn-envelope? t-env)
+                                             (ics-resolved-turn-envelope-has-org-c4-layers? t-env))
+                                        (let-values (((tot sv)
+                                                      (org-layer-prefill-and-capture-boundaries!
+                                                        sk-pool rt prog t-env think? pids n-pids 0 new-anc snap-mt!)))
+                                          (when (fx> (:- tot :fixnum) 0)
+                                            (org-layer-capture-completed-top! sk-pool prog t-env pids n-pids))
+                                          (cons (:- tot :fixnum) (:- sv :fixnum))))
+                                       ((and (not has-rec?) eff-nom (fx>= org-anc-len 32) (fx< org-anc-len new-anc))
+                                        (let* ((anc-toks (reverse (%frt-take-rev pids org-anc-len)))
+                                               (snap-anc!
+                                                 (lambda ()
+                                                   (structural-kv-capture-origin-anchor!
+                                                     sk-pool prog org-ttag org-adig anc-toks org-anc-len))))
+                                          (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 org-anc-len snap-anc!)))
+                                            (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                                       (else
+                                        (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                                          (cons (:- tot :fixnum) (:- sv :fixnum)))))))))))))))
+                    verify-track: vtrack n-pids: n-pids org-spine-spans: sp-sps)))
                 (lambda (_deny) (cons -99 0))
                 #f 'primary-gen #f wbox))
              (ntok (:- (car res) :fixnum))

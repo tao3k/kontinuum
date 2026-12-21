@@ -12,7 +12,7 @@
 ;;;   +temporal-residency
 ;;;   +pyramidal-index
 ;;;   +reasoning-causality
-;;;   +context-prefix-feed
+;;;   +structural-context-feed
 
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
@@ -57,4 +57,4 @@
               temporal-residency
               pyramidal-index
               reasoning-causality
-              context-prefix-feed))
+              structural-context-feed))

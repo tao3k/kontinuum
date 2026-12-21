@@ -13,9 +13,9 @@
 ;;;   3. `Reasoning.lineage`: `causal-lineage-session` (`:gerbil-ascent` Datalog
 ;;;      lineage DAG oracle + Seam 3 Immortal 60-bit `noneOf` ban table).
 ;;;
-;;; Consumes Prefix-Stable Org+GQL context via the narrow-waist CLOS-MOP
-;;; `ContextPrefixFeedPort.` implemented downward by `Runtime.InferenceContext`
-;;; (`features/context-prefix-feed/`).
+;;; Consumes Multi-Mode Org+C4+GQL structural context via the narrow-waist
+;;; CLOS-MOP `StructuralContextFeedPort.` implemented downward by
+;;; `Runtime.InferenceContext` (`features/structural-context-feed/`).
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -90,7 +90,7 @@
    ;; `causal-lineage-session` holds `estore : evidence-store`, `:gerbil-ascent`
    ;; generation DAG, and Seam 3 Immortal 60-bit `noneOf` negative fingerprint bans.
    (lineage-session      : :t)       ;; `causal-lineage-session`
-   ;; Append-only frozen Prefix Feed cache (populated via `ContextPrefixFeedPort.`):
+   ;; Structural Context Feed cache (populated via `StructuralContextFeedPort.`):
    (stratum0-anchor-text : :t)       ;; `#f` until turn 0, then frozen immutable Stratum-0 prefix
    (turn-transcript-rev  : :list))   ;; reverse list of `(list iter assistant-text delta-user-text)`
   transparent: #t
