@@ -113,7 +113,12 @@
                                      scalar:    AttnScalarRegime.
                                      amx:       AttnAmxSingleRegime.
                                      amx-sk2:   AttnAmxSplit2Regime.
-                                     amx-sk4:   AttnAmxSplit4Regime.))
+                                     amx-sk4:   AttnAmxSplit4Regime.)
+                lmhead-modes:    (.o base:          TileLmHeadModeBase.
+                                     full-cbn:      LmHeadFullCbnMode.
+                                     frspec-q4gpu:  LmHeadFrSpecQ4GpuMode.
+                                     frspec-blk:    LmHeadFrSpecBlkMode.
+                                     frspec-scalar: LmHeadFrSpecScalarMode.))
   schedules:(.o base:        NpuScheduleBase.
                 db1:         SingleBuffer1Mixin.
                 db2:         DoubleBuffer2Mixin.
@@ -174,6 +179,7 @@
   .plan-linear:              resolve-linear-dispatch-plan/cached
   .plan-glu:                 resolve-glu-dispatch-plan/cached
   .plan-attn:                resolve-attn-dispatch-plan/cached
+  .plan-lmhead:              resolve-lmhead-dispatch-plan/cached
   .compile-super-wave-layer: compile-super-wave-layer
   .benchmark-layer:          benchmark-layer-vs-baseline
   .audit-npu-cst:

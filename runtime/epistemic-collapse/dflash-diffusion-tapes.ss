@@ -11,10 +11,11 @@
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
                  MetalTileLowering. Q4_0PackedWeightFormat. Q4_0RawWeightFormat. Bf16NativeWeightFormat.
                  BidirSwAttnTopology. BidirFullAttnTopology.
-                 resolve-tile-batch-regime resolve-tile-attn-regime
+                 resolve-tile-batch-regime resolve-tile-attn-regime resolve-tile-lmhead-mode
                  resolve-linear-dispatch-plan/cached
                  resolve-glu-dispatch-plan/cached
                  resolve-attn-dispatch-plan/cached
+                 resolve-lmhead-dispatch-plan/cached
                  tile-linear-dispatch-plan
                  tile-linear-dispatch-plan-strategy tile-linear-dispatch-plan-split-k
                  tile-linear-dispatch-plan-gx tile-linear-dispatch-plan-gy
@@ -28,7 +29,17 @@
                  tile-attn-dispatch-plan-gx tile-attn-dispatch-plan-gy
                  tile-attn-dispatch-plan-threads-tg
                  tile-attn-dispatch-plan-red-gx tile-attn-dispatch-plan-red-gy
-                 tile-attn-dispatch-plan-red-threads-tg)
+                 tile-attn-dispatch-plan-red-threads-tg
+                 tile-lmhead-dispatch-plan
+                 tile-lmhead-dispatch-plan-strategy tile-lmhead-dispatch-plan-topk-strategy
+                 tile-lmhead-dispatch-plan-proj-gx tile-lmhead-dispatch-plan-proj-gy
+                 tile-lmhead-dispatch-plan-proj-threads-tg
+                 tile-lmhead-dispatch-plan-topk-splits
+                 tile-lmhead-dispatch-plan-red-gx tile-lmhead-dispatch-plan-red-gy
+                 tile-lmhead-dispatch-plan-red-threads-tg
+                 tile-lmhead-dispatch-plan-mg-gx tile-lmhead-dispatch-plan-mg-gy
+                 tile-lmhead-dispatch-plan-mg-threads-tg
+                 tile-lmhead-dispatch-plan-softcap-in-topk?)
         :tao3k/kontinuum/runtime/wavefront/device-program
         "eagle-keg3-codec.ss"
         "dflash-tree-builder.ss"
@@ -338,60 +349,68 @@
                     `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev e.wn-out-bid)) (3 ,(%h-dev e.blk-norm-bid)))
                     `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
           (set! ci (fx+ ci 1))
-          (let* ((m16? (fx> bd 8)) (p-cbn (if m16? e.p-cbn-m16 e.p-cbn-m8))
-                 (cbn-ok? (and e.use-full-vocab? (fx>= e.cbn-val-bid 0) (fx>= p-cbn 0) (fx>= e.p-cbn-red 0))))
-            (if cbn-ok?
-              (begin
-                (%pack2d! tape ci p-cbn e.cbn-n-blks 1 (if m16? 256 128)
-                          `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.cbn-val-bid)) (3 ,(%h-dev e.cbn-idx-bid)))
-                          `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                            (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
-                (set! ci (fx+ ci 1))
-                (%pack2d! tape ci e.p-cbn-red bd 1 256
-                          `((0 ,(%h-dev e.cbn-val-bid)) (1 ,(%h-dev e.cbn-idx-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                          `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
-                (set! ci (fx+ ci 1)))
-              (let* ((p-ql (if (fx<= bd 8) e.p-q4-lin-m8 e.p-q4-lin-m16)) (use-q4l? (and (fx>= e.fr-q4gpu-bid 0) (fx>= p-ql 0))))
-                (cond
-                  (use-q4l?
-                   (%pack2d! tape ci p-ql (%cdiv e.K-fr 64) 1 256
-                             `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.logits-bid)))
-                             `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
-                               (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
-                  ((fx>= e.p-frspec-blk 0)
-                   (%pack2d! tape ci e.p-frspec-blk (%cdiv e.K-fr 8) 1 256
-                             `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                             `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                               (7 ,(u32s->u8v-le (list tp.lm-softcap))))))
-                  (else
-                   (%pack2d! tape ci e.p-frspec (%cdiv e.K-fr 4) bd 128
-                             `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                             `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                               (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
-                (set! ci (fx+ ci 1))
-                (let ((n-sk (dflash-topk-splitk-count e.K-fr))
-                      (sc-u (if use-q4l? tp.lm-softcap 0)))
-                  (if (and (fx> n-sk 1)
-                           (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
-                           (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0))
-                    (begin
-                      (%pack2d! tape ci e.p-topk-sk n-sk bd 256
-                                `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
-                                `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
-                                  (5 ,(u32s->u8v-le (list n-sk))) (6 ,(u32s->u8v-le (list sc-u)))))
-                      (set! ci (fx+ ci 1))
-                      (%pack2d! tape ci e.p-topk-mg bd 1 32
-                                `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
-                                  (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
-                                `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
-                                  (7 ,(u32s->u8v-le (list n-sk)))))
-                      (set! ci (fx+ ci 1)))
-                    (begin
-                      (%pack2d! tape ci e.p-topk bd 1 256
-                                `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                                `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
-                                  (6 ,(u32s->u8v-le (list sc-u)))))
-                      (set! ci (fx+ ci 1))))))))
+          ;; LM-Head / FR-Spec / Split-K Top-K via S-Tile-Lang CLOS-MOP `(Backend x LmHeadMode x BatchRegime)`
+          (let* ((m16?     (fx> bd 8))
+                 (p-cbn    (if m16? e.p-cbn-m16 e.p-cbn-m8))
+                 (cbn-ok?  (and e.use-full-vocab? (fx>= e.cbn-val-bid 0) (fx>= p-cbn 0) (fx>= e.p-cbn-red 0)))
+                 (p-ql     (if m16? e.p-q4-lin-m16 e.p-q4-lin-m8))
+                 (use-q4l? (and (fx>= e.fr-q4gpu-bid 0) (fx>= p-ql 0)))
+                 (sk-ok?   (and (fx>= e.p-topk-sk 0) (fx>= e.p-topk-mg 0)
+                                (fx>= e.splitk-f32-bid 0) (fx>= e.splitk-u32-bid 0)))
+                 (lm-mode  (resolve-tile-lmhead-mode cbn-ok? use-q4l? (fx>= e.p-frspec-blk 0)))
+                 (lm-plan  (resolve-lmhead-dispatch-plan/cached
+                             MetalTileLowering. lm-mode (resolve-tile-batch-regime bd)
+                             (if cbn-ok? tp.vocab-size e.K-fr) e.cbn-n-blks bd sk-ok?)))
+            (using (lp lm-plan :- tile-lmhead-dispatch-plan)
+              (case lp.strategy
+                ((cbn-m8 cbn-m16)
+                 (%pack2d! tape ci p-cbn lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                           `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.cbn-val-bid)) (3 ,(%h-dev e.cbn-idx-bid)))
+                           `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                             (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
+                 (set! ci (fx+ ci 1))
+                 (%pack2d! tape ci e.p-cbn-red lp.red-gx lp.red-gy lp.red-threads-tg
+                           `((0 ,(%h-dev e.cbn-val-bid)) (1 ,(%h-dev e.cbn-idx-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+                           `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
+                 (set! ci (fx+ ci 1)))
+                (else
+                 (case lp.strategy
+                   ((frspec-q4gpu-m8 frspec-q4gpu-m16)
+                    (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                              `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.logits-bid)))
+                              `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
+                                (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
+                   ((frspec-blk)
+                    (%pack2d! tape ci e.p-frspec-blk lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                              `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
+                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                (7 ,(u32s->u8v-le (list tp.lm-softcap))))))
+                   (else
+                    (%pack2d! tape ci e.p-frspec lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                              `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
+                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
+                 (set! ci (fx+ ci 1))
+                 (let ((sc-u (if lp.softcap-in-topk? tp.lm-softcap 0)))
+                   (if (eq? lp.topk-strategy 'topk-splitk)
+                     (begin
+                       (%pack2d! tape ci e.p-topk-sk lp.red-gx lp.red-gy lp.red-threads-tg
+                                 `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
+                                 `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
+                                   (5 ,(u32s->u8v-le (list lp.topk-splits))) (6 ,(u32s->u8v-le (list sc-u)))))
+                       (set! ci (fx+ ci 1))
+                       (%pack2d! tape ci e.p-topk-mg lp.mg-gx lp.mg-gy lp.mg-threads-tg
+                                 `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
+                                   (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
+                                 `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
+                                   (7 ,(u32s->u8v-le (list lp.topk-splits)))))
+                       (set! ci (fx+ ci 1)))
+                     (begin
+                       (%pack2d! tape ci e.p-topk lp.red-gx lp.red-gy lp.red-threads-tg
+                                 `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
+                                 `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
+                                   (6 ,(u32s->u8v-le (list sc-u)))))
+                       (set! ci (fx+ ci 1)))))))))
           (let* ((nb (fx* ci +dev-disp-bytes+))
                  (cp (make-u8vector nb 0)))
             (subu8vector-move! tape 0 nb cp 0)

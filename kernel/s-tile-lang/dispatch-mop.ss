@@ -42,11 +42,20 @@
   AttnAmxSplit2Regime.
   AttnAmxSplit4Regime.
   resolve-tile-attn-regime
-  ;; Typed Dispatch Plan Records & Pure Split-K Geometry Law
+  ;; LM-Head / FR-Spec / Top-K Mode Prototypes
+  TileLmHeadModeBase.
+  LmHeadFullCbnMode.
+  LmHeadFrSpecQ4GpuMode.
+  LmHeadFrSpecBlkMode.
+  LmHeadFrSpecScalarMode.
+  resolve-tile-lmhead-mode
+  ;; Typed Dispatch Plan Records & Pure Split-K Geometry Laws
   (struct-out tile-linear-dispatch-plan)
   (struct-out tile-glu-dispatch-plan)
   (struct-out tile-attn-dispatch-plan)
+  (struct-out tile-lmhead-dispatch-plan)
   stile-splitk-linear-splits
+  stile-topk-splitk-count
   ;; Open Multi-Dispatch CLOS-MOP Generics + Generation-Checked Fast Caches
   resolve-linear-dispatch-planner
   resolve-linear-dispatch-planner$clos-generic
@@ -59,7 +68,11 @@
   resolve-attn-dispatch-planner
   resolve-attn-dispatch-planner$clos-generic
   plan-attn-dispatch
-  resolve-attn-dispatch-plan/cached)
+  resolve-attn-dispatch-plan/cached
+  resolve-lmhead-dispatch-planner
+  resolve-lmhead-dispatch-planner$clos-generic
+  plan-lmhead-dispatch
+  resolve-lmhead-dispatch-plan/cached)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -549,3 +562,186 @@
 (def (resolve-attn-dispatch-plan/cached backend topo regime n-q n-kv bd) => tile-attn-dispatch-plan
   (:- ((clos-gen-cache-call-fast! +attn-dispatch-cache+ backend topo regime) n-q n-kv bd)
       tile-attn-dispatch-plan))
+
+;; ---------------------------------------------------------------------------
+;; 7. Universal Multi-Backend LM-Head / FR-Spec / Split-K Top-K CLOS-MOP Dispatch
+;;    (`Backend x TileLmHeadModeBase. x TileBatchRegimeBase.`)
+;; ---------------------------------------------------------------------------
+
+(.def (TileLmHeadModeBase. self [])
+  mode-id:          'generic-lmhead
+  full-vocab?:      #f
+  fused-topk?:      #f
+  softcap-in-topk?: #f)
+
+(.def (LmHeadFullCbnMode. self [TileLmHeadModeBase.])
+  mode-id:          'full-vocab-cbn
+  full-vocab?:      #t
+  fused-topk?:      #t
+  softcap-in-topk?: #f)
+
+(.def (LmHeadFrSpecQ4GpuMode. self [TileLmHeadModeBase.])
+  mode-id:          'frspec-q4gpu
+  full-vocab?:      #f
+  fused-topk?:      #f
+  softcap-in-topk?: #t)
+
+(.def (LmHeadFrSpecBlkMode. self [TileLmHeadModeBase.])
+  mode-id:          'frspec-blk
+  full-vocab?:      #f
+  fused-topk?:      #f
+  softcap-in-topk?: #f)
+
+(.def (LmHeadFrSpecScalarMode. self [TileLmHeadModeBase.])
+  mode-id:          'frspec-scalar
+  full-vocab?:      #f
+  fused-topk?:      #f
+  softcap-in-topk?: #f)
+
+(def (resolve-tile-lmhead-mode (cbn-ok? : :boolean) (q4gpu-ok? : :boolean) (blk-ok? : :boolean))
+  (cond
+    (cbn-ok?   LmHeadFullCbnMode.)
+    (q4gpu-ok? LmHeadFrSpecQ4GpuMode.)
+    (blk-ok?   LmHeadFrSpecBlkMode.)
+    (else      LmHeadFrSpecScalarMode.)))
+
+;; Pure Lean-bound adaptive Split-K Top-K chunk count (`topk_splitk_count_bounds_and_coverage`):
+;; `S = clamp(cdiv(max(1, K_fr), 2048), 1, 32)`.
+(def (stile-topk-splitk-count (k-fr : :fixnum)) => :fixnum
+  (fxmax 1 (fxmin 32 (fxquotient (fx+ (fxmax 1 k-fr) 2047) 2048))))
+
+(defstruct tile-lmhead-dispatch-plan
+  ((backend-sym      : :symbol)
+   (mode-sym         : :symbol)
+   (regime-sym       : :symbol)
+   (strategy         : :symbol)
+   (proj-kernel-sym  : :symbol)
+   (topk-strategy    : :symbol)
+   (red-kernel-sym   : :symbol)
+   (merge-kernel-sym : :symbol)
+   (bn               : :fixnum)
+   (proj-gx          : :fixnum)
+   (proj-gy          : :fixnum)
+   (proj-threads-tg  : :fixnum)
+   (topk-splits      : :fixnum)
+   (red-gx           : :fixnum)
+   (red-gy           : :fixnum)
+   (red-threads-tg   : :fixnum)
+   (mg-gx            : :fixnum)
+   (mg-gy            : :fixnum)
+   (mg-threads-tg    : :fixnum)
+   (softcap-in-topk? : :boolean)
+   (zero-ulp-safe?   : :boolean))
+  transparent: #t final: #t)
+
+(.defgeneric resolve-lmhead-dispatch-planner (backend mode regime))
+
+(def (%simt-frspec-lmhead-plan backend mode regime (strat : :symbol) (psym : :symbol)
+                               (bn : :fixnum) (pgx : :fixnum) (pgy : :fixnum) (ptg : :fixnum)
+                               (softcap? : :boolean) (k-fr : :fixnum) (bd : :fixnum) (sk-ready? : :boolean))
+  => tile-lmhead-dispatch-plan
+  (let* ((bsym (.@ backend backend-sym))
+         (msym (.@ mode mode-id))
+         (rsym (.@ regime regime-id))
+         (n-sk (stile-topk-splitk-count k-fr)))
+    (if (and sk-ready? (fx> n-sk 1))
+      (make-tile-lmhead-dispatch-plan
+        bsym msym rsym strat psym 'topk-splitk 'mg_dflash_topk_splitk 'mg_dflash_topk_merge
+        bn pgx pgy ptg n-sk n-sk bd 256 bd 1 32 softcap? #t)
+      (make-tile-lmhead-dispatch-plan
+        bsym msym rsym strat psym 'topk-single 'mg_dflash_topk 'none
+        bn pgx pgy ptg 1 bd 1 256 0 0 0 softcap? #t))))
+
+(without-observation
+  (lambda ()
+    ;; SIMT Full-Vocab Fused CBN: small batch (`bd <= 8`) uses 128 threads/tg (`cbn-m8`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFullCbnMode.))
+                                                 (regime  (prototype BatchSmallM8Regime.)))
+      (let ((bsym (.@ backend backend-sym)) (msym (.@ mode mode-id)) (rsym (.@ regime regime-id)))
+        (lambda (_vocab cbn-n-blks bd _sk-ready?)
+          (make-tile-lmhead-dispatch-plan
+            bsym msym rsym 'cbn-m8 'mg_dflash_lm_cbn_m8 'cbn-reduce 'mg_dflash_lm_cbn_reduce 'none
+            1 cbn-n-blks 1 128 1 bd 1 256 0 0 0 #f #t))))
+
+    ;; SIMT Full-Vocab Fused CBN: medium/prefill batch (`bd > 8`) uses 256 threads/tg (`cbn-m16`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFullCbnMode.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym)) (msym (.@ mode mode-id)) (rsym (.@ regime regime-id)))
+        (lambda (_vocab cbn-n-blks bd _sk-ready?)
+          (make-tile-lmhead-dispatch-plan
+            bsym msym rsym 'cbn-m16 'mg_dflash_lm_cbn_m16 'cbn-reduce 'mg_dflash_lm_cbn_reduce 'none
+            1 cbn-n-blks 1 256 1 bd 1 256 0 0 0 #f #t))))
+
+    ;; SIMT FR-Spec Q4GPU Packed (`bd <= 8` -> `m8`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFrSpecQ4GpuMode.))
+                                                 (regime  (prototype BatchSmallM8Regime.)))
+      (lambda (k-fr _cbn bd sk-ready?)
+        (%simt-frspec-lmhead-plan backend mode regime 'frspec-q4gpu-m8 'mg_qmm_q4gpu_m8
+                                  64 (%cdiv k-fr 64) 1 256 #t k-fr bd sk-ready?)))
+
+    ;; SIMT FR-Spec Q4GPU Packed (`bd > 8` -> `m16`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFrSpecQ4GpuMode.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (lambda (k-fr _cbn bd sk-ready?)
+        (%simt-frspec-lmhead-plan backend mode regime 'frspec-q4gpu-m16 'mg_qmm_q4gpu_m16
+                                  64 (%cdiv k-fr 64) 1 256 #t k-fr bd sk-ready?)))
+
+    ;; SIMT FR-Spec Block-Batched (`BN = 8`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFrSpecBlkMode.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (lambda (k-fr _cbn bd sk-ready?)
+        (%simt-frspec-lmhead-plan backend mode regime 'frspec-blk 'mg_dflash_frspec_blk
+                                  8 (%cdiv k-fr 8) 1 256 #f k-fr bd sk-ready?)))
+
+    ;; SIMT FR-Spec Scalar Fallback (`BN = 4`)
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFrSpecScalarMode.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (lambda (k-fr _cbn bd sk-ready?)
+        (%simt-frspec-lmhead-plan backend mode regime 'frspec-scalar 'mg_dflash_frspec
+                                  4 (%cdiv k-fr 4) bd 128 #f k-fr bd sk-ready?)))
+
+    ;; Bulk-Pipe NPU (Ascend DaVinci 910B/910C): 1 AIC : 2 AIV Full-Vocab CBN LM-Head
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype BulkPipeTileLoweringBase.))
+                                                 (mode    (prototype LmHeadFullCbnMode.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym)) (msym (.@ mode mode-id)) (rsym (.@ regime regime-id)))
+        (lambda (vocab _cbn bd _sk-ready?)
+          (make-tile-lmhead-dispatch-plan
+            bsym msym rsym 'npu-cube-vec-cbn-lmhead 'kont_ascend_lm_cube_cbn
+            'npu-vec-topk 'kont_ascend_lm_vec_topk 'none
+            16 (%cdiv vocab 16) (%cdiv bd 16) 1 1 (%cdiv bd 16) 1 1 0 0 0 #f #t))))
+
+    ;; Bulk-Pipe NPU (Ascend DaVinci 910B/910C): 1 AIC : 2 AIV FR-Spec Shortlist LM-Head
+    (.defmethod (resolve-lmhead-dispatch-planner (backend (prototype BulkPipeTileLoweringBase.))
+                                                 (mode    (prototype TileLmHeadModeBase.))
+                                                 (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym)) (msym (.@ mode mode-id)) (rsym (.@ regime regime-id)))
+        (lambda (k-fr _cbn bd _sk-ready?)
+          (make-tile-lmhead-dispatch-plan
+            bsym msym rsym 'npu-cube-vec-frspec-lmhead 'kont_ascend_lm_cube_frspec
+            'npu-vec-topk 'kont_ascend_lm_vec_topk 'none
+            16 (%cdiv k-fr 16) (%cdiv bd 16) 1 1 (%cdiv bd 16) 1 1 0 0 0 #t #t))))))
+
+(def +lmhead-dispatch-cache+
+  (clos-gen-cache-create
+    'resolve-lmhead-dispatch-planner
+    (lambda (_gf _gen)
+      (lambda (backend mode regime)
+        (resolve-lmhead-dispatch-planner backend mode regime)))))
+
+(def (plan-lmhead-dispatch backend mode regime vocab-or-kfr cbn-n-blks bd sk-ready?)
+  => tile-lmhead-dispatch-plan
+  (:- ((resolve-lmhead-dispatch-planner backend mode regime) vocab-or-kfr cbn-n-blks bd sk-ready?)
+      tile-lmhead-dispatch-plan))
+
+(def (resolve-lmhead-dispatch-plan/cached backend mode regime vocab-or-kfr cbn-n-blks bd sk-ready?)
+  => tile-lmhead-dispatch-plan
+  (:- ((clos-gen-cache-call-fast! +lmhead-dispatch-cache+ backend mode regime)
+       vocab-or-kfr cbn-n-blks bd sk-ready?)
+      tile-lmhead-dispatch-plan))

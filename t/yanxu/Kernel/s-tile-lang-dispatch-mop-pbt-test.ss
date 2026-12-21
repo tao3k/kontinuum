@@ -9,7 +9,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/kernel/s-tile-lang/objects
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
-                 dflash-splitk-linear-splits))
+                 dflash-splitk-linear-splits dflash-topk-splitk-count))
 
 (export s-tile-lang-dispatch-mop-pbt-test)
 
@@ -197,4 +197,81 @@
                            (check (fx* p.red-gx p.red-gy) => (fx* n-q bd)))))))
                   regs))
               topos))
+          backends)))
+
+    (test-case "Full 5-backend LM-Head / FR-Spec / Split-K Top-K CLOS-MOP dispatch and equivalence"
+      ;; Exact equivalence between `stile-topk-splitk-count` and `dflash-topk-splitk-count`
+      (for-each
+        (lambda (kfr)
+          (let ((s1 (stile-topk-splitk-count kfr))
+                (s2 (dflash-topk-splitk-count kfr)))
+            (check s1 => s2)
+            (check (and (fx>= s1 1) (fx<= s1 32)) => #t)
+            (when (fx<= kfr 65536)
+              (check (fx>= (fx* s1 2048) kfr) => #t))))
+        '(1 512 2048 4096 16384 32768 65536 131072))
+      ;; Verify mode resolver priority hierarchy
+      (check (eq? (resolve-tile-lmhead-mode #t #t #t) LmHeadFullCbnMode.) => #t)
+      (check (eq? (resolve-tile-lmhead-mode #f #t #t) LmHeadFrSpecQ4GpuMode.) => #t)
+      (check (eq? (resolve-tile-lmhead-mode #f #f #t) LmHeadFrSpecBlkMode.) => #t)
+      (check (eq? (resolve-tile-lmhead-mode #f #f #f) LmHeadFrSpecScalarMode.) => #t)
+      ;; Verify STileLang. facade exposure
+      (check (eq? (.@ (.@ (.@ STileLang. algebra) lmhead-modes) full-cbn) LmHeadFullCbnMode.) => #t)
+      (check (eq? (.@ (.@ (.@ STileLang. algebra) lmhead-modes) frspec-q4gpu) LmHeadFrSpecQ4GpuMode.) => #t)
+      ;; Exhaustive 5-backend x 4-mode x 3-regime x splitk-ready matrix
+      (let ((backends (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+                            VulkanTileLowering. AscendTileLowering. AscendPipeTileLowering.))
+            (modes    (list LmHeadFullCbnMode. LmHeadFrSpecQ4GpuMode.
+                            LmHeadFrSpecBlkMode. LmHeadFrSpecScalarMode.))
+            (bds      '(4 8 12 16 32)))
+        (for-each
+          (lambda (bk)
+            (for-each
+              (lambda (md)
+                (for-each
+                  (lambda (bd)
+                    (for-each
+                      (lambda (sk?)
+                        (let* ((reg (resolve-tile-batch-regime bd))
+                               (kfr (if (eq? md LmHeadFullCbnMode.) 262144 32768))
+                               (cbn 4096)
+                               (pl  (plan-lmhead-dispatch bk md reg kfr cbn bd sk?))
+                               (plc (resolve-lmhead-dispatch-plan/cached bk md reg kfr cbn bd sk?)))
+                          (using (p pl :- tile-lmhead-dispatch-plan)
+                            (check (equal? pl plc) => #t)
+                            (check p.zero-ulp-safe? => #t)
+                            (cond
+                              ((eq? bk AscendPipeTileLowering.)
+                               (check p.bn => 16)
+                               (check (fx>= (fx* p.proj-gx 16) kfr) => #t)
+                               (check (fx>= (fx* p.proj-gy 16) bd) => #t)
+                               (check p.proj-threads-tg => 1)
+                               (check p.topk-strategy => 'npu-vec-topk)
+                               (check (fx>= (fx* p.red-gx 16) bd) => #t))
+                              ((eq? md LmHeadFullCbnMode.)
+                               (check p.strategy => (if (fx<= bd 8) 'cbn-m8 'cbn-m16))
+                               (check p.proj-gx => cbn)
+                               (check p.proj-threads-tg => (if (fx<= bd 8) 128 256))
+                               (check p.topk-strategy => 'cbn-reduce)
+                               (check p.red-gx => bd)
+                               (check p.mg-gx => 0))
+                              (else
+                               (check (fx>= (fx* p.proj-gx p.bn) kfr) => #t)
+                               (check p.softcap-in-topk? => (eq? md LmHeadFrSpecQ4GpuMode.))
+                               (if sk?
+                                 (begin
+                                   (check p.topk-strategy => 'topk-splitk)
+                                   (check p.topk-splits => 16)
+                                   (check p.red-gx => 16)
+                                   (check p.red-gy => bd)
+                                   (check p.mg-gx => bd)
+                                   (check p.mg-threads-tg => 32))
+                                 (begin
+                                   (check p.topk-strategy => 'topk-single)
+                                   (check p.topk-splits => 1)
+                                   (check p.red-gx => bd)
+                                   (check p.mg-gx => 0))))))))
+                      '(#f #t)))
+                  bds))
+              modes))
           backends)))))

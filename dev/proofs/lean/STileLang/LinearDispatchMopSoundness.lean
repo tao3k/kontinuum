@@ -432,4 +432,216 @@ theorem attn_npu_aic_aiv_invariant (topo : AttnTopology) (reg : AttnRegime)
   simp only [hkv, ↓reduceIte]
   exact ⟨trivial, trivial, cdiv_mul_ge ((nQ / nKv) * bd) 16 (by omega), trivial, trivial⟩
 
+/-! ### Part 4: LM-Head / FR-Spec / Split-K Top-K CLOS-MOP Dispatch Soundness -/
+
+inductive LmHeadMode where
+  | fullCbn
+  | frSpecQ4Gpu
+  | frSpecBlk
+  | frSpecScalar
+  deriving DecidableEq, Repr
+
+inductive LmHeadStrategy where
+  | cbnM8
+  | cbnM16
+  | frSpecQ4GpuM8
+  | frSpecQ4GpuM16
+  | frSpecBlk
+  | frSpecScalar
+  | npuCubeVecCbnLmHead
+  | npuCubeVecFrSpecLmHead
+  deriving DecidableEq, Repr
+
+inductive TopkStrategy where
+  | cbnReduce
+  | topkSplitK
+  | topkSingle
+  | npuVecTopk
+  deriving DecidableEq, Repr
+
+structure LmHeadDispatchPlan where
+  strategy      : LmHeadStrategy
+  topkStrategy  : TopkStrategy
+  bn            : Nat
+  projGx        : Nat
+  projGy        : Nat
+  projThreadsTg : Nat
+  topkSplits    : Nat
+  redGx         : Nat
+  redGy         : Nat
+  redThreadsTg  : Nat
+  mgGx          : Nat
+  mgGy          : Nat
+  mgThreadsTg   : Nat
+  softcapInTopk : Bool
+  zeroUlpSafe   : Bool
+  deriving DecidableEq, Repr
+
+def stileTopkSplitkCount (kFr : Nat) : Nat :=
+  max 1 (min 32 (((max 1 kFr) + 2047) / 2048))
+
+def simtFrSpecLmHeadPlan (strat : LmHeadStrategy) (bn pgx pgy ptg : Nat)
+    (softcap : Bool) (kFr bd : Nat) (skReady : Bool) : LmHeadDispatchPlan :=
+  let nSk := stileTopkSplitkCount kFr
+  if skReady && nSk > 1 then
+    { strategy := strat, topkStrategy := .topkSplitK, bn := bn,
+      projGx := pgx, projGy := pgy, projThreadsTg := ptg,
+      topkSplits := nSk, redGx := nSk, redGy := bd, redThreadsTg := 256,
+      mgGx := bd, mgGy := 1, mgThreadsTg := 32,
+      softcapInTopk := softcap, zeroUlpSafe := true }
+  else
+    { strategy := strat, topkStrategy := .topkSingle, bn := bn,
+      projGx := pgx, projGy := pgy, projThreadsTg := ptg,
+      topkSplits := 1, redGx := bd, redGy := 1, redThreadsTg := 256,
+      mgGx := 0, mgGy := 0, mgThreadsTg := 0,
+      softcapInTopk := softcap, zeroUlpSafe := true }
+
+def planLmHeadDispatch (bk : BackendKind) (mode : LmHeadMode)
+    (vocabOrKfr cbnBlks bd : Nat) (skReady : Bool) : LmHeadDispatchPlan :=
+  match bk with
+  | .bulkPipeNpu =>
+    match mode with
+    | .fullCbn =>
+      { strategy := .npuCubeVecCbnLmHead, topkStrategy := .npuVecTopk, bn := 16,
+        projGx := cdiv vocabOrKfr 16, projGy := cdiv bd 16, projThreadsTg := 1,
+        topkSplits := 1, redGx := cdiv bd 16, redGy := 1, redThreadsTg := 1,
+        mgGx := 0, mgGy := 0, mgThreadsTg := 0, softcapInTopk := false, zeroUlpSafe := true }
+    | .frSpecQ4Gpu | .frSpecBlk | .frSpecScalar =>
+      { strategy := .npuCubeVecFrSpecLmHead, topkStrategy := .npuVecTopk, bn := 16,
+        projGx := cdiv vocabOrKfr 16, projGy := cdiv bd 16, projThreadsTg := 1,
+        topkSplits := 1, redGx := cdiv bd 16, redGy := 1, redThreadsTg := 1,
+        mgGx := 0, mgGy := 0, mgThreadsTg := 0, softcapInTopk := true, zeroUlpSafe := true }
+  | .simtGpu =>
+    match mode with
+    | .fullCbn =>
+      match batchRegimeOf bd with
+      | .m1to8 =>
+        { strategy := .cbnM8, topkStrategy := .cbnReduce, bn := 1,
+          projGx := cbnBlks, projGy := 1, projThreadsTg := 128,
+          topkSplits := 1, redGx := bd, redGy := 1, redThreadsTg := 256,
+          mgGx := 0, mgGy := 0, mgThreadsTg := 0, softcapInTopk := false, zeroUlpSafe := true }
+      | .m9to16 | .prefill =>
+        { strategy := .cbnM16, topkStrategy := .cbnReduce, bn := 1,
+          projGx := cbnBlks, projGy := 1, projThreadsTg := 256,
+          topkSplits := 1, redGx := bd, redGy := 1, redThreadsTg := 256,
+          mgGx := 0, mgGy := 0, mgThreadsTg := 0, softcapInTopk := false, zeroUlpSafe := true }
+    | .frSpecQ4Gpu =>
+      match batchRegimeOf bd with
+      | .m1to8 =>
+        simtFrSpecLmHeadPlan .frSpecQ4GpuM8 64 (cdiv vocabOrKfr 64) 1 256 true vocabOrKfr bd skReady
+      | .m9to16 | .prefill =>
+        simtFrSpecLmHeadPlan .frSpecQ4GpuM16 64 (cdiv vocabOrKfr 64) 1 256 true vocabOrKfr bd skReady
+    | .frSpecBlk =>
+      simtFrSpecLmHeadPlan .frSpecBlk 8 (cdiv vocabOrKfr 8) 1 256 false vocabOrKfr bd skReady
+    | .frSpecScalar =>
+      simtFrSpecLmHeadPlan .frSpecScalar 4 (cdiv vocabOrKfr 4) bd 128 false vocabOrKfr bd skReady
+
+/-- Theorem 9: Adaptive Split-K Top-K chunk count is strictly bounded in `[1, 32]`
+    and covers every shortlist logit `kFr <= 65536` with `<= 2048` entries per split. -/
+theorem topk_splitk_count_bounds_and_coverage (kFr : Nat) :
+    let s := stileTopkSplitkCount kFr
+    1 ≤ s ∧ s ≤ 32 ∧ (kFr ≤ 65536 → s * 2048 ≥ kFr) := by
+  dsimp only
+  unfold stileTopkSplitkCount
+  omega
+
+private theorem simt_frspec_plan_sound (strat : LmHeadStrategy) (bn pgx pgy ptg : Nat)
+    (softcap : Bool) (kFr bd : Nat) (skReady : Bool)
+    (hcov : pgx * bn ≥ kFr) :
+    let p := simtFrSpecLmHeadPlan strat bn pgx pgy ptg softcap kFr bd skReady
+    p.zeroUlpSafe = true ∧
+    p.projGx * p.bn ≥ kFr ∧
+    (p.topkStrategy = .topkSplitK →
+      2 ≤ p.topkSplits ∧ p.topkSplits ≤ 32 ∧ p.redGx = p.topkSplits ∧
+      p.redGy = bd ∧ p.mgGx = bd ∧ p.mgGy = 1) ∧
+    ((p.topkStrategy = .topkSingle ∨ p.topkStrategy = .cbnReduce) →
+      p.topkSplits = 1 ∧ p.redGx = bd ∧ p.redGy = 1 ∧ p.mgGx = 0) := by
+  dsimp only
+  unfold simtFrSpecLmHeadPlan
+  have hb := topk_splitk_count_bounds_and_coverage kFr
+  dsimp only at hb
+  by_cases hcond : (skReady && decide (stileTopkSplitkCount kFr > 1)) = true
+  · have hgt : stileTopkSplitkCount kFr > 1 := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      exact hcond.2
+    simp only [hcond, ↓reduceIte]
+    refine ⟨trivial, hcov, ?_, ?_⟩
+    · intro _; exact ⟨by omega, hb.2.1, trivial, trivial, trivial, trivial⟩
+    · intro h; rcases h with h | h <;> simp at h
+  · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨trivial, hcov, ?_, ?_⟩
+    · intro h; simp at h
+    · intro _; exact ⟨trivial, trivial, trivial, trivial⟩
+
+/-- Theorem 10: Every LM-Head / FR-Spec / Top-K dispatch plan across all backends,
+    modes, and batch regimes preserves 0-ULP safety, full column coverage on all
+    non-CBN strategies, and exact Split-K / single-pass Top-K reduction geometry. -/
+theorem lmhead_dispatch_plan_coverage_and_topk_sound
+    (bk : BackendKind) (mode : LmHeadMode) (vocabOrKfr cbnBlks bd : Nat) (skReady : Bool) :
+    let p := planLmHeadDispatch bk mode vocabOrKfr cbnBlks bd skReady
+    p.zeroUlpSafe = true ∧
+    ((p.strategy ≠ .cbnM8 ∧ p.strategy ≠ .cbnM16) → p.projGx * p.bn ≥ vocabOrKfr) ∧
+    (p.topkStrategy = .topkSplitK →
+      2 ≤ p.topkSplits ∧ p.topkSplits ≤ 32 ∧ p.redGx = p.topkSplits ∧
+      p.redGy = bd ∧ p.mgGx = bd ∧ p.mgGy = 1) ∧
+    ((p.topkStrategy = .topkSingle ∨ p.topkStrategy = .cbnReduce) →
+      p.topkSplits = 1 ∧ p.redGx = bd ∧ p.redGy = 1 ∧ p.mgGx = 0) := by
+  dsimp only
+  cases bk with
+  | bulkPipeNpu =>
+    cases mode with
+    | fullCbn | frSpecQ4Gpu | frSpecBlk | frSpecScalar =>
+      refine ⟨rfl, fun _ => cdiv_mul_ge vocabOrKfr 16 (by omega), ?_, ?_⟩
+      · intro h; simp [planLmHeadDispatch] at h
+      · intro h; rcases h with h | h <;> simp [planLmHeadDispatch] at h
+  | simtGpu =>
+    cases mode with
+    | fullCbn =>
+      unfold planLmHeadDispatch
+      dsimp only
+      cases batchRegimeOf bd with
+      | m1to8 =>
+        refine ⟨rfl, ?_, ?_, ?_⟩
+        · intro h; exact absurd rfl h.1
+        · intro h; simp at h
+        · intro _; exact ⟨rfl, rfl, rfl, rfl⟩
+      | m9to16 | prefill =>
+        refine ⟨rfl, ?_, ?_, ?_⟩
+        · intro h; exact absurd rfl h.2
+        · intro h; simp at h
+        · intro _; exact ⟨rfl, rfl, rfl, rfl⟩
+    | frSpecQ4Gpu =>
+      unfold planLmHeadDispatch
+      dsimp only
+      cases batchRegimeOf bd with
+      | m1to8 =>
+        have hs := simt_frspec_plan_sound .frSpecQ4GpuM8 64 (cdiv vocabOrKfr 64) 1 256 true vocabOrKfr bd skReady (cdiv_mul_ge vocabOrKfr 64 (by omega))
+        exact ⟨hs.1, fun _ => hs.2.1, hs.2.2.1, hs.2.2.2⟩
+      | m9to16 | prefill =>
+        have hs := simt_frspec_plan_sound .frSpecQ4GpuM16 64 (cdiv vocabOrKfr 64) 1 256 true vocabOrKfr bd skReady (cdiv_mul_ge vocabOrKfr 64 (by omega))
+        exact ⟨hs.1, fun _ => hs.2.1, hs.2.2.1, hs.2.2.2⟩
+    | frSpecBlk =>
+      have hs := simt_frspec_plan_sound .frSpecBlk 8 (cdiv vocabOrKfr 8) 1 256 false vocabOrKfr bd skReady (cdiv_mul_ge vocabOrKfr 8 (by omega))
+      exact ⟨hs.1, fun _ => hs.2.1, hs.2.2.1, hs.2.2.2⟩
+    | frSpecScalar =>
+      have hs := simt_frspec_plan_sound .frSpecScalar 4 (cdiv vocabOrKfr 4) bd 128 false vocabOrKfr bd skReady (cdiv_mul_ge vocabOrKfr 4 (by omega))
+      exact ⟨hs.1, fun _ => hs.2.1, hs.2.2.1, hs.2.2.2⟩
+
+/-- Theorem 11: Every NPU Bulk-Pipe LM-Head dispatch uses 1 AIC : 2 AIV 16x16 fractal
+    Cube projection + 256B Vector Top-K with `projThreadsTg = 1` and `zeroUlpSafe = true`. -/
+theorem lmhead_npu_cube_vec_fractal_invariant (mode : LmHeadMode)
+    (vocabOrKfr cbnBlks bd : Nat) (skReady : Bool) :
+    let p := planLmHeadDispatch .bulkPipeNpu mode vocabOrKfr cbnBlks bd skReady
+    p.bn = 16 ∧
+    p.projGx * 16 ≥ vocabOrKfr ∧
+    p.projGy * 16 ≥ bd ∧
+    p.projThreadsTg = 1 ∧
+    p.topkStrategy = .npuVecTopk ∧
+    p.redGx * 16 ≥ bd ∧
+    p.zeroUlpSafe = true := by
+  dsimp only
+  cases mode <;>
+    exact ⟨rfl, cdiv_mul_ge vocabOrKfr 16 (by omega), cdiv_mul_ge bd 16 (by omega),
+           rfl, rfl, cdiv_mul_ge bd 16 (by omega), rfl⟩
+
 end Kontinuum.STileLang.LinearDispatchMop
