@@ -1,0 +1,50 @@
+{
+  "campaign": "SMH-4",
+  "title": "Over-RAM Closed-Set Shortlist Bounded-KL Spine Collapse & Bidirectional KV-Regime Baseline Recalibration",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/OverramShortlistSpineBoundedKlAndKvRegimeRecalLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/overram_shortlist_spine_bounded_kl_and_kv_regime_recal_spec.qnt",
+  "attacks": [
+    {
+      "id": "ATK-SMH4-01",
+      "name": "In-RAM Shortlist Spine Compaction Leakage",
+      "vector": "Invoke overram-fused-shortlist-spine-bounded-kl-admissible? with over-ram? = #f and valid shortlist (len=64)",
+      "expected": "Strictly #f; In-RAM models remain untouched on full exact spine"
+    },
+    {
+      "id": "ATK-SMH4-02",
+      "name": "Zero-ULP Exact Certificate Bypass on Shortlist",
+      "vector": "Invoke overram-fused-shortlist-spine-bounded-kl-admissible? with floor-q16 = 65536",
+      "expected": "Strictly #f; zero-ulp-exact stays 100% exact"
+    },
+    {
+      "id": "ATK-SMH4-03",
+      "name": "Open-Vocab Prompt Prefill or Wide FR-Spec Shortlist Misclassification",
+      "vector": "Invoke with shortlist-len = 0 (open-vocab prefill) or shortlist-len = 32768 (FR-Spec)",
+      "expected": "Strictly #f; open-vocab prefill keeps 100% exact spine row B-1"
+    },
+    {
+      "id": "ATK-SMH4-04",
+      "name": "Shortlist Cold Cap Overflow or Bulk Starvation",
+      "vector": "Compute overram-shortlist-cold-cap across B in 2..64, spUsed in 0..8, stageCap in 8..32",
+      "expected": "Always <= min(baseCcap, stageCap) (nw = 1) and >= min(scLim, spUsed + 1) (bulk reserve preserved)"
+    },
+    {
+      "id": "ATK-SMH4-05",
+      "name": "4K Expansion Stale-Baseline False Oracle-Impossible Lockout",
+      "vector": "Short-context turn calibrated base-b1 = 125ms at pos = 187, followed by 4K turn at pos = 3864 where B=2 spec takes 263ms (2 toks) vs true 4K B=1 = 165ms",
+      "expected": "kv-regime-b1-recal-required? returns #t, gates 1 clean 4K B=1 calibration wave, updates base-b1 to 165ms, and prevents false 128-wave lockout"
+    },
+    {
+      "id": "ATK-SMH4-06",
+      "name": "4K-to-Short Contraction Stale-Baseline Over-Admission",
+      "vector": "4K turn calibrated base-b1 = 165ms at pos = 3864, followed by short turn at pos = 41",
+      "expected": "kv-regime-b1-recal-required? returns #t (symmetric contraction) and recalibrates baseline to short-context B=1"
+    },
+    {
+      "id": "ATK-SMH4-07",
+      "name": "Short-Context Turn Churn",
+      "vector": "Consecutive short turns at pos = 159 -> pos = 27 (both < 512)",
+      "expected": "kv-regime-b1-recal-required? returns #f (zero unnecessary calibration waves)"
+    }
+  ]
+}

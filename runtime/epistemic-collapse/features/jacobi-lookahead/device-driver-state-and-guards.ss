@@ -11,6 +11,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
+        (only-in :tao3k/kontinuum/std/decoding/objects kv-regime-b1-recal-required?)
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
@@ -126,7 +127,10 @@
    (mtp-passed-ewma    : :flonum)
    (mtp-tested-ewma    : :flonum)
    (mtp-delta-num-ewma : :flonum)
-   (mtp-delta-den-ewma : :flonum))
+   (mtp-delta-den-ewma : :flonum)
+   ;; `SMH-4b`: KV-regime calibration position & 1-wave recalibration barrier.
+   (b1-cal-pos         : :fixnum)
+   (b1-recal-pending?  : :boolean))
   transparent: #t
   final: #t)
 
@@ -162,7 +166,7 @@
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
            (overram-mtp-roi-policy-for has-moe? has-rec? over-m? spl-b?))
-      0.0 0.0 0.0 0.0)))
+      0.0 0.0 0.0 0.0 -1 #f)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 (def (moe-causal-cone-zero-drop-mask (parents : :s32vector) (drops : :u32vector) (n : :fixnum)) => :vector
@@ -390,7 +394,9 @@
         (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 wu)))
         (begin
           (set! d.base-b1-us wu)
-          (set! d.b1-cal? #t)))))
+          (set! d.b1-cal? #t)))
+      (set! d.b1-recal-pending? #f)
+      (set! d.b1-cal-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) 0))))
   (void))
 
 (def (jacobi-device-reset-mtp-roi-gate! (drv : jacobi-device-driver)) => :void
@@ -402,12 +408,18 @@
        (drv : jacobi-device-driver)
        (over-ram? : :boolean)
        (residency-improved? : :boolean)
-       (peer-skip-rem : :fixnum)) => :void
+       (peer-skip-rem : :fixnum)
+       (cur-pos : :fixnum := -1)) => :void
   (using (d drv :- jacobi-device-driver)
     (set! d.mtp-passed-ewma 0.0)
     (set! d.mtp-tested-ewma 0.0)
     (set! d.mtp-delta-num-ewma 0.0)
     (set! d.mtp-delta-den-ewma 0.0)
+    (let ((eff-pos (if (fx>= cur-pos 0) cur-pos (if d.prog (:- (gpu-prog-pos d.prog) :fixnum) -1))))
+      (when (and (fx>= eff-pos 0)
+                 (kv-regime-b1-recal-required? d.b1-cal? d.b1-cal-pos eff-pos))
+        (set! d.b1-cal? #f)
+        (set! d.b1-recal-pending? #t)))
     (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem))
   (void))
 
@@ -425,12 +437,15 @@
        (fx<= eff-n 8)
        (or (not has-ple?) (not is-tree?))))
 
-(def (jacobi-mtp-roi-admit-policy? (b1-cal? : :boolean) (mtp-aligned? : :boolean) (skip-rem : :fixnum)) => :boolean
-  (and (or b1-cal? mtp-aligned?) (fx= skip-rem 0)))
+(def (jacobi-mtp-roi-admit-policy?
+       (b1-cal? : :boolean) (mtp-aligned? : :boolean) (skip-rem : :fixnum)
+       (recal-pending? : :boolean := #f)) => :boolean
+  (and (not recal-pending?) (or b1-cal? mtp-aligned?) (fx= skip-rem 0)))
 
 (def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver) (mtp-aligned? : :boolean := #f)) => :boolean
   (using (d drv :- jacobi-device-driver)
-    (speculative-roi-gate-admit? d.mtp-roi-gate (or d.b1-cal? mtp-aligned?))))
+    (and (not d.b1-recal-pending?)
+         (speculative-roi-gate-admit? d.mtp-roi-gate (or d.b1-cal? mtp-aligned?)))))
 
 (def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
                                  (verify-us : :flonum) (cold-tape? : :boolean)

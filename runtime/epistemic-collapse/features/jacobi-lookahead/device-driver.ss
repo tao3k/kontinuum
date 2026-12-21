@@ -136,6 +136,8 @@
     (set! d.escape-count 0)
     (set! d.escape-ood-exhausted? #f)
     (set! d.b1-cal? #f)
+    (set! d.b1-cal-pos -1)
+    (set! d.b1-recal-pending? #f)
     (set! d.mtp-passed-ewma 0.0)
     (set! d.mtp-tested-ewma 0.0)
     (set! d.mtp-delta-num-ewma 0.0)

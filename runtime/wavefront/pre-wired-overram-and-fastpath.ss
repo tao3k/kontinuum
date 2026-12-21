@@ -33,6 +33,7 @@
                  wavefront-over-ram-prefill-cold-cap
                  wavefront-over-ram-prefill-batch-cold-cap
                  wavefront-over-ram-prefill-compact-safe?
+                 overram-shortlist-cold-cap
                  wavefront-over-ram-ssd-read-mib
                  wavefront-over-ram-ssd-wall-ms)
         "gguf-mmap-store.ss"
@@ -237,18 +238,19 @@
        (ids-u32 : :u32vector) (ws-f32 : :f32vector)
        (e2s-s32 : :s32vector) (live-hot : :fixnum)
        (stage-cap : :fixnum) (floor-q16 : :fixnum)
-       (spine-row : :fixnum) (evict-cold-mmap? : :boolean))
-  (let* ((pol     WavefrontFastPathOverRamPolicy.)
-         (over?   (pre-wired-fastpath-overram-ctx-over-ram? ctx))
-         (ccap    (wavefront-over-ram-prefill-batch-cold-cap
-                    over? B K stage-cap live-hot E
-                    (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
-                    (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
-                    (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum)))
-         (sp-r    (if (and (fx>= spine-row 0) (fx< spine-row B)) spine-row (fx- B 1)))
-         (k-min   (bounded-kl-effective-k-min K floor-q16)))
+       (spine-row : :fixnum) (evict-cold-mmap? : :boolean)
+       (shortlist-spine-bounded-kl? : :boolean := #f))
+  (let* ((pol       WavefrontFastPathOverRamPolicy.)
+         (over?     (pre-wired-fastpath-overram-ctx-over-ram? ctx))
+         (base-ccap (wavefront-over-ram-prefill-batch-cold-cap
+                      over? B K stage-cap live-hot E
+                      (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
+                      (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
+                      (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum)))
+         (sp-r      (if (and (fx>= spine-row 0) (fx< spine-row B)) spine-row (fx- B 1)))
+         (k-min     (bounded-kl-effective-k-min K floor-q16)))
     (if (not (and (wavefront-over-ram-prefill-compact-safe?
-                    over? B floor-q16 ccap stage-cap #t evict-cold-mmap?)
+                    over? B floor-q16 base-ccap stage-cap #t evict-cold-mmap?)
                   (fx> K 0) (fx> E 0)
                   (fx>= (u32vector-length ids-u32) (fx* B K))
                   (fx>= (f32vector-length ws-f32) (fx* B K))))
@@ -258,17 +260,63 @@
              (zcmass  (make-f32vector E 0.0))
              (cmass   (make-f32vector E 0.0))
              (sp-used 0)
-             (zw 0) (cd 0) (rp 0) (re 1) (any-ren? #f))
-        ;; 1. Unconditionally admit ALL cold experts on spine row `sp-r` (`100%` exact).
+             (zw 0) (cd 0) (rp 0) (re (if shortlist-spine-bounded-kl? 0 1)) (any-ren? #f))
+        ;; 1. Spine row `sp-r` admission:
+        ;;    - Open-vocab prefill (`shortlist-spine-bounded-kl? = #f`): unconditionally
+        ;;      admit ALL cold experts on `sp-r` (`100%` exact).
+        ;;    - Closed-set grammar shortlist (`SMH-4a`, `shortlist-spine-bounded-kl? = #t`):
+        ;;      resident-first `BoundedKl` (`k-min`, `floor-q16`) + Top-1 protection
+        ;;      (`top1Dropped = 0`), matching `B = 1` / `B = 4` decode exactly!
         (let ((sbase (fx* sp-r K)))
-          (do ((k 0 (fx+ k 1))) ((fx>= k K))
-            (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
-                  (w (f32vector-ref ws-f32 (fx+ sbase k))))
-              (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
-                (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
-                           (fx= (u8vector-ref admit e) 0))
-                  (u8vector-set! admit e 1)
-                  (set! sp-used (fx+ sp-used 1)))))))
+          (if (not shortlist-spine-bounded-kl?)
+            (do ((k 0 (fx+ k 1))) ((fx>= k K))
+              (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
+                    (w (f32vector-ref ws-f32 (fx+ sbase k))))
+                (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                  (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                             (fx= (u8vector-ref admit e) 0))
+                    (u8vector-set! admit e 1)
+                    (set! sp-used (fx+ sp-used 1))))))
+            (let ((sp-tot 0.0) (sp-ksum 0.0) (sp-kn 0) (t1-e -1) (t1-w -1.0))
+              (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
+                      (w (f32vector-ref ws-f32 (fx+ sbase k))))
+                  (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                    (set! sp-tot (fl+ sp-tot w))
+                    (when (fl> w t1-w) (set! t1-w w) (set! t1-e e))
+                    (when (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                      (set! sp-kn (fx+ sp-kn 1))
+                      (set! sp-ksum (fl+ sp-ksum w))))))
+              ;; Protect Top-1 (`top1Dropped == 0`) unconditionally if cold
+              (when (and (fx>= t1-e 0)
+                         (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                         (fx= (u8vector-ref admit t1-e) 0))
+                (u8vector-set! admit t1-e 1)
+                (set! sp-used (fx+ sp-used 1))
+                (set! sp-kn (fx+ sp-kn 1))
+                (set! sp-ksum (fl+ sp-ksum t1-w)))
+              ;; Greedily admit heaviest remaining cold experts on `sp-r` ONLY until `BoundedKl` is met
+              (let sp-lp ()
+                (when (and (fl> sp-tot 0.0)
+                           (fx< sp-used stage-cap)
+                           (overram-prefill-bulk-row-has-deficit? sp-kn k-min sp-ksum sp-tot floor-q16))
+                  (let ((be -1) (bw 0.0))
+                    (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                      (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
+                            (w (f32vector-ref ws-f32 (fx+ sbase k))))
+                        (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w bw)
+                                   (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                                   (fx= (u8vector-ref admit e) 0))
+                          (set! bw w) (set! be e))))
+                    (when (fx>= be 0)
+                      (u8vector-set! admit be 1)
+                      (set! sp-used (fx+ sp-used 1))
+                      (set! sp-kn (fx+ sp-kn 1))
+                      (set! sp-ksum (fl+ sp-ksum bw))
+                      (sp-lp))))))))
+        (let ((ccap (if shortlist-spine-bounded-kl?
+                      (overram-shortlist-cold-cap base-ccap stage-cap B k-min sp-used)
+                      base-ccap)))
         ;; 2. `OS-1` Shannon Demand-Only Cold Mass Accumulation:
         ;;    Skip bulk rows already covered by Tier-1 hot + spine-admitted experts above
         ;;    `floor-q16` & `k-min` (0 wasted cold SSD reads!); accumulate demand ONLY for deficit rows.
@@ -330,9 +378,10 @@
                   (u8vector-set! admit be 1)
                   (set! sp-used (fx+ sp-used 1))
                   (glp (fx+ picked 1)))))))
-        ;; 4. Prune non-admitted cold experts on bulk rows & renormalize kept mass to `tot`.
+        ;; 4. Prune non-admitted cold experts on bulk rows (and `sp-r` under `SMH-4a`
+        ;;    shortlist `BoundedKl`) & renormalize kept mass to exact `tot`.
         (do ((b 0 (fx+ b 1))) ((fx>= b B))
-          (unless (fx= b sp-r)
+          (when (or shortlist-spine-bounded-kl? (not (fx= b sp-r)))
             (let ((base (fx* b K)) (tot 0.0) (ksum 0.0) (vn 0) (kn 0) (t1-k -1) (t1-w -1.0))
               (do ((k 0 (fx+ k 1))) ((fx>= k K))
                 (let ((e (u32vector-ref ids-u32 (fx+ base k)))
@@ -377,7 +426,7 @@
           (fx+ (pre-wired-fastpath-overram-ctx-compact-waves ctx) 1))
         (set! (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx)
           (fx+ (pre-wired-fastpath-overram-ctx-compact-pruned-rows ctx) rp))
-        (values zw cd rp re any-ren? cd)))))
+        (values zw cd rp re any-ren? cd))))))
 
 (def (pre-wired-fastpath-overram-close! ctx prog) => :void
   (when (pre-wired-fastpath-overram-ctx? ctx)

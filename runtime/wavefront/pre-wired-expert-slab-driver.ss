@@ -32,7 +32,8 @@
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-fisher-layer-caps
-                 overram-fused-spine-compact-admissible?)
+                 overram-fused-spine-compact-admissible?
+                 overram-fused-shortlist-spine-bounded-kl-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
@@ -361,10 +362,17 @@
                             (overram-fused-spine-compact-admissible?
                               (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx))
                               fused? B sp-row fl-eff sc (pre-wired-transient-staging-evict-cold-mmap? stg)))
-                       (pre-wired-overram-prefill-compact!
-                         (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32
-                         (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
-                         liveh sc fl-eff sp-row (pre-wired-transient-staging-evict-cold-mmap? stg)))
+                       (let ((sl-bk? (overram-fused-shortlist-spine-bounded-kl-admissible?
+                                       (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx))
+                                       fused? B sp-row fl-eff sc
+                                       (pre-wired-transient-staging-evict-cold-mmap? stg)
+                                       (graph-tape-encoder-shortlist-buf-id enc)
+                                       (graph-tape-encoder-shortlist-len enc))))
+                         (pre-wired-overram-prefill-compact!
+                           (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32
+                           (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
+                           liveh sc fl-eff sp-row (pre-wired-transient-staging-evict-cold-mmap? stg)
+                           sl-bk?)))
                       ((ect-moe-fpv-compact-eligible? fused? (pre-wired-expert-slab-driver-cert-alpha-q16 drv) B cap E sc sp-row)
                        (ect-moe-fpv-prefix-compact! pool li B K E ids-u32 ws-f32 sc sp-row))
                       (fused?

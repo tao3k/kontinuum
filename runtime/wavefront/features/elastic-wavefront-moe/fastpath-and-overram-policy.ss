@@ -39,6 +39,8 @@
   wavefront-over-ram-prefill-batch-cold-cap
   wavefront-over-ram-prefill-compact-safe?
   overram-fused-spine-compact-admissible?
+  overram-fused-shortlist-spine-bounded-kl-admissible?
+  overram-shortlist-cold-cap
   overram-zero-cov-priority-alloc
   wavefront-over-ram-ssd-read-mib
   wavefront-over-ram-ssd-wall-ms)
@@ -323,6 +325,45 @@
        (fx> stage-cap 0)
        evict-cold-mmap?))
 
+;; Pure Lean-bound Over-RAM Fused Closed-Set Shortlist Resident-First `BoundedKl`
+;; Spine Admission (`SMH-4a`, `OverramShortlistSpineBoundedKlAndKvRegimeRecalLaw.lean`):
+;; Admits resident-first `BoundedKl` + Top-1 protection on `sp-row = batch - 1` ONLY
+;; on Over-RAM fused grammar closed-set shortlist hops (`0 < shortlist-len <= 1024`,
+;; i.e., <= 64 warp-16 enum candidates under `BoundedKl`), strictly leaving In-RAM,
+;; `zero-ulp-exact`, open-vocab prompt prefill (`shortlist-len == 0`), and wide FR-Spec
+;; vocab shortlists (`shortlist-len > 1024`) completely untouched.
+(def (overram-fused-shortlist-spine-bounded-kl-admissible?
+       (over-ram? : :boolean)
+       (fused? : :boolean)
+       (batch : :fixnum)
+       (sp-row : :fixnum)
+       (floor-q16 : :fixnum)
+       (stage-cap : :fixnum)
+       (evict-cold-mmap? : :boolean)
+       (shortlist-buf-id : :fixnum)
+       (shortlist-len : :fixnum)) => :boolean
+  (and (overram-fused-spine-compact-admissible?
+         over-ram? fused? batch sp-row floor-q16 stage-cap evict-cold-mmap?)
+       (fx>= shortlist-buf-id 0)
+       (fx> shortlist-len 0)
+       (fx<= shortlist-len 1024)))
+
+;; Pure Lean-bound Shortlist Single-Micro-Wave Cold Cap (`SMH-4a`):
+;; Tightens per-layer cold SSD copies on closed-set shortlist hops within
+;; `[min(sc-lim, sp-used + 1), min(base-ccap, stage-cap)]`, cutting cold SSD I/O by ~2x
+;; while strictly preserving `nw = 1`, `sp-row` BoundedKl admission, and >= 1 `SMH-3b`
+;; zero-coverage bulk slot.
+(def (overram-shortlist-cold-cap
+       (base-ccap : :fixnum)
+       (stage-cap : :fixnum)
+       (batch : :fixnum)
+       (k-min : :fixnum)
+       (sp-used : :fixnum)) => :fixnum
+  (let* ((sc-lim (fxmin (fxmax 0 base-ccap) (fxmax 0 stage-cap)))
+         (b-lim  (fxmax (fxmax 1 k-min) (fxquotient (fx+ (fxmax 1 batch) 3) 4)))
+         (sp-res (fx+ (fxmax 0 sp-used) 1)))
+    (fxmin sc-lim (fxmax b-lim sp-res))))
+
 ;; Pure Lean-bound Shannon Infinite-Distortion-First Zero-Coverage Priority Budget (`SMH-3b`):
 ;; Allocates remaining `cold-cap - sp-used` single-micro-wave slots to zero-coverage bulk rows
 ;; (`kn == 0`) strictly before partial-coverage deficit rows (`kn >= 1`).
@@ -406,7 +447,9 @@
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap
   over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
-  fused-spine-compact-admissible?: overram-fused-spine-compact-admissible?
-  zero-cov-priority-alloc:         overram-zero-cov-priority-alloc
+  fused-spine-compact-admissible?:          overram-fused-spine-compact-admissible?
+  fused-shortlist-spine-bounded-kl?:        overram-fused-shortlist-spine-bounded-kl-admissible?
+  shortlist-cold-cap:                       overram-shortlist-cold-cap
+  zero-cov-priority-alloc:                  overram-zero-cov-priority-alloc
   over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib
   over-ram-ssd-wall-ms:            wavefront-over-ram-ssd-wall-ms)

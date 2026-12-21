@@ -532,7 +532,12 @@
       (set! s.turn-start-hot0 hot0)
       (set! s.mtp-midturn-wake-used? #f)
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
-      (jacobi-device-begin-turn-mtp-roi-gate! d over? mimp? (if mimp? 0 sx-sk)))
+      (jacobi-device-begin-turn-mtp-roi-gate!
+        d over? mimp? (if mimp? 0 sx-sk)
+        (if prog (:- (gpu-prog-pos prog) :fixnum) -1))
+      (when (jacobi-device-driver-b1-recal-pending? d)
+        (entropy-governor-invalidate-t1! s.entropy-gov)
+        (set! s.sl-t1-calibrated? #f)))
     (when s.dflash-opt (dflash-engine-reset-roi-gate! s.dflash-opt))
     (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
     (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'begin-turn)) (void))

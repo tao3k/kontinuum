@@ -55,6 +55,7 @@
   entropy-governor-next-t1-ms-ewma
   entropy-governor-calibrate-t1!
   entropy-governor-seed-t1!
+  entropy-governor-invalidate-t1!
   entropy-governor-tau-for-width
   entropy-governor-select-width
   entropy-governor-observe-silicon-entropy!
@@ -376,6 +377,12 @@
     (using (g gov :- entropy-tree-governor)
       (set! g.t1-ms-ewma (flmax 0.5 wms))
       (set! g.t1-obs-count (fxmax 1 (fx+ g.t1-obs-count 1)))))
+  (void))
+
+;; Invalidate `t1-obs-count` on bidirectional KV-regime shift (`SMH-4b`) so the next
+;; clean warm `B=1` observation snaps `t1-ms-ewma` 100% to the new context bucket.
+(def (entropy-governor-invalidate-t1! (gov : entropy-tree-governor)) => :void
+  (set! (entropy-tree-governor-t1-obs-count gov) 0)
   (void))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void

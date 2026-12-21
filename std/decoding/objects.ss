@@ -93,6 +93,7 @@
   spine-tip-parent-index
   fresh-turn-calibration-reset-required?
   kv-regime-contraction-detected?
+  kv-regime-b1-recal-required?
   kv-regime-tau-damp-milli
   exact-bitplane-pruner-uma-admissible?
   eagle-adaptive-tree-width
@@ -702,6 +703,20 @@
 (def (kv-regime-contraction-detected? (old-pos : :fixnum) (new-pos : :fixnum)) => :boolean
   (and (fx>= old-pos 512)
        (fx>= old-pos (fx* 4 (fxmax 1 new-pos)))))
+
+;; Pure Lean-bound Bidirectional KV-Regime `B=1` Baseline Recalibration (`SMH-4b`,
+;; `OverramShortlistSpineBoundedKlAndKvRegimeRecalLaw.lean`):
+;; Detects >= 2x KV context shifts (both expansion `187 -> 3864` and contraction
+;; `3864 -> 41`) when `max(cal-pos, cur-pos) >= 512`, preventing stale short-context
+;; baselines from falsely locking out `4K+` speculation and stale `4K+` baselines from
+;; over-admitting slow speculation on short turns.
+(def (kv-regime-b1-recal-required?
+       (cal-valid? : :boolean) (cal-pos : :fixnum) (cur-pos : :fixnum)) => :boolean
+  (and cal-valid?
+       (let ((hi (fxmax (fxmax 0 cal-pos) (fxmax 0 cur-pos)))
+             (lo (fxmax 1 (fxmin (fxmax 0 cal-pos) (fxmax 0 cur-pos)))))
+         (and (fx>= hi 512)
+              (fx>= hi (fx* 2 lo))))))
 
 (def (kv-regime-tau-damp-milli
        (cur-milli : :fixnum)
