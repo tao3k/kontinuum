@@ -35,6 +35,7 @@
         "superwave-ssm"
         "superwave-mla-moe"
         "wave-compiler"
+        "layer-wave-graph"
         "types"
         "objects"
         "interface")))

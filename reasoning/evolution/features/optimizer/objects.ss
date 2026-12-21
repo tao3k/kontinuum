@@ -39,11 +39,11 @@
 
 (export
   (import: "types.ss")
-  ;; CLOS-MOP General Optimization Protocol
-  optimizer-propose-next
-  optimizer-propose-batch
-  optimizer-build-prompt
-  optimizer-format-feedback
+  ;; CLOS-MOP General Optimization Protocol (open for cross-module POO extensions)
+  optimizer-propose-next    optimizer-propose-next$clos-generic
+  optimizer-propose-batch   optimizer-propose-batch$clos-generic
+  optimizer-build-prompt    optimizer-build-prompt$clos-generic
+  optimizer-format-feedback optimizer-format-feedback$clos-generic
   ;; General Optimizer Prototypes (Superclass Hierarchy)
   OptimizerProposerBase.
   HumanUserOptimizer.

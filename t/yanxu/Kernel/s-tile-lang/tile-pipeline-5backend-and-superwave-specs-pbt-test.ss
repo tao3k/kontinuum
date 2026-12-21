@@ -51,7 +51,7 @@
 
     (test-case "Std.Testing OperatorVerificationSpec catalog sealed and admits fused super-waves"
       (check (s-tile-lang-superwave-specs-sealed?) => #t)
-      (check (fx= (length s-tile-lang-superwave-specs-catalog) 3) => #t)
+      (check (fx= (length s-tile-lang-superwave-specs-catalog) 4) => #t)
       (for-each
         (lambda (spec-entry)
           (let* ((spec     (car spec-entry))

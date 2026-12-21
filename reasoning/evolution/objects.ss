@@ -12,7 +12,8 @@
                  evolution-engine-admit!
                  default-noop-evolution-hw-actuator)
         "./features/optimizer/objects.ss"
-        "./features/optimizer/wave-runner.ss")
+        "./features/optimizer/wave-runner.ss"
+        "./features/optimizer/superwave-mixin.ss")
 (export create-evolution-engine
         admissible-evolution-routes
         evolution-engine-epoch-snapshot
@@ -20,4 +21,5 @@
         evolution-engine-admit!
         default-noop-evolution-hw-actuator
         (import: "./features/optimizer/objects.ss")
-        (import: "./features/optimizer/wave-runner.ss"))
+        (import: "./features/optimizer/wave-runner.ss")
+        (import: "./features/optimizer/superwave-mixin.ss"))

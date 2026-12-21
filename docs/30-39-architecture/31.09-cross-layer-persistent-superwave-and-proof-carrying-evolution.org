@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution Optimization
+#+PROPERTY: ARTIFACT_CLASS architecture
+#+PROPERTY: header-args :eval never-export
+
+* 31.09 Persistent Multi-Stage Wave Graphs & Proof-Carrying Evolution Optimization :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-31-09-cross-layer-persistent-superwave-and-evolution
+:CUSTOM_ID: jd-31-09
+:JD_AREA: 30-39
+:JD_ID: 31.09
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:CONTRACT_REF: kontinuum.arch-spec.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: compiler
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:IMPL_INTERFACE: kernel/s-tile-lang/objects.ss::STileLang.
+:LEAN_PROOF: dev/proofs/lean/STileLang/PersistentLayerAndEvolutionSoundness.lean
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- PEER_ARCHITECTURE :: [[file:31.06-s-tile-lang-vs-python-tilelang-comparison.org::#jd-31-06-45][31.06.45 Unified 7-Stage Proof-Carrying Super-Wave Flow]]
+- PEER_ARCHITECTURE :: [[file:31.07-huawei-ascend-npu-moat-and-vllm-sglang-comparison.org::#jd-31-07][31.07 Huawei Ascend NPU Architectural Moat]]
+- PEER_ARCHITECTURE :: [[file:31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08][31.08 Three Native Scheme Parallel-Computing Pillars]]
+- CODE_CONTRACT :: [[file:../../kernel/s-tile-lang/layer-wave-graph.ss::compile-persistent-layer-superwave][compile-persistent-layer-superwave]]
+- CODE_CONTRACT :: [[file:../../kernel/tile-crucible/s-tile-lang-superwave-specs.ss::STilePersistentLayerSuperwaveSpec.][STilePersistentLayerSuperwaveSpec.]]
+- CODE_CONTRACT :: [[file:../../reasoning/evolution/features/optimizer/superwave-mixin.ss::SuperwaveOptimizationMixin.][SuperwaveOptimizationMixin.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/STileLang/PersistentLayerAndEvolutionSoundness.lean][PersistentLayerAndEvolutionSoundness.lean]]
+:END:
+
+Architecture specification extending =S-Tile-Lang='s 7-stage Proof-Carrying
+Super-Wave compilation pipeline
+([[file:31.06-s-tile-lang-vs-python-tilelang-comparison.org::#jd-31-06-45][31.06.45]])
+across two coupled compiler-runtime planes, contrasted directly with
+single-kernel GPU/NPU stacks (=Triton=, =Python TileLang=, =CUTLASS=, =vLLM=,
+=SGLang=):
+
+1. *Cross-Layer Persistent Super-Wave Graphs* (Layer 3,
+   [[file:../../kernel/s-tile-lang/layer-wave-graph.ss][layer-wave-graph.ss]]):
+   Composes an entire decoder layer (=Norm+SplitQG+RoPE -> MLA/GDN/GQA -> MoE/SwiGLU=)
+   over ONE shared multi-pool interval-graph SRAM arena (=ub / l1 / l0a / l0b / l0c / shared=),
+   eliminating inter-stage HBM roundtrips and redundant kernel launches while
+   certifying every stage and the unified arena fail-closed.
+2. *Proof-Carrying Counterfactual Evolution Optimization* (Layer 3
+   =Std.Testing= spec + Layer 6 =Evolution.Optimizing= POO subclass,
+   [[file:../../reasoning/evolution/features/optimizer/superwave-mixin.ss][superwave-mixin.ss]]):
+   Extends Kontinuum's general =OptimizerProposerBase.= superclass cleanly via
+   =:clan/poo= (=SuperwaveOptimizationMixin.=) so LLM, human, and factor-guided
+   optimizers reason directly over algebraic HBM cuts, SRAM lifetime reuse,
+   non-16 tail efficiency, and =1 AIC : 2 AIV= WaitFlag bubbles under monotone
+   non-regression and ceteris-paribus causal taboo isolation.
+
+** 31.09.10 Six-Layer Ownership & Zero Boundary Pollution
+:PROPERTIES:
+:CUSTOM_ID: jd-31-09-10
+:END:
+
+To uphold =RFC-0007 SC-5= 6-layer purity (=KERNEL_IMPORTS_HIGHER = 0=), each
+concern resides in exactly one architectural layer:
+
+| Layer | Module & Role | Owns | Strictly Forbidden |
+|-------+---------------+------+--------------------|
+| Layer 3 (=kernel/s-tile-lang/=) | [[file:../../kernel/s-tile-lang/layer-wave-graph.ss][layer-wave-graph.ss]] | Multi-stage decoder layer blueprints (=HybridGdnMoeLayerWave.=, =DeepSeekMlaMoeLayerWave.=, =DenseGqaSwiGluLayerWave.=), cross-stage SRAM lifetime arena, persistent HBM/launch accounting, =PersistentLayerCertificate.= | Importing =runtime/=, =reasoning/=, =server/=, or C/FFI |
+| Layer 3 (=kernel/tile-crucible/=) | [[file:../../kernel/tile-crucible/s-tile-lang-superwave-specs.ss][s-tile-lang-superwave-specs.ss]] | =STilePersistentLayerSuperwaveSpec.= (=OperatorVerificationSpec.=) exposing canonical =OperatorFactorAxis= knobs over =layer-arch=, =sku=, =quant-dtype=, =execution-mode=, and arbitrary non-16 =m-dim= | Importing =reasoning/evolution/= or =runtime/concurrency/= |
+| Layer 6 (=reasoning/evolution/=) | [[file:../../reasoning/evolution/features/optimizer/superwave-mixin.ss][superwave-mixin.ss]] | POO subclass =SuperwaveOptimizationMixin.= mixed onto =KernelOptimizationMixin.= + =OptimizerProposerBase.=; CLOS-MOP counterfactual prompt/feedback methods; =run-superwave-counterfactual-evolution!= | Hardcoding =kernel/= imports (remains 100% polymorphic over =OperatorVerificationSpec.=) |
+
+** 31.09.20 Cross-Layer Persistent Super-Wave Composition
+:PROPERTIES:
+:CUSTOM_ID: jd-31-09-20
+:END:
+
+In unfused serving stacks (=vLLM= / =SGLang= / =aclnn= / =Triton=), a 3-stage
+decoder layer executes as three separate kernels that flush intermediate
+activations =(Q/K/V, Attention/SSM out)= to HBM twice per handoff:
+
+- *Unfused per-op layer cost* (for $n \ge 2$ stages and inter-stage activation
+  footprint $A > 0$):
+  - Launches: $n$
+  - Inter-stage HBM traffic: $2 (n - 1) A$ (each handoff writes $A$ to GM and
+    reads $A$ back from GM)
+  - Peak on-chip scratchpad without reuse: $\text{base} + \sum_{i=1}^{n} S_i$
+- *Kontinuum Persistent Super-Wave cost*:
+  - Launches: $1$ (eliminates $n - 1$ host/NPU launch floors)
+  - Inter-stage HBM traffic: $0$ (activations hand off on-chip via =L1= / =UB=
+    ping-pong slices with linear =SetFlag=/=WaitFlag= synchronization)
+  - Peak on-chip scratchpad via =plan-sram-lifetimes=:
+    $\text{base} + \max_{i=1..n} S_i < \text{base} + \sum_{i=1}^{n} S_i$
+    (disjoint stage lifetimes =[0,1]=, =[2,3]=, =[4,5]= reuse identical
+    4-way 256B bank-staggered UB addresses, staying below Ascend's =176 KiB=
+    static UB ceiling).
+
+Three first-class decoder layer blueprints are exported on =STileLang.=:
+
+| Blueprint Prototype | Stage 0 (=[0,1]=) | Stage 1 (=[2,3]=) | Stage 2 (=[4,5]=) | Architectural Effect |
+|---------------------+-------------------+-------------------+-------------------+----------------------|
+| =HybridGdnMoeLayerWave.= | =SplitQG + QK-RMSNorm + NeoX RoPE= | =GDN Chunked-WY 16x16 Cube= | =MoE Grouped Cube + vrec+NR SwiGLU= | Eliminates 2 HBM roundtrips; lifts serial GDN recurrence to AIC Cube |
+| =DeepSeekMlaMoeLayerWave.= | =RMSNorm + Latent Q/KV Proj= | =MLA Weight-Absorbed Latent Flash= | =MoE Grouped Cube + vrec+NR SwiGLU= | Compounds 10x MLA HBM reduction with on-chip inter-stage handoff |
+| =DenseGqaSwiGluLayerWave.= | =SplitQG + QK-RMSNorm + NeoX RoPE= | =FlashGQA Online Softmax (exp2_poly)= | =Q4_0 Norm-Absorbed Fused SwiGLU= | Removes SFU =vexp= bottleneck; shares 3-stage UB scratchpad arena |
+
+** 31.09.30 Proof-Carrying Counterfactual Evolution Loop (POO Extension)
+:PROPERTIES:
+:CUSTOM_ID: jd-31-09-30
+:END:
+
+Kernel/Super-Wave optimization is NOT a standalone ad-hoc loop; it extends
+=Evolution.Optimizing='s domain-agnostic superclass (=OptimizerProposerBase.=)
+through pure =:clan/poo= composition:
+
+#+begin_src scheme
+OptimizerProposerBase.
+  └── KernelOptimizationMixin.          ; general kernel factor attribution
+        └── SuperwaveOptimizationMixin. ; 7-gate proof-carrying super-wave domain
+              ├── SuperwaveFactorGuidedOptimizer.
+              ├── SuperwaveHumanUserOptimizer.
+              └── SuperwaveOpenAiAgentOptimizer.
+#+end_src
+
+Every iteration of =run-superwave-counterfactual-evolution!= enforces four
+mechanically proved invariants:
+
+1. *Zero Uncertified Proposals*: Any candidate that fails any of the 7
+   compile-time gates (algebra 0-ULP, non-16 tail/uFlag, cross-stage SRAM
+   non-overlap, 5-backend CST syntax/0-ULP, NPU pipe deadlock-freedom, CANN
+   hygiene) returns =audit-ok?: #f= and is rejected fail-closed.
+2. *Monotone Champion Non-Regression*: Incumbent latency is non-increasing across
+   all iterations ($L_{\text{champ}}(t) \le L_{\text{base}}$).
+3. *Ceteris-Paribus Causal Taboo Isolation*: Any single-factor mutation that
+   triggers a hard gate failure or $> 5\%$ regression is permanently tabooed
+   for the session so agents never thrash over dead hardware regimes.
+4. *Parallel Staged Wave Compatibility*: Plugs directly into
+   =run-s-tile-operator-parallel-wave!= (Chase-Lev =WSDeque= parallel CPU
+   synthesis $\parallel$ exclusive single-lane silicon timing).
+
+** 31.09.40 Mechanized Lean 4 Soundness Proof Coverage
+:PROPERTIES:
+:CUSTOM_ID: jd-31-09-40
+:END:
+
+[[file:../../dev/proofs/lean/STileLang/PersistentLayerAndEvolutionSoundness.lean][PersistentLayerAndEvolutionSoundness.lean]]
+mechanically certifies 5 constructive Core Lean 4 theorems (=0 sorry=,
+=-DwarningAsError=true=):
+
+1. =persistent_layer_eliminates_interstage_hbm=: proves strict HBM traffic
+   reduction ($2(n-1)A$ bytes saved) and launch reduction ($1 < n$) for any
+   $n \ge 2$ stage layer.
+2. =cross_stage_sram_reuse_strictly_dominates_unfused=: proves shared-arena peak
+   SRAM strictly dominates additive per-stage allocation for disjoint lifetimes.
+3. =persistent_layer_certificate_sound=: proves a =PersistentLayerCertificate=
+   is admitted iff every stage's 7-gate verdict holds AND the cross-stage SRAM
+   lifetime arena is valid.
+4. =evolution_monotone_champion_improvement=: proves monotone non-regression
+   and zero uncertified-champion admission across arbitrary optimization loops.
+5. =ceteris_paribus_taboo_prevents_repeat_regression=: proves tabooed single-axis
+   causal failures are permanently excluded from subsequent proposals.

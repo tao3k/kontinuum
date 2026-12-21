@@ -32,6 +32,7 @@
         "superwave-ssm.ss"
         "superwave-mla-moe.ss"
         "wave-compiler.ss"
+        "layer-wave-graph.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -60,6 +61,7 @@
   (import: "superwave-ssm.ss")
   (import: "superwave-mla-moe.ss")
   (import: "wave-compiler.ss")
+  (import: "layer-wave-graph.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -225,6 +227,11 @@
   .synthesize-superwave:     synthesize-certified-superwave
   .promote-superwave:        promote-certified-superwave-via-firewall
   .compare-superwave-skus:   compare-superwave-across-skus
+  .compile-persistent-layer: compile-persistent-layer-superwave
+  layers:                    (.o base:             LayerWaveBlueprintBase.
+                                 hybrid-gdn-moe:   HybridGdnMoeLayerWave.
+                                 deepseek-mla-moe: DeepSeekMlaMoeLayerWave.
+                                 dense-gqa-swiglu: DenseGqaSwiGluLayerWave.)
   .audit-npu-cst:
     (lambda (tree (db 2) (budgets +c-npu-910b-sram-pools-bytes+))
       (analyze-c-tree-resources tree

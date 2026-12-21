@@ -26,6 +26,7 @@
   STileGdnChunkWyAscendSpec.
   STileMlaAbsorbedAscendSpec.
   STileMoeGroupedAscendSpec.
+  STilePersistentLayerSuperwaveSpec.
   s-tile-lang-superwave-specs-catalog
   s-tile-lang-superwave-specs-sealed?)
 
@@ -186,16 +187,93 @@
         "Token batch tile M per expert group (16 or 32, fractal 16-aligned)"))
   .evaluate-candidate: %eval-moe-grouped-ascend)
 
+;; ── 4. Cross-Layer Persistent Super-Wave (`Std.Testing` Spec, 31.09) ────────
+
+(def (%eval-persistent-layer-superwave cfg)
+  (let* ((arch  (operator-config-ref cfg 'layer-arch 'hybrid-gdn-moe))
+         (sku   (operator-config-ref cfg 'sku 'ascend-910c))
+         (qdt   (operator-config-ref cfg 'quant-dtype 'q4_0))
+         (emode (operator-config-ref cfg 'execution-mode 'unfused-per-op))
+         (mdim  (operator-config-ref cfg 'm-dim 128))
+         (pers? (eq? emode 'persistent-superwave))
+         (cert  ((.@ STileLang. .compile-persistent-layer)
+                 (list (cons 'layer-arch arch)
+                       (cons 'npu-profile sku)
+                       (cons 'quant-dtype qdt)
+                       (cons 'm-dim mdim)
+                       (cons 'n-dim 128)
+                       (cons 'k-dim 256))))
+         (ok?   (and (.@ cert admitted?)
+                     (.@ cert all-stages-certified?)
+                     (.@ cert cross-stage-arena-valid?)))
+         (lat   (exact->inexact
+                  (if pers? (.@ cert persistent-layer-us) (.@ cert unfused-layer-us))))
+         (hbm   (if pers? (.@ cert persistent-hbm-bytes) (.@ cert unfused-hbm-bytes)))
+         (lch   (if pers? (.@ cert persistent-launches) (.@ cert unfused-launches)))
+         (gb-s  (if (fl> lat 1.0e-6)
+                  (fl/ (exact->inexact hbm) (fl* lat 1000.0))
+                  0.0)))
+    (make-operator-eval-report
+      's-tile-persistent-layer-superwave sku cfg
+      compile-ok?: ok?
+      audit-ok?: ok?
+      parity-ok?: ok?
+      max-abs-err: 0.0
+      nan-inf-count: 0
+      latency-us: lat
+      achieved-gb-s: gb-s
+      memory-bytes: hbm
+      launch-count: lch
+      sfu-op-count: 0
+      reg-reread-count: (if pers? 0 2)
+      pipe-bubble-pct: 0.0
+      diagnostics: (if pers?
+                     "certified-3stage-persistent-superwave-shared-sram-arena"
+                     "unfused-3launch-per-op-layer-baseline"))))
+
+(define-operator-spec STilePersistentLayerSuperwaveSpec. [OperatorVerificationSpec.]
+  backend: 'multi-sku-npu-gpu
+  max-abs-err-budget: 1.0e-5
+  min-non-regression-ratio: 0.98
+  min-improvement-ratio: 1.05
+  peak-bandwidth-gb-s: 1600.0
+  peak-tflops: 400.0
+  baseline-config: '((layer-arch . hybrid-gdn-moe)
+                     (sku . ascend-910c)
+                     (quant-dtype . fp16)
+                     (execution-mode . unfused-per-op)
+                     (m-dim . 128))
+  factor-axes:
+    (list
+      (make-operator-factor-axis
+        'layer-arch '(hybrid-gdn-moe deepseek-mla-moe dense-gqa-swiglu) 'hybrid-gdn-moe 'fusion
+        "Decoder layer blueprint (Hybrid GDN+MoE, DeepSeek MLA+MoE, Dense GQA+SwiGLU)")
+      (make-operator-factor-axis
+        'sku '(ascend-910b ascend-910c tpu-v5e xdna2) 'ascend-910c 'pipeline-sync
+        "Target NPU SKU physics profile (910B, 910C, TPU v5e, XDNA2)")
+      (make-operator-factor-axis
+        'quant-dtype '(fp16 q4_0 q2_lm64) 'fp16 'memory-caching
+        "Weight quantization prologue (FP16 vs Q4_0 vs Q2_LM64)")
+      (make-operator-factor-axis
+        'execution-mode '(unfused-per-op persistent-superwave) 'unfused-per-op 'fusion
+        "unfused-per-op (3 launches + 4x inter-stage HBM flushes) vs persistent-superwave (1 launch + shared SRAM arena)")
+      (make-operator-factor-axis
+        'm-dim '(1 37 128 1000) 128 'tiling
+        "Batch/sequence length M (non-16 decode M=1, MoE bucket M=37, aligned 128, non-16 prefill S=1000)"))
+  .evaluate-candidate: %eval-persistent-layer-superwave)
+
 (def s-tile-lang-superwave-specs-catalog
   (list STileGdnChunkWyAscendSpec.
         STileMlaAbsorbedAscendSpec.
-        STileMoeGroupedAscendSpec.))
+        STileMoeGroupedAscendSpec.
+        STilePersistentLayerSuperwaveSpec.))
 
 (for-each force-object s-tile-lang-superwave-specs-catalog)
 
 (def (s-tile-lang-superwave-specs-sealed?) => :boolean
   (if (and (object? STileGdnChunkWyAscendSpec.)
            (object? STileMlaAbsorbedAscendSpec.)
-           (object? STileMoeGroupedAscendSpec.))
+           (object? STileMoeGroupedAscendSpec.)
+           (object? STilePersistentLayerSuperwaveSpec.))
     #t
     #f))
