@@ -1,0 +1,44 @@
+{
+  "catalog_id": "shannon-open-span-dual-cert-and-canonical-tail-SG9",
+  "version": "1.0.0",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonOpenSpanDualCertAndCanonicalTailLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_open_span_dual_cert_and_canonical_tail_spec.qnt",
+  "attacks": [
+    {
+      "id": "SG9-ATK-1",
+      "name": "stage-b-bounded-kl-tail-row-corruption",
+      "description": "Running BoundedKl (rank 0) on In-RAM Stage B multi-row shortlist or delta prefill corrupts non-root decision rows (lm-off = B-1, row_j > 0) and DFlash tap_mh_f16.",
+      "expected": "structural-phase-cert-rank returns strictly 2 (ZeroUlpExact) for stage-b-shortlist and stage-b-prefill-delta on In-RAM strided backends."
+    },
+    {
+      "id": "SG9-ATK-2",
+      "name": "stage-c-zero-ulp-leak-roi-skip-collapse",
+      "description": "Leaking ZeroUlpExact (rank 2) from Stage B into Stage C open-span DFlash waves disables 16K FR-Spec LM-Head and inflates tau(8) from 1.68 to 2.71, triggering roi_skips and collapsing tok/wave to ~1.76.",
+      "expected": "structural-phase-cert-rank restores decode-cert-rank (0 = BoundedKl) for stage-c-open-span so Row 0 remains 0-ULP exact while Row 1..B-1 retains wave-union and FR-Spec shortlist."
+    },
+    {
+      "id": "SG9-ATK-3",
+      "name": "merged-quote-comma-tail-discard",
+      "description": "Requiring exact single-char closing quote (afterLen == 0) rejects merged SentencePiece tokens like `\",\"` and discards all already-verified trailing tokens.",
+      "expected": "open-span-merged-tail-admissible? admits merged delimiter tokens whenever after0 is an exact prefix of the next LALR forced transition target."
+    },
+    {
+      "id": "SG9-ATK-4",
+      "name": "mismatched-merged-suffix-kv-poisoning",
+      "description": "Retaining a closing token like `\"\\"}` when the grammar requires `\",\"` would leave an illegal out-of-grammar suffix in KV.",
+      "expected": "open-span-merged-tail-admissible? fails closed (#f) on suffix mismatch, forcing exact KV rewind to pos0 + 1 + body-n."
+    },
+    {
+      "id": "SG9-ATK-5",
+      "name": "split-colon-quote-bpe-fragmentation",
+      "description": "Encoding forced chain `,\"key\":` and Stage C1 opening quote `\"` separately fragments canonical `\":\"` into out-of-distribution `[ \":\", \"\\\"\" ]`, inflating DFlash anchor entropy.",
+      "expected": "open-span-contiguous-chain-encode? fuses chain ++ `\"` into one contiguous BPE encode whenever Stage A flows directly into Stage C1 without a verified tail-ctx."
+    },
+    {
+      "id": "SG9-ATK-6",
+      "name": "syntactic-roofline-uniform-byte-refutation",
+      "description": "Syntactic Roofline treats every token as identical fixed bandwidth cost regardless of BPE boundary entropy and root-exact certificate stratification.",
+      "expected": "Lowering anchor surprisal and verification tau lifts L_acc strictly above Roofline baseline, lowering Bytes-Per-Accepted-Token (BPAT) at 0-ULP root exactness."
+    }
+  ]
+}

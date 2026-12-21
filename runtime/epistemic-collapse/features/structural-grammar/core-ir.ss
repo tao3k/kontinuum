@@ -63,6 +63,11 @@
   open-span-opening-quote-retained?
   kv-synth-prefix-invariant-field-admissible?
   soft-shadow-bypass-dflash-admissible?
+  ;; Pure Lean-bound `SG-9` Phase-Scoped Dual-Certificate & Canonical Merged-Delimiter Tail Laws
+  structural-phase-cert-rank
+  open-span-merged-tail-admissible?
+  open-span-merged-rewind-target-pos
+  open-span-contiguous-chain-encode?
   ;; Open-Recursion POO Typed Structured IR Prototypes
   StructuredIrGrammarPrototype.
   JsonObjectIrPrototype.
@@ -247,6 +252,45 @@
   (and has-soft-gram?
        (not hard-r1?)
        (fx>= branch-nodes (fxmax 2 min-bypass-nodes))))
+
+;; `SG-9a` (`structuralPhaseCertRank`): phase-scoped certificate rank selector.
+;; Stage B shortlist & forced-prefix delta prefill require `ZeroUlpExact` (`2`) on In-RAM
+;; strided backends (protecting `Row B-1`, `row_j > 0`, and `tap_mh_f16`), whereas Stage C
+;; open-span speculative tree verification restores `clamp(decode-cert-rank, 0, 2)` so
+;; `Row 0` stays `0-ULP` exact while `Row 1..B-1` keeps wave-union, 16K `FR-Spec`, and `lane 0` `tau`.
+(def (structural-phase-cert-rank
+       (phase-stage : :symbol)
+       (decode-cert-rank : :fixnum)
+       (inram-strided? : :boolean)) => :fixnum
+  (let ((clamped (fxmax 0 (fxmin 2 decode-cert-rank))))
+    (cond
+      ((eq? phase-stage 'stage-c-open-span) clamped)
+      (inram-strided? 2)
+      (else clamped))))
+
+;; `SG-9b` (`openSpanMergedTailAdmissible`): fail-closed merged-delimiter tail retention.
+(def (open-span-merged-tail-admissible?
+       (after-len : :fixnum)
+       (target-len : :fixnum)
+       (after-prefix-match? : :boolean)) => :boolean
+  (and after-prefix-match?
+       (fx>= after-len 0)
+       (fx<= after-len target-len)))
+
+;; `SG-9b` (`openSpanMergedRewindTargetPos`): bounded KV position retaining `t_close` + `retained-extra`.
+(def (open-span-merged-rewind-target-pos
+       (pos0 : :fixnum) (body-n : :fixnum) (close-toks : :fixnum)
+       (retained-extra : :fixnum) (pos1 : :fixnum)) => :fixnum
+  (fxmin pos1
+         (fx+ pos0 (fx+ 1 (fx+ body-n (fx+ close-toks retained-extra))))))
+
+;; `SG-9c` (`openSpanContiguousChainEncode`): fuse Stage A forced chain + Stage C1 opening `"`
+;; into ONE contiguous BPE encode whenever no verified `tail-ctx` precedes Stage C1.
+(def (open-span-contiguous-chain-encode?
+       (is-str? : :boolean)
+       (has-tail-ctx? : :boolean)
+       (chain-len : :fixnum)) => :boolean
+  (and is-str? (not has-tail-ctx?) (fx> chain-len 0)))
 
 ;; ============================================================================
 ;; 2. Open-Recursion POO Typed Structured IR Prototypes (ZERO `cond` Switches!)
@@ -736,6 +780,10 @@
       (open-span-opening-quote-retained? := open-span-opening-quote-retained?)
       (kv-synth-prefix-invariant-field-admissible? := kv-synth-prefix-invariant-field-admissible?)
       (soft-shadow-bypass-dflash-admissible? := soft-shadow-bypass-dflash-admissible?)
+      (structural-phase-cert-rank := structural-phase-cert-rank)
+      (open-span-merged-tail-admissible? := open-span-merged-tail-admissible?)
+      (open-span-merged-rewind-target-pos := open-span-merged-rewind-target-pos)
+      (open-span-contiguous-chain-encode? := open-span-contiguous-chain-encode?)
       (create-streaming-ast-drafter := create-streaming-ast-drafter)
       (streaming-ast-observe-token! := streaming-ast-drafter-observe-token!)
       (streaming-ast-admissible? := streaming-ast-draft-admissible?)
