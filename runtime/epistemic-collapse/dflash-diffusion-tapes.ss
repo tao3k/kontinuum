@@ -121,7 +121,13 @@
               (when (fx= e.ctx-len 0) (set! e.base-pos (fxmax 0 (fx- kvp tot))))
               (let lp ((off 0))
                 (if (fx>= off tot)
-                  (begin (set! e.tap-valid? #t) (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1)) #t)
+                  (begin
+                    (unless acc-nodes
+                      (set! e.pending-prefill-rows 0)
+                      (set! e.pending-prefill-end-pos -1))
+                    (set! e.tap-valid? #t)
+                    (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
+                    #t)
                   (let* ((g  (fxmin +dflash-ground-chunk-rows+ (fx- tot off)))
                          (ci (%dflash-pack-ground-chunk! e tape 0 acc-nodes off g row-start e.ctx-len))
                          (tk (gpu-prog-submit-tape! e.prog tape ci)))

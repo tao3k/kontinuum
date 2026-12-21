@@ -95,7 +95,13 @@
         (check (oopp-post-chunk-sync-required? #t 2048 1024 3919 flat-w) => #t)
         ;; Fixed OOPP window 256 keeps Chunk 2 async while grounding final tail Chunk 3!
         (check (oopp-post-chunk-sync-required? #t 2048 1024 3919 oopp-w) => #f)
-        (check (oopp-post-chunk-sync-required? #t 3072 847  3919 oopp-w) => #t)))
+        (check (oopp-post-chunk-sync-required? #t 3072 847  3919 oopp-w) => #t)
+        ;; 8K prompt (3 interior 2048/1024 waves + 1 trailing wave): only final wave syncs!
+        (check (oopp-post-chunk-sync-required? #t 0    2048 8191 oopp-w) => #f)
+        (check (oopp-post-chunk-sync-required? #t 2048 2048 8191 oopp-w) => #f)
+        (check (oopp-post-chunk-sync-required? #t 4096 2048 8191 oopp-w) => #f)
+        (check (oopp-post-chunk-sync-required? #t 6144 1024 8191 oopp-w) => #f)
+        (check (oopp-post-chunk-sync-required? #t 7168 1023 8191 oopp-w) => #t)))
 
     (test-case "CE-SW-6: live current-wave-actor-scheduler yields cleanly outside commit barrier and stays sync inside"
       (let* ((sched (create-kont-actor-scheduler 'ce-sw-6-prompt))
