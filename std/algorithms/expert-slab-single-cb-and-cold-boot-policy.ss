@@ -57,6 +57,7 @@
   slab-pool-allow-lmhead-pruner?
   slab-pool-synced-pruner-admissible?
   lmhead-pruner-bounded-ovf-cap
+  lmhead-pruner-fused-batch-admissible?
   slab-pool-allow-full-file-willneed?
   kmsl-fast-proxy-use-disk-cache?
   natural-fork-prompt-might-enumerate?
@@ -429,6 +430,29 @@
     0))
 
 ;; Disable blind whole-file `MADV_WILLNEED` when `pre-wired-expert-slab-driver` is active (R10).
+;; Pure Lean-bound 1-CB Fused Multi-Batch `ExactBitplaneLmHeadPruner` Admission
+;; (`OverRamShannonDemandAbsorptionAndMultiBatchPrunerLaw.lean` `OS-3`):
+;;   - `B = 1`: admissible on `Q6_K` whenever `¬hard-esc? ∧ ¬shortlist-active? ∧ pruner-roi-ok? ∧ b1-cert-ok?`.
+;;   - `2 <= B <= 4`: admissible on `Q6_K` strictly under `BoundedKl` (`is-bounded-kl? = #t`),
+;;     using the register-resident `m4` kernel (`-0.59..-1.64 ms`, `0-ULP` exact parity).
+;;   - `B >= 5`: unconditionally rejected (`m8`/`m16` register spill & overflow counterexample).
+(def (lmhead-pruner-fused-batch-admissible?
+       (is-q6k? : :boolean)
+       (is-bounded-kl? : :boolean)
+       (b1-cert-ok? : :boolean)
+       (hard-esc? : :boolean)
+       (shortlist-active? : :boolean)
+       (pruner-roi-ok? : :boolean)
+       (B : :fixnum)) => :boolean
+  (and is-q6k?
+       (not hard-esc?)
+       (not shortlist-active?)
+       pruner-roi-ok?
+       (fx>= B 1)
+       (fx<= B 4)
+       (or (and (fx= B 1) b1-cert-ok?)
+           (and (fx>= B 2) is-bounded-kl?))))
+
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))
 

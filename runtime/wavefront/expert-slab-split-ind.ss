@@ -674,7 +674,7 @@
                 (blk-sz  (if full? m (ect-moe-mode-b-adaptive-span cap E (expert-slab-split-ind-table-roi-score t) m)))
                 (raw-mm  (ics-bkl-mode-b-max-layer-misses m cap E fl-eff (wave-gov-single-cb-max-layer-misses m cap E)))
                 (max-mm  (ect-moe-split-ind-max-layer-misses m raw-mm))
-                (tb      (and (fx= B 1) (current-fused-lmhead-tail-tape)))
+                (tb      (and (fx>= B 1) (fx<= B 4) (current-fused-lmhead-tail-tape)))
                 (tpair   (and (vector? tb) (not (vector-ref tb 2)) (cons (vector-ref tb 0) (vector-ref tb 1))))
                 (blocks
                   (let blp ((s 0) (lo op-start) (acc '()))

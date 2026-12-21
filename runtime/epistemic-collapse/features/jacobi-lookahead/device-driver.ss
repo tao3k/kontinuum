@@ -23,6 +23,8 @@
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  current-fused-prefill-spine-row)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 lmhead-pruner-fused-batch-admissible?)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -829,14 +831,25 @@
              (t0        (%now-us))
              (tm0       (if tenc (graph-tape-encoder-cache-misses tenc) 0))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
-             ;; Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission:
-             ;; preserved across the entire Answer phase and `--no-thinking` turns whenever `not hard-esc?`.
-             (prn-elig? (and (not hard-esc?) d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
-                             (%prog-b1-pruner-cert-admissible? prog)
-                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+             ;; Warm-Probe ROI-gated `ExactBitplaneLmHeadPruner.` admission (`OS-3`):
+             ;; `B = 1` calibrates & runs via `jacobi-device-direct-b1-pruner-admitted?`;
+             ;; `2 <= B <= 4` fuses `m4` 1-CB strictly under `BoundedKl` once ROI-verified (`state >= 3, ok = #t`).
+             ;; `B >= 5` is unconditionally rejected (`m8` spill/overflow guard).
+             (prn-q6k?  (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt)
                              (exact-lmhead-pruner-should-use? d.pruner-opt)))
-             (use-prn?  (jacobi-device-direct-b1-pruner-admitted?
-                          prn-elig? d.pruner-roi-state d.pruner-roi-ok?)))
+             (sl-act?   (fx>= (graph-tape-encoder-shortlist-buf-id tenc) 0))
+             (b1-cert?  (%prog-b1-pruner-cert-admissible? prog))
+             (pdrv-cur  (pre-wired-expert-slab-driver-for-prog prog))
+             (bkl-cur?  (and pdrv-cur (eq? (pre-wired-expert-slab-driver-cert-kind pdrv-cur) 'bounded-kl)))
+             (prn-elig? (and (not hard-esc?) prn-q6k? (fx= tot 1) b1-cert? (not sl-act?)))
+             (use-prn?  (if (fx= tot 1)
+                          (jacobi-device-direct-b1-pruner-admitted?
+                            prn-elig? d.pruner-roi-state d.pruner-roi-ok?)
+                          (lmhead-pruner-fused-batch-admissible?
+                            (and prn-q6k? #t) (and bkl-cur? #t) b1-cert?
+                            (and hard-esc? #t) sl-act?
+                            (and (fx>= d.pruner-roi-state 3) d.pruner-roi-ok?)
+                            tot))))
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)
@@ -1021,6 +1034,8 @@
                                (set! d.pruner-roi-state 3))
                               (use-prn?
                                (exact-lmhead-pruner-record-outcome! d.pruner-opt))))))
+                      (when (and (fx> eff-n 1) use-prn?)
+                        (exact-lmhead-pruner-record-outcome! d.pruner-opt))
                       ;; 1. Harvest exact committed token trajectory into rolling bigram pool!
                       (let ((root-t (s32vector-ref (emmu-kv-tree-state-eff-tokens st) 0)))
                         (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-t))

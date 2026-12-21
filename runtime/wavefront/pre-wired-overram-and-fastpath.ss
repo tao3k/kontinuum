@@ -20,6 +20,8 @@
                  host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability
                  host-console-error-port)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
+                 bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
                  WavefrontFastPathOverRamPolicy.
                  current-wavefront-strict-fastpath?
@@ -45,6 +47,7 @@
 (export
   (struct-out pre-wired-fastpath-overram-ctx)
   pre-wired-finalize-fastpath-and-overram!
+  overram-prefill-bulk-row-has-deficit?
   pre-wired-overram-prefill-compact!
   pre-wired-fastpath-overram-close!
   pre-wired-fastpath-overram-stats)
@@ -212,8 +215,20 @@
 ;; Strictly:
 ;;   - Fails closed (`0` pruning) when `not over-ram?` OR `floor-q16 >= 65536` (`zero-ulp-exact`)!
 ;;   - Keeps spine row `sp-r` `100%` exact and ALL Tier-1 resident experts untouched.
-;;   - Ranks cold experts by batch router mass (with `+2.0 * w` Top-1 priority bonus) and caps
-;;     cold union `<= cold-cap <= stage-cap` so `nw = 1` (single micro-wave, 0 multi-wave stalls).
+;; Pure Lean-bound Shannon Demand-Only Bulk-Row Deficit Predicate
+;; (`OverRamShannonDemandAbsorptionAndMultiBatchPrunerLaw.lean` `OS-1`):
+;; A bulk prefill row `b != sp-r` needs cold-expert admission ONLY when its Tier-1
+;; resident hot experts fail `hot-cnt >= k-min` or `hot-mass >= (floor-q16/65536) * tot-mass`.
+;; Bulk rows already satisfying the `BoundedKl` rate-distortion floor contribute 0 cold demand.
+(def (overram-prefill-bulk-row-has-deficit?
+       (hot-cnt : :fixnum) (k-min : :fixnum)
+       (hot-mass : :flonum) (tot-mass : :flonum) (floor-q16 : :fixnum)) => :boolean
+  (let ((fl-f (fl/ (exact->inexact (fxmax 39322 (fxmin 65536 floor-q16))) 65536.0)))
+    (or (fx< hot-cnt k-min)
+        (fl< hot-mass (fl* fl-f tot-mass)))))
+
+;;   - Ranks cold experts ONLY from Shannon-deficit bulk rows (with `+2.0 * w` Top-1 bonus)
+;;     and caps cold union `<= cold-cap <= stage-cap` so `nw = 1` (single micro-wave, 0 stalls).
 ;;   - Preserves non-empty renormalized rows (never zeros any bulk row!).
 ;; Returns `(values zw cd rp re ren? pfp)`.
 (def (pre-wired-overram-prefill-compact!
@@ -230,7 +245,8 @@
                     (:- (.@ pol over-ram-prefill-warm-cold-cap) :fixnum)
                     (:- (.@ pol over-ram-prefill-cold-boot-cap) :fixnum)
                     (:- (.@ pol over-ram-prefill-cold-boot-live-pct) :fixnum)))
-         (sp-r    (if (and (fx>= spine-row 0) (fx< spine-row B)) spine-row (fx- B 1))))
+         (sp-r    (if (and (fx>= spine-row 0) (fx< spine-row B)) spine-row (fx- B 1)))
+         (k-min   (bounded-kl-effective-k-min K floor-q16)))
     (if (not (and (wavefront-over-ram-prefill-compact-safe?
                     over? B floor-q16 ccap stage-cap #t evict-cold-mmap?)
                   (fx> K 0) (fx> E 0)
@@ -252,22 +268,35 @@
                            (fx= (u8vector-ref admit e) 0))
                   (u8vector-set! admit e 1)
                   (set! sp-used (fx+ sp-used 1)))))))
-        ;; 2. Accumulate batch router mass for cold experts across bulk rows (`+2*w` Top-1 priority).
+        ;; 2. `OS-1` Shannon Demand-Only Cold Mass Accumulation:
+        ;;    Skip bulk rows already covered by Tier-1 hot + spine-admitted experts above
+        ;;    `floor-q16` & `k-min` (0 wasted cold SSD reads!); accumulate demand ONLY for deficit rows.
         (do ((b 0 (fx+ b 1))) ((fx>= b B))
           (unless (fx= b sp-r)
-            (let ((base (fx* b K)) (t1-e -1) (t1-w -1.0))
+            (let ((base (fx* b K)) (tot 0.0) (hsum 0.0) (hcnt 0) (t1-e -1) (t1-w -1.0))
               (do ((k 0 (fx+ k 1))) ((fx>= k K))
                 (let ((e (u32vector-ref ids-u32 (fx+ base k)))
                       (w (f32vector-ref ws-f32 (fx+ base k))))
                   (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0))
+                    (set! tot (fl+ tot w))
                     (when (fl> w t1-w) (set! t1-w w) (set! t1-e e))
-                    (when (and (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
+                    (when (or (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
+                              (not (fx= (u8vector-ref admit e) 0)))
+                      (set! hcnt (fx+ hcnt 1))
+                      (set! hsum (fl+ hsum w))))))
+              (when (and (fl> tot 0.0)
+                         (overram-prefill-bulk-row-has-deficit? hcnt k-min hsum tot floor-q16))
+                (do ((k 0 (fx+ k 1))) ((fx>= k K))
+                  (let ((e (u32vector-ref ids-u32 (fx+ base k)))
+                        (w (f32vector-ref ws-f32 (fx+ base k))))
+                    (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w 0.0)
+                               (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
                                (fx= (u8vector-ref admit e) 0))
-                      (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w))))))
-              (when (and (fx>= t1-e 0)
-                         (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
-                         (fx= (u8vector-ref admit t1-e) 0))
-                (f32vector-set! cmass t1-e (fl+ (f32vector-ref cmass t1-e) (fl* 2.0 t1-w)))))))
+                      (f32vector-set! cmass e (fl+ (f32vector-ref cmass e) w)))))
+                (when (and (fx>= t1-e 0)
+                           (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                           (fx= (u8vector-ref admit t1-e) 0))
+                  (f32vector-set! cmass t1-e (fl+ (f32vector-ref cmass t1-e) (fl* 2.0 t1-w))))))))
         ;; 3. Greedily admit top `(ccap - sp-used)` cold experts by descending mass (`nw = 1` bound!).
         (let ((rem (fxmax 0 (fx- ccap sp-used))))
           (let glp ((picked 0))

@@ -1,0 +1,49 @@
+{
+  "catalog": "overram-shannon-demand-absorption-and-multibatch-pruner-attack",
+  "law_module": "Kontinuum.ShannonEntropyBpat.OverRamShannonDemandAbsorptionAndMultiBatchPrunerLaw",
+  "quint_module": "overram_shannon_demand_absorption_and_multibatch_pruner_spec",
+  "attacks": [
+    {
+      "id": "OS-ATK-1",
+      "law": "OS-1",
+      "title": "Syntactic Roofline blind fixed-ccap prefill over-staging when bulk rows are already Shannon-sufficient",
+      "scenario": "Warm Tier-1 covers 100% of bulk rows above floor_q16 (deficit_rows=0, sp_cold=2), while blind Roofline copies 32 cold experts/layer (30 wasted SSD copies).",
+      "expected_guard": "overram-prefill-bulk-row-has-deficit? returns #f on sufficient bulk rows; shannonDemandColdAdmitted(2, 0, 32) == 2 < 32."
+    },
+    {
+      "id": "OS-ATK-2",
+      "law": "OS-1",
+      "title": "Prefill demand-only compaction must never prune the 0-ULP exact spine row",
+      "scenario": "Spine row sp_r has cold experts and bulk rows have zero deficit.",
+      "expected_guard": "Spine row cold experts are unconditionally admitted prior to bulk deficit scan; spine remains 100% exact and admitted <= ccap <= stage_cap."
+    },
+    {
+      "id": "OS-ATK-3",
+      "law": "OS-2",
+      "title": "Over-RAM prefill bind-burst must never exceed certified cap - reserve or base_cap=16",
+      "scenario": "Prefill wave runs when live_n is near or equal to cap - reserve (e.g. live_n = 107, cap = 111, reserve = 4).",
+      "expected_guard": "ect-moe-prefill-active-free-fill-ok? returns #f when live_n >= cap - reserve or layer_fills >= 16; single-cold-evicts == 0 and ΔSwapouts == 0."
+    },
+    {
+      "id": "OS-ATK-4",
+      "law": "OS-2",
+      "title": "Uncapped Over-RAM 48/layer synchronous MTLBuffer bind burst triggers XNU swapouts",
+      "scenario": "40-layer split-GU model binding 48 experts/layer synchronously (5,760 MTLBuffer binds) on a 39-token prompt triggers 5,008 swapouts.",
+      "expected_guard": "Bounded over-ram-prefill-handoff-max-per-layer = 16 caps binds at 1,920 (3x lower burst), preserving ΔSwapouts = 0."
+    },
+    {
+      "id": "OS-ATK-5",
+      "law": "OS-3",
+      "title": "ExactBitplaneLmHeadPruner m8 register spill and token mismatch at B=6 and B=8",
+      "scenario": "Speculative verify wave width B=6 or B=8 on Q6_K V=262144 attempts to fuse ExactBitplaneLmHeadPruner.",
+      "expected_guard": "lmhead-pruner-fused-batch-admissible? strictly returns #f for B >= 5, keeping B=6..8 on mg_lmhead_pk_v8_f16_q6_k_bk128."
+    },
+    {
+      "id": "OS-ATK-6",
+      "law": "OS-3",
+      "title": "Multi-batch ExactBitplaneLmHeadPruner must fail closed under ZeroUlpExact, hard-escape, or active shortlist",
+      "scenario": "B=3 or B=4 wave runs with ZeroUlpExact cert, hard-escape active, or closed-set shortlist active.",
+      "expected_guard": "lmhead-pruner-fused-batch-admissible? returns #f whenever (B >= 2 and not BoundedKl) or hard-escape or shortlist-active."
+    }
+  ]
+}
