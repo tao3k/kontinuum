@@ -41,6 +41,8 @@
                  dflash-shortlist-prewarm-admissible?
                  focal-facts-async-defer-admissible?
                  dflash-engine-stats)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 std-decoding-postwave-entropy-poll-required?)
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
         "types.ss"
         "engine.ss"
@@ -133,6 +135,8 @@
       (pb-epistemic-ctx := epistemic-wave-session-epistemic-ctx-opt)
       (pb-entropy-gov := epistemic-wave-session-entropy-gov)
       (pb-attach-dflash! := pb-session-attach-dflash!)
+      (pb-attach-entropy-sync! := pb-session-attach-entropy-sync!)
+      (postwave-entropy-poll-required? := std-decoding-postwave-entropy-poll-required?)
       (pb-set-escape-directive! :=
         (lambda (ws ban-toks (ttl 1) (force-tok -1) (delta 14.0))
           (jacobi-device-set-escape-directive! (epistemic-wave-session-jdrv ws) ban-toks ttl force-tok delta)))

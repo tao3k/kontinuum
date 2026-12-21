@@ -39,6 +39,11 @@
           cert-relax-h-admit?:     impl.std-decoding-cert-relax-h-admissible?
           b1-t1-cal-mode:          impl.std-decoding-b1-t1-calibration-mode
           inram-coal-init-tau:     impl.std-decoding-inram-coal-init-tau-milli
+          precommit-entropy-sync?: impl.std-decoding-precommit-entropy-sync-dispatch
+          postwave-entropy-poll?:  impl.std-decoding-postwave-entropy-poll-required?
+          silicon-h-ewma-mbits:    impl.std-decoding-silicon-entropy-ewma-next-mbits
+          robust-t1-obs-us:        impl.std-decoding-robust-t1-obs-us
+          next-t1-us-ewma:         impl.std-decoding-next-t1-us-ewma
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width

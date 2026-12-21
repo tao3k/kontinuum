@@ -20,6 +20,8 @@
         (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 std-decoding-precommit-entropy-sync-dispatch)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -90,7 +92,7 @@
   pb-session-seed-tokens! pb-session-seed-tokens-async!
   pb-session-await-seed! pb-session-seed-sig-matches?
   pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-attach-streaming-ast! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-streaming-ast! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-attach-entropy-sync! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   b1-isolated-wave-us
   EpistemicWaveDriver.)
@@ -361,7 +363,13 @@
    ;; Shortlist `B=1` calibration latch (`MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
    ;; snaps `t1-ms-ewma` cleanly on the first warm shortlist `B=1` observation and guards
    ;; against subsequent transient full-vocab `ZeroUlpExact` `B=1` inflation.
-   (sl-t1-calibrated? : :boolean))
+   (sl-t1-calibrated? : :boolean)
+   ;; Zero-Lag Pre-Commit Silicon Entropy Sync callback (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`)
+   ;; plus pre-allocated zero-alloc `B=1` scratch buffers for `gpu-prog-run-step!`.
+   (entropy-sync-fn : :t)
+   (b1-tok1-buf : :s32vector)
+   (b1-out1-buf : :s32vector)
+   (b1-st4-buf : :u32vector))
   transparent: #t final: #t)
 
 (def (create-epistemic-wave-session (jdrv : jacobi-device-driver)
@@ -405,7 +413,8 @@
       #f
       0 #f
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-      #f)))
+      #f
+      #f (make-s32vector 1 0) (make-s32vector 1 -1) (make-u32vector 4 0))))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)
@@ -431,6 +440,10 @@
 (def (pb-session-attach-epistemic-context! (sess : epistemic-wave-session) ec-opt) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.epistemic-ctx-opt (and (epistemic-context-wave-bridge? ec-opt) ec-opt))) (void))
+
+(def (pb-session-attach-entropy-sync! (sess : epistemic-wave-session) fn-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.entropy-sync-fn (and (procedure? fn-opt) fn-opt))) (void))
 
 (def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -1314,9 +1327,9 @@
                                       (let ((df (:- s.dflash-opt dflash-block-engine)))
                                         (dynamic-wind
                                           (lambda () (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df)))
-                                          (lambda () (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 #f))
+                                          (lambda () (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 #f s.b1-tok1-buf s.b1-out1-buf s.b1-st4-buf))
                                           (lambda () (graph-tape-clear-shortlist! tenc))))
-                                      (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 b1-prn)))
+                                      (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 b1-prn s.b1-tok1-buf s.b1-out1-buf s.b1-st4-buf)))
                             (t-b1-1 (%now-us)))
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
@@ -1330,6 +1343,12 @@
                              (set! s.sl-t1-calibrated? #t))
                            (unless df-sl?
                              (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?))
+                           ;; Zero-Lag Pre-Commit Silicon Entropy Sync (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`):
+                           ;; strictly AFTER `[t-b1-0 .. t-b1-1]` (uncontaminated `t1`) and strictly BEFORE
+                           ;; `%pb-finish-b1-step!` -> `dflash-engine-commit-wave!` so calm `B=1` recovery
+                           ;; launches overlapped prefetch on the exact same wave.
+                           (when (std-decoding-precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) #t)
+                             (s.entropy-sync-fn 1))
                            (%pb-finish-b1-step! s cur-tok out-accepted
                                                 (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us cal-m)
                            (maybe-wake-overram-midturn-canary! prog s d slot)
@@ -1420,6 +1439,12 @@
                                   (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? s.sx-roi-gate))
                                     (jacobi-device-mtp-sync-overram-infeasible!
                                       d (speculative-roi-gate-skip-rem s.sx-roi-gate)))))
+                              ;; Zero-Lag Pre-Commit Silicon Entropy Sync (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`):
+                              ;; runs immediately after GPU verify wait (`2 us` UMA read) and strictly BEFORE
+                              ;; `dflash-engine-commit-wave!` so high-surprisal spikes suppress stale-entropy
+                              ;; prefetch launches with zero lag while preserving `PO-3a` GPU-first commit order.
+                              (when (std-decoding-precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) (fx> n-acc 0))
+                                (s.entropy-sync-fn n-acc))
                               ;; `PO-3a` (`gpuFirstCommitOrderValid`):
                               ;; Strictly enforce `roi-observe < dflash-commit < host-record-emitted`!
                               ;; Launches the GPU fused ground+prefetch CB BEFORE CPU `%pb-record-emitted!`

@@ -24,7 +24,11 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         (only-in :clan/poo/type define-type Or Exactly)
-        :tao3k/kontinuum/std/contracts/objects)
+        :tao3k/kontinuum/std/contracts/objects
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 std-decoding-silicon-entropy-ewma-next-mbits
+                 std-decoding-robust-t1-obs-us
+                 std-decoding-next-t1-us-ewma))
 
 (export
   +entropy-tier0-max-bits+
@@ -333,12 +337,13 @@
     (if has-moe? 3.85 3.29)
     0 0 0.0 0.0 0.0 0.0 0 0 0 0 0 0 #f 0.0 0 0))
 
-;; Pure Lean-bound zero-hardcode first-observation `t1-ms-ewma` calibration
-;; (`entropyGovernorNextT1MsEwma`):
-;;   - `obs-count == 0`: snap `100%` to the first live warm silicon `B=1` timing,
-;;     eliminating hardcoded prior lock-in across arbitrary hardware & models.
-;;   - `obs-count == 1`: fast `0.50 / 0.50` steady-state settle (ignoring `> 3x` spikes).
-;;   - `obs-count >= 2`: smooth `0.80 / 0.20` tracking (ignoring `> 3x` spikes).
+;; Pure Lean-bound zero-hardcode jitter-robust `t1-ms-ewma` calibration
+;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 14-19):
+;;   - `obs-count == 0`: snap `100%` to the first live warm silicon `B=1` timing.
+;;   - `w > 3.0 * p`: hard-reject `> 3x` thermal/OS spike.
+;;   - `obs-count >= 1`, `w <= 3.0 * p`: clamp transient `[1.5x..3x]` swap stutters to
+;;     `[0.65 * p, 1.50 * p]` before `0.50/0.50` (`obs == 1`) or `0.80/0.20` (`obs >= 2`),
+;;     preventing single-wave swap jitter from collapsing `tau(B=4/8)`.
 (def (entropy-governor-next-t1-ms-ewma
        (prev-t1 : :flonum)
        (wms : :flonum)
@@ -348,8 +353,13 @@
     (cond
       ((fx<= obs-count 0) w)
       ((fl> w (fl* 3.0 p)) p)
-      ((fx= obs-count 1) (fl+ (fl* 0.50 p) (fl* 0.50 w)))
-      (else (fl+ (fl* 0.80 p) (fl* 0.20 w))))))
+      (else
+       (let* ((lo (flmax 0.5 (fl* 0.65 p)))
+              (hi (fl* 1.50 p))
+              (cw (flmin hi (flmax lo w))))
+         (if (fx= obs-count 1)
+           (fl+ (fl* 0.50 p) (fl* 0.50 cw))
+           (fl+ (fl* 0.80 p) (fl* 0.20 cw))))))))
 
 (def (entropy-governor-calibrate-t1! (gov : entropy-tree-governor) (wms : :flonum)) => :void
   (when (and (flfinite? wms) (fl> wms 0.5))
@@ -463,19 +473,25 @@
               best-b root-h-bits tier best-el best-c best-g (fl/ best-c best-el) best-ok?)))))))
 
 ;; Feed fresh live silicon Shannon entropy (from `LogitEntropySensor.` or
-;; `ExactBitplaneLmHeadPruner.` exact margin) with asymmetric fail-closed EWMA:
+;; `ExactBitplaneLmHeadPruner.` exact margin) with calm-accelerated asymmetric
+;; fail-closed EWMA (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 7-13):
 ;;   - Non-finite or `< 0.0` fails closed to `16.0 bits`.
 ;;   - High surprisal (`> 3.50 bits`) snaps upward in `0` waves.
-;;   - Calm waves decay smoothly (`0.75 * old + 0.25 * h`) to prevent jitter.
+;;   - Tier-1 calm (`<= 1.00 bits`) decays at half-life (`0.50 * old + 0.50 * h`) so
+;;     punctuated 1-token surprisal spikes recover within 2 calm waves instead of 5.
+;;   - Tier-2 prose (`1.00 < h <= 3.50 bits`) smooths at (`0.75 * old + 0.25 * h`).
 (def (entropy-governor-observe-silicon-entropy!
        (gov : entropy-tree-governor)
        (h-bits : :flonum)) => :flonum
   (using (g gov :- entropy-tree-governor)
-    (let* ((eff-h (if (or (not (flfinite? h-bits)) (fl< h-bits 0.0)) 16.0 h-bits))
-           (next  (cond
-                    ((not g.live-h-valid?) eff-h)
-                    ((fl> eff-h +entropy-tier2-max-bits+) (flmax g.live-h-ewma eff-h))
-                    (else (fl+ (fl* 0.75 g.live-h-ewma) (fl* 0.25 eff-h))))))
+    (let* ((valid? (and (flfinite? h-bits) (fl>= h-bits 0.0)))
+           (eff-h  (if valid? h-bits 16.0))
+           (next   (cond
+                     ((not valid?) 16.0)
+                     ((not g.live-h-valid?) eff-h)
+                     ((fl> eff-h +entropy-tier2-max-bits+) (flmax g.live-h-ewma eff-h))
+                     ((fl<= eff-h +entropy-tier1-max-bits+) (fl+ (fl* 0.50 g.live-h-ewma) (fl* 0.50 eff-h)))
+                     (else (fl+ (fl* 0.75 g.live-h-ewma) (fl* 0.25 eff-h))))))
       (set! g.live-h-valid? #t)
       (set! g.live-h-ewma next)
       next)))

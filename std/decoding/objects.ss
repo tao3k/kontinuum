@@ -39,6 +39,11 @@
   std-decoding-cert-relax-h-admissible?
   std-decoding-b1-t1-calibration-mode
   std-decoding-inram-coal-init-tau-milli
+  std-decoding-precommit-entropy-sync-dispatch
+  std-decoding-postwave-entropy-poll-required?
+  std-decoding-silicon-entropy-ewma-next-mbits
+  std-decoding-robust-t1-obs-us
+  std-decoding-next-t1-us-ewma
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -276,6 +281,64 @@
       ((fx<= width-bucket 8)  (cond ((fx= lane 0) 1650) ((fx= lane 1) 1900) (else 2200)))
       (else                   (cond ((fx= lane 0) 3400) ((fx= lane 1) 3650) (else 3950))))))
 
+;; Pure Lean-bound Zero-Lag Pre-Commit Silicon Entropy Sync & Exactly-Once Poll
+;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 1-6):
+;; ensures silicon entropy updates `live-h-ewma` and `cert-bridge` immediately after
+;; GPU verify wait and strictly before `dflash-engine-commit-wave!` without double polling.
+(def (std-decoding-precommit-entropy-sync-dispatch
+       (has-sync-cb? : :boolean) (wave-executed? : :boolean)) => :boolean
+  (and has-sync-cb? wave-executed?))
+
+(def (std-decoding-postwave-entropy-poll-required?
+       (polled-precommit? : :boolean)) => :boolean
+  (not polled-precommit?))
+
+;; Pure Lean-bound Calm-Accelerated Asymmetric Silicon Entropy EWMA (millibits)
+;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 7-13):
+;; - invalid/negative fails closed to `16000 mbits` (`16.0 bits`)
+;; - first valid observation seeds directly
+;; - high surprisal (`> 3500 mbits`) snaps upward in `0` waves (`max(prev, h)`)
+;; - Tier-1 calm (`<= 1000 mbits`) decays at half-life `(prev + h) / 2` (2-wave recovery)
+;; - Tier-2 prose (`1000 < h <= 3500`) smooths at `(3 * prev + h) / 4`.
+(def (std-decoding-silicon-entropy-ewma-next-mbits
+       (prev-valid? : :boolean) (sample-valid? : :boolean)
+       (prev-mbits : :fixnum) (h-mbits : :fixnum)) => :fixnum
+  (cond
+    ((or (not sample-valid?) (fx< h-mbits 0)) 16000)
+    ((not prev-valid?) h-mbits)
+    ((fx> h-mbits 3500) (fxmax prev-mbits h-mbits))
+    ((fx<= h-mbits 1000) (fxquotient (fx+ prev-mbits h-mbits) 2))
+    (else (fxquotient (fx+ (fx* 3 prev-mbits) h-mbits) 4))))
+
+;; Pure Lean-bound Jitter-Robust `B=1` `t1` Observation Filter & EWMA (microseconds)
+;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 14-19):
+;; preserves exact first-wave zero-hardcode seed (`obs == 0`) and `>3x` hard spike rejection
+;; while clamping `1.5x..3x` transient swap/OS stutters to `[65%, 150%]` of `prev-us`.
+(def (std-decoding-robust-t1-obs-us
+       (prev-us : :fixnum) (raw-us : :fixnum) (obs-count : :fixnum)) => :fixnum
+  (let ((p (fxmax 500 prev-us))
+        (w (fxmax 500 raw-us)))
+    (cond
+      ((fx<= obs-count 0) w)
+      ((fx> w (fx* 3 p)) p)
+      (else
+       (let ((lo (fxmax 500 (fxquotient (fx* p 65) 100)))
+             (hi (fxquotient (fx* p 150) 100)))
+         (fxmin hi (fxmax lo w)))))))
+
+(def (std-decoding-next-t1-us-ewma
+       (prev-us : :fixnum) (raw-us : :fixnum) (obs-count : :fixnum)) => :fixnum
+  (let ((p (fxmax 500 prev-us))
+        (w (fxmax 500 raw-us)))
+    (cond
+      ((fx<= obs-count 0) w)
+      ((fx> w (fx* 3 p)) p)
+      (else
+       (let ((cw (std-decoding-robust-t1-obs-us p w obs-count)))
+         (if (fx= obs-count 1)
+           (fxquotient (fx+ p cw) 2)
+           (fxquotient (fx+ (fx* 4 p) cw) 5)))))))
+
 ;; Pure integer basis-point ratio (`ratioBps` in Lean 4).
 (def (decoding-ratio-bps (num : :fixnum) (den : :fixnum)) => :fixnum
   (if (fx<= den 0)
@@ -338,7 +401,10 @@
   roi-observe-admit?: std-decoding-roi-observe-admissible?
   mi-union-cap-pct:  std-decoding-mi-preserving-union-cap-pct
   cert-relax-dwell:  std-decoding-cert-relax-dwell-threshold
-  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode)
+  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
+  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch
+  entropy-ewma-next: std-decoding-silicon-entropy-ewma-next-mbits
+  robust-t1-us:      std-decoding-robust-t1-obs-us)
 
 (.def (DflashDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'dflash
@@ -356,7 +422,8 @@
   roi-observe-admit?: std-decoding-roi-observe-admissible?
   horizon-saturated?: std-decoding-horizon-saturated?
   b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
-  inram-tau-milli:   std-decoding-inram-coal-init-tau-milli)
+  inram-tau-milli:   std-decoding-inram-coal-init-tau-milli
+  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3

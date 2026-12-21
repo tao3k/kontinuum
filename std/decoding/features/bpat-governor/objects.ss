@@ -21,6 +21,11 @@
   (std-decoding-cert-relax-dwell-threshold := std-decoding-cert-relax-dwell-threshold)
   (std-decoding-cert-relax-h-admissible? := std-decoding-cert-relax-h-admissible?)
   (std-decoding-b1-t1-calibration-mode := std-decoding-b1-t1-calibration-mode)
+  (std-decoding-precommit-entropy-sync-dispatch := std-decoding-precommit-entropy-sync-dispatch)
+  (std-decoding-postwave-entropy-poll-required? := std-decoding-postwave-entropy-poll-required?)
+  (std-decoding-silicon-entropy-ewma-next-mbits := std-decoding-silicon-entropy-ewma-next-mbits)
+  (std-decoding-robust-t1-obs-us := std-decoding-robust-t1-obs-us)
+  (std-decoding-next-t1-us-ewma := std-decoding-next-t1-us-ewma)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))

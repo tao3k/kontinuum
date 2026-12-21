@@ -727,6 +727,33 @@
          (t0    (%now-ms))
          (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0) (sp-regs '())
          (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
+         (wave-entropy-polled? #f)
+         (postwave-poll-req? (.@ jl postwave-entropy-poll-required?))
+         (poll-silicon-entropy!
+           (lambda ((rows-n : :fixnum))
+             (set! wave-entropy-polled? #t)
+             (let ((tp0 (%now-ms)))
+               (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
+                 (let-values (((fresh? _mx sh mm)
+                               (if (logit-entropy-sensor? sens)
+                                 (logit-entropy-sensor-poll-wave! sens rows-n)
+                                 (values #f 0.0 0.0 0.0))))
+                   (if fresh?
+                     (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
+                           (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
+                       (when egov (entropy-governor-observe-silicon-entropy! egov sh))
+                       (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
+                     (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
+                       (if pf?
+                         (begin
+                           (set! last-prn-nonce pnonce)
+                           (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
+                                 (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
+                             (when egov (entropy-governor-observe-silicon-entropy! egov ph))
+                             (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
+                         (when (and (logit-entropy-sensor? sens) cb)
+                           (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))))
+               (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))))
          (log-decode-timing!
            (lambda (em wv)
              (let* ((tot (flmax 0.01 (fl- (%now-ms) t0)))
@@ -792,6 +819,12 @@
       (when (pair? hist-ids) ((.@ jl dflash-refresh-frspec!) df hist-ids))
       ;; Ground any remaining prompt tail (`min(gap, last-tap-rows)`) in ONE CB.
       ((.@ jl dflash-sync-prefill-context!) df))
+    (dynamic-wind
+      (lambda ()
+        ((.@ jl pb-attach-entropy-sync!) ws
+          (lambda (n-acc)
+            (poll-silicon-entropy! (poll-rows-fn n-acc n-acc)))))
+      (lambda ()
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
@@ -821,6 +854,7 @@
             (when bslv (bf-enter! bslv))
             (let ((tw0 (%now-ms))
                   (eb0 (if df-ok? (df-eblk-fn df) 0)))
+            (set! wave-entropy-polled? #f)
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
               (let ((tw1 (%now-ms))
                     (eb1 (if df-ok? (df-eblk-fn df) 0)))
@@ -873,34 +907,10 @@
                             (flush-wave!)
                             (let ((tp0 (%now-ms)))
                               (set! emit-ms (fl+ emit-ms (flmax 0.0 (fl- tp0 ts1))))
-                              ;; Closed-loop committed-span dual-sensor silicon entropy polling:
-                              ;; 1. Prefers fresh `LogitEntropySensor.` (`op 20` ran).
-                              ;; 2. Falls back to monotonic `ExactBitplaneLmHeadPruner.` `4 B` exact margin
-                              ;;    on pruned `B = 1` waves where `op 20` is skipped (eliminating 98% false
-                              ;;    `ZeroUlpExact` snaps and frozen `gov ewma`!).
-                              ;; 3. Fails closed (`#f`) strictly when neither monotonic wave nonce advanced.
-                              (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
-                                (let-values (((fresh? _mx sh mm)
-                                              (if (logit-entropy-sensor? sens)
-                                                (logit-entropy-sensor-poll-wave!
-                                                  sens (poll-rows-fn eff-n n-acc))
-                                                (values #f 0.0 0.0 0.0))))
-                                  (if fresh?
-                                    (let ((hm (silicon-entropy-sanitize-mbits (flfinite? sh) (inexact->exact (round (fl* sh 1000.0)))))
-                                          (mg (if (and (flfinite? mm) (fl>= mm 0.0)) (inexact->exact (round (fl* mm 1000.0))) 0)))
-                                      (when egov (entropy-governor-observe-silicon-entropy! egov sh))
-                                      (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg)))
-                                    (let-values (((pf? ph pm pnonce) (pb-poll-prn! ws last-prn-nonce)))
-                                      (if pf?
-                                        (begin
-                                          (set! last-prn-nonce pnonce)
-                                          (let ((hm (silicon-entropy-sanitize-mbits (flfinite? ph) (inexact->exact (round (fl* ph 1000.0)))))
-                                                (mg (if (and (flfinite? pm) (fl>= pm 0.0)) (inexact->exact (round (fl* pm 1000.0))) 0)))
-                                            (when egov (entropy-governor-observe-silicon-entropy! egov ph))
-                                            (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
-                                        (when (and (logit-entropy-sensor? sens) cb)
-                                          (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))))
-                              (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))
+                              ;; Fallback post-wave entropy poll strictly iff pre-commit sync did not run
+                              ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`: exactly-once invariant).
+                              (when (postwave-poll-req? wave-entropy-polled?)
+                                (poll-silicon-entropy! (poll-rows-fn eff-n n-acc))))
                           (when stab
                             (ds-adv-egress! stab em))
                           (if stop-by-stability?
@@ -999,4 +1009,6 @@
                                   (log-decode-timing! (fx+ em 1) (fx+ waves 1))
                                   (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
                                           (flmax 0.01 (fl- (%now-ms) t0))))
-                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))))))
+                                (scan (fx+ i 1) (fx+ em 1)))))))))))))))))))))
+      (lambda ()
+        ((.@ jl pb-attach-entropy-sync!) ws #f)))))
