@@ -110,13 +110,24 @@
 (def (%composable-rewriter-stack-record-fault! _e) (atomic-fxbox-fetch-add! *composable-rewriter-stack-fault-count* 1 (memory-order relaxed)) (void))
 
 ;; SB-18: Per-`tenc` auxiliary post-op tap registry (`dflash-mtap` / `dflash-taps`)
-;; preserved cleanly across every `c4-rewriter-stack-sync!` with zero double-invoke.
+;; preserved cleanly across every `c4-rewriter-stack-sync!` with strict idempotency:
+;; re-registering a tap replaces the prior tap wrapper over the saved base hook instead
+;; of infinitely nesting duplicate `(c4-post-tap ...)` wrappers.
 (def +c4-post-tap-hooks+ (make-concurrent-table 8 eq? eq?-hash))
+(def +c4-post-tap-base-hooks+ (make-concurrent-table 8 eq? eq?-hash))
 
 (def (%c4-chain-post-tap-hook! (tenc : graph-tape-encoder) tag (leaf-fn : :procedure)) => :void
-  (let* ((prev (graph-tape-encoder-post-op-hook tenc))
-         (pfn  (and prev (cdr prev)))
-         (ptag (and prev (car prev))))
+  (let* ((cur  (graph-tape-encoder-post-op-hook tenc))
+         (ctag (and cur (car cur)))
+         (base (if (and (pair? ctag) (eq? (car ctag) 'c4-post-tap))
+                 (concurrent-table-ref +c4-post-tap-base-hooks+ tenc #f)
+                 (begin
+                   (if cur
+                     (concurrent-table-set! +c4-post-tap-base-hooks+ tenc cur)
+                     (concurrent-table-delete! +c4-post-tap-base-hooks+ tenc))
+                   cur)))
+         (pfn  (and base (cdr base)))
+         (ptag (and base (car base))))
     (graph-tape-set-post-op-hook! tenc (list 'c4-post-tap tag ptag)
       (lambda (op-i op B emit-tg! mark-nd!)
         (when pfn (pfn op-i op B emit-tg! mark-nd!))
@@ -158,6 +169,7 @@
   (if prev-ps
     (graph-tape-set-pre-submit-hook! tenc (car prev-ps) (cdr prev-ps))
     (graph-tape-clear-pre-submit-hook! tenc))
+  (concurrent-table-delete! +c4-post-tap-base-hooks+ tenc)
   (if prev-po
     (graph-tape-set-post-op-hook! tenc (car prev-po) (cdr prev-po))
     (graph-tape-clear-post-op-hook! tenc))

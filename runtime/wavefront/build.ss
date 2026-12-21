@@ -99,6 +99,7 @@
         "logit-entropy-sensor"
         "mimo-bulk-suffix-prefill"
         "moe-certified-sparse-driver"
+        "oopp-graph-scanner"
         "oopp-wave-planner"
         "per-expert-sliced-driver"
         "persistent-megakernel-matcher"

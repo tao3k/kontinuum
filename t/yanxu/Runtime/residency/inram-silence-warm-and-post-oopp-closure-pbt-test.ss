@@ -22,7 +22,15 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/dflash-governance-policy
                  dflash-effective-post-chunk-window)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
-                 oopp-post-chunk-sync-required?)
+                 oopp-post-chunk-sync-required?
+                 scan-gpu-prog-oopp-meta
+                 build-wave-protected-spine-mask!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+                 new-graph-tape-encoder
+                 graph-tape-set-post-op-hook!
+                 graph-tape-encoder-post-op-hook)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-register-post-tap-hook!)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/actor-continuation-lane/lane
                  create-kont-actor-scheduler
                  actor-exec-run-actor!
@@ -138,4 +146,34 @@
                                       (atomic-fxbox-fetch-add! done2 1 (memory-order relaxed))))
                                   #f))))))))
           (check st2 => 'done)
-          (check (atomic-fxbox-ref done2 (memory-order acquire)) => 8))))))
+          (check (atomic-fxbox-ref done2 (memory-order acquire)) => 8)))
+
+    (test-case "SB-18 idempotent c4-register-post-tap-hook!: re-registering replaces tap wrapper without duplicate chaining"
+      (let* ((tenc (new-graph-tape-encoder 1 void void void void))
+             (base-calls 0)
+             (tap1-calls 0)
+             (tap2-calls 0)
+             (tap3-calls 0))
+        ;; Install a base post-op hook first (e.g., holographic router tap)
+        (graph-tape-set-post-op-hook! tenc 'base-hook
+          (lambda (_op-i _op _B _emit! _nd!) (set! base-calls (fx+ base-calls 1))))
+        ;; Register DFlash tap 3 times with distinct tags (e.g. changing tids)
+        (c4-register-post-tap-hook! tenc '(dflash-mtap 6 10 (1 6 11 17 22 27))
+          (lambda (_op-i _op _B _emit! _nd!) (set! tap1-calls (fx+ tap1-calls 1))))
+        (c4-register-post-tap-hook! tenc '(dflash-mtap 6 10 (0 5 10 16 21 26))
+          (lambda (_op-i _op _B _emit! _nd!) (set! tap2-calls (fx+ tap2-calls 1))))
+        (c4-register-post-tap-hook! tenc '(dflash-mtap 6 10 (1 6 11 17 22 27))
+          (lambda (_op-i _op _B _emit! _nd!) (set! tap3-calls (fx+ tap3-calls 1))))
+        (let ((hook (graph-tape-encoder-post-op-hook tenc)))
+          (check (car hook) => '(c4-post-tap (dflash-mtap 6 10 (1 6 11 17 22 27)) base-hook))
+          ((cdr hook) 0 '#u32() 8 void void))
+        ;; Base hook runs once, superseded taps run 0 times, latest tap runs once!
+        (check base-calls => 1)
+        (check tap1-calls => 0)
+        (check tap2-calls => 0)
+        (check tap3-calls => 1)
+        ;; Re-export parity from split `oopp-graph-scanner.ss`
+        (check (procedure? scan-gpu-prog-oopp-meta) => #t)
+        (check (procedure? build-wave-protected-spine-mask!) => #t)))))
+  )
+

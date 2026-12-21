@@ -782,21 +782,10 @@
       (let ((tk (blind-gpu-dev-submit-tape! (gpu-program-dev prog) tape nd)))
         (if (< tk 0) -2 (begin (blind-gpu-dev-wait-ticket! (gpu-program-dev prog) tk) 0))))))
 
-;; Dock authentic Tier-1 `:clan/poo/mop` `GpuProgStagingCap.` downward into `Std.Contracts`.
+;; Dock Tier-1 `:clan/poo/mop` staging & decision-head capabilities downward into `Std.Contracts`.
 (register-gpu-prog-staging-capability!
-  (make-gpu-prog-staging-capability
-    'runtime-device-program-staging
-    gpu-prog-load-library!
-    gpu-prog-register-amx-pso!))
-
-;; Dock authentic Tier-1 `:clan/poo/mop` `DecisionHeadDeviceProgramCap.` downward into `Std.Contracts`.
+  (make-gpu-prog-staging-capability 'runtime-device-program-staging gpu-prog-load-library! gpu-prog-register-amx-pso!))
 (register-decision-head-device-program-capability!
   (make-decision-head-device-program-capability
-    'runtime-blind-device-program
-    gpu-program?
-    gpu-prog-compile-pso!
-    gpu-prog-alloc-raw-buf!
-    gpu-prog-write-f32!
-    gpu-prog-submit-tape!
-    gpu-prog-wait-ticket!
-    gpu-prog-read-f32!))
+    'runtime-blind-device-program gpu-program? gpu-prog-compile-pso! gpu-prog-alloc-raw-buf!
+    gpu-prog-write-f32! gpu-prog-submit-tape! gpu-prog-wait-ticket! gpu-prog-read-f32!))

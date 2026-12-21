@@ -433,7 +433,7 @@
           (let ((lid (vector-ref tids m)))
             (when (and (fx>= lid 0) (fx< lid nL))
               (let ((pr (vector-ref lops lid))) (hash-put! op-ht (car pr) (cons m (cdr pr)))))))
-        (c4-register-post-tap-hook! tenc (list 'dflash-mtap M dst)
+        (c4-register-post-tap-hook! tenc (list 'dflash-mtap M dst (vector->list tids))
           (lambda (op-i op B emit-tg! mark-nd!)
             (let ((hit (hash-get op-ht op-i)))
               (when hit

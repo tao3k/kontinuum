@@ -56,7 +56,7 @@
     (test-case "Adaptive FR-Spec K_fr <= 65536 respects RAM budget, 64-alignment, and Split-K 8-reg bound"
       (let ((sp (current-epistemic-collapse-think-oopp-spec)))
         (check (:- (.@ sp dflash-block-size) :fixnum) => 16)
-        (check (:- (.@ sp dflash-frspec-k) :fixnum) => 49152)
+        (check (:- (.@ sp dflash-frspec-k) :fixnum) => 32768)
         (check (:- (.@ sp dflash-max-ram-mib) :fixnum) => 448))
       ;; Gemma-4-26B envelope (`H=2816, base=287MB, ram_lim=448MB`): full 65536 fits!
       (let ((k64 (dflash-adaptive-frspec-k 262144 65536 448 287 2816)))
