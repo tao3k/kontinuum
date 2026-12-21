@@ -752,7 +752,7 @@
        (pk? : :boolean) (has-sk-psos? : :boolean) (sk-buf-bytes : :fixnum)
        (N : :fixnum) (K : :fixnum) (g : :fixnum)) => :fixnum
   (if (and pk? has-sk-psos? (fx>= g 1) (fx<= g 16) (fx> N 0) (fx> K 0)
-           (fx= (fxmodulo K 64) 0) (fx<= (fxquotient (fx+ N 63) 64) 48) (fx>= (fxquotient K 64) 44))
+           (fx= (fxmodulo K 64) 0) (fx<= (fxquotient (fx+ N 63) 64) 48) (fx>= (fxquotient K 64) 32))
     (let ((base-bytes (* g (* N 4))))
       (cond ((<= (* 4 base-bytes) sk-buf-bytes) 4)
             ((<= (* 2 base-bytes) sk-buf-bytes) 2)

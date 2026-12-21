@@ -42,6 +42,10 @@
   q4gpu-arena-estimate-bytes
   q4gpu-arena-admissible-dense?
   q4gpu-arena-moe-inram-admissible?
+  q4gpu-multi3-alias-safe?
+  q4gpu-encode-post-rmsnorm-ctrl
+  q4gpu-splitk-post-rmsnorm-admissible?
+  q4gpu-rmsnorm-glu-fused-admissible?
   q4gpu-arena-create
   q4gpu-arena-free!
   q4gpu-arena-install-rewriter!
@@ -122,6 +126,37 @@
          (fx>= avail-ram-mb (fx+ est-pack-mb flr))
          (fx< swap-used-mb swm))))
 
+;; Pure Lean-matched Lever A3 (`SC-10..SC-12`, `Q4GpuMultiProjPostRmsNormAndParetoGluSafety.lean`)
+;; admissibility & bit-packing predicates.
+(def (q4gpu-multi3-alias-safe?
+       (x-in : :fixnum) (y0 : :fixnum) (y1 : :fixnum) (y2 : :fixnum) (is-3way? : :boolean)) => :boolean
+  (and (not (fx= y0 x-in)) (not (fx= y1 x-in)) (not (fx= y0 y1))
+       (or (not is-3way?)
+           (and (not (fx= y2 x-in)) (not (fx= y2 y0)) (not (fx= y2 y1))))))
+
+(def (q4gpu-encode-post-rmsnorm-ctrl (add-y? : :boolean) (has-w? : :boolean)) => :fixnum
+  (fx+ (if add-y? 1 0) (if has-w? 2 0)))
+
+(def (q4gpu-splitk-post-rmsnorm-admissible?
+       (reg? : :boolean) (B : :fixnum) (N : :fixnum) (K : :fixnum)
+       (tmp-dead? : :boolean) (x-in : :fixnum) (tmp-buf : :fixnum) (dst-buf : :fixnum)) => :boolean
+  (let* ((b-cls (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+)) (dyadic-batch-class B) B))
+         (gx64  (%cdiv N 64))
+         (nk64  (fxarithmetic-shift-right K 6)))
+    (and reg? (fx>= B 3) (fx<= B 16)
+         (fx> N 0) (fx<= N 4096) (fx= (fxand N 3) 0)
+         (fx<= gx64 48) (fx>= nk64 32)
+         (fx<= (fx* (fx* (fx* 4 b-cls) N) 4) 1048576)
+         tmp-dead? (not (fx= tmp-buf x-in)) (not (fx= tmp-buf dst-buf)))))
+
+(def (q4gpu-rmsnorm-glu-fused-admissible?
+       (B : :fixnum) (N : :fixnum) (reg? : :boolean) (reg128-m1? : :boolean)) => :boolean
+  (cond
+    ((fx= B 1) (and reg? (fx<= N 4096)))
+    ((and (fx>= B 3) (fx<= B 4)) (not reg128-m1?))
+    ((and (fx>= B 5) (fx<= B 64)) (fx< (%cdiv N 32) 48))
+    (else #f)))
+
 (defstruct q4gpu-weight-arena
   (prog
    wmap
@@ -132,7 +167,8 @@
    (p-rlin-m1         : :fixnum) (p-rlin-dk-m1      : :fixnum) (p-rlin-m2         : :fixnum) (p-rlin-m4         : :fixnum)
    (p-lin-m8          : :fixnum) (p-lin-m16         : :fixnum)
    (p-dual-m8         : :fixnum) (p-dual-m16        : :fixnum)
-   (p-sk-m8           : :fixnum) (p-sk-m16          : :fixnum) (p-sk-red          : :fixnum)
+   (p-multi3-m8       : :fixnum) (p-multi3-m16      : :fixnum) (p-rmulti3-dk-m1   : :fixnum)
+   (p-sk-m8           : :fixnum) (p-sk-m16          : :fixnum) (p-sk-red          : :fixnum) (p-sk-post-rmsn    : :fixnum)
    (sk-buf            : :fixnum)
    (p-rglu-m1         : :fixnum) (p-rglu-m2         : :fixnum) (p-rglu-m4         : :fixnum)
    (p-glu-m8          : :fixnum) (p-glu-m16         : :fixnum)
@@ -144,6 +180,8 @@
    (fused-add-n       : :fixnum)
    (fused-q4cat-n     : :fixnum)
    (fused-f32cat-n    : :fixnum)
+   (fused-q4m3-n      : :fixnum)
+   (fused-post-rmsn-n : :fixnum)
    (revision          : :fixnum))
   transparent: #t
   final: #t)
@@ -158,7 +196,7 @@
          (ops  (make-vector nops #f))
          (plan (make-vector nops #f))
          (read-op (lambda (j) (vector-ref ops j)))
-         (n-rglu 0) (n-add 0) (n-q4c 0) (n-f32c 0))
+         (n-rglu 0) (n-add 0) (n-q4c 0) (n-f32c 0) (n-q4m3 0) (n-prmsn 0))
     (do ((i 0 (fx+ i 1))) ((fx>= i nops))
       (let ((v (make-u32vector 40 0)))
         (gpu-prog-read-op prog i v)
@@ -170,7 +208,54 @@
                            (fx= (u32vector-ref oc 1) (u32vector-ref oa 2))
                            (fx= (u32vector-ref oc 2) (u32vector-ref ob 2))
                            (fx= (u32vector-ref oc 25) (u32vector-ref oa 25))
-                           (fx= (u32vector-ref oc 26) (u32vector-ref ob 25))))))
+                           (fx= (u32vector-ref oc 26) (u32vector-ref ob 25)))))
+           (q4lin?  (lambda (o)
+                      (and (fx= (u32vector-ref o 0) +mg-op-linear+)
+                           (fx= (u32vector-ref o 17) +q4gpu-wire-dtype+)
+                           (fx= (u32vector-ref o 27) 0) (mult-1? o)
+                           (hash-get wmap (u32vector-ref o 9)))))
+           (try-2!  (lambda (i o0 o1)
+                      (let ((b0 (hash-get wmap (u32vector-ref o0 9))))
+                        (cond
+                          ((not (and (fx= (u32vector-ref o0 17) +q4gpu-wire-dtype+) b0)) 0)
+                          ((and (q4lin? o1)
+                                (fx= (u32vector-ref o1 1) (u32vector-ref o0 1))
+                                (fx= (u32vector-ref o1 26) (u32vector-ref o0 26))
+                                (q4gpu-multi3-alias-safe?
+                                  (u32vector-ref o0 1) (u32vector-ref o0 2)
+                                  (u32vector-ref o1 2) -1 #f))
+                           (vector-set! plan i
+                             (vector 'q4-multi2 b0 (hash-get wmap (u32vector-ref o1 9))
+                                     (u32vector-ref o0 1) (u32vector-ref o0 2) (u32vector-ref o1 2)
+                                     (u32vector-ref o0 25) (u32vector-ref o1 25) (u32vector-ref o0 26)))
+                           (set! n-q4m3 (fx+ n-q4m3 1)) 2)
+                          ((and (fx= (u32vector-ref o1 0) 21)
+                                (fx= (u32vector-ref o1 2) (u32vector-ref o0 2))
+                                (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
+                                (fx= (u32vector-ref o1 33) +f32-one-bits+)
+                                (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
+                           (vector-set! plan i
+                             (vector 'lin-add b0 (u32vector-ref o0 1) (u32vector-ref o1 1)
+                                     (u32vector-ref o0 25) (u32vector-ref o0 26)))
+                           (set! n-add (fx+ n-add 1)) 2)
+                          ((and (or (fx= (u32vector-ref o1 0) 1) (fx= (u32vector-ref o1 0) 2))
+                                (fx= (u32vector-ref o1 1) (u32vector-ref o0 2))
+                                (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
+                                (fx<= (u32vector-ref o0 25) 4096) (fx= (fxand (u32vector-ref o0 25) 3) 0)
+                                (or (fx= (u32vector-ref o1 0) 1) (%valid-w? (u32vector-ref o1 9)))
+                                (not (fx= (u32vector-ref o0 2) (u32vector-ref o0 1)))
+                                (not (fx= (u32vector-ref o0 2) (u32vector-ref o1 2)))
+                                (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
+                           (let* ((add-y? (fx= (u32vector-ref o1 0) 2))
+                                  (w1     (u32vector-ref o1 9))
+                                  (has-w? (or add-y? (%valid-w? w1))))
+                             (vector-set! plan i
+                               (vector 'lin-post-rmsnorm b0 (u32vector-ref o0 1) w1 (u32vector-ref o1 2)
+                                       (u32vector-ref o0 25) (u32vector-ref o0 26)
+                                       (u32vector-ref o1 33) (q4gpu-encode-post-rmsnorm-ctrl add-y? has-w?)
+                                       (u32vector-ref o0 2)))
+                             (set! n-prmsn (fx+ n-prmsn 1)) 2))
+                          (else 0))))))
       (let lp ((i 0))
         (when (fx< i nops)
           (let* ((o0  (vector-ref ops i))
@@ -239,41 +324,34 @@
                               (u32vector-ref o0 26)))
                     (set! n-f32c (fx+ n-f32c 1))
                     (lp (fx+ i 3)))
-                   ((and (fx= dt0 +q4gpu-wire-dtype+)
-                         (hash-get wmap (u32vector-ref o0 9))
-                         (fx= (u32vector-ref o1 0) 21)
-                         (fx= (u32vector-ref o1 2) (u32vector-ref o0 2))
-                         (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
-                         (fx= (u32vector-ref o1 33) +f32-one-bits+)
-                         (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
+                   ((and (q4lin? o0) (q4lin? o1) (q4lin? o2)
+                         (fx= (u32vector-ref o1 1) (u32vector-ref o0 1))
+                         (fx= (u32vector-ref o2 1) (u32vector-ref o0 1))
+                         (fx= (u32vector-ref o1 26) (u32vector-ref o0 26))
+                         (fx= (u32vector-ref o2 26) (u32vector-ref o0 26))
+                         (q4gpu-multi3-alias-safe?
+                           (u32vector-ref o0 1) (u32vector-ref o0 2)
+                           (u32vector-ref o1 2) (u32vector-ref o2 2) #t))
                     (vector-set! plan i
-                      (vector 'lin-add
+                      (vector 'q4-multi3
                               (hash-get wmap (u32vector-ref o0 9))
-                              (u32vector-ref o0 1) (u32vector-ref o1 1)
-                              (u32vector-ref o0 25) (u32vector-ref o0 26)))
-                    (set! n-add (fx+ n-add 1))
-                    (lp (fx+ i 2)))
-                   (else (lp (fx+ i 1))))))
+                              (hash-get wmap (u32vector-ref o1 9))
+                              (hash-get wmap (u32vector-ref o2 9))
+                              (u32vector-ref o0 1)
+                              (u32vector-ref o0 2) (u32vector-ref o1 2) (u32vector-ref o2 2)
+                              (u32vector-ref o0 25) (u32vector-ref o1 25) (u32vector-ref o2 25)
+                              (u32vector-ref o0 26)))
+                    (set! n-q4m3 (fx+ n-q4m3 1))
+                    (lp (fx+ i 3)))
+                   (else (let ((adv (try-2! i o0 o1)))
+                           (lp (fx+ i (if (fx> adv 0) adv 1))))))))
               ((and (fx= k0 +mg-op-linear+) (fx= dt0 +q4gpu-wire-dtype+)
                     (fx= (u32vector-ref o0 27) 0) (mult-1? o0)
                     (fx< (fx+ i 1) nops) (hash-get wmap (u32vector-ref o0 9)))
-               (let ((o1 (vector-ref ops (fx+ i 1))))
-                 (if (and (fx= (u32vector-ref o1 0) 21)
-                          (fx= (u32vector-ref o1 2) (u32vector-ref o0 2))
-                          (fx= (u32vector-ref o1 25) (u32vector-ref o0 25))
-                          (fx= (u32vector-ref o1 33) +f32-one-bits+)
-                          (pvm-scratch-buf-dead-after? read-op (u32vector-ref o0 2) (fx+ i 2) nops))
-                   (begin
-                     (vector-set! plan i
-                       (vector 'lin-add
-                               (hash-get wmap (u32vector-ref o0 9))
-                               (u32vector-ref o0 1) (u32vector-ref o1 1)
-                               (u32vector-ref o0 25) (u32vector-ref o0 26)))
-                     (set! n-add (fx+ n-add 1))
-                     (lp (fx+ i 2)))
-                   (lp (fx+ i 1)))))
+               (let ((adv (try-2! i o0 (vector-ref ops (fx+ i 1)))))
+                 (lp (fx+ i (if (fx> adv 0) adv 1)))))
               (else (lp (fx+ i 1))))))))
-    (values plan n-rglu n-add n-q4c n-f32c)))
+    (values plan n-rglu n-add n-q4c n-f32c n-q4m3 n-prmsn)))
 
 ;; Cold-arena pack all eligible dense `Q4_0` (`K % 64 == 0`) weight matrices ONCE on GPU.
 (def (q4gpu-arena-create prog)
@@ -329,21 +407,22 @@
                          (gpu-prog-wait-ticket! prog tk) (gpu-prog-release-tickets! prog))
                        (lp (cdr xs) 0))
                      (lp (cdr xs) nc))))))))
-        (let-values (((fplan n-rglu n-add n-q4c n-f32c) (%build-fusion-plan prog wmap)))
+        (let-values (((fplan n-rglu n-add n-q4c n-f32c n-q4m3 n-prmsn) (%build-fusion-plan prog wmap)))
           (let ((sk-b (gpu-prog-alloc-raw-buf! prog 1048576 1)))
           (make-q4gpu-weight-arena
             prog wmap (length jobs) tot-bytes (- (%now-ms) t0)
             (%pso1 prog "mg_qmm_q4reg_m1")    (%pso1 prog "mg_qmm_q4reg_dk_m1") (%pso1 prog "mg_qmm_q4reg_m2")    (%pso1 prog "mg_qmm_q4reg_m4")
             (%pso1 prog "mg_qmm_q4gpu_m8")    (%pso1 prog "mg_qmm_q4gpu_m16")
             (%pso1 prog "mg_qmm_q4gpu_dual_m8") (%pso1 prog "mg_qmm_q4gpu_dual_m16")
-            (%pso1 prog "mg_qmm_q4gpu_sk_m8") (%pso1 prog "mg_qmm_q4gpu_sk_m16") (%pso1 prog "mg_splitk_reduce_f32")
+            (%pso1 prog "mg_qmm_q4gpu_multi3_m8") (%pso1 prog "mg_qmm_q4gpu_multi3_m16") (%pso1 prog "mg_qmm_q4reg_dk_multi3_m1")
+            (%pso1 prog "mg_qmm_q4gpu_sk_m8") (%pso1 prog "mg_qmm_q4gpu_sk_m16") (%pso1 prog "mg_splitk_reduce_f32") (%pso1 prog "mg_splitk_reduce_post_rmsnorm_f32")
             sk-b
             (%pso1 prog "mg_glu_q4reg_m1")    (%pso1 prog "mg_glu_q4reg_m2")    (%pso1 prog "mg_glu_q4reg_m4")
             (%pso1 prog "mg_glu_q4gpu_m8")    (%pso1 prog "mg_glu_q4gpu_m16")
             (%pso1 prog "mg_rmsnorm_glu_q4reg_ds_m1") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m8") (%pso1 prog "mg_rmsnorm_glu_q4gpu_m16")
             (%pso1 prog "mg_lmhead_q4reg_m1") (%pso1 prog "mg_lmhead_q4reg_dk_m1") (%pso1 prog "mg_lmhead_q4gpu_m8") (%pso1 prog "mg_lmhead_q4gpu_m16")
             (%pso1 prog "mg_argmax_reduce_b") (%pso1 prog "mg_qmm_f32_dual_concat_b")
-            fplan n-rglu n-add n-q4c n-f32c 1)))))))
+            fplan n-rglu n-add n-q4c n-f32c n-q4m3 n-prmsn 1)))))))
 
 (def (%emit-q4-lin! a col emit-tg! bid x-bid y-bid N K B mult y-ctrl y-stride mode)
   (using (a :- q4gpu-weight-arena)
@@ -443,8 +522,8 @@
                 ;; `B = 1` via Law 15 `mg_rmsnorm_glu_q4reg_ds_m1` (`4 KiB` SRAM, literal `0-ULP`!)
                 ;; AND `B in [3..64]` via `mg_rmsnorm_glu_q4gpu_m8/m16`).
                 ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'rmsnorm-glu)
-                      (or (and reg? (fx= B 1) (fx>= a.p-rms-glu-m1 0) (fx<= (vector-ref fp 8) 4096))
-                          (and (fx>= B (if (eq? mode 'reg128-m1) 5 3)) (fx<= B 64))))
+                      (q4gpu-rmsnorm-glu-fused-admissible? B (vector-ref fp 7) reg? (eq? mode 'reg128-m1))
+                      (or (not (fx= B 1)) (and (fx>= a.p-rms-glu-m1 0) (fx<= (vector-ref fp 8) 4096))))
                  (let ((rpso (cond ((fx= B 1)  a.p-rms-glu-m1)
                                    ((fx<= B 8) a.p-rms-glu-m8)
                                    (else       a.p-rms-glu-m16))))
@@ -469,6 +548,74 @@
                       (%emit-q4-lin! a col emit-tg! (vector-ref fp 1) (vector-ref fp 2) (vector-ref fp 3)
                                      (vector-ref fp 4) (vector-ref fp 5) B 1 1 0 mode))
                  2)
+                ;; Fused Pattern 1b (`SC-11`): `LINEAR(Q4_0) + RMSNORM / RMSNORM_ADD` ->
+                ;; `mg_qmm_q4gpu_sk_m8/m16` + `mg_splitk_reduce_post_rmsnorm_f32` (`B in [3..16]`).
+                ((and fp (fx>= rem 2) (eq? (vector-ref fp 0) 'lin-post-rmsnorm))
+                 (let* ((bid  (vector-ref fp 1)) (xin (vector-ref fp 2))
+                        (w1   (vector-ref fp 3)) (dst (vector-ref fp 4))
+                        (N    (vector-ref fp 5)) (K   (vector-ref fp 6))
+                        (eps  (vector-ref fp 7)) (ctr (vector-ref fp 8))
+                        (y0   (vector-ref fp 9))
+                        (skp  (if (fx<= B 8) a.p-sk-m8 a.p-sk-m16)))
+                   (if (and (fx>= skp 0) (fx>= a.p-sk-post-rmsn 0) (fx>= a.sk-buf 0)
+                            (not (eq? mode 'reg128-m1))
+                            (q4gpu-splitk-post-rmsnorm-admissible? reg? B N K #t xin y0 dst))
+                     (let* ((w-h (if (fx= (fxand (fxarithmetic-shift-right ctr 1) 1) 1) (%h-w w1) (%h-dev a.sk-buf)))
+                            (b1  (emit-tg! skp (%cdiv N 64) 4 1 256 1 1
+                                           `((0 ,(%h-dev bid)) (1 ,(%h-dev xin)) (2 ,(%h-dev a.sk-buf)))
+                                           `((3 ,N) (4 ,K) (5 ,B) (6 4))))
+                            (b2  (emit-tg! a.p-sk-post-rmsn B 1 1 256 1 1
+                                           `((0 ,(%h-dev a.sk-buf)) (1 ,w-h) (2 ,(%h-dev dst)))
+                                           `((3 ,N) (4 ,B) (5 4) (6 ,eps) (7 ,ctr)))))
+                       (when col
+                         (tape-patch-record-batch-mul! col (fx+ b1 184) 1)
+                         (tape-patch-record-batch-mul! col (fx+ b2 8) 1)
+                         (tape-patch-record-batch-mul! col (fx+ b2 180) 1))
+                       2)
+                     (if (%emit-q4-lin! a col emit-tg! bid xin y0 N K B 1 0 0 mode)
+                       1 (chain i op B emit-tg! rem)))))
+                ;; Fused Pattern 2b (`SC-10`): Disjoint-Output 3-Way (`Q+K+V`) / 2-Way (`Q+K`) `Q4_0_GPU`
+                ;; Single-Dispatch Multi-Projection (`B = 1` Dual-K + `B in [3..64]` MMA, `0-ULP`).
+                ((and fp (or (and (fx>= rem 3) (eq? (vector-ref fp 0) 'q4-multi3))
+                             (and (fx>= rem 2) (eq? (vector-ref fp 0) 'q4-multi2))))
+                 (let* ((is3? (eq? (vector-ref fp 0) 'q4-multi3))
+                        (b0   (vector-ref fp 1)) (b1 (vector-ref fp 2))
+                        (b2   (if is3? (vector-ref fp 3) b1))
+                        (xb   (vector-ref fp (if is3? 4 3)))
+                        (y0   (vector-ref fp (if is3? 5 4))) (y1 (vector-ref fp (if is3? 6 5)))
+                        (y2   (if is3? (vector-ref fp 7) y1))
+                        (N0   (vector-ref fp (if is3? 8 6))) (N1 (vector-ref fp (if is3? 9 7)))
+                        (N2   (if is3? (vector-ref fp 10) 0))
+                        (K    (vector-ref fp (if is3? 11 8)))
+                        (span (if is3? 3 2))
+                        (mpso (cond ((or (fx< B 3) (eq? mode 'reg128-m1)) -1)
+                                    ((fx<= B 8)  a.p-multi3-m8)
+                                    ((fx<= B 64) a.p-multi3-m16)
+                                    (else -1))))
+                   (cond
+                     ((and reg? (not (eq? mode 'reg128-m1)) (fx= B 1) (fx>= a.p-rmulti3-dk-m1 0))
+                      (let ((gx (fx+ (%cdiv N0 32) (fx+ (%cdiv N1 32) (if is3? (%cdiv N2 32) 0)))))
+                        (emit-tg! a.p-rmulti3-dk-m1 gx 1 1 256 1 1
+                                  `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-dev b2)) (3 ,(%h-dev xb))
+                                    (4 ,(%h-dev y0)) (5 ,(%h-dev y1)) (6 ,(%h-dev y2)))
+                                  `((7 ,N0) (8 ,N1) (9 ,N2) (10 ,K) (11 1)))
+                        span))
+                     ((fx>= mpso 0)
+                      (let* ((gx (fx+ (%cdiv N0 64) (fx+ (%cdiv N1 64) (if is3? (%cdiv N2 64) 0))))
+                             (gy (if (fx<= B 16) 1 (%cdiv B 16)))
+                             (bm (emit-tg! mpso gx gy 1 256 1 1
+                                           `((0 ,(%h-dev b0)) (1 ,(%h-dev b1)) (2 ,(%h-dev b2)) (3 ,(%h-dev xb))
+                                             (4 ,(%h-dev y0)) (5 ,(%h-dev y1)) (6 ,(%h-dev y2)))
+                                           `((7 ,N0) (8 ,N1) (9 ,N2) (10 ,K) (11 ,B)))))
+                        (when col
+                          (tape-patch-record-batch-ceil-div! col (fx+ bm 12) 1 16)
+                          (tape-patch-record-batch-mul! col (fx+ bm 192) 1))
+                        span))
+                     ((and (%emit-q4-lin! a col emit-tg! b0 xb y0 N0 K B 1 0 0 mode)
+                           (%emit-q4-lin! a col emit-tg! b1 xb y1 N1 K B 1 0 0 mode)
+                           (or (not is3?) (%emit-q4-lin! a col emit-tg! b2 xb y2 N2 K B 1 0 0 mode)))
+                      span)
+                     (else (chain i op B emit-tg! rem)))))
                 ;; Fused Pattern 2: `LINEAR(Q4_0) + LINEAR(Q4_0) + PAIR_CONCAT` ->
                 ;; Single-Dispatch `Q4GpuTileDualProjOp.` for `B in [3..64]` (Lean Theorem 36),
                 ;; else strided direct write for `B in {1, 2}` (`0-ULP` exact!).
@@ -618,7 +765,9 @@
       (fused-rms-glu   . ,a.fused-rms-glu-n)
       (fused-add       . ,a.fused-add-n)
       (fused-q4cat     . ,a.fused-q4cat-n)
-      (fused-f32cat    . ,a.fused-f32cat-n))))
+      (fused-f32cat    . ,a.fused-f32cat-n)
+      (fused-q4multi3  . ,a.fused-q4m3-n)
+      (fused-post-rmsn . ,a.fused-post-rmsn-n))))
 
 (.def (Q4GpuWeightArena. self [AlgorithmEngineBase.])
   feature-name:        'q4-gpu-native-pareto-weight-arena

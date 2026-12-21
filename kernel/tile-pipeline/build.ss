@@ -124,6 +124,7 @@
         "features/msl-staging/persistent-megakernel-direct-proj-ast"
         "features/msl-staging/persistent-megakernel-vm-ast"
         "features/graph-ast/split-k-quant-tiles"
+        "features/graph-ast/q4gpu-multiproj-and-postnorm-tiles"
         "features/graph-ast/mimo-dark-slot-tiles"
         "features/graph-ast/grouped-verify-attn-tiles"
         "features/graph-ast/paired-k-verify-tiles"
