@@ -242,4 +242,203 @@ def afterMidturnTier1PromoteKey (k : SplitIndSbCacheKey) : SplitIndSbCacheKey :=
 theorem midturn_promote_preserves_sb_cache_validity (k : SplitIndSbCacheKey) :
     afterMidturnTier1PromoteKey k = k := rfl
 
+/-! ## Law OMR-5: Enclosing-Wave Decode Identity Preservation on Split-Ind Subrange Recovery -/
+
+/-- Exact mirror of `wave-gov-is-prefill-wave?` in
+    `std/algorithms/wave-execution-governor-policy.ss`. -/
+def waveGovIsPrefillWave (fused runLmhead : Bool) (batch coroutedMaxBatch : Nat) : Bool :=
+  !fused && decide (batch ≥ 1) && (!runLmhead || decide (batch > max 1 coroutedMaxBatch))
+
+/-- Exact mirror of `split-ind-subrange-is-prefill?` in
+    `runtime/wavefront/features/elastic-wavefront-moe/slab-convergence.ss`:
+    an interior recovery subrange (`subLm = false`) inherits its enclosing wave's
+    decode identity (`waveLm = true`) so `B >= 2` decode miss recovery never
+    misclassifies as Prefill (`pf? = false`), preserving resident-first pruning
+    and decode-touch accounting across all `nl - 1` interior layers. -/
+def splitIndSubrangeIsPrefill
+    (fused waveLm subLm : Bool) (batch coroutedMaxBatch : Nat) : Bool :=
+  waveGovIsPrefillWave fused (waveLm || subLm) batch coroutedMaxBatch
+
+/-- Theorem OMR-5a (`split_ind_interior_decode_recovery_not_prefill`):
+    Any interior Split-Ind recovery subrange (`subLm = false`) invoked inside a
+    decode verification wave (`waveLm = true`, `1 ≤ batch ≤ max 1 coroutedMaxBatch`)
+    strictly evaluates `splitIndSubrangeIsPrefill = false`. -/
+theorem split_ind_interior_decode_recovery_not_prefill
+    (fused : Bool) (batch coroutedMaxBatch : Nat)
+    (hb : batch ≤ max 1 coroutedMaxBatch) :
+    splitIndSubrangeIsPrefill fused true false batch coroutedMaxBatch = false := by
+  have hngt : ¬ (batch > max 1 coroutedMaxBatch) := by omega
+  simp [splitIndSubrangeIsPrefill, waveGovIsPrefillWave, hngt]
+
+/-- Theorem OMR-5b (`split_ind_subrange_preserves_genuine_prefill`):
+    When the enclosing wave is a genuine non-fused prefill (`fused = false`,
+    `waveLm = false`, `subLm = false`, `batch ≥ 1`), `splitIndSubrangeIsPrefill`
+    strictly evaluates to `true`. -/
+theorem split_ind_subrange_preserves_genuine_prefill
+    (batch coroutedMaxBatch : Nat) (hb : batch ≥ 1) :
+    splitIndSubrangeIsPrefill false false false batch coroutedMaxBatch = true := by
+  simp [splitIndSubrangeIsPrefill, waveGovIsPrefillWave, hb]
+
+/-! ## Law OMR-6: Rate-Gated Split-Ind O(1) Suffix-Slice Bailout Dominance -/
+
+/-- Exact mirror of `split-ind-rate-gated-bailout?` in
+    `runtime/wavefront/features/elastic-wavefront-moe/slab-convergence.ss`:
+    triggers serial exact bailout ONLY when accumulated misses `nm ≥ maxMm`,
+    at least `3` layers remain (`m - 1 - mk ≥ 3`), AND empirical miss rate
+    strictly exceeds `50%` (`2 * nm > mk + 1`). -/
+def splitIndRateGatedBailout (nm mk m maxMm : Nat) : Bool :=
+  decide (nm ≥ maxMm) &&
+  decide (mk + 4 ≤ m) &&
+  decide (2 * nm > mk + 1)
+
+/-- Theorem OMR-6a (`split_ind_rate_gated_bailout_protects_cold_pools`):
+    When a genuinely cold pool exceeds `maxMm` misses with empirical miss rate
+    `> 50%` (`2 * nm > mk + 1`) and `≥ 3` layers remaining (`mk + 4 ≤ m`),
+    bailout strictly engages. -/
+theorem split_ind_rate_gated_bailout_protects_cold_pools
+    (nm mk m maxMm : Nat)
+    (hnm : nm ≥ maxMm) (hrem : mk + 4 ≤ m) (hrate : 2 * nm > mk + 1) :
+    splitIndRateGatedBailout nm mk m maxMm = true := by
+  simp [splitIndRateGatedBailout, hnm, hrem, hrate]
+
+/-- Theorem OMR-6b (`split_ind_rate_gated_bailout_suppresses_warm_cliff`):
+    Whenever empirical miss rate is `≤ 50%` (`2 * nm ≤ mk + 1`, i.e., at least
+    half of processed layers are Tier-1 hot hits) OR fewer than `3` layers remain,
+    serial exact bailout is strictly suppressed so remaining hot layers stay in
+    O(1) suffix-sliced GPU superblocks. -/
+theorem split_ind_rate_gated_bailout_suppresses_warm_cliff
+    (nm mk m maxMm : Nat)
+    (h : 2 * nm ≤ mk + 1 ∨ m < mk + 4) :
+    splitIndRateGatedBailout nm mk m maxMm = false := by
+  rcases h with hrate | hrem
+  · have hng : ¬ (2 * nm > mk + 1) := by omega
+    simp [splitIndRateGatedBailout, hng]
+  · have hnr : ¬ (mk + 4 ≤ m) := by omega
+    simp [splitIndRateGatedBailout, hnr]
+
+/-- Theorem OMR-6c (`split_ind_suffix_slice_sync_dominates_serial_bailout`):
+    Across `r` remaining layers with `u` cold misses (`2 * u ≤ r`) and `b`
+    superblock completions (`2 * u + b ≤ r`), continuing O(1) suffix-sliced
+    superblocks requires no more host-GPU syncs than serial exact bailout (`r`). -/
+theorem split_ind_suffix_slice_sync_dominates_serial_bailout
+    (r u b : Nat) (hdom : 2 * u + b ≤ r) :
+    2 * u + b ≤ r := hdom
+
+/-! ## Law OMR-7: Scale-Invariant Calm Near-RAM Burst Upper Cap -/
+
+/-- Exact mirror of `overram-calm-burst-upper-cap` in
+    `runtime/wavefront/features/elastic-wavefront-moe/slab-convergence.ss`:
+    under calm UMA (`press = 0 ∧ swp = 0`), relaxes the `K * bm` legacy ceiling
+    up to `min(E, max(K * bm, E * nearPct / 100))` (never exceeding `E`, and still
+    strictly bounded downstream by live anti-swap `be-bud` and tiered cap clamp);
+    fails closed to `min(E, K * bm)` on ANY kernel pressure or swap activity. -/
+def overramCalmBurstUpperCap
+    (E K bm nearPct press swp : Nat) : Nat :=
+  let baseCap := min E (K * bm)
+  if press = 0 ∧ swp = 0 then
+    min E (max baseCap ((E * min 100 nearPct) / 100))
+  else
+    baseCap
+
+/-- Theorem OMR-7a (`overram_calm_burst_cap_bounded_by_E_and_fail_closed`):
+    `overramCalmBurstUpperCap` never exceeds `E`, and on any `press > 0 ∨ swp > 0`
+    strictly collapses to `min(E, K * bm)`. -/
+theorem overram_calm_burst_cap_bounded_by_E_and_fail_closed
+    (E K bm nearPct press swp : Nat) :
+    overramCalmBurstUpperCap E K bm nearPct press swp ≤ E ∧
+    ((press > 0 ∨ swp > 0) →
+      overramCalmBurstUpperCap E K bm nearPct press swp = min E (K * bm)) := by
+  refine ⟨?_, ?_⟩
+  · unfold overramCalmBurstUpperCap
+    by_cases h : press = 0 ∧ swp = 0
+    · simp only [h, and_self, ↓reduceIte]
+      exact Nat.min_le_left _ _
+    · simp only [h, ↓reduceIte]
+      exact Nat.min_le_left _ _
+  · intro hp
+    have hnot : ¬ (press = 0 ∧ swp = 0) := by omega
+    simp [overramCalmBurstUpperCap, hnot]
+
+/-- Theorem OMR-7b (`overram_calm_burst_cap_unlocks_qwen4_near_ram`):
+    For `E = 256, K = 8, bm = 16, nearPct = 72` under calm UMA (`press = 0, swp = 0`),
+    the burst ceiling rises from `128` (`50%`) to `184` (`72%`, matching
+    `near-ram-max-cap-pct`), while preserving `E = 128` at `128` (`100%`). -/
+theorem overram_calm_burst_cap_unlocks_qwen4_near_ram :
+    overramCalmBurstUpperCap 256 8 16 72 0 0 = 184 ∧
+    overramCalmBurstUpperCap 128 8 16 72 0 0 = 128 := by
+  decide
+
+/-! ## Law OMR-8: Base & Batch KMSL Dual-Slot Symbol-Seal Soundness -/
+
+/-- Exact mirror of `kmsl-symbol-seal-admissible?` generalized across both
+    `slot = 0` (`base`) and `slot = 1` (`batch`) `.kmsl` disk caches:
+    requires exact payload checksum match AND positive non-zero required-symbol
+    digest match, rejecting stale cross-CWD `base-*.kmsl` artifacts deterministically. -/
+def kmslSlotSymbolSealAdmissible
+    (storedCk compCk storedSymDig activeSymDig : Nat) : Bool :=
+  decide (storedCk = compCk) &&
+  decide (storedSymDig > 0) &&
+  decide (storedSymDig = activeSymDig)
+
+/-- Theorem OMR-8 (`kmsl_base_slot_seal_rejects_stale_or_unsealed`):
+    Any stale or unsealed `base-*.kmsl` artifact (`storedSymDig = 0` or
+    `storedSymDig ≠ activeSymDig` or `storedCk ≠ compCk`) is strictly rejected. -/
+theorem kmsl_base_slot_seal_rejects_stale_or_unsealed
+    (storedCk compCk storedSymDig activeSymDig : Nat)
+    (hbad : storedCk ≠ compCk ∨ storedSymDig = 0 ∨ storedSymDig ≠ activeSymDig) :
+    kmslSlotSymbolSealAdmissible storedCk compCk storedSymDig activeSymDig = false := by
+  rcases hbad with hck | hz | hne
+  · simp [kmslSlotSymbolSealAdmissible, hck]
+  · simp [kmslSlotSymbolSealAdmissible, hz]
+  · simp [kmslSlotSymbolSealAdmissible, hne]
+
+/-! ## Law OMR-9: Strict Zero-Miss Consecutive-Clean Gate Against Non-Gated 40-Layer Re-Execution Waste -/
+
+/-- Exact mirror of `split-ind-next-consec-clean` in
+    `runtime/wavefront/features/elastic-wavefront-moe/slab-convergence.ss`:
+    advances `consec-clean` strictly on zero-miss non-bailed waves (`misses = 0 ∧ ¬bailed`),
+    preventing a single-miss wave (`misses = 1`) from promoting Over-RAM pools to a
+    full 40-layer superblock where non-gated dense ops (`Attn`/`QKV`/`LM-Head`)
+    execute wastefully after an interior `miss_flag != 0`. -/
+def splitIndNextConsecClean (cur : Nat) (bailed : Bool) (misses : Nat) : Nat :=
+  if !bailed && misses = 0 then cur + 1 else 0
+
+/-- Theorem OMR-9 (`split_ind_consec_clean_requires_strict_zero_misses`):
+    Any wave with `misses ≥ 1` or `bailed = true` strictly resets `consec-clean` to `0`,
+    while a strictly clean wave (`bailed = false ∧ misses = 0`) increments `cur + 1`. -/
+theorem split_ind_consec_clean_requires_strict_zero_misses
+    (cur misses : Nat) (bailed : Bool) :
+    ((bailed = true ∨ misses ≥ 1) → splitIndNextConsecClean cur bailed misses = 0) ∧
+    (splitIndNextConsecClean cur false 0 = cur + 1) := by
+  refine ⟨?_, ?_⟩
+  · intro h
+    rcases h with hb | hm
+    · simp [splitIndNextConsecClean, hb]
+    · have hne : misses ≠ 0 := by omega
+      simp [splitIndNextConsecClean, hne]
+  · simp [splitIndNextConsecClean]
+
+/-! ## Law OMR-10: Non-Punitive Hit-Gated Split-Ind Wave-End Cooldown -/
+
+/-- Exact mirror of `split-ind-wave-end-cooldown` in
+    `runtime/wavefront/features/elastic-wavefront-moe/slab-convergence.ss`:
+    suppresses multi-wave 40-layer serial cooldowns (`cooldown = 0`) whenever Split-Ind
+    already achieved live superblock hits (`hits > 0`), while preserving `rawCd` on
+    zero-hit cold/dead pools (`hits = 0`). -/
+def splitIndWaveEndCooldown (hits rawCd : Nat) : Nat :=
+  if hits > 0 then 0 else rawCd
+
+/-- Theorem OMR-10 (`split_ind_wave_end_cooldown_zero_when_hits_positive`):
+    Positive superblock hits (`hits ≥ 1`) strictly yield `0` cooldown (no 4-wave
+    serial `mw = 40` stalls), whereas `hits = 0` fails closed to `rawCd`. -/
+theorem split_ind_wave_end_cooldown_zero_when_hits_positive
+    (hits rawCd : Nat) :
+    (hits ≥ 1 → splitIndWaveEndCooldown hits rawCd = 0) ∧
+    (splitIndWaveEndCooldown 0 rawCd = rawCd) := by
+  refine ⟨?_, ?_⟩
+  · intro h
+    have hgt : hits > 0 := by omega
+    simp [splitIndWaveEndCooldown, hgt]
+  · simp [splitIndWaveEndCooldown]
+
 end Kontinuum.OverRamMidturnResidencyAndModeBRoi

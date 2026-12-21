@@ -18,6 +18,8 @@
         :tao3k/kontinuum/runtime/wavefront/topic-sediment-store
         :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/base-reduce-and-mtp-ops
+        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
@@ -165,4 +167,70 @@
       (check (overram-midturn-quiescent-promote-admissible? #t 11 50 0 0) => #f)
       (check (overram-midturn-quiescent-promote-admissible? #t 20 23 0 0) => #f)
       (check (overram-midturn-quiescent-promote-admissible? #t 20 50 1 0) => #f)
-      (check (overram-midturn-quiescent-promote-admissible? #t 20 50 0 1) => #f))))
+      (check (overram-midturn-quiescent-promote-admissible? #t 20 50 0 1) => #f))
+
+    (test-case "11. Law OMR-5: split-ind-subrange-is-prefill? preserves enclosing decode identity on interior recoveries"
+      ;; Interior Split-Ind recovery (`sub-lm? = #f`) inside decode wave (`wave-lm? = #t`, B=2..16) -> NOT prefill!
+      (check (split-ind-subrange-is-prefill? #f #t #f 2 16) => #f)
+      (check (split-ind-subrange-is-prefill? #f #t #f 8 16) => #f)
+      (check (split-ind-subrange-is-prefill? #f #t #f 16 16) => #f)
+      ;; Genuine prefill (`wave-lm? = #f`, `sub-lm? = #f`, not fused) -> prefill preserved!
+      (check (split-ind-subrange-is-prefill? #f #f #f 2 16) => #t)
+      (check (split-ind-subrange-is-prefill? #f #f #f 64 16) => #t)
+      ;; Fused spine or large batch > corouted-max-batch behave identically to wave-gov-is-prefill-wave?
+      (check (split-ind-subrange-is-prefill? #t #f #f 64 16) => #f)
+      (check (split-ind-subrange-is-prefill? #f #t #f 32 16) => #t))
+
+    (test-case "12. Law OMR-6: split-ind-rate-gated-bailout? protects cold pools while eliminating warm-wave cliffs"
+      ;; Cold pool: 10 misses by layer 15 (10/16 = 62.5% > 50%) with 24 layers left -> bailout!
+      (check (split-ind-rate-gated-bailout? 10 15 40 10) => #t)
+      ;; Warm pool: 10 misses by layer 20 (10/21 = 47.6% <= 50%) -> NO bailout!
+      (check (split-ind-rate-gated-bailout? 10 20 40 10) => #f)
+      ;; Warm pool: 10 misses by layer 29 (10/30 = 33.3%) -> NO bailout!
+      (check (split-ind-rate-gated-bailout? 10 29 40 10) => #f)
+      ;; Near end of model (< 3 layers left: mk=37, m=40 -> rem=2) -> NO bailout even if miss rate > 50%!
+      (check (split-ind-rate-gated-bailout? 25 37 40 10) => #f)
+      ;; Below max-mm -> NO bailout!
+      (check (split-ind-rate-gated-bailout? 9 10 40 10) => #f))
+
+    (test-case "13. Law OMR-7: overram-calm-burst-upper-cap unlocks Near-RAM 72% on calm E=256 while failing closed"
+      ;; Calm UMA (press=0, swp=0): E=256, K=8, bm=16, near=72% -> 184 (unlocked from 128!)
+      (check (overram-calm-burst-upper-cap 256 8 16 72 0 0) => 184)
+      ;; E=128 stays at 128 (100%)
+      (check (overram-calm-burst-upper-cap 128 8 16 72 0 0) => 128)
+      ;; Any kernel pressure or swapout -> strictly fails closed to min(E, K * bm) = 128!
+      (check (overram-calm-burst-upper-cap 256 8 16 72 1 0) => 128)
+      (check (overram-calm-burst-upper-cap 256 8 16 72 0 1) => 128)
+      ;; Never exceeds E even if near-pct > 100
+      (check (overram-calm-burst-upper-cap 256 8 16 150 0 0) => 256))
+
+    (test-case "14. Law OMR-8: base-reduce-and-mtp-ops emits zero duplicate kernels & base KMSL symbol seal active"
+      (let* ((ast (emit-base-reduce-and-mtp-ops-ast))
+             (names (let lp ((xs ast) (acc '()))
+                      (if (null? xs) acc
+                        (let ((item (car xs)))
+                          (lp (cdr xs)
+                              (if (and (pair? item) (eq? (car item) 'kernel) (pair? (cdr item)))
+                                (cons (cadr item) acc)
+                                acc))))))
+             (count-sym (lambda (s)
+                          (let lp ((xs names) (c 0))
+                            (if (null? xs) c (lp (cdr xs) (if (eq? (car xs) s) (fx+ c 1) c)))))))
+        (check (count-sym 'mg_moe_gu_split_q4_k) => 1)
+        (check (count-sym 'mg_moe_down_q6_k) => 1)
+        (check (and (member "mg_moe_gu_split_q4_k" (kmsl-required-base-symbols)) #t) => #t)
+        (check (and (member "mg_moe_down_q6_k" (kmsl-required-base-symbols)) #t) => #t)
+        (check (kmsl-symbol-seal-admissible? 42 42 0 99) => #f)
+        (check (kmsl-symbol-seal-admissible? 42 42 99 99) => #t)))
+
+    (test-case "15. Laws OMR-9 & OMR-10: strict zero-miss consec-clean & non-punitive hit-gated wave-end cooldown"
+      ;; Strict zero-miss consec-clean (`OMR-9`): misses=0 increments, misses>=1 or bailed resets to 0!
+      (check (split-ind-next-consec-clean 0 #f 0) => 1)
+      (check (split-ind-next-consec-clean 2 #f 0) => 3)
+      (check (split-ind-next-consec-clean 2 #f 1) => 0)
+      (check (split-ind-next-consec-clean 2 #t 0) => 0)
+      ;; Hit-gated wave-end cooldown (`OMR-10`): hits>0 -> 0 cooldown, hits=0 -> preserves raw-cd!
+      (check (split-ind-wave-end-cooldown 7 4) => 0)
+      (check (split-ind-wave-end-cooldown 1 4) => 0)
+      (check (split-ind-wave-end-cooldown 0 4) => 4)
+      (check (split-ind-wave-end-cooldown 0 0) => 0))))

@@ -38,7 +38,7 @@
                  current-wave-actor-scheduler
                  actor-exec-coop-yield-enabled?
                  actor-exec-actor-yield!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
         "device-program.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-hot-reload.ss")
@@ -877,7 +877,9 @@
                         (bm (cond ((or (fx>= press 2) (fx> swp 0)) 1) ((fx= press 1) bw) (else bn)))
                         (b0 (fx+ (fxmax 0 dkvmib) (fxmax 0 smib))))
                    (if (or (fx<= nl 0) (fx<= K 0) (<= sbyte 0) (fx>= K E) (fx<= be-bud b0)) 0
-                     (let ((cl (min (fxmin E (fx* K bm)) (quotient (* (fx- be-bud b0) 1048576) (* nl sbyte)))))
+                     (let* ((npct (:- (.@ (current-epistemic-collapse-think-oopp-spec) near-ram-max-cap-pct) :fixnum))
+                            (bcap (overram-calm-burst-upper-cap E K bm npct press swp))
+                            (cl   (min bcap (quotient (* (fx- be-bud b0) 1048576) (* nl sbyte)))))
                        (if (< cl K) 0 (:- cl :fixnum))))))
          (irsc?  (and (not (fixnum? cap-ovr)) (ect-moe-inram-shared-chunk-ok? nl E sbyte (fx+ dkvmib smib) press swp)))
          (raw-c  (cond

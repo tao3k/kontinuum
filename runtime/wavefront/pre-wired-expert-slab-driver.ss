@@ -27,7 +27,7 @@
                  host-memory-telemetry-effective-avail-mib host-memory-telemetry-gpu-working-set-cap-mib
                  host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence split-ind-row-floor-q16)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence split-ind-row-floor-q16 split-ind-subrange-is-prefill?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
@@ -316,7 +316,8 @@
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder)
        (lay : pre-wired-slab-layer) (B : :fixnum)
        (ids-u32 : :u32vector) (ws-f32 : :f32vector)
-       (tail-end : :fixnum) (pos0 : :fixnum) (lm? : :boolean) (akb : :fixnum)) => :fixnum
+       (tail-end : :fixnum) (pos0 : :fixnum) (lm? : :boolean) (akb : :fixnum)
+       (wave-lm? : :boolean := #f)) => :fixnum
   (let* ((prog  (pre-wired-expert-slab-driver-prog drv))
          (pool  (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg   (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
@@ -345,7 +346,7 @@
          (gx-dn  (%ceil-div H 4))
          (gx-rd  (%ceil-div H 256))
          (sp-row (current-fused-prefill-spine-row)) (fused? (and (fx>= sp-row 0) (fx< sp-row B)))
-         (pf?    (wave-gov-is-prefill-wave? fused? lm? B (:- (.@ WaveExecutionGovernorSpec. prefill-corouted-max-batch) :fixnum)))
+         (pf?    (split-ind-subrange-is-prefill? fused? wave-lm? lm? B (:- (.@ WaveExecutionGovernorSpec. prefill-corouted-max-batch) :fixnum)))
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
     (let-values (((zw cd rp re ren? pfp)
@@ -560,7 +561,8 @@
           (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ir-tk)
           (let* ((_bw (pre-wired-transient-begin-wave! stg)) (_ho (when (fx<= B 16) (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'prefill-handoff #f))) (when hk (hk drv)))))
                  (lays (pre-wired-expert-slab-driver-layers drv)) (lvec (list->vector in-lays)) (fpl (fxmax 0 (current-fused-prefill-spine-row)))
-                 (sub! (lambda (lo hi rlm) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb)))))
+                 (wave-lm? (not (fx= run-lmhead 0)))
+                 (sub! (lambda (lo hi rlm) (let ((sub (%pool-in-lays drv lo hi))) (if (null? sub) (graph-tape-submit-range-raw! enc lo hi B pos0 rlm akb) (%pool-submit-exact-range! drv enc (list->vector sub) lo hi B pos0 rlm akb wave-lm?)))))
                  (ind-tk (or (and (or (fx= B 1) (fx= fpl 0) (pre-wired-transient-short-fpv-admissible? stg pool B fpl run-lmhead (pre-wired-expert-slab-driver-res-mass-floor-q16 drv)))
                                   (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
@@ -572,11 +574,12 @@
 (def (%pool-submit-exact-range!
        (drv : pre-wired-expert-slab-driver) (enc : graph-tape-encoder) (lvec : :vector)
        (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum)
-       (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum)) => :fixnum
+       (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum)
+       (wave-lm?-opt : :boolean := #f)) => :fixnum
   (parameterize ((current-layer-prefetch-actor (pre-wired-expert-slab-driver-prefetch-actor drv)))
   (let* ((prog (pre-wired-expert-slab-driver-prog drv)) (pool (:- (pre-wired-expert-slab-driver-pool drv) pre-wired-pool-state))
          (stg  (:- (pre-wired-expert-slab-driver-staging drv) pre-wired-transient-staging))
-         (lm?  (not (fx= run-lmhead 0))) (m (vector-length lvec)) (lay0 (:- (vector-ref lvec 0) pre-wired-slab-layer))
+         (lm?  (not (fx= run-lmhead 0))) (wlm? (or lm? wave-lm?-opt)) (m (vector-length lvec)) (lay0 (:- (vector-ref lvec 0) pre-wired-slab-layer))
          (tk-A (graph-tape-submit-range-raw! enc op-start (pre-wired-slab-layer-router-end lay0) B pos0 0 akb)))
     (if (fx= B 1)
       (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1))
@@ -642,7 +645,7 @@
                                                   (olp (fx+ k 1) (if (and (fx>= e 0) (fx< e E)) (cons e a) a)))))))
                                    (pre-wired-pool-corouter-observe! pool (fx- li 1) prev-top1 obs)))
                                (%submit-layer-batch-two-tier!
-                                 drv enc lay B ids ws tail-end pos0 (and last? lm?) akb)))))
+                                 drv enc lay B ids ws tail-end pos0 (and last? lm?) akb wlm?)))))
                     (when (and next-lay (fx>= top1-0 0))
                       (let* ((nli     (pre-wired-slab-layer-layer-idx next-lay))
                              (sp-nxt? (pre-wired-slab-layer-split-gu? next-lay))

@@ -12,6 +12,8 @@
 
 (import (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/std/algorithms/wave-residency-convergence
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-is-prefill-wave?)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence
                  ChatWaveConvergenceContract
                  ChatWaveConvergenceSpec.
@@ -47,6 +49,11 @@
   slab-mode-a-checkpointed-resume-admissible?
   overram-consistent-be-cap-budget-mib
   split-ind-bailout-cooldown
+  split-ind-subrange-is-prefill?
+  split-ind-rate-gated-bailout?
+  overram-calm-burst-upper-cap
+  split-ind-next-consec-clean
+  split-ind-wave-end-cooldown
   SlabConvergenceContract
   SlabConvergencePolicy.
   ChatWaveConvergenceContract
@@ -225,6 +232,48 @@
 ;; `0` when at least one superblock hit (avoiding 3-token 120-layer serial stalls), `1` else.
 (def (split-ind-bailout-cooldown (sb-hits : :fixnum)) => :fixnum
   (if (fx> sb-hits 0) 0 1))
+
+;; Pure Lean-bound enclosing-wave decode identity (`OMR-5`, `splitIndSubrangeIsPrefill`):
+;; an interior Split-Ind recovery subrange (`sub-lm? = #f`) inherits its enclosing
+;; wave's decode identity (`wave-lm? = #t`), preventing misclassification as Prefill.
+(def (split-ind-subrange-is-prefill?
+       (fused? : :boolean) (wave-lm? : :boolean) (sub-lm? : :boolean)
+       (batch : :fixnum) (corouted-max-batch : :fixnum)) => :boolean
+  (wave-gov-is-prefill-wave? fused? (or wave-lm? sub-lm?) batch corouted-max-batch))
+
+;; Pure Lean-bound rate-gated Split-Ind O(1) suffix-slice bailout (`OMR-6`,
+;; `splitIndRateGatedBailout`): triggers serial exact bailout ONLY when `nm >= max-mm`,
+;; `>= 3` layers remain (`m - 1 - mk >= 3`), AND empirical miss rate exceeds `50%`
+;; (`2 * nm > mk + 1`), protecting cold pools without punishing `>= 50%` hot waves.
+(def (split-ind-rate-gated-bailout?
+       (nm : :fixnum) (mk : :fixnum) (m : :fixnum) (max-mm : :fixnum)) => :boolean
+  (and (fx>= nm max-mm)
+       (fx<= (fx+ mk 4) m)
+       (fx> (fx* 2 nm) (fx+ mk 1))))
+
+;; Pure Lean-bound scale-invariant calm Near-RAM burst cap (`OMR-7`,
+;; `overramCalmBurstUpperCap`): on calm UMA (`press == 0` and `swp == 0`), lifts the
+;; legacy `K * bm` ceiling to `min(E, max(K * bm, E * near-pct / 100))` while still
+;; failing closed to `min(E, K * bm)` on any kernel pressure or swap activity.
+(def (overram-calm-burst-upper-cap
+       (E : :fixnum) (K : :fixnum) (bm : :fixnum)
+       (near-pct : :fixnum) (press : :fixnum) (swp : :fixnum)) => :fixnum
+  (let ((base-cap (fxmin E (fx* K bm))))
+    (if (and (fx<= press 0) (fx<= swp 0))
+      (fxmin E (fxmax base-cap (fxquotient (fx* E (fxmin 100 (fxmax 0 near-pct))) 100)))
+      base-cap)))
+
+;; Pure Lean-bound strict zero-miss consec-clean gate (`OMR-9`,
+;; `splitIndNextConsecClean`): prevents 1-miss waves from prematurely promoting
+;; Over-RAM pools into 40-layer single superblocks with non-gated dense-op waste.
+(def (split-ind-next-consec-clean
+       (cur : :fixnum) (bailed? : :boolean) (misses-n : :fixnum)) => :fixnum
+  (if (and (not bailed?) (fx= misses-n 0)) (fx+ (fxmax 0 cur) 1) 0))
+
+;; Pure Lean-bound hit-gated wave-end cooldown (`OMR-10`, `splitIndWaveEndCooldown`):
+;; suppresses 4-wave `mw=40` serial lockouts whenever Split-Ind proved live hits.
+(def (split-ind-wave-end-cooldown (hits-n : :fixnum) (raw-cd : :fixnum)) => :fixnum
+  (if (fx> hits-n 0) 0 (fxmax 0 raw-cd)))
 
 (def SlabConvergenceContract ChatWaveConvergenceContract)
 

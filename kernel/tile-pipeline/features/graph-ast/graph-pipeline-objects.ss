@@ -67,6 +67,7 @@
   active-graph-pipeline-profile
   graph-pipeline-override
   kmsl-generator-tracked-files
+  kmsl-required-base-symbols
   kmsl-required-batch-symbols
   kmsl-payload-missing-symbols
   kmsl-symbol-seal-admissible?
@@ -231,6 +232,18 @@
     "mg_shexp_down_add_sb_tt"
     "mg_shexp_down_add_b_tt"))
 
+;; Required base-slot (`slot = 0`) kernel symbols sealed into `base-*.kmsl` (`Law OMR-8`).
+(def +kmsl-required-base-symbols+
+  '("mg_moe_gu_split_q4_k"
+    "mg_moe_gu_split_q5_k"
+    "mg_moe_gu_split_q8_0"
+    "mg_moe_down_q6_k"
+    "mg_shexp_down_add_q5_k"
+    "mg_shexp_down_add_q6_k"
+    "mg_hc_down_inject_q5_k"))
+
+(def (kmsl-required-base-symbols) +kmsl-required-base-symbols+)
+
 (def (kmsl-required-batch-symbols) +kmsl-required-batch-symbols+)
 
 (def (%kmsl-str-suffix? (s : :string) (suf : :string)) => :boolean
@@ -267,6 +280,17 @@
                                               +kmsl-required-batch-symbols+)))
                     +kmsl-u31-mask+)))
       (if (fx> d 0) d 1))))
+
+(def *kmsl-req-base-syms-digest*
+  (delay
+    (let ((d (fxand (fnv32-string (apply string-append
+                                         (map (lambda (s) (string-append s ";"))
+                                              +kmsl-required-base-symbols+)))
+                    +kmsl-u31-mask+)))
+      (if (fx> d 0) d 1))))
+
+(def (%kmsl-req-base-syms-digest) => :fixnum
+  (:- (force *kmsl-req-base-syms-digest*) :fixnum))
 
 (def (%kmsl-req-syms-digest) => :fixnum
   (:- (force *kmsl-req-syms-digest*) :fixnum))
@@ -420,14 +444,20 @@
                                (and (artifact-cache-entry-admissible?
                                       mag ver src-sz src-mt st-sz st-mt st-ck comp-ck
                                       (fx= st-dig dig))
-                                    ;; Zero-copy UTF-8 decode directly from `raw[32..n)` (`ZB-3`)
-                                    (let* ((str     (utf8->string raw +kmsl-header-bytes+ n))
-                                           (sealed? (and (eq? tag 'batch)
-                                                         (kmsl-symbol-seal-admissible?
-                                                           st-ck comp-ck st-sym (%kmsl-req-syms-digest)))))
-                                      (if (and (eq? tag 'batch)
+                                    ;; Zero-copy UTF-8 decode directly from `raw[32..n)` (`ZB-3` & `OMR-8`)
+                                    (let* ((str      (utf8->string raw +kmsl-header-bytes+ n))
+                                           (req-syms (cond ((eq? tag 'batch) +kmsl-required-batch-symbols+)
+                                                           ((eq? tag 'base)  +kmsl-required-base-symbols+)
+                                                           (else #f)))
+                                           (req-dig  (cond ((eq? tag 'batch) (%kmsl-req-syms-digest))
+                                                           ((eq? tag 'base)  (%kmsl-req-base-syms-digest))
+                                                           (else 0)))
+                                           (sealed?  (and req-syms
+                                                          (kmsl-symbol-seal-admissible?
+                                                            st-ck comp-ck st-sym req-dig))))
+                                      (if (and req-syms
                                                (not sealed?)
-                                               (pair? (kmsl-payload-missing-symbols str)))
+                                               (pair? (kmsl-payload-missing-symbols str req-syms)))
                                         (begin
                                           (atomic-fxbox-fetch-add! *msl-disk-cache-symbol-rejects* 1 (memory-order relaxed))
                                           (with-catch %msl-disk-cache-record-fault!
@@ -451,10 +481,16 @@
                    (plen  (##u8vector-length pay))
                    (out   (make-u8vector (fx+ +kmsl-header-bytes+ plen) 0))
                    (ck    (fxand (fnv32-u8-slice pay 0 plen) +kmsl-u31-mask+)))
-              (let ((sym-seal (if (and (eq? tag 'batch)
-                                       (null? (kmsl-payload-missing-symbols msl-str)))
-                                (%kmsl-req-syms-digest)
-                                0)))
+              (let* ((req-syms (cond ((eq? tag 'batch) +kmsl-required-batch-symbols+)
+                                     ((eq? tag 'base)  +kmsl-required-base-symbols+)
+                                     (else #f)))
+                     (req-dig  (cond ((eq? tag 'batch) (%kmsl-req-syms-digest))
+                                     ((eq? tag 'base)  (%kmsl-req-base-syms-digest))
+                                     (else 0)))
+                     (sym-seal (if (and req-syms
+                                        (null? (kmsl-payload-missing-symbols msl-str req-syms)))
+                                 req-dig
+                                 0)))
                 (u8-put-u32-le! out 0  +artifact-cache-magic+)
                 (u8-put-u32-le! out 4  +artifact-cache-version+)
                 (u8-put-u32-le! out 8  src-sz)

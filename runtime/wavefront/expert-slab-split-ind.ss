@@ -42,7 +42,8 @@
                  overram-linear-checkpointed-mode-b-admissible?
                  live-recurrent-split-recovery-bounds
                  ics-bkl-mode-b-max-layer-misses
-                 split-ind-bailout-cooldown
+                 split-ind-bailout-cooldown split-ind-rate-gated-bailout?
+                 split-ind-next-consec-clean split-ind-wave-end-cooldown
                  SlabConvergencePolicy.)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  fp-lmhead-row-offset)
@@ -690,15 +691,14 @@
                  (unless bailed?
                    (let-values (((nroi ncd) (ect-moe-mode-b-token-roi-step (expert-slab-split-ind-table-roi-score t) m hits-n misses-n 0)))
                      (set! (expert-slab-split-ind-table-roi-score t) nroi)
-                     (when (fx> ncd 0) (set! (expert-slab-split-ind-table-cooldown-left t) ncd))))
+                     (let ((ecd (split-ind-wave-end-cooldown hits-n ncd)))
+                       (when (fx> ecd 0) (set! (expert-slab-split-ind-table-cooldown-left t) ecd)))))
                  (when (and full? (fx= misses-n 0))
                    (if (fx= B 1)
                      (set! (expert-slab-split-ind-table-fast-1cb-hits t) (fx+ (expert-slab-split-ind-table-fast-1cb-hits t) 1))
                      (set! (expert-slab-split-ind-table-batch-1cb-hits t) (fx+ (expert-slab-split-ind-table-batch-1cb-hits t) 1))))
                  (set! (expert-slab-split-ind-table-consec-clean t)
-                       (if (or bailed? (fx>= misses-n 2))
-                         0
-                         (fx+ (expert-slab-split-ind-table-consec-clean t) 1)))
+                       (split-ind-next-consec-clean (expert-slab-split-ind-table-consec-clean t) bailed? misses-n))
                  (gpu-prog-submit-tape! prog (expert-slab-split-ind-table-tape-u8 t) 0
                    (split-ind-mark-recur-saved-flag
                      (and (gpu-program-wave-save-recur-in? prog) #t)
@@ -747,7 +747,7 @@
                                   (cond
                                     ((and (fx= m-hi op-end) (null? (cdr hs)))
                                      (hlp '() hits-n nm bailed?))
-                                    ((fx>= nm max-mm)
+                                    ((split-ind-rate-gated-bailout? nm mk m max-mm)
                                      (set! (expert-slab-split-ind-table-cooldown-left t) (split-ind-bailout-cooldown hits-n))
                                      (let ((ttk (run-exact-subrange! m-hi op-end (if lm? 1 0))))
                                        (if (or (fx< ttk 0) (not (fx= (gpu-prog-wait-ticket! prog ttk) 0))) -1 (hlp '() hits-n nm #t))))
