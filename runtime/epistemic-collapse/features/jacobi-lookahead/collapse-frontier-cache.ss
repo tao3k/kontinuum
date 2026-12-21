@@ -49,6 +49,7 @@
   collapse-corpus-seed-signature
   create-collapse-frontier-cache
   collapse-frontier-cache-governance-snap
+  collapse-frontier-cache-decoding-cfg
   collapse-frontier-cache-patch-regime!
   collapse-frontier-cache-patch-corpus!
   collapse-frontier-try-ref
@@ -226,6 +227,21 @@
             (atomic-fxbox-fetch-add! c.gov-hits-b 1 (memory-order relaxed))
             (:- val collapse-governance-snap))
           (:- (lazy-dep-ref g 'governance-snap) collapse-governance-snap))))))
+
+;; Wait-free O(1) projected `Std.Decoding` dynamic-config lookup under `'regime-root`:
+;; hydrates ONCE per regime revision directly from the active POO config spec (ZERO bridge!).
+;; Returns `#f` when no `Std.Decoding` tunable slot is overridden (`DirectFastEvaluator.` fastpath)
+;; or a fail-closed `[lo, hi]` clamped alist (`DualLayerContractEvaluator.` path).
+(def (collapse-frontier-cache-decoding-cfg (cache : collapse-frontier-cache)
+                                           (compute-cfg-fn : :procedure))
+  (using (c cache :- collapse-frontier-cache)
+    (let ((g c.graph))
+      (unless (lazy-dep-has? g 'decoding-cfg)
+        (lazy-dep-register! g 'decoding-cfg '(regime-root)
+                            (lambda (_r) (compute-cfg-fn))
+                            tier: 'derived))
+      (let-values (((hit? val) (lazy-dep-try-ref g 'decoding-cfg)))
+        (if hit? val (lazy-dep-ref g 'decoding-cfg))))))
 
 ;; Surgical `'regime-root` Patch: invalidates ONLY `'governance-snap` (`CP-3`).
 (def (collapse-frontier-cache-patch-regime! (cache : collapse-frontier-cache)

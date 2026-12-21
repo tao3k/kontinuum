@@ -106,16 +106,30 @@
   multi-drafter-wave-arbitrate
   multi-drafter-wave-arbitrate/explain
   multi-drafter-wave-arbitrate/meta
+  ast-symbol-preempt-min-len
+  ast-symbol-preempt-min-len/cfg
+  ast-symbol-preempt-min-len/meta
+  ast-cross-drafter-extension-budget
+  ast-cross-drafter-extension-budget/cfg
+  ast-cross-drafter-extension-budget/meta
+  ast-cross-drafter-graft-admissible?
+  ast-cross-drafter-graft-admissible?/explain
+  ast-cross-drafter-graft-admissible?/meta
+  multi-drafter-ast-wave-arbitrate
+  multi-drafter-ast-wave-arbitrate/explain
+  multi-drafter-ast-wave-arbitrate/meta
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.
   Eagle4RulePack.
   JacobiRulePack.
+  StreamingAstRulePack.
   BpatGovernorDecodingProto.
   DflashDecodingProto.
   Eagle3DecodingProto.
   Eagle4DecodingProto.
   JacobiDecodingProto.
+  StreamingAstDecodingProto.
   canonical-std-decoding-specs)
 
 (def +quantum-4to8-max-bps+        11800)
@@ -825,20 +839,115 @@
      (else
       => (select 'none 1 fallback-direct-b1))))
 
+;; Pure Declarative Cross-Drafter Structured Streaming AST / Symbol-Tree Acceleration Laws
+;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Sections 3-4):
+(decoding-law ast-symbol-preempt-min-len
+  stage:      arbitrate
+  law:        'Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.astSymbolPreemptMinLen
+  invariants: '(prose-safe antitone-in-ast-evidence bounded-range lossless-0ulp)
+  sealed:     ((abs-min-len 3)
+               (abs-max-len 12))
+  tunable:    ((ast-base-min-len 6 (4 10) tokens)
+               (ast-symbol-bonus 2 (0 3)  tokens)
+               (ast-delim-bonus  1 (0 2)  tokens))
+  inputs:     ((in-code? : :boolean)
+               (symbol-exact? : :boolean)
+               (delim-depth : :fixnum)
+               (smin : :fixnum))
+  output:     :fixnum
+  body:
+    (let* ((hi-floor   (fxmax ast-base-min-len smin))
+           (hi-clamped (clamp-fx hi-floor abs-min-len abs-max-len)))
+      (if (not in-code?)
+        hi-clamped
+        (let ((raw (fx- (fx- hi-floor (if symbol-exact? ast-symbol-bonus 0))
+                        (if (fx>= delim-depth 1) ast-delim-bonus 0))))
+          (clamp-fx raw abs-min-len hi-clamped)))))
+
+(decoding-law ast-cross-drafter-extension-budget
+  stage:      topology
+  law:        'Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.astCrossDrafterExtensionBudget
+  invariants: '(capacity-safe bounded-extension monotone-in-code lossless-0ulp)
+  sealed:     ((max-ast-ext 12))
+  tunable:    ((ast-prose-ext-cap 4 (2 8)  tokens)
+               (ast-code-ext-cap  8 (4 12) tokens))
+  inputs:     ((dn : :fixnum)
+               (df-cap : :fixnum)
+               (in-code? : :boolean)
+               (symbol-exact? : :boolean)
+               (delim-depth : :fixnum))
+  output:     :fixnum
+  body:
+    (if (or (fx< dn 2) (fx>= dn df-cap))
+      0
+      (let* ((spare (fx- df-cap dn))
+             (cap   (if in-code?
+                      (fxmin max-ast-ext
+                             (fx+ ast-code-ext-cap
+                                  (if (and symbol-exact? (fx>= delim-depth 1)) 2 0)))
+                      (fxmin max-ast-ext ast-prose-ext-cap))))
+        (fxmin spare cap))))
+
+(decoding-gate-chain ast-cross-drafter-graft-admissible?
+  authority:  'ast-symbol-topology
+  invariants: '(zero-gpu-draft-cost symbol-exact-moe-admit lossless-0ulp)
+  inputs:     ((in-code? : :boolean)
+               (cand-len : :fixnum)
+               (match-depth : :fixnum)
+               (df-cap : :fixnum)
+               (has-moe? : :boolean)
+               (symbol-exact? : :boolean))
+  rules:
+    (((fx< df-cap 2) => (reject verify-cap-too-small))
+     ((fx< cand-len 2) => (reject ast-chain-too-short))
+     ((and (not in-code?) (not symbol-exact?)) => (reject prose-without-exact-symbol))
+     ((and has-moe? (not symbol-exact?) (fx< match-depth 4)) => (reject moe-shallow-ast-match))
+     (else => (allow ast-cross-drafter-graft-admitted))))
+
+(decoding-arbitrate multi-drafter-ast-wave-arbitrate
+  invariants: '(hard-escape-dominance preserve-paid-prefetch ast-aware-preemption bounded-width lossless-0ulp)
+  inputs:     ((hard-esc? : :boolean)
+               (df-cap : :fixnum)
+               (df-on? : :boolean)
+               (df-pf-hit? : :boolean)
+               (df-not-cd? : :boolean)
+               (df-admitted? : :boolean)
+               (gram-len : :fixnum)
+               (ast-len : :fixnum)
+               (ast-min-len : :fixnum)
+               (graft-n : :fixnum))
+  rules:
+    ((hard-esc?
+      => (select 'none 1 hard-escape-active))
+     ((and (fx>= gram-len 6)
+           (aux-preempt-dflash-admissible? gram-len df-cap df-on? df-pf-hit? df-not-cd? #t))
+      => (select 'soft-grammar (fxmin gram-len (fxmax 1 df-cap)) soft-grammar-preempt))
+     ((and (fx>= ast-len (clamp-fx ast-min-len 3 12))
+           (aux-preempt-dflash-admissible? ast-len df-cap df-on? df-pf-hit? df-not-cd? #t))
+      => (select 'streaming-ast (fxmin ast-len (fxmax 1 df-cap)) streaming-ast-preempt))
+     ((and df-on? df-admitted?)
+      => (select 'dflash (fxmin (fxmax 1 df-cap) (fxmax 1 graft-n)) dflash-primary-with-graft))
+     ((fx> gram-len 1)
+      => (select 'soft-grammar (fxmin gram-len (fxmax 1 df-cap)) soft-grammar-fallback))
+     ((fx> ast-len 1)
+      => (select 'streaming-ast (fxmin ast-len (fxmax 1 df-cap)) streaming-ast-fallback))
+     (else
+      => (select 'none 1 fallback-direct-b1))))
+
 ;; Canonical Feature Rule Packs (0 sealed leakage; unified schema & audit ledger).
 (decoding-rule-pack BpatGovernorRulePack.
   pack-id:  'bpat-governor
   laws:     (adaptive-union-cap-pct/meta mi-preserving-union-cap-pct/meta inram-eblk-wakeup-h-cap/meta)
   gates:    (roi-observe-admissible?/meta inram-eblk-probation-wakeup?/meta
              aux-preempt-dflash-admissible?/meta target-lmhead-shortlist-coverage-admissible?/meta)
-  arbiters: (multi-drafter-wave-arbitrate/meta))
+  arbiters: (multi-drafter-wave-arbitrate/meta multi-drafter-ast-wave-arbitrate/meta))
 
 (decoding-rule-pack DflashRulePack.
   pack-id:  'dflash
   laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta)
   gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta
              inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta)
-  arbiters: (multi-drafter-wave-arbitrate/meta))
+  arbiters: (multi-drafter-wave-arbitrate/meta multi-drafter-ast-wave-arbitrate/meta))
 
 (decoding-rule-pack Eagle3RulePack.
   pack-id:  'eagle3
@@ -850,13 +959,20 @@
   pack-id:  'eagle4
   laws:     (eagle-adaptive-tree-width/meta spine-preserving-max-forks/meta)
   gates:    (roi-observe-admissible?/meta spine-tip-extension-admissible?/meta)
-  arbiters: (multi-drafter-wave-arbitrate/meta))
+  arbiters: (multi-drafter-wave-arbitrate/meta multi-drafter-ast-wave-arbitrate/meta))
 
 (decoding-rule-pack JacobiRulePack.
   pack-id:  'jacobi
   laws:     (jacobi-adaptive-window-width/meta)
   gates:    (roi-observe-admissible?/meta)
   arbiters: ())
+
+(decoding-rule-pack StreamingAstRulePack.
+  pack-id:  'streaming-ast
+  laws:     (ast-symbol-preempt-min-len/meta ast-cross-drafter-extension-budget/meta)
+  gates:    (ast-cross-drafter-graft-admissible?/meta spine-tip-extension-admissible?/meta
+             aux-preempt-dflash-admissible?/meta)
+  arbiters: (multi-drafter-ast-wave-arbitrate/meta))
 
 ;; Canonical POO Prototypes for Standard Exact Decoding Algorithms (all validated fail-closed).
 (.def (BpatGovernorDecodingProto. self [DecodingAlgorithmBase.])
@@ -971,11 +1087,27 @@
   rule-pack:         JacobiRulePack.
   tunable-schema:    (decoding-rule-pack-tunable-schema JacobiRulePack.))
 
+(.def (StreamingAstDecodingProto. self [DecodingAlgorithmBase.])
+  algorithm-id:      'streaming-ast
+  paper-family:      'streaming-ast-symbol-tree
+  owner-plane:       'std
+  verification-mode: 'ast-graft-verify
+  lossless-exact?:   #t
+  zero-ffi?:         #t
+  max-draft-width:   16
+  preempt-min-len:   ast-symbol-preempt-min-len
+  extension-budget:  ast-cross-drafter-extension-budget
+  graft-admissible?: ast-cross-drafter-graft-admissible?
+  arbitrate-wave:    multi-drafter-ast-wave-arbitrate
+  rule-pack:         StreamingAstRulePack.
+  tunable-schema:    (decoding-rule-pack-tunable-schema StreamingAstRulePack.))
+
 (def (canonical-std-decoding-specs)
   (list DflashDecodingProto.
         Eagle3DecodingProto.
         Eagle4DecodingProto.
         JacobiDecodingProto.
-        BpatGovernorDecodingProto.))
+        BpatGovernorDecodingProto.
+        StreamingAstDecodingProto.))
 
 (for-each validate-decoding-algorithm! (canonical-std-decoding-specs))

@@ -31,6 +31,7 @@
   streaming-ast-drafter-delim-depth
   streaming-ast-drafter-observe-token!
   streaming-ast-drafter-propose!
+  streaming-ast-drafter-propose-rich!
   streaming-ast-drafter-propose-from-pair!
   streaming-ast-drafter-stats
   StreamingAstDrafter.)
@@ -288,16 +289,17 @@
                   (set! s.spine-exts (fx+ s.spine-exts 1))
                   (values out clen (fx+ 2 clen) in-code?))))))))))
 
-;; Propose a strictly bounded (`<= df-cap`) linear auxiliary continuation anchored at
-;; `cur-tok` (`toks[0] = cur-tok, pars[0] = -1, pars[i] = i - 1`).
-;; Returns `(values toks-s32 pars-s32 len match-len)` or `(values #f #f 0 0)` on miss/prose.
-(def (streaming-ast-drafter-propose! (d : streaming-ast-drafter)
-                                     (cur-tok : :fixnum)
-                                     (df-cap : :fixnum))
+;; Rich proposal returning `(values toks-s32 pars-s32 len match-len in-code? symbol-exact? delim-depth)`
+;; for pure Tier-1 `Std.Decoding` AST / Symbol-Tree arbitration & cross-drafter extension laws
+;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Sections 3-4).
+(def (streaming-ast-drafter-propose-rich! (d : streaming-ast-drafter)
+                                          (cur-tok : :fixnum)
+                                          (df-cap : :fixnum))
   (using (s d :- streaming-ast-drafter)
-    (let ((in-code? (or s.in-fence? s.direct-code?)))
+    (let ((in-code? (or s.in-fence? s.direct-code?))
+          (ddepth   (length s.delim-stack)))
       (if (or (not in-code?) (fx< df-cap 2))
-        (values #f #f 0 0)
+        (values #f #f 0 0 in-code? #f ddepth)
         (let* ((max-add (fxmin +ast-max-chain+ (fx- df-cap 1)))
                ;; Priority 1: Live code `(prev-tok, cur-tok)` chain, falling back to `<think>` plan chain!
                (pk      (and (fx>= s.ring-len 2)
@@ -318,7 +320,7 @@
                  (s32vector-set! pv (fx+ i 1) i))
                (set! s.proposals (fx+ s.proposals 1))
                (set! s.hits (fx+ s.hits 1))
-               (values tv pv n (fx+ 2 clen))))
+               (values tv pv n (fx+ 2 clen) in-code? #t ddepth)))
             ;; Priority 2: Delimiter-stack closing chain when depth >= 2 and single-char close tokens are known!
             ((and (not s.in-string?) (pair? s.delim-stack) (pair? (cdr s.delim-stack)))
              (let lp ((st s.delim-stack) (acc '()) (k 0))
@@ -336,13 +338,22 @@
                            (s32vector-set! pv (fx+ i 1) i)
                            (fill (cdr xs) (fx+ i 1))))
                        (set! s.proposals (fx+ s.proposals 1))
-                       (values tv pv n (fx+ 1 clen)))
-                     (values #f #f 0 0)))
+                       (values tv pv n (fx+ 1 clen) in-code? #f ddepth))
+                     (values #f #f 0 0 in-code? #f ddepth)))
                  (let ((ct (hash-get s.close-tok-tbl (char->integer (car st)))))
                    (if (fixnum? ct)
                      (lp (cdr st) (cons ct acc) (fx+ k 1))
                      (lp '() acc k))))))
-            (else (values #f #f 0 0))))))))
+            (else (values #f #f 0 0 in-code? #f ddepth))))))))
+
+;; Propose a strictly bounded (`<= df-cap`) linear auxiliary continuation anchored at
+;; `cur-tok` (`toks[0] = cur-tok, pars[0] = -1, pars[i] = i - 1`).
+;; Returns `(values toks-s32 pars-s32 len match-len)` or `(values #f #f 0 0)` on miss/prose.
+(def (streaming-ast-drafter-propose! (d : streaming-ast-drafter)
+                                     (cur-tok : :fixnum)
+                                     (df-cap : :fixnum))
+  (let-values (((tv pv n ml _ic _se _dd) (streaming-ast-drafter-propose-rich! d cur-tok df-cap)))
+    (values tv pv n ml)))
 
 (def (streaming-ast-drafter-stats (d : streaming-ast-drafter)) => :list
   (using (s d :- streaming-ast-drafter)

@@ -13,7 +13,7 @@
 ;;; Strictly Tier-1 pure Gerbil Scheme: ZERO algorithm instances (`dflash`/`eagle`/etc.),
 ;;; ZERO upward imports (`runtime/`, `kernel/`, `models/`, `server/`), ZERO C/FFI, ZERO mutexes.
 
-(import (only-in :clan/poo/object .def .@ .call object?)
+(import (only-in :clan/poo/object .def .@ .call .ref .slot? object?)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.))
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -127,6 +127,8 @@
 (def (%cfg-lookup cfg (key : :symbol))
   (cond
     ((not cfg) #f)
+    ((object? cfg)
+     (if (.slot? cfg key) (.ref cfg key) #f))
     ((hash-table? cfg)
      (let ((hit (hash-ref cfg key #f)))
        (if hit hit (hash-ref cfg (symbol->string key) #f))))

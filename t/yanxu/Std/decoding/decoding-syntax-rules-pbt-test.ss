@@ -6,7 +6,7 @@
 ;;; Declarative Surface Syntax & Rule Algebra (`std/decoding/{rules,syntax,objects}.ss`).
 
 (import :std/test
-        (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/decoding/rules
         :tao3k/kontinuum/std/decoding/funcs
         :tao3k/kontinuum/std/decoding/syntax
@@ -164,7 +164,7 @@
       (let* ((exps (.@ (.@ Decoding core) exports))
              (rps  (.@ exps rule-packs))
              (evs  (.@ exps evaluators)))
-        (check (length rps) => 5)
+        (check (length rps) => 6)
         (check (andmap (lambda (p) (.call FormalAuditEvaluator. .pack-valid? p)) rps) => #t)
         (check (eq? (.@ evs fast) DirectFastEvaluator.) => #t)
         (check (eq? (.@ evs contract) DualLayerContractEvaluator.) => #t)
@@ -236,4 +236,41 @@
         (let-values (((src wid rsn) (eval-feature-arbiter std-decoding-dflash-feature 'multi-drafter-wave-arbitrate #t #t 16 #t #t #t #t 8 8 6 8)))
           (check src => 'none)
           (check wid => 1)
-          (check rsn => 'hard-escape-active))))))
+          (check rsn => 'hard-escape-active)))
+
+      ;; 4. Pillar 5: Cross-Drafter Structured Streaming AST / Symbol-Tree Laws & Zero-Bridge POO Config Projection
+      (check (ast-symbol-preempt-min-len #f #t 3 6) => 6)        ;; prose safe: never relaxes below base
+      (check (ast-symbol-preempt-min-len #t #t 0 6) => 4)        ;; code + exact symbol lowers floor 6 -> 4
+      (check (ast-symbol-preempt-min-len #t #t 2 6) => 3)        ;; code + exact symbol + open delim -> 3
+      (check (ast-cross-drafter-extension-budget 8 16 #t #t 2) => 8)  ;; spare=8, code+sym+delim cap=10 -> 8
+      (check (ast-cross-drafter-extension-budget 4 16 #f #f 0) => 4)  ;; prose capped at 4
+      (check (ast-cross-drafter-extension-budget 16 16 #t #t 2) => 0) ;; zero overshoot at cap
+      (check (ast-cross-drafter-graft-admissible? #t 3 2 16 #t #t) => #t)  ;; exact symbol admits under MoE
+      (check (ast-cross-drafter-graft-admissible? #t 3 2 16 #t #f) => #f)  ;; non-symbol shallow rejected under MoE
+      (check (ast-cross-drafter-graft-admissible? #f 4 4 16 #f #f) => #f)  ;; prose non-symbol rejected
+      ;; Unified AST-aware arbiter preserves paid prefetch & respects hard-escape (fast 2-val + explain 3-val)
+      (let-values (((w width) (multi-drafter-ast-wave-arbitrate #f 16 #t #t #t #t 0 5 4 8)))
+        (check w => 'dflash)
+        (check width => 8))
+      (let-values (((w width rsn) (multi-drafter-ast-wave-arbitrate/explain #f 16 #t #f #t #t 0 4 4 8)))
+        (check w => 'streaming-ast)
+        (check width => 4)
+        (check rsn => 'streaming-ast-preempt))
+      (let-values (((w width) (multi-drafter-ast-wave-arbitrate #t 16 #t #f #t #t 10 10 3 8)))
+        (check w => 'none)
+        (check width => 1))
+      ;; Zero-bridge native POO object projection (`resolve-tunable-fx` reads `.slot?` / `.ref` directly!)
+      (let* ((default-poo (.o unrelated-slot: 42))
+             (custom-poo  (.o ast-base-min-len: 5
+                              ast-symbol-bonus: 99     ;; OOB -> clamps to 3
+                              abs-min-len: 1))         ;; sealed -> dropped!
+             (specs       (canonical-std-decoding-specs)))
+        (check (length specs) => 6)
+        (check (project-feature-graph-overrides specs default-poo) => #f)
+        (let ((proj (project-feature-graph-overrides specs custom-poo)))
+          (check (pair? proj) => #t)
+          (check (assq 'abs-min-len proj) => #f)
+          (check (cdr (assq 'ast-base-min-len proj)) => 5)
+          (check (cdr (assq 'ast-symbol-bonus proj)) => 3)
+          ;; Direct POO config object ALSO works directly in `apply-feature-law` (ZERO bridge!)
+          (check (apply-feature-law StreamingAstDecodingProto. 'ast-symbol-preempt-min-len custom-poo #t #t 0 5) => 3))))))

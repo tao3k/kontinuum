@@ -43,7 +43,11 @@
   dag-remap-patch-vector
   dag-compile-concurrent-tape!
   dag-compile-concurrent-tape-with-patches!
+  dag-concurrent-profitable?
+  dag-tape-concurrent?
+  dag-compile-adaptive-tape-with-patches!
   dag-fuse-concurrent-tapes-with-barrier!
+  dag-fuse-adaptive-tapes!
   dag-compile-segmented-concurrent-tape!
   dual-norm-merge-fusion-admissible?
   ConcurrentTapeDagCompiler.)
@@ -272,6 +276,78 @@
           (vector-set! rv k (u32vector-ref new-p0 k)))
         (values out cur rv nbars nsav)))))
 
+;; Profitability law for Metal `MTLDispatchTypeConcurrent` vs `MTLDispatchTypeSerial`
+;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Theorems 3-4):
+;; strictly rejects serial chains (`saved == 0`, eliminating ~11 us/barrier flush tax).
+(def (dag-concurrent-profitable?
+       (n-cmp : :fixnum) (n-bars : :fixnum) (min-saved-pct : :fixnum := 10)) => :boolean
+  (let* ((serial-bars (fxmax 0 (fx- n-cmp 1)))
+         (saved       (fxmax 0 (fx- serial-bars n-bars))))
+    (and (fx>= n-cmp 2)
+         (fx>= saved 1)
+         (>= (* saved 100) (* n-cmp (fxmax 0 min-saved-pct))))))
+
+;; Inspect whether any compute record in `tape[0..nd)` has `+gpu-flag-concurrent+` set.
+(def (dag-tape-concurrent? (tape : :u8vector) (nd : :fixnum)) => :boolean
+  (let lp ((i 0))
+    (if (fx>= i nd)
+      #f
+      (if (and (%record-is-compute? tape i)
+               (not (fx= (fxand (##u8vector-ref tape (fx+ (fxarithmetic-shift-left i 8) 42))
+                                +gpu-flag-concurrent+)
+                         0)))
+        #t
+        (lp (fx+ i 1))))))
+
+;; Exact-DAG Profitability-Gated Adaptive Compiler
+;; (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Section 1):
+;; Runs exact read/write slice DAG hazard analysis; emits concurrent tape ONLY when
+;; `(dag-concurrent-profitable? n-cmp n-bars min-saved-pct)` holds, otherwise emits a
+;; clean serial tape (`0` explicit barriers, identity patch offsets, `conc? = #f`).
+;; Returns `(values out-tape out-nd remapped-patch-vec barriers-emitted barriers-saved conc?)`.
+(def (dag-compile-adaptive-tape-with-patches!
+       (src-tape : :u8vector) (nodes : :vector) (patch-offs : :vector)
+       (min-saved-pct : :fixnum := 10))
+  (let* ((n     (vector-length nodes))
+         (n-cmp (let lp ((i 0) (c 0))
+                  (if (fx>= i n) c
+                    (lp (fx+ i 1) (if (%record-is-compute? src-tape i) (fx+ c 1) c))))))
+    (let-values (((du dnd rpv nbars nsav)
+                  (dag-compile-concurrent-tape-with-patches! src-tape nodes patch-offs)))
+      (if (dag-concurrent-profitable? n-cmp nbars min-saved-pct)
+        (values du dnd rpv nbars nsav #t)
+        (let* ((nb (fx* n +gpu-dispatch-record-bytes+))
+               (cp (make-u8vector (fxmax +gpu-dispatch-record-bytes+ nb) 0)))
+          (when (fx> nb 0)
+            (subu8vector-move! src-tape 0 nb cp 0)
+            (do ((i 0 (fx+ i 1))) ((fx>= i n))
+              (when (%record-wants-concurrent-flag? cp i)
+                (tape-record-set-concurrent! cp i #f))))
+          (values cp n patch-offs 0 0 #f))))))
+
+;; Fuse two compiled tapes (`a-tape[0..a-nd)`, `b-tape[0..b-nd)`) into destination
+;; buffer `dst-tape` with an explicit `+gpu-disp-barrier+` record strictly iff BOTH
+;; segments run in a shared concurrent encoder (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean`
+;; Theorem 5). Mode switches (`conc -> serial` or `serial -> conc`) rely on Metal's
+;; guaranteed inter-encoder hazard ordering with zero redundant barrier record!
+(def (dag-fuse-adaptive-tapes!
+       (dst-tape : :u8vector)
+       (a-tape : :u8vector) (a-nd : :fixnum) (a-conc? : :boolean)
+       (b-tape : :u8vector) (b-nd : :fixnum) (b-conc? : :boolean)) => :fixnum
+  (if (and a-conc? b-conc?)
+    (dag-fuse-concurrent-tapes-with-barrier! dst-tape a-tape a-nd b-tape b-nd)
+    (let* ((tot   (fx+ a-nd b-nd))
+           (cap-d (fxquotient (u8vector-length dst-tape) +gpu-dispatch-record-bytes+)))
+      (if (or (fx< a-nd 0) (fx< b-nd 0) (fx> tot cap-d))
+        -1
+        (begin
+          (when (fx> a-nd 0)
+            (subu8vector-move! a-tape 0 (fx* a-nd +gpu-dispatch-record-bytes+) dst-tape 0))
+          (when (fx> b-nd 0)
+            (subu8vector-move! b-tape 0 (fx* b-nd +gpu-dispatch-record-bytes+)
+                               dst-tape (fx* a-nd +gpu-dispatch-record-bytes+)))
+          tot)))))
+
 ;; Fuse two compiled concurrent tapes (`a-tape[0..a-nd)`, `b-tape[0..b-nd)`) into destination
 ;; buffer `dst-tape` with one explicit `+gpu-disp-barrier+` record between them
 ;; (`MultiSlicePatchDagAndActuatorCacheLaw.lean` Section 4), preserving zero encoder switches.
@@ -450,4 +526,7 @@
   .nodes-conflict?:    dag-nodes-conflict?
   .compute-levels:     dag-compute-levels
   .compile-tape!:      dag-compile-concurrent-tape!
+  .compile-adaptive!:  dag-compile-adaptive-tape-with-patches!
+  .fuse-adaptive!:     dag-fuse-adaptive-tapes!
+  .profitable?:        dag-concurrent-profitable?
   .compile-segmented!: dag-compile-segmented-concurrent-tape!)

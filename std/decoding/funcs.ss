@@ -12,7 +12,7 @@
 ;;; Strictly Tier-1 pure Gerbil Scheme: ZERO algorithm instances (`dflash`/`eagle`/etc.),
 ;;; ZERO upward imports (`runtime/`, `kernel/`, `models/`, `server/`), ZERO C/FFI, ZERO mutexes.
 
-(import (only-in :clan/poo/object .o .@ .call object?)
+(import (only-in :clan/poo/object .o .@ .call .slot? object?)
         "rules.ss")
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -46,7 +46,8 @@
   eval-feature-gate
   eval-feature-arbiter
   compose-feature-graph
-  project-feature-graph-config)
+  project-feature-graph-config
+  project-feature-graph-overrides)
 
 ;; ============================================================================
 ;; 1. Exact Fixnum/Flonum Mathematical Primitives (Lean 4 `Int`/`Nat` Isomorphic)
@@ -289,3 +290,27 @@
                           (resolve-tunable-fx cfg ts.name ts.default-val ts.lo ts.hi))))
                (cons ts.name val))))
          schema)))
+
+;; Returns `#f` when `cfg` supplies ZERO overrides for any declared `tunable` key
+;; (allowing callers to stay on the zero-overhead `DirectFastEvaluator.` fastpath),
+;; otherwise returns the fail-closed `[lo, hi]` clamped alist from `project-feature-graph-config`.
+(def (%cfg-has-key? cfg (key : :symbol)) => :boolean
+  (cond
+    ((not cfg) #f)
+    ((object? cfg) (.slot? cfg key))
+    ((hash-table? cfg)
+     (or (hash-key? cfg key) (hash-key? cfg (symbol->string key))))
+    ((pair? cfg) (and (assq key cfg) #t))
+    (else #f)))
+
+(def (project-feature-graph-overrides (features : :list) cfg)
+  (if (not cfg)
+    #f
+    (let* ((graph  (compose-feature-graph features))
+           (schema (.@ graph tunable-schema)))
+      (let lp ((xs schema))
+        (cond
+          ((null? xs) #f)
+          ((%cfg-has-key? cfg (decoding-tunable-spec-name (:- (car xs) decoding-tunable-spec)))
+           (project-feature-graph-config features cfg))
+          (else (lp (cdr xs))))))))

@@ -11,8 +11,9 @@
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
                  make-dag-access make-dag-node
                  dag-extract-conservative-node
-                 dag-compile-concurrent-tape-with-patches!
-                 dag-fuse-concurrent-tapes-with-barrier!)
+                 dag-tape-concurrent?
+                 dag-compile-adaptive-tape-with-patches!
+                 dag-fuse-adaptive-tapes!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-concurrent-dag-enabled?)
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
@@ -281,8 +282,8 @@
                           (let ((nv (make-vector ci #f)))
                             (do ((k 0 (fx+ k 1))) ((fx>= k ci))
                               (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node tape k))))
-                            (let-values (((du dnd rpv _nb _ns)
-                                          (dag-compile-concurrent-tape-with-patches! tape nv pvec)))
+                            (let-values (((du dnd rpv _nb _ns _conc?)
+                                          (dag-compile-adaptive-tape-with-patches! tape nv pvec)))
                               (values du dnd rpv)))
                           (let* ((nb (fx* ci +dev-disp-bytes+))
                                  (cp (make-u8vector nb 0)))
@@ -408,41 +409,92 @@
               (when (dflash-tape-patch-safe? ulen off)
                 (u8-put-u32-le! u off e.ctx-len))))
           (values u ci #t))
-        (let ((p-qg (if (fx<= bd 8) e.p-q4-glu-m8 e.p-q4-glu-m16))
-              (tape e.tape-u8) (ci 0) (ctx-offs '()))
+        (let* ((p-qg (if (fx<= bd 8) e.p-q4-glu-m8 e.p-q4-glu-m16))
+               (tape e.tape-u8)
+               (cap-d (fxquotient (u8vector-length tape) +dev-disp-bytes+))
+               (dnodes (make-vector cap-d #f))
+               (h-tok1 (%h-dev e.tok1-bid))
+               (h-emb  (%h-dev e.emb-tmp-bid))
+               (h-mask (%h-dev e.mask-emb-bid))
+               (h-blkh (%h-dev e.blk-h-bid))
+               (h-nrm  (%h-dev e.blk-norm-bid))
+               (h-qkv  (%h-dev e.blk-qkv-bid))
+               (h-attn (%h-dev e.blk-attn-bid))
+               (h-proj (%h-dev e.blk-proj-bid))
+               (h-ffn  (%h-dev e.blk-ffn-bid))
+               (h-sk   (if (fx>= e.sk-partial-bid 0) (%h-dev e.sk-partial-bid) -1))
+               (set-lin-nodes!
+                 (lambda (l0 l1 h-x h-y add-y?)
+                   (let ((y-rd (if add-y? (list (make-dag-access h-y 'all)) '())))
+                     (if (and (fx= (fx- l1 l0) 2) (fx>= h-sk 0))
+                       (begin
+                         (vector-set! dnodes l0
+                           (make-dag-node (list (make-dag-access h-x 'all))
+                                          (list (make-dag-access h-sk 'all)) #f))
+                         (vector-set! dnodes (fx+ l0 1)
+                           (make-dag-node (cons (make-dag-access h-sk 'all) y-rd)
+                                          (list (make-dag-access h-y 'all)) #f)))
+                       (do ((k l0 (fx+ k 1))) ((fx>= k l1))
+                         (vector-set! dnodes k
+                           (make-dag-node (cons (make-dag-access h-x 'all) y-rd)
+                                          (list (make-dag-access h-y 'all)) #f)))))))
+               (ci 0) (ctx-offs '()))
           (pack-gpu-dispatch-256b! tape ci +dev-disp-threads+ e.p-embed H 1 1 256 1 1
-            `((0 ,(%h-w tp.embed-wid)) (1 ,(%h-dev e.emb-tmp-bid)) (2 ,(%h-dev e.tok1-bid)))
+            `((0 ,(%h-w tp.embed-wid)) (1 ,h-emb) (2 ,h-tok1))
             `((3 ,(u32s->u8v-le '(1))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list tp.embed-dtype)))
               (6 ,(u32s->u8v-le '(1))) (7 ,(u32s->u8v-le (list tp.embed-scale)))))
+          (vector-set! dnodes ci
+            (make-dag-node (list (make-dag-access h-tok1 'all))
+                           (list (make-dag-access h-emb 'all)) #f))
           (set! ci (fx+ ci 1))
           (%pack2d! tape ci e.p-seed bd 1 256
-                    `((0 ,(%h-dev e.emb-tmp-bid)) (1 ,(%h-dev e.mask-emb-bid)) (2 ,(%h-dev e.blk-h-bid)))
+                    `((0 ,h-emb) (1 ,h-mask) (2 ,h-blkh))
                     `((3 ,(u32s->u8v-le (list H))) (4 ,(u32s->u8v-le (list bd))) (5 ,(u32s->u8v-le (list e.mask-stride)))))
+          (vector-set! dnodes ci
+            (make-dag-node (list (make-dag-access h-emb 'all) (make-dag-access h-mask 'all))
+                           (list (make-dag-access h-blkh 'all)) #f))
           (set! ci (fx+ ci 1))
           (do ((l 0 (fx+ l 1))) ((fx>= l e.n-layers))
             (using (lb (vector-ref e.layers l) :- dflash-layer-bufs)
               (%pack2d! tape ci e.p-norm bd 1 256
-                        `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-attn)) (3 ,(%h-dev e.blk-norm-bid)))
+                        `((0 ,h-blkh) (1 ,h-blkh) (2 ,(%h-dev lb.wn-attn)) (3 ,h-nrm))
                         `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
-              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-qkv e.blk-norm-bid e.blk-qkv-bid qkv-d H bd 0 use-q4?))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-blkh 'all))
+                               (list (make-dag-access h-nrm 'all)) #f))
+              (let* ((qkv0 (fx+ ci 1))
+                     (qkv1 (%emit-dflash-lin! e tape qkv0 lb.w-qkv e.blk-norm-bid e.blk-qkv-bid qkv-d H bd 0 use-q4?)))
+                (set-lin-nodes! qkv0 qkv1 h-nrm h-qkv #f)
+                (set! ci qkv1))
               (if (dflash-dual-qknorm-admissible? e.p-qknorm-dual lb.wn-q lb.wn-k e.n-q e.n-kv e.hd)
                 (begin
                   (%pack2d! tape ci e.p-qknorm-dual (fx+ e.n-q e.n-kv) bd 256
-                            `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)) (2 ,(%h-dev lb.wn-k)))
+                            `((0 ,h-qkv) (1 ,(%h-dev lb.wn-q)) (2 ,(%h-dev lb.wn-k)))
                             `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv)))
                               (5 ,(u32s->u8v-le (list e.hd))) (6 ,(u32s->u8v-le (list qkv-d)))
                               (7 ,(u32s->u8v-le (list bd))) (8 ,(f32->u8v-le e.eps))))
+                  (vector-set! dnodes ci
+                    (make-dag-node (list (make-dag-access h-qkv 'all))
+                                   (list (make-dag-access h-qkv 'all)) #f))
                   (set! ci (fx+ ci 1)))
                 (begin
                   (when (and (fx>= lb.wn-q 0) (fx>= e.p-qknorm 0))
-                    (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)))
+                    (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,h-qkv) (1 ,(%h-dev lb.wn-q)))
                               `((2 ,(u32s->u8v-le (list e.n-q))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
                                 (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                    ;; Disjoint `'q` slice (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Theorem 1)
+                    (vector-set! dnodes ci
+                      (make-dag-node (list (make-dag-access h-qkv 'q))
+                                     (list (make-dag-access h-qkv 'q)) #f))
                     (set! ci (fx+ ci 1)))
                   (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
-                    (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-k)))
+                    (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,h-qkv) (1 ,(%h-dev lb.wn-k)))
                               `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
                                 (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                    ;; Disjoint `'k` slice (`Pillar5ExactDiffusionDagDynamicConfigAndAstLaw.lean` Theorem 1)
+                    (vector-set! dnodes ci
+                      (make-dag-node (list (make-dag-access h-qkv 'k))
+                                     (list (make-dag-access h-qkv 'k)) #f))
                     (set! ci (fx+ ci 1)))))
               (set! ctx-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 188) ctx-offs))
               ;; Bidirectional Attention via S-Tile-Lang CLOS-MOP `(Backend x AttnTopology x AttnRegime)`
@@ -458,34 +510,65 @@
                 (using (ap aplan :- tile-attn-dispatch-plan)
                   (case ap.strategy
                     ((bidir-sw-amx-splitk)
-                     (%pack2d! tape ci e.p-bidir-sw-amx-sk ap.gx ap.gy ap.threads-tg
-                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.split-o-bid)) (4 ,(%h-dev e.split-ml-bid)))
-                               `((5 ,(u32s->u8v-le (list e.n-q))) (6 ,(u32s->u8v-le (list e.n-kv))) (7 ,(u32s->u8v-le (list e.hd)))
-                                 (8 ,(u32s->u8v-le (list e.ctx-len))) (9 ,(u32s->u8v-le (list bd))) (10 ,(u32s->u8v-le (list lb.win-len)))
-                                 (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list ap.splits)))))
-                     (set! ci (fx+ ci 1))
-                     (%pack2d! tape ci e.p-bidir-sw-sk-red ap.red-gx ap.red-gy ap.red-threads-tg
-                               `((0 ,(%h-dev e.split-o-bid)) (1 ,(%h-dev e.split-ml-bid)) (2 ,(%h-dev e.blk-attn-bid)))
-                               `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list ap.splits))))))
+                     (let ((h-so (%h-dev e.split-o-bid))
+                           (h-sm (%h-dev e.split-ml-bid)))
+                       (%pack2d! tape ci e.p-bidir-sw-amx-sk ap.gx ap.gy ap.threads-tg
+                                 `((0 ,h-qkv) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,h-so) (4 ,h-sm))
+                                 `((5 ,(u32s->u8v-le (list e.n-q))) (6 ,(u32s->u8v-le (list e.n-kv))) (7 ,(u32s->u8v-le (list e.hd)))
+                                   (8 ,(u32s->u8v-le (list e.ctx-len))) (9 ,(u32s->u8v-le (list bd))) (10 ,(u32s->u8v-le (list lb.win-len)))
+                                   (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list ap.splits)))))
+                       (vector-set! dnodes ci
+                         (make-dag-node (list (make-dag-access h-qkv 'all)
+                                              (make-dag-access (%h-dev lb.ctx-k) 'all)
+                                              (make-dag-access (%h-dev lb.ctx-v) 'all))
+                                        (list (make-dag-access h-so 'all) (make-dag-access h-sm 'all)) #f))
+                       (set! ci (fx+ ci 1))
+                       (%pack2d! tape ci e.p-bidir-sw-sk-red ap.red-gx ap.red-gy ap.red-threads-tg
+                                 `((0 ,h-so) (1 ,h-sm) (2 ,h-attn))
+                                 `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list ap.splits)))))
+                       (vector-set! dnodes ci
+                         (make-dag-node (list (make-dag-access h-so 'all) (make-dag-access h-sm 'all))
+                                        (list (make-dag-access h-attn 'all)) #f))))
                     ((bidir-sw-amx)
                      (%pack2d! tape ci e.p-bidir-sw-amx ap.gx ap.gy ap.threads-tg
-                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((0 ,h-qkv) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,h-attn))
                                `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))
+                     (vector-set! dnodes ci
+                       (make-dag-node (list (make-dag-access h-qkv 'all)
+                                            (make-dag-access (%h-dev lb.ctx-k) 'all)
+                                            (make-dag-access (%h-dev lb.ctx-v) 'all))
+                                      (list (make-dag-access h-attn 'all)) #f)))
                     ((bidir-sw-scalar)
                      (%pack2d! tape ci e.p-bidir-sw ap.gx ap.gy ap.threads-tg
-                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((0 ,h-qkv) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,h-attn))
                                `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))
+                     (vector-set! dnodes ci
+                       (make-dag-node (list (make-dag-access h-qkv 'all)
+                                            (make-dag-access (%h-dev lb.ctx-k) 'all)
+                                            (make-dag-access (%h-dev lb.ctx-v) 'all))
+                                      (list (make-dag-access h-attn 'all)) #f)))
                     (else
                      (%pack2d! tape ci e.p-bidir ap.gx ap.gy ap.threads-tg
-                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((0 ,h-qkv) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,h-attn))
                                `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta))))))))
-              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-o e.blk-attn-bid e.blk-proj-bid H qdim bd 0 use-q4?))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta))))
+                     (vector-set! dnodes ci
+                       (make-dag-node (list (make-dag-access h-qkv 'all)
+                                            (make-dag-access (%h-dev e.ctx-k-bid) 'all)
+                                            (make-dag-access (%h-dev e.ctx-v-bid) 'all))
+                                      (list (make-dag-access h-attn 'all)) #f))))))
+              (let* ((wo0 (fx+ ci 1))
+                     (wo1 (%emit-dflash-lin! e tape wo0 lb.w-o e.blk-attn-bid e.blk-proj-bid H qdim bd 0 use-q4?)))
+                (set-lin-nodes! wo0 wo1 h-attn h-proj #f)
+                (set! ci wo1))
               (%pack2d! tape ci e.p-norm bd 1 256
-                        `((0 ,(%h-dev e.blk-proj-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-ffn)) (3 ,(%h-dev e.blk-norm-bid)))
+                        `((0 ,h-proj) (1 ,h-blkh) (2 ,(%h-dev lb.wn-ffn)) (3 ,h-nrm))
                         `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(1)))))
+              (vector-set! dnodes ci
+                (make-dag-node (list (make-dag-access h-proj 'all) (make-dag-access h-blkh 'all))
+                               (list (make-dag-access h-blkh 'all) (make-dag-access h-nrm 'all)) #f))
               (set! ci (fx+ ci 1))
               ;; Fused GLU via S-Tile-Lang CLOS-MOP `(Backend x WeightFormat x BatchRegime)`
               (let* ((gwfmt (if (and use-q4? (fx>= p-qg 0)) Q4_0PackedWeightFormat. Q4_0RawWeightFormat.))
@@ -494,12 +577,21 @@
                 (using (gp gplan :- tile-glu-dispatch-plan)
                   (let ((p-exec (if (eq? gp.strategy 'q4-glu-scalar) e.p-glu p-qg)))
                     (%pack2d! tape ci p-exec gp.gx gp.gy gp.threads-tg
-                              `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                              `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))))
-              (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?))))
+                              `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,h-nrm) (3 ,h-ffn))
+                              `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind)))))
+                    (vector-set! dnodes ci
+                      (make-dag-node (list (make-dag-access h-nrm 'all))
+                                     (list (make-dag-access h-ffn 'all)) #f)))))
+              (let* ((wd0 (fx+ ci 1))
+                     (wd1 (%emit-dflash-lin! e tape wd0 lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?)))
+                (set-lin-nodes! wd0 wd1 h-ffn h-blkh #t)
+                (set! ci wd1))))
           (%pack2d! tape ci e.p-norm bd 1 256
-                    `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev e.wn-out-bid)) (3 ,(%h-dev e.blk-norm-bid)))
+                    `((0 ,h-blkh) (1 ,h-blkh) (2 ,(%h-dev e.wn-out-bid)) (3 ,h-nrm))
                     `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
+          (vector-set! dnodes ci
+            (make-dag-node (list (make-dag-access h-blkh 'all))
+                           (list (make-dag-access h-nrm 'all)) #f))
           (set! ci (fx+ ci 1))
           ;; LM-Head / FR-Spec / Split-K Top-K via S-Tile-Lang CLOS-MOP `(Backend x LmHeadMode x BatchRegime)`
           (let* ((m16?     (fx> bd 8))
@@ -512,65 +604,96 @@
                  (lm-mode  (resolve-tile-lmhead-mode cbn-ok? use-q4l? (fx>= e.p-frspec-blk 0)))
                  (lm-plan  (resolve-lmhead-dispatch-plan/cached
                              MetalTileLowering. lm-mode (resolve-tile-batch-regime bd)
-                             (if cbn-ok? tp.vocab-size e.K-fr) e.cbn-n-blks bd sk-ok?)))
+                             (if cbn-ok? tp.vocab-size e.K-fr) e.cbn-n-blks bd sk-ok?))
+                 (h-otoks  (%h-dev e.out-toks-bid))
+                 (h-ometa  (%h-dev e.out-meta-bid)))
             (using (lp lm-plan :- tile-lmhead-dispatch-plan)
               (case lp.strategy
                 ((cbn-m8 cbn-m16)
-                 (%pack2d! tape ci p-cbn lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                           `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.cbn-val-bid)) (3 ,(%h-dev e.cbn-idx-bid)))
-                           `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                             (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
-                 (set! ci (fx+ ci 1))
-                 (%pack2d! tape ci e.p-cbn-red lp.red-gx lp.red-gy lp.red-threads-tg
-                           `((0 ,(%h-dev e.cbn-val-bid)) (1 ,(%h-dev e.cbn-idx-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                           `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
-                 (set! ci (fx+ ci 1)))
+                 (let ((h-cv (%h-dev e.cbn-val-bid))
+                       (h-ci (%h-dev e.cbn-idx-bid)))
+                   (%pack2d! tape ci p-cbn lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                             `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-cv) (3 ,h-ci))
+                             `((4 ,(u32s->u8v-le (list tp.vocab-size))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                               (7 ,(u32s->u8v-le (list tp.lm-softcap))) (8 ,(u32s->u8v-le (list e.cbn-n-blks)))))
+                   (vector-set! dnodes ci
+                     (make-dag-node (list (make-dag-access h-nrm 'all))
+                                    (list (make-dag-access h-cv 'all) (make-dag-access h-ci 'all)) #f))
+                   (set! ci (fx+ ci 1))
+                   (%pack2d! tape ci e.p-cbn-red lp.red-gx lp.red-gy lp.red-threads-tg
+                             `((0 ,h-cv) (1 ,h-ci) (2 ,h-otoks) (3 ,h-ometa))
+                             `((4 ,(u32s->u8v-le (list e.cbn-n-blks))) (5 ,(u32s->u8v-le (list bd)))))
+                   (vector-set! dnodes ci
+                     (make-dag-node (list (make-dag-access h-cv 'all) (make-dag-access h-ci 'all))
+                                    (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                   (set! ci (fx+ ci 1))))
                 (else
-                 (case lp.strategy
-                   ((frspec-q4gpu-m8 frspec-q4gpu-m16)
-                    (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                              `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.logits-bid)))
-                              `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
-                                (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0))))))
-                   ((frspec-blk)
-                    (%pack2d! tape ci e.p-frspec-blk lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                              `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                (7 ,(u32s->u8v-le (list tp.lm-softcap))))))
-                   (else
-                    (%pack2d! tape ci e.p-frspec lp.proj-gx lp.proj-gy lp.proj-threads-tg
-                              `((0 ,(%h-w tp.lm-wid)) (1 ,(%h-dev e.blk-norm-bid)) (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.logits-bid)))
-                              `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
-                                (7 ,(u32s->u8v-le (list tp.lm-softcap)))))))
-                 (set! ci (fx+ ci 1))
-                 (let ((sc-u (if lp.softcap-in-topk? tp.lm-softcap 0)))
-                   (if (eq? lp.topk-strategy 'topk-splitk)
-                     (begin
-                       (%pack2d! tape ci e.p-topk-sk lp.red-gx lp.red-gy lp.red-threads-tg
-                                 `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.splitk-f32-bid)) (2 ,(%h-dev e.splitk-u32-bid)))
-                                 `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
-                                   (5 ,(u32s->u8v-le (list lp.topk-splits))) (6 ,(u32s->u8v-le (list sc-u)))))
-                       (set! ci (fx+ ci 1))
-                       (%pack2d! tape ci e.p-topk-mg lp.mg-gx lp.mg-gy lp.mg-threads-tg
-                                 `((0 ,(%h-dev e.splitk-f32-bid)) (1 ,(%h-dev e.splitk-u32-bid))
-                                   (2 ,(%h-dev e.frspec-ids-bid)) (3 ,(%h-dev e.out-toks-bid)) (4 ,(%h-dev e.out-meta-bid)))
-                                 `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
-                                   (7 ,(u32s->u8v-le (list lp.topk-splits)))))
-                       (set! ci (fx+ ci 1)))
-                     (begin
-                       (%pack2d! tape ci e.p-topk lp.red-gx lp.red-gy lp.red-threads-tg
-                                 `((0 ,(%h-dev e.logits-bid)) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.out-toks-bid)) (3 ,(%h-dev e.out-meta-bid)))
-                                 `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
-                                   (6 ,(u32s->u8v-le (list sc-u)))))
-                       (set! ci (fx+ ci 1)))))))))
+                 (let ((h-log (%h-dev e.logits-bid))
+                       (h-frs (%h-dev e.frspec-ids-bid)))
+                   (case lp.strategy
+                     ((frspec-q4gpu-m8 frspec-q4gpu-m16)
+                      (%pack2d! tape ci p-ql lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                `((0 ,(%h-dev e.fr-q4gpu-bid)) (1 ,h-nrm) (2 ,h-log))
+                                `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd)))
+                                  (6 ,(u32s->u8v-le '(0))) (7 ,(u32s->u8v-le '(0)))))
+                      (vector-set! dnodes ci
+                        (make-dag-node (list (make-dag-access h-nrm 'all))
+                                       (list (make-dag-access h-log 'all)) #f)))
+                     ((frspec-blk)
+                      (%pack2d! tape ci e.p-frspec-blk lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
+                                `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                  (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
+                      (vector-set! dnodes ci
+                        (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
+                                       (list (make-dag-access h-log 'all)) #f)))
+                     (else
+                      (%pack2d! tape ci e.p-frspec lp.proj-gx lp.proj-gy lp.proj-threads-tg
+                                `((0 ,(%h-w tp.lm-wid)) (1 ,h-nrm) (2 ,h-frs) (3 ,h-log))
+                                `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd)))
+                                  (7 ,(u32s->u8v-le (list tp.lm-softcap)))))
+                      (vector-set! dnodes ci
+                        (make-dag-node (list (make-dag-access h-nrm 'all) (make-dag-access h-frs 'all))
+                                       (list (make-dag-access h-log 'all)) #f))))
+                   (set! ci (fx+ ci 1))
+                   (let ((sc-u (if lp.softcap-in-topk? tp.lm-softcap 0)))
+                     (if (eq? lp.topk-strategy 'topk-splitk)
+                       (let ((h-sf (%h-dev e.splitk-f32-bid))
+                             (h-su (%h-dev e.splitk-u32-bid)))
+                         (%pack2d! tape ci e.p-topk-sk lp.red-gx lp.red-gy lp.red-threads-tg
+                                   `((0 ,h-log) (1 ,h-sf) (2 ,h-su))
+                                   `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list bd)))
+                                     (5 ,(u32s->u8v-le (list lp.topk-splits))) (6 ,(u32s->u8v-le (list sc-u)))))
+                         (vector-set! dnodes ci
+                           (make-dag-node (list (make-dag-access h-log 'all))
+                                          (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)) #f))
+                         (set! ci (fx+ ci 1))
+                         (%pack2d! tape ci e.p-topk-mg lp.mg-gx lp.mg-gy lp.mg-threads-tg
+                                   `((0 ,h-sf) (1 ,h-su) (2 ,h-frs) (3 ,h-otoks) (4 ,h-ometa))
+                                   `((5 ,(u32s->u8v-le (list e.K-fr))) (6 ,(u32s->u8v-le (list bd)))
+                                     (7 ,(u32s->u8v-le (list lp.topk-splits)))))
+                         (vector-set! dnodes ci
+                           (make-dag-node (list (make-dag-access h-sf 'all) (make-dag-access h-su 'all)
+                                                (make-dag-access h-frs 'all))
+                                          (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                         (set! ci (fx+ ci 1)))
+                       (begin
+                         (%pack2d! tape ci e.p-topk lp.red-gx lp.red-gy lp.red-threads-tg
+                                   `((0 ,h-log) (1 ,h-frs) (2 ,h-otoks) (3 ,h-ometa))
+                                   `((4 ,(u32s->u8v-le (list e.K-fr))) (5 ,(u32s->u8v-le (list bd)))
+                                     (6 ,(u32s->u8v-le (list sc-u)))))
+                         (vector-set! dnodes ci
+                           (make-dag-node (list (make-dag-access h-log 'all) (make-dag-access h-frs 'all))
+                                          (list (make-dag-access h-otoks 'all) (make-dag-access h-ometa 'all)) #f))
+                         (set! ci (fx+ ci 1))))))))))
           (let ((cvec (list->vector (reverse ctx-offs))))
             (let-values (((cp out-ci rem-offs)
                           (if dag?
                             (let ((nv (make-vector ci #f)))
                               (do ((k 0 (fx+ k 1))) ((fx>= k ci))
-                                (vector-set! nv k (dag-extract-conservative-node tape k)))
-                              (let-values (((du dnd rpv _nb _ns)
-                                            (dag-compile-concurrent-tape-with-patches! tape nv cvec)))
+                                (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node tape k))))
+                              (let-values (((du dnd rpv _nb _ns _conc?)
+                                            (dag-compile-adaptive-tape-with-patches! tape nv cvec)))
                                 (values du dnd rpv)))
                             (let* ((nb (fx* ci +dev-disp-bytes+))
                                    (u0 (make-u8vector nb 0)))
@@ -604,7 +727,10 @@
         (let* ((tape   e.tape-u8)
                (cap-d  (fxquotient (u8vector-length tape) +dev-disp-bytes+))
                (tot-nd (if dag?
-                         (dag-fuse-concurrent-tapes-with-barrier! tape g-u8 g-ci diff-u8 diff-ci)
+                         (dag-fuse-adaptive-tapes!
+                           tape
+                           g-u8 g-ci (dag-tape-concurrent? g-u8 g-ci)
+                           diff-u8 diff-ci (dag-tape-concurrent? diff-u8 diff-ci))
                          (if (fx<= (fx+ g-ci diff-ci) cap-d)
                            (begin
                              (subu8vector-move! g-u8 0 (fx* g-ci +dev-disp-bytes+) tape 0)

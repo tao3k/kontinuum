@@ -73,13 +73,20 @@
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width
-          multi-drafter-arbitrate: impl.multi-drafter-wave-arbitrate
-          multi-drafter-explain:   impl.multi-drafter-wave-arbitrate/explain
-          rule-packs:              (list impl.BpatGovernorRulePack.
-                                         impl.DflashRulePack.
-                                         impl.Eagle3RulePack.
-                                         impl.Eagle4RulePack.
-                                         impl.JacobiRulePack.)
+          multi-drafter-arbitrate:     impl.multi-drafter-wave-arbitrate
+          multi-drafter-explain:       impl.multi-drafter-wave-arbitrate/explain
+          multi-drafter-ast-arbitrate: impl.multi-drafter-ast-wave-arbitrate
+          multi-drafter-ast-explain:   impl.multi-drafter-ast-wave-arbitrate/explain
+          ast-preempt-min-len:         impl.ast-symbol-preempt-min-len
+          ast-extension-budget:        impl.ast-cross-drafter-extension-budget
+          ast-graft-admissible?:       impl.ast-cross-drafter-graft-admissible?
+          streaming-ast-proto:         impl.StreamingAstDecodingProto.
+          rule-packs:                  (list impl.BpatGovernorRulePack.
+                                             impl.DflashRulePack.
+                                             impl.Eagle3RulePack.
+                                             impl.Eagle4RulePack.
+                                             impl.JacobiRulePack.
+                                             impl.StreamingAstRulePack.)
           evaluators:              (.o fast:     DirectFastEvaluator.
                                        contract: DualLayerContractEvaluator.
                                        explain:  ExplainTraceEvaluator.
@@ -108,8 +115,9 @@
                                        apply-feature-law:            fn.apply-feature-law
                                        eval-feature-gate:            fn.eval-feature-gate
                                        eval-feature-arbiter:         fn.eval-feature-arbiter
-                                       compose-feature-graph:        fn.compose-feature-graph
-                                       project-feature-graph-config: fn.project-feature-graph-config)
+                                       compose-feature-graph:           fn.compose-feature-graph
+                                       project-feature-graph-config:    fn.project-feature-graph-config
+                                       project-feature-graph-overrides: fn.project-feature-graph-overrides)
           canonical-specs:         impl.canonical-std-decoding-specs))
   features: '(bpat-governor
               dflash
