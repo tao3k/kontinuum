@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/std/algorithms/byte-dfa
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/epistemic-collapse/features/epistemic-slot-slab/slab

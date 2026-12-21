@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/config/config-guard
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/config/governed-reload
         :tao3k/kontinuum/runtime/config/types
         :tao3k/kontinuum/runtime/config/interface

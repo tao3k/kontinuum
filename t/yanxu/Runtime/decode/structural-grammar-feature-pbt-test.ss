@@ -26,7 +26,7 @@
         (only-in :gerbil-parser/src/runtime/identity sha256-text)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/epistemic-collapse/interface
         :tao3k/kontinuum/runtime/epistemic-collapse/types
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/packs

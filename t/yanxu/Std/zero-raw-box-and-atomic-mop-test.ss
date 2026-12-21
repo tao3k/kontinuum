@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/contracts/active-dynamic-config-capability
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge)
+        :tao3k/kontinuum/runtime/config/active-snapshot)
 
 (export zero-raw-box-and-atomic-mop-test)
 

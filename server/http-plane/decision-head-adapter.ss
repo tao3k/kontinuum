@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/server/wire/epistemic-wire-codec

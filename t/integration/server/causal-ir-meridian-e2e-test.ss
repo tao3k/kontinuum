@@ -29,7 +29,7 @@
         :std/net/http/server
         :std/os/pid
         :tao3k/kontinuum/std/testing/scenario-suite-runner
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
 (export live-causal-ir-meridian-e2e-test)

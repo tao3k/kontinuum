@@ -33,7 +33,7 @@
                  resolve-model-profile
                  model-profile-abliterated?)
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/reasoning/causal-stability/types
         :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/objects
         :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-feature-assembly

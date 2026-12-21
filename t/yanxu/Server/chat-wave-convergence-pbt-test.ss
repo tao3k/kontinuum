@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/wave-residency-convergence
         :tao3k/kontinuum/profiles/inference/chat-wave-convergence
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/context-folding)
 
 (export chat-wave-convergence-pbt-test)

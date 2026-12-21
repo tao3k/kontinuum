@@ -17,7 +17,8 @@
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
+        :tao3k/kontinuum/runtime/config/dynamic-config-cli
         :tao3k/kontinuum/runtime/evolution/quiescent-catalog-swap
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/kernel/tile-crucible/objects

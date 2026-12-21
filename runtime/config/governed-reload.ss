@@ -21,7 +21,7 @@
         "./config-guard.ss"
         "./dynamic-config.ss"
         "./config-evolution.ss"
-        "./cli-bridge.ss")
+        "./active-snapshot.ss")
 
 (export GovernedReloadCoordinatorContract
         ConfigGovernanceCoordinator.

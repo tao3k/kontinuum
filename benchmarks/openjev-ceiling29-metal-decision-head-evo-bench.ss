@@ -23,7 +23,8 @@
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
+        :tao3k/kontinuum/runtime/config/dynamic-config-cli
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator

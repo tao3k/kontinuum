@@ -37,7 +37,7 @@
                  epistemic-annihilation-desc-trace-jit-min-distinct-sessions
                  epistemic-annihilation-desc-trace-jit-max-entries
                  epistemic-annihilation-desc-trace-jit-max-candidates)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-epistemic-annihilation-desc)
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-draft-engine
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-trace-jit

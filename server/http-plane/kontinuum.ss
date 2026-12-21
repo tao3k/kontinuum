@@ -17,7 +17,8 @@
 ;;;   kontinuum version | --version   Print version banner
 
 (import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
+        :tao3k/kontinuum/runtime/config/dynamic-config-cli
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main control-plane-cli-main))

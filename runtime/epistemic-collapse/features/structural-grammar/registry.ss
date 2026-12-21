@@ -36,7 +36,7 @@
         (only-in :gerbil-parser/src/runtime/token token-kind token-lexeme)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/config/objects
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         "packs.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 

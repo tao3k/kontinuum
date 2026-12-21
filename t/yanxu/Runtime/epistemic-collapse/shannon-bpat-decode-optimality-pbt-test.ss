@@ -150,7 +150,7 @@
                  model-profile-cjk-stability-enabled?
                  Llama4MoeModelProfile.
                  UncensoredModelStabilityMixin.)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-serve-dynamical-stability-enabled-for-profile?)
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-serve-dynamical-stability-enabled-for-profile?)
         (only-in :tao3k/kontinuum/reasoning/causal-stability/features/speculative-loop-veto/objects detect-periodic-token-tail?)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shortlist emmu-shortlist-build-ranked-core)
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store

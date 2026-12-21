@@ -49,7 +49,7 @@
                  fp-lmhead-row-offset)
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-single-cb-superblock-layers wave-gov-single-cb-max-layer-misses)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-headroom-bkl-single-cb-min-cap-pct)
         "device-program.ss"
         "unified-wave-compiler.ss"

@@ -19,7 +19,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence live-prefill-residency-union-compact!)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-prefill-cold-union-cap)
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-prefill-cold-union-cap)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy current-fused-lmhead-tail-tape bounded-kl-b1-effective-floor-q16 bounded-kl-effective-k-min)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-os-port-processor-count)
         (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability

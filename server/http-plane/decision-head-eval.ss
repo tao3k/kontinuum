@@ -32,7 +32,7 @@
                  memory-governor-pressure-level)
         (only-in :tao3k/kontinuum/runtime/residency/features/residency-wave-guard/guard
                  residency-wave-guard-execute!)
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction

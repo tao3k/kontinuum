@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy wave-gov-moe-spec-wave-admissible?)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge active-headroom-unique-anchor-suffix-enabled?)
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-unique-anchor-suffix-enabled?)
         (only-in :tao3k/kontinuum/std/algorithms/serving-acceleration-policy
                  trace-jit-graft-budget trace-jit-observe-admissible?
                  speculative-cold-suffix-min-n speculative-cold-suffix-wave-admissible?)

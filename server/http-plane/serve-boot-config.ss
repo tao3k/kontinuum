@@ -11,13 +11,14 @@
 ;;; `/health` dynamic-config summary.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex locking.
 
-(import :std/encoding/json
+(import :std/cli/getopt
+        :std/encoding/json
         :std/sync/atomic
         (only-in :clan/poo/object .def .@ .ref .slot? force-object)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/profiles/config/presets
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-storage-file-exists? host-storage-path-expand)
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-env-get host-env-set!)
@@ -60,54 +61,86 @@
     "  kontinuum help | --help | -h\n"
     "  kontinuum version | --version | -V\n"))
 
-(def (apply-serve-cli-flags! args)
-  (def flag->env (proto-cli-serve-flag-env-alist))
-  (let lp ((xs args))
+;; Declarative `:std/cli/getopt` subcommand tree for the unified `bin: "kontinuum"` binary.
+(def %kontinuum-root-flags
+  (getopt (flag 'help "-h" "--help") (flag 'version "-V" "--version")))
+
+(def %kontinuum-root-cli
+  (getopt
+    (command 'help           help: "Print usage"                  (rest-arguments 'rest))
+    (command 'version        help: "Print version"                (rest-arguments 'rest))
+    (command 'serve          help: "Start inference HTTP server"  (rest-arguments 'rest))
+    (command 'config         help: "Manage dynamic configuration" (rest-arguments 'rest))
+    (command 'gateway        help: "Start SSE control gateway"    (rest-arguments 'rest))
+    (command 'worker         help: "Start GPU worker process"     (rest-arguments 'rest))
+    (command 'mesh           help: "Start IDWR mesh daemon"       (rest-arguments 'rest))
+    (command 'mesh-serve     help: "Alias for mesh"               (rest-arguments 'rest))
+    (command 'router         help: "Start EMMU cluster router"    (rest-arguments 'rest))
+    (command 'cluster-router help: "Alias for router"             (rest-arguments 'rest))
+    (command 'repl           help: "Interactive DAG CLI"          (rest-arguments 'rest))
+    (command 'cli            help: "Alias for repl"               (rest-arguments 'rest))))
+
+(def (%normalize-serve-cli-args args)
+  (let lp ((xs args) (acc '()))
     (cond
-     ((null? xs) (values #t #f))
-     ((or (string=? (car xs) "--help") (string=? (car xs) "-h"))
-      (values 'help #f))
-     ((string=? (car xs) "--dry-run-boot")
-      (if (and (pair? (cdr xs))
-               (not (and (fx> (string-length (cadr xs)) 0)
-                         (char=? (string-ref (cadr xs) 0) #\-))))
-        (begin
-          (host-env-set! "KONTINUUM_DRY_RUN_BOOT" (cadr xs))
-          (lp (cddr xs)))
-        (begin
-          (host-env-set! "KONTINUUM_DRY_RUN_BOOT" "1")
-          (lp (cdr xs)))))
-     (else
-      (let ((p (assoc (car xs) flag->env)))
-        (cond
-         ((not p)
-          (values #f (string-append "unknown serve flag: " (car xs))))
-         ((null? (cdr xs))
-          (values #f (string-append "missing value for flag: " (car xs))))
-         (else
-          (host-env-set! (cdr p) (cadr xs))
-          (lp (cddr xs)))))))))
+      ((null? xs) (reverse acc))
+      ((string=? (car xs) "--dry-run-boot")
+       (if (and (pair? (cdr xs))
+                (not (and (fx> (string-length (cadr xs)) 0)
+                          (char=? (string-ref (cadr xs) 0) #\-))))
+         (lp (cddr xs) (cons (cadr xs) (cons "--dry-run-boot" acc)))
+         (lp (cdr xs) (cons "1" (cons "--dry-run-boot" acc)))))
+      (else (lp (cdr xs) (cons (car xs) acc))))))
+
+;; Declarative `:std/cli/getopt` parser for `kontinuum serve` from L1 `cli-serve-flags.json`.
+(def (apply-serve-cli-flags! args)
+  (let* ((flag->env (proto-cli-serve-flag-env-alist))
+         (spec      (apply getopt
+                      (cons (flag 'help "-h" "--help")
+                            (map (lambda (p) (option (string->symbol (car p)) (car p) default: #f))
+                                 flag->env))))
+         (norm      (%normalize-serve-cli-args args)))
+    (with-catch
+      (lambda (e)
+        (values #f (call-with-output-string (lambda (p) (display-exception e p)))))
+      (lambda ()
+        (let ((opt (getopt-parse spec norm)))
+          (if (hash-get opt 'help)
+            (values 'help #f)
+            (begin
+              (for-each (lambda (p)
+                          (let ((v (hash-get opt (string->symbol (car p)))))
+                            (when (string? v) (host-env-set! (cdr p) v))))
+                        flag->env)
+              (values #t #f))))))))
 
 (def (parse-kontinuum-cli-command args (has-model-env? #f))
   (cond
-   ((null? args)
-    (if has-model-env? (values 'serve '()) (values 'repl '())))
-   ((or (string=? (car args) "help") (string=? (car args) "--help") (string=? (car args) "-h"))
-    (values 'help '()))
-   ((or (string=? (car args) "version") (string=? (car args) "--version") (string=? (car args) "-V"))
-    (values 'version '()))
-   ((string=? (car args) "serve") (values 'serve (cdr args)))
-   ((string=? (car args) "config") (values 'config (cdr args)))
-   ((string=? (car args) "gateway") (values 'gateway (cdr args)))
-   ((string=? (car args) "worker") (values 'worker (cdr args)))
-   ((or (string=? (car args) "mesh") (string=? (car args) "mesh-serve"))
-    (values 'mesh (cdr args)))
-   ((or (string=? (car args) "router") (string=? (car args) "cluster-router"))
-    (values 'router (cdr args)))
-   ((or (string=? (car args) "repl") (string=? (car args) "cli"))
-    (values 'repl (cdr args)))
-   ((string->number (car args)) (values 'repl args))
-   (else (values 'unknown args))))
+    ((null? args)
+     (if has-model-env? (values 'serve '()) (values 'repl '())))
+    ((string->number (car args))
+     (values 'repl args))
+    ((and (fx> (string-length (car args)) 0) (char=? (string-ref (car args) 0) #\-))
+     (with-catch
+       (lambda (_e) (values 'unknown args))
+       (lambda ()
+         (let ((opt (getopt-parse %kontinuum-root-flags (list (car args)))))
+           (cond ((hash-get opt 'help)    (values 'help '()))
+                 ((hash-get opt 'version) (values 'version '()))
+                 (else                    (values 'unknown args)))))))
+    (else
+     (with-catch
+       (lambda (_e) (values 'unknown args))
+       (lambda ()
+         (let-values (((cmd opt) (getopt-parse %kontinuum-root-cli (cons (car args) (cons "--" (cdr args))))))
+           (let ((rest (or (hash-get opt 'rest) '())))
+             (case cmd
+               ((help version)          (values cmd '()))
+               ((mesh mesh-serve)       (values 'mesh rest))
+               ((router cluster-router) (values 'router rest))
+               ((repl cli)              (values 'repl rest))
+               ((serve config gateway worker) (values cmd rest))
+               (else                    (values 'unknown args))))))))))
 
 ;; Canonical POO base prototype for production server boot parameters.
 (.def (ServeBootConfigBase. @ [])

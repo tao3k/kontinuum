@@ -21,7 +21,7 @@
                  resolve-model-profile
                  model-profile-checkpoint-relpath
                  model-profile-decision-head-relpath)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  bootstrap-serve-dynamic-config!
                  active-serve-model-profile-ids)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-mesh/full-rt-rpc

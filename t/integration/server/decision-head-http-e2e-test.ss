@@ -28,7 +28,7 @@
         (only-in :std/net/http/server Server-stop!)
         (only-in :std/net/http/client
                  http-get http-post Request-status Request-content Request-close)
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/decision-head/decision-head

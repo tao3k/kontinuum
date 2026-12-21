@@ -18,7 +18,7 @@
         (only-in :clan/poo/object .def .@ force-object)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/config/objects
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
         "types.ss"
         (only-in :tao3k/kontinuum/std/contracts/host-crypto-ensemble-port-capability host-crypto-sha256))

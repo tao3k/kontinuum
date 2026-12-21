@@ -13,7 +13,7 @@
         :tao3k/kontinuum/std/testing/conformance-funflow
         :tao3k/kontinuum/std/algorithms/wave-residency-convergence
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge)
+        :tao3k/kontinuum/runtime/config/active-snapshot)
 
 (include "conformance-funflow-runner.ss")
 

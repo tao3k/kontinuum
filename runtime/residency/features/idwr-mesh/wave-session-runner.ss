@@ -79,7 +79,7 @@
                  entropy-governor-observe-silicon-entropy!)
         (only-in :tao3k/kontinuum/std/algorithms/entropy-feedback-telemetry-policy
                  silicon-entropy-sanitize-mbits)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-dynamical-stability-desc
                  active-serve-dynamical-stability-enabled?
                  active-serve-dynamical-stability-enabled-for-profile?)

@@ -22,7 +22,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-os-port-capability host-process-current-pid host-process-resolve-executable host-process-run-capture)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-default-model-id)
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/dynamic-config-coupled
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/prefill-folding-policy
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
 

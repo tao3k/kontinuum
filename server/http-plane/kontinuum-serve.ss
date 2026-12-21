@@ -76,7 +76,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/reasoning/decision-head/decision-head
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-displayln host-console-flush-stdout!)

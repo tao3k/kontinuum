@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         (only-in :tao3k/kontinuum/runtime/wavefront/gguf-mmap-store
                  gguf-mmap-store-open gguf-mmap-store-close! gguf-mmap-store-tensor-span)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-headroom-mtp-min-avail-mib))
 
 (export

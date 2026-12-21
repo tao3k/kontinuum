@@ -26,7 +26,7 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/testing/scenario-suite-contract
         :tao3k/kontinuum/std/testing/scenario-suite-runner
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/benchmarks/temporal-causality/objects)
 

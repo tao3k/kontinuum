@@ -28,7 +28,7 @@
 ;;;     /status | /quit - Live Darwin telemetry / clean Worker OS exit
 
 (import :std/sync/atomic (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-default-model-id)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-find-sub)
         (only-in :tao3k/kontinuum/std/ops/runtime-paths runtime-scratch-path)

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
 (export decision-head-adapter-sync-lifecycle-spec-test

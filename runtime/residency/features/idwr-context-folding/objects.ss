@@ -5,7 +5,7 @@
 ;;; Yuanxu Feature refinement object for `(residency +idwr-context-folding)`.
 
 (import (only-in :clan/poo/object .o .@ object?)
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-kv-ring-max-tokens
                  active-serve-kv-ring-low-ram-tokens)
         (only-in "./prefill-folding-policy.ss" chat-context-resolve-max-seq ChatContextPrefillSpec.)

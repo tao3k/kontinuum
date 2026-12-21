@@ -23,7 +23,8 @@
         :tao3k/kontinuum/profiles/config/objects
         (only-in :tao3k/kontinuum/profiles/inference/objects list-model-profiles)
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
+        :tao3k/kontinuum/runtime/config/dynamic-config-cli
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-routes)
 

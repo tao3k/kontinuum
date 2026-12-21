@@ -27,7 +27,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/interface
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/server/wire/http-json
         :tao3k/kontinuum/benchmarks/temporal-causality/types
         :tao3k/kontinuum/benchmarks/temporal-causality/objects)

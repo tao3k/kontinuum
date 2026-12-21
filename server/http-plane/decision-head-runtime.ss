@@ -30,7 +30,7 @@
                  substrate-floor-register-model-actuator!
                  substrate-floor-bind-aux-track!
                  substrate-floor-aux-track-binding)
-        :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/runtime/config/active-snapshot
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/decision-head/decision-head

@@ -16,7 +16,6 @@
         "dynamic-config"
         "active-snapshot"
         "dynamic-config-cli"
-        "cli-bridge"
         "config-evolution"
         "config-guard"
         "features/policy-envelope/types"

@@ -45,7 +45,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        (only-in :tao3k/kontinuum/runtime/config/cli-bridge
+        (only-in :tao3k/kontinuum/runtime/config/active-snapshot
                  active-serve-dynamic-config-runtime)
         :tao3k/kontinuum/server/wire/hw-calibration
         :tao3k/kontinuum/runtime/residency/features/crucible-cadence/stage
