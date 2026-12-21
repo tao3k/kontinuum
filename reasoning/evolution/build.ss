@@ -43,6 +43,7 @@
         "speculative-mesh"
         "federation-meta-governance"
         "features/reasoning-sync-governor/objects"
+        "features/causal-anti-collapse/signals"
         "features/causal-anti-collapse/objects"
         "features/optimizer/objects"
         "features/optimizer/wave-runner"

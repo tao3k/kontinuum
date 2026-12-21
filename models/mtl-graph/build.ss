@@ -9,8 +9,10 @@
   defbuild-script:
   (.o spec:
       '("session-lineage"
+        "dsl-primitives"
         "dsl"
         "chat-templates"
+        "compiler-hc-mtp"
         "compiler"
         "registry"
         "types"
