@@ -174,7 +174,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
         int32_t slot = -1;
         for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
             uint32_t cand = (d->ticket_next + k) % d->cap_tickets;
-            if (!d->ticket_active[cand]) {
+            if (d->ticket_active[cand] == KONT_TICKET_FREE) {
                 slot = (int32_t)cand;
                 d->ticket_next = (cand + 1u) % d->cap_tickets;
                 break;
@@ -193,125 +193,167 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
 
         if (n_dispatches == 0u) {
             d->ticket_cbs[slot]    = nil;
-            d->ticket_active[slot] = 1u;
+            d->ticket_active[slot] = KONT_TICKET_LIVE;
             d->ticket_epochs[slot] = d->submit_epoch;
+            d->n_active_tickets++;
             pthread_rwlock_unlock(&d->lock);
             return slot;
         }
+        /* Reserve slot in `KONT_TICKET_ENCODING` and flush dirty residency sets
+         * under brief `wrlock`, then downgrade to `rdlock` across the entire
+         * read-only tape replay so concurrent Gambit SMP `poll`/`wait` threads
+         * never stall behind tape encoding (`ConcurrentTapeDagAndBlindActuatorLaw`). */
+        d->ticket_cbs[slot]    = nil;
+        d->ticket_active[slot] = KONT_TICKET_ENCODING;
+        d->ticket_epochs[slot] = d->submit_epoch + 1ULL;
+        d->n_active_tickets++;
+        if (d->weight_res_enabled) {
+            for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
+                if (d->weight_res_dirty[sh] && d->weight_res_sets[sh]) {
+                    [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] commit];
+                    d->weight_res_dirty[sh] = 0;
+                }
+            }
+        }
+        pthread_rwlock_unlock(&d->lock);
+
+        int32_t err = 0;
+        id<MTLCommandBuffer> cb = nil;
+        pthread_rwlock_rdlock(&d->lock);
         const kont_gpu_dispatch_t *ds = (const kont_gpu_dispatch_t *)tape_bytes;
-        id<MTLCommandBuffer> cb = [d->queue commandBuffer];
-        if (!cb) { pthread_rwlock_unlock(&d->lock); return -7; }
-        id<MTLComputeCommandEncoder> enc = nil;
-        for (uint32_t i = 0u; i < n_dispatches; ++i) {
-            const kont_gpu_dispatch_t *c = &ds[i];
-            if (c->kind == KONT_GPU_DISP_BLIT_COPY) {
-                if (enc) { [enc endEncoding]; enc = nil; }
-                NSUInteger so = 0u, doff = 0u;
-                id<MTLBuffer> sb = dev_resolve_handle_locked(d, c->buf_ids[0], &so);
-                id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[1], &doff);
-                if (!sb || !db) { pthread_rwlock_unlock(&d->lock); return -9; }
-                so += (NSUInteger)c->buf_off[0];
-                doff += (NSUInteger)c->buf_off[1];
-                NSUInteger max_sz = (so < sb.length && doff < db.length)
-                    ? ((sb.length - so < db.length - doff) ? (sb.length - so) : (db.length - doff)) : 0u;
-                NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
-                if (sz > 0u && sz <= max_sz) {
-                    id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                    [bl copyFromBuffer:sb sourceOffset:so toBuffer:db destinationOffset:doff size:sz];
-                    [bl endEncoding];
-                }
-                continue;
-            }
-            if (c->kind == KONT_GPU_DISP_BLIT_ZERO) {
-                if (enc) { [enc endEncoding]; enc = nil; }
-                NSUInteger doff = 0u;
-                id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[0], &doff);
-                if (!db) { pthread_rwlock_unlock(&d->lock); return -9; }
-                doff += (NSUInteger)c->buf_off[0];
-                NSUInteger max_sz = (doff < db.length) ? (db.length - doff) : 0u;
-                NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
-                if (sz > 0u && sz <= max_sz) {
-                    id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
-                    [bl fillBuffer:db range:NSMakeRange(doff, sz) value:0];
-                    [bl endEncoding];
-                }
-                continue;
-            }
-            if (c->kind == KONT_GPU_DISP_USE_WEIGHTS) {
-                if (d->weight_res_enabled) {
-                    for (uint32_t sh = 0u; sh < KONT_RES_SHARDS; ++sh) {
-                        if (d->weight_res_dirty[sh] && d->weight_res_sets[sh]) {
-                            [(id<KontMTLResidencySetProto>)d->weight_res_sets[sh] commit];
-                            d->weight_res_dirty[sh] = 0;
-                        }
+        cb = [d->queue commandBuffer];
+        if (!cb) {
+            err = -7;
+        } else {
+            id<MTLComputeCommandEncoder> enc = nil;
+            int enc_conc = 0;
+            for (uint32_t i = 0u; i < n_dispatches; ++i) {
+                const kont_gpu_dispatch_t *c = &ds[i];
+                if (c->kind == KONT_GPU_DISP_BARRIER) {
+                    if (enc && enc_conc) {
+                        [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
                     }
                     continue;
                 }
-                if (!enc) enc = [cb computeCommandEncoder];
-                __unsafe_unretained id<MTLResource> batch[256];
-                NSUInteger nb_use = 0u;
-                for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
-                    if (d->chunk_states[ci] == KONT_SLOT_LIVE && d->mmap_chunks[ci]) {
-                        batch[nb_use++] = d->mmap_chunks[ci];
-                        if (nb_use == 256u) {
-                            [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
-                            nb_use = 0u;
+                if (c->kind == KONT_GPU_DISP_BLIT_COPY) {
+                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; }
+                    NSUInteger so = 0u, doff = 0u;
+                    id<MTLBuffer> sb = dev_resolve_handle_locked(d, c->buf_ids[0], &so);
+                    id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[1], &doff);
+                    if (!sb || !db) { err = -9; break; }
+                    so += (NSUInteger)c->buf_off[0];
+                    doff += (NSUInteger)c->buf_off[1];
+                    NSUInteger max_sz = (so < sb.length && doff < db.length)
+                        ? ((sb.length - so < db.length - doff) ? (sb.length - so) : (db.length - doff)) : 0u;
+                    NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
+                    if (sz > 0u && sz <= max_sz) {
+                        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                        [bl copyFromBuffer:sb sourceOffset:so toBuffer:db destinationOffset:doff size:sz];
+                        [bl endEncoding];
+                    }
+                    continue;
+                }
+                if (c->kind == KONT_GPU_DISP_BLIT_ZERO) {
+                    if (enc) { [enc endEncoding]; enc = nil; enc_conc = 0; }
+                    NSUInteger doff = 0u;
+                    id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[0], &doff);
+                    if (!db) { err = -9; break; }
+                    doff += (NSUInteger)c->buf_off[0];
+                    NSUInteger max_sz = (doff < db.length) ? (db.length - doff) : 0u;
+                    NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
+                    if (sz > 0u && sz <= max_sz) {
+                        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+                        [bl fillBuffer:db range:NSMakeRange(doff, sz) value:0];
+                        [bl endEncoding];
+                    }
+                    continue;
+                }
+                if (c->kind == KONT_GPU_DISP_USE_WEIGHTS) {
+                    if (d->weight_res_enabled) {
+                        continue;
+                    }
+                    int want_conc = (c->flags & KONT_GPU_FLAG_CONCURRENT) ? 1 : 0;
+                    if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; }
+                    if (!enc) {
+                        enc = want_conc
+                            ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent]
+                            : [cb computeCommandEncoder];
+                        enc_conc = want_conc;
+                    }
+                    __unsafe_unretained id<MTLResource> batch[256];
+                    NSUInteger nb_use = 0u;
+                    for (uint32_t ci = 0u; ci < d->n_chunks; ++ci) {
+                        if (d->chunk_states[ci] == KONT_SLOT_LIVE && d->mmap_chunks[ci]) {
+                            batch[nb_use++] = d->mmap_chunks[ci];
+                            if (nb_use == 256u) {
+                                [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
+                                nb_use = 0u;
+                            }
                         }
                     }
+                    if (nb_use > 0u) {
+                        [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
+                    }
+                    continue;
                 }
-                if (nb_use > 0u) {
-                    [enc useResources:batch count:nb_use usage:MTLResourceUsageRead];
+                if (c->pso_id >= d->n_dyn_psos || !d->dyn_psos[c->pso_id]) {
+                    err = -8;
+                    break;
                 }
-                continue;
-            }
-            if (c->pso_id >= d->n_dyn_psos || !d->dyn_psos[c->pso_id]) {
-                if (enc) [enc endEncoding];
-                pthread_rwlock_unlock(&d->lock);
-                return -8;
-            }
-            if (!enc) enc = [cb computeCommandEncoder];
-            [enc setComputePipelineState:d->dyn_psos[c->pso_id]];
-            uint32_t nb = (c->n_bufs <= KONT_GPU_DISP_MAX_BUFS) ? c->n_bufs : KONT_GPU_DISP_MAX_BUFS;
-            for (uint32_t j = 0u; j < nb; ++j) {
-                NSUInteger bo = 0u;
-                id<MTLBuffer> buf = dev_resolve_handle_locked(d, c->buf_ids[j], &bo);
-                if (!buf) {
-                    [enc endEncoding];
-                    pthread_rwlock_unlock(&d->lock);
-                    return -9;
+                int want_conc = (c->flags & KONT_GPU_FLAG_CONCURRENT) ? 1 : 0;
+                if (enc && enc_conc != want_conc) { [enc endEncoding]; enc = nil; }
+                if (!enc) {
+                    enc = want_conc
+                        ? [cb computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent]
+                        : [cb computeCommandEncoder];
+                    enc_conc = want_conc;
                 }
-                [enc setBuffer:buf offset:bo + (NSUInteger)c->buf_off[j] atIndex:(NSUInteger)c->buf_slot[j]];
-            }
-            uint32_t ni = (c->n_imms <= KONT_GPU_DISP_MAX_IMMS) ? c->n_imms : KONT_GPU_DISP_MAX_IMMS;
-            for (uint32_t j = 0u; j < ni; ++j) {
-                uint32_t io = c->imm_off[j], il = c->imm_len[j];
-                if (io + il <= KONT_GPU_DISP_IMM_BYTES && il > 0u) {
-                    [enc setBytes:c->imm_data + io length:(NSUInteger)il atIndex:(NSUInteger)c->imm_slot[j]];
+                [enc setComputePipelineState:d->dyn_psos[c->pso_id]];
+                uint32_t nb = (c->n_bufs <= KONT_GPU_DISP_MAX_BUFS) ? c->n_bufs : KONT_GPU_DISP_MAX_BUFS;
+                for (uint32_t j = 0u; j < nb; ++j) {
+                    NSUInteger bo = 0u;
+                    id<MTLBuffer> buf = dev_resolve_handle_locked(d, c->buf_ids[j], &bo);
+                    if (!buf) { err = -9; break; }
+                    [enc setBuffer:buf offset:bo + (NSUInteger)c->buf_off[j] atIndex:(NSUInteger)c->buf_slot[j]];
+                }
+                if (err != 0) break;
+                uint32_t ni = (c->n_imms <= KONT_GPU_DISP_MAX_IMMS) ? c->n_imms : KONT_GPU_DISP_MAX_IMMS;
+                for (uint32_t j = 0u; j < ni; ++j) {
+                    uint32_t io = c->imm_off[j], il = c->imm_len[j];
+                    if (io + il <= KONT_GPU_DISP_IMM_BYTES && il > 0u) {
+                        [enc setBytes:c->imm_data + io length:(NSUInteger)il atIndex:(NSUInteger)c->imm_slot[j]];
+                    }
+                }
+                MTLSize blk = MTLSizeMake(c->block[0], c->block[1], c->block[2]);
+                if (c->kind == KONT_GPU_DISP_THREADS) {
+                    [enc dispatchThreads:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
+                } else if (c->kind == KONT_GPU_DISP_INDIRECT) {
+                    NSUInteger io = 0u;
+                    id<MTLBuffer> ib = dev_resolve_handle_locked(d, c->indir_buf, &io);
+                    if (!ib) { err = -9; break; }
+                    [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + (NSUInteger)c->indir_off threadsPerThreadgroup:blk];
+                } else {
+                    [enc dispatchThreadgroups:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
                 }
             }
-            MTLSize blk = MTLSizeMake(c->block[0], c->block[1], c->block[2]);
-            if (c->kind == KONT_GPU_DISP_THREADS) {
-                [enc dispatchThreads:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
-            } else if (c->kind == KONT_GPU_DISP_INDIRECT) {
-                NSUInteger io = 0u;
-                id<MTLBuffer> ib = dev_resolve_handle_locked(d, c->indir_buf, &io);
-                if (!ib) {
-                    [enc endEncoding];
-                    pthread_rwlock_unlock(&d->lock);
-                    return -9;
-                }
-                [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + (NSUInteger)c->indir_off threadsPerThreadgroup:blk];
-            } else {
-                [enc dispatchThreadgroups:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
-            }
+            if (enc) [enc endEncoding];
+            if (err == 0) [cb commit];
         }
-        if (enc) [enc endEncoding];
-        [cb commit];
+        pthread_rwlock_unlock(&d->lock);
+
+        pthread_rwlock_wrlock(&d->lock);
+        if (err != 0) {
+            d->ticket_cbs[slot]    = nil;
+            d->ticket_active[slot] = KONT_TICKET_FREE;
+            d->ticket_epochs[slot] = 0ULL;
+            dev_advance_epoch_and_drain_locked(d);
+            pthread_rwlock_unlock(&d->lock);
+            return err;
+        }
         d->submit_epoch++;
         d->ticket_cbs[slot]    = cb;
-        d->ticket_active[slot] = 1u;
+        d->ticket_active[slot] = KONT_TICKET_LIVE;
         d->ticket_epochs[slot] = d->submit_epoch;
-        d->n_active_tickets++;
         pthread_rwlock_unlock(&d->lock);
         return slot;
     }
@@ -320,7 +362,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
 int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
     if (!d || ticket < 0) return -1;
     pthread_rwlock_rdlock(&d->lock);
-    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket]) {
+    if ((uint32_t)ticket >= d->cap_tickets || d->ticket_active[ticket] != KONT_TICKET_LIVE) {
         pthread_rwlock_unlock(&d->lock);
         return -1;
     }
@@ -340,7 +382,7 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
     @autoreleasepool {
         id<MTLCommandBuffer> cb = nil;
         pthread_rwlock_rdlock(&d->lock);
-        if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket]) {
+        if ((uint32_t)ticket >= d->cap_tickets || d->ticket_active[ticket] != KONT_TICKET_LIVE) {
             pthread_rwlock_unlock(&d->lock);
             return -1;
         }
@@ -348,9 +390,11 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
         pthread_rwlock_unlock(&d->lock);
         if (!cb) {
             pthread_rwlock_wrlock(&d->lock);
-            if ((uint32_t)ticket < d->cap_tickets && d->ticket_active[ticket] && !d->ticket_cbs[ticket]) {
-                d->ticket_active[ticket] = 0u;
+            if ((uint32_t)ticket < d->cap_tickets &&
+                d->ticket_active[ticket] == KONT_TICKET_LIVE && !d->ticket_cbs[ticket]) {
+                d->ticket_active[ticket] = KONT_TICKET_FREE;
                 d->ticket_epochs[ticket] = 0ULL;
+                dev_advance_epoch_and_drain_locked(d);
             }
             pthread_rwlock_unlock(&d->lock);
             return 0;
@@ -361,9 +405,10 @@ int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
         MTLCommandBufferStatus st = cb.status;
 
         pthread_rwlock_wrlock(&d->lock);
-        if ((uint32_t)ticket < d->cap_tickets && d->ticket_cbs[ticket] == cb) {
+        if ((uint32_t)ticket < d->cap_tickets &&
+            d->ticket_active[ticket] == KONT_TICKET_LIVE && d->ticket_cbs[ticket] == cb) {
             d->ticket_cbs[ticket]    = nil;
-            d->ticket_active[ticket] = 0u;
+            d->ticket_active[ticket] = KONT_TICKET_FREE;
             d->ticket_epochs[ticket] = 0ULL;
             dev_advance_epoch_and_drain_locked(d);
         }
@@ -382,9 +427,9 @@ void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
             int has_empty = 0;
             pthread_rwlock_rdlock(&d->lock);
             for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
-                if (d->ticket_active[k] && !d->ticket_cbs[k]) {
+                if (d->ticket_active[k] == KONT_TICKET_LIVE && !d->ticket_cbs[k]) {
                     has_empty = 1;
-                } else if (d->ticket_active[k] && d->ticket_cbs[k]) {
+                } else if (d->ticket_active[k] == KONT_TICKET_LIVE && d->ticket_cbs[k]) {
                     cb = d->ticket_cbs[k];
                     found = k;
                     break;
@@ -395,20 +440,22 @@ void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
                 if (has_empty) {
                     pthread_rwlock_wrlock(&d->lock);
                     for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
-                        if (d->ticket_active[k] && !d->ticket_cbs[k]) {
-                            d->ticket_active[k] = 0u;
+                        if (d->ticket_active[k] == KONT_TICKET_LIVE && !d->ticket_cbs[k]) {
+                            d->ticket_active[k] = KONT_TICKET_FREE;
                             d->ticket_epochs[k] = 0ULL;
                         }
                     }
+                    dev_advance_epoch_and_drain_locked(d);
                     pthread_rwlock_unlock(&d->lock);
                 }
                 break;
             }
             if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
             pthread_rwlock_wrlock(&d->lock);
-            if (found < d->cap_tickets && d->ticket_cbs[found] == cb) {
+            if (found < d->cap_tickets &&
+                d->ticket_active[found] == KONT_TICKET_LIVE && d->ticket_cbs[found] == cb) {
                 d->ticket_cbs[found]    = nil;
-                d->ticket_active[found] = 0u;
+                d->ticket_active[found] = KONT_TICKET_FREE;
                 d->ticket_epochs[found] = 0ULL;
                 dev_advance_epoch_and_drain_locked(d);
             }

@@ -51,6 +51,10 @@
         (only-in "./turn-stability-stepper.ss"
                  build-turn-stability-dispatch
                  full-rt-step-decode-wave-stability!)
+        (only-in "./actor-wave-pipeline-runner.ss"
+                 make-actor-wave-pipeline-env
+                 actor-wave-pipeline-runtime-enabled?
+                 run-three-stage-actor-wave-pipeline!)
         "./dflash-session-lifecycle.ss"
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
@@ -704,10 +708,10 @@
          (kv-plen  (.@ sir kv-shared-prefix-len))
          (kv-snap  (and rt-opt (pair? hist-ids) ((.@ sir kv-lookup-for-prompt) hist-ids)))
          (ans-out  (open-output-string))
-         (ans-chars 0)
+         (ans-chars-box (box 0))
          (finish-kv-observe!
            (lambda ()
-             (when (and rt-opt (pair? hist-ids) (not (broken-fn)) (fx>= ans-chars 8))
+             (when (and rt-opt (pair? hist-ids) (not (broken-fn)) (fx>= (unbox ans-chars-box) 8))
                (let ((dec-fn (lambda (ts)
                                (with-catch (lambda (_e) "")
                                  (lambda () (:- (model-session-decode-tokens->string rt-opt ts) :string))))))
@@ -726,12 +730,12 @@
          (acc   (make-s32vector 64 0))
          (t0    (%now-ms))
          (b1-cnt 0) (b1-ms 0.0) (eb-cnt 0) (eb-ms 0.0) (sp-cnt 0) (sp-ms 0.0) (sp-regs '())
-         (stab-ms 0.0) (emit-ms 0.0) (poll-ms 0.0)
-         (wave-entropy-polled? #f)
+         (stab-ms 0.0) (emit-ms 0.0) (poll-ms-box (box 0.0))
+         (wave-entropy-polled-box (box #f))
          (postwave-poll-req? (.@ jl postwave-entropy-poll-required?))
          (poll-silicon-entropy!
            (lambda ((rows-n : :fixnum))
-             (set! wave-entropy-polled? #t)
+             (set-box! wave-entropy-polled-box #t)
              (let ((tp0 (%now-ms)))
                (when (and (or (logit-entropy-sensor? sens) cb egov) (or cb egov))
                  (let-values (((fresh? _mx sh mm)
@@ -753,7 +757,7 @@
                              (when cb (entropy-certificate-bridge-observe-wave! cb #t hm mg))))
                          (when (and (logit-entropy-sensor? sens) cb)
                            (entropy-certificate-bridge-observe-wave! cb #f 0 0)))))))
-               (set! poll-ms (fl+ poll-ms (flmax 0.0 (fl- (%now-ms) tp0)))))))
+               (set-box! poll-ms-box (fl+ (:- (unbox poll-ms-box) :flonum) (flmax 0.0 (fl- (%now-ms) tp0)))))))
          (log-decode-timing!
            (lambda (em wv)
              (let* ((tot (flmax 0.01 (fl- (%now-ms) t0)))
@@ -775,9 +779,10 @@
                                                           (string-append acc (if (fx> (string-length acc) 0) "," "")
                                                                          (symbol->string (car xs)))))))
                      "")
+                   " pipe=inline"
                    " stab=" (number->string (inexact->exact (round stab-ms))) "ms"
                    " emit=" (number->string (inexact->exact (round emit-ms))) "ms"
-                   " poll=" (number->string (inexact->exact (round poll-ms))) "ms"
+                   " poll=" (number->string (inexact->exact (round (:- (unbox poll-ms-box) :flonum)))) "ms"
                    (if (list? dfs)
                      (string-append
                        " df_roi_skip=" (number->string (dfg 'roi-skips 0))
@@ -825,6 +830,27 @@
           (lambda (n-acc)
             (poll-silicon-entropy! (poll-rows-fn n-acc n-acc)))))
       (lambda ()
+        (if (actor-wave-pipeline-runtime-enabled?)
+          (run-three-stage-actor-wave-pipeline!
+            (make-actor-wave-pipeline-env
+              prog tenc tjb-opt
+              ws df df-ok? sens cb
+              stab stab-disp cobs hring cgov
+              ds-adv-egress! cac-obs-tok! cac-obs-piece! cac-on-exit! (and stab (.@ cac stats))
+              bslv uma-geom s32b ast-d (lambda () ast-obs!)
+              jl bf
+              eos-ids first-in-tok max-tokens
+              in-think? close-think-tok pc-bans
+              tok-piece-fn
+              emit-token! flush-wave! stop-check-fn broken-fn
+              (lambda () (%full-rt-sensor-info-exhausted? c4-opt))
+              poll-silicon-entropy! poll-rows-fn postwave-poll-req?
+              %full-rt-refresh-bpat-plan!
+              wave-entropy-polled-box
+              ans-out ans-chars-box
+              finish-kv-observe!
+              worker-set-live-causal-stats! worker-set-live-bpat-stats!
+              poll-ms-box))
     (let lp ((cur first-in-tok :- :fixnum)
              (emitted 0 :- :fixnum)
              (waves 0 :- :fixnum)
@@ -854,7 +880,7 @@
             (when bslv (bf-enter! bslv))
             (let ((tw0 (%now-ms))
                   (eb0 (if df-ok? (df-eblk-fn df) 0)))
-            (set! wave-entropy-polled? #f)
+            (set-box! wave-entropy-polled-box #f)
             (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
               (let ((tw1 (%now-ms))
                     (eb1 (if df-ok? (df-eblk-fn df) 0)))
@@ -909,7 +935,7 @@
                               (set! emit-ms (fl+ emit-ms (flmax 0.0 (fl- tp0 ts1))))
                               ;; Fallback post-wave entropy poll strictly iff pre-commit sync did not run
                               ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean`: exactly-once invariant).
-                              (when (postwave-poll-req? wave-entropy-polled?)
+                              (when (postwave-poll-req? (unbox wave-entropy-polled-box))
                                 (poll-silicon-entropy! (poll-rows-fn eff-n n-acc))))
                           (when stab
                             (ds-adv-egress! stab em))
@@ -989,9 +1015,10 @@
                                 (when (fx> (string-length pc) 0)
                                   (ast-obs! ast-d tk pc))
                                 (when (and (not in-think?) (fx> (string-length pc) 0))
-                                  (when (fx< ans-chars 4096)
-                                    (display pc ans-out)
-                                    (set! ans-chars (fx+ ans-chars (string-length pc)))))
+                                  (let ((ac (unbox ans-chars-box)))
+                                    (when (fx< ac 4096)
+                                      (display pc ans-out)
+                                      (set-box! ans-chars-box (fx+ ac (string-length pc))))))
                                 (when (and (not in-think?)
                                            (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
                                   (set! ans-emitted (fx+ ans-emitted 1))
@@ -1010,6 +1037,6 @@
                                   (log-decode-timing! (fx+ em 1) (fx+ waves 1))
                                   (vector (fx+ em 1) (fx+ waves 1) next-dp next-da
                                           (flmax 0.01 (fl- (%now-ms) t0))))
-                                (scan (fx+ i 1) (fx+ em 1)))))))))))))))))))))
+                                (scan (fx+ i 1) (fx+ em 1))))))))))))))))))))))
       (lambda ()
         ((.@ jl pb-attach-entropy-sync!) ws #f)))))

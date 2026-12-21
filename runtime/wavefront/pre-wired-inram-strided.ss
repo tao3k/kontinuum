@@ -45,6 +45,12 @@
                  bounded-kl-b1-effective-floor-q16
                  single-cb-row-floor-q16)
         (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-shannon-k-min)
+        (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
+                 make-dag-access make-dag-node
+                 dag-extract-conservative-node
+                 dag-compile-segmented-concurrent-tape!)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-for-each-range!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  WavefrontInRamStridedPolicy.
                  wavefront-inram-strided-admissible?
@@ -56,6 +62,7 @@
                  wavefront-inram-adaptive-union-cap-pct
                  wavefront-inram-mi-preserving-union-cap-pct
                  wavefront-inram-effective-union-cap-pct
+                 wavefront-inram-concurrent-dag-enabled?
                  wavefront-inram-strided-dispatch-mode
                  wavefront-strided-expert-addr)
         "gguf-mmap-store.ss"
@@ -113,6 +120,9 @@
    (prefill-1cb    : :fixnum)
    (decode-1cb     : :fixnum)
    (verify-gg-1cb  : :fixnum)
+   (dag-tapes      : :fixnum)
+   (dag-bars-emit  : :fixnum)
+   (dag-bars-saved : :fixnum)
    (closed?        : :boolean))
   transparent: #t
   final: #t
@@ -260,7 +270,7 @@
               nl E sp0? stg-up gu-wids up-wids dn-wids
               (make-u8vector (fx* 1024 +dev-disp-bytes+) 0) 1024
               (make-hash-table) #f -1
-              0 0 0 #f)))))))
+              0 0 0 0 0 0 #f)))))))
 
 (def (%ir-cache-key (ctx : pre-wired-inram-strided-ctx) prog (enc : graph-tape-encoder) tag
                     (B : :fixnum) (op-start : :fixnum) (op-end : :fixnum) (lm? : :boolean) (akb : :fixnum)
@@ -482,15 +492,24 @@
                 (set! segs (cons (vector 'moe lay) (cons (vector 'seg tu8 nd) segs)))
                 (set! tot-nd (fx+ tot-nd (fx+ nd mnd))))
               (lp (fx+ k 1) mlo))))
-        (let ((u (%ir-ensure-tape! ctx (fx+ tot-nd 16))) (cur 1) (p0 '()) (p1 '()) (ok-t? (and ckey #t)))
+        (let ((u (%ir-ensure-tape! ctx (fx+ tot-nd 16)))
+              (dnodes (make-vector (fx+ tot-nd 16) #f))
+              (cur 1) (p0 '()) (p1 '()) (ok-t? (and ckey #t)))
           (pack-gpu-dispatch-256b! u 0 +dev-disp-use-weights+ 0 0 0 0 0 0 0 '() '())
+          (vector-set! dnodes 0 (make-dag-node '() '() #t))
           (for-each
             (lambda (it)
               (if (eq? (vector-ref it 0) 'seg)
                 (let ((su8 (vector-ref it 1)) (nd (vector-ref it 2)))
                   (when (fx> nd 0)
-                    (let ((boff (fx* cur +dev-disp-bytes+)))
+                    (let ((boff (fx* cur +dev-disp-bytes+))
+                          (snv  (graph-tape-dag-lookup su8)))
                       (subu8vector-move! su8 0 (fx* nd +dev-disp-bytes+) u boff)
+                      (do ((j 0 (fx+ j 1))) ((fx>= j nd))
+                        (vector-set! dnodes (fx+ cur j)
+                          (if (and (vector? snv) (fx< j (vector-length snv)))
+                            (vector-ref snv j)
+                            (dag-extract-conservative-node su8 j))))
                       (when ok-t?
                         (let ((tpl (%find-seg-tpl enc su8)))
                           (if tpl
@@ -504,52 +523,129 @@
                        (H (:- (lay-H-fn lay) :fixnum)) (ff-e (:- (lay-ffe-fn lay) :fixnum))
                        (E (:- (lay-E-fn lay) :fixnum)) (K (:- (lay-K-fn lay) :fixnum)) (act (:- (lay-act-fn lay) :fixnum))
                        (ek  (if (and (fx> kmin 0) (fx<= kmin K)) kmin K))
-                       (mpk (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand ek 255) 8) (fxand act 255)))))
+                       (mpk (fxior (fxarithmetic-shift-left li 16) (fxior (fxarithmetic-shift-left (fxand ek 255) 8) (fxand act 255))))
+                       (h-hm  (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
+                       (h-ids (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
+                       (h-tw  (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
+                       (h-ma  (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
+                       (h-ym  (%h-dev (:- (lay-b-ym-fn lay) :fixnum)))
+                       (h-wb  (%h-dev (s32vector-ref wbufs li))))
                   (cond
                     (coal?
-                     (set! cur
-                       (expert-slab-coal-ind-pack-layer!
-                         (:- coal expert-slab-coal-ind-state) u cur li B H ff-e E K act ek
-                         fl-root fl-spec
-                         (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
-                         (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
-                         (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
-                         u-cap)))
+                     (let* ((cs   (:- coal expert-slab-coal-ind-state))
+                            (h-cm (%h-dev (expert-slab-coal-ind-state-coal-meta-buf cs)))
+                            (h-bv (%h-dev (expert-slab-coal-ind-state-bk-valid-buf cs)))
+                            (h-yp (%h-dev (expert-slab-coal-ind-state-ym-tmp-buf cs)))
+                            (c0   cur))
+                       (set! cur
+                         (expert-slab-coal-ind-pack-layer!
+                           cs u cur li B H ff-e E K act ek
+                           fl-root fl-spec
+                           (s32vector-ref gbufs li) (s32vector-ref dbufs li) (s32vector-ref wbufs li) h-mf
+                           (:- (lay-b-hm-fn lay) :fixnum) (:- (lay-b-ids-fn lay) :fixnum)
+                           (:- (lay-b-w-fn lay) :fixnum) (:- (lay-b-act-fn lay) :fixnum) (:- (lay-b-ym-fn lay) :fixnum)
+                           u-cap))
+                       ;; Exact Lean-verified 3-value region DAG descriptors for Dual-Bucket Coalesced MoE:
+                       ;;   0: coalesce   (reads ids, tw; writes wbuf, bv, cm, mf)
+                       ;;   1: COLD_GU    (reads cm, hm;  writes (ma, 'cold))
+                       ;;   2: HOT_GU     (reads cm, hm;  writes (ma, 'hot))   <- concurrent with COLD_GU!
+                       ;;   3: COLD_DN    (reads cm, (ma, 'cold); writes (yp, 'cold))
+                       ;;   4: HOT_DN     (reads cm, (ma, 'hot);  writes (yp, 'hot)) <- concurrent with COLD_DN!
+                       ;;   5: reduce_k   (reads (yp, 'all), wbuf, bv; writes ym)
+                       (vector-set! dnodes c0
+                         (make-dag-node (list (make-dag-access h-ids 'all) (make-dag-access h-tw 'all))
+                                        (list (make-dag-access h-wb 'all) (make-dag-access h-bv 'all)
+                                              (make-dag-access h-cm 'all) (make-dag-access h-mf 'all)) #f))
+                       (vector-set! dnodes (fx+ c0 1)
+                         (make-dag-node (list (make-dag-access h-cm 'all) (make-dag-access h-hm 'all))
+                                        (list (make-dag-access h-ma 'cold)) #f))
+                       (vector-set! dnodes (fx+ c0 2)
+                         (make-dag-node (list (make-dag-access h-cm 'all) (make-dag-access h-hm 'all))
+                                        (list (make-dag-access h-ma 'hot)) #f))
+                       (vector-set! dnodes (fx+ c0 3)
+                         (make-dag-node (list (make-dag-access h-cm 'all) (make-dag-access h-ma 'cold))
+                                        (list (make-dag-access h-yp 'cold)) #f))
+                       (vector-set! dnodes (fx+ c0 4)
+                         (make-dag-node (list (make-dag-access h-cm 'all) (make-dag-access h-ma 'hot))
+                                        (list (make-dag-access h-yp 'hot)) #f))
+                       (vector-set! dnodes (fx+ c0 5)
+                         (make-dag-node (list (make-dag-access h-yp 'all) (make-dag-access h-wb 'all) (make-dag-access h-bv 'all))
+                                        (list (make-dag-access h-ym 'all)) #f))))
                     (sp?
                      (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
                        (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (s32vector-ref ubufs li)))
-                             (list 2 (%h-dev (:- (lay-b-ids-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-w-fn lay) :fixnum)))
-                             (list 4 (%h-dev (:- (lay-b-hm-fn lay) :fixnum))) (list 5 (%h-dev (:- (lay-b-act-fn lay) :fixnum)))
-                             (list 6 (%h-dev (s32vector-ref wbufs li))) (list 7 h-mf))
+                             (list 2 h-ids) (list 3 h-tw)
+                             (list 4 h-hm) (list 5 h-ma)
+                             (list 6 h-wb) (list 7 h-mf))
                        (list (list 8 H) (list 9 ff-e) (list 10 E) (list 11 K) (list 12 fl-root) (list 13 fl-spec) (list 14 mpk)))
                      (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
-                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                             (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
-                             (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
+                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 h-ids)
+                             (list 2 h-ma) (list 3 h-wb)
+                             (list 4 h-ym) (list 5 h-mf))
                        (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                     (vector-set! dnodes cur
+                       (make-dag-node (list (make-dag-access h-ids 'all) (make-dag-access h-tw 'all) (make-dag-access h-hm 'all))
+                                      (list (make-dag-access h-ma 'all) (make-dag-access h-wb 'all) (make-dag-access h-mf 'all)) #f))
+                     (vector-set! dnodes (fx+ cur 1)
+                       (make-dag-node (list (make-dag-access h-ids 'all) (make-dag-access h-ma 'all) (make-dag-access h-wb 'all))
+                                      (list (make-dag-access h-ym 'all) (make-dag-access h-mf 'all)) #f))
                      (set! cur (fx+ cur 2)))
                     (else
                      (pack-gpu-dispatch-256b! u cur +dev-disp-tg+ (s32vector-ref p-gu-v li) (%ceil-div ff-e 4) (fx* B K) 1 64 1 1
-                       (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                             (list 2 (%h-dev (:- (lay-b-w-fn lay) :fixnum))) (list 3 (%h-dev (:- (lay-b-hm-fn lay) :fixnum)))
-                             (list 4 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 5 (%h-dev (s32vector-ref wbufs li))) (list 6 h-mf))
+                       (list (list 0 (%h-dev (s32vector-ref gbufs li))) (list 1 h-ids)
+                             (list 2 h-tw) (list 3 h-hm)
+                             (list 4 h-ma) (list 5 h-wb) (list 6 h-mf))
                        (list (list 7 H) (list 8 ff-e) (list 9 E) (list 10 K) (list 11 fl-root) (list 12 fl-spec) (list 13 mpk)))
                      (pack-gpu-dispatch-256b! u (fx+ cur 1) +dev-disp-tg+ (s32vector-ref p-dn-v li) (%ceil-div H 4) B 1 256 1 1
-                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 (%h-dev (:- (lay-b-ids-fn lay) :fixnum)))
-                             (list 2 (%h-dev (:- (lay-b-act-fn lay) :fixnum))) (list 3 (%h-dev (s32vector-ref wbufs li)))
-                             (list 4 (%h-dev (:- (lay-b-ym-fn lay) :fixnum))) (list 5 h-mf))
+                       (list (list 0 (%h-dev (s32vector-ref dbufs li))) (list 1 h-ids)
+                             (list 2 h-ma) (list 3 h-wb)
+                             (list 4 h-ym) (list 5 h-mf))
                        (list (list 6 H) (list 7 ff-e) (list 8 E) (list 9 K)))
+                     (vector-set! dnodes cur
+                       (make-dag-node (list (make-dag-access h-ids 'all) (make-dag-access h-tw 'all) (make-dag-access h-hm 'all))
+                                      (list (make-dag-access h-ma 'all) (make-dag-access h-wb 'all) (make-dag-access h-mf 'all)) #f))
+                     (vector-set! dnodes (fx+ cur 1)
+                       (make-dag-node (list (make-dag-access h-ids 'all) (make-dag-access h-ma 'all) (make-dag-access h-wb 'all))
+                                      (list (make-dag-access h-ym 'all) (make-dag-access h-mf 'all)) #f))
                      (set! cur (fx+ cur 2)))))))
             (reverse segs))
           (if (and ok-t? ckey)
-            (let* ((uc  (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0))
-                   (p0v (list->u32vector (reverse p0)))
-                   (p1v (list->u32vector (reverse p1))))
-              (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
-              (when (or (not (graph-tape-oopp-compacted? enc))
-                        (graph-tape-patch-oopp-kv-pos! enc uc p0v p1v))
-                (hash-put! ht ckey (vector uc cur p0v p1v (graph-tape-encoder-last-lm-nb enc))))
-              (values uc cur))
+            (let* ((p0v0 (list->u32vector (reverse p0)))
+                   (p1v0 (list->u32vector (reverse p1)))
+                   (dag? (wavefront-inram-concurrent-dag-enabled?)))
+              (if dag?
+                (let* ((nv  (make-vector cur #f))
+                       (par (lambda (fn items)
+                              (let* ((v   (list->vector items))
+                                     (ln  (vector-length v))
+                                     (out (make-vector ln #f)))
+                                (default-ws-pool-for-each-range! 4 ln
+                                  (lambda (_wid _scratch lo hi)
+                                    (do ((i lo (fx+ i 1))) ((fx>= i hi))
+                                      (vector-set! out i (fn (vector-ref v i))))))
+                                (vector->list out)))))
+                  (do ((k 0 (fx+ k 1))) ((fx>= k cur))
+                    (vector-set! nv k (or (vector-ref dnodes k) (dag-extract-conservative-node u k))))
+                  (let-values (((du8 dnd dp0 dp1 nbars nsav)
+                                (dag-compile-segmented-concurrent-tape! u nv p0v0 p1v0 par)))
+                    (let ((uc (make-u8vector (fx* (fx+ dnd 16) +dev-disp-bytes+) 0)))
+                      (subu8vector-move! du8 0 (fx* dnd +dev-disp-bytes+) uc 0)
+                      (set! (pre-wired-inram-strided-ctx-dag-tapes ctx)
+                        (fx+ (pre-wired-inram-strided-ctx-dag-tapes ctx) 1))
+                      (set! (pre-wired-inram-strided-ctx-dag-bars-emit ctx)
+                        (fx+ (pre-wired-inram-strided-ctx-dag-bars-emit ctx) nbars))
+                      (set! (pre-wired-inram-strided-ctx-dag-bars-saved ctx)
+                        (fx+ (pre-wired-inram-strided-ctx-dag-bars-saved ctx) nsav))
+                      (when (or (not (graph-tape-oopp-compacted? enc))
+                                (graph-tape-patch-oopp-kv-pos! enc uc dp0 dp1))
+                        (hash-put! ht ckey (vector uc dnd dp0 dp1 (graph-tape-encoder-last-lm-nb enc))))
+                      (values uc dnd))))
+                (let ((uc (make-u8vector (fx* (fx+ cur 16) +dev-disp-bytes+) 0)))
+                  (subu8vector-move! u 0 (fx* cur +dev-disp-bytes+) uc 0)
+                  (when (or (not (graph-tape-oopp-compacted? enc))
+                            (graph-tape-patch-oopp-kv-pos! enc uc p0v0 p1v0))
+                    (hash-put! ht ckey (vector uc cur p0v0 p1v0 (graph-tape-encoder-last-lm-nb enc))))
+                  (values uc cur))))
             (values u cur)))))))
 
 ;; Pure CPU-only `ind-cache` closure (`ZERO` GPU submits, `ZERO` mmap page faults, `ZERO` KV mutation):
@@ -872,9 +968,13 @@
 
 (def (pre-wired-inram-strided-stats ctx) => :list
   (if (not (pre-wired-inram-strided-ctx? ctx))
-    '((inram-strided . #f) (inram-1cb-prefill . 0) (inram-1cb-decode . 0) (inram-1cb-verify-gg . 0))
+    '((inram-strided . #f) (inram-1cb-prefill . 0) (inram-1cb-decode . 0) (inram-1cb-verify-gg . 0)
+      (inram-dag-tapes . 0) (inram-dag-barriers-emitted . 0) (inram-dag-barriers-saved . 0))
     (let ((c (:- ctx pre-wired-inram-strided-ctx)))
       (list (cons 'inram-strided     #t)
             (cons 'inram-1cb-prefill (pre-wired-inram-strided-ctx-prefill-1cb c))
             (cons 'inram-1cb-decode  (pre-wired-inram-strided-ctx-decode-1cb c))
-            (cons 'inram-1cb-verify-gg (pre-wired-inram-strided-ctx-verify-gg-1cb c))))))
+            (cons 'inram-1cb-verify-gg (pre-wired-inram-strided-ctx-verify-gg-1cb c))
+            (cons 'inram-dag-tapes (pre-wired-inram-strided-ctx-dag-tapes c))
+            (cons 'inram-dag-barriers-emitted (pre-wired-inram-strided-ctx-dag-bars-emit c))
+            (cons 'inram-dag-barriers-saved (pre-wired-inram-strided-ctx-dag-bars-saved c))))))

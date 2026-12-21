@@ -426,6 +426,7 @@
         "features/idwr-mesh/runtime-module-graph"
         "features/idwr-mesh/full-rt-feature-assembly"
         "features/idwr-mesh/turn-stability-stepper"
+        "features/idwr-mesh/actor-wave-pipeline-runner"
         "features/idwr-mesh/turn-cert-observer"
         "features/idwr-mesh/dflash-session-lifecycle"
         "features/idwr-mesh/wave-session-runner"

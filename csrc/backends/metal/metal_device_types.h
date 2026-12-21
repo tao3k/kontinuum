@@ -63,7 +63,10 @@
 #define KONT_INIT_WEIGHT_CAP  512u
 #define KONT_INIT_PSO_CAP     128u
 #define KONT_INIT_TICKET_CAP  32u
-#define KONT_MAX_TICKET_CAP   256u
+
+#define KONT_TICKET_FREE      0u
+#define KONT_TICKET_LIVE      1u
+#define KONT_TICKET_ENCODING  2u
 
 #define KONT_SLOT_FREE        0u
 #define KONT_SLOT_LIVE        1u
@@ -319,9 +322,11 @@ static int dev_grow_psos_locked(kont_gpu_device_t *d, uint32_t need) {
 
 static int dev_grow_tickets_locked(kont_gpu_device_t *d, uint32_t need) {
     if (need <= d->cap_tickets) return 1;
-    uint32_t nc = (d->cap_tickets == 0u) ? KONT_INIT_TICKET_CAP : d->cap_tickets * 2u;
-    if (nc > KONT_MAX_TICKET_CAP) nc = KONT_MAX_TICKET_CAP;
-    if (nc < need) return 0;
+    uint32_t nc = (d->cap_tickets == 0u) ? KONT_INIT_TICKET_CAP : d->cap_tickets;
+    while (nc < need) {
+        if (nc > (UINT32_MAX / 2u)) { nc = need; break; }
+        nc *= 2u;
+    }
     id<MTLCommandBuffer> __strong *n_cbs =
         (id<MTLCommandBuffer> __strong *)calloc(nc, sizeof(*n_cbs));
     uint8_t  *n_act = (uint8_t *)calloc(nc, sizeof(*n_act));

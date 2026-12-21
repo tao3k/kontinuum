@@ -208,6 +208,8 @@
         "certificate-morph-and-swap-guard-policy"
         "expert-slab-single-cb-and-cold-boot-policy"
         "wave-residency-convergence"
+        "concurrent-tape-dag"
+        "actor-wave-pipeline"
         "utf-bpe-normalizer"
         "vocab-bitset"
         "byte-dfa")))

@@ -30,6 +30,10 @@ extern "C" {
 #define KONT_GPU_DISP_BLIT_COPY   3u /* GPU buffer-to-buffer copy */
 #define KONT_GPU_DISP_BLIT_ZERO   4u /* GPU buffer zero-fill */
 #define KONT_GPU_DISP_USE_WEIGHTS 5u /* Declare live dedicated read-only buffers resident on encoder */
+#define KONT_GPU_DISP_BARRIER     6u /* Explicit device memory barrier inside concurrent encoder */
+
+/* Hardware-blind per-record flags byte (offset 42; policy_bits == 0). */
+#define KONT_GPU_FLAG_CONCURRENT  0x01u /* Request concurrent compute encoder dispatch mode */
 
 /* High 4-bit buffer handle namespace tags (lower 28 bits = index). */
 #define KONT_GPU_BUF_TAG_MASK    0xF0000000u
@@ -42,7 +46,6 @@ extern "C" {
 #define KONT_GPU_DISP_MAX_IMMS   8u
 #define KONT_GPU_DISP_IMM_BYTES  64u
 #define KONT_GPU_DISP_BYTES      256u
-#define KONT_GPU_MAX_DYN_PSOS    512u
 #define KONT_GPU_MAX_LIB_SLOTS   8u
 
 /* Exact 256-byte little-endian POD dispatch descriptor (stride = idx << 8).

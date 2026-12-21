@@ -34,6 +34,7 @@
   wavefront-inram-adaptive-union-cap-pct
   wavefront-inram-mi-preserving-union-cap-pct
   wavefront-inram-effective-union-cap-pct
+  wavefront-inram-concurrent-dag-enabled?
   wavefront-gqa-vgrp-admissible?
   wavefront-gqa-regshare-queries-per-tg
   wavefront-gqa-regshare-admissible?
@@ -435,6 +436,13 @@
 (def (wavefront-ind-gu-zero-ulp-fast-prologue? (floor-q16 : :fixnum)) => :boolean
   (fx>= floor-q16 65536))
 
+(def (wavefront-inram-concurrent-dag-enabled?) => :boolean
+  (let ((env (getenv "KONTINUUM_CONCURRENT_DAG" #f)))
+    (cond
+      ((and (string? env) (or (string=? env "0") (string=? env "false"))) #f)
+      ((and (string? env) (or (string=? env "1") (string=? env "true")))  #t)
+      (else (and (.@ WavefrontInRamStridedPolicy. enable-concurrent-dag?) #t)))))
+
 (def WavefrontInRamStridedContract
   (ProtoRecord
     (list
@@ -444,7 +452,8 @@
       (list 'min-verify-grouped-gemm-batch ProtoInteger 8)
       (list 'prefill-chunk-target          ProtoInteger 512)
       (list 'max-moe-tmp-mib               ProtoInteger 64)
-      (list 'speculative-union-cap-pct     ProtoInteger 150))))
+      (list 'speculative-union-cap-pct     ProtoInteger 150)
+      (list 'enable-concurrent-dag?        ProtoBool    #t))))
 
 (def WavefrontInRamStridedDefaultJson
   (json-proto WavefrontInRamStridedContract

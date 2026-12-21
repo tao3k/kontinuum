@@ -42,7 +42,9 @@
   %get-op %pso %ceil-div %has-w?
   %enc-oopp-compacted? graph-tape-oopp-compacted?
   %enc-patch-oopp-kv-pos! graph-tape-patch-oopp-kv-pos!
-  graph-tape-append-raw-tape!)
+  graph-tape-append-raw-tape!
+  graph-tape-dag-reset! graph-tape-dag-set-node!
+  graph-tape-dag-freeze! graph-tape-dag-lookup %clear-enc-dag-meta!)
 
 (def +gpu-disp-bytes+ 256)
 (def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
@@ -82,17 +84,51 @@
       0 0 0 0 256 8 #xFFFFFFFF 0 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn -1 0 0 -1 0
       #f #f #f -1 0 #f #f #f 0)))
 
+(def +graph-tape-cur-dag-nodes+ (make-concurrent-table 16 eq? eq?-hash))
+(def +graph-tape-dag-meta-by-u8+ (make-concurrent-table 64 eq? eq?-hash))
+
+(def (graph-tape-dag-reset! (enc : graph-tape-encoder))
+  (concurrent-table-set! +graph-tape-cur-dag-nodes+ enc (make-hash-table-eqv)))
+
+(def (graph-tape-dag-set-node! (enc : graph-tape-encoder) (rec-idx : :fixnum) node)
+  (let ((ht (concurrent-table-ref +graph-tape-cur-dag-nodes+ enc #f)))
+    (when (hash-table? ht)
+      (hash-put! ht rec-idx node))))
+
+(def (graph-tape-dag-freeze! (enc : graph-tape-encoder) (u8 : :u8vector) (nd : :fixnum) fallback-fn)
+  (let* ((ht  (concurrent-table-ref +graph-tape-cur-dag-nodes+ enc #f))
+         (vec (make-vector nd #f)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i nd))
+      (let ((n (and (hash-table? ht) (hash-get ht i))))
+        (vector-set! vec i (or n (fallback-fn u8 i)))))
+    (concurrent-table-set! +graph-tape-dag-meta-by-u8+ u8 vec)
+    vec))
+
+(def (graph-tape-dag-lookup (u8 : :u8vector))
+  (concurrent-table-ref +graph-tape-dag-meta-by-u8+ u8 #f))
+
+(def (%clear-enc-dag-meta! (enc : graph-tape-encoder))
+  (let ((ht (graph-tape-encoder-tape-cache enc)))
+    (hash-for-each
+      (lambda (_k tpl)
+        (when (compiled-tape-template? tpl)
+          (concurrent-table-delete! +graph-tape-dag-meta-by-u8+
+                                    (compiled-tape-template-tape-u8 tpl))))
+      ht)))
+
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
          (trev (object-state-revision (graph-tape-encoder-tape-state enc)))
          (pol  (graph-tape-encoder-policy enc)) (panc (graph-tape-encoder-policy-anchor enc))
          (prev (fx+ (object-revision pol) (object-revision panc))))
     (unless (fx= lrev (graph-tape-encoder-seen-lib-rev enc))
+      (%clear-enc-dag-meta! enc)
       (hash-clear! (graph-tape-encoder-pso-cache enc)) (hash-clear! (graph-tape-encoder-tape-cache enc))
       (set! (graph-tape-encoder-seen-lib-rev enc) lrev) (set! (graph-tape-encoder-seen-tape-rev enc) trev)
       (set! (graph-tape-encoder-seen-policy-rev enc) prev) (set! (graph-tape-encoder-policy-snap enc) (snapshot-dispatch-policy pol))
       (set! (graph-tape-encoder-lib-invals enc) (fx+ (graph-tape-encoder-lib-invals enc) 1)))
     (unless (and (fx= trev (graph-tape-encoder-seen-tape-rev enc)) (fx= prev (graph-tape-encoder-seen-policy-rev enc)))
+      (%clear-enc-dag-meta! enc)
       (hash-clear! (graph-tape-encoder-tape-cache enc)) (set! (graph-tape-encoder-seen-tape-rev enc) trev)
       (set! (graph-tape-encoder-seen-policy-rev enc) prev) (set! (graph-tape-encoder-policy-snap enc) (snapshot-dispatch-policy pol))
       (set! (graph-tape-encoder-policy-invals enc) (fx+ (graph-tape-encoder-policy-invals enc) 1)))))

@@ -13,7 +13,8 @@
 ;;; strictly enforcing the immutable caller floor and dual-accelerator parity
 ;;; proved in `CertificateMorphAndSwapGuardSafety.lean`.
 
-(import (only-in :clan/poo/object .def .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/std/algorithms/certificate-morph-and-swap-guard-policy
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
@@ -30,6 +31,7 @@
   (struct-out entropy-certificate-bridge)
   create-entropy-certificate-bridge
   entropy-certificate-bridge-reset!
+  entropy-certificate-bridge-set-async-deferred!
   entropy-certificate-bridge-set-protected-span!
   entropy-certificate-bridge-observe-wave!
   entropy-certificate-bridge-stats
@@ -75,7 +77,9 @@
    (margin-snaps    : :fixnum)
    (slab-syncs      : :fixnum)
    (span-snaps      : :fixnum)
-   (span-transitions : :fixnum))
+   (span-transitions : :fixnum)
+   (async-deferred-box : :t)
+   (pending-span-box   : :t))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#entropy-certificate-bridge)
@@ -139,7 +143,9 @@
       (and (graph-tape-encoder? tenc-opt) tenc-opt)
       (and (pre-wired-expert-slab-driver? slab-drv-opt) slab-drv-opt)
       residency-policy
-      0 0 0 0 0 0 0 0 0)))
+      0 0 0 0 0 0 0 0 0
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox -1))))
 
 (def (entropy-certificate-bridge-reset! (bridge : entropy-certificate-bridge) (initial-cert #f)) => :void
   (using (b bridge :- entropy-certificate-bridge)
@@ -168,33 +174,59 @@
 ;; LM-head are always 0-ULP exact, so per-wave margin certification (`margin >= 1000`)
 ;; governs speculative rows with 0-wave snap on any ambiguity.
 ;; Returns `(values eff-rank snapped?)`.
+(def (%apply-protected-span-local! (b : entropy-certificate-bridge) (in-span? : :boolean))
+  (let ((flag (and in-span? #t))
+        (prev b.in-protected-span?))
+    (set! b.in-protected-span? flag)
+    (when (not (eq? flag prev))
+      (set! b.span-transitions (fx+ b.span-transitions 1))
+      (set! b.calm-dwell 0))
+    (if flag
+      (let* ((snap (if b.asym-root-exact?
+                     (fxmax b.floor-rank +cert-rank-argmax+)
+                     (effective-stream-cert-floor b.floor-rank b.span-guard-rank #t)))
+             (old  b.eff-rank))
+        (set! b.calm-dwell 0)
+        (if (fx> snap old)
+          (begin
+            (set! b.gov-rank (fxmax b.gov-rank snap))
+            (set! b.eff-rank snap)
+            (set! b.morph-count (fx+ b.morph-count 1))
+            (set! b.tighten-count (fx+ b.tighten-count 1))
+            (set! b.span-snaps (fx+ b.span-snaps 1))
+            (%apply-cert-in-place! b snap)
+            (values snap #t))
+          (values old #f)))
+      (values b.eff-rank #f))))
+
+(def (%drain-pending-span-local! (b : entropy-certificate-bridge)) => :void
+  (let ((p (atomic-fxbox-swap! b.pending-span-box -1 (memory-order acquire-release))))
+    (when (fx>= p 0)
+      (%apply-protected-span-local! b (fx= p 1))))
+  (void))
+
+;; Toggle wait-free deferred protected-span mode for the 3-stage Gambit SMP
+;; actor wave pipeline (`ThreeStageActorWavePipelineLaw.lean`):
+;; while enabled, Stage 3 writes only to `pending-span-box` (zero GPU writes),
+;; and Stage 1 drains it inside `observe-wave!` as sole owner of GPU buffers.
+(def (entropy-certificate-bridge-set-async-deferred!
+       (bridge : entropy-certificate-bridge)
+       (enabled? : :boolean)) => :void
+  (using (b bridge :- entropy-certificate-bridge)
+    (atomic-fxbox-set! b.async-deferred-box (if enabled? 1 0) (memory-order release))
+    (unless enabled?
+      (%drain-pending-span-local! b)))
+  (void))
+
 (def (entropy-certificate-bridge-set-protected-span!
        (bridge : entropy-certificate-bridge)
        (in-span? : :boolean))
   (using (b bridge :- entropy-certificate-bridge)
-    (let ((flag (and in-span? #t))
-          (prev b.in-protected-span?))
-      (set! b.in-protected-span? flag)
-      (when (not (eq? flag prev))
-        (set! b.span-transitions (fx+ b.span-transitions 1))
-        (set! b.calm-dwell 0))
-      (if flag
-        (let* ((snap (if b.asym-root-exact?
-                       (fxmax b.floor-rank +cert-rank-argmax+)
-                       (effective-stream-cert-floor b.floor-rank b.span-guard-rank #t)))
-               (old  b.eff-rank))
-          (set! b.calm-dwell 0)
-          (if (fx> snap old)
-            (begin
-              (set! b.gov-rank (fxmax b.gov-rank snap))
-              (set! b.eff-rank snap)
-              (set! b.morph-count (fx+ b.morph-count 1))
-              (set! b.tighten-count (fx+ b.tighten-count 1))
-              (set! b.span-snaps (fx+ b.span-snaps 1))
-              (%apply-cert-in-place! b snap)
-              (values snap #t))
-            (values old #f)))
-        (values b.eff-rank #f)))))
+    (if (not (fx= (atomic-fxbox-ref b.async-deferred-box (memory-order acquire)) 0))
+      (begin
+        (atomic-fxbox-set! b.pending-span-box (if in-span? 1 0) (memory-order release))
+        (values b.eff-rank #f))
+      (%apply-protected-span-local! b in-span?))))
 
 ;; Feed one wave's `(fresh? h-mbits margin-milli)` from `LogitEntropySensor.` into
 ;; the protected-span-aware certificate morph policy and update all attached
@@ -206,6 +238,7 @@
        (h-mbits : :fixnum)
        (margin-milli : :fixnum))
   (using (b bridge :- entropy-certificate-bridge)
+    (%drain-pending-span-local! b)
     (let ((old-eff b.eff-rank))
       (let-values (((nxt-gov nxt-eff nxt-dw)
                     (asymmetric-root-exact-span-next-cert-state
@@ -275,6 +308,7 @@
   role:                'closed-loop-entropy-certificate-morph-bridge
   create:              create-entropy-certificate-bridge
   reset!:              entropy-certificate-bridge-reset!
+  set-async-deferred!: entropy-certificate-bridge-set-async-deferred!
   set-protected-span!: entropy-certificate-bridge-set-protected-span!
   observe-wave!:       entropy-certificate-bridge-observe-wave!
   stats:               entropy-certificate-bridge-stats)

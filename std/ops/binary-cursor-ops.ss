@@ -30,9 +30,13 @@
   BinaryCursorOps. BigEndianCursorOps. GgufCursorOps. FloatParityOps. GpuTapeOps.
   ;; Unified 256B blind GPU dispatch-tape encoder (`kont_gpu_dispatch.h`)
   +gpu-dispatch-record-bytes+
+  +gpu-disp-barrier+
+  +gpu-flag-concurrent+
   pack-gpu-dispatch-256b!
   pack-gpu-blit-copy-256b!
   pack-gpu-blit-zero-256b!
+  pack-gpu-barrier-256b!
+  tape-record-set-concurrent!
   ;; Little-Endian & Big-Endian u8vector readers/writers (`:std/vector/u8vector`)
   u8-ref-u16-le u8-ref-u32-le u8-ref-u64-le u8-ref-s32-le u8-ref-f32-le u8-ref-f64-le
   u8-put-u16-le! u8-put-u32-le! u8-put-u64-le! u8-put-s32-le! u8-put-f32-le! u8-put-f64-le!
@@ -57,6 +61,8 @@
 (def +gguf-magic+                #x46554747)
 (def +gguf-max-array-depth+      8)
 (def +gpu-dispatch-record-bytes+ 256)
+(def +gpu-disp-barrier+          6)
+(def +gpu-flag-concurrent+       1)
 
 ;;; ============================================================================
 ;;; 1. MOP Receiver Generics & Syntax Helpers
@@ -550,6 +556,25 @@
     (##u8vector-set! tape (fx+ base 40) 1)
     (u8-put-u32-le! tape (fx+ base 44) dst-h)
     (u8-put-u32-le! tape (fx+ base 92) dst-off))
+  (void))
+
+(def (pack-gpu-barrier-256b! (tape : :u8vector) (rec-idx : :fixnum))
+  (let ((base (%ensure-tape-record-bounds! tape rec-idx)))
+    (let clr ((i 0))
+      (when (fx< i +gpu-dispatch-record-bytes+)
+        (##u8vector-set! tape (fx+ base i) 0)
+        (clr (fx+ i 1))))
+    (u8-put-u32-le! tape base +gpu-disp-barrier+)
+    (##u8vector-set! tape (fx+ base 42) +gpu-flag-concurrent+))
+  (void))
+
+(def (tape-record-set-concurrent! (tape : :u8vector) (rec-idx : :fixnum) (on? : :boolean := #t))
+  (let* ((base (%ensure-tape-record-bounds! tape rec-idx))
+         (cur  (##u8vector-ref tape (fx+ base 42))))
+    (##u8vector-set! tape (fx+ base 42)
+      (if on?
+        (fxior cur +gpu-flag-concurrent+)
+        (fxand cur (fxnot +gpu-flag-concurrent+)))))
   (void))
 
 (.def (FloatParityOps. @ BinaryCursorOps.)
