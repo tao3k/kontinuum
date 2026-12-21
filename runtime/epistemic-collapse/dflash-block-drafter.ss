@@ -84,6 +84,9 @@
         dflash-shannon-predraft-h-cap-mbits
         dflash-prefetch-h-cap-mbits
         dflash-prefetch-launch-admissible?
+        dflash-roi-observe-admissible?
+        dflash-horizon-saturated?
+        dflash-next-horizon-sat-streak
         dflash-inram-eblk-next-state
         dflash-inram-eblk-pause-wakeup?
         dflash-effective-post-chunk-window
@@ -419,15 +422,17 @@
                                     allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
-                        ;; `dflash_unverified_block_no_emp_poisoning` + Single-Authority:
+                        ;; Single-Authority Governance (`SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
                         ;; NEVER decay `emp-p-ewma` on unverified blocked waves; on In-RAM Strided,
-                        ;; report wasted draft ONLY to outer `SpeculativeRoiGate` (no double inner cooldown!).
+                        ;; `eblk` is governed solely by bounded `dflash-inram-eblk-next-state` (never
+                        ;; double-charging outer `SpeculativeRoiGate` or poisoning 4-wave canary probes),
+                        ;; while Over-RAM keeps outer ROI cold-DMA protection active.
                         (let ((b-cd (if ir? 4 8))
                               (m-cd (dflash-canary-cooldown-cap ir?)))
                           (set! e.last-wave-eblk? #t)
                           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #f 0.0))
                           (set! e.entropy-blocked (fx+ e.entropy-blocked 1))
-                          (unless force-unthrottled?
+                          (when (dflash-roi-observe-admissible? ir? #f force-unthrottled?)
                             (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
                           (if ir?
                             (let-values (((nc np) (dflash-inram-eblk-next-state #t e.consec-blocks)))
@@ -459,7 +464,7 @@
                (obs    (dflash-right-censored-emp-p n-acc prop-n))
                (need-k (dflash-horizon-realized-demand n-acc prop-n))
                (nobs   (fx+ e.horizon-obs-waves 1))
-               (nsat   (if (fx>= need-k 7) (fx+ e.horizon-sat-streak 1) 0))
+               (nsat   (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
                (nblk   (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
           (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) prop-n))

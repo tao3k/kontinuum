@@ -58,6 +58,8 @@
                  DflashSpeculativeRoiPolicy. SuffixSpeculativeRoiPolicy.
                  speculative-roi-policy-valid?
                  make-speculative-roi-gate-from-policy
+                 speculative-roi-gate-probe-waves
+                 speculative-roi-gate-max-backoff
                  speculative-roi-gate-reset!
                  speculative-roi-gate-admit?
                  speculative-roi-gate-observe!
@@ -695,7 +697,12 @@
         (check (speculative-roi-policy-valid? 4 10200 16 128) => #t)
         (check (speculative-roi-policy-valid? 1 10200 16 64) => #f)
         (check (speculative-roi-policy-valid? 4 9999 16 64) => #f)
-        (let ((g (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+        ;; 2-wave canary/probation contract verified on `MtpSpeculativeRoiPolicy.` (`probe-waves = 2`);
+        ;; `OverramMtpSpeculativeRoiPolicy.` separately carries 3-wave aggregate Renewal-Reward probing.
+        (let ((g-ov (make-speculative-roi-gate-from-policy OverramMtpSpeculativeRoiPolicy.)))
+          (check (speculative-roi-gate-probe-waves g-ov) => 3)
+          (check (speculative-roi-gate-max-backoff g-ov) => 128))
+        (let ((g (make-speculative-roi-gate-from-policy MtpSpeculativeRoiPolicy.)))
           ;; Uncalibrated -> never admits and zero skip-counter leak
           (check (speculative-roi-gate-admit? g #f) => #f)
           (check (speculative-roi-gate-roi-skips g) => 0)

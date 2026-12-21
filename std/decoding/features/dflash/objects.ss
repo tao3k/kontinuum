@@ -17,6 +17,9 @@
   (std-decoding-quantum-fill-width := std-decoding-quantum-fill-width)
   (std-decoding-prefetch-h-cap-mbits := std-decoding-prefetch-h-cap-mbits)
   (std-decoding-prefetch-launch-admissible? := std-decoding-prefetch-launch-admissible?)
+  (std-decoding-roi-observe-admissible? := std-decoding-roi-observe-admissible?)
+  (std-decoding-horizon-saturated? := std-decoding-horizon-saturated?)
+  (std-decoding-next-horizon-sat-streak := std-decoding-next-horizon-sat-streak)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))

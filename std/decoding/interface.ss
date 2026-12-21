@@ -30,6 +30,11 @@
           quantum-fill-width:      impl.std-decoding-quantum-fill-width
           prefetch-h-cap-mbits:    impl.std-decoding-prefetch-h-cap-mbits
           prefetch-launch-admit?:  impl.std-decoding-prefetch-launch-admissible?
+          roi-observe-admit?:      impl.std-decoding-roi-observe-admissible?
+          adaptive-union-cap-pct:  impl.std-decoding-adaptive-union-cap-pct
+          mi-union-cap-pct:        impl.std-decoding-mi-preserving-union-cap-pct
+          horizon-saturated?:      impl.std-decoding-horizon-saturated?
+          next-horizon-sat-streak: impl.std-decoding-next-horizon-sat-streak
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width

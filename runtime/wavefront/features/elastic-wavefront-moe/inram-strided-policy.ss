@@ -14,6 +14,9 @@
 ;;; Strictly ZERO `std/` dumping, ZERO C/FFI, ZERO model-name hardcodes.
 
 (import (only-in :clan/poo/object .def .@ force-object)
+        (only-in :tao3k/kontinuum/std/decoding/objects
+                 std-decoding-adaptive-union-cap-pct
+                 std-decoding-mi-preserving-union-cap-pct)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
@@ -237,19 +240,12 @@
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (base-pct : :fixnum)) => :fixnum
-  (cond
-    ((or (fx>= cert-rank 2) (fx<= base-pct 0)) 0)
-    (else
-     (let ((eff-base (fxmax 125 (fxmin 300 base-pct))))
-       (cond
-         ((or (fx= cert-rank 1) (not live-h-valid?)) eff-base)
-         ((fx<= live-h-mbits 1500) (fxmin eff-base 125))
-         ((fx<= live-h-mbits 2500) (fxmin eff-base 150))
-         (else eff-base))))))
+  (std-decoding-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
 
-;; Pure Lean-bound Above-Shannon Mutual-Information-Preserving Batch-Scaled Union Cap
-;; (`miPreservingUnionCapPct` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
-;; prevents `125%` (`2`-expert) starvation on `B = 4..16` speculative rows while keeping
+;; Pure Lean-bound Entropy-Stratified Asymmetric Root-Exact Union Cap
+;; (`stdDecodingMiPreservingUnionCapPct` in `SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
+;; prevents `125%` (`2`-expert) starvation on `B = 4..16` speculative rows, eliminates the
+;; `200% -> 250%` (+4 experts/layer) calm `ArgmaxInvariant` margin-snap spike, and keeps
 ;; `ZeroUlpExact` (`cert-rank >= 2`), `B <= 1`, and `B > 16` strictly unbounded (`0`).
 (def (wavefront-inram-mi-preserving-union-cap-pct
        (B : :fixnum)
@@ -257,16 +253,7 @@
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (base-pct : :fixnum)) => :fixnum
-  (if (or (fx>= cert-rank 2) (fx<= base-pct 0) (fx<= B 1) (fx> B 16))
-    0
-    (let* ((adapt   (wavefront-inram-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
-           (b-floor (cond
-                      ((fx= B 2) 125)
-                      ((fx<= B 4) 175)
-                      ((and (fx= cert-rank 0) live-h-valid? (fx<= live-h-mbits 1500)) 200)
-                      ((and (fx= cert-rank 0) live-h-valid? (fx<= live-h-mbits 2500)) 225)
-                      (else 250))))
-      (fxmin 300 (fxmax adapt b-floor)))))
+  (std-decoding-mi-preserving-union-cap-pct B cert-rank live-h-valid? live-h-mbits base-pct))
 
 (def (wavefront-inram-effective-union-cap-pct) => :fixnum
   (let* ((pol (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum))

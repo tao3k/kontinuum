@@ -30,6 +30,11 @@
   std-decoding-predraft-h-cap-mbits
   std-decoding-prefetch-h-cap-mbits
   std-decoding-prefetch-launch-admissible?
+  std-decoding-roi-observe-admissible?
+  std-decoding-adaptive-union-cap-pct
+  std-decoding-mi-preserving-union-cap-pct
+  std-decoding-horizon-saturated?
+  std-decoding-next-horizon-sat-streak
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -140,6 +145,76 @@
        (or (not live-h-valid?)
            (fx<= live-h-mbits (std-decoding-prefetch-h-cap-mbits tau2-milli)))))
 
+;; Pure Lean-bound Single-Authority In-RAM `eblk` ROI Isolation
+;; (`stdDecodingRoiObserveAdmissible` in `SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
+;; - Verified speculative waves (`verified? = #t`) ALWAYS report full draft+verify+flush
+;;   latency to outer `SpeculativeRoiGate` when not force-unthrottled.
+;; - Over-RAM unverified `eblk` waves (`inram-strided? = #f`) remain observed for strict
+;;   cold-DMA protection.
+;; - In-RAM unverified `eblk` waves (`inram-strided? = #t, verified? = #f`) are governed
+;;   solely by the bounded inner `eblk` pause state machine, eliminating double-authority
+;;   cooldown lockouts and 4-wave canary-probe poisoning.
+(def (std-decoding-roi-observe-admissible?
+       (inram-strided? : :boolean)
+       (verified? : :boolean)
+       (force-unthrottled? : :boolean)) => :boolean
+  (and (not force-unthrottled?)
+       (or verified? (not inram-strided?))))
+
+;; Pure Lean-bound Shannon Entropy-Adaptive Wave-Union Cap (`adaptiveUnionCapPct` in Lean 4):
+;; `ZeroUlpExact` (`cert-rank >= 2`) and `base-pct <= 0` strictly return `0` (unbounded exact).
+(def (std-decoding-adaptive-union-cap-pct
+       (cert-rank : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (base-pct : :fixnum)) => :fixnum
+  (if (or (fx>= cert-rank 2) (fx<= base-pct 0))
+    0
+    (let ((eff-base (fxmax 125 (fxmin 300 base-pct))))
+      (cond
+        ((or (fx= cert-rank 1) (not live-h-valid?)) eff-base)
+        ((fx<= live-h-mbits 1500) (fxmin eff-base 125))
+        ((fx<= live-h-mbits 2500) (fxmin eff-base 150))
+        (else eff-base)))))
+
+;; Pure Lean-bound Entropy-Stratified Asymmetric Root-Exact Mutual-Information-Preserving
+;; Wave-Union Cap (`stdDecodingMiPreservingUnionCapPct` in Lean 4):
+;; Applies the exact entropy-stratified `b-floor` (`200% / 225% / 250%`) uniformly across
+;; both `BoundedKl (0)` and `ArgmaxInvariant (1)` (Row 0 is 100% 0-ULP exact on both!),
+;; eliminating the `200% -> 250%` (+4 experts/layer) margin-snap cliff while preserving
+;; `ZeroUlpExact (2) -> 0` (unbounded exact), zero `125%` starvation, and full monotonicity
+;; in `B`, `H`, and `cert-rank`.
+(def (std-decoding-mi-preserving-union-cap-pct
+       (B : :fixnum)
+       (cert-rank : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (base-pct : :fixnum)) => :fixnum
+  (if (or (fx>= cert-rank 2) (fx<= base-pct 0) (fx<= B 1) (fx> B 16))
+    0
+    (let* ((adapt   (std-decoding-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+           (b-floor (cond
+                      ((fx= B 2) 125)
+                      ((fx<= B 4) 175)
+                      ((and live-h-valid? (fx<= live-h-mbits 1500)) 200)
+                      ((and live-h-valid? (fx<= live-h-mbits 2500)) 225)
+                      (else 250))))
+      (fxmin 300 (fxmax adapt b-floor)))))
+
+;; Pure Lean-bound Full-Horizon Saturation Guard (`stdDecodingHorizonSaturated` /
+;; `stdDecodingNextHorizonSatStreak` in Lean 4):
+;; Requires full active-block saturation (`need-k >= max(8, cur-blk)`) before advancing
+;; `horizon-sat-streak` toward `bd = 16`, eliminating partial `7/8` ping-pong thrash while
+;; keeping full `8/8` high-acceptance waves unlocked for `bd = 16`.
+(def (std-decoding-horizon-saturated? (need-k : :fixnum) (cur-blk : :fixnum)) => :boolean
+  (fx>= need-k (fxmax 8 cur-blk)))
+
+(def (std-decoding-next-horizon-sat-streak
+       (need-k : :fixnum) (cur-blk : :fixnum) (prev-streak : :fixnum)) => :fixnum
+  (if (std-decoding-horizon-saturated? need-k cur-blk)
+    (fx+ (fxmax 0 prev-streak) 1)
+    0))
+
 ;; Pure integer basis-point ratio (`ratioBps` in Lean 4).
 (def (decoding-ratio-bps (num : :fixnum) (den : :fixnum)) => :fixnum
   (if (fx<= den 0)
@@ -198,7 +273,9 @@
   admits?:           bpat-renewal-reward-admits?
   step-4-to-8?:      decoding-quantum-step-4-to-8-admitted?
   quantum-ratio-bps: std-decoding-adaptive-quantum-ratio-bps
-  quantum-fill:      std-decoding-quantum-fill-width)
+  quantum-fill:      std-decoding-quantum-fill-width
+  roi-observe-admit?: std-decoding-roi-observe-admissible?
+  mi-union-cap-pct:  std-decoding-mi-preserving-union-cap-pct)
 
 (.def (DflashDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'dflash
@@ -212,7 +289,9 @@
   step-4-to-8?:      decoding-quantum-step-4-to-8-admitted?
   unbiased-b2-cal:   std-decoding-unbiased-b2-cal-q16
   quantum-fill:      std-decoding-quantum-fill-width
-  prefetch-admit?:   std-decoding-prefetch-launch-admissible?)
+  prefetch-admit?:   std-decoding-prefetch-launch-admissible?
+  roi-observe-admit?: std-decoding-roi-observe-admissible?
+  horizon-saturated?: std-decoding-horizon-saturated?)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3

@@ -12,7 +12,10 @@
                  std-decoding-hw-tau-bucket
                  std-decoding-predraft-h-cap-mbits
                  std-decoding-prefetch-h-cap-mbits
-                 std-decoding-prefetch-launch-admissible?)
+                 std-decoding-prefetch-launch-admissible?
+                 std-decoding-roi-observe-admissible?
+                 std-decoding-horizon-saturated?
+                 std-decoding-next-horizon-sat-streak)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
@@ -73,6 +76,9 @@
   dflash-shannon-predraft-h-cap-mbits
   dflash-prefetch-h-cap-mbits
   dflash-prefetch-launch-admissible?
+  dflash-roi-observe-admissible?
+  dflash-horizon-saturated?
+  dflash-next-horizon-sat-streak
   dflash-inram-eblk-next-state
   dflash-inram-eblk-pause-wakeup?
   dflash-effective-post-chunk-window
@@ -658,6 +664,20 @@
        (tau2-milli : :fixnum)) => :boolean
   (std-decoding-prefetch-launch-admissible?
     preempted-by-aux? live-h-valid? live-h-mbits tau2-milli))
+
+(def (dflash-roi-observe-admissible?
+       (inram-strided? : :boolean)
+       (verified? : :boolean)
+       (force-unthrottled? : :boolean)) => :boolean
+  (std-decoding-roi-observe-admissible?
+    inram-strided? verified? force-unthrottled?))
+
+(def (dflash-horizon-saturated? (need-k : :fixnum) (cur-blk : :fixnum)) => :boolean
+  (std-decoding-horizon-saturated? need-k cur-blk))
+
+(def (dflash-next-horizon-sat-streak
+       (need-k : :fixnum) (cur-blk : :fixnum) (prev-streak : :fixnum)) => :fixnum
+  (std-decoding-next-horizon-sat-streak need-k cur-blk prev-streak))
 
 (def (dflash-inram-eblk-next-state (is-eblk? : :boolean) (consec : :fixnum))
   (if (not is-eblk?)

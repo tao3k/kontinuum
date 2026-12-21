@@ -15,6 +15,9 @@
   (decoding-quantum-step-4-to-8-admitted? := decoding-quantum-step-4-to-8-admitted?)
   (std-decoding-adaptive-quantum-ratio-bps := std-decoding-adaptive-quantum-ratio-bps)
   (std-decoding-quantum-fill-width := std-decoding-quantum-fill-width)
+  (std-decoding-roi-observe-admissible? := std-decoding-roi-observe-admissible?)
+  (std-decoding-adaptive-union-cap-pct := std-decoding-adaptive-union-cap-pct)
+  (std-decoding-mi-preserving-union-cap-pct := std-decoding-mi-preserving-union-cap-pct)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))
