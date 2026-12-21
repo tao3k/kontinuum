@@ -45,6 +45,7 @@
   q4gpu-multi3-alias-safe?
   q4gpu-encode-post-rmsnorm-ctrl
   q4gpu-splitk-post-rmsnorm-admissible?
+  q4gpu-splitk-post-rmsnorm-splits
   q4gpu-rmsnorm-glu-fused-admissible?
   q4gpu-arena-create
   q4gpu-arena-free!
@@ -148,6 +149,13 @@
          (fx<= gx64 48) (fx>= nk64 32)
          (fx<= (fx* (fx* (fx* 4 b-cls) N) 4) 1048576)
          tmp-dead? (not (fx= tmp-buf x-in)) (not (fx= tmp-buf dst-buf)))))
+
+(def (q4gpu-splitk-post-rmsnorm-splits (N : :fixnum) (K : :fixnum) (B : :fixnum)) => :fixnum
+  (let ((nk64 (fxarithmetic-shift-right K 6)))
+    (if (and (fx>= B 3) (fx<= B 16) (fx> N 0) (fx<= N 4096) (fx= (fxand N 3) 0)
+             (fx>= K 2048) (fx= (fxand K 63) 0) (fx<= (%cdiv N 64) 48))
+      (if (fx<= B 4) (if (fx>= nk64 64) 2 4) (if (fx< nk64 48) 2 4))
+      0)))
 
 (def (q4gpu-rmsnorm-glu-fused-admissible?
        (B : :fixnum) (N : :fixnum) (reg? : :boolean) (reg128-m1? : :boolean)) => :boolean
@@ -556,17 +564,18 @@
                         (N    (vector-ref fp 5)) (K   (vector-ref fp 6))
                         (eps  (vector-ref fp 7)) (ctr (vector-ref fp 8))
                         (y0   (vector-ref fp 9))
-                        (skp  (if (fx<= B 8) a.p-sk-m8 a.p-sk-m16)))
-                   (if (and (fx>= skp 0) (fx>= a.p-sk-post-rmsn 0) (fx>= a.sk-buf 0)
+                        (skp  (if (fx<= B 8) a.p-sk-m8 a.p-sk-m16))
+                        (S    (q4gpu-splitk-post-rmsnorm-splits N K B)))
+                   (if (and (fx>= skp 0) (fx>= a.p-sk-post-rmsn 0) (fx>= a.sk-buf 0) (fx> S 0)
                             (not (eq? mode 'reg128-m1))
                             (q4gpu-splitk-post-rmsnorm-admissible? reg? B N K #t xin y0 dst))
                      (let* ((w-h (if (fx= (fxand (fxarithmetic-shift-right ctr 1) 1) 1) (%h-w w1) (%h-dev a.sk-buf)))
-                            (b1  (emit-tg! skp (%cdiv N 64) 4 1 256 1 1
+                            (b1  (emit-tg! skp (%cdiv N 64) S 1 256 1 1
                                            `((0 ,(%h-dev bid)) (1 ,(%h-dev xin)) (2 ,(%h-dev a.sk-buf)))
-                                           `((3 ,N) (4 ,K) (5 ,B) (6 4))))
+                                           `((3 ,N) (4 ,K) (5 ,B) (6 ,S))))
                             (b2  (emit-tg! a.p-sk-post-rmsn B 1 1 256 1 1
                                            `((0 ,(%h-dev a.sk-buf)) (1 ,w-h) (2 ,(%h-dev dst)))
-                                           `((3 ,N) (4 ,B) (5 4) (6 ,eps) (7 ,ctr)))))
+                                           `((3 ,N) (4 ,B) (5 ,S) (6 ,eps) (7 ,ctr)))))
                        (when col
                          (tape-patch-record-batch-mul! col (fx+ b1 184) 1)
                          (tape-patch-record-batch-mul! col (fx+ b2 8) 1)

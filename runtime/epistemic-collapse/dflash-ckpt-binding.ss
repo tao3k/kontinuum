@@ -211,6 +211,10 @@
                                 (when (fx>= fbid 0) (set! e.fr-q4gpu-bid fbid))))))
                         (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp))
                         (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.has-weights? #t)
+                        ;; `SC-14`: buffers stay allocated at `e.max-block-size` (`16`) and both `8`/`16`
+                        ;; are warm-primed, while active `block-size` starts at `min(8, eff-blk)` so
+                        ;; `clean-diff-ms-ewma` calibrates honestly at `bd = 8` without cold `B=16` burn!
+                        (set! e.block-size (dflash-initial-active-block-size eff-blk))
                         ;; Tri-regime warm-prime closure + 3-pass steady-state observer calibration:
                         ;; pre-compiles ALL 3 attention regimes (`ctx = 1`, `ctx = 64`, `ctx = wctx`)
                         ;; and discards pass-1 cold-clock jitter via `dflash-warm-calibration-clean-ms`.

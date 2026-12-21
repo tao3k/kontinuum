@@ -49,8 +49,10 @@
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-effective-block-size
+  dflash-initial-active-block-size
   dflash-horizon-realized-demand
   dflash-adaptive-diffusion-block-size
+  dflash-robust-tau-obs-ratio
   lmhead-shortlist-cert-admissible?
   dflash-shortlist-prewarm-admissible?
   %build-frspec-core-set
@@ -304,13 +306,13 @@
     (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
       (cond
         ((fx<= width-bucket 2)
-         (cond ((fx= lane 0) 1.20) ((fx= lane 1) 1.30) (else 1.40)))
+         (cond ((fx= lane 0) 1.40) ((fx= lane 1) 1.45) (else 1.50)))
         ((fx<= width-bucket 4)
-         (cond ((fx= lane 0) 1.45) ((fx= lane 1) 1.60) (else 1.80)))
+         (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.68) (else 1.85)))
         ((fx<= width-bucket 8)
          (cond ((fx= lane 0) 1.68) ((fx= lane 1) 1.90) (else 2.20)))
         (else
-         (cond ((fx= lane 0) 2.25) ((fx= lane 1) 2.60) (else 3.00)))))
+         (cond ((fx= lane 0) 3.40) ((fx= lane 1) 3.65) (else 3.95)))))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
 
 (def (%dflash-inram-strided? prog) => :boolean
@@ -378,19 +380,31 @@
 ;; shrinks `16 -> 8` once warmup (`obs-waves >= 4`) confirms draft demand stays
 ;; within `<= 6` slots (halving unused diffusion slots `8..15`), and re-expands
 ;; `8 -> 16` cleanly whenever saturation persists (`sat-streak >= 3`).
+;; Lean-bound demand-driven initial active block size (`SC-14`, `DflashDemandHorizonWinsorTauAndSplitKOptSafety.lean`):
+;; keeps GPU buffers allocated for `eff-blk` (`16`) while starting active turns at `min(8, eff-blk)`.
+(def (dflash-initial-active-block-size (eff-blk : :fixnum)) => :fixnum
+  (if (fx>= eff-blk 8) 8 4))
+
+;; Lean-bound Winsorized `tau(B)` jitter-spike guard (`SC-15b`):
+;; unbiased on normal waves (`raw <= 1.85 * prev`); caps transient OS/bus spikes to `max(1.5, 1.25 * prev)`.
+(def (dflash-robust-tau-obs-ratio (prev-tau : :flonum) (raw-r : :flonum)) => :flonum
+  (let ((cl (flmax 0.85 (flmin 6.0 raw-r))))
+    (if (and (fl>= prev-tau 1.0) (fl> cl (fl* prev-tau 1.85)))
+      (flmin 6.0 (flmax 1.50 (fl* prev-tau 1.25)))
+      cl)))
+
 (def (dflash-adaptive-diffusion-block-size
        (cfg-blk : :fixnum)
        (cur-blk : :fixnum)
        (max-need-k : :fixnum)
        (obs-waves : :fixnum)
        (sat-streak : :fixnum)) => :fixnum
-  (let ((top (cond ((fx>= cfg-blk 16) 16)
-                   ((fx>= cfg-blk 8)   8)
-                   (else               4))))
+  (let* ((top (cond ((fx>= cfg-blk 16) 16) ((fx>= cfg-blk 8) 8) (else 4)))
+         (cur (fxmin top (cond ((fx>= cur-blk 16) 16) ((fx>= cur-blk 8) 8) (else 4)))))
     (cond
       ((fx<= top 8) top)
-      ((fx< obs-waves 4) top)
-      ((fx<= cur-blk 8) (if (fx>= sat-streak 3) 16 8))
+      ((fx< obs-waves 4) cur)
+      ((fx<= cur 8) (if (fx>= sat-streak 3) 16 8))
       ((fx<= max-need-k 6) 8)
       (else 16))))
 

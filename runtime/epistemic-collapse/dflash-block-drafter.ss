@@ -65,8 +65,8 @@
         dflash-fused-ground-diffusion-admissible?
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
-        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
-        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
+        dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size dflash-initial-active-block-size
+        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size dflash-robust-tau-obs-ratio lmhead-shortlist-cert-admissible?
         dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
         dflash-engine-sync-turn-prefill!
         dflash-shortlist-prewarm-admissible?
@@ -274,12 +274,15 @@
                  (_   (%dflash-sync-tau-regime! e ir? cr?))
                  (eff (dflash-unified-asymmetric-tau-lane ir? cr? rk))
                  (idx (cond ((fx<= eff 0) 0) ((fx= eff 1) 1) (else 2)))
-                 (r   (fl/ wave-ms (flmax 1.0 t1-ms))))
-            (case (dflash-hw-tau-bucket B)
-              ((2)  (dflash-cert-stratified-tau-update! e.tau-b2-by-cert eff r))
-              ((4)  (dflash-cert-stratified-tau-update! e.tau-b4-by-cert eff r))
-              ((8)  (dflash-cert-stratified-tau-update! e.tau-b8-by-cert eff r))
-              (else (dflash-cert-stratified-tau-update! e.tau-b16-by-cert eff r)))
+                 (r0  (fl/ wave-ms (flmax 1.0 t1-ms)))
+                 (bk  (dflash-hw-tau-bucket B))
+                 (tv  (case bk
+                        ((2)  e.tau-b2-by-cert)
+                        ((4)  e.tau-b4-by-cert)
+                        ((8)  e.tau-b8-by-cert)
+                        (else e.tau-b16-by-cert)))
+                 (r   (dflash-robust-tau-obs-ratio (f64vector-ref tv idx) r0)))
+            (dflash-cert-stratified-tau-update! tv eff r)
             (when (fx>= eff 2)
               (set! e.lane2-obs (fx+ e.lane2-obs 1)))
             (let-values (((m2 m4 m8 m16)
@@ -536,7 +539,7 @@
     (set! e.horizon-sat-streak 0)
     (set! e.prefill-chunk-grounded? #f)
     (when (fx> e.max-block-size 0)
-      (set! e.block-size e.max-block-size))) (void))
+      (set! e.block-size (dflash-initial-active-block-size e.max-block-size)))) (void))
 ;; Read-only zero-allocation Shannon next-wave bonus anchor extractor (`PO-4`):
 ;; extracts `F_next(V) = {top1(eff-vc)} U {top2(r) | 1 <= r < min(4, eff-vc)}`
 ;; from immutable `e.host-toks` while the exclusive target Metal verify ticket
