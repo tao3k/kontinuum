@@ -34,12 +34,12 @@
                  org-scan-projection-document)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
                  ArgmaxInvariantCert.)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
                  OrgGqlJumpMaterializer.)
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compressor
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-metadata-ssot
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/holographic-corouting
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-metadata-ssot
         "epistemic-chat-ics-emmu-kv-store.ss"
         "holographic-corouting-bridge.ss"
         "epistemic-chat-org-gql-mcone.ss"

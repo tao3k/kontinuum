@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/lease/holographic-branch-corouting-closure
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
                  make-physical-emmu-kv-slab-key)
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port
         :tao3k/kontinuum/runtime/residency/holographic-branch-kv-packstore)
 
 (export persistent-branch-kv-packstore-pbt-test)

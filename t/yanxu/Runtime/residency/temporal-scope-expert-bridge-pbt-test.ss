@@ -14,7 +14,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
         :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-choice-engine
         :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)

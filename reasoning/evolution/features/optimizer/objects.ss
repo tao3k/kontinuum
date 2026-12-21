@@ -35,15 +35,21 @@
                  host-transport-http-post
                  host-http-client-response-status
                  host-http-client-response-content)
-        "types.ss")
+        "types.ss"
+        "causal-context.ss")
 
 (export
   (import: "types.ss")
+  (import: "causal-context.ss")
   ;; CLOS-MOP General Optimization Protocol (open for cross-module POO extensions)
-  optimizer-propose-next    optimizer-propose-next$clos-generic
-  optimizer-propose-batch   optimizer-propose-batch$clos-generic
-  optimizer-build-prompt    optimizer-build-prompt$clos-generic
-  optimizer-format-feedback optimizer-format-feedback$clos-generic
+  optimizer-propose-next         optimizer-propose-next$clos-generic
+  optimizer-propose-batch        optimizer-propose-batch$clos-generic
+  optimizer-build-prompt         optimizer-build-prompt$clos-generic
+  optimizer-stratum0-constraints optimizer-stratum0-constraints$clos-generic
+  optimizer-render-stratum0-context optimizer-render-stratum0-context$clos-generic
+  optimizer-render-stratum1-delta   optimizer-render-stratum1-delta$clos-generic
+  optimizer-build-messages       optimizer-build-messages$clos-generic
+  optimizer-format-feedback      optimizer-format-feedback$clos-generic
   ;; General Optimizer Prototypes (Superclass Hierarchy)
   OptimizerProposerBase.
   HumanUserOptimizer.
@@ -58,9 +64,7 @@
   KernelOpenAiAgentOptimizer.
   make-kernel-human-optimizer
   make-kernel-openai-optimizer
-  ;; Prompt, JSON Schema & strict fail-closed JSON proposal parser
-  build-optimizer-llm-prompt
-  build-optimizer-json-schema
+  ;; Strict fail-closed JSON proposal parser (prompt & schema builders re-exported via `causal-context.ss`)
   parse-llm-opt-proposal
   ;; Closed-loop monotone non-regression session engine
   create-opt-session
@@ -125,14 +129,15 @@
          (tried-ht (make-hash-table))
          (taboo-ht (make-hash-table)))
     (hash-put! tried-ht (%sexpr->str base-cfg) #t)
-    (opt-session
-      spec base-rep base-rep base-cfg
-      '() (list base-rep) tried-ht taboo-ht 0 0 0)))
+    (let-values (((idx dred inc0-id lsess) (causal-opt-init! spec base-cfg base-rep)))
+      (opt-session
+        spec base-rep base-rep base-cfg
+        '() (list base-rep) tried-ht taboo-ht 0 0 0
+        idx dred inc0-id lsess #f '()))))
 
 (def (opt-session-taboo? (sess : opt-session) axis-sym val) => :boolean
-  (if (hash-key? (opt-session-taboo-ht sess) (%taboo-key axis-sym val))
-    #t
-    #f))
+  (or (causal-opt-axis-taboo? sess axis-sym val)
+      (if (hash-key? (opt-session-taboo-ht sess) (%taboo-key axis-sym val)) #t #f)))
 
 (def (opt-session-attributions (sess : opt-session))
   (diagnose-operator-factors
@@ -167,7 +172,8 @@
          (ver      (check-operator-non-regression spec base-rep inc-rep cand-rep))
          (prom?    (and (OperatorNonRegressionVerdict-passed? ver)
                         (OperatorNonRegressionVerdict-beats-incumbent? ver)))
-         (new-taboo '()))
+         (new-taboo '())
+         (taboo-rsn 'none))
     (set! (opt-session-iteration sess) iter)
     (hash-put! (opt-session-tried-configs-ht sess) (%sexpr->str cand-cfg) #t)
     (set! (opt-session-eval-reports-rev sess)
@@ -182,7 +188,7 @@
        (set! (opt-session-rejections sess)
              (fx+ (opt-session-rejections sess) 1))
        ;; Ceteris-paribus causal taboo: when a single-factor change fails hard gates
-       ;; or regresses > 5% vs incumbent, permanently taboo that (axis . val) pair.
+       ;; or regresses > 5% vs incumbent, permanently refute that (axis . val) in TemporalCausality.
        (when (and (pair? changed)
                   (or (not (OperatorEvalReport-compile-ok? cand-rep))
                       (not (OperatorEvalReport-audit-ok? cand-rep))
@@ -194,7 +200,17 @@
            (when (fx= (length changed) 1)
              (let ((p (car changed)))
                (hash-put! (opt-session-taboo-ht sess) (%taboo-key (car p) (cdr p)) reason)
-               (set! new-taboo (list p))))))))
+               (set! new-taboo (list p))
+               (set! taboo-rsn reason)))))))
+    (let-values (((next-idx next-dred next-inc-id)
+                  (causal-opt-record-step!
+                    (opt-session-causal-index sess)
+                    (opt-session-lineage-session sess)
+                    spec iter (opt-session-incumbent-node-id sess)
+                    cand-cfg cand-rep prom? new-taboo taboo-rsn)))
+      (set! (opt-session-causal-index sess) next-idx)
+      (set! (opt-session-dred-receipt sess) next-dred)
+      (set! (opt-session-incumbent-node-id sess) next-inc-id))
     (let* ((attrs (opt-session-attributions sess))
            (rec   (make-opt-step-record
                     iter pid cand-cfg cand-rep ver attrs prom? new-taboo hyp raw)))
@@ -235,108 +251,10 @@
         (opt-commit-evaluated-step! sess prop cand-cfg cand-rep)))))
 
 ;; -------------------------------------------------------------------------
-;; 3. General Structured Prompt Builder & Strict Fail-Closed JSON Parser
+;; 3. Strict Fail-Closed JSON Proposal Parser
+;;    (Stratum-0/1 multi-turn context compiler & Causal-Frontier JSON Schema
+;;     projection live in `causal-context.ss` and are re-exported above.)
 ;; -------------------------------------------------------------------------
-
-(def (build-optimizer-llm-prompt (sess : opt-session)
-                                 (domain-header : :string := "general optimization target"))
-  (let* ((spec     (opt-session-spec sess))
-         (axes     (.@ spec factor-axes))
-         (base-rep (opt-session-baseline-report sess))
-         (inc-rep  (opt-session-incumbent-report sess))
-         (inc-cfg  (opt-session-incumbent-config sess))
-         (attrs    (opt-session-attributions sess))
-         (ver      (check-operator-non-regression spec base-rep base-rep inc-rep))
-         (hist     (reverse (opt-session-history-rev sess)))
-         (taboos   (hash->list (opt-session-taboo-ht sess))))
-    (call-with-output-string
-      (lambda (p)
-        (display "Domain: " p) (display domain-header p) (newline p)
-        (display "Target: " p) (display (.@ spec operator-name) p)
-        (display " | Backend: " p) (display (.@ spec backend) p)
-        (display " | Roofline Peak BW: " p) (display (%fmt-dec (.@ spec peak-bandwidth-gb-s)) p)
-        (display " GB/s\n" p)
-        (display "Baseline:  lat=" p) (display (%fmt-dec (OperatorEvalReport-latency-us base-rep)) p)
-        (display "us bw=" p) (display (%fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)) p)
-        (display "GB/s cfg=" p) (write (OperatorEvalReport-config-alist base-rep) p) (newline p)
-        (display "Incumbent: lat=" p) (display (%fmt-dec (OperatorEvalReport-latency-us inc-rep)) p)
-        (display "us bw=" p) (display (%fmt-dec (OperatorEvalReport-achieved-gb-s inc-rep)) p)
-        (display "GB/s speedup=" p) (display (%fmt-dec (OperatorNonRegressionVerdict-speedup-vs-baseline ver)) p)
-        (display "x bottleneck=" p) (display (OperatorNonRegressionVerdict-bottleneck-regime ver) p)
-        (display " cfg=" p) (write inc-cfg p) (newline p)
-        (display "\nAvailable Factor Axes (choose overrides strictly from these legal values):\n" p)
-        (for-each
-          (lambda (ax)
-            (display "  - " p) (display (OperatorFactorAxis-name ax) p)
-            (display " (" p) (display (OperatorFactorAxis-kind ax) p)
-            (display ") domain=" p) (write (OperatorFactorAxis-domain ax) p)
-            (display " : " p) (display (OperatorFactorAxis-description ax) p) (newline p))
-          axes)
-        (display "\nRanked Factor Attribution & Remaining Headroom:\n" p)
-        (for-each
-          (lambda (a)
-            (display "  - [" p) (display (OperatorFactorAttribution-verdict a) p)
-            (display " score=" p) (display (%fmt-dec (OperatorFactorAttribution-headroom-score a)) p)
-            (display "] " p) (display (OperatorFactorAttribution-rationale a) p) (newline p))
-          attrs)
-        (when (pair? taboos)
-          (display "\nTABOO (failed or regressed — do NOT propose these):\n" p)
-          (for-each (lambda (kv)
-                      (display "  - " p) (display (car kv) p)
-                      (display " (" p) (display (cdr kv) p) (display ")\n" p))
-                    taboos))
-        (when (pair? hist)
-          (display "\nPrior Trial History (do NOT repeat an already-tried config):\n" p)
-          (for-each
-            (lambda (r)
-              (let ((rep (opt-step-record-report r))
-                    (v   (opt-step-record-verdict r)))
-                (display "  iter " p) (display (opt-step-record-iteration r) p)
-                (if (equal? (OperatorEvalReport-diagnostics rep) "invalid-or-out-of-domain-proposal")
-                  (display ": PARSE-ERROR (proposal invalid or truncated; NOT evaluated on hardware)\n" p)
-                  (begin
-                    (display ": cfg=" p) (write (opt-step-record-config-alist r) p)
-                    (display " -> " p) (display (if (opt-step-record-promoted? r) "PROMOTED" "REJECTED") p)
-                    (display " lat=" p) (display (%fmt-dec (OperatorEvalReport-latency-us rep)) p)
-                    (display "us bw=" p) (display (%fmt-dec (OperatorEvalReport-achieved-gb-s rep)) p)
-                    (display "GB/s (" p) (display (OperatorNonRegressionVerdict-bottleneck-regime v) p)
-                    (display ")\n" p)))))
-            hist))
-        (display "\nTask: Propose ONE new untried configuration by overriding 1 or 2 high-headroom factors relative to the current Incumbent to reduce latency without violating accuracy or non-regression.\n" p)
-        (display "Reply ONLY with a single JSON object (no markdown fence, no extra prose):\n" p)
-        (display "{\"factor_overrides\": {\"<axis-name>\": <legal-value>}, \"hypothesis\": \"<1-sentence causal reason>\"}\n" p)))))
-
-;; Derives a strict OpenAI `response_format` JSON Schema directly from the
-;; target's declared `OperatorFactorAxis` enum domains (so Byte-DFA endpoints
-;; like Kontinuum structurally forbid hyphen/underscore drift & out-of-domain values).
-(def (%axis-val->json v)
-  (cond ((symbol? v) (symbol->string v))
-        ((boolean? v) v)
-        ((integer? v) v)
-        (else (%sexpr->str v))))
-
-(def (build-optimizer-json-schema axes)
-  (let ((props (make-hash-table)))
-    (for-each
-      (lambda (ax)
-        (hash-put! props
-                   (symbol->string (OperatorFactorAxis-name ax))
-                   (hash ("enum" (map %axis-val->json (OperatorFactorAxis-domain ax))))))
-      axes)
-    (hash ("type" "json_schema")
-          ("json_schema"
-           (hash ("name" "optimizer_proposal")
-                 ("strict" #f)
-                 ("schema"
-                  (hash ("type" "object")
-                        ("required" '("factor_overrides" "hypothesis"))
-                        ("additionalProperties" #f)
-                        ("properties"
-                         (hash ("factor_overrides"
-                                (hash ("type" "object")
-                                      ("additionalProperties" #f)
-                                      ("properties" props)))
-                               ("hypothesis" (hash ("type" "string"))))))))))))
 
 (def (%extract-json-object-substring (s : :string))
   (let ((n (string-length s)))
@@ -359,7 +277,10 @@
                (let ((nd (fx- depth 1)))
                  (if (fx= nd 0)
                    (let* ((cand (substring s i (fx+ j 1)))
-                          (next-best (if (or (not best) (string-contains cand "factor_overrides"))
+                          (next-best (if (or (not best)
+                                             (string-contains cand "\"action\"")
+                                             (string-contains cand "move_id")
+                                             (string-contains cand "factor_overrides"))
                                        cand best)))
                      (lp (fx+ j 1) next-best))
                    (scan (fx+ j 1) nd #f #f))))
@@ -387,7 +308,9 @@
            (values #t d))
           (else (lp (cdr ds))))))))
 
-(def (parse-llm-opt-proposal axes (raw-text : :string) (proposer-id : :symbol := 'openai-llm-optimizer))
+(def (parse-llm-opt-proposal axes (raw-text : :string)
+                             (proposer-id : :symbol := 'openai-llm-optimizer)
+                             frontier: (frontier '()))
   (let ((js (%extract-json-object-substring (if (string? raw-text) raw-text ""))))
     (if (not js)
       (make-opt-proposal proposer-id '() "parse-error: no JSON object found" raw-text #f)
@@ -399,31 +322,41 @@
             raw-text #f))
         (lambda ()
           (let* ((obj (string->json js %opt-json-opts))
+                 (mid (and (hash-table? obj)
+                           (or (hash-get obj "action") (hash-get obj "move_id"))))
                  (fov (and (hash-table? obj) (hash-get obj "factor_overrides")))
                  (hyp (let ((h (and (hash-table? obj) (hash-get obj "hypothesis"))))
                         (if (string? h) h "llm-proposed-override"))))
-            (if (not (hash-table? fov))
-              (make-opt-proposal proposer-id '() "missing factor_overrides object" raw-text #f)
-              (let lp ((pairs (hash->list fov)) (acc '()) (ok? #t))
-                (if (or (null? pairs) (not ok?))
-                  (if (and ok? (pair? acc))
-                    (make-opt-proposal proposer-id (reverse acc) hyp raw-text #t)
-                    (make-opt-proposal proposer-id '()
-                      "out-of-domain or empty factor_overrides" raw-text #f))
-                  (let* ((kstr (car (car pairs)))
-                         (rval (cdr (car pairs)))
-                         (ksym (if (string? kstr) (string->symbol kstr) kstr))
-                         (ax   (let find ((xs axes))
-                                 (cond ((null? xs) #f)
-                                       ((eq? (OperatorFactorAxis-name (car xs)) ksym) (car xs))
-                                       (else (find (cdr xs)))))))
-                    (if (not ax)
-                      (lp '() '() #f)
-                      (let-values (((matched? coerced)
-                                    (%coerce-json-val-to-domain rval (OperatorFactorAxis-domain ax))))
-                        (if matched?
-                          (lp (cdr pairs) (cons (cons ksym coerced) acc) #t)
-                          (lp '() '() #f))))))))))))))
+            (cond
+              ((and (string? mid) (pair? frontier))
+               (let ((mv (causal-frontier-lookup-move frontier mid)))
+                 (if mv
+                   (make-opt-proposal proposer-id (causal-frontier-move-overrides mv) hyp raw-text #t)
+                   (make-opt-proposal proposer-id '()
+                     (string-append "unknown-or-exhausted move_id: " mid) raw-text #f))))
+              ((not (hash-table? fov))
+               (make-opt-proposal proposer-id '() "missing move_id or factor_overrides object" raw-text #f))
+              (else
+               (let lp ((pairs (hash->list fov)) (acc '()) (ok? #t))
+                 (if (or (null? pairs) (not ok?))
+                   (if (and ok? (pair? acc))
+                     (make-opt-proposal proposer-id (reverse acc) hyp raw-text #t)
+                     (make-opt-proposal proposer-id '()
+                       "out-of-domain or empty factor_overrides" raw-text #f))
+                   (let* ((kstr (car (car pairs)))
+                          (rval (cdr (car pairs)))
+                          (ksym (if (string? kstr) (string->symbol kstr) kstr))
+                          (ax   (let find ((xs axes))
+                                  (cond ((null? xs) #f)
+                                        ((eq? (OperatorFactorAxis-name (car xs)) ksym) (car xs))
+                                        (else (find (cdr xs)))))))
+                     (if (not ax)
+                       (lp '() '() #f)
+                       (let-values (((matched? coerced)
+                                     (%coerce-json-val-to-domain rval (OperatorFactorAxis-domain ax))))
+                         (if matched?
+                           (lp (cdr pairs) (cons (cons ksym coerced) acc) #t)
+                           (lp '() '() #f)))))))))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. CLOS-MOP General Optimizer Superclass Hierarchy
@@ -432,11 +365,16 @@
 (.defgeneric optimizer-propose-next (proposer session))
 (.defgeneric optimizer-propose-batch (proposer session max-candidates))
 (.defgeneric optimizer-build-prompt (proposer session))
+(.defgeneric optimizer-stratum0-constraints (proposer session))
+(.defgeneric optimizer-render-stratum0-context (proposer session))
+(.defgeneric optimizer-render-stratum1-delta (proposer session step-record))
+(.defgeneric optimizer-build-messages (proposer session))
 (.defgeneric optimizer-format-feedback (proposer session step-record))
 
 (.def (OptimizerProposerBase. @ [])
   proposer-id: 'base-optimizer
-  domain-label: "General Closed-Loop Optimization under Non-Regression Guard")
+  domain-label: "General Closed-Loop Optimization under Non-Regression Guard"
+  system-prompt: "You are an autonomous systems optimizer. Reply strictly with one compact JSON object.")
 
 (.defmethod (optimizer-propose-batch (p (prototype OptimizerProposerBase.)) session max-candidates)
   (if (fx<= max-candidates 0)
@@ -445,7 +383,64 @@
       (if one (list one) '()))))
 
 (.defmethod (optimizer-build-prompt (p (prototype OptimizerProposerBase.)) session)
-  (build-optimizer-llm-prompt session (.@ p domain-label)))
+  (optimizer-render-stratum0-context p session))
+
+(.defmethod (optimizer-stratum0-constraints (p (prototype OptimizerProposerBase.)) _session)
+  "")
+
+;; Default pure Layer-6 structured JSON Stratum-0 & Stratum-1 renderers.
+;; `Runtime.InferenceContext` (`IcsOrgGqlOptimizerContextMixin.`) specializes both
+;; generics via CLOS-MOP to emit parser-verified Orgize AST + ISO GQL sections!
+(.defmethod (optimizer-render-stratum0-context (p (prototype OptimizerProposerBase.)) session)
+  (causal-opt-stratum0-json-payload
+    session (.@ p domain-label) (optimizer-stratum0-constraints p session)))
+
+(.defmethod (optimizer-render-stratum1-delta (p (prototype OptimizerProposerBase.)) session step-record)
+  (causal-opt-stratum1-delta-json-payload session step-record))
+
+;; Monotone append-only multi-turn message compiler:
+;;   - Freezes `stratum0-anchor-text` ONCE on Turn 0 via `optimizer-render-stratum0-context`.
+;;   - Freezes each newly committed step ONCE via `optimizer-render-stratum1-delta`
+;;     and appends `(list iter canonical-asst delta-user)` to `turn-transcript-rev`.
+;;   - Guarantees `lcp(M_t, M_{t+1}) = |M_t|` for EMUU-KV SWA prefix reuse!
+(.defmethod (optimizer-build-messages (p (prototype OptimizerProposerBase.)) session)
+  (let ((s0 (or (and (string? (opt-session-stratum0-anchor-text session))
+                     (opt-session-stratum0-anchor-text session))
+                (let ((built (optimizer-render-stratum0-context p session)))
+                  (set! (opt-session-stratum0-anchor-text session) built)
+                  built)))
+        (seen-iters (make-hash-table-eqv)))
+    (for-each (lambda (e) (hash-put! seen-iters (car e) #t))
+              (opt-session-turn-transcript-rev session))
+    (for-each
+      (lambda (rec)
+        (let ((it (opt-step-record-iteration rec)))
+          (unless (hash-key? seen-iters it)
+            (hash-put! seen-iters it #t)
+            (let* ((syn-prop (make-opt-proposal
+                               (opt-step-record-proposer-id rec)
+                               (opt-step-record-config-alist rec)
+                               (opt-step-record-hypothesis rec)
+                               (opt-step-record-raw-response rec)
+                               #t))
+                   (asst  (extract-canonical-assistant-turn (opt-step-record-raw-response rec) syn-prop))
+                   (delta (optimizer-render-stratum1-delta p session rec)))
+              (set! (opt-session-turn-transcript-rev session)
+                    (cons (list it asst delta)
+                          (opt-session-turn-transcript-rev session)))))))
+      (reverse (opt-session-history-rev session)))
+    (let lp ((ts (reverse (opt-session-turn-transcript-rev session)))
+             (acc (list (hash ("role" "user")   ("content" s0))
+                        (hash ("role" "system") ("content" (.@ p system-prompt))))))
+      (if (null? ts)
+        (reverse acc)
+        (let* ((entry (car ts))
+               (asst  (cadr entry))
+               (usr   (caddr entry)))
+          (lp (cdr ts)
+              (cons (hash ("role" "user") ("content" usr))
+                    (cons (hash ("role" "assistant") ("content" asst))
+                          acc))))))))
 
 (.defmethod (optimizer-format-feedback (p (prototype OptimizerProposerBase.)) session step-record)
   (let ((spec (opt-session-spec session))
@@ -580,41 +575,45 @@
           (else raw-body))))))
 
 (.defmethod (optimizer-propose-next (p (prototype OpenAiAgentOptimizer.)) session)
-  (let* ((spec   (opt-session-spec session))
-         (axes   (.@ spec factor-axes))
-         (pid    (.@ p proposer-id))
-         (prompt (optimizer-build-prompt p session))
-         (url    (string-append (.@ p base-url) "/v1/chat/completions"))
-         (payload
-           (json->string
-             (hash ("model" (.@ p model))
-                   ("temperature" (.@ p temperature))
-                   ("max_tokens" (.@ p max-tokens))
-                   ("stream" #f)
-                   ("enable_thinking" (and (.@ p enable-thinking?) #t))
-                   ("response_format" (if (.@ p use-json-schema?)
-                                        (build-optimizer-json-schema axes)
-                                        (hash ("type" "json_object"))))
-                   ("messages"
-                    (list (hash ("role" "system") ("content" (.@ p system-prompt)))
-                          (hash ("role" "user")   ("content" prompt)))))))
-         (hdrs   (list (cons "Content-Type" "application/json"))))
-    (with-catch
-      (lambda (ex)
-        (atomic-fxbox-fetch-add! *optimizer-fault-count* 1 (memory-order relaxed))
-        (make-opt-proposal pid '()
-          (call-with-output-string (lambda (out) (display "http-error: " out) (display ex out)))
-          "" #f))
-      (lambda ()
-        (let* ((resp   (host-transport-http-post url headers: hdrs body: (string->utf8 payload)))
-               (status (host-http-client-response-status resp))
-               (body   (utf8->string (host-http-client-response-content resp))))
-          (if (not (and (fixnum? status) (fx>= status 200) (fx< status 300)))
+  (let* ((spec     (opt-session-spec session))
+         (axes     (.@ spec factor-axes))
+         (pid      (.@ p proposer-id))
+         (use-sch? (and (.@ p use-json-schema?) #t))
+         (rf       (if use-sch?
+                     (build-causal-frontier-json-schema session)
+                     (hash ("type" "json_object")))))
+    ;; When Causal Action Frontier is exhausted under strict schema projection, stop cleanly.
+    (if (and use-sch? (not rf))
+      #f
+      (let* ((msgs (optimizer-build-messages p session))
+             (url  (string-append (.@ p base-url) "/v1/chat/completions"))
+             (payload
+               (json->string
+                 (hash ("model" (.@ p model))
+                       ("temperature" (.@ p temperature))
+                       ("max_tokens" (.@ p max-tokens))
+                       ("stream" #f)
+                       ("enable_thinking" (and (.@ p enable-thinking?) #t))
+                       ("response_format" rf)
+                       ("messages" msgs))))
+             (hdrs (list (cons "Content-Type" "application/json"))))
+        (with-catch
+          (lambda (ex)
+            (atomic-fxbox-fetch-add! *optimizer-fault-count* 1 (memory-order relaxed))
             (make-opt-proposal pid '()
-              (string-append "http-status-" (number->string (if (fixnum? status) status 0)))
-              body #f)
-            (let ((text (%extract-openai-assistant-text body)))
-              (parse-llm-opt-proposal axes text pid))))))))
+              (call-with-output-string (lambda (out) (display "http-error: " out) (display ex out)))
+              "" #f))
+          (lambda ()
+            (let* ((resp   (host-transport-http-post url headers: hdrs body: (string->utf8 payload)))
+                   (status (host-http-client-response-status resp))
+                   (body   (utf8->string (host-http-client-response-content resp))))
+              (if (not (and (fixnum? status) (fx>= status 200) (fx< status 300)))
+                (make-opt-proposal pid '()
+                  (string-append "http-status-" (number->string (if (fixnum? status) status 0)))
+                  body #f)
+                (let ((text (%extract-openai-assistant-text body)))
+                  (parse-llm-opt-proposal axes text pid
+                    frontier: (causal-optimizer-action-frontier session)))))))))))
 
 ;; -------------------------------------------------------------------------
 ;; 5. POO Subclass Specialization: High-Performance Kernel / Operator Optimization
@@ -727,6 +726,7 @@
           (cons 'champion-config (opt-session-incumbent-config sess))
           (cons 'taboo-count (hash-length (opt-session-taboo-ht sess)))
           (cons 'taboos (hash->list (opt-session-taboo-ht sess)))
+          (cons 'causal-lineage (causal-opt-lineage-telemetry sess))
           (cons 'bottleneck-regime (OperatorNonRegressionVerdict-bottleneck-regime ver))
           (cons 'attributions attrs))))
 

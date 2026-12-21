@@ -53,9 +53,9 @@
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-emmu-kv-gdn-chain
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index)
 
 (export
   (import: :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store)

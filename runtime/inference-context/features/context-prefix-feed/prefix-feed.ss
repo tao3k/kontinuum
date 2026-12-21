@@ -1,0 +1,271 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/inference-context/features/context-prefix-feed/prefix-feed
+;;;
+;;; Unified Prefix-Stable Org+GQL Context Feed for `Evolution.Optimizing`
+;;; (`Runtime.InferenceContext` Feature `+context-prefix-feed`).
+;;;
+;;; Implements `Evolution.Optimizing`'s narrow-waist CLOS-MOP `ContextPrefixFeedPort.`
+;;; (`optimizer-render-stratum0-context`, `optimizer-render-stratum1-delta`) via
+;;; `:clan/poo/mop`, sourcing all 3 causality pillars (`TemporalCausality` +
+;;; `Evidence` + `Lineage`) through `+reasoning-causality` and rendering strictly
+;;; via `orgize` AST (`make-org-section-spec`, `org-document-from-specs`,
+;;; `epistemic-memory-make-descriptor`, `OrgSymbioticEnrichPersister.`,
+;;; `org-scan-projection-document` — ZERO `display` Org concatenation!).
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(import :std/encoding/json
+        (only-in :std/string/misc string-join)
+        (only-in :clan/poo/object .def .o .@ .mix object? force-object)
+        (only-in :clan/poo/mop .defmethod prototype)
+        (only-in :clan/poo/object/slot-observation without-observation)
+        (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
+                 org-scan-projection-document)
+        :tao3k/kontinuum/std/testing/operator-bench
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/superwave-mixin
+        "../org-gql-context/org-temporal-memory-dsl.ss"
+        "../org-gql-context/org-symbiotic-enrich-persistence.ss"
+        "../reasoning-causality/unified-causality-graph.ss")
+
+(export
+  IcsContextPrefixFeedMixin.
+  IcsPrefixFeedSuperwaveOptimizer.
+  make-ics-prefix-feed-superwave-optimizer
+  ics-prefix-feed-render-stratum0
+  ics-prefix-feed-render-stratum1-delta
+  ics-context-prefix-feed-sealed?)
+
+(def (%pf-axis-val->json v)
+  (cond ((symbol? v) (symbol->string v))
+        ((boolean? v) v)
+        ((integer? v) v)
+        (else (call-with-output-string (lambda (p) (write v p))))))
+
+(def (%pf-fmt-dec x) => :string
+  (if (not (and (real? x) (finite? x)))
+    "NaN"
+    (let* ((v (exact->inexact x))
+           (s (inexact->exact (round (fl* v 100.0))))
+           (neg? (< s 0))
+           (a (abs s))
+           (w (quotient a 100))
+           (f (remainder a 100)))
+      (string-append (if neg? "-" "")
+                     (number->string w) "."
+                     (if (< f 10) "0" "")
+                     (number->string f)))))
+
+(def (%pf-sexpr->str x) => :string
+  (call-with-output-string (lambda (p) (write x p))))
+
+(def (%pf-move->json-line (m : causal-frontier-move)) => :string
+  (let ((ov-h (make-hash-table)))
+    (for-each (lambda (kv) (hash-put! ov-h (symbol->string (car kv)) (%pf-axis-val->json (cdr kv))))
+              (causal-frontier-move-overrides m))
+    (string-append (causal-frontier-move-move-id m) ": " (json->string ov-h))))
+
+(def (%babel-block (lang : :string) (content : :string)) => :string
+  (string-append "#+BEGIN_SRC " lang "\n" content "\n#+END_SRC"))
+
+(def (%format-frontier-babel-body (frontier : :list)) => :string
+  (if (null? frontier)
+    "Causal Action Frontier: EXHAUSTED (0 untried non-banned moves)."
+    (string-append
+      (%babel-block "gql" (causal-opt-grounded-cone-gql))
+      "\n\n"
+      (%babel-block "json" (string-join (map %pf-move->json-line frontier) "\n"))
+      "\n\nSelect ONE untried move ID above (e.g. M1). Reply strictly with one compact JSON object: "
+      "{\"action\":\"M1\",\"hypothesis\":\"<concise ASCII <= 48 chars>\"}.")))
+
+;; Materialize immutable Stratum-0 Prefix as a parser-verified Orgize AST document
+;; (`:EMUU_STRATUM: 0`, `:ID:`, `[#A]`, `#+BEGIN_SRC gql`, axes & initial frontier).
+(def (ics-prefix-feed-render-stratum0
+       (sess : opt-session)
+       (domain-header : :string := "S-Tile-Lang Optimization")
+       (domain-constraints : :string := "")) => :string
+  (let* ((spec      (opt-session-spec sess))
+         (axes      (.@ spec factor-axes))
+         (base-rep  (opt-session-baseline-report sess))
+         (spec-id   (causal-opt-spec-node-id spec))
+         (base-cfg  (OperatorEvalReport-config-alist base-rep))
+         (cfg-dig   (causal-opt-cfg-digest base-cfg))
+         (attrs     (diagnose-operator-factors spec base-rep (list base-rep)))
+         (frontier  (causal-optimizer-action-frontier sess))
+         (axes-json (json->string
+                      (map (lambda (ax)
+                             (hash ("name" (symbol->string (OperatorFactorAxis-name ax)))
+                                   ("kind" (symbol->string (OperatorFactorAxis-kind ax)))
+                                   ("domain" (map %pf-axis-val->json (OperatorFactorAxis-domain ax)))
+                                   ("description" (OperatorFactorAxis-description ax))))
+                           axes)))
+         (attr-lines (string-join
+                       (map (lambda (a)
+                              (string-append
+                                "- [" (symbol->string (OperatorFactorAttribution-verdict a))
+                                " score=" (%pf-fmt-dec (OperatorFactorAttribution-headroom-score a))
+                                "] " (OperatorFactorAttribution-rationale a)))
+                            attrs)
+                       "\n"))
+         (s0-spec   (make-org-section-spec
+                      1 (string-append "Stratum-0 Prefix Anchor: " (symbol->string (.@ spec operator-name))
+                                       " (" (symbol->string (.@ spec backend)) ")")
+                      priority: "A"
+                      tags: '("opt_spec" "stratum0")
+                      properties: (list (cons "ID" spec-id)
+                                        (cons "EMUU_STRATUM" "0")
+                                        (cons "EMUU_VERIFY_TRACK" "strict-bit-zero-ulp")
+                                        (cons "DOMAIN" domain-header)
+                                        (cons "OPERATOR" (symbol->string (.@ spec operator-name)))
+                                        (cons "BACKEND" (symbol->string (.@ spec backend)))
+                                        (cons "ROOFLINE_GB_S" (%pf-fmt-dec (.@ spec peak-bandwidth-gb-s)))
+                                        (cons "BASELINE_LAT_US" (%pf-fmt-dec (OperatorEvalReport-latency-us base-rep)))
+                                        (cons "BASELINE_BW_GB_S" (%pf-fmt-dec (OperatorEvalReport-achieved-gb-s base-rep)))
+                                        (cons "CFG_DIGEST" cfg-dig)
+                                        (cons "WITNESS_DIGEST" cfg-dig))
+                      body: (string-append
+                              "Baseline config: " (%pf-sexpr->str base-cfg) "\n\n"
+                              (if (fx> (string-length domain-constraints) 0)
+                                (string-append domain-constraints "\n\n")
+                                "")
+                              (%babel-block "json" axes-json)
+                              "\n\nInitial Factor Attribution:\n" attr-lines)))
+         (f0-spec   (make-org-section-spec
+                      1 "Initial Grounded Causal Action Frontier"
+                      priority: "A"
+                      tags: '("opt_frontier" "stratum0")
+                      properties: (list (cons "ID" (string-append spec-id ":FRONTIER:0"))
+                                        (cons "EMUU_STRATUM" "0")
+                                        (cons "DEPENDS_ON" spec-id))
+                      body: (%format-frontier-babel-body frontier)))
+         (doc       (org-document-from-specs
+                      (string-append "ICS Prefix Feed: " (symbol->string (.@ spec operator-name)))
+                      (list s0-spec f0-spec))))
+    (org-scan-projection-document doc)
+    doc))
+
+;; Materialize append-only Stratum-1 Causal Delta section via Law-11
+;; `epistemic-memory-make-descriptor` + `OrgSymbioticEnrichPersister.`
+;; (`org-emit-section-spec`) + `org-document-from-specs` (carries Temporal DReD
+;; retirements + Rank-3 Evidence count + Lineage generation & immortal `noneOf` bans).
+(def (ics-prefix-feed-render-stratum1-delta
+       (sess : opt-session)
+       (rec : opt-step-record)) => :string
+  (let* ((spec      (opt-session-spec sess))
+         (iter      (opt-step-record-iteration rec))
+         (rep       (opt-step-record-report rec))
+         (ver       (opt-step-record-verdict rec))
+         (base-rep  (opt-session-baseline-report sess))
+         (inc-rep   (opt-session-incumbent-report sess))
+         (inc-ver   (check-operator-non-regression spec base-rep base-rep inc-rep))
+         (lsess     (opt-session-lineage-session sess))
+         (cand-cfg  (opt-step-record-config-alist rec))
+         (cfg-dig   (causal-opt-cfg-digest cand-cfg))
+         (prom?     (opt-step-record-promoted? rec))
+         (retired   (causal-opt-retracted-incumbents sess))
+         (ntaboos   (opt-step-record-tabooed-pairs rec))
+         (frontier  (causal-optimizer-action-frontier sess))
+         (tr-id     (causal-opt-trial-node-id iter))
+         (sup-ids   (if (and prom? (pair? retired)) (list (car (reverse retired))) '()))
+         (inv-ids   (map (lambda (kv) (causal-opt-taboo-node-id (car kv) (cdr kv))) ntaboos))
+         (ev-cnt    (if (causal-lineage-session? lsess)
+                      (evidence-store-count (causal-lineage-session-estore lsess)) 0))
+         (ban-cnt   (if (causal-lineage-session? lsess)
+                      (hash-length (causal-lineage-session-immortal-bans lsess)) 0))
+         (gen-id    (if (causal-lineage-session? lsess)
+                      (causal-lineage-session-active-gen lsess) 0))
+         (desc      (epistemic-memory-make-descriptor
+                      tr-id
+                      (string-append "Trial " (number->string iter)
+                                     (if prom? " PROMOTED" " REJECTED")
+                                     " lat=" (%pf-fmt-dec (OperatorEvalReport-latency-us rep)) "us")
+                      (if prom? 'incumbent-promotion 'trial-observation)
+                      (string-append
+                        "Evaluated config: " (%pf-sexpr->str cand-cfg)
+                        " | bw=" (%pf-fmt-dec (OperatorEvalReport-achieved-gb-s rep)) "GB/s"
+                        " | regime=" (symbol->string (OperatorNonRegressionVerdict-bottleneck-regime ver)) "\n"
+                        "Active Incumbent (" (opt-session-incumbent-node-id sess) "): "
+                        "lat=" (%pf-fmt-dec (OperatorEvalReport-latency-us inc-rep)) "us"
+                        " speedup=" (%pf-fmt-dec (OperatorNonRegressionVerdict-speedup-vs-baseline inc-ver)) "x"
+                        " cfg=" (%pf-sexpr->str (opt-session-incumbent-config sess)) "\n"
+                        "3-Pillar Causality: lineage_gen=" (number->string gen-id)
+                        " evidence_seals=" (number->string ev-cnt)
+                        " immortal_noneof_bans=" (number->string ban-cnt) "\n"
+                        (if (pair? retired)
+                          (string-append "DReD Retired Incumbents: " (string-join retired " ") "\n")
+                          "")
+                        (if (pair? ntaboos)
+                          (string-append "New Ceteris-Paribus Taboos: " (%pf-sexpr->str ntaboos) "\n")
+                          "")
+                        "\n"
+                        (%format-frontier-babel-body frontier))
+                      parent-id: (causal-opt-spec-node-id spec)
+                      todo-keyword: (if prom? "DONE" "CANCELLED")
+                      authority: 3
+                      valid-start: iter
+                      tx-time: iter
+                      witness-digest: cfg-dig
+                      supersedes-ids: sup-ids
+                      invalidates-ids: inv-ids
+                      depends-on-ids: (list (opt-session-incumbent-node-id sess))
+                      tags: (if prom? '("opt_trial" "opt_promoted" "stratum1")
+                              '("opt_trial" "opt_rejected" "stratum1"))
+                      facts: (list (string-append "CFG_DIGEST=" cfg-dig)
+                                   (string-append "LINEAGE_GEN=" (number->string gen-id))
+                                   (string-append "EMUU_STRATUM=1"))))
+         (sec-spec  (org-emit-section-spec OrgSymbioticEnrichPersister. desc 1))
+         (doc       (org-document-from-specs
+                      (string-append "Stratum-1 Prefix Delta iter=" (number->string iter))
+                      (list sec-spec))))
+    (org-scan-projection-document doc)
+    doc))
+
+;; POO/CLOS-MOP Mixin connecting `Runtime.InferenceContext` `+context-prefix-feed`
+;; downward into `Evolution.Optimizing` (`+optimizer`) via `ContextPrefixFeedPort.`.
+(.def (IcsContextPrefixFeedMixin. @ [])
+  ics-context-mode: 'ics-prefix-feed-orgize-gql)
+
+(.def (IcsPrefixFeedSuperwaveOptimizer. @ [IcsContextPrefixFeedMixin. SuperwaveOpenAiAgentOptimizer.])
+  proposer-id: 'ics-prefix-feed-superwave-optimizer
+  use-json-schema?: #t)
+
+(without-observation
+  (lambda ()
+    (.defmethod (optimizer-render-stratum0-context
+                  (p (prototype IcsContextPrefixFeedMixin.)) session)
+      (ics-prefix-feed-render-stratum0
+        session (.@ p domain-label) (optimizer-stratum0-constraints p session)))
+
+    (.defmethod (optimizer-render-stratum1-delta
+                  (p (prototype IcsContextPrefixFeedMixin.)) session step-record)
+      (ics-prefix-feed-render-stratum1-delta session step-record))))
+
+(def (make-ics-prefix-feed-superwave-optimizer base-url: (url "http://127.0.0.1:18440")
+                                               model: (mdl "gemma-4-26b-a4b")
+                                               max-tokens: (mtok 160)
+                                               temperature: (temp 0.0)
+                                               enable-thinking?: (think? #f)
+                                               use-json-schema?: (jschema? #t))
+  (.mix (.o base-url: url
+            model: mdl
+            max-tokens: mtok
+            temperature: temp
+            enable-thinking?: think?
+            use-json-schema?: jschema?)
+        IcsPrefixFeedSuperwaveOptimizer.))
+
+(for-each force-object
+          (list IcsContextPrefixFeedMixin.
+                IcsPrefixFeedSuperwaveOptimizer.))
+
+(def (ics-context-prefix-feed-sealed?) => :boolean
+  (if (and (object? IcsContextPrefixFeedMixin.)
+           (object? IcsPrefixFeedSuperwaveOptimizer.)
+           (superwave-optimizer-sealed?))
+    #t
+    #f))

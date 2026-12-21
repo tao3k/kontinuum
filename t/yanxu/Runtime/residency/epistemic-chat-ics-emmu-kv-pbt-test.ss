@@ -16,8 +16,8 @@
         (only-in :clan/poo/object .@ .ref)
         :tao3k/kontinuum/std/testing/org-syntax
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv)
 
 (export epistemic-chat-ics-emmu-kv-pbt-test)

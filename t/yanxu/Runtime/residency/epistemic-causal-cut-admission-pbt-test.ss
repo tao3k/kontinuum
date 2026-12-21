@@ -22,7 +22,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-symbiotic-enrich-persistence
         (only-in :tao3k/agentic-ai-lab/modules/query/semantic/org-native-projection-scan
                  org-scan-projection-document))
 

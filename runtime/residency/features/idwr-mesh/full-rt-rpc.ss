@@ -38,7 +38,9 @@
                  model-session-graph model-session-vocab-size model-session-eos-ids
                  model-session-next-input-tok model-session-last-prompt-ids
                  model-session-next-piece! model-session-decode-token->utf8!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq gpu-prog-has-recurrent?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program
+                 gpu-prog-pos gpu-prog-set-pos! gpu-prog-max-seq gpu-prog-has-recurrent?
+                 gpu-prog-op-count gpu-prog-read-op +mg-op-gqa-attn+)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?)
@@ -175,6 +177,42 @@
 
 (def (reset-full-rt-rpc-io-fault-count!) => :void
   (atomic-fxbox-set! %full-rt-rpc-io-faults 0 (memory-order release)) (void))
+
+(def (%full-rt-ecc-swa-ring-slack prog) => :fixnum
+  (let ((nops (gpu-prog-op-count prog))
+        (op   (make-u32vector 40 0))
+        (min-s #x3FFFFFFF))
+    (do ((i 0 (fx+ i 1))) ((fx>= i nops))
+      (gpu-prog-read-op prog i op)
+      (when (fx= (u32vector-ref op 0) +mg-op-gqa-attn+)
+        (let ((kv-cap  (u32vector-ref op 28))
+              (swa-win (u32vector-ref op 30)))
+          (when (and (fx> kv-cap 0) (fx> swa-win 0))
+            (set! min-s (fxmin min-s (fxmax 1 (fx- kv-cap swa-win))))))))
+    (if (fx= min-s #x3FFFFFFF) 0 min-s)))
+
+;; Preserve bit-exact EMUU-KV live prefix coherence after `use-ecc?` (LALR(1)
+;; structural collapse) turns on non-recurrent models when `delta + 16 < swa-slack`,
+;; restoring `gpu-prog-pos == live-kv-len` so Turn k+1 hits `live-exact`/`gqa-rewind`
+;; instead of falling back to `'cold-reset` (`saved=0/N`). Fails closed otherwise.
+(def (%full-rt-sync-ecc-live-kv-locked!
+       (st : full-rt-worker-ctx) prog (pos-before : :fixnum)) => :void
+  (let* ((pos-after (:- (gpu-prog-pos prog) :fixnum))
+         (delta     (fx- pos-after pos-before))
+         (swa-slack (%full-rt-ecc-swa-ring-slack prog))
+         (live-ok?  (and (not (gpu-prog-has-recurrent? prog))
+                         (fx> pos-before 0)
+                         (fx= pos-before (full-rt-worker-ctx-live-kv-len st))
+                         (fx>= delta 0)
+                         (or (fx<= swa-slack 0) (fx< (fx+ delta 16) swa-slack)))))
+    (if live-ok?
+      (when (fx> delta 0)
+        (gpu-prog-set-pos! prog pos-before)
+        (full-rt-wave-session-rollback-dflash! prog pos-before))
+      (when (not (fx= pos-after (full-rt-worker-ctx-live-kv-len st)))
+        (set! (full-rt-worker-ctx-live-kv-rev st) '())
+        (set! (full-rt-worker-ctx-live-kv-len st) 0))))
+  (void))
 
 (def (%full-rt-rpc-step! (label : :string) thunk) => :void
   (with-catch
@@ -629,7 +667,11 @@
                                                    gov-cfg span-pt?
                                                    emit-text-str! emit-token! flush-wave! (lambda () (atomic-box-ref broken?))
                                                    emitted-rev nf-box tb-box cb-box tg-box ans-cert-box))))
-                                             (_kv-sync (unless (or use-span? use-ecc?) (full-rt-sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev))))
+                                             (_kv-sync (cond
+                                                         (use-ecc?
+                                                          (%full-rt-sync-ecc-live-kv-locked! st prog pos-before))
+                                                         ((not use-span?)
+                                                          (full-rt-sync-stream-live-kv-locked! st pos-before first-in-tok (atomic-box-ref emitted-rev)))))
                                              (_tl-cmit (topic-lifecycle-commit-turn! prog (not (atomic-box-ref broken?))
                                                          sediment-path: (host-storage-path-expand "nd11-base-core-sediment.sexp" (path-directory gguf))
                                                          topic-sediment-path: (host-storage-path-expand "nd13-topic-sediment.sexp" (path-directory gguf))))

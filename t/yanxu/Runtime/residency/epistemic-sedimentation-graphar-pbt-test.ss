@@ -33,8 +33,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
         :tao3k/kontinuum/runtime/residency/epistemic-chat-sedimentation)
 
 (export epistemic-sedimentation-graphar-pbt-test)

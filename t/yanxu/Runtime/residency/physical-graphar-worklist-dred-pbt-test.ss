@@ -28,10 +28,10 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-worklist-dred
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port)
 
 (export physical-graphar-worklist-dred-pbt-test)
 

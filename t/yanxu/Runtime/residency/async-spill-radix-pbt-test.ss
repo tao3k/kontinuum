@@ -15,7 +15,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-radix-batch-tenant-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
         :tao3k/kontinuum/runtime/residency/epistemic-prefix-floor-disk-tier-closure
         :tao3k/kontinuum/runtime/residency/epistemic-radix-batch-tenant-closure
         :tao3k/kontinuum/runtime/residency/epistemic-async-spill-radix-closure)

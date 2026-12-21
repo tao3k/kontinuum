@@ -20,8 +20,8 @@
         (only-in :tao3k/kontinuum/std/lease/emmu-kv-followup-closure
                  ef-branch-intersects-blast?)
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-jump
         "ics-inverted-index.ss")
 
 (export

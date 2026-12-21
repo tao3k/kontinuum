@@ -80,7 +80,7 @@
           (check (list? untried) => #t)
           (check (pair? untried) => #t)
           (check (string-contains prompt "Proof-Carrying Super-Wave Constraints") ? number?)
-          (check (string-contains prompt "Untried Non-Taboo Single-Factor Moves") ? number?))))
+          (check (string-contains prompt "causal_frontier") ? number?))))
 
     (test-case "Parallel Chase-Lev WSDeque wave runner executes SuperwaveFactorGuidedOptimizer cleanly"
       (let-values (((_sess summary)

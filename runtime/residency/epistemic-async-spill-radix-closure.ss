@@ -32,7 +32,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner with-six-law-oopp-context)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  pb-session-discard-pending-r1! pb-session-flush!)
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"

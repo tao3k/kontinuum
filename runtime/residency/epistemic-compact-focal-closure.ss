@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-compactor
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-delta-compactor
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-causal-cut.ss"

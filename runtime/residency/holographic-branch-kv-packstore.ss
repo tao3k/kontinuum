@@ -35,8 +35,8 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
                  trace-jit-model-fingerprint-from-graph)
         :tao3k/kontinuum/runtime/wavefront/device-program
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port
         "epistemic-emmu-kv-slab-codec.ss"
         "epistemic-direct-mount-slab-codec.ss")
 

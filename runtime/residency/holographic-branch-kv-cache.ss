@@ -38,7 +38,7 @@
                  coerce-information-certificate
                  cert-strictness-rank)
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-set-pos!)
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
         :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging

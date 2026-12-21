@@ -45,7 +45,7 @@
                  folded-cut-prefix-entry-end-tok-pos
                  sf-compute-lcp-len)
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "holographic-branch-kv-cache.ss"

@@ -14,7 +14,7 @@
         :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-multi-stratum-composition-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-cross-turn-prefix-reload-policy
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         :tao3k/kontinuum/runtime/residency/epistemic-emmu-kv-slab-codec
         :tao3k/kontinuum/runtime/residency/epistemic-direct-mount-slab-codec
         :tao3k/kontinuum/runtime/residency/epistemic-prefix-floor-disk-tier-closure

@@ -22,8 +22,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-prefix-floor-tiered-disk-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         :tao3k/kontinuum/runtime/residency/epistemic-emmu-kv-slab-codec
         :tao3k/kontinuum/runtime/residency/epistemic-causal-lookahead-disk-closure)
 

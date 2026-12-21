@@ -210,10 +210,14 @@
     (inference-engine
       +execution-policy)
     (inference-context
-      +dynamic-parser-plugins
-      +structural-kv-hit-lattice
-      +org-gql-jump-materializer
-      +silicon-pyramidal-bridge)
+      +parser-plugins
+      +kv-hit-lattice
+      +org-gql-context
+      +graphar-sediment
+      +temporal-residency
+      +pyramidal-index
+      +reasoning-causality
+      +context-prefix-feed)
     (config
       +governed-reload
       +policy-envelope)

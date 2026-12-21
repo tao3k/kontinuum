@@ -25,10 +25,10 @@
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/objects
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugin-engine
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index)
 
 (export
   (struct-out ics-tenant-scope)

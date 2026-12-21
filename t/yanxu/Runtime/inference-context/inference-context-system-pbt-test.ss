@@ -26,15 +26,15 @@
         (only-in :tao3k/kontinuum/compiler/stratum-graph-kv/core c4-fnv1a-64-string)
         :tao3k/kontinuum/runtime/inference-context/types
         :tao3k/kontinuum/runtime/inference-context/objects
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/plugins
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/types
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/objects
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/lattice
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/types
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/objects
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/types
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects)
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugins
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/types
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/objects
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/lattice
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/types
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/materializer
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/types
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects)
 
 (export inference-context-system-pbt-test)
 

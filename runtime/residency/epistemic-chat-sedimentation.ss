@@ -28,7 +28,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-causal-cut.ss"
         "epistemic-chat-memory-evolution.ss")

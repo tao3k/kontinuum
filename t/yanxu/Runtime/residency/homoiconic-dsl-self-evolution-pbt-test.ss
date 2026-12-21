@@ -32,8 +32,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-homoiconic-dsl-ssot)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-homoiconic-dsl-ssot)
 
 (export homoiconic-dsl-self-evolution-pbt-test)
 

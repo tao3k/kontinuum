@@ -14,9 +14,9 @@
         (only-in :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
                  make-epistemic-mvcc-query-ctx)
         :tao3k/kontinuum/runtime/wavefront/temporal-scope-expert-scheduler
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/residency-projector
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/objects
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects)
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/residency-projector
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/objects
+        :tao3k/kontinuum/runtime/inference-context/system)
 
 (export
   EpistemicTemporalScopeExpertBridge.

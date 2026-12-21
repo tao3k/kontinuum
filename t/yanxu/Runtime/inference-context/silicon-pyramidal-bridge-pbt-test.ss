@@ -15,12 +15,13 @@
         (only-in :clan/poo/object .@ .o)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/hit-lattice
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/interface Feature))
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/hit-lattice
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/objects
+        :tao3k/kontinuum/runtime/inference-context/system
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/interface Feature))
 
 (export silicon-pyramidal-bridge-pbt-test)
 
@@ -341,8 +342,9 @@
       (check (fl< (flabs (fl- (ics-f16-bits->flonum #xC000) -2.0)) 1e-6) => #t)
       (check (fl< (flabs (fl- (ics-u32-bits->f32 #x3F800000) 1.0)) 1e-6) => #t)
       (let* ((refined ((.@ Feature refine) (.o)))
-             (exports (.@ refined silicon-pyramidal-bridge)))
-        (check (.@ exports feature) => 'silicon-pyramidal-bridge)
-        (check (.@ (.@ exports ir) agent-leak-count) => 0)
-        (check (.@ (.@ exports hits) hit-modes) => 5)
-        (check (.@ (.@ exports system) silicon) => SiliconPyramidalBridge.)))))
+             (exports (.@ refined pyramidal-index)))
+        (check (.@ exports feature) => 'pyramidal-index)
+        (check (.@ (.@ InferenceContextSystem. ir) agent-leak-count) => 0)
+        (check (.@ (.@ InferenceContextSystem. hits) hit-modes) => 5)
+        (check (.@ InferenceContextSystem. pyramidal-index) => SiliconPyramidalIndex.)
+        (check (.@ exports silicon) => SiliconPyramidalBridge.)))))

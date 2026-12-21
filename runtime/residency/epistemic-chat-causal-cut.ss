@@ -68,9 +68,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-admission-gate
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-symbiotic-enrich-persistence
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss" "cross-turn-cartridge.ss" "epistemic-chat-session.ss" "epistemic-temporal-scope-expert-bridge.ss"
         "epistemic-chat-ics-bridge.ss" "epistemic-chat-ics-emmu-kv-store.ss" "epistemic-chat-emmu-kv-gdn-chain.ss"
         "epistemic-chat-causal-cut-followup.ss")

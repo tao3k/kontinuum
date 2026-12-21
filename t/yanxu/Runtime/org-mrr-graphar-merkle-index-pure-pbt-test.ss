@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure & Hermetic branch-complete PBT for the `KONTMRK1` Binary Merkle Tree
 ;;; Builder & Unwind-Safe `HostBlockDeviceCap.` Authenticated Byte-Range Reader
-;;; (`runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index.ss`).
+;;; (`runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-index.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .o)
@@ -13,7 +13,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar-codec
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index)
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-index)
 
 (export org-mrr-graphar-merkle-index-pure-pbt-test)
 

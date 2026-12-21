@@ -66,10 +66,10 @@
                  thought-mcone-report-bpat-reduction-x
                  thought-mcone-report-nan-count
                  thought-mcone-report-hole-outputs)
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/uncompressed-kv-precision-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/uncompressed-kv-precision-search
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-symbiotic-enrich-persistence
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
         "cross-turn-cartridge.ss"
         "epistemic-chat-session.ss"

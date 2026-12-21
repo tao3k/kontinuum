@@ -47,10 +47,10 @@
 - PARSER_FRONTENDS :: [[file:../../runtime/epistemic-collapse/features/structural-grammar/grammar-frontends.ss::derive-incremental-r0-cst-spans][grammar-frontends.ss]]
 - ASCENT_BRIDGE :: [[file:../../runtime/epistemic-collapse/features/structural-grammar/thought-graph-ascent-bridge.ss::execute-thought-graph-ascent-cegar-step!][thought-graph-ascent-bridge.ss]]
 - IMPL_RUNTIME_CORE :: [[file:../../runtime/inference-context/interface.ss::InferenceContext][runtime/inference-context/interface.ss]]
-- IMPL_DYNAMIC_PLUGINS :: [[file:../../runtime/inference-context/features/dynamic-parser-plugins/plugins.ss::DynamicParserPluginEngine.][plugins.ss]]
-- IMPL_HIT_LATTICE :: [[file:../../runtime/inference-context/features/structural-kv-hit-lattice/objects.ss::StructuralKvHitLattice.][objects.ss]]
-- IMPL_GQL_MATERIALIZER :: [[file:../../runtime/inference-context/features/org-gql-jump-materializer/objects.ss::OrgGqlJumpMaterializer.][objects.ss]]
-- IMPL_SILICON_BRIDGE :: [[file:../../runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge.ss::ics-discover-gpu-topology][silicon-bridge.ss]]
+- IMPL_DYNAMIC_PLUGINS :: [[file:../../runtime/inference-context/features/parser-plugins/plugins.ss::DynamicParserPluginEngine.][plugins.ss]]
+- IMPL_HIT_LATTICE :: [[file:../../runtime/inference-context/features/kv-hit-lattice/objects.ss::StructuralKvHitLattice.][objects.ss]]
+- IMPL_GQL_MATERIALIZER :: [[file:../../runtime/inference-context/features/org-gql-context/objects.ss::OrgGqlJumpMaterializer.][objects.ss]]
+- IMPL_SILICON_BRIDGE :: [[file:../../runtime/inference-context/features/pyramidal-index/silicon-index.ss::ics-discover-gpu-topology][silicon-bridge.ss]]
 :END:
 
 Extends Kontinuum's Core First Law ([[file:../50-59-decisions/54.02-shannon-predictive-entropy-law-and-bpat-decisions.org][54.02 Shannon Predictive Entropy Law & BPAT]]) and the Constitutional Four Laws ([[file:../30-39-architecture/31.02-constitutional-four-laws-and-fractal-tile-solver.org][31.02]], [[file:01.04-beyond-transformer-epistemic-mvcc-axioms.org][RFC-0004]], [[file:01.05-four-dimensional-mimo-megakernel-and-quotient-axioms.org][RFC-0005]]) onto the Context Plane by establishing *Constitutional Laws 5 and 6* and defining the *Inference Context System (ICS)*: a zero-hardcoding, model-blind, POO/CLOS-MOP algebraic context runtime dual to =EMUU-KV=, =GDN/MLA= state residency, and =Decode=.

@@ -70,7 +70,7 @@
                  c4-rewriter-stack-set-holographic-tap!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
                  jacobi-device-driver-tenc)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/holographic-corouting
                  holographic-corouting-signature
                  holographic-corouting-signature?
                  holographic-corouting-signature-wire-bytes
@@ -97,7 +97,7 @@
                  hologram-store-lookup-admitted
                  hologram-store-dred-invalidate!
                  hologram-store-stats)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
                  ics-resonance-bus?
                  ics-resonance-bus-step!)
         (only-in :tao3k/kontinuum/runtime/residency/stratum-lazy-loader

@@ -36,9 +36,9 @@
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  mg-parse-turns-wire)
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compress-core
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compress-core
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-jump
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
                  emmu-direct-arena? emmu-arena-create-direct emmu-arena-free-direct!
                  emmu-publish-direct!)

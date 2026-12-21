@@ -61,7 +61,7 @@
                  pb-session-discard-pending-r1!
                  pb-session-flush!
                  pb-session-seed-tokens!)
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-bridge.ss"

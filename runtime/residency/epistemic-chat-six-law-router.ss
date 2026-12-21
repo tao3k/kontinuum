@@ -29,10 +29,10 @@
                  jacobi-device-driver-tenc)
         :tao3k/kontinuum/runtime/epistemic-attention/six-law-routing
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/thermodynamic-router
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/cross-layer-allocator
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/thermodynamic-router
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/cross-layer-allocator
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         :tao3k/kontinuum/runtime/residency/epistemic-chat-session
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 

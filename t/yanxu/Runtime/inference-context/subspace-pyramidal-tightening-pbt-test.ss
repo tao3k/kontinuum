@@ -7,8 +7,8 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index)
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/subspace-bounds
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/pyramidal-index)
 
 (export subspace-pyramidal-tightening-pbt-test)
 

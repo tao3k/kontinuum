@@ -32,10 +32,10 @@
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop
         :tao3k/kontinuum/reasoning/evolution/epistemic-memory-evolution
         :tao3k/kontinuum/reasoning/evolution/epistemic-dsl-self-evolution
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-temporal-memory-dsl
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-symbiotic-enrich-persistence
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-homoiconic-dsl-ssot
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-temporal-memory-dsl
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-symbiotic-enrich-persistence
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-homoiconic-dsl-ssot
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-causal-cut.ss")
 

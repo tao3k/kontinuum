@@ -55,11 +55,11 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-store
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-delta-store
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-memory-evolution.ss"

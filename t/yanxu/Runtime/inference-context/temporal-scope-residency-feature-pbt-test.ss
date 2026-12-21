@@ -15,12 +15,13 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/types
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/residency-projector
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/objects
-        :tao3k/kontinuum/runtime/inference-context/features/temporal-scope-residency/interface
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/types
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/residency-projector
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/objects
+        :tao3k/kontinuum/runtime/inference-context/features/temporal-residency/interface
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/objects
+        :tao3k/kontinuum/runtime/inference-context/system
         :tao3k/kontinuum/runtime/residency/epistemic-temporal-scope-expert-bridge)
 
 (export temporal-scope-residency-feature-pbt-test)

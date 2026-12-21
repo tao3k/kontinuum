@@ -76,7 +76,7 @@
                  create-trace-jit-wave-bridge trace-jit-bridge-set-cjk-flags-fn!
                  trace-jit-bridge-seed-tokens! trace-jit-bridge-peek-chain!
                  trace-jit-bridge-observe-committed!)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compress-core
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compress-core
                  ics-turn-needs-folding? ics-format-omitted-range-stub)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/think-oopp/live-stream-adapter
                  ect-stream-create-guard ect-stream-classify-token!

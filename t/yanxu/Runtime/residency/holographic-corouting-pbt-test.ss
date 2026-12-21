@@ -19,9 +19,9 @@
 (import :std/test
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/holographic-corouting
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/holographic-corouting
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
         :tao3k/kontinuum/runtime/wavefront/expert-trigger
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge)

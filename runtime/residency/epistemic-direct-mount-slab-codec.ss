@@ -28,7 +28,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-lookahead-prefetch-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-direct-mount-fanout-policy
         :tao3k/kontinuum/runtime/wavefront/device-program
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-emmu-kv-slab-codec.ss")
 
 (export

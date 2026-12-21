@@ -30,9 +30,9 @@
         :tao3k/kontinuum/runtime/epistemic-collapse/epistemic-context-wave-bridge
         :tao3k/kontinuum/runtime/epistemic-collapse/trace-jit-wave-bridge
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-chat-memory-evolution.ss"

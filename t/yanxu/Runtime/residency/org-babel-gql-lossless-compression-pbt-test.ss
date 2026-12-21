@@ -17,10 +17,10 @@
                  org-scan-projection-document)
         :tao3k/kontinuum/runtime/epistemic-attention/information-certificate
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/objects
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-graph
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-babel-gql-compressor
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/objects
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-graph
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-babel-gql-compressor
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv-store
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-emmu-kv
         :tao3k/kontinuum/runtime/residency/holographic-corouting-bridge

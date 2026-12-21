@@ -11,8 +11,8 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/selective-fallback-gate
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/objects)
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/selective-fallback-gate
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/objects)
 
 (export selective-fallback-gate-pbt-test)
 

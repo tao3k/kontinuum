@@ -4,10 +4,15 @@
 ;;;
 ;;; Standalone Top-Level Yuanxu Runtime Module: `Runtime.InferenceContext`
 ;;; (RFC-0006 — Scale-Free OrgContext × ISO GQL × ASCENT × EMUU-KV).
-;;; Extensible outward via features:
-;;;   +dynamic-parser-plugins
-;;;   +structural-kv-hit-lattice
-;;;   +org-gql-jump-materializer
+;;; Extensible outward via 8 orthogonal zero-bridge features:
+;;;   +parser-plugins
+;;;   +kv-hit-lattice
+;;;   +org-gql-context
+;;;   +graphar-sediment
+;;;   +temporal-residency
+;;;   +pyramidal-index
+;;;   +reasoning-causality
+;;;   +context-prefix-feed
 
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
@@ -45,8 +50,11 @@
         org-context-qsbr-can-reclaim?
         org-context-qsbr-reclaim-slab
         OrgContextIrEngine.))
-  features: '(dynamic-parser-plugins
-              structural-kv-hit-lattice
-              org-gql-jump-materializer
-              temporal-scope-residency
-              silicon-pyramidal-bridge))
+  features: '(parser-plugins
+              kv-hit-lattice
+              org-gql-context
+              graphar-sediment
+              temporal-residency
+              pyramidal-index
+              reasoning-causality
+              context-prefix-feed))

@@ -23,12 +23,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-elements-sexpr-search
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-store
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-elements-sexpr-search
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-delta-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-index
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-store
         :tao3k/kontinuum/runtime/residency/epistemic-merkle-direct-hydration-closure)
 
 (export merkle-range-direct-hydration-pbt-test)

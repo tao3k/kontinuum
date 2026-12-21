@@ -21,7 +21,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-context-folding/ics-kv-memory-policy
                  ics-inverted-term-idf-weight)
         :tao3k/kontinuum/runtime/inference-context/ics-types
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-contract-bridge)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-contract)
 
 (export
   (struct-out ics-section-inverted-index)

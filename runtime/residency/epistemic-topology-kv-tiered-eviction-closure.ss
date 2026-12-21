@@ -23,7 +23,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-async-spill-radix-policy
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-topology-kv-tiered-eviction-policy
         :tao3k/kontinuum/runtime/wavefront/device-program
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv.ss"
         "epistemic-unified-pipeline.ss"

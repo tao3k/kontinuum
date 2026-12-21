@@ -46,7 +46,7 @@
                  make-folded-cut-prefix-entry sf-tok-cache-key)
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-mvcc-sexpr-interlock
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-search-index
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
         "epistemic-session-warmup.ss"
         "epistemic-chat-ics-bridge.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"

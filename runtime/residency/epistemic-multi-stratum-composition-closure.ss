@@ -43,8 +43,8 @@
                  epistemic-wave-session-mb-pool epistemic-wave-session-suffix-drv
                  epistemic-wave-session-epistemic-ctx-opt pb-session-discard-pending-r1!
                  pb-session-flush! pb-session-seed-tokens!)
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/emmu-kv-disk-accelerator-port
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/emmu-kv-disk-accelerator-port
         "epistemic-chat-session.ss"
         "epistemic-chat-ics-emmu-kv-store.ss"
         "epistemic-chat-ics-emmu-kv.ss"

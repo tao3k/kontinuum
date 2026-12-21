@@ -7,7 +7,7 @@
 ;;; Closed-Loop Live Silicon Bridge connecting `EpistemicChatSession.`
 ;;; (`epistemic-chat-session.ss`), the standalone SSOT `Runtime.InferenceContext`
 ;;; package (`runtime/inference-context/`), and the consolidated Silicon Pyramidal
-;;; Bridge feature (`runtime/inference-context/features/silicon-pyramidal-bridge/`):
+;;; Bridge feature (`runtime/inference-context/features/pyramidal-index/`):
 ;;;   1. Model-blind hardware & GPU topology auto-discovery (`SWA` vs `Global` vs
 ;;;      `GDN`, `head-dim`, `rotary-dim`, `rope-theta`, `kv-dtype`).
 ;;;   2. Lossless multi-turn `OrgContext` x `C4` causal ingestion (`Root -> Q_t -> A_t`,
@@ -37,13 +37,13 @@
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/objects
         :tao3k/kontinuum/runtime/inference-context/lifecycle
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/subspace-bounds
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/pyramidal-index
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/thermodynamic-router
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/cross-layer-allocator
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge)
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/subspace-bounds
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/pyramidal-index
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/thermodynamic-router
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/cross-layer-allocator
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/materializer
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index)
 
 (export
   (struct-out epistemic-chat-ics-silicon-audit)

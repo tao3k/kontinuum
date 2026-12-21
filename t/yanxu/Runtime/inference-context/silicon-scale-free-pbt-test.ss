@@ -30,9 +30,10 @@
         :tao3k/kontinuum/compiler/stratum-graph-kv/context-algebra-ir
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
-        :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/objects)
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugin-engine
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/objects
+        :tao3k/kontinuum/runtime/inference-context/system)
 
 (export inference-context-scale-free-pbt-test)
 

@@ -31,10 +31,10 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-sediment-lifecycle
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-compaction-focal-policy
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-sediment
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-disk-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-store
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-delta-compactor
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-sediment
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-disk-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-delta-store
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-delta-compactor
         :tao3k/kontinuum/runtime/residency/epistemic-compact-focal-closure)
 
 (export delta-compaction-focal-isolation-pbt-test)

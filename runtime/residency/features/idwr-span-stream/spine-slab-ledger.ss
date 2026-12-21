@@ -46,7 +46,7 @@
                  gpu-prog-restore-oopp-cursors!)
         (only-in :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
                  gdn-pool-restore-slot-async!)
-        (only-in :tao3k/kontinuum/runtime/inference-context/features/silicon-pyramidal-bridge/silicon-bridge
+        (only-in :tao3k/kontinuum/runtime/inference-context/features/pyramidal-index/silicon-index
                  ics-discover-gpu-topology
                  ics-gpu-topology-attn-layers
                  ics-gpu-topology-has-gdn-layers?

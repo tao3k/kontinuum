@@ -12,7 +12,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-micro-graphar-codec
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-merkle-range-hydration-policy
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-mrr-graphar-merkle-index
+        :tao3k/kontinuum/runtime/inference-context/features/graphar-sediment/org-mrr-graphar-merkle-index
         :tao3k/kontinuum/runtime/wavefront/super-topm-topology
         :tao3k/kontinuum/runtime/epistemic-collapse/eagle-keg3-codec
         :tao3k/kontinuum/reasoning/temporal-causality/context-ledger

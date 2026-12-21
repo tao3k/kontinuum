@@ -28,6 +28,7 @@
         "features/reasoning-sync-governor/types"
         "features/causal-anti-collapse/types"
         "features/optimizer/types"
+        "features/optimizer/causal-context"
         (gxc: "features/causal-anti-collapse/policy-spec"
               (extra-inputs: ("reasoning/evolution/features/causal-anti-collapse/specs/causal-anti-collapse-default.json")))
         "types"
@@ -48,6 +49,7 @@
         "features/optimizer/objects"
         "features/optimizer/wave-runner"
         "features/optimizer/superwave-mixin"
+        "optimizer"
         "objects"
         "features/reasoning-sync-governor/interface"
         "features/causal-anti-collapse/interface"

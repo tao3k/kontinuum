@@ -36,7 +36,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-graph-query-engine
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-translator
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-gql-org-symbiotic
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/uncompressed-kv-precision-search)
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/uncompressed-kv-precision-search)
 
 (export folded-tree-monoid-index-and-uncompressed-kv-pbt-test)
 

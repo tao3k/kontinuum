@@ -19,12 +19,12 @@
         :tao3k/kontinuum/runtime/inference-context/ics-types
         :tao3k/kontinuum/runtime/inference-context/objects
         :tao3k/kontinuum/runtime/inference-context/causal-mvcc-ascent
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/plugins
-        :tao3k/kontinuum/runtime/inference-context/features/dynamic-parser-plugins/parser-plugin-bridge
-        :tao3k/kontinuum/runtime/inference-context/features/structural-kv-hit-lattice/lattice
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/materializer
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/org-gql-jump
-        :tao3k/kontinuum/runtime/inference-context/features/org-gql-jump-materializer/residency-resonance
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugins
+        :tao3k/kontinuum/runtime/inference-context/features/parser-plugins/plugin-engine
+        :tao3k/kontinuum/runtime/inference-context/features/kv-hit-lattice/lattice
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/materializer
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/org-gql-jump
+        :tao3k/kontinuum/runtime/inference-context/features/org-gql-context/residency-resonance
         :tao3k/kontinuum/runtime/residency/epistemic-chat-ics-bridge)
 
 (export epistemic-chat-ics-bridge-pbt-test)
