@@ -58,6 +58,7 @@
   slab-pool-synced-pruner-admissible?
   lmhead-pruner-bounded-ovf-cap
   lmhead-pruner-fused-batch-admissible?
+  lmhead-shortlist-amx-admissible?
   slab-pool-allow-full-file-willneed?
   kmsl-fast-proxy-use-disk-cache?
   natural-fork-prompt-might-enumerate?
@@ -452,6 +453,28 @@
        (fx<= B 4)
        (or (and (fx= B 1) b1-cert-ok?)
            (and (fx>= B 2) is-bounded-kl?))))
+
+;; Pure Lean-bound Paired-K AMX Large-Shortlist LM-Head Dispatch Guard (`SL-1`,
+;; `lmheadShortlistAmxAdmissible` in `ShannonAmxShortlistRealizedHorizonAndDualGluLaw.lean`):
+;; Admits `mg_lmhead_shortlist_r1_pk_v8_f16_{q6_k,q4_0}` (`BN=64, BM=8, BK=64`) strictly for
+;; large FR-Spec shortlists (`256 <= sl-len <= V`), `Q6_K`/`Q4_0`, 64-aligned `H`, and `lmB >= 1`,
+;; keeping tiny closed-set `R1` shortlists (`sl-len < 256`) on scalar `mg_lmhead_shortlist`.
+(def (lmhead-shortlist-amx-admissible?
+       (enable-shortlist? : :boolean)
+       (sl-buf : :fixnum)
+       (sl-len : :fixnum)
+       (V : :fixnum)
+       (tt : :fixnum)
+       (H : :fixnum)
+       (lmB : :fixnum)) => :boolean
+  (and enable-shortlist?
+       (fx>= sl-buf 0)
+       (fx>= sl-len 256)
+       (fx<= sl-len V)
+       (or (fx= tt 14) (fx= tt 2))
+       (fx> H 0)
+       (fx= (bitwise-and H 63) 0)
+       (fx>= lmB 1)))
 
 (def (slab-pool-allow-full-file-willneed? (slab-pool-active? : :boolean)) => :boolean
   (not slab-pool-active?))

@@ -66,7 +66,7 @@
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
-        dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
+        dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
         dflash-shortlist-prewarm-admissible?
         dflash-plan-frspec-tail-pin!
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
@@ -413,7 +413,7 @@
       (when (fx> e.last-prop-n 1)
         (let* ((prop-n e.last-prop-n)
                (obs    (dflash-right-censored-emp-p n-acc prop-n))
-               (need-k (fxmax n-acc (fx- prop-n 1)))
+               (need-k (dflash-horizon-realized-demand n-acc prop-n))
                (nobs   (fx+ e.horizon-obs-waves 1))
                (nsat   (if (fx>= need-k 7) (fx+ e.horizon-sat-streak 1) 0))
                (nblk   (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))

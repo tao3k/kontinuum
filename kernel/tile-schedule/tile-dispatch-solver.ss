@@ -58,6 +58,7 @@
   tile-solver-lmhead-tg-overhead-penalty
   tile-solver-paired-k-divisible?
   tile-solver-q4k-superblock-reread-factor
+  tile-solver-zshift-coal-factor
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
@@ -248,6 +249,19 @@
     1.12
     1.0))
 
+;; Pure Lean-bound Dual-Weight Superblock-Staged Hoisted-GEMV Calibration (`SL-3`,
+;; `zshiftDualWeightCoalFactorBps` in `ShannonAmxShortlistRealizedHorizonAndDualGluLaw.lean`):
+;; dual-weight (`staged-w >= 2`) superblock-staged (`bk >= 256`) hoisted GEMV at `bm >= 4`
+;; forfeits the single-weight coalescing bonus (`1.0` vs `base-factor`), letting `Paired-K AMX`
+;; win cleanly on `Q4_K` `SwiGLU` at `B=4` while preserving single-weight & `bm <= 2` wins.
+(def (tile-solver-zshift-coal-factor
+       (is-zshift? : :boolean) (staged-w : :fixnum)
+       (bm : :fixnum) (bk : :fixnum) (base-factor : :flonum)) => :flonum
+  (cond
+    ((not is-zshift?) 1.0)
+    ((and (fx>= staged-w 2) (fx>= bm 4) (fx>= bk 256)) 1.65)
+    (else base-factor)))
+
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
 (def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
@@ -293,7 +307,8 @@
                       ((and (eq? fam 'zero-shift-hoisted-gemv)
                             (eq? d.op-kind 'lm-head) (eq? dt 'q6_k) (fx>= bm 4))
                        1.0)
-                      ((eq? fam 'zero-shift-hoisted-gemv) c.zero-shift-factor)
+                      ((eq? fam 'zero-shift-hoisted-gemv)
+                       (tile-solver-zshift-coal-factor #t d.staged-weights bm bk c.zero-shift-factor))
                       ((eq? fam 'coalesced-narrow-mma)    c.coalesced-narrow-factor)
                       (else 1.0)))
          ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD & wide scalar register GEMV

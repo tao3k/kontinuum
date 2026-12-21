@@ -43,7 +43,7 @@
              (g8k  (solve-tile-dispatch-plan prof 'gated-linear-unit 'q4_k 8 2112 2816 #t #t)))
         (check (tile-dispatch-plan-pso-name p4k) => "mg_qmm_zshift_q4_k_m4")
         (check (tile-dispatch-plan-pso-name p8k) => "mg_qmm_pk_v8_f32_q4_k_bk128")
-        (check (tile-dispatch-plan-pso-name g4k) => "mg_glu_zshift_q4_k_m4")
+        (check (tile-dispatch-plan-pso-name g4k) => "mg_glu_pk_v8_f32_q4_k")
         (check (tile-dispatch-plan-pso-name g8k) => "mg_glu_pk_v8_f32_q4_k")))
 
     (test-case "ZB-2: Q4_K M=2 emits zero-barrier sb2 AST while M=4 preserves cooperative sX[4][256] across all 5 backends"

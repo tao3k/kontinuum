@@ -49,6 +49,7 @@
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-effective-block-size
+  dflash-horizon-realized-demand
   dflash-adaptive-diffusion-block-size
   lmhead-shortlist-cert-admissible?
   dflash-shortlist-prewarm-admissible?
@@ -357,6 +358,14 @@
     (cond ((fx>= raw 16) 16)
           ((fx>= raw 8)   8)
           (else           4))))
+
+;; Pure Lean-bound Shannon Realized-Acceptance Horizon Demand (`SL-2`,
+;; `dflashHorizonRealizedDemand` in `ShannonAmxShortlistRealizedHorizonAndDualGluLaw.lean`):
+;; measures realized horizon demand strictly from accepted tokens `min(n-acc, prop-n)`
+;; rather than dark-slot-padded `max(n-acc, prop-n - 1)`, preventing `SQ-4` `B=8` quantum
+;; filling from pinning `bd=16` on waves with `n-acc <= 6` (zero tail information gain).
+(def (dflash-horizon-realized-demand (n-acc : :fixnum) (prop-n : :fixnum)) => :fixnum
+  (fxmax 0 (fxmin n-acc (fxmax 0 prop-n))))
 
 ;; Pure Lean-bound Above-Shannon Adaptive DFlash Block-Diffusion Horizon
 ;; (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean` Section 2):

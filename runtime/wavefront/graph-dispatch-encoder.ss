@@ -13,6 +13,7 @@
                  DefaultDispatchPolicy. dispatch-residency-tape-cache-evict?
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure fp-gdn-narrow-linear-admissible? fp-lmhead-row-offset)
+        (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy lmhead-shortlist-amx-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-gqa-vgrp-admissible?
                  wavefront-gqa-regshare-queries-per-tg
@@ -638,7 +639,12 @@
                 (lm-off (fp-lmhead-row-offset B)) (lmB (fx- B lm-off)) (x-off (fx* lm-off H 4)) (o-off (fx* lm-off 4))
                 (_nd    (when (fx> lm-off 0) (tape-patch-collector-mark-non-dyadic! col)))
                 (sl-buf (graph-tape-encoder-shortlist-buf-id enc)) (sl-len (graph-tape-encoder-shortlist-len enc))
-                (sl-pid (and (dispatch-policy-snapshot-enable-shortlist? ps) (>= sl-buf 0) (> sl-len 0) (<= sl-len V) (%pso enc 1 "mg_lmhead_shortlist")))
+                (sl-amx-pid (and (lmhead-shortlist-amx-admissible?
+                                   (dispatch-policy-snapshot-enable-shortlist? ps) sl-buf sl-len V tt H lmB)
+                                 (%pso enc 1 (if (fx= tt 14)
+                                               "mg_lmhead_shortlist_r1_pk_v8_f16_q6_k"
+                                               "mg_lmhead_shortlist_r1_pk_v8_f16_q4_0"))))
+                (sl-pid (and (not sl-amx-pid) (dispatch-policy-snapshot-enable-shortlist? ps) (>= sl-buf 0) (> sl-len 0) (<= sl-len V) (%pso enc 1 "mg_lmhead_shortlist")))
                 (red-bufs `((0 ,(%h-scratch b2)) (1 ,(%h-scratch b3)) (2 ,(%h-scratch b4) ,o-off) (3 ,(%h-scratch b5) ,o-off)))
                 (emit-red! (lambda (nb b1?)
                              (set! (graph-tape-encoder-last-lm-nb enc) nb)
@@ -651,6 +657,10 @@
                                 (and p (not (and (= tt 2) (>= lmB 3) (string-prefix? "mg_lmhead_spec_" (plan-name p)))) p))))
                 (lm-sp-p (and lm-sp (%pso enc 1 (plan-name lm-sp)))))
            (cond
+             (sl-amx-pid (let ((nb (%ceil-div sl-len 64)))
+                           (%emit-btg! enc col sl-amx-pid nb (%ceil-div lmB 8) 256
+                                       `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
+                                       `((5 ,sl-len) (6 ,H) (7 ,lmB) (8 ,f0) (9 ,nb)) 184 8) (emit-red! nb #f)))
              (sl-pid (let ((nb (%ceil-div sl-len 16)))
                        (%emit-btg! enc col sl-pid nb (%ceil-div lmB 4) 128
                                    `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0) ,x-off) (2 ,(%h-scratch sl-buf)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
