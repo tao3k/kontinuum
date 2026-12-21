@@ -41,7 +41,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence overram-consistent-be-cap-budget-mib overram-calm-burst-upper-cap)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         (only-in :tao3k/kontinuum/profiles/inference/chat-wave-convergence ChatWaveConvergenceSpec.) (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec) (only-in :tao3k/kontinuum/runtime/config/active-snapshot active-headroom-moe-burst-normal active-headroom-moe-burst-warn)
-        "device-program.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-hot-reload.ss")
+        "device-program.ss" "wavefront-residency-algebra.ss" "expert-slab-hot-reload.ss")
 
 (export
   (struct-out pre-wired-transient-staging)
@@ -56,7 +56,7 @@
   pre-wired-transient-stage-chunk! pre-wired-transient-mark-stage-submitted! pre-wired-transient-advise-next-layer! pre-wired-transient-collect-next-layer-advises!
   pre-wired-transient-snapshot-affinity pre-wired-transient-prewarm-affinity!
   pre-wired-transient-chunk-by-n pre-wired-transient-sort-freq-desc
-  pre-wired-transient-build-8args pre-wired-transient-pack-grouped-tiles! pre-wired-transient-pack-legacy-bks!
+  pre-wired-transient-build-8args pre-wired-transient-pack-grouped-tiles! pre-wired-transient-pack-batch-bks!
   pre-wired-transient-resolve-live-envelope pre-wired-transient-staging-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -857,7 +857,7 @@
           (lp (cdr gs) (fx+ gi 1) (cons nt nt-rev) (fx+ tot-t nt)))))))
 
 ;; Legacy unpacked `8slice_batch` fallback packer (used only if grouped PSOs unavailable).
-(def (pre-wired-transient-pack-legacy-bks!
+(def (pre-wired-transient-pack-batch-bks!
        (groups : :list) (ids-u32 : :u32vector) (tot-p : :fixnum) (E : :fixnum)
        (pstr-u32 : :fixnum) (gmap : :s32vector) (bks : :u32vector)) => :void
   (let glp ((gs groups) (gi 0))

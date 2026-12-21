@@ -13,8 +13,8 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/decoding/objects
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
-        :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
+        :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver)
 
 (export overram-shortlist-spine-bounded-kl-and-kv-regime-recal-pbt-test)

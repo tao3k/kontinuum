@@ -26,7 +26,7 @@
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
                  current-epistemic-collapse-think-oopp-spec)
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss"
+        (only-in "wavefront-residency-algebra.ss"
                  ect-moe-premount-target-fill-cap
                  ect-moe-inram-aware-premount-fill-cap
                  ect-moe-demand-backed-premount-reclaim-cap)

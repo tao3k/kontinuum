@@ -85,32 +85,40 @@
                 (if (> wj top1_w) ((set! top1_w wj) (set! top1_res is_r)))
                 (if (!= is_r (u 0))
                   ((+= res_k (u 1)) (+= res_w wj) (set! res_mask (bit-or res_mask (shl (u 1) j))))))))
-           ;; Row-0 Multi-Expert Recurrent GDN Sanctity (`splitIndRowAdmitOk`):
-           ;; Committed Row 0 (`b == 0`) strictly enforces `k_admit = k_min` (`>= 2`),
-           ;; banning single-expert `k_admit = 1` (`2.0x` renormalization) recurrent GDN
-           ;; drift while preserving BOTH multi-expert (`res_k >= k_min`) Shannon mass
-           ;; admission paths (`bkl_mass` >= 60% mass, or `top1_res` + >= 2 experts).
-           (decl uint fl_admit (?: (>= fl (u 52429)) fl (?: (>= fl (u 42598)) (?: (== b (u 0)) (u 39322) (shr fl (int 1))) (?: (== b (u 0)) (u 32768) (shr fl (int 1))))))
+           ;; Stage A Shannon Entropy-Driven Zero-Halt Admission vs Decoupled Resident-Mass Keep
+           ;; (`ShannonEntropySplitIndResidencyLaw.lean`):
+           ;;   - Admission (`ok`): Row 0 enforces `res_k >= k_min >= 2` (ZERO single-expert GDN drift!)
+           ;;     and admits calm layers (`19661 <= fl < 39322`) without halting the 40-layer GPU CB.
+           ;;   - Execution (`fl_keep = max(fl, 39322)`, `k_keep_r0 = max(k_min, 3)`): retains 100% of
+           ;;     resident Tier-1 experts whenever `res_w < fl_keep` (`0` resident mass discarded!).
+           (decl uint fl_admit (?: (>= fl (u 52429)) fl
+                                   (?: (>= fl (u 42598)) (?: (== b (u 0)) (u 39322) (shr fl (int 1)))
+                                       (?: (>= fl (u 39322)) (?: (== b (u 0)) (u 32768) (shr fl (int 1)))
+                                           (?: (== b (u 0)) (u 16384) fl)))))
            (decl uint k_admit  (?: (== b (u 0)) k_min (?: (>= fl (u 52429)) k_min (u 1))))
            (decl uint t1_ok    (?: (== b (u 0)) top1_res (u 1)))
-           (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_min) (> tot_w (f 0.0))
+           (decl uint bkl_mass (?: (and (< fl (u 42598)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))
                                         (>= (* res_w (f 65536.0)) (* tot_w (call float fl)))) (u 1) (u 0)))
-           (decl uint ok (?: (or (!= bkl_mass (u 0))
+           ;; Stage C `C4` (`splitIndSpecRowZeroHaltAdmit`): under `BoundedKl` (`fl < 52429`),
+           ;; speculative verification rows (`b > 0`) with at least 1 resident Tier-1 expert
+           ;; (`res_k >= 1`) NEVER halt the 40-layer 1-CB (executing 100% of resident mass);
+           ;; Row 0 (`b == 0`), `res_k == 0`, & `ZeroUlpExact`/`ArgmaxInvariant` stay strictly gated.
+           (decl uint ok (?: (or (and (> b (u 0)) (< fl (u 52429)) (>= res_k (u 1)))
+                                 (!= bkl_mass (u 0))
                                  (and (!= t1_ok (u 0)) (>= res_k k_admit) (> res_k (u 0)) (> tot_w (f 0.0))
                                       (>= (* res_w (f 65536.0)) (* tot_w (call float fl_admit)))))
                              (u 1) (u 0)))
            (if (== ok (u 0))
              ((set! (ref miss_flag (u 0)) (+ layer_idx (u 1)))
               (return)))
-           (decl uint res_meets_fl (?: (>= (* res_w (f 65536.0)) (* tot_w (call float fl))) (u 1) (u 0)))
-           (decl uint k_spec_min   (?: (and (!= res_meets_fl (u 0)) (>= fl (u 39322)))
-                                       (?: (> k_min (u 1)) (- k_min (u 1)) (u 1))
+           (decl uint fl_keep      (?: (> fl (u 39322)) fl (u 39322)))
+           (decl uint k_keep_r0    (?: (> k_min (u 3)) k_min (u 3)))
+           (decl uint res_meets_fl (?: (>= (* res_w (f 65536.0)) (* tot_w (call float fl_keep))) (u 1) (u 0)))
+           (decl uint k_spec_min   (?: (!= res_meets_fl (u 0))
+                                       (?: (> k_keep_r0 (u 1)) (- k_keep_r0 (u 1)) (u 1))
                                        k_admit))
-           (decl uint k_tgt        (?: (== b (u 0)) k_min (?: (> k_spec_min k_admit) k_spec_min k_admit)))
-           (decl uint fl_spec_min  (?: (and (!= res_meets_fl (u 0)) (>= fl (u 39322)))
-                                       (?: (> fl_admit (u 39322)) fl_admit (u 39322))
-                                       fl_admit))
-           (decl uint fl_tgt       (?: (== b (u 0)) (?: (!= res_meets_fl (u 0)) fl fl_admit) fl_spec_min))
+           (decl uint k_tgt        (?: (== b (u 0)) k_keep_r0 (?: (> k_spec_min k_admit) k_spec_min k_admit)))
+           (decl uint fl_tgt       (?: (== b (u 0)) fl_keep (?: (!= res_meets_fl (u 0)) fl_keep fl_admit)))
            (decl uint keep_mask res_mask) (decl float keep_w res_w)
            (if (and (>= res_k k_tgt) (>= (* res_w (f 65536.0)) (* tot_w (call float fl_tgt))))
              ((set! keep_mask (u 0)) (set! keep_w (f 0.0)) (decl uint keep_k (u 0))

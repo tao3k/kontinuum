@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
 ;;;
 ;;; Sibling Fail-Closed Fast-Path Integrity Verifier (`AR-10`, `FI-1..FI-4`) &
 ;;; Over-RAM SSD-I/O Roofline Prefill Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
@@ -22,7 +22,7 @@
                  host-console-error-port)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  bounded-kl-effective-k-min)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  WavefrontFastPathOverRamPolicy.
                  current-wavefront-strict-fastpath?
                  wavefront-fastpath-contract-verdict
@@ -287,35 +287,19 @@
                     (when (and (fx< e e2s-len) (fx>= (s32vector-ref e2s-s32 e) 0))
                       (set! sp-kn (fx+ sp-kn 1))
                       (set! sp-ksum (fl+ sp-ksum w))))))
-              ;; Protect Top-1 (`top1Dropped == 0`) unconditionally if cold
-              (when (and (fx>= t1-e 0)
+              ;; Stage C `C5` (`shortlistClosedSetColdBudget`): on closed-set shortlist waves
+              ;; (`H <= 1.5 bits`), only admit Top-1 cold expert on `sp-r` if `sp-kn == 0`
+              ;; (zero-coverage infinite distortion); already-covered spine rows pay 0 SSD I/O!
+              (when (and (fx= sp-kn 0)
+                         (fx>= t1-e 0)
                          (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
                          (fx= (u8vector-ref admit t1-e) 0))
                 (u8vector-set! admit t1-e 1)
                 (set! sp-used (fx+ sp-used 1))
                 (set! sp-kn (fx+ sp-kn 1))
-                (set! sp-ksum (fl+ sp-ksum t1-w)))
-              ;; Greedily admit heaviest remaining cold experts on `sp-r` ONLY until `BoundedKl` is met
-              (let sp-lp ()
-                (when (and (fl> sp-tot 0.0)
-                           (fx< sp-used stage-cap)
-                           (overram-prefill-bulk-row-has-deficit? sp-kn k-min sp-ksum sp-tot floor-q16))
-                  (let ((be -1) (bw 0.0))
-                    (do ((k 0 (fx+ k 1))) ((fx>= k K))
-                      (let ((e (u32vector-ref ids-u32 (fx+ sbase k)))
-                            (w (f32vector-ref ws-f32 (fx+ sbase k))))
-                        (when (and (fx>= e 0) (fx< e E) (flfinite? w) (fl> w bw)
-                                   (or (fx>= e e2s-len) (fx< (s32vector-ref e2s-s32 e) 0))
-                                   (fx= (u8vector-ref admit e) 0))
-                          (set! bw w) (set! be e))))
-                    (when (fx>= be 0)
-                      (u8vector-set! admit be 1)
-                      (set! sp-used (fx+ sp-used 1))
-                      (set! sp-kn (fx+ sp-kn 1))
-                      (set! sp-ksum (fl+ sp-ksum bw))
-                      (sp-lp))))))))
+                (set! sp-ksum (fl+ sp-ksum t1-w))))))
         (let ((ccap (if shortlist-spine-bounded-kl?
-                      (overram-shortlist-cold-cap base-ccap stage-cap B k-min sp-used)
+                      (fxmin 1 (fxmax 0 stage-cap))
                       base-ccap)))
         ;; 2. `OS-1` Shannon Demand-Only Cold Mass Accumulation:
         ;;    Skip bulk rows already covered by Tier-1 hot + spine-admitted experts above
@@ -366,18 +350,21 @@
                 (set! sp-used (fx+ sp-used 1))
                 (zlp)))))
         ;; 3. Greedily admit remaining `(ccap - sp-used)` partial-deficit cold experts (`nw = 1` bound!).
-        (let ((rem (fxmax 0 (fx- ccap sp-used))))
-          (let glp ((picked 0))
-            (when (fx< picked rem)
-              (let ((be -1) (bw 0.0))
-                (do ((e 0 (fx+ e 1))) ((fx>= e E))
-                  (when (fx= (u8vector-ref admit e) 0)
-                    (let ((m (f32vector-ref cmass e)))
-                      (when (fl> m bw) (set! bw m) (set! be e)))))
-                (when (fx>= be 0)
-                  (u8vector-set! admit be 1)
-                  (set! sp-used (fx+ sp-used 1))
-                  (glp (fx+ picked 1)))))))
+        ;;    Stage C `C5`: closed-set shortlist waves (`shortlist-spine-bounded-kl? = #t`) pay `0`
+        ;;    partial-deficit SSD reads (zero-coverage `zlp` already handled above!).
+        (unless shortlist-spine-bounded-kl?
+          (let ((rem (fxmax 0 (fx- ccap sp-used))))
+            (let glp ((picked 0))
+              (when (fx< picked rem)
+                (let ((be -1) (bw 0.0))
+                  (do ((e 0 (fx+ e 1))) ((fx>= e E))
+                    (when (fx= (u8vector-ref admit e) 0)
+                      (let ((m (f32vector-ref cmass e)))
+                        (when (fl> m bw) (set! bw m) (set! be e)))))
+                  (when (fx>= be 0)
+                    (u8vector-set! admit be 1)
+                    (set! sp-used (fx+ sp-used 1))
+                    (glp (fx+ picked 1))))))))
         ;; 4. Prune non-admitted cold experts on bulk rows (and `sp-r` under `SMH-4a`
         ;;    shortlist `BoundedKl`) & renormalize kept mass to exact `tot`.
         (do ((b 0 (fx+ b 1))) ((fx>= b B))

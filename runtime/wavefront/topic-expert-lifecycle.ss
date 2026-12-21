@@ -28,7 +28,7 @@
                  coerce-information-certificate cert-strictness-rank)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-premount-ascent-reclaim-ok?)
+        (only-in "wavefront-residency-algebra.ss" ect-moe-premount-ascent-reclaim-ok?)
         "expert-overlay-loader.ss"
         "expert-residency-handoff.ss"
         "topic-sediment-store.ss"

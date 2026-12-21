@@ -8,8 +8,8 @@
 (import :std/test
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/graph-pipeline-objects
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
-        :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath)
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
+        :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor)
 
 (export fastpath-integrity-and-overram-roofline-pbt-test)
 

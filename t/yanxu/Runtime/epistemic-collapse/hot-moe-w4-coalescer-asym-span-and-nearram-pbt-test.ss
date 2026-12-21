@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
-        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath)
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra)
 
 (export hot-moe-w4-coalescer-asym-span-and-nearram-pbt-test)
 

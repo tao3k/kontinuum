@@ -34,7 +34,7 @@
                  actor-exec-actor-yield!)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         "device-program.ss"
-        "epistemic-collapse-moe-fastpath.ss"
+        "wavefront-residency-algebra.ss"
         "pre-wired-transient-staging.ss"
         "expert-slab-split-ind.ss"
         (only-in "layer-residency-pipeline.ss"
@@ -549,7 +549,7 @@
          (ng4     (length g4s))
          (ng8     (length g8s))
          (all-gs  (append g4s g8s)))
-    (pre-wired-transient-pack-legacy-bks! all-gs ids-u32 tot-p E pstr-u32 gmap bks)
+    (pre-wired-transient-pack-batch-bks! all-gs ids-u32 tot-p E pstr-u32 gmap bks)
     (when (fx> (fx+ ng4 ng8) 0)
       (gpu-prog-write-u32! prog bk-id 0 bks (fx* (fx+ ng4 ng8) pstr-u32)))
     (let lp4 ((gs g4s) (gi 0))
@@ -659,14 +659,14 @@
     (expert-slab-split-ind-sync-bind! (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)) prog li slot eid gwid uwid dwid))
   (void))
 
-(def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq live-hot sub! . fns)
+(def (pre-wired-split-try-ind! stg-up prog enc lvec B os oe pos0 lm? akb rfq live-hot live-h-mbits sub! . fns)
   (and (pre-wired-split-up-staging? stg-up)
        (apply expert-slab-split-ind-try-submit!
               (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging))
-              prog enc lvec B os oe pos0 lm? akb rfq live-hot sub! fns)))
+              prog enc lvec B os oe pos0 lm? akb rfq live-hot live-h-mbits sub! fns)))
 
-(def (pre-wired-split-try-ind-b1! stg-up prog enc lvec os oe pos0 lm? akb rfq live-hot sub! . fns)
-  (apply pre-wired-split-try-ind! stg-up prog enc lvec 1 os oe pos0 lm? akb rfq live-hot sub! fns))
+(def (pre-wired-split-try-ind-b1! stg-up prog enc lvec os oe pos0 lm? akb rfq live-hot live-h-mbits sub! . fns)
+  (apply pre-wired-split-try-ind! stg-up prog enc lvec 1 os oe pos0 lm? akb rfq live-hot live-h-mbits sub! fns))
 
 (def (pre-wired-split-ind-batch-ready? stg-up) => :boolean
   (and (pre-wired-split-up-staging? stg-up)

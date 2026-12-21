@@ -18,7 +18,7 @@
                  slab-slot-owner-sync-keep?)
         (only-in :tao3k/kontinuum/std/lease/online-expert-residency-convergence batched-layer-expert-key)
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss"
+        (only-in "wavefront-residency-algebra.ss"
                  ect-moe-rebalance-single-cb-floor-cap
                  ect-moe-reconcile-sync-bind-cap)
         "pre-wired-transient-staging.ss"

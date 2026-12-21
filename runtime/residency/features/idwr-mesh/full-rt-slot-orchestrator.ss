@@ -71,7 +71,7 @@
                  layer-prefetch-actor layer-prefetch-actor? layer-prefetch-actor-publish!)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-dflash-asymmetric-floor-rank)
-        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
                  ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap
                  ect-moe-premount-deficit-slots)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader

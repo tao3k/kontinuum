@@ -10,7 +10,7 @@
 (import :std/test
         :tao3k/kontinuum/runtime/epistemic-collapse/dflash-tree-builder
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath)
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra)
 
 (export above-shannon-frechet-horizon-mtp-coherence-and-freeride-pbt-test)
 

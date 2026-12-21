@@ -28,14 +28,14 @@
                  host-memory-telemetry-kernel-pressure-level host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy shannon-adaptive-gg-batch-cap)
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence split-ind-row-floor-q16 split-ind-subrange-is-prefill?)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
                  wavefront-fisher-layer-caps
                  overram-fused-spine-compact-admissible?
                  overram-fused-shortlist-spine-bounded-kl-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
-        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss" "layer-residency-pipeline.ss"
+        "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "residency-stratum-governor.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
         (only-in "expert-slab-coalesced-ind.ss" expert-slab-coal-ind-state expert-slab-coal-ind-state? expert-slab-coal-ind-state-ready?)
         (only-in "per-expert-sliced-driver.ss" +lazy-expert-wid-base+ current-per-expert-sliced-moe-mode current-per-expert-sliced-cap-per-layer gguf-header-requests-per-expert-sliced? gguf-store-supports-per-expert-sliced?))
@@ -382,7 +382,14 @@
                        (let ((k-min (if pf? (bounded-kl-effective-k-min K fl-eff) (ect-moe-shannon-k-min K fl-eff))))
                          (cond
                            ((and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx)) pf? (fx>= B 4))
-                            (pre-wired-overram-prefill-compact! (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) liveh sc fl-eff (if pf? (fx- B 1) 0) (pre-wired-transient-staging-evict-cold-mmap? stg)))
+                            (let ((sl-pf? (and (fx>= (graph-tape-encoder-shortlist-buf-id enc) 0)
+                                               (fx> (graph-tape-encoder-shortlist-len enc) 0))))
+                              (pre-wired-overram-prefill-compact!
+                                (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32
+                                (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
+                                liveh sc fl-eff (if pf? (fx- B 1) 0)
+                                (pre-wired-transient-staging-evict-cold-mmap? stg)
+                                sl-pf?)))
                            ((ect-moe-prefill-union-compact-ok? pf? B fl-eff cap liveh E)
                             (live-prefill-residency-union-compact! B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) sc (active-headroom-prefill-cold-union-cap) fl-eff k-min (if pf? (fx- B 1) 0)))
                            (else
@@ -542,7 +549,7 @@
                                   mnd))
                               (let ((mnd (fx* 2 ng))
                                     (tape (%ensure-work-tape! drv (fx+ (fx* 2 ng) tail-nd))))
-                                (pre-wired-transient-pack-legacy-bks! groups ids-u32 tot-p E pstr-u32 gmap bks)
+                                (pre-wired-transient-pack-batch-bks! groups ids-u32 tot-p E pstr-u32 gmap bks)
                                 (when (fx> ng 0) (gpu-prog-write-u32! prog bk-id 0 bks (fx* ng pstr-u32)))
                                 (let elp ((gs groups) (gi 0))
                                   (when (pair? gs)
@@ -602,7 +609,7 @@
                                   (pre-wired-transient-try-ind! stg prog enc pool lays lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-cert-alpha-q16 drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind pre-wired-slab-layer-gu-path pre-wired-slab-layer-gu-base-off pre-wired-slab-layer-gu-stride pre-wired-slab-layer-dn-path pre-wired-slab-layer-dn-base-off pre-wired-slab-layer-dn-stride))
                              (and (fx>= B 1) (fx<= B 8)
-                                  (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) sub!
+                                  (pre-wired-split-try-ind! (pre-wired-expert-slab-driver-split-up drv) prog enc lvec B op-start op-end pos0 (not (fx= run-lmhead 0)) akb (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) (pre-wired-transient-layer-live-hot stg 0) (pre-wired-expert-slab-driver-live-entropy-mbits drv) sub!
                                     pre-wired-slab-layer-layer-idx pre-wired-slab-layer-moe-gu-op pre-wired-slab-layer-merge-lo pre-wired-slab-layer-b-hm pre-wired-slab-layer-b-top-ids pre-wired-slab-layer-b-top-w pre-wired-slab-layer-b-moe-act pre-wired-slab-layer-b-ym pre-wired-slab-layer-H pre-wired-slab-layer-ff-e pre-wired-slab-layer-n-experts pre-wired-slab-layer-top-k pre-wired-slab-layer-act-kind)))))
             (if (and (fixnum? ind-tk) (fx>= ind-tk 0)) (begin (if (fx= B 1) (set! (pre-wired-expert-slab-driver-b1-waves drv) (fx+ (pre-wired-expert-slab-driver-b1-waves drv) 1)) (set! (pre-wired-expert-slab-driver-batch-waves drv) (fx+ (pre-wired-expert-slab-driver-batch-waves drv) 1))) ind-tk) (%pool-submit-exact-range! drv enc lvec op-start op-end B pos0 run-lmhead akb))))))))
 

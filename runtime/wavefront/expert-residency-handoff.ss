@@ -30,7 +30,7 @@
                  host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         "device-program.ss"
-        "epistemic-collapse-moe-fastpath.ss"
+        "wavefront-residency-algebra.ss"
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-overlay-loader.ss"

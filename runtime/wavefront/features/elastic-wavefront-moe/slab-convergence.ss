@@ -10,7 +10,8 @@
 ;;; (`GdnSingleCbRecurrentExactness.lean`), and the composable `SlabConvergencePolicy.`
 ;;; POO prototype delegating generic convergence math to `std/algorithms/wave-residency-convergence`.
 
-(import (only-in :clan/poo/object .def .@ force-object)
+(import (only-in :clan/poo/object .def .@ .call force-object)
+        (only-in :tao3k/kontinuum/std/contracts/objects RateDistortionContractMixin.)
         :tao3k/kontinuum/std/algorithms/wave-residency-convergence
         (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
                  wave-gov-is-prefill-wave?)
@@ -54,6 +55,8 @@
   overram-calm-burst-upper-cap
   split-ind-next-consec-clean
   split-ind-wave-end-cooldown
+  split-ind-oopp-sb-cache-admissible?
+  split-ind-batch-cold-compile-observed?
   SlabConvergenceContract
   SlabConvergencePolicy.
   ChatWaveConvergenceContract
@@ -276,12 +279,30 @@
 (def (split-ind-wave-end-cooldown (hits-n : :fixnum) (raw-cd : :fixnum)) => :fixnum
   (if (fx> hits-n 0) 0 (fxmax 0 raw-cd)))
 
+;; Pure Lean-bound OOPP-Compacted Split-Ind Superblock Tape Cache Admission (`A3`):
+;; caches full-model OOPP superblocks (`s == 0`, `m > 0`, `e == m - 1`, `ext-nd <= 16`)
+;; while keeping partial Mode-B superblocks fail-closed uncached (`0` misaligned KV!).
+(def (split-ind-oopp-sb-cache-admissible?
+       (comp? : :boolean) (s : :fixnum) (e : :fixnum) (m : :fixnum) (ext-nd : :fixnum)) => :boolean
+  (and (fx<= ext-nd 16)
+       (or (not comp?)
+           (and (fx= s 0) (fx> m 0) (fx= e (fx- m 1))))))
+
+;; Pure Lean-bound Split-Ind Batch Cold-Compile Observation (`A3`):
+;; exempts genuine one-time `B > 1` cold compiles while strictly charging warm waves.
+(def (split-ind-batch-cold-compile-observed?
+       (batch : :fixnum) (ok-g? : :boolean) (cached-insert? : :boolean)
+       (enc-cm0 : :fixnum) (enc-cm1 : :fixnum)) => :boolean
+  (and (fx> batch 1)
+       ok-g?
+       (or cached-insert? (fx> enc-cm1 enc-cm0))))
+
 (def SlabConvergenceContract ChatWaveConvergenceContract)
 
 (def SlabConvergenceDefaultJson
   (json-proto SlabConvergenceContract "./specs/slab-convergence-default.json"))
 
-(.def (SlabConvergencePolicy. self [SlabConvergenceDefaultJson])
+(.def (SlabConvergencePolicy. self [SlabConvergenceDefaultJson RateDistortionContractMixin.])
   feature-name: 'elastic-wavefront-moe/slab-convergence
   .slab-bridge-coupling-admissible?:
     (lambda (cap E rk)
@@ -304,7 +325,10 @@
         closed? has-rec? split-ok? gated-ok? has-ckpt? B cap E K live-hot cd))
   .prefill-row-renorm-safe?: slab-prefill-row-renorm-safe?
   .mode-a-checkpointed-resume-admissible?: slab-mode-a-checkpointed-resume-admissible?
+  .oopp-sb-cache-admissible?: split-ind-oopp-sb-cache-admissible?
+  .batch-cold-compile-observed?: split-ind-batch-cold-compile-observed?
   .to-json: (lambda () (proto->json-hash SlabConvergenceContract self)))
 
 (force-object SlabConvergencePolicy.)
 (validate-chat-wave-convergence-spec! SlabConvergencePolicy.)
+(.call SlabConvergencePolicy. assert-rate-distortion-contract!)

@@ -36,8 +36,8 @@
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/slab-convergence-default.json")))
         (gxc: "features/elastic-wavefront-moe/grouped-gemm-policy"
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/grouped-gemm-prefill-default.json")))
-        (gxc: "features/elastic-wavefront-moe/fastpath-and-overram-policy"
-              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json")))
+        (gxc: "features/elastic-wavefront-moe/residency-stratum-policy"
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/residency-stratum-default.json")))
         (gxc: "features/elastic-wavefront-moe/inram-strided-policy"
               (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-roofline-default.json")))
         "features/epistemic-wave-governor/types"
@@ -92,7 +92,7 @@
         "certified-mimo-splitk-plan"
         "certified-super32-driver"
         "exact-lmhead-pruner"
-        "epistemic-collapse-moe-fastpath"
+        "wavefront-residency-algebra"
         "expert-slab-coalesced-ind"
         "expert-slab-hot-reload"
         "holographic-moe-corouter"
@@ -114,7 +114,7 @@
         "pre-wired-split-moe-ops"
         "pre-wired-grouped-gemm-dispatch"
         "pre-wired-inram-strided"
-        "pre-wired-overram-and-fastpath"
+        "residency-stratum-governor"
         "layer-residency-pipeline"
         "pre-wired-expert-slab-driver"
         "entropy-certificate-bridge"

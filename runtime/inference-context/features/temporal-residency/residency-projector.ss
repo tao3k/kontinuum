@@ -29,7 +29,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-causal-cut
         :tao3k/kontinuum/reasoning/temporal-causality/epistemic-memory-belief-revision
         :tao3k/kontinuum/runtime/wavefront/device-program
-        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
                  ect-moe-rebalance-cooldown-ok?
                  ect-moe-default-refine-ok?)
         :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver

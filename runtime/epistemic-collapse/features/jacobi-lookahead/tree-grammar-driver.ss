@@ -17,7 +17,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
 
 (import :std/interface
-        (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/object .def .@ .call)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/std/contracts/objects
         (prefix-in :tao3k/kontinuum/std/decoding/objects dec.)
@@ -50,7 +50,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
                  pre-wired-transient-staging?
                  pre-wired-transient-layer-live-hot)
-        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-cold-probe-batch-cap)
+        (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
         (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
@@ -1304,15 +1304,21 @@
                                                              (values hn hbr 0 'dflash))
                                                            (values en0 dbr 0 'dflash))))))))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d #t))
-                                   (let* ((pdrv-m  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
-                                          (over-m? (and (pre-wired-expert-slab-driver? pdrv-m)
-                                                        (not (pre-wired-expert-slab-driver-inram-strided? pdrv-m))))
-                                          (spl-m?  (and (pre-wired-expert-slab-driver? pdrv-m)
-                                                        (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv-m)))
+                                   ;; Stage C (`MultiSourceWavefrontCollapseLaw.lean` `C1`..`C3`):
+                                   ;; Unify Neural MTP with Zero-GPU `StreamingAstDrafter`, `Episode-Cache`,
+                                   ;; `Suffix/Trace-JIT`, and `Frontier-Cache` inside ONE `B <= 8` `Split-Ind` 1-CB wave!
+                                   (let* ((pdrv-m     (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+                                          (over-m?    (and (pre-wired-expert-slab-driver? pdrv-m)
+                                                           (not (pre-wired-expert-slab-driver-inram-strided? pdrv-m))))
+                                          (spl-m?     (and (pre-wired-expert-slab-driver? pdrv-m)
+                                                           (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv-m)))
+                                          (hw-zb-cap  (if has-r? +jacobi-gdn-zero-blit-cap+ +jacobi-pure-attn-tree-cap+))
+                                          (verify-cap (.call RateDistortionContractMixin. wavefront-verify-width-cap
+                                                             has-r? spl-m? (not over-m?) room hw-zb-cap))
                                           ;; `SG-5`/`SG-8` -> `MTP` unification: zero-GPU deterministic soft-shadow
                                           ;; grammar forced span (`bn >= 4`, linear chain `<= 8`) bypasses `blk.40` completely!
-                                          (soft-gk (if (and s.grammar-opt (not s.grammar-hard-r1?) (fx> room 3))
-                                                     (let ((glim (fxmin 7 (fx- room 1))))
+                                          (soft-gk (if (and s.grammar-opt (not s.grammar-hard-r1?) (fx> verify-cap 3))
+                                                     (let ((glim (fxmin 7 (fx- verify-cap 1))))
                                                        (fxmax 0 (fxmin glim
                                                                        (:- (if (lr-structural-oracle? s.grammar-raw-opt)
                                                                              (lr-structural-oracle-probe-soft-forced-span!
@@ -1321,25 +1327,76 @@
                                                                              (StructuralGrammarOracleIface-probe-forced-span!
                                                                                s.grammar-opt cur-tok s.r1-probe-buf glim))
                                                                            :fixnum))))
-                                                     0)))
-                                     (if (fx>= soft-gk 3)
-                                       (let ((gn (fx+ soft-gk 1)))
-                                         (s32vector-set! s.v-toks-buf 0 cur-tok)
-                                         (s32vector-set! s.v-pars-buf 0 -1)
-                                         (do ((i 0 (fx+ i 1))) ((fx>= i soft-gk))
-                                           (s32vector-set! s.v-toks-buf (fx+ i 1) (s32vector-ref s.r1-probe-buf i))
-                                           (s32vector-set! s.v-pars-buf (fx+ i 1) i))
-                                         (values gn 0 gn 'other))
-                                       (begin
-                                         (set! mtp-admitted? #t)
-                                         (let* ((tm-d0  (%now-us))
-                                                (hw-cap (if (and has-m? has-r? over-m? spl-m?)
-                                                          (fxmin 4 room)
-                                                          (mtp-overram-verify-cap has-m? has-r? over-m? room)))
-                                                (mcap   (jacobi-device-mtp-adaptive-width d hw-cap 3)))
-                                           (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf mcap has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
-                                             (set! mtp-draft-us (flmax 0.0 (fl- (%now-us) tm-d0)))
-                                             (values vn br gn 'mtp)))))))
+                                                     0))
+                                          (ast-aux (if (and s.streaming-ast-opt (fx> verify-cap 2))
+                                                     (let-values (((atv apv an aml)
+                                                                   (streaming-ast-drafter-propose! s.streaming-ast-opt cur-tok verify-cap)))
+                                                       (and (fx> an 1)
+                                                            (fx>= aml 3)
+                                                            (make-collapse-aux-branch 'streaming-ast atv apv an 0 aml #f)))
+                                                     #f))
+                                          (mtp-aux-branches
+                                            (append (if ast-aux (list ast-aux) '())
+                                                    (if ec-aux (list ec-aux) '())
+                                                    (if fed-aux (list fed-aux) '())
+                                                    pf-branches)))
+                                     (cond
+                                       ((fx>= soft-gk 3)
+                                        (let ((gn (fx+ soft-gk 1)))
+                                          (s32vector-set! s.v-toks-buf 0 cur-tok)
+                                          (s32vector-set! s.v-pars-buf 0 -1)
+                                          (do ((i 0 (fx+ i 1))) ((fx>= i soft-gk))
+                                            (s32vector-set! s.v-toks-buf (fx+ i 1) (s32vector-ref s.r1-probe-buf i))
+                                            (s32vector-set! s.v-pars-buf (fx+ i 1) i))
+                                          (values gn 0 gn 'other)))
+                                       ;; Zero-GPU high-confidence Streaming-AST preemption (`>= 5` tokens, 0 `blk.40` draft cost!)
+                                       ((and ast-aux (fx>= (collapse-aux-branch-len ast-aux) 5))
+                                        (let ((an (fxmin verify-cap (collapse-aux-branch-len ast-aux))))
+                                          (do ((i 0 (fx+ i 1))) ((fx>= i an))
+                                            (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ast-aux) i))
+                                            (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ast-aux) i)))
+                                          (values an 0 an 'other)))
+                                       (else
+                                        (set! mtp-admitted? #t)
+                                        (let* ((tm-d0    (%now-us))
+                                               (draft-hw (if (and has-m? has-r? over-m? spl-m?)
+                                                           (fxmin 4 verify-cap)
+                                                           (mtp-overram-verify-cap has-m? has-r? over-m? verify-cap)))
+                                               (mcap     (jacobi-device-mtp-adaptive-width d draft-hw 3)))
+                                          (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf mcap has-r? (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt) slot (fxmax 1 budget))))
+                                            (set! mtp-draft-us (flmax 0.0 (fl- (%now-us) tm-d0)))
+                                            ;; `C2`: Zero-GPU Streaming-AST Spine-Tip Tail-Extension (`0` extra MTP draft calls!)
+                                            (let ((en0
+                                                    (if (and s.streaming-ast-opt (fx>= vn 2) (fx< vn verify-cap))
+                                                      (let-values (((tip-i tip-prev tip-tok)
+                                                                    (dflash-find-primary-spine-tip s.v-toks-buf s.v-pars-buf vn)))
+                                                        (if (fx>= tip-i 1)
+                                                          (let-values (((etv elen _eml _inc?)
+                                                                        (streaming-ast-drafter-propose-from-pair!
+                                                                          s.streaming-ast-opt tip-prev tip-tok (fx- verify-cap vn))))
+                                                            (let ((add-n (if (s32vector? etv)
+                                                                           (.call RateDistortionContractMixin. wavefront-spine-tail-extend-count
+                                                                                  vn elen verify-cap)
+                                                                           0)))
+                                                              (when (fx> add-n 0)
+                                                                (let lp-ext ((i 0) (par tip-i))
+                                                                  (when (fx< i add-n)
+                                                                    (let ((dst (fx+ vn i)))
+                                                                      (s32vector-set! s.v-toks-buf dst (s32vector-ref etv i))
+                                                                      (s32vector-set! s.v-pars-buf dst par)
+                                                                      (lp-ext (fx+ i 1) dst)))))
+                                                              (fx+ vn add-n)))
+                                                          vn))
+                                                      vn)))
+                                              ;; `C3`: Zero-GPU Disjoint Multi-Source Aux Grafting into spare slots `< verify-cap`!
+                                              (if (and (pair? mtp-aux-branches)
+                                                       (fx> (.call RateDistortionContractMixin. wavefront-aux-graft-budget en0 verify-cap) 0))
+                                                (let-values (((hn hbr _gn)
+                                                              (collapse-frontier-graft-multi-aux!
+                                                                s.frontier-cache s.v-toks-buf s.v-pars-buf
+                                                                en0 br mtp-aux-branches verify-cap)))
+                                                  (values hn hbr gn 'mtp))
+                                                (values en0 br gn 'mtp)))))))))
                                   (turn-0? (values 1 0 0 'none))
                                   ((and s.grammar-opt (not s.grammar-hard-r1?))
                                    (let-values (((vn br gn) (jacobi-build-multibranch-tree-v! s.mb-pool s.prev2-tok s.prev1-tok cur-tok s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r? s.grammar-opt #f budget)))
@@ -1458,10 +1515,13 @@
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else
                      (pb-session-flush! s)
-                     (let* ((eff-cap (cond
+                     (let* ((pdrv-c  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+                            (spl-c?  (and (pre-wired-expert-slab-driver? pdrv-c)
+                                          (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv-c)))
+                            (eff-cap (cond
                                        (tj-hit? (trace-jit-bridge-effective-wave-cap s.trace-jit-opt has-r? has-m? hot? room))
                                        ((eq? draft-src 'dflash) (dflash-aligned-verify-cap wave-cap v-n df-hw room))
-                                       ((and has-m? (not hot?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
+                                       ((and has-m? (not hot?) (not spl-c?) (eq? draft-src 'other)) (fxmin 4 wave-cap))
                                        (else wave-cap)))
                             (eff-vn  (fxmin v-n eff-cap))
                             (pos0-v  (if prog (gpu-prog-pos prog) 0))

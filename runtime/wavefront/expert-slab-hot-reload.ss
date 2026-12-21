@@ -48,7 +48,7 @@
                  headroom-overclock-desc-hot-experts-mib
                  headroom-overclock-desc-lookahead-ring-mib)
         "device-program.ss" "unified-wave-compiler.ss"
-        "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "expert-slab-coalesced-ind.ss")
+        "graph-dispatch-encoder.ss" "wavefront-residency-algebra.ss" "expert-slab-coalesced-ind.ss")
 
 (export
   current-single-cb-superblock-layers ExpertSlabHotReloadPolicy.

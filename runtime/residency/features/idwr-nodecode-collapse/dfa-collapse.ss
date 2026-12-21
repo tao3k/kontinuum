@@ -60,6 +60,7 @@
                  grouped-shortlist-fused-batch-cap
                  grouped-shortlist-field-regime-cap
                  multi-field-grouped-wave-admissible?
+                 recur-multi-field-replay-action
                  open-span-opening-quote-retained?
                  structural-phase-cert-rank
                  open-span-merged-tail-admissible?
@@ -75,11 +76,14 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  +default-lean-batch-cap+ gpu-prog-batch-cap
                  gpu-prog-op-count gpu-prog-pos gpu-prog-set-pos! gpu-prog-read-op
+                 gpu-prog-oopp-compacted?
                  gpu-prog-ensure-batch-capacity!
                  gpu-prog-alloc-raw-buf! gpu-prog-free-buf!
                  gpu-prog-write-u32! gpu-prog-read-f32! gpu-prog-wait-ticket!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
-                 gpu-prog-begin-wave! gpu-prog-end-wave!)
+                 gpu-prog-begin-wave! gpu-prog-end-wave!
+                 gpu-prog-recur-snapshot! gpu-prog-recur-restore!
+                 gpu-prog-recur-restore-and-replay!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator make-metal-tape-encoder)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
                  graph-tape-encoder graph-tape-encoder?
@@ -93,6 +97,7 @@
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-cert-kind
+                 pre-wired-expert-slab-driver-mass-floor-q16
                  pre-wired-expert-slab-driver-gg-batch-cap
                  pre-wired-expert-slab-driver-set-certificate!
                  pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
@@ -179,9 +184,11 @@
     (let ((hit (concurrent-table-ref (%dfa-prior-tbl) (string-append prior-pfx ":" (number->string sid)) #f)))
       (and (string? hit) (member hit lits) hit))))
 
-;; `SG-8a`: Dynamic fused forced-prefix + shortlist batch ceiling derived strictly from
-;; live backend capability and field amortization regime (`F <= 2` -> `coal-ind` `<= 16`,
-;; `F >= 3` -> `grouped-gemm-1cb` `<= 64` on In-RAM!).
+;; `SG-8a` + Stage B: Dynamic fused forced-prefix + shortlist batch ceiling derived strictly
+;; from live backend capability and field amortization regime:
+;;   - `F <= 2` -> `<= 16` (`coal-ind` / `Split-Ind`)
+;;   - `F >= 3` on In-RAM -> `grouped-gemm-1cb` (`<= 64`)
+;;   - `F >= 3` on Over-RAM `BoundedKl` (`nw = 1` compact + AMX Grouped-GEMM) -> `<= 64`.
 (def (%dfa-fused-cap prog (field-cnt : :fixnum := 3)) => :fixnum
   (let* ((pdrv  (pre-wired-expert-slab-driver-for-prog prog))
          (ir?   (and (pre-wired-expert-slab-driver? pdrv)
@@ -190,8 +197,24 @@
          (ggcap (if (pre-wired-expert-slab-driver? pdrv)
                   (pre-wired-expert-slab-driver-gg-batch-cap pdrv)
                   0))
-         (lcap  (fxmin (gpu-prog-batch-cap prog) +default-lean-batch-cap+)))
-    (grouped-shortlist-field-regime-cap ir? field-cnt 3 ggcap lcap 16)))
+         (lcap  (fxmin (gpu-prog-batch-cap prog) +default-lean-batch-cap+))
+         (bkl?  (and (pre-wired-expert-slab-driver? pdrv)
+                     (not ir?)
+                     (fx< (pre-wired-expert-slab-driver-mass-floor-q16 pdrv) 65536))))
+    (if (and bkl? (fx>= field-cnt 3))
+      (fxmin lcap 64)
+      (grouped-shortlist-field-regime-cap ir? field-cnt 3 ggcap lcap 16))))
+
+;; Stage B `B2`: Exact 0-ULP GDN recurrent state conservation helper for multi-field rewinds.
+(def (%recur-rewind-gdn! prog (is-rec? : :boolean) (pos0 : :fixnum) (B : :fixnum) (r-tgt : :fixnum)) => :void
+  (case (recur-multi-field-replay-action is-rec? pos0 B r-tgt)
+    ((restore-only)
+     (gpu-prog-recur-restore! prog)
+     (void))
+    ((restore-and-replay)
+     (gpu-prog-recur-restore-and-replay! prog (fx- r-tgt pos0))
+     (void))
+    (else (void))))
 
 (def (%snap-has-open-kinds? snap) => :boolean
   (let* ((ent (grammar-turn-snapshot-entry snap))
@@ -598,7 +621,8 @@
        snap raw (prompt-norm : :string) (prompt-compact : :string) (prior-pfx : :string)
        (pend0 : :list) (first-in-tok : :fixnum)
        (lits0 : :list) (lw0? : :boolean) (emit-text-str! : :procedure)
-       (open-span-runner-opt #f) (has-open? : :boolean := #f))
+       (open-span-runner-opt #f) (has-open? : :boolean := #f)
+       (is-rec? : :boolean := #f))
   (let* ((base-p (if (pair? pend0) pend0 (list first-in-tok)))
          (b0     (length base-p)))
     (if (or (fx< b2 0) (fx< sl-buf 0) (fx<= nops 0) (fx>= b0 fused-cap))
@@ -621,14 +645,18 @@
                    (row-idx  (fx- dec-len 1)))
               (if (or (not all-nonempty?) (fx> dec-len fused-cap))
                 (%exec-spec-multi-field-plan!
-                  rt prog tenc b2 nops vocab sl-buf sl-cap fused-cap snap raw prior-pfx pend0 cur-toks (reverse cps-rev) fields lw0? emit-text-str! open-span-runner-opt has-open?)
+                  rt prog tenc b2 nops vocab sl-buf sl-cap fused-cap snap raw prior-pfx pend0 cur-toks (reverse cps-rev) fields lw0? emit-text-str! open-span-runner-opt has-open? is-rec?)
                 (let* ((guess0     (%pick-spec-guess-grounded prompt-norm prompt-compact prior-pfx cur-sid cur-lits))
                        (guess      (or guess0 (:- (car cur-lits) :string)))
                        (grounded?  (and (string? guess0) #t))
                        (g-pair     (assoc guess cand-1st))
                        (g-rem      (if g-pair (cdr g-pair) '()))
                        (g-first    (if (pair? g-rem) (car g-rem) -1))
-                       (g-ok?      (and grounded? (pair? g-rem) (lr-structural-oracle-advance-lexeme! fk guess)))
+                       ;; Allow speculative lookahead on prompt/prior-grounded fields OR low-branching
+                       ;; closed enums (`|cur-lits| <= 3`) so cold Turn-1 JSON packs into 1-2 waves!
+                       (g-ok?      (and (or grounded? (fx<= (length cur-lits) 3))
+                                        (pair? g-rem)
+                                        (lr-structural-oracle-advance-lexeme! fk guess)))
                        (gn         (string-length guess))
                        (lw-g?      (and (fx> gn 0) (%ident-char? (string-ref guess (fx- gn 1)) #f)))
                        (chain0     (if g-ok? (%advance-lr-forced-chain! snap fk 64) ""))
@@ -669,7 +697,7 @@
                             (final-cps  (reverse (cons (vector row-idx cand-1st pfx guess g-first g-rem chain-str chain-toks #f lw-c? (lr-structural-oracle-accepted? fk) 0 cur-sid)
                                                        cps-rev))))
                        (%exec-spec-multi-field-plan!
-                         rt prog tenc b2 nops vocab sl-buf sl-cap fused-cap snap raw prior-pfx pend0 final-toks final-cps (fx+ fields 1) lw0? emit-text-str! open-span-runner-opt has-open?)))))))))))))
+                         rt prog tenc b2 nops vocab sl-buf sl-cap fused-cap snap raw prior-pfx pend0 final-toks final-cps (fx+ fields 1) lw0? emit-text-str! open-span-runner-opt has-open? is-rec?)))))))))))))
 
 (def (%index-of-fixnum (xs : :list) (v : :fixnum)) => :fixnum
   (let lp ((cur xs) (i 0 :- :fixnum)) => :fixnum
@@ -681,7 +709,8 @@
        rt prog (tenc : graph-tape-encoder) (b2 : :fixnum) (nops : :fixnum)
        (vocab : :fixnum) (sl-buf : :fixnum) (sl-cap : :fixnum) (fused-cap : :fixnum)
        snap raw (prior-pfx : :string) (orig-pend : :list) (toks : :list) (cps : :list) (fields : :fixnum) (lw0? : :boolean)
-       (emit-text-str! : :procedure) (open-span-runner-opt #f) (has-open? : :boolean := #f))
+       (emit-text-str! : :procedure) (open-span-runner-opt #f) (has-open? : :boolean := #f)
+       (is-rec? : :boolean := #f))
   (let* ((B       (length toks))
          ;; Collect union of distinguishing first tokens across all packed checkpoints (`U <= 15`
          ;; so `v-sh = U_pad * 16 <= 240 < 256` -> guaranteed `mg_lmhead_shortlist` stride `16`,
@@ -703,7 +732,8 @@
          (eff-cap (if (fx>= fields 3) fused-cap (fxmin fused-cap 16)))
          (v-sh    (fx* nb-pad 16)))
     (if (not (and (pair? cps)
-                  (multi-field-grouped-wave-admissible? #f B fields eff-cap u-cnt 15)
+                  (multi-field-grouped-wave-admissible?
+                    is-rec? B fields eff-cap u-cnt 15 is-rec? (gpu-prog-oopp-compacted? prog))
                   (fx> nb-pad 0)
                   (fx<= v-sh sl-cap) (fx<= v-sh vocab)))
       (values #f orig-pend 0 0 lw0? #f)
@@ -733,14 +763,17 @@
           (dynamic-wind
             (lambda () (graph-tape-set-shortlist! tenc sl-buf v-sh))
             (lambda ()
-              (let* ((r2 (%with-phase-cert prog 'stage-b-shortlist
+              (let* ((_snap (when is-rec? (gpu-prog-recur-snapshot! prog)))
+                     (r2 (%with-phase-cert prog 'stage-b-shortlist
                            (lambda ()
-                             (let* ((r0 (gpu-prog-begin-wave! prog tokB B 0 #f))
+                             (let* ((r0 (gpu-prog-begin-wave! prog tokB B (if is-rec? 1 0) #f))
                                     (tk (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops B pos0 1 0) -1))
                                     (r1 (if (fx>= tk 0) (gpu-prog-wait-ticket! prog tk) -1)))
                                (if (fx= r1 0) (gpu-prog-end-wave! prog B 1 1 outB st4) -1))))))
                 (if (not (fx= r2 0))
-                  (values #f orig-pend 0 0 lw0? #f)
+                  (begin
+                    (when is-rec? (gpu-prog-recur-restore! prog))
+                    (values #f orig-pend 0 0 lw0? #f))
                   (begin
                     (gpu-prog-read-f32! prog b2 0 b2-f32 b2-n)
                     (atomic-fxbox-fetch-add! *dfa-shortlist-hops* 1 (memory-order relaxed))
@@ -815,8 +848,9 @@
                                      (%dfa-sync-open-kv! open-span-runner-opt has-open?)
                                      (if (or (lr-structural-oracle-accepted? raw) (pair? rem-after))
                                        (values #t rem-after em2 1 lw-c? (lr-structural-oracle-accepted? raw))
-                                       (begin
-                                         (gpu-prog-set-pos! prog (fx+ pos0 (fx- B 1)))
+                                       (let ((r-tgt (fx+ pos0 (fx- B 1))))
+                                         (%recur-rewind-gdn! prog is-rec? pos0 B r-tgt)
+                                         (gpu-prog-set-pos! prog r-tgt)
                                          (values #t (list (s32vector-ref tokB (fx- B 1))) em2 1 lw-c? #f))))))))
                             ;; Unique exact shortlist match with an ALTERNATIVE legal candidate `alt`!
                             ((and (pair? matches) (null? (cdr matches))
@@ -827,6 +861,7 @@
                                     (lw-a?   (and (fx> an 0) (%ident-char? (string-ref alt (fx- an 1)) #f)))
                                     (r-tgt   (spec-multi-field-rewind-pos pos0 B row-idx #t)))
                                (when (fx>= cp-sid 0) (%dfa-record-field-prior! prior-pfx cp-sid alt))
+                               (%recur-rewind-gdn! prog is-rec? pos0 B r-tgt)
                                (gpu-prog-set-pos! prog r-tgt)
                                (%dfa-sync-open-kv! open-span-runner-opt has-open?)
                                (emit-text-str! alt)
@@ -837,6 +872,7 @@
                             ;; so `%collapse-finite-literals!` finishes remaining hops cleanly!
                             (else
                              (let ((r-tgt (spec-multi-field-rewind-pos pos0 B row-idx #f)))
+                               (%recur-rewind-gdn! prog is-rec? pos0 B r-tgt)
                                (gpu-prog-set-pos! prog r-tgt)
                                (%dfa-sync-open-kv! open-span-runner-opt has-open?)
                                (if (fx= idx 0)
@@ -1258,11 +1294,12 @@
                                   (pend-b    (if all-word? (append pend1 (%dfa-encode-text-cached rt " ")) pend1)))
                              (when all-word? (emit-text-str! " "))
                              (let-values (((spec-ok? spec-pend spec-em spec-wv spec-lw? _spec-acc?)
-                                           (if (and (not (decode-backend-recurrent? bk)) (fl<= temp 1e-4))
+                                           (if (and (not (gpu-prog-oopp-compacted? prog)) (fl<= temp 1e-4))
                                              (%try-spec-multi-field-wave!
                                                rt prog tenc b2 nops vocab sl-buf sl-cap fused-cap snap raw
                                                prompt-norm prompt-compact prior-pfx pend-b first-in-tok lits
-                                               (if all-word? #f lw1?) emit-text-str! open-span-runner-opt has-open?)
+                                               (if all-word? #f lw1?) emit-text-str! open-span-runner-opt has-open?
+                                               (decode-backend-recurrent? bk))
                                              (values #f pend-b 0 0 lw1? #f))))
                                (if spec-ok?
                                  (lp spec-pend (fx+ em1 spec-em) (fx+ full-wvs spec-wv)

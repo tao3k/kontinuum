@@ -71,6 +71,8 @@
   ;; Pure Lean-bound `SMH-2b` Recurrent + Native MTP Universal Open-Span & `0-ULP` Rewind Laws
   open-span-wave-runner-admissible?
   recurrent-open-span-rewind-action
+  ;; Pure Lean-bound Stage B Recurrent GDN-Snapshot Multi-Field Collapse Laws (`B1`..`B2`)
+  recur-multi-field-replay-action
   ;; Open-Recursion POO Typed Structured IR Prototypes
   StructuredIrGrammarPrototype.
   JsonObjectIrPrototype.
@@ -203,20 +205,40 @@
     (grouped-shortlist-fused-batch-cap inram-strided? gg-batch-cap lean-batch-cap coal-batch-cap)
     (fxmin lean-batch-cap (fxmax 1 coal-batch-cap))))
 
-;; `SG-8b` (`multiFieldGroupedWaveAdmissible`): non-recurrent multi-field grouped shortlist wave.
+;; `SG-8b` + Stage B `B1` (`multiFieldRecurrentWaveAdmissible`):
+;; Multi-field grouped shortlist wave admission for both pure-attention and snapshot-guarded
+;; recurrent GDN models (`recur-snap-ready? = #t`, `!oopp-compacted?`, `max-batch <= 64`).
 (def (multi-field-grouped-wave-admissible?
        (is-recurrent? : :boolean)
        (batch-n : :fixnum)
        (field-cnt : :fixnum)
        (max-batch : :fixnum)
        (u-cnt : :fixnum)
-       (sl-max-u : :fixnum)) => :boolean
-  (and (not is-recurrent?)
+       (sl-max-u : :fixnum)
+       (recur-snap-ready? : :boolean := #f)
+       (oopp-compacted? : :boolean := #f)) => :boolean
+  (and (or (not is-recurrent?)
+           (and recur-snap-ready?
+                (not oopp-compacted?)
+                (fx<= max-batch 64)))
        (fx>= field-cnt 2)
        (fx>= batch-n 2)
        (fx<= batch-n max-batch)
        (fx>= u-cnt 2)
        (fx<= u-cnt sl-max-u)))
+
+;; Stage B `B2` (`recurMultiFieldReplayAction`): exact 0-ULP GDN state conservation action
+;; across full match (`'none`), zero-prefix rewind (`'restore-only`), and partial prefix
+;; match (`'restore-and-replay`).
+(def (recur-multi-field-replay-action
+       (is-recurrent? : :boolean)
+       (pos0 : :fixnum)
+       (batch-n : :fixnum)
+       (r-tgt : :fixnum)) => :symbol
+  (cond
+    ((or (not is-recurrent?) (fx>= r-tgt (fx+ pos0 batch-n))) 'none)
+    ((fx<= r-tgt pos0) 'restore-only)
+    (else 'restore-and-replay)))
 
 ;; `SG-8c` (`openSpanDflashContinuitySyncNeeded`): eager per-pass sync keeps `gap <= last-tap-rows`.
 (def (open-span-dflash-continuity-sync-needed?
@@ -814,6 +836,7 @@
       (grouped-shortlist-fused-batch-cap := grouped-shortlist-fused-batch-cap)
       (grouped-shortlist-field-regime-cap := grouped-shortlist-field-regime-cap)
       (multi-field-grouped-wave-admissible? := multi-field-grouped-wave-admissible?)
+      (recur-multi-field-replay-action := recur-multi-field-replay-action)
       (open-span-dflash-continuity-sync-needed? := open-span-dflash-continuity-sync-needed?)
       (open-span-opening-quote-retained? := open-span-opening-quote-retained?)
       (kv-synth-prefix-invariant-field-admissible? := kv-synth-prefix-invariant-field-admissible?)

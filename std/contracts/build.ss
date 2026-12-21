@@ -10,6 +10,7 @@
   (.o spec:
       '("types"
         "protocols"
+        "rate-distortion"
         "capability-mop"
         "blind-gpu-device-capability"
         "host-thread-port-capability"

@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
-        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
                  expert-find-free-t1-slot)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-slab-hot-reload

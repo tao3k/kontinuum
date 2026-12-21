@@ -38,8 +38,8 @@
 
 (def (wavefront-moe-coal-layer-ready?
        (has-cold-gu? : :boolean) (has-cold-dn? : :boolean)
-       (has-legacy-hot? : :boolean) (has-pk-hot? : :boolean) (has-w4-hot? : :boolean)) => :boolean
-  (and has-cold-gu? has-cold-dn? (or has-legacy-hot? (and has-pk-hot? has-w4-hot?))))
+       (has-amx-128-hot? : :boolean) (has-pk-hot? : :boolean) (has-w4-hot? : :boolean)) => :boolean
+  (and has-cold-gu? has-cold-dn? (or has-amx-128-hot? (and has-pk-hot? has-w4-hot?))))
 
 (defstruct expert-slab-coal-ind-state
   ((n-layers : :fixnum)

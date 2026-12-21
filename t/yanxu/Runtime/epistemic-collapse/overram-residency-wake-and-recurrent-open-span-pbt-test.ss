@@ -13,7 +13,7 @@
 
 (import :std/test
         (only-in :clan/poo/type element?)
-        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types

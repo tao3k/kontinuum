@@ -18,11 +18,13 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/types/objects
         "types.ss"
-        "protocols.ss")
+        "protocols.ss"
+        "rate-distortion.ss")
 
 (export
   (import: "types.ss")
   (import: "protocols.ss")
+  (import: "rate-distortion.ss")
   AlgorithmEngineBase.
   AlgorithmEngineClass
   engine-describe

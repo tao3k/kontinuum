@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
 ;;;
 ;;; Unified Epistemic-Collapse MoE Fastpath Executors driven by L1 Dynamic Config
 ;;; (`EpistemicCollapseThinkOoppSpec.` + POO mixins) and pure Tier-1 `Std.Lease`
@@ -653,7 +653,7 @@
     (slab-split-ind-proportional-max-misses m raw-mm (:- (.@ sp split-ind-max-layer-misses) :fixnum))))
 
 (.def EpistemicCollapseMoeFastpath.
-  feature-name:                'epistemic-collapse-moe-fastpath
+  feature-name:                'wavefront-residency-algebra
   implementation-name:         'top1-protected-fpv-compact-and-live-hot-mode-b-fastpath
   b1-prune-row:                ect-moe-b1-prune-row
   fpv-prefix-compact!:         ect-moe-fpv-prefix-compact!

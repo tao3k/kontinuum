@@ -20,7 +20,7 @@
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-sediment-persist-topk)
+        (only-in "wavefront-residency-algebra.ss" ect-moe-sediment-persist-topk)
         "pre-wired-transient-staging.ss"
         "pre-wired-expert-slab-driver.ss"
         "expert-overlay-loader.ss")

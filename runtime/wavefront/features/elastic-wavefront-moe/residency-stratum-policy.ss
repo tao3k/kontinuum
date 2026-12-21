@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+;;; Namespace: :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
 ;;; Feature:   Fail-Closed Fast-Path Integrity (`AR-10`, `FI-1..FI-4`) &
 ;;;            Over-RAM SSD-I/O Roofline Governor (`AR-2`/`AR-8`, `OR-1..OR-4`)
 ;;;
-;;; Declarative L1 JSON-Prototype contract (`specs/fastpath-and-overram-roofline-default.json`)
+;;; Declarative L1 JSON-Prototype contract (`specs/residency-stratum-default.json`)
 ;;; bound 1-to-1 with:
 ;;;   - Lean 4:  `dev/proofs/lean/Wavefront/FastPathIntegrityAndOverRamRooflineSafety.lean`
 ;;;   - Quint:   `dev/proofs/quint/wavefront_fastpath_integrity_and_overram_roofline_spec.qnt`
@@ -429,7 +429,7 @@
 
 (def WavefrontFastPathOverRamDefaultJson
   (let ((p (json-proto WavefrontFastPathOverRamContract
-                       "./specs/fastpath-and-overram-roofline-default.json")))
+                       "./specs/residency-stratum-default.json")))
     (force-object p)
     (validate-wavefront-fastpath-overram-spec! p)))
 

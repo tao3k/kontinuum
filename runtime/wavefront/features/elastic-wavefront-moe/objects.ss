@@ -8,7 +8,7 @@
         "./moe.ss"
         "./slab-convergence.ss"
         "./grouped-gemm-policy.ss"
-        "./fastpath-and-overram-policy.ss"
+        "./residency-stratum-policy.ss"
         "./inram-strided-policy.ss")
 
 (export DecodeElasticWavefrontMoeExports

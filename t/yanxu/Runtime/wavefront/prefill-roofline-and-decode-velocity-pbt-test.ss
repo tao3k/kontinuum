@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
         :tao3k/kontinuum/runtime/wavefront/pre-wired-inram-strided
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
         :tao3k/kontinuum/runtime/wavefront/pre-wired-grouped-gemm-dispatch
         :tao3k/kontinuum/runtime/wavefront/ple-host-gather
         :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
@@ -611,7 +611,7 @@
                                         '(32768 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "runtime/wavefront/continuation-batch.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
-        (check (scan-file-for-forbidden "runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy.ss"
+        (check (scan-file-for-forbidden "runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
         (check (scan-file-for-forbidden "server/idwr-mesh/remote-moe-worker-client.ss"
                                         '(32768 24576 19200 6144 200000 4608)) => '())
@@ -649,7 +649,7 @@
                                      (if (eof-object? ln) (apply string-append (reverse acc)) (lp (cons ln acc)))))))))
                     (and (str-find-sub txt needle) #t)))))
           (check (json-contains? "runtime/wavefront/batch-continuation-policy.json" "32768") => #f)
-          (check (json-contains? "runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json" "200000") => #f)
+          (check (json-contains? "runtime/wavefront/features/elastic-wavefront-moe/specs/residency-stratum-default.json" "200000") => #f)
           (check (json-contains? "runtime/epistemic-collapse/features/jacobi-lookahead/specs/dflash-drafter-default.json" "24576") => #f))))
 
     (test-case "Round-11: In-RAM Cert-Invariant DFlash Tau & Adaptive Four-Stratum Over-RAM Regime (RED-NEG-PRDV-56A..60A)"

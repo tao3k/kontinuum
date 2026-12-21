@@ -13,8 +13,8 @@
 
 (import :std/test
         (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
-        :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
+        :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver
                  overram-wave-roi-cold?))
 

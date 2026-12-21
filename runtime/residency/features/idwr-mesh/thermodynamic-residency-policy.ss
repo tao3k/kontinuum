@@ -21,7 +21,7 @@
                  host-memory-telemetry-total-ram-mib
                  host-memory-telemetry-effective-avail-mib
                  host-memory-telemetry-gpu-working-set-cap-mib)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-fisher-boundary-cap
                  wavefront-fisher-middle-cap
                  wavefront-fisher-layer-caps))

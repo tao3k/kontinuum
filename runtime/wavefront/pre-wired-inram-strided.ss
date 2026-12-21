@@ -35,7 +35,7 @@
                  host-memory-telemetry-gpu-working-set-cap-mib
                  host-memory-telemetry-kernel-pressure-level
                  host-memory-telemetry-swapout-pages-per-s)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
@@ -44,7 +44,7 @@
                  current-fused-lmhead-tail-tape
                  bounded-kl-b1-effective-floor-q16
                  single-cb-row-floor-q16)
-        (only-in "epistemic-collapse-moe-fastpath.ss" ect-moe-shannon-k-min)
+        (only-in "wavefront-residency-algebra.ss" ect-moe-shannon-k-min)
         (only-in :tao3k/kontinuum/std/algorithms/concurrent-tape-dag
                  make-dag-access make-dag-node
                  dag-extract-conservative-node

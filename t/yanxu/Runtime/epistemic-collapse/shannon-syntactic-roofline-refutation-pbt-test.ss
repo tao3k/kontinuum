@@ -35,7 +35,7 @@
                  jacobi-device-b1-pruner-cert-admissible?
                  jacobi-dual-sensor-poll-outcome)
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
                  live-recurrent-split-checkpointed-mode-b-admissible?
                  overram-linear-checkpointed-mode-b-admissible?)

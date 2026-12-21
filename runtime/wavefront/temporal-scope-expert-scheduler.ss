@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/lease/temporal-scope-expert-quota
         :tao3k/kontinuum/std/lease/entropy-weighted-layer-quota
         "device-program.ss"
-        (only-in "epistemic-collapse-moe-fastpath.ss"
+        (only-in "wavefront-residency-algebra.ss"
                  ect-moe-reconcile-sync-bind-cap
                  ect-moe-reconcile-bind-matched-advise-cap
                  ect-moe-scheduled-prewarm-advise-cap

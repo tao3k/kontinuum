@@ -14,8 +14,8 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
-        :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
-        :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath)
+        :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
+        :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor)
 
 (export overram-shannon-demand-absorption-and-multibatch-pruner-pbt-test)
 

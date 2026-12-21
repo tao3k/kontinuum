@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/wavefront/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-begin-turn-trigger! lineage-expert-reloader-commit-turn! lineage-expert-reloader-flush-epoch!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
+        (only-in :tao3k/kontinuum/runtime/wavefront/wavefront-residency-algebra
                  ect-moe-lineage-mutate-admissible?)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader expert-fnv64-string)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle

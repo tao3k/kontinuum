@@ -14,7 +14,7 @@
         :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
         :tao3k/kontinuum/std/algorithms/wave-residency-convergence
-        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/residency-stratum-policy
         :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate)
 
 (export overram-cbf-envelope-and-single-wave-prefill-pbt-test)

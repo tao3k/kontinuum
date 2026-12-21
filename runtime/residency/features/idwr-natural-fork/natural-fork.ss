@@ -55,7 +55,7 @@
                  pre-wired-expert-slab-driver-fp-overram
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-be-env-cap)
-        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-overram-and-fastpath
+        (only-in :tao3k/kontinuum/runtime/wavefront/residency-stratum-governor
                  pre-wired-fastpath-overram-ctx?
                  pre-wired-fastpath-overram-ctx-over-ram?)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
