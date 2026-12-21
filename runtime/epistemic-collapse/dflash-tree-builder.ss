@@ -52,10 +52,13 @@
   dflash-adaptive-fork-prob-floor
   dflash-quantum-ceiling
   dflash-exact-tile-quantum-ceiling
+  dflash-adaptive-quantum-ratio-bps
   dflash-quantum-fill-width
+  dflash-tier-aware-quantum-fill-width
   dflash-select-entropy-gated-span
   +dflash-frechet-cal-q16-max+
   dflash-effective-cal-q16-cap
+  dflash-width-aware-cal-q16-cap
   dflash-frechet-coupled-step
   (struct-out dflash-tree-scratch)
   create-dflash-tree-scratch
@@ -273,12 +276,20 @@
 (def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
 (def +dflash-frechet-cal-q16-max+ 88474) ;; 1.35x (Fréchet-coupled non-double-boosting ceiling)
 
-;; Pure Lean-bound unified calibration Q16 ceiling (`dflashEffectiveCalQ16Cap` in
-;; `AboveShannonFrechetHorizonMtpCoherenceAndFreerideLaw.lean`):
-;; shared identically by BOTH the main width loop AND `SQ-2b` quantum-fill, preventing
-;; quantum-fill from double-boosting Fréchet-coupled survival (`<= 1.35x`).
+;; Pure Lean-bound unified calibration Q16 ceiling (`dflashEffectiveCalQ16Cap`):
+;; retained for callers without width context.
 (def (dflash-effective-cal-q16-cap (emp-p : :flonum)) => :fixnum
   (if (fl> emp-p 0.0) +dflash-frechet-cal-q16-max+ +dflash-rc-cal-q16-max+))
+
+;; Pure Lean-bound depth-gated non-compounding calibration ceiling (`dflashWidthAwareCalQ16Cap`
+;; in `DepthGatedFrechetCapQuantumFillAndStdlibMeshGatewayLaw.lean` Theorems 1-5):
+;; at depth `r = 1` (`k <= 2`), `dflash-frechet-coupled-step(1.0, p0[1], emp_p) == p0[1]`
+;; identically (0% Frechet boost!), so `k <= 2` preserves full `2.25x` calibration headroom
+;; while `k >= 3` with active live Frechet (`emp-p > 0`) tightens strictly to `1.35x`.
+(def (dflash-width-aware-cal-q16-cap (k : :fixnum) (emp-p : :flonum)) => :fixnum
+  (if (and (fx>= k 3) (fl> emp-p 0.0))
+    +dflash-frechet-cal-q16-max+
+    +dflash-rc-cal-q16-max+))
 
 ;; Exact Fréchet-Coupled Non-Autoregressive Block-Diffusion Survival
 ;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 1-7):
@@ -424,6 +435,23 @@
     ((and (fx>= k 9) (fx<= k 16)) (fxmin added 16))
     (else k)))
 
+;; Adaptive quantum-fill `tau` ratio ceiling in bps (`adaptiveQuantumRatioBps` in
+;; `DepthGatedFrechetCapQuantumFillAndStdlibMeshGatewayLaw.lean` Theorems 6-9):
+;; same hardware `tau` bucket (`3 -> 4`, `5..7 -> 8`, `9..15 -> 16`) uses `10800` bps (`1.08x`),
+;; cross-tier `4 -> 8` on flat In-RAM coalesced silicon admits up to `11500` bps (`1.15x`)
+;; strictly when Renewal-Reward strictly improves, rejecting Over-RAM spikes (`> 1.15x`).
+(def (%hw-tau-bucket-local (b : :fixnum)) => :fixnum
+  (cond ((fx<= b 2) 2)
+        ((fx<= b 4) 4)
+        ((fx<= b 8) 8)
+        (else 16)))
+
+(def (dflash-adaptive-quantum-ratio-bps (best-k : :fixnum) (ceil-k : :fixnum)) => :fixnum
+  (cond
+    ((fx= (%hw-tau-bucket-local best-k) (%hw-tau-bucket-local ceil-k)) 10800)
+    ((and (fx= best-k 4) (fx= ceil-k 8)) 11500)
+    (else 10800)))
+
 (def (dflash-quantum-fill-width
        (best-k : :fixnum)
        (added : :fixnum)
@@ -440,6 +468,30 @@
                 (* el-best-milli (+ tau-ceil-milli c-obs-milli))))
       q-ceil
       best-k)))
+
+(def (dflash-tier-aware-quantum-fill-width
+       (best-k : :fixnum)
+       (added : :fixnum)
+       (tau-best-milli : :fixnum)
+       (tau-ceil-milli : :fixnum)
+       (el-best-milli : :fixnum)
+       (el-ceil-milli : :fixnum)
+       (c-obs-milli : :fixnum)) => :fixnum
+  (let* ((q-ceil    (dflash-quantum-ceiling best-k added))
+         (ratio-bps (dflash-adaptive-quantum-ratio-bps best-k q-ceil)))
+    (if (and (fx> q-ceil best-k)
+             (<= (* tau-ceil-milli 10000) (* tau-best-milli ratio-bps))
+             (> (* el-ceil-milli (+ tau-best-milli c-obs-milli))
+                (* el-best-milli (+ tau-ceil-milli c-obs-milli))))
+      q-ceil
+      (let ((eq-ceil (dflash-exact-tile-quantum-ceiling best-k added)))
+        (if (and (fx> eq-ceil best-k)
+                 (fx< eq-ceil q-ceil)
+                 (<= (* tau-ceil-milli 10000) (* tau-best-milli 10800))
+                 (> (* el-ceil-milli (+ tau-best-milli c-obs-milli))
+                    (* el-best-milli (+ tau-ceil-milli c-obs-milli))))
+          eq-ceil
+          best-k)))))
 
 ;; Reusable zero-allocation session scratch for `dflash-build-entropy-tree!`
 ;; (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean` Theorem 14): eliminates 8 per-wave
@@ -621,25 +673,29 @@
                                 (let ((q-ceil (dflash-quantum-ceiling best-k added)))
                                   (if (and (fx>= best-k 3) (fx> q-ceil best-k) (fx<= q-ceil added))
                                     (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
-                                           (cal-hi (dflash-effective-cal-q16-cap emp-p))
-                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16 cal-hi))
+                                           (cal-b  (dflash-width-aware-cal-q16-cap best-k emp-p))
+                                           (cal-c  (dflash-width-aware-cal-q16-cap q-ceil emp-p))
+                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16 cal-b))
                                            (el-cr  (f64vector-ref node-el (fx- q-ceil 1)))
-                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16 cal-hi))
+                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16 cal-c))
                                            (tau-b  (flmax 1.0 (:- (tau-fn best-k) :flonum)))
                                            (tau-c  (flmax 1.0 (:- (tau-fn q-ceil) :flonum)))
+                                           (rbps   (dflash-adaptive-quantum-ratio-bps best-k q-ceil))
                                            (fk     (dflash-quantum-fill-width
                                                      best-k added
                                                      (inexact->exact (round (fl* tau-b 1000.0)))
                                                      (inexact->exact (round (fl* tau-c 1000.0)))
                                                      (inexact->exact (round (fl* el-b 1000.0)))
                                                      (inexact->exact (round (fl* el-c 1000.0)))
-                                                     (inexact->exact (round (fl* (flmax 0.0 c-obs) 1000.0))))))
+                                                     (inexact->exact (round (fl* (flmax 0.0 c-obs) 1000.0)))
+                                                     rbps)))
                                       (if (fx= fk q-ceil)
                                         (values q-ceil (s32vector-ref node-br (fx- q-ceil 1)) el-cr)
                                         (let ((eq-ceil (dflash-exact-tile-quantum-ceiling best-k added)))
                                           (if (and (fx> eq-ceil best-k) (fx< eq-ceil q-ceil) (fx<= eq-ceil added))
-                                            (let* ((el-er (f64vector-ref node-el (fx- eq-ceil 1)))
-                                                   (el-e  (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-er cal-scale) p1-m eq-ceil diff-cal-q16 cal-hi))
+                                            (let* ((cal-e (dflash-width-aware-cal-q16-cap eq-ceil emp-p))
+                                                   (el-er (f64vector-ref node-el (fx- eq-ceil 1)))
+                                                   (el-e  (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-er cal-scale) p1-m eq-ceil diff-cal-q16 cal-e))
                                                    (tau-e (flmax 1.0 (:- (tau-fn eq-ceil) :flonum))))
                                               (if (and (fl<= tau-e (fl* tau-b 1.08))
                                                        (fl> (fl* el-e (fl+ tau-b (flmax 0.0 c-obs)))
@@ -654,7 +710,7 @@
                                     (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
                                            (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (el-lin (dflash-linear-cal-el el-raw cal-scale))
-                                           (cal-hi (dflash-effective-cal-q16-cap emp-p))
+                                           (cal-hi (dflash-width-aware-cal-q16-cap k emp-p))
                                            (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16 cal-hi))
                                            (br-k   (s32vector-ref node-br (fx- k 1)))
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))

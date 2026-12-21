@@ -107,11 +107,10 @@
       (,nod-hdr . ,(gateway-node-id gw))
       (,cls-hdr . ,(%cluster-fingerprint gw dom sid)))))
 
-(def (%write-sse-event! conn ev-name payload-hash)
-  (display (string-append "event: " ev-name "\n"
-                          "data: " (http-json-encode payload-hash) "\n\n")
-           conn)
-  (force-output conn))
+(def (%write-sse-event! sse-out ev-name payload-hash)
+  (mesh-http-write-sse-line!
+    sse-out
+    (string-append "event: " ev-name "\ndata: " (http-json-encode payload-hash) "\n")))
 
 (def (%nth-or xs idx dflt)
   (let lp ((ys xs) (i 0))
@@ -131,21 +130,12 @@
          (lc         (.@ gw lifecycle))
          (mtx        (.@ lc mtx))
          (hdr-sent   (make-atomic-box #f))
+         (sse-out-box (make-atomic-box #f))
          (ensure-hdr!
            (lambda ()
              (when (atomic-box-try-set-once! hdr-sent #t)
-               (let ((extra-str
-                       (let lp ((xs hdrs) (acc ""))
-                         (if (null? xs) acc
-                           (lp (cdr xs)
-                               (string-append acc (caar xs) ": " (cdar xs) "\r\n"))))))
-                 (display (string-append "HTTP/1.1 200 OK\r\n"
-                                         "Content-Type: text/event-stream\r\n"
-                                         "Cache-Control: no-cache\r\n"
-                                         extra-str
-                                         "Connection: close\r\n\r\n")
-                          conn)
-                 (force-output conn)
+               (let ((sse-out (mesh-http-begin-sse! conn "200 OK" hdrs)))
+                 (atomic-box-set! sse-out-box sse-out)
                  (let ((init-resp
                          (list->hash-table
                            (append `(("id"         . ,rid)
@@ -157,14 +147,14 @@
                                    (if (> (string-length prev-id) 0)
                                      `(("previous_response_id" . ,prev-id))
                                      '())))))
-                   (%write-sse-event! conn ev-created
+                   (%write-sse-event! sse-out ev-created
                      (list->hash-table
                        `(("type"     . ,ev-created)
                          ("response" . ,init-resp)))))))))
          (res (run-fn
                 (lambda (piece idx)
                   (ensure-hdr!)
-                  (%write-sse-event! conn ev-delta
+                  (%write-sse-event! (atomic-box-ref sse-out-box) ev-delta
                     (list->hash-table
                       `(("type"           . ,ev-delta)
                         ("response_id"    . ,rid)
@@ -176,8 +166,7 @@
       (let ((code (%aref res 'status 500)))
         (if (atomic-box-ref hdr-sent)
           (begin
-            (display (string-append "data: " done-mark "\n\n") conn)
-            (force-output conn)
+            (mesh-http-write-sse-line! (atomic-box-ref sse-out-box) (string-append "data: " done-mark "\n"))
             'streamed)
           (list (cond ((= code 429) "429 Too Many Requests")
                       ((= code 403) "403 Forbidden")
@@ -193,12 +182,11 @@
         (mesh-with-owned-lock mtx
           (lambda ()
             (atomic-box-update! (.@ lc responses-sse-count-box) (lambda (cur) (+ cur 1)))))
-        (%write-sse-event! conn ev-done
+        (%write-sse-event! (atomic-box-ref sse-out-box) ev-done
           (list->hash-table
             `(("type"     . ,ev-done)
               ("response" . ,final-resp))))
-        (display (string-append "data: " done-mark "\n\n") conn)
-        (force-output conn)
+        (mesh-http-write-sse-line! (atomic-box-ref sse-out-box) (string-append "data: " done-mark "\n"))
         'streamed))))
 
 (def (%find-tenant-affinity-record lc dom is-admin? prev-id cache-key)

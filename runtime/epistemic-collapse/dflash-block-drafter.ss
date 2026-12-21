@@ -96,7 +96,10 @@
         dflash-adaptive-fork-prob-floor
         dflash-quantum-ceiling
         dflash-exact-tile-quantum-ceiling
+        dflash-adaptive-quantum-ratio-bps
         dflash-quantum-fill-width
+        dflash-tier-aware-quantum-fill-width
+        dflash-width-aware-cal-q16-cap
         dflash-engine-drain-inflight-fifo!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
