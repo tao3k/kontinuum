@@ -99,6 +99,7 @@
       (pb-await-seed! := pb-session-await-seed!)
       (pb-seed-sig-matches? := pb-session-seed-sig-matches?)
       (pb-attach-grammar! := pb-session-attach-grammar!)
+      (pb-attach-streaming-ast! := pb-session-attach-streaming-ast!)
       (pb-try-r0-cst-reuse! := pb-session-try-r0-cst-reuse!)
       (pb-step! := pb-session-step!)
       (pb-flush! := pb-session-flush!)

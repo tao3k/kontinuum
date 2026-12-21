@@ -35,11 +35,14 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/registry
                  grammar-turn-snapshot? pin-turn-grammar-snapshot)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/grammar-compiler-frontend
-                 compile-antlr4-r1-grammar! compile-json-schema-r1-grammar!))
+                 compile-antlr4-r1-grammar! compile-json-schema-r1-grammar!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
+                 resolve-builtin-structured-ir-pack structured-ir-source-admissible?))
 
 (export
   (import: "strategy-codec.ss")
   slot-dfa-normalize-and-compile-lr-snapshot
+  structured-ir-normalize-and-compile-snapshot
   slot-dfa-compiler-cache-hits
   slot-dfa-compiler-faults
   reset-slot-dfa-compiler-stats!)
@@ -206,4 +209,23 @@
                                 gid (%alternation->antlr4-source gid-s arms)
                                 corpus-samples: arms promote-hard?: #t)))
                   (and ok? (pin-turn-grammar-snapshot gid))))))))
+    ((string=? kind-str "grammar-pack")
+     (let ((snap (resolve-builtin-structured-ir-pack payload)))
+       (and (structured-ir-source-admissible? #f #f #t #f (grammar-turn-snapshot? snap))
+            (begin
+              (atomic-fxbox-fetch-add! *dfa-compiler-cache-hits* 1 (memory-order relaxed))
+              snap))))
+    ((string=? kind-str "antlr4")
+     (let* ((gid-s (string-append "ecc_g4_" (%digest-hex16 (string-append "lr:g4:" payload))))
+            (gid   (string->symbol gid-s))
+            (hit   (pin-turn-grammar-snapshot gid)))
+       (if (grammar-turn-snapshot? hit)
+         (begin (atomic-fxbox-fetch-add! *dfa-compiler-cache-hits* 1 (memory-order relaxed)) hit)
+         (let-values (((ok? _r _e)
+                       (compile-antlr4-r1-grammar! gid payload promote-hard?: #t)))
+           (let ((snap (and ok? (pin-turn-grammar-snapshot gid))))
+             (and (structured-ir-source-admissible? #f #f #f #t (grammar-turn-snapshot? snap))
+                  snap))))))
     (else #f)))
+
+(def structured-ir-normalize-and-compile-snapshot slot-dfa-normalize-and-compile-lr-snapshot)

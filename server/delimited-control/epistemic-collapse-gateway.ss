@@ -16,7 +16,7 @@
         (only-in :tao3k/kontinuum/std/ops/completion-gate
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/residency/features/idwr-nodecode-collapse/dfa-schema-compiler
-                 slot-dfa-normalize-and-compile-lr-snapshot)
+                 structured-ir-normalize-and-compile-snapshot)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         (only-in :tao3k/kontinuum/std/telemetry/objects
                  make-still-telemetry-sink telemetry-sink-record-slot!
@@ -277,21 +277,25 @@
             (values #t +ecc-tier-four-plas-wavefront+ base-strategy "base" '() #f #f))
            (else
             (let* ((knd  (response-format-spec-kind rf-spec))
-                   (kstr (cond ((eq? knd 'json-schema) "json-schema")
-                               ((eq? knd 'regex)       "regex")
-                               ((eq? knd 'json-lines)  "json-lines")
+                   (kstr (cond ((eq? knd 'json-schema)  "json-schema")
+                               ((eq? knd 'regex)        "regex")
+                               ((eq? knd 'json-lines)   "json-lines")
+                               ((eq? knd 'grammar-pack) "grammar-pack")
+                               ((eq? knd 'antlr4)       "antlr4")
                                (else "")))
-                   (pay  (cond ((eq? knd 'json-schema) (canonical-json-string (response-format-spec-payload rf-spec)))
-                               ((eq? knd 'regex)       (:- (response-format-spec-payload rf-spec) :string))
+                   (pay  (cond ((eq? knd 'json-schema)  (canonical-json-string (response-format-spec-payload rf-spec)))
+                               ((eq? knd 'regex)        (:- (response-format-spec-payload rf-spec) :string))
+                               ((eq? knd 'grammar-pack) (:- (response-format-spec-payload rf-spec) :string))
+                               ((eq? knd 'antlr4)       (:- (response-format-spec-payload rf-spec) :string))
                                (else ""))))
               (cond
                 ((fx= (string-length kstr) 0)
                  ;; Unconstrained `json_object` passes transparently to base strategy (never pretends LALR closed-set).
                  (values #t +ecc-tier-four-plas-wavefront+ base-strategy "base" '() #f #f))
-                ((not (slot-dfa-normalize-and-compile-lr-snapshot kstr pay))
+                ((not (structured-ir-normalize-and-compile-snapshot kstr pay))
                  (values #f +ecc-tier-four-plas-wavefront+ base-strategy "base" '()
                          "invalid-response-format"
-                         "response_format schema or pattern rejected by Yuanxu json-schema / gerbil-parser LALR(1)"))
+                         "response_format schema, grammar pack, or pattern rejected by Yuanxu json-schema / gerbil-parser LALR(1)"))
                 (else
                  (let* ((tier (ecc-collapse-tier-select spec-ok? temp-milli #f #t #f 0 #f has-def?))
                         (eff  (if (eq? tier +ecc-tier-three-hole-dag-collapse+)

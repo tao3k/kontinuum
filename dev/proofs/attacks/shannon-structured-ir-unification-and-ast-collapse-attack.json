@@ -1,0 +1,44 @@
+{
+  "schema": "kontinuum.attack-catalog.v1",
+  "law": "ShannonStructuredIrUnificationAndAstCollapseLaw",
+  "lean_proof": "dev/proofs/lean/ShannonEntropyBpat/ShannonStructuredIrUnificationAndAstCollapseLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_structured_ir_unification_and_ast_collapse_spec.qnt",
+  "attacks": [
+    {
+      "id": "SG-ATK-1",
+      "title": "Stale Prefill ZeroUlpExact Certificate on In-RAM DFlash Structural Collapse",
+      "description": "Leaving pre-wired MoE slab driver pinned to prefill ZeroUlpExact (rank=2) during structural response_format collapse turns wastes full-union MoE bandwidth on every forced-prefix shortlist and Stage-C DFlash wave.",
+      "expected_guard": "eccStructuralDecodeCertRank synchronizes pdrv to BoundedKl (rank=0) on in-RAM coalesced DFlash non-recurrent turns when callerFloorRank=0 while preserving caller exact floors and recurrent Argmax floors."
+    },
+    {
+      "id": "SG-ATK-2",
+      "title": "Un-Unionized Grouped-GEMM Cliff on Fused Prefixes Above B=16",
+      "description": "Submitting fused forced-prefix shortlist batches B=17..32 falls off the B<=16 coalesced BoundedKl wave-union indirect fastpath onto un-unionized grouped-gemm-1cb, regressing structured SonicBoom decode latency.",
+      "expected_guard": "eccFusedForcedPrefixBatchCap caps fused shortlist waves at min(rawPend, min(hwMaxBatch, 16)) so every fused shortlist hop remains strictly on the coalesced BoundedKl wave-union fastpath."
+    },
+    {
+      "id": "SG-ATK-3",
+      "title": "Syntactic Roofline Fallacy on Zero-Entropy Structural Spans",
+      "description": "Assuming every emitted syntactic token requires a full-model decode step traps throughput at 1.0x single-step bandwidth.",
+      "expected_guard": "Zero-entropy (H=0) LALR(1) forced skeleton tokens fuse at 0 marginal GPU passes with closed-set shortlist decisions, achieving (K_f + 1)x escape over the Syntactic Roofline."
+    },
+    {
+      "id": "SG-ATK-4",
+      "title": "Silent Fallback on Invalid or Unknown Structured IR Grammar Spec",
+      "description": "Allowing malformed JSON-Schema, unknown deflanguage pack names, or invalid ANTLR4 source to silently degrade into unconstrained decode violates fail-closed structural contract.",
+      "expected_guard": "Single-authority Structured IR compiler fails closed (#f) on any invalid or unknown grammar spec."
+    },
+    {
+      "id": "SG-ATK-5",
+      "title": "Streaming AST Drafter Activation on Unconstrained Prose",
+      "description": "Running delimiter/AST speculative branch grafting on plain prose wastes CPU cycles and pollutes DFlash verification slots.",
+      "expected_guard": "streamingAstDraftAdmissible returns false whenever inCodeContext=false or candLen < 2."
+    },
+    {
+      "id": "SG-ATK-6",
+      "title": "Streaming AST Graft Overflowing DFlash Verification Cap",
+      "description": "Grafting AST auxiliary nodes beyond dfCap would expand the GPU verify batch past its calibrated tile regime.",
+      "expected_guard": "streamingAstGraftedTotalNodes strictly bounds total nodes <= dfCap under 0-ULP target verification."
+    }
+  ]
+}

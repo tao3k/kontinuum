@@ -38,14 +38,17 @@
                  model-session-graph model-session-vocab-size model-session-eos-ids
                  model-session-next-input-tok model-session-last-prompt-ids
                  model-session-next-piece! model-session-decode-token->utf8!)
-        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program gpu-prog-pos gpu-prog-max-seq gpu-prog-has-recurrent?)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver-for-prog pre-wired-expert-slab-driver-set-certificate!
-                 pre-wired-expert-slab-driver-inram-strided?)
+                 pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready?)
         (only-in :tao3k/kontinuum/std/lease/stream-cert-and-memory-rectification
                  StreamCertGovernancePolicy. resolve-stream-cert-governance
+                 stream-cert-governance-config-caller-floor-rank
                  stream-cert-governance-config-protect-thinking?
                  stream-cert-governance-config-protect-code-fence?)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
+                 ecc-structural-decode-cert-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/topic-expert-lifecycle
                  topic-lifecycle-begin-turn! topic-lifecycle-commit-turn! topic-lifecycle-stats)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
@@ -563,6 +566,24 @@
                                              (tel-summary
                                               (cond
                                                 (use-ecc?
+                                                 ;; `SG-1`: Synchronize `pdrv` decode certificate (`BoundedKl` wave-union
+                                                 ;; on in-RAM coalesced DFlash non-recurrent turns) instead of staying
+                                                 ;; stuck at prefill `ZeroUlpExactCert.`.
+                                                 (let ((pdrv-e (pre-wired-expert-slab-driver-for-prog prog)))
+                                                   (when pdrv-e
+                                                     (let* ((rk (ecc-structural-decode-cert-rank
+                                                                  #t
+                                                                  (and (pre-wired-expert-slab-driver-inram-strided? pdrv-e) #t)
+                                                                  (and (full-rt-wave-session-dflash-active? prog) #t)
+                                                                  (and (pre-wired-expert-slab-driver-coal-ready? pdrv-e) #t)
+                                                                  (and (gpu-prog-has-recurrent? prog) #t)
+                                                                  (stream-cert-governance-config-caller-floor-rank gov-cfg)
+                                                                  (:- (.@ WaveExecutionGovernorSpec. prewired-decode-min-cert-rank) :fixnum))))
+                                                       (pre-wired-expert-slab-driver-set-certificate!
+                                                         pdrv-e
+                                                         (cond ((fx>= rk 2) ZeroUlpExactCert.)
+                                                               ((fx= rk 1)  ArgmaxInvariantCert.)
+                                                               (else        BoundedKlCert.))))))
                                                  (%feat idwr-nodecode-collapse run-stream!
                                                    rt prog bk strat-nm first-in-tok max-toks temp seed
                                                    emit-text-str! emit-token! flush-wave!

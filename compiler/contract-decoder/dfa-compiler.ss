@@ -611,6 +611,22 @@
             'regex
             (string-append "regex:" pat)
             pat)))
+       ((equal? t "grammar")
+        (let ((pk (or (%hget rf-obj "pack") (%hget rf-obj "language")))
+              (g4 (or (%hget rf-obj "antlr4") (%hget rf-obj "grammar"))))
+          (cond
+           ((and (string? pk) (fx> (string-length pk) 0))
+            (make-response-format-spec
+              'grammar-pack
+              (string-append "grammar_pack:" pk)
+              pk))
+           ((and (string? g4) (fx> (string-length g4) 0))
+            (make-response-format-spec
+              'antlr4
+              (string-append "antlr4:" (number->string (string-length g4)))
+              g4))
+           (else
+            (error "response_format.grammar requires non-empty pack or antlr4")))))
        (else
         (error "unsupported response_format.type" t)))))))
 

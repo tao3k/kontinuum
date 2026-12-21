@@ -35,7 +35,11 @@
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
                  make-closure-bpe-codec-iface make-lr-structural-oracle-iface
                  lr-structural-oracle-state lr-structural-oracle-accepted?
-                 lr-structural-oracle-advance-lexeme!)
+                 lr-structural-oracle-fork lr-structural-oracle-advance-lexeme!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
+                 ecc-structural-decode-cert-rank
+                 ecc-fused-forced-prefix-batch-cap
+                 structured-open-span-warm-continue?)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
                  current-fused-prefill-spine-row)
         (only-in :tao3k/kontinuum/std/lease/holedag-mcone-nodecode-closure
@@ -68,6 +72,9 @@
   (import: "dfa-schema-compiler.ss")
   dfa-fused-forced-shortlist-admissible?
   dfa-open-span-wave-session-admissible?
+  ecc-structural-decode-cert-rank
+  ecc-fused-forced-prefix-batch-cap
+  structured-open-span-warm-continue?
   slot-dfa-run-stream!
   slot-dfa-collapse-stats
   reset-slot-dfa-collapse-stats!)
@@ -98,6 +105,23 @@
 (def *dfa-fano-escapes*      (make-atomic-fxbox 0))
 (def *dfa-faults*            (make-atomic-fxbox 0))
 (def +dfa-shortlist-buf-cache+ (make-concurrent-table 8 eq? eq?-hash))
+(def +dfa-bpe-enc-cache+       (make-concurrent-table 8 eq? eq?-hash))
+(def +dfa-bpe-enc-max-per-rt+  512)
+
+;; Lock-free POO/concurrent memoization of BPE literal encodings per runtime `rt`
+;; (`SG-1`: eliminates repeated per-request `model-session-encode-text` on forced keys & enums).
+(def (%dfa-encode-text-cached rt (txt : :string)) => :list
+  (let* ((sub (or (concurrent-table-ref +dfa-bpe-enc-cache+ rt #f)
+                  (let ((nt (make-concurrent-table 64 equal? equal?-hash)))
+                    (concurrent-table-set! +dfa-bpe-enc-cache+ rt nt)
+                    nt)))
+         (hit (concurrent-table-ref sub txt #f)))
+    (if (list? hit)
+      hit
+      (let ((toks (model-session-encode-text rt txt)))
+        (when (and (list? toks) (fx< (concurrent-table-size sub) +dfa-bpe-enc-max-per-rt+))
+          (concurrent-table-set! sub txt toks))
+        (if (list? toks) toks '())))))
 
 (def (%dfa-ensure-shortlist-buf! prog (sl-cap : :fixnum)) => :fixnum
   (let ((cur (concurrent-table-ref +dfa-shortlist-buf-cache+ prog #f)))
@@ -213,9 +237,11 @@
       (values #f -1 0 0)
       (let* ((raw-p  (if (pair? pend-toks) pend-toks (list fallback-tok)))
              (raw-n  (length raw-p))
-             ;; Keep fused batch <= 16 (warm decode/verify tile regime); prefill any longer prefix first.
-             (eff-p  (if (fx> raw-n 16)
-                       (let ((pre-n (fx- raw-n 16)))
+             ;; `SG-1`: Keep fused forced-prefix + tail-only shortlist strictly within the
+             ;; `B <= 16` coalesced `BoundedKl` wave-union indirect fastpath (`ecc-fused-forced-prefix-batch-cap`).
+             (f-cap  (ecc-fused-forced-prefix-batch-cap raw-n 16))
+             (eff-p  (if (fx> raw-n f-cap)
+                       (let ((pre-n (fx- raw-n f-cap)))
                          (model-session-prefill-delta! rt (%take-n raw-p pre-n))
                          (%drop-n raw-p pre-n))
                        raw-p))
@@ -263,7 +289,7 @@
 (def (%collapse-finite-literals! rt prog (tenc : graph-tape-encoder) (b2 : :fixnum) (nops : :fixnum)
                                  (vocab : :fixnum) (eos : :fixnum) (sl-buf : :fixnum) (sl-cap : :fixnum)
                                  (pending : :list) (first-in-tok : :fixnum) (lits : :list))
-  (let ((cands (map (lambda (s) (cons s (model-session-encode-text rt s))) lits)))
+  (let ((cands (map (lambda (s) (cons s (%dfa-encode-text-cached rt s))) lits)))
     (let hop-lp ((alive cands) (pend pending) (hop 0) (acc-r 0) (mwb 10000) (mmb 10000))
       (cond
         ((null? alive) (values #f "" pend acc-r 0 0 hop))
@@ -310,7 +336,7 @@
 (def (%run-lr-open-str! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
                         (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum)
                         (emit-text-str! : :procedure) (emit-token! : :procedure) (flush-wave! : :procedure)
-                        (open-span-runner-opt #f))
+                        (open-span-runner-opt #f) (warm-cont? : :boolean := #f))
   (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (tail-str "") (esc? #f) (closed? #f)
          (exact-tid -1) (slice-str "") (em-n 0)
          (pos0 (:- (gpu-prog-pos prog) :fixnum))
@@ -343,7 +369,7 @@
                       (else (scan (fx+ i 1) #f)))))))))
          (wvs
           (if (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t)
-            (:- (open-span-runner-opt cur-tok (fxmax 1 max-toks) on-tok! flush-wave! (lambda () (atomic-box-ref stop?))) :fixnum)
+            (:- (open-span-runner-opt cur-tok (fxmax 1 max-toks) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont?) :fixnum)
             (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
                    (eng (make-decode-engine (resolve-decode-strategy snm) bk))
                    (tel (decode-engine-run!
@@ -360,15 +386,15 @@
                      (substring body 0 (fx- bn 1))
                      body))
            (npnd   (cond ((fx>= exact-tid 0) (list exact-tid))
-                         ((fx> (string-length slice-str) 0) (model-session-encode-text rt slice-str))
-                         (else (model-session-encode-text rt "\"")))))
+                         ((fx> (string-length slice-str) 0) (%dfa-encode-text-cached rt slice-str))
+                         (else (%dfa-encode-text-cached rt "\"")))))
       (values (string-append "\"" safe "\"") npnd em-n wvs))))
 
 (def (%run-lr-open-num! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
                         (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum)
                         (emit-text-str! : :procedure) (emit-token! : :procedure) (flush-wave! : :procedure)
-                        (open-span-runner-opt #f))
-  (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (slice-str "") (em-n 0)
+                        (open-span-runner-opt #f) (warm-cont? : :boolean := #f))
+  (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (slice-str "") (em-n 0) (seen-digit? #f)
          (pos0 (:- (gpu-prog-pos prog) :fixnum))
          (temp-milli (inexact->exact (round (fl* (flmax 0.0 temp) 1000.0))))
          (on-tok!
@@ -378,20 +404,23 @@
                 (atomic-box-try-set-once! stop? #t)
                 (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
                        (n    (string-length frag)))
-                  (let scan ((i 0))
+                  (let scan ((i 0) (dig? seen-digit?) (start 0))
                     (cond
                       ((fx>= i n)
+                       (set! seen-digit? dig?)
                        (set! toks-rev (cons tid toks-rev))
                        (emit-token! tid) (set! em-n (fx+ em-n 1)))
-                      ((char-numeric? (string-ref frag i)) (scan (fx+ i 1)))
+                      ((and (not dig?) (char-whitespace? (string-ref frag i)))
+                       (scan (fx+ i 1) #f (fx+ i 1)))
+                      ((char-numeric? (string-ref frag i)) (scan (fx+ i 1) #t start))
                       (else
-                       (when (fx> i 0)
-                         (let ((sl (substring frag 0 i)))
+                       (when (and dig? (fx> i start))
+                         (let ((sl (substring frag start i)))
                            (emit-text-str! sl) (set! slice-str sl) (set! em-n (fx+ em-n 1))))
                        (atomic-box-try-set-once! stop? #t)))))))))
          (wvs
           (if (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t)
-            (:- (open-span-runner-opt cur-tok (fxmax 1 (fxmin 16 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?))) :fixnum)
+            (:- (open-span-runner-opt cur-tok (fxmax 1 (fxmin 16 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont?) :fixnum)
             (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
                    (eng (make-decode-engine (resolve-decode-strategy snm) bk))
                    (tel (decode-engine-run!
@@ -400,21 +429,106 @@
               (:- (decode-telemetry-waves tel) :fixnum)))))
     (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
     (flush-wave!)
-    (let* ((raw  (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
-           (npnd (if (fx> (string-length slice-str) 0) (model-session-encode-text rt slice-str) '())))
+    (let* ((raw0 (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
+           (rn   (string-length raw0))
+           (s0   (let lp ((i 0)) (if (and (fx< i rn) (char-whitespace? (string-ref raw0 i))) (lp (fx+ i 1)) i)))
+           (raw  (substring raw0 s0 rn))
+           (npnd (if (fx> (string-length slice-str) 0) (%dfa-encode-text-cached rt slice-str) '())))
       (values raw npnd em-n wvs))))
+
+(def (%ident-char? (c : :char) (first? : :boolean)) => :boolean
+  (if first?
+    (or (char-alphabetic? c) (char=? c #\_))
+    (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_) (char=? c #\-))))
+
+;; Stage C3 (`SG-2`): Open `:gerbil-parser` Identifier lexeme (`ident` / `identifier`)
+;; for typed DSLs (`plan-dsl`, `sexpr-code`, ANTLR4 grammars).
+(def (%run-lr-open-ident! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
+                          (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum)
+                          (emit-text-str! : :procedure) (emit-token! : :procedure) (flush-wave! : :procedure)
+                          (open-span-runner-opt #f) (warm-cont? : :boolean := #f))
+  (let* ((stop? (make-atomic-box #f)) (toks-rev '()) (slice-str "") (em-n 0) (seen-any? #f)
+         (pos0 (:- (gpu-prog-pos prog) :fixnum))
+         (temp-milli (inexact->exact (round (fl* (flmax 0.0 temp) 1000.0))))
+         (on-tok!
+          (lambda (tid)
+            (unless (atomic-box-ref stop?)
+              (if (fx= tid eos)
+                (atomic-box-try-set-once! stop? #t)
+                (let* ((frag (:- (model-session-decode-tokens->string rt (list tid)) :string))
+                       (n    (string-length frag)))
+                  (let scan ((i 0) (any? seen-any?) (start 0))
+                    (cond
+                      ((fx>= i n)
+                       (set! seen-any? any?)
+                       (set! toks-rev (cons tid toks-rev))
+                       (emit-token! tid) (set! em-n (fx+ em-n 1)))
+                      ((and (not any?) (char-whitespace? (string-ref frag i)))
+                       (scan (fx+ i 1) #f (fx+ i 1)))
+                      ((%ident-char? (string-ref frag i) (not any?))
+                       (scan (fx+ i 1) #t start))
+                      (else
+                       (when (and any? (fx> i start))
+                         (let ((sl (substring frag start i)))
+                           (emit-text-str! sl) (set! slice-str sl) (set! em-n (fx+ em-n 1))))
+                       (atomic-box-try-set-once! stop? #t)))))))))
+         (wvs
+          (if (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t)
+            (:- (open-span-runner-opt cur-tok (fxmax 1 (fxmin 12 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont?) :fixnum)
+            (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
+                   (eng (make-decode-engine (resolve-decode-strategy snm) bk))
+                   (tel (decode-engine-run!
+                          eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 (fxmin 12 max-toks)) temp seed
+                          on-tok! flush-wave! #f (lambda () (atomic-box-ref stop?)))))
+              (:- (decode-telemetry-waves tel) :fixnum)))))
+    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
+    (flush-wave!)
+    (let* ((raw0 (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
+           ;; Trim leading whitespace so LALR lexeme advances cleanly on `identifier`
+           (rn   (string-length raw0))
+           (s0   (let lp ((i 0)) (if (and (fx< i rn) (char-whitespace? (string-ref raw0 i))) (lp (fx+ i 1)) i)))
+           (raw  (substring raw0 s0 rn))
+           (npnd (if (fx> (string-length slice-str) 0) (%dfa-encode-text-cached rt slice-str) '())))
+      (values raw npnd em-n wvs))))
+
+;; Exact LR(1) stack-aware literal filter: prunes LR(0) merged FOLLOW terminals
+;; that are illegal under the live parser stack (`lr-structural-oracle-fork` O(1)),
+;; collapsing false multi-way states on reused nonterminals back into 0-DRAM forced steps!
+(def (%filter-stack-legal-lits raw (lits : :list)) => :list
+  (let lp ((xs lits) (acc '())) => :list
+    (if (null? xs)
+      (reverse acc)
+      (let ((lit (:- (car xs) :string)))
+        (let-values (((_if fk) (lr-structural-oracle-fork raw)))
+          (lp (cdr xs)
+              (if (and fk (lr-structural-oracle-advance-lexeme! fk lit))
+                (cons lit acc)
+                acc)))))))
 
 (def (%advance-lr-forced-chain! snap raw (max-steps : :fixnum)) => :string
   (let ((out (open-output-string)))
-    (let lp ((steps 0))
+    (let lp ((steps 0) (prev-word? #f))
       (if (or (fx>= steps max-steps) (lr-structural-oracle-accepted? raw))
         (get-output-string out)
-        (let* ((sid (lr-structural-oracle-state raw))
-               (exp (grammar-snapshot-state-expectation snap sid))
-               (fl  (and (lr-state-expectation? exp) (lr-state-expectation-forced-literal exp))))
+        (let* ((sid   (lr-structural-oracle-state raw))
+               (exp   (grammar-snapshot-state-expectation snap sid))
+               (fl0   (and (lr-state-expectation? exp) (lr-state-expectation-forced-literal exp)))
+               (fl    (cond
+                        ((and (string? fl0) (fx> (string-length fl0) 0)) fl0)
+                        ((and (lr-state-expectation? exp)
+                              (null? (lr-state-expectation-token-kinds exp))
+                              (pair? (lr-state-expectation-literals exp)))
+                         (let ((leg (%filter-stack-legal-lits raw (lr-state-expectation-literals exp))))
+                           (and (pair? leg) (null? (cdr leg)) (car leg))))
+                        (else #f))))
           (if (and (string? fl) (fx> (string-length fl) 0)
                    (lr-structural-oracle-advance-lexeme! raw fl))
-            (begin (display fl out) (lp (fx+ steps 1)))
+            (let* ((fn    (string-length fl))
+                   (st-w? (%ident-char? (string-ref fl 0) #t))
+                   (en-w? (%ident-char? (string-ref fl (fx- fn 1)) #f)))
+              (when (and prev-word? st-w?) (write-char #\space out))
+              (display fl out)
+              (lp (fx+ steps 1) en-w?))
             (get-output-string out)))))))
 
 (def (%run-lr-structural-stream! rt prog bk snap (max-risk : :fixnum)
@@ -438,61 +552,97 @@
                   (lambda (ts) (model-session-decode-tokens->string rt ts)))))
     (let-values (((_iface raw) (make-lr-structural-oracle-iface snap bpe)))
         (let lp ((pending (list first-in-tok)) (emitted 0) (full-wvs 0)
-                 (cum-risk 0) (min-wb 10000) (min-mb 10000) (esc? #f))
+                 (cum-risk 0) (min-wb 10000) (min-mb 10000) (esc? #f) (open-fidx 0) (last-word? #f))
           (if (or (lr-structural-oracle-accepted? raw) (fx>= emitted max-toks))
             (begin (flush-wave!) (%done-vec emitted full-wvs min-wb min-mb cum-risk max-risk esc? t0))
             ;; Stage A (`NVPR-T21`): LALR(1) Forced-Literal Chain (`0` GPU waves!)
-            (let* ((chain (%advance-lr-forced-chain! snap raw 64))
-                   (clen  (string-length chain)))
+            (let* ((chain0 (%advance-lr-forced-chain! snap raw 64))
+                   (clen0  (string-length chain0))
+                   (sep-a? (and last-word? (fx> clen0 0) (%ident-char? (string-ref chain0 0) #t)))
+                   (chain  (if sep-a? (string-append " " chain0) chain0))
+                   (clen   (string-length chain))
+                   (lw1?   (if (fx> clen 0) (%ident-char? (string-ref chain (fx- clen 1)) #f) last-word?)))
               (when (fx> clen 0)
                 (emit-text-str! chain)
                 (atomic-fxbox-fetch-add! *dfa-zero-gpu-ff-bytes* clen (memory-order relaxed)))
               (let ((em1 (fx+ emitted (if (fx> clen 0) (fxmax 1 (fxquotient (fx+ clen 3) 4)) 0))))
                 (if (or (lr-structural-oracle-accepted? raw) (fx>= em1 max-toks))
                   (begin (flush-wave!) (%done-vec em1 full-wvs min-wb min-mb cum-risk max-risk esc? t0))
-                  (let* ((pend1 (if (fx> clen 0) (append pending (model-session-encode-text rt chain)) pending))
+                  (let* ((pend1 (if (fx> clen 0) (append pending (%dfa-encode-text-cached rt chain)) pending))
                          (exp   (grammar-snapshot-state-expectation snap (lr-structural-oracle-state raw)))
-                         (lits  (if (lr-state-expectation? exp) (lr-state-expectation-literals exp) '()))
-                         (kinds (if (lr-state-expectation? exp) (lr-state-expectation-token-kinds exp) '())))
+                         (raw-l (if (lr-state-expectation? exp) (lr-state-expectation-literals exp) '()))
+                         (kinds (if (lr-state-expectation? exp) (lr-state-expectation-token-kinds exp) '()))
+                         (lits  (if (and (null? kinds) (pair? raw-l) (pair? (cdr raw-l)))
+                                  (%filter-stack-legal-lits raw raw-l)
+                                  raw-l)))
                     (cond
-                      ;; Stage B (`NVPR-T7/T8/T22` + `EC-3`): Single-Pass Fused Forced-Prefix + `mg_lmhead_shortlist`
+                      ;; Stage B (`NVPR-T7/T8/T22` + `EC-3` + `SG-1`): Single-Pass Fused Forced-Prefix (`B <= 16`) + `mg_lmhead_shortlist`
                       ((and (null? kinds) (pair? lits)
                             (eq? (nvpr-dfa-state-collapse-action
                                    (length lits) +nvpr-max-shortlist-branch+
                                    (fxmin cum-risk max-risk) max-risk 0 #t)
                                  +nvpr-dfa-action-shortlist-collapse+))
-                       (let-values (((ok-b? win-lit next-pend add-r b-wb b-mb _h)
-                                     (%collapse-finite-literals! rt prog tenc b2 nops vocab eos sl-buf sl-cap pend1 first-in-tok lits)))
-                         (if (or (not ok-b?) (not (lr-structural-oracle-advance-lexeme! raw win-lit)))
-                           (%fail-vec t0)
-                           (let* ((nxt-r (fx+ cum-risk add-r)) (over? (fx> nxt-r max-risk)))
-                             (when (and over? (not esc?))
-                               (atomic-fxbox-fetch-add! *dfa-fano-escapes* 1 (memory-order relaxed)))
-                             (emit-text-str! win-lit)
-                             (lp next-pend (fx+ em1 (fxmax 1 (fxquotient (fx+ (string-length win-lit) 3) 4)))
-                                 full-wvs nxt-r (fxmin min-wb b-wb) (fxmin min-mb b-mb) (or esc? over?))))))
-                      ;; Stage C1: Open JSON String (`(str)`)
+                       (let* ((all-word? (and lw1?
+                                              (let chk ((xs lits))
+                                                (or (null? xs)
+                                                    (let ((s (:- (car xs) :string)))
+                                                      (and (fx> (string-length s) 0)
+                                                           (%ident-char? (string-ref s 0) #t)
+                                                           (chk (cdr xs))))))))
+                              (pend-b    (if all-word? (append pend1 (%dfa-encode-text-cached rt " ")) pend1)))
+                         (when all-word? (emit-text-str! " "))
+                         (let-values (((ok-b? win-lit next-pend add-r b-wb b-mb _h)
+                                       (%collapse-finite-literals! rt prog tenc b2 nops vocab eos sl-buf sl-cap pend-b first-in-tok lits)))
+                           (if (or (not ok-b?) (not (lr-structural-oracle-advance-lexeme! raw win-lit)))
+                             (%fail-vec t0)
+                             (let* ((nxt-r (fx+ cum-risk add-r)) (over? (fx> nxt-r max-risk))
+                                    (wn    (string-length win-lit))
+                                    (lw2?  (and (fx> wn 0) (%ident-char? (string-ref win-lit (fx- wn 1)) #f))))
+                               (when (and over? (not esc?))
+                                 (atomic-fxbox-fetch-add! *dfa-fano-escapes* 1 (memory-order relaxed)))
+                               (emit-text-str! win-lit)
+                               (lp next-pend (fx+ em1 (fxmax 1 (fxquotient (fx+ wn 3) 4)))
+                                   full-wvs nxt-r (fxmin min-wb b-wb) (fxmin min-mb b-mb) (or esc? over?) open-fidx lw2?))))))
+                      ;; Stage C1: Open JSON/DSL String (`(str)`)
                       ((memq 'str kinds)
                        (emit-text-str! "\"")
-                       (let ((cur-t (%flush-pending-to-cur-tok! rt (append pend1 (model-session-encode-text rt "\"")) first-in-tok)))
+                       (let ((cur-t (%flush-pending-to-cur-tok! rt (append pend1 (%dfa-encode-text-cached rt "\"")) first-in-tok))
+                             (wc?   (structured-open-span-warm-continue? open-fidx)))
                          (let-values (((lex npnd on owvs)
                                        (%run-lr-open-str! rt prog bk eos cur-t (fx- max-toks em1)
                                                           temp seed emit-text-str! emit-token! flush-wave!
-                                                          open-span-runner-opt)))
+                                                          open-span-runner-opt wc?)))
                            (when (fx> on 0) (atomic-fxbox-fetch-add! *dfa-open-span-toks* on (memory-order relaxed)))
                            (if (lr-structural-oracle-advance-lexeme! raw lex)
-                             (lp npnd (fx+ em1 on) (fx+ full-wvs owvs) cum-risk min-wb min-mb esc?)
+                             (lp npnd (fx+ em1 on) (fx+ full-wvs owvs) cum-risk min-wb min-mb esc? (fx+ open-fidx 1) #f)
                              (%fail-vec t0)))))
-                      ;; Stage C2: Open JSON Number (`(number)`)
-                      ((memq 'number kinds)
-                       (let ((cur-t (%flush-pending-to-cur-tok! rt pend1 first-in-tok)))
+                      ;; Stage C2: Open Number (`(number)` / `(num)`)
+                      ((or (memq 'number kinds) (memq 'num kinds))
+                       (let ((cur-t (%flush-pending-to-cur-tok! rt pend1 first-in-tok))
+                             (wc?   (structured-open-span-warm-continue? open-fidx)))
                          (let-values (((lex npnd on owvs)
                                        (%run-lr-open-num! rt prog bk eos cur-t (fx- max-toks em1)
                                                           temp seed emit-text-str! emit-token! flush-wave!
-                                                          open-span-runner-opt)))
+                                                          open-span-runner-opt wc?)))
                            (when (fx> on 0) (atomic-fxbox-fetch-add! *dfa-open-span-toks* on (memory-order relaxed)))
                            (if (and (fx> (string-length lex) 0) (lr-structural-oracle-advance-lexeme! raw lex))
-                             (lp npnd (fx+ em1 on) (fx+ full-wvs owvs) cum-risk min-wb min-mb esc?)
+                             (lp npnd (fx+ em1 on) (fx+ full-wvs owvs) cum-risk min-wb min-mb esc? (fx+ open-fidx 1) #t)
+                             (%fail-vec t0)))))
+                      ;; Stage C3 (`SG-2`): Open Identifier (`(ident)` / `(identifier)`)
+                      ((or (memq 'ident kinds) (memq 'identifier kinds))
+                       (let* ((pend-id (if lw1?
+                                         (begin (emit-text-str! " ")
+                                                (append pend1 (%dfa-encode-text-cached rt " ")))
+                                         pend1))
+                              (cur-t   (%flush-pending-to-cur-tok! rt pend-id first-in-tok))
+                              (wc?     (structured-open-span-warm-continue? open-fidx)))
+                         (let-values (((lex npnd on owvs)
+                                       (%run-lr-open-ident! rt prog bk eos cur-t (fx- max-toks em1)
+                                                            temp seed emit-text-str! emit-token! flush-wave!
+                                                            open-span-runner-opt wc?)))
+                           (when (fx> on 0) (atomic-fxbox-fetch-add! *dfa-open-span-toks* on (memory-order relaxed)))
+                           (if (and (fx> (string-length lex) 0) (lr-structural-oracle-advance-lexeme! raw lex))
+                             (lp npnd (fx+ em1 on) (fx+ full-wvs owvs) cum-risk min-wb min-mb esc? (fx+ open-fidx 1) #t)
                              (%fail-vec t0)))))
                       ;; Fail closed on any unhandled LALR state (ZERO unconstrained fallback!)
                       (else

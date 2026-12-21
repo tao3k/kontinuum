@@ -57,6 +57,7 @@
         "../../epistemic-context-wave-bridge.ss"
         "../structural-grammar/types.ss"
         "../structural-grammar/engine.ss"
+        "../structural-grammar/streaming-ast-drafter.ss"
         "types.ss"
         "engine.ss"
         "device-driver.ss"
@@ -84,7 +85,7 @@
   pb-session-seed-tokens! pb-session-seed-tokens-async!
   pb-session-await-seed! pb-session-seed-sig-matches?
   pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-streaming-ast! pb-session-attach-eagle! pb-session-attach-dflash! pb-session-attach-trace-jit! pb-session-attach-epistemic-context! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   b1-isolated-wave-us
   EpistemicWaveDriver.)
@@ -307,6 +308,7 @@
 (defstruct epistemic-wave-session
   ((jdrv : jacobi-device-driver) (mb-pool : multi-branch-draft-pool) (suffix-drv : suffix-window-drafter)
    (grammar-opt : :t) (grammar-raw-opt : :t) (grammar-hard-r1? : :boolean)
+   (streaming-ast-opt : :t)
    (moe-sparse-opt : :t) (cegar-opt : :t) (eagle-opt : :t) (dflash-opt : :t) (trace-jit-opt : :t) (epistemic-ctx-opt : :t) (entropy-gov : entropy-tree-governor)
    (v-toks-buf : :s32vector) (v-pars-buf : :s32vector) (r1-probe-buf : :s32vector) (r1-sync-buf : :s32vector)
    (pending-r1-len : :fixnum) (r1-closed-s32 : :s32vector) (r1-mask-u32 : :u32vector) (r1-mask-buf-id : :fixnum)
@@ -347,6 +349,7 @@
       (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt)
       (and (lr-structural-oracle? grammar-raw-opt) grammar-raw-opt)
       (and grammar-hard-r1? #t)
+      #f
       (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
       (and (cegar-exit-session? cegar-opt) cegar-opt)
       (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
@@ -372,6 +375,10 @@
     (set! s.grammar-opt (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt))
     (set! s.grammar-raw-opt (and (lr-structural-oracle? raw-opt) raw-opt))
     (set! s.grammar-hard-r1? hard-r1?)) (void))
+
+(def (pb-session-attach-streaming-ast! (sess : epistemic-wave-session) ast-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.streaming-ast-opt (and (streaming-ast-drafter? ast-opt) ast-opt))) (void))
 
 (def (pb-session-attach-eagle! (sess : epistemic-wave-session) eagle-opt) => :void
   (using (s sess :- epistemic-wave-session)
@@ -1046,13 +1053,25 @@
                                    ;; and POO-memoized `frontier-cache` branches) and grafts every disjoint
                                    ;; sibling into spare verification slots `< df-cap` (`0-ULP` GPU verified).
                                    (let* ((aux-ok? (or (not has-m?) (%pb-sx-roi-admit? s)))
+                                          (df-cap (fxmin (fxmin df-vcap df-hw) room))
+                                          ;; `SG-3`: Zero-GPU streaming code-AST auxiliary branch (only inside live code,
+                                          ;; and on MoE strictly high-confidence `aml >= 5` so low-margin 2-grams never
+                                          ;; inflate MoE expert union or trip `DFlash` ROI skips!).
+                                          (ast-aux
+                                            (if s.streaming-ast-opt
+                                              (let-values (((atv apv an aml)
+                                                            (streaming-ast-drafter-propose! s.streaming-ast-opt cur-tok df-cap)))
+                                                (and (fx> an 1)
+                                                     (or (not has-m?) (fx>= aml 5))
+                                                     (make-collapse-aux-branch 'streaming-ast atv apv an 0 aml #f)))
+                                              #f))
                                           (aux-branches
-                                            (if aux-ok?
-                                              (append (if ec-aux (list ec-aux) '())
-                                                      (if fed-aux (list fed-aux) '())
-                                                      pf-branches)
-                                              '()))
-                                          (df-cap (fxmin (fxmin df-vcap df-hw) room)))
+                                            (append (if ast-aux (list ast-aux) '())
+                                                    (if aux-ok?
+                                                      (append (if ec-aux (list ec-aux) '())
+                                                              (if fed-aux (list fed-aux) '())
+                                                              pf-branches)
+                                                      '()))))
                                      (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
                                        (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
                                        (if (fx<= dn 1)

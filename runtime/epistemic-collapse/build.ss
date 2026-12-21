@@ -75,6 +75,8 @@
         "features/structural-grammar/engine"
         "features/jacobi-lookahead/suffix-tree-drafter"
         "features/structural-grammar/grammar-compiler-frontend"
+        "features/structural-grammar/streaming-ast-drafter"
+        "features/structural-grammar/core-ir"
         "features/structural-grammar/grammar-frontends"
         "features/structural-grammar/thought-graph-ast"
         "features/structural-grammar/thought-graph-fold"

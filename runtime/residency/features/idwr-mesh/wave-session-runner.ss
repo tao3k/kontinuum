@@ -51,6 +51,9 @@
         (only-in "./turn-stability-stepper.ss"
                  build-turn-stability-dispatch
                  full-rt-step-decode-wave-stability!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/streaming-ast-drafter
+                 create-streaming-ast-drafter
+                 streaming-ast-drafter-observe-token!)
         "./dflash-session-lifecycle.ss"
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
@@ -510,14 +513,15 @@
                  (sgov! (.@ jl dflash-set-governor!))
                  (egov  ((.@ jl pb-entropy-gov) ws))
                  (acc   (make-s32vector 64 0)))
-             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn)
+             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn (warm-continue? #f))
                (sgov! df egov)
                (att! ws df)
                ;; Sync DFlash to the freshly prefilled forced-key prefix before speculative open-span waves!
                (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
                  (rb! df p0)
                  (sync! df))
-               (beg! ws)
+               (unless warm-continue?
+                 (beg! ws))
                (let lp ((cur cur-tok) (em 0) (wvs 0))
                  (if (or (fx>= em max-n) (stop?-fn))
                    (begin
@@ -612,6 +616,7 @@
          (bf-rec-tel!        (.@ bf record-telemetry!))
          (bslv  (%full-rt-ensure-bpat-solver! prog))
          (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
+         (ast-d (create-streaming-ast-drafter))
          (_reg-pe0 (when cgov (%ensure-causal-policy-envelope-registered!)))
          (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
@@ -660,6 +665,7 @@
     ((.@ jl pb-set-post-close-ban-toks!) ws (if in-think? '() pc-bans))
     ((.@ jl pb-set-eos-exclude-toks!) ws eos-ids)
     ((.@ jl pb-set-in-think-eos-redirect!) ws (if in-think? close-think-tok -1))
+    ((.@ jl pb-attach-streaming-ast!) ws ast-d)
     (beg! ws)
     ;; `PO-1`: If `full-rt-rpc.ss` already dispatched GPU-prefill-overlapped `WSDeque`
     ;; corpus seeding for this exact `hist-ids` signature, skip redundant re-seeding
@@ -856,6 +862,8 @@
                                      (pc    (cond ((string? em-pc) em-pc)
                                                   (tok-piece-fn (tok-piece-fn tk))
                                                   (else ""))))
+                                (when (and (not in-think?) (fx> (string-length pc) 0))
+                                  (streaming-ast-drafter-observe-token! ast-d tk pc))
                                 (when (and (not in-think?)
                                            (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
                                   (set! ans-emitted (fx+ ans-emitted 1))
