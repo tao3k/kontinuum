@@ -29,18 +29,39 @@
   %dflash-launch-prefetch-async!
   %dflash-run-block-diffusion!)
 
-;; Emit linear projection for `g` rows (`g in 1..64`) using 2D `Q4_0_GPU` MMA (`gy = ceil(g/BM)`!) or scalar `Q4_0`.
+;; Emit linear projection for `g` rows (`g in 1..64`):
+;;   - Uses deterministic Split-K `Q4_0_GPU` MMA (`S in {2, 4}`, `<= 1 MiB` SLC scratch, `RFC-0007` `SC-1b`)
+;;     on narrow-N tall-K projections (`w-fc`, `w-o`, `w-down`, `w-kv`, `1 <= g <= 16`) for 4x GPU occupancy;
+;;   - Otherwise uses 2D `Q4_0_GPU` MMA (`gy = ceil(g/BM)`) or scalar `Q4_0`.
 (def (%emit-dflash-lin! (e : dflash-block-engine) tape (ci : :fixnum) (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
                         (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum) (pk? : :boolean)) => :fixnum
-  (let ((p-ql (if (fx<= g 8) e.p-q4-lin-m8 e.p-q4-lin-m16)) (bm (if (fx<= g 8) 8 16)))
-    (if (and pk? (fx>= p-ql 0))
-      (%pack2d! tape ci p-ql (%cdiv N 64) (%cdiv g bm) 256
-                `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
-      (%pack2d! tape ci e.p-lin (%cdiv N 4) g 128
-                `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y)))))))
-  (fx+ ci 1))
+  (let* ((p-ql (if (fx<= g 8) e.p-q4-lin-m8 e.p-q4-lin-m16))
+         (p-sk (if (fx<= g 8) e.p-q4-sk-m8 e.p-q4-sk-m16))
+         (bm   (if (fx<= g 8) 8 16))
+         (S    (dflash-splitk-linear-splits
+                 pk? (and (fx>= p-sk 0) (fx>= e.p-sk-red 0) (fx>= e.sk-partial-bid 0))
+                 e.sk-partial-bytes N K g)))
+    (cond
+      ((fx> S 1)
+       (%pack2d! tape ci p-sk (%cdiv N 64) S 256
+                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid)))
+                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
+                   (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list S)))))
+       (%pack2d! tape (fx+ ci 1) e.p-sk-red (%cdiv (fx* g N) 256) 1 256
+                 `((0 ,(%h-dev e.sk-partial-bid)) (1 ,(%h-dev y-bid)))
+                 `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list g))) (4 ,(u32s->u8v-le (list S)))
+                   (5 ,(u32s->u8v-le (list (bitwise-and add-y 1)))) (6 ,(u32s->u8v-le '(0)))))
+       (fx+ ci 2))
+      ((and pk? (fx>= p-ql 0))
+       (%pack2d! tape ci p-ql (%cdiv N 64) (%cdiv g bm) 256
+                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
+       (fx+ ci 1))
+      (else
+       (%pack2d! tape ci e.p-lin (%cdiv N 4) g 128
+                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y)))))
+       (fx+ ci 1)))))
 
 
 ;; Shared ground-chunk tape packer (`ci` -> `new-ci`) used by both standalone grounding and 1-CB fused prefetch.
@@ -187,16 +208,25 @@
                         `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-attn)) (3 ,(%h-dev e.blk-norm-bid)))
                         `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))
               (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-qkv e.blk-norm-bid e.blk-qkv-bid qkv-d H bd 0 use-q4?))
-              (when (and (fx>= lb.wn-q 0) (fx>= e.p-qknorm 0))
-                (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)))
-                          `((2 ,(u32s->u8v-le (list e.n-q))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
-                            (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
-                (set! ci (fx+ ci 1)))
-              (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
-                (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-k)))
-                          `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
-                            (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
-                (set! ci (fx+ ci 1)))
+              (if (dflash-dual-qknorm-admissible? e.p-qknorm-dual lb.wn-q lb.wn-k e.n-q e.n-kv e.hd)
+                (begin
+                  (%pack2d! tape ci e.p-qknorm-dual (fx+ e.n-q e.n-kv) bd 256
+                            `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)) (2 ,(%h-dev lb.wn-k)))
+                            `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv)))
+                              (5 ,(u32s->u8v-le (list e.hd))) (6 ,(u32s->u8v-le (list qkv-d)))
+                              (7 ,(u32s->u8v-le (list bd))) (8 ,(f32->u8v-le e.eps))))
+                  (set! ci (fx+ ci 1)))
+                (begin
+                  (when (and (fx>= lb.wn-q 0) (fx>= e.p-qknorm 0))
+                    (%pack2d! tape ci e.p-qknorm e.n-q bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-q)))
+                              `((2 ,(u32s->u8v-le (list e.n-q))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
+                                (5 ,(u32s->u8v-le '(0))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                    (set! ci (fx+ ci 1)))
+                  (when (and (fx>= lb.wn-k 0) (fx>= e.p-qknorm 0))
+                    (%pack2d! tape ci e.p-qknorm e.n-kv bd 256 `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.wn-k)))
+                              `((2 ,(u32s->u8v-le (list e.n-kv))) (3 ,(u32s->u8v-le (list e.hd))) (4 ,(u32s->u8v-le (list qkv-d)))
+                                (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
+                    (set! ci (fx+ ci 1)))))
               (set! ctx-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 188) ctx-offs))
               (if e.real-mtap?
                 (cond

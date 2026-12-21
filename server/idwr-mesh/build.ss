@@ -10,7 +10,8 @@
         "mesh-http-router"
         "gateway-feature-assembly"
         "controlplane-protocol-base"
-        "cluster-router-policy"
+        (gxc: "cluster-router-policy"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-router-policy.json")))
         "cluster-router-epp-scoring"
         "mesh-emmu-escape"
         "mesh-gateway-codec"
@@ -27,18 +28,25 @@
         "worker-session"
         "worker-process"
         "standard-serving-codec"
-        "state-handoff-codec"
+        (gxc: "state-handoff-codec"
+              (extra-inputs: ("server/idwr-mesh/protocols/mooncake-state-handoff.json")))
         "state-handoff-state"
         "state-handoff-routes"
         "state-handoff-protocol"
-        "cluster-membership-drain"
-        "cluster-health-rebalance"
-        "cluster-traffic-governance-codec"
+        (gxc: "cluster-membership-drain"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-membership-drain.json")))
+        (gxc: "cluster-health-rebalance"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-health-rebalance.json")))
+        (gxc: "cluster-traffic-governance-codec"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-traffic-governance.json")))
         "cluster-traffic-governance-state"
-        "cluster-traffic-governance-routes"
+        (gxc: "cluster-traffic-governance-routes"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-traffic-governance.json")))
         "cluster-traffic-governance"
-        "cluster-rollout-orchestrator"
-        "cluster-state-snapshot"
+        (gxc: "cluster-rollout-orchestrator"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-rollout-orchestrator.json")))
+        (gxc: "cluster-state-snapshot"
+              (extra-inputs: ("server/idwr-mesh/protocols/cluster-state-snapshot.json")))
         "cluster-router-epp-state"
         "cluster-router-epp-http"
         "cluster-router-epp"

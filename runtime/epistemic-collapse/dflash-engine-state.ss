@@ -23,6 +23,7 @@
   +dflash-tap-max-rows+ +dflash-real-tap-max-rows+
   +dflash-stash-base+ +dflash-stash-cap+ +dflash-tap-buf-rows+
   +dflash-ground-chunk-rows+ +dflash-max-frspec-k+ +dflash-q4gpu-tile-bytes+
+  +dflash-splitk-scratch-bytes+
   %cdiv %h-dev %h-w %pso1 %now-ms %pack2d! %pack1d!
   (struct-out dflash-layer-bufs)
   (struct-out dflash-block-engine)
@@ -38,6 +39,7 @@
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
 (def +dflash-stash-base+ 448) (def +dflash-stash-cap+ 64) (def +dflash-tap-buf-rows+ 512)
 (def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 65536) (def +dflash-q4gpu-tile-bytes+ 1152)
+(def +dflash-splitk-scratch-bytes+ 1048576)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum (fxquotient (fx+ a (fx- b 1)) b))
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
@@ -75,6 +77,7 @@
    (split-o-bid : :fixnum) (split-ml-bid : :fixnum)
    (frspec-ids-bid : :fixnum) (fr-q4gpu-bid : :fixnum) (logits-bid : :fixnum)
    (splitk-f32-bid : :fixnum) (splitk-u32-bid : :fixnum)
+   (sk-partial-bid : :fixnum) (sk-partial-bytes : :fixnum)
    (cbn-val-bid : :fixnum) (cbn-idx-bid : :fixnum) (cbn-n-blks : :fixnum)
    (out-toks-bid : :fixnum) (out-meta-bid : :fixnum)
    (p-tap : :fixnum) (p-concat : :fixnum) (p-ctx-concat : :fixnum) (p-embed : :fixnum)
@@ -87,6 +90,7 @@
    (p-bidir-sw : :fixnum) (p-bidir-sw-amx : :fixnum)
    (p-bidir-sw-amx-sk : :fixnum) (p-bidir-sw-sk-red : :fixnum)
    (p-cbn-m8 : :fixnum) (p-cbn-m16 : :fixnum) (p-cbn-red : :fixnum)
+   (p-q4-sk-m8 : :fixnum) (p-q4-sk-m16 : :fixnum) (p-sk-red : :fixnum) (p-qknorm-dual : :fixnum)
    (tape-u8 : :u8vector) (host-tok1 : :u32vector) (host-acc-idx : :u32vector)
    (host-toks : :u32vector) (host-meta : :f32vector) (host-probs : :f32vector)
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
@@ -190,10 +194,16 @@
                (p-aswsk (%pso1 prog "mg_dflash_bidir_attn_sw_amx_sk_f16_b"))
                (p-aswred (%pso1 prog "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"))
                (p-cb8 (%cbn-pso-for-dtype prog tp.lm-dtype #f))
-               (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32)))
+               (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
+               (p-sk8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")) (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
+               (p-skr (%pso1 prog "mg_splitk_reduce_f32")) (p-qknd (%pso1 prog "mg_dflash_qk_rmsnorm_dual_b")))
           (if (or (fx< p-fr 0) (fx< p-seed 0) (fx< p-norm 0) (fx< p-lin 0) (fx< p-glu 0) (fx< p-ckv 0) (fx< p-att 0) (fx< p-top 0)) #f
             (let* ((tap-b (fx* (fx* +dflash-tap-max-rows+ H) 4)) (fr-u32 (make-u32vector kfr 0))
                    (fr-bid (gpu-prog-alloc-raw-buf! prog (fx* kfr 4) 0))
+                   (sk-bid (if (and (fx>= p-sk8 0) (fx>= p-sk16 0) (fx>= p-skr 0))
+                             (gpu-prog-alloc-raw-buf! prog +dflash-splitk-scratch-bytes+ 0)
+                             -1))
+                   (sk-bytes (if (fx>= sk-bid 0) +dflash-splitk-scratch-bytes+ 0))
                    (use-cbn? (and fv? (fx>= p-cbr 0) (or (fx>= p-cb8 0) (fx>= p-cb16 0)))))
               (if (and (u32vector? fr-ids-opt) (fx>= (u32vector-length fr-ids-opt) kfr))
                 (do ((i 0 (fx+ i 1))) ((fx>= i kfr)) (u32vector-set! fr-u32 i (u32vector-ref fr-ids-opt i)))
@@ -211,11 +221,13 @@
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd kfr) 4) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 24) 0))
                 (if use-cbn? -1 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 32) 8) 0))
+                sk-bid sk-bytes
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1)
                 (if use-cbn? (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd nblks) 4) 0) -1) nblks
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 2) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 4) 4) 0)
                 p-tap p-cat p-ccat p-emb p-seed p-norm p-qkn p-lin p-glu p-pk4 p-ql8 p-ql16 p-qg8 p-qg16
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
+                p-sk8 p-sk16 p-skr p-qknd
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643

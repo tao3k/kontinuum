@@ -130,8 +130,8 @@
    (prefix-seg    : :t)       ;; #f or emmu-pt-seg
    (prefix-blocks : :fixnum)
    (ssm-slot-id   : :fixnum)  ;; -1 when unallocated
-   (qwen4-sess    : :t)       ;; opaque external qwen4 session pointer if any
-   (qwen4-free-fn : :t)
+   (ext-sess      : :t)       ;; opaque external model session pointer if any
+   (ext-free-fn   : :t)
    (c-handle      : :t)       ;; optional POD view cached by ffi-engine
    (c-free-fn     : :t)
    (released-b    : :t))      ;; single-source atomic-fxbox: 0=live, 1=released

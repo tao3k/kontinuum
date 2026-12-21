@@ -310,12 +310,13 @@
                                e)))))
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess))
-         (gpool  (create-banked-gdn-pool)))
+         (gpool  (create-banked-gdn-pool))
+         (ehook  (epistemic-session-attach-default-entropy-hook! g tenc c4stk prn (epistemic-wave-session-entropy-gov ws))))
     (make-epistemic-chat-driver
       sess cart jdrv ws greg codec q4ar c4stk pvm-b pvm-al s32bk eagle dflash tjb qsess gpool #f 0 0 0 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
-      0.0 0.0 0 #f)))
+      0.0 0.0 0 ehook)))
 
 ;; Release any pooled GPU GDN banks held by this chat session (`0` GPU leak, Lean Theorem 50).
 (def (epistemic-chat-release-mimo-pool! (drv : epistemic-chat-driver)) => :void
@@ -755,12 +756,10 @@
                           prog tenc prefix stems (lambda (toks) (model-session-decode-tokens->string d.sess toks))
                           spec-opt: spec-opt max-gen-per-hole: max-gen-per-hole
                           max-lanes: max-lanes eos-ids: eos-ids b1-bytes: b1-b
-                          reuse-live-prefix-pos: live-p
-                          pending-dirty?: #f
+                          reuse-live-prefix-pos: live-p pending-dirty?: #f
                           on-wave-complete: (and (procedure? d.wave-entropy-hook) (lambda (_w ek _wg) (d.wave-entropy-hook ek)))
                           gdn-pool-opt: d.mimo-gdn-pool))
-                      (lambda ()
-                        (epistemic-chat-invalidate-after-mcone! d)))))
+                      (lambda () (epistemic-chat-invalidate-after-mcone! d)))))
       (set! d.turn-seq (fx+ d.turn-seq 1))
       (set! d.total-dec-ms (fl+ d.total-dec-ms (thought-mcone-report-decode-ms rep)))
       (set! d.total-dec-toks (fx+ d.total-dec-toks (thought-mcone-report-total-tokens rep)))

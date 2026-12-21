@@ -219,27 +219,35 @@
                           (dflash-engine-clear-telemetry! eng)
                           (set! e.clean-diff-ms-ewma warm-clean)) #t))))))))))))
 
-;; Shared tri-regime warm-prime + 3-pass robust Maxwell's Demon observer calibration
-;; (`dflashWarmCalibrationCleanMs`), used by BOTH initial safetensors load and FR-Spec
-;; shortlist replacement so `reg=0/1/2` stay compiled and `clean-diff-ms-ewma` is immune
-;; to single-shot cold PSO/clock transients.
+;; Shared dual-horizon tri-regime warm-prime + 3-pass robust Maxwell's Demon observer
+;; calibration (`RFC-0007` `SC-1a`, `DflashDualHorizonSplitkAndSensorSafety.lean`):
+;; pre-compiles ALL active horizon widths (`Bd in {8, 16}` <= `max-block-size`) across
+;; all 3 attention regimes (`ctx = 1`, `ctx = 64`, `ctx = wctx`) so mid-turn adaptive
+;; horizon switches (`Bd 8 <-> 16`) suffer ZERO cold Metal PSO/tape freeze!
 (def (%dflash-warm-prime-all-regimes! (eng : dflash-block-engine)) => :void
   (using (e eng :- dflash-block-engine)
     (when e.has-weights?
-      (let ((wctx    (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx e.block-size))
+      (let ((old-bd  e.block-size)
             (old-ctx e.ctx-len)
-            (old-blk e.total-blocks))
+            (old-blk e.total-blocks)
+            (bds     (dflash-warm-prime-block-sizes e.block-size e.max-block-size)))
         (dynamic-wind
           void
           (lambda ()
-            (set! e.ctx-len 1)
-            (%dflash-run-block-diffusion! eng 0)
-            (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 e.block-size)))
-              (set! e.ctx-len 64)
-              (%dflash-run-block-diffusion! eng 0))
-            (when (fx> wctx 1)
-              (set! e.ctx-len wctx)
-              (%dflash-run-block-diffusion! eng 0))
+            (for-each
+              (lambda (bd)
+                (set! e.block-size bd)
+                (let ((wctx (dflash-warm-splitk-ctx e.real-mtap? e.max-ctx bd)))
+                  (set! e.ctx-len 1)
+                  (%dflash-run-block-diffusion! eng 0)
+                  (when (and e.real-mtap? (fx>= e.max-ctx (fx+ 64 bd)))
+                    (set! e.ctx-len 64)
+                    (%dflash-run-block-diffusion! eng 0))
+                  (when (fx> wctx 1)
+                    (set! e.ctx-len wctx)
+                    (%dflash-run-block-diffusion! eng 0))))
+              bds)
+            (set! e.block-size old-bd)
             (set! e.ctx-len 1)
             (set! e.clean-diff-ms-ewma 0.0)
             (let* ((p1 (%dflash-run-block-diffusion! eng 0))
@@ -247,6 +255,7 @@
                    (p3 (%dflash-run-block-diffusion! eng 0)))
               (set! e.clean-diff-ms-ewma (dflash-warm-calibration-clean-ms p1 p2 p3))))
           (lambda ()
+            (set! e.block-size old-bd)
             (set! e.ctx-len old-ctx)
             (set! e.total-blocks old-blk))))))
   (void))

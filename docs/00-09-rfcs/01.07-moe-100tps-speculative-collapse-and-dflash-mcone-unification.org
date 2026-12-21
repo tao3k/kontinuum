@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: 01.07 RFC-0007: Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification
+#+PROPERTY: ARTIFACT_CLASS rfc
+#+PROPERTY: header-args :eval never-export
+
+* 01.07 RFC-0007: Post-100 tok/s Sparse-MoE Speculative Collapse, Sub-2ms DFlash & M-Cone Unification :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0007
+:CUSTOM_ID: jd-01-07
+:JD_AREA: 00-09
+:JD_ID: 01.07
+:CONTRACT_REF: kontinuum.rfc.v1
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumShannonEntropyBpatRedBlue
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/shannon-entropy-bpat/dflash_block_diffusion_and_tree_spec.qnt
+:END:
+
+:RELATIONS:
+- UPSTREAM_INDEX :: [[id:kont-doc-root][00.00 Kontinuum Documentation Index]]
+- CORE_FIRST_LAW :: [[id:kont-adr-0246-shannon-predictive-entropy-law-bpat][54.02 Shannon Predictive Entropy Law & BPAT Decisions]]
+- PEER_RFC_ICS :: [[id:kont-rfc-0006][01.06 RFC-0006 Inference Context System Algebra & Structural KV Hits]]
+- PEER_ARCHITECTURE :: [[file:../30-39-architecture/31.08-native-scheme-parallel-pillars-and-silicon-overlap.org::#jd-31-08-10][31.08.10 Native Scheme Parallel Pillars]]
+- CODE_CONTRACT :: [[file:../../runtime/epistemic-collapse/dflash-block-drafter.ss::DFlashBlockDrafter.][DFlashBlockDrafter.]]
+- CODE_CONTRACT :: [[file:../../runtime/residency/epistemic-chat-session.ss::EpistemicChatSession.][EpistemicChatSession.]]
+- LEAN_THEOREM :: [[file:../../dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean][SplitKDflashAndTreeAttentionSafety.lean]]
+:END:
+
+** 01.07.10 Core Thesis & Dimensionless Sparse-MoE Speculative Ceiling
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-10
+:END:
+
+#+begin_invariant
+Single-stream (=K = 1=) sparse-MoE speculative throughput obeys the exact renewal-reward
+identity:
+$$\text{TPS}_{K=1}(B) = \frac{\mathbb{E}[L_{\text{acc}}(B)]}{T_{\text{verify}}(B) + T_{\text{draft}}(B_d) + T_{\text{host}}}$$
+with dimensionless verify inflation $\tau(B) = T_{\text{verify}}(B) / T_1$ and observer tax
+$c_{\text{obs}} = T_{\text{draft}}(B_d) / T_1$.
+Crossing sustained =100+ tok/s= on workstation sparse-MoE models requires collapsing ALL THREE
+structural terms simultaneously while preserving =0-ULP= root-token sanctity and zero silent
+serving split-brain:
+1. Bound MoE verify inflation $\tau(B)$ from expert-union explosion ($\approx 2.6\text{--}3.0\times$ at $B=8$) down toward $\le 1.5\times$ via certified speculative expert-union confinement and matrix-unit grouped reuse;
+2. Collapse parallel block-diffusion observer cost $T_{\text{draft}}$ below $0.12 \cdot T_1$ ($< 2\text{ ms}$) with zero mid-turn horizon-switch cold-compile stalls;
+3. Feed live hardware =LogitEntropySensor.= telemetry into the unified serving spine and compose =DFlash= (1D serial collapse) with intra-request =M-Cone= (orthogonal multi-cone collapse) under one canonical build and runtime closure.
+#+end_invariant
+
+Empirical Apple Silicon Metal 3 profiling on sparse-MoE models (=30= layers, =128= experts,
+=top-k = 8=) proves why incremental governance tuning stalls at =41--72 tok/s=:
+- *Verify Expert-Union Explosion (=89.6%= of wave time)*: While =B = 1= activates =8= experts/layer
+  (=17.25 ms= on uniform =Q4_0=, =22.2 ms= on mixed =Q4_K_M=), a =B = 8= speculative verify wave
+  scatters across =~35--48= unique experts/layer, inflating =T_verify(8)= to =50--64 ms=
+  ($\tau(8) \approx 2.6\text{--}3.0\times$). With parallel independent-marginal acceptance
+  $\mathbb{E}[L_{\text{acc}}] \approx 2.6\text{--}3.6$, net gain collapses to
+  $3.56 / (2.88 + 0.32) \approx 1.11\times$.
+- *Overweight Draft Observer & Cold Horizon Stalls*: Scoring =K_fr = 49,152= vocabulary rows on
+  every draft wave reads =~96 MiB= of LM-head weights in =~75= dispatches (=5.0--11.1 ms=), and
+  unwarmed mid-turn =B_d: 8 -> 16= transitions trigger =192--320 ms= cold-compile freezes.
+- *Disconnected Closed-Loop Sensors & Runner Split-Brain*: Standalone chat sessions bypassed
+  =LogitEntropySensor.= (=live-h-valid? = #f=), left =M-Cone= disconnected from the live HTTP
+  serving spine, and drifted outside top-level =build.ss= package-bundle closure.
+
+** 01.07.20 Five Constitutional Mechanisms (=SC-1..SC-5=)
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-20
+:END:
+
+1. *=SC-1= Pareto-Compact =FR-Spec= Budget & Dual-Horizon Zero-Stall Warm-Prime*:
+   Calibrate default draft shortlist width to the Shannon Pareto knee ($K_{\text{fr}} \in [8192, 16384]$,
+   cutting per-wave draft LM-head bytes $3\text{--}6\times$ while preserving $> 99\%$ top-2 coverage
+   with dynamic prompt-tail pinning) and pre-warm *both* $B_d = 8$ and $B_d = 16$ across all three
+   attention regimes (=ctx in {1, 64, 128}=) at load time so mid-turn adaptive horizon expansion
+   incurs strictly =0 ms= cold PSO/tape stalls.
+2. *=SC-2= Closed-Loop Hardware =LogitEntropySensor.= Unification*:
+   Attach =LogitEntropySensor.= uniformly across both the HTTP =idwr-mesh= spine and
+   =EpistemicChatSession.= so every decode wave publishes sanitized live Shannon entropy
+   (=live-h-valid? = #t=) into =EntropyTreeGovernor.=, enabling zero-cost (=0.00 ms=) pre-draft
+   high-surprisal gating before wasting =50--75 ms= on doomed =1/16= verify waves.
+3. *=SC-3= Two-Tier Certified MoE Speculative Verify & Matrix-Unit Grouped Reuse*:
+   Root row =0= ALWAYS executes exact =top-K= (=0-ULP= target distribution sanctity). Speculative
+   verify rows =1..B-1= execute under certificate-bounded expert-union confinement
+   (=root_experts union top_shared_experts <= U_cap=) paired with =simdgroup_matrix= grouped MoE
+   tile reuse for multi-row shared experts and K-major quantized down-projection fast paths,
+   collapsing $\tau(8)$ from $\approx 2.6\text{--}3.0\times$ toward $\le 1.5\times$.
+4. *=SC-4= Fused =S-Tile-Lang= Draft Pipeline & Hardware Overlap*:
+   Fuse DFlash's per-layer =RMSNorm+QKV=, =O+Residual+RMSNorm=, and =SwiGLU+Down= sequences in
+   =S-Tile-Lang= (cutting =~75= dispatches/wave to =~25=) and overlap async context grounding +
+   speculative draft prefetch cleanly behind GPU verify completion.
+5. *=SC-5= Single Yuanxu Serving Graph & Pure 6-Layer Hygiene*:
+   Unify interactive chat/M-Cone serving through the canonical Yuanxu =Server= module graph
+   (using native 4-tier CAS =gerbil build= and =gerbil clean= with zero custom =build.ss= hacks),
+   enforce zero upward =kernel -> runtime/reasoning= imports, and keep =std/= strictly
+   domain-agnostic and model-blind.
+
+** 01.07.30 Requirements & Scenarios
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-30
+:END:
+
+*** Requirement: Zero-Stall Dual-Horizon DFlash Warm-Prime & Pareto Observer Bound (=SC-1=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-1
+:END:
+
+The DFlash block-diffusion engine SHALL pre-warm both =B_d = 8= and =B_d = 16= attention regimes
+at load time and bound steady-state draft observer overhead strictly below the Maxwell's Demon
+ceiling ($c_{\text{obs}} = T_{\text{draft}} / T_1 \le 0.15$).
+
+**** Scenario: Adaptive Horizon Expansion =B_d: 8 -> 16= Mid-Turn
+- WHEN steady-state accepted length saturates =B_d = 8= and the adaptive horizon governor expands
+  to =B_d = 16= mid-turn
+- THEN the cached diffusion tape and Metal PSOs SHALL hit with zero cold-compile stall
+  (=commit_ms < 2.0 ms=).
+
+*** Requirement: Closed-Loop Hardware Entropy Gating & Root-Exact Verify Confinement (=SC-2=, =SC-3=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-2
+:END:
+
+Every serving session SHALL feed live =LogitEntropySensor.= readings into =EntropyTreeGovernor.=
+and SHALL enforce exact =top-K= (=0-ULP=) routing on verify root row =0= under all certificates.
+
+**** Scenario: High-Surprisal Fork Under Active =LogitEntropySensor.=
+- WHEN live target entropy exceeds the pre-draft Shannon gate ($H_t > H_{\text{cap}}$)
+- THEN the engine SHALL skip GPU block-diffusion drafting at =0.00 ms= cost and execute exact
+  =B = 1= decoding with zero target-distribution distortion.
+
+*** Requirement: Single Yuanxu Serving Truth & Six-Layer Purity (=SC-5=)
+:PROPERTIES:
+:ID: kont-rfc-0007-req-3
+:END:
+
+Every interactive chat, =DFlash=, =LogitEntropySensor.=, and =M-Cone= capability SHALL execute
+through the canonical Yuanxu serving graph with zero upward =kernel -> runtime/reasoning=
+dependencies and zero model-specific fields in =std/=.
+
+**** Scenario: Layer-Boundary & Serving-Graph Audit
+- WHEN static boundary and module-graph verification runs
+- THEN =kernel/= SHALL have zero imports from =runtime/= or =reasoning/=, =std/= SHALL contain
+  zero model-specific slots, and both HTTP and interactive sessions SHALL activate identical
+  =DFlash= and =LogitEntropySensor.= paths.
+
+** 01.07.40 Verification & Formal Proof Closure
+:PROPERTIES:
+:CUSTOM_ID: jd-01-07-40
+:END:
+
+- Serving Graph & Hygiene: [[file:../../init.ss][init.ss]], [[file:../../dev/check-actuator-boundary.ss][dev/check-actuator-boundary.ss]]
+- Core DFlash & Verify Runtime: [[file:../../runtime/epistemic-collapse/dflash-block-drafter.ss][dflash-block-drafter.ss]], [[file:../../runtime/epistemic-collapse/dflash-ckpt-binding.ss][dflash-ckpt-binding.ss]], [[file:../../runtime/epistemic-collapse/dflash-diffusion-tapes.ss][dflash-diffusion-tapes.ss]], [[file:../../runtime/residency/epistemic-chat-session.ss][epistemic-chat-session.ss]]
+- Lean 4 Formal Proofs: [[file:../../dev/proofs/lean/ShannonEntropyBpat/SplitKDflashAndTreeAttentionSafety.lean][SplitKDflashAndTreeAttentionSafety.lean]], [[file:../../dev/proofs/lean/ShannonEntropyBpat/Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean][Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean]], [[file:../../dev/proofs/lean/OverRamMidturnResidencyAndModeBRoiLaw.lean][OverRamMidturnResidencyAndModeBRoiLaw.lean]]
+- Quint State Machines: [[file:../../dev/proofs/quint/shannon-entropy-bpat/dflash_block_diffusion_and_tree_spec.qnt][dflash_block_diffusion_and_tree_spec.qnt]]
+- Executable PBT Suites: [[file:../../t/yanxu/Runtime/residency/overram-nd11-mtp-ro-gdn-closure-pbt-test.ss][overram-nd11-mtp-ro-gdn-closure-pbt-test.ss]], [[file:../../t/yanxu/Runtime/wavefront/prefill-roofline-and-decode-velocity-pbt-test.ss][prefill-roofline-and-decode-velocity-pbt-test.ss]]

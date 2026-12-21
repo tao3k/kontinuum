@@ -89,6 +89,9 @@
         focal-facts-async-defer-admissible?
         dflash-moe-pure-b1-admissible?
         dflash-b1-pre-drain-required?
+        dflash-warm-prime-block-sizes
+        dflash-splitk-linear-splits
+        dflash-dual-qknorm-admissible?
         dflash-adaptive-max-forks
         dflash-adaptive-fork-prob-floor
         dflash-quantum-ceiling

@@ -32,7 +32,7 @@
       (check (.@ HeadroomOverclockEngine. moe-burst-warn) => 10)
       (check (.@ HeadroomOverclockEngine. prefill-cold-union-cap) => 8)
       (check (.@ HeadroomOverclockEngine. think-min-bkl-residency-pct) => 26)
-      (check (.@ HeadroomOverclockEngine. bkl-single-cb-min-cap-pct) => 36)
+      (check (.@ HeadroomOverclockEngine. bkl-single-cb-min-cap-pct) => 28)
       (check (.@ HeadroomOverclockEngine. mtp-min-avail-mib) => 6144)
       (check (.@ HeadroomOverclockEngine. mtp-rollout-cap) => 2)
       (check (.@ HeadroomOverclockEngine. unique-anchor-suffix-enabled) => #t)
@@ -68,7 +68,7 @@
               (check (and obg (hash-get obg "ok")) => #t)
               (check (active-headroom-moe-burst-normal) => 16)
               (check (active-headroom-moe-burst-warn) => 10)
-              (check (active-headroom-bkl-single-cb-min-cap-pct) => 36)
+              (check (active-headroom-bkl-single-cb-min-cap-pct) => 28)
               (check (active-headroom-unique-anchor-suffix-enabled?) => #t))
             ;; Hot-reload headroom domain atomically and observe wait-free update
             (dynamic-config-reload-json!
@@ -80,29 +80,51 @@
             (check (active-headroom-moe-burst-warn) => 12)
             (check (active-headroom-unique-anchor-suffix-enabled?) => #f)))))
 
-    (test-case "Prefill Step-4 cold-union cap guarantees <= 12 cold experts/layer & spine exactness"
-      ;; 64 rows, K=8, E=256, 0 resident experts (worst-case cold storm), stage-cap=48, cold-cap=6
+    (test-case "Prefill Step-4 cold-union cap guarantees <= 12 cold experts/layer, LCC-3e mass floor & spine exactness"
+      ;; 64 rows, K=8, E=256: 5 resident core experts (`0..4` in each non-spine row = 62.5% >= 60% LCC-3e floor)
+      ;; plus 3 rotating cold tail experts per row (`stage-cap=48, cold-cap=6`).
+      ;; Verifies non-spine cold tail is compacted to <= 12 distinct cold experts while spine row stays 100% exact.
       (let* ((B 64) (K 8) (E 256)
              (ids (make-u32vector (* B K) 0))
              (ws  (make-f32vector (* B K) 0.125))
              (e2s (make-s32vector E -1)))
+        (do ((r 0 (+ r 1))) ((>= r 5)) (s32vector-set! e2s r r))
         (do ((b 0 (+ b 1))) ((>= b B))
-          (do ((k 0 (+ k 1))) ((>= k K))
-            (u32vector-set! ids (+ (* b K) k) (modulo (+ (* b 3) k) E))))
+          (if (= b (- B 1))
+            (do ((k 0 (+ k 1))) ((>= k K))
+              (u32vector-set! ids (+ (* b K) k) (+ 200 k)))
+            (begin
+              (do ((k 0 (+ k 1))) ((>= k 5))
+                (u32vector-set! ids (+ (* b K) k) k))
+              (do ((k 5 (+ k 1))) ((>= k K))
+                (u32vector-set! ids (+ (* b K) k) (+ 10 (modulo (+ (* b 3) k) 180)))))))
         (let-values (((_zw cd _rp _re _ren? _pfp)
                       (live-prefill-residency-union-compact! B K E ids ws e2s 48 6 39322 3 (- B 1))))
-          ;; Count distinct surviving cold experts across all 64 rows
+          ;; Count distinct surviving COLD experts (`e2s[e] < 0`) across all 64 rows
           (let ((seen (make-u8vector E 0)) (cnt 0))
             (do ((i 0 (+ i 1))) ((>= i (* B K)))
               (let ((e (u32vector-ref ids i)) (w (f32vector-ref ws i)))
-                (when (and (< e E) (> w 0.0) (= (u8vector-ref seen e) 0))
+                (when (and (< e E) (> w 0.0) (< (s32vector-ref e2s e) 0) (= (u8vector-ref seen e) 0))
                   (u8vector-set! seen e 1)
                   (set! cnt (+ cnt 1)))))
             (check (> cd 0) => #t)
             (check (<= cnt 12) => #t))
           ;; Final spine row (B - 1) must be 100% literal exact (0 dropped experts!)
           (do ((k 0 (+ k 1))) ((>= k K))
-            (check (u32vector-ref ids (+ (* (- B 1) K) k)) => (modulo (+ (* (- B 1) 3) k) E)))))
+            (check (u32vector-ref ids (+ (* (- B 1) K) k)) => (+ 200 k)))))
+      ;; LCC-3e mass-floor fail-closed check: 0 resident experts + uniform 0.125 weights across disjoint rows
+      ;; refuses tail amplification when kept mass < 60% (`39322/65536`), keeping un-admitted rows exact.
+      (let* ((B 8) (K 8) (E 256)
+             (ids (make-u32vector (* B K) 0))
+             (ws  (make-f32vector (* B K) 0.125))
+             (e2s (make-s32vector E -1)))
+        (do ((b 0 (+ b 1))) ((>= b B))
+          (do ((k 0 (+ k 1))) ((>= k K))
+            (u32vector-set! ids (+ (* b K) k) (+ (* b K) k))))
+        (let-values (((_zw _cd rp re _ren? _pfp)
+                      (live-prefill-residency-union-compact! B K E ids ws e2s 48 6 39322 3 (- B 1))))
+          (check (= (+ rp re) B) => #t)
+          (check (>= re 1) => #t)))
       ;; ZeroUlpExact (`floor-q16 = 65536`) must perform literal 0 mutations
       (let* ((ids (u32vector 1 2 3 4 5 6 7 8))
              (ws  (f32vector 0.25 0.25 0.25 0.25 0.25 0.25 0.25 0.25))

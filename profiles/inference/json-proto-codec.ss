@@ -77,9 +77,6 @@
         json-proto-datum
         json-proto-text
         json-proto-decode
-        scan-json-proto!
-        invalidate-stale-json-protos!
-        attach-json-proto-extra-inputs
         proto-compose
         proto->json-hash json-proto-codec-fault-count reset-json-proto-codec-fault-count!)
 
@@ -478,85 +475,6 @@
                      (json-proto-text contract input source: source)))
                   (else (error "json-proto-decode: expected hash-table, JSON text, or file path" input)))))
     (.+ parent layer)))
-
-;; Compile-time `(json-proto Contract "rel.json")` dependency scanner (owned beside the macro).
-(def (scan-json-proto! expr src-dir acc-box)
-  (when (pair? expr)
-    (if (and (eq? (car expr) 'json-proto)
-             (pair? (cdr expr))
-             (pair? (cddr expr))
-             (string? (caddr expr)))
-      (atomic-box-update! acc-box (lambda (cur) (cons (host-storage-path-expand (caddr expr) src-dir) cur)))
-      (begin
-        (scan-json-proto! (car expr) src-dir acc-box)
-        (scan-json-proto! (cdr expr) src-dir acc-box)))))
-
-(def (%jp-file-mtime (p : :string))
-  (and (host-storage-file-exists? p)
-       (host-file-info-mtime-s (host-storage-file-info p))))
-
-(def (%jp-entry-mod entry)
-  (cond ((string? entry) entry)
-        ((and (pair? entry) (memq (car entry) '(gxc gxc:))
-              (pair? (cdr entry)) (string? (cadr entry)))
-         (cadr entry))
-        (else #f)))
-
-;; Collect deduped absolute `.json` paths embedded by `(json-proto ...)` in `src`.
-(def (%module-json-proto-files (src : :string))
-  (if (not (host-storage-file-exists? src))
-    '()
-    (let ((incs (make-atomic-box '()))
-          (sdir (path-directory src)))
-      (with-catch %json-proto-codec-record-fault!
-        (lambda ()
-          (host-storage-call-with-input-file src
-            (lambda (p)
-              (let lp ()
-                (let ((form (read p)))
-                  (unless (eof-object? form)
-                    (scan-json-proto! form sdir incs)
-                    (lp))))))))
-      (let lp ((xs (reverse (atomic-box-ref incs))) (seen '()) (out '()))
-        (cond ((null? xs) (reverse out))
-              ((member (car xs) seen) (lp (cdr xs) seen out))
-              (else (lp (cdr xs) (cons (car xs) seen) (cons (car xs) out))))))))
-
-;; Delete a module's `.ssi` when any embedded `(json-proto ...)` JSON file is newer,
-;; so legacy `:std/make` rebuilds it automatically.
-(def (invalidate-stale-json-protos! (spec : :list) (srcdir : :string) (libdir : :string))
-  (for-each
-    (lambda (entry)
-      (let ((m (%jp-entry-mod entry)))
-        (when m
-          (let* ((src   (host-storage-path-expand (string-append m ".ss") srcdir))
-                 (ssi   (host-storage-path-expand (string-append "tao3k/kontinuum/" m ".ssi") libdir))
-                 (ssi-t (%jp-file-mtime ssi)))
-            (when ssi-t
-              (when (ormap (lambda (jf) (let ((jt (%jp-file-mtime jf))) (or (not jt) (> jt ssi-t))))
-                           (%module-json-proto-files src))
-                (with-catch %json-proto-codec-record-fault! (lambda () (host-storage-delete-file ssi)))))))))
-    spec))
-
-;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for Actor-Fanout CAS
-;; (`:std/make/compiler-graph` `inv_NoStaleIncludeCasHit`), hashing every compile-time
-;; `(json-proto ...)` JSON file directly into each module's Merkle Action Key.
-(def (attach-json-proto-extra-inputs (spec : :list) (srcdir : :string))
-  (map
-    (lambda (entry)
-      (let ((m (%jp-entry-mod entry)))
-        (if (not m)
-          entry
-          (let ((jfs (%module-json-proto-files (host-storage-path-expand (string-append m ".ss") srcdir))))
-            (if (null? jfs)
-              entry
-              (let* ((rest  (if (pair? entry) (cddr entry) '()))
-                     (plist (if (and (pair? rest) (pair? (car rest)) (keyword? (caar rest))) (car rest) '()))
-                     (opts  (if (pair? plist) (cdr rest) rest))
-                     (prev  (let ((p (memq extra-inputs: plist))) (if (and p (pair? (cdr p))) (cadr p) '())))
-                     (all   (append prev jfs)))
-                `(gxc: ,m (extra-inputs: ,all) ,@opts)))))))
-    spec))
 
 (def (%encode-slot-val type val)
   (let ((et (%list-elem-type type)))

@@ -73,7 +73,10 @@
   dflash-b1-pre-drain-required?
   dflash-chunk-stale-rollback-required?
   dflash-prefill-sync-rollback-required?
-  dflash-turn-horizon-preserved-block-size)
+  dflash-turn-horizon-preserved-block-size
+  dflash-warm-prime-block-sizes
+  dflash-splitk-linear-splits
+  dflash-dual-qknorm-admissible?)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -721,32 +724,45 @@
 ;; Pure Lean-bound Multi-Turn DFlash Prefill KV Coherence & Turn-Start Horizon Reset (`EC-1`,
 ;; `ShannonDflashTurnCoherenceSafeSpmAndFusedDfaLaw.lean`):
 ;; - `dflash-chunk-stale-rollback-required?`: purges stale prior-turn KV `>= chunk-c0` before
-;;   grounding a new prefill chunk `[chunk-c0 .. chunk-c0+cb)`.
-;; - `dflash-prefill-sync-rollback-required?`: rolls back stale prior-turn KV to `saved-toks`
-;;   prior to `sync-prefill-context!` whenever no multi-chunk prefill already grounded this turn.
-;; - `dflash-turn-horizon-reset-required?`: restores `max-block-size` on fresh prompt turns
-;;   (`saved-toks < kv-pos`) so Turn-1 prose shrinkage (`bd=16->8`) never traps Turn-2 code.
+;; Lean-bound turn coherence & horizon preservation (`EC-1` / `SL-2`).
 (def (dflash-chunk-stale-rollback-required? (df-abs-end : :fixnum) (chunk-c0 : :fixnum)) => :boolean
   (fx< (fxmax 0 chunk-c0) (fxmax 0 df-abs-end)))
 
 (def (dflash-prefill-sync-rollback-required?
-       (chunk-grounded-this-turn? : :boolean)
-       (df-abs-end : :fixnum)
-       (saved-toks : :fixnum)) => :boolean
-  (and (not chunk-grounded-this-turn?)
-       (fx< (fxmax 0 saved-toks) (fxmax 0 df-abs-end))))
+       (chunk-grounded-this-turn? : :boolean) (df-abs-end : :fixnum) (saved-toks : :fixnum)) => :boolean
+  (and (not chunk-grounded-this-turn?) (fx< (fxmax 0 saved-toks) (fxmax 0 df-abs-end))))
 
-;; - `dflash-turn-horizon-preserved-block-size`: preserves live adaptive `SL-2` horizon
-;;   across turns (`8` stays `8` until realized saturation `sat-streak >= 3` earns `16`),
-;;   refuting blind turn-start `8 -> 16` reset (`c_obs` spike `0.19 -> 0.33` & `eblk` regression).
 (def (dflash-turn-horizon-preserved-block-size (cur-blk : :fixnum) (max-blk : :fixnum)) => :fixnum
-  (if (fx> cur-blk 0)
-    (fxmin cur-blk (fxmax cur-blk max-blk))
-    (fxmax 4 max-blk)))
+  (if (fx> cur-blk 0) (fxmin cur-blk (fxmax cur-blk max-blk)) (fxmax 4 max-blk)))
 
 (def (dflash-b1-pre-drain-required?
-       (has-dflash? : :boolean)
-       (prefetch-live? : :boolean)
-       (pending-ground-live? : :boolean)) => :boolean
+       (has-dflash? : :boolean) (prefetch-live? : :boolean) (pending-ground-live? : :boolean)) => :boolean
   (and has-dflash? (or prefetch-live? pending-ground-live?)))
+
+;; Lean-bound Dual-Horizon Warm-Prime (`RFC-0007` `SC-1a`, `DflashDualHorizonSplitkAndSensorSafety.lean`).
+(def (dflash-warm-prime-block-sizes (cur-bd : :fixnum) (max-bd : :fixnum)) => :list
+  (let ((hi (fxmax 1 max-bd)) (c (fxmax 1 (fxmin cur-bd (fxmax 1 max-bd)))))
+    (cond
+      ((fx>= hi 16) (if (or (fx= c 8) (fx= c 16)) '(8 16) (list c 8 16)))
+      ((fx>= hi 8)  (if (fx< c 8) (list c 8) '(8)))
+      (else (list c)))))
+
+;; Lean-bound Deterministic Split-K `Q4_0_GPU` Linear MMA (`RFC-0007` `SC-1b`): `S * g * N * 4 <= sk-buf-bytes`.
+(def (dflash-splitk-linear-splits
+       (pk? : :boolean) (has-sk-psos? : :boolean) (sk-buf-bytes : :fixnum)
+       (N : :fixnum) (K : :fixnum) (g : :fixnum)) => :fixnum
+  (if (and pk? has-sk-psos? (fx>= g 1) (fx<= g 16) (fx> N 0) (fx> K 0)
+           (fx= (fxmodulo K 64) 0) (fx<= (fxquotient (fx+ N 63) 64) 48) (fx>= (fxquotient K 64) 44))
+    (let ((base-bytes (* g (* N 4))))
+      (cond ((<= (* 4 base-bytes) sk-buf-bytes) 4)
+            ((<= (* 2 base-bytes) sk-buf-bytes) 2)
+            (else 1)))
+    1))
+
+;; Lean-bound Fused Dual QK-RMSNorm Admission (`RFC-0007` `SC-4`).
+(def (dflash-dual-qknorm-admissible?
+       (p-dual : :fixnum) (wn-q : :fixnum) (wn-k : :fixnum)
+       (n-q : :fixnum) (n-kv : :fixnum) (hd : :fixnum)) => :boolean
+  (and (fx>= p-dual 0) (fx>= wn-q 0) (fx>= wn-k 0)
+       (fx> n-q 0) (fx> n-kv 0) (fx> hd 0) (fx<= hd 256)))
 

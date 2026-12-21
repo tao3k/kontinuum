@@ -15,7 +15,8 @@
         "eagle-bottleneck-runtime"
         "eagle-safetensors-loader"
         "dflash-tree-builder"
-        "dflash-config-and-taps"
+        (gxc: "dflash-config-and-taps"
+              (extra-inputs: ("runtime/epistemic-collapse/features/jacobi-lookahead/specs/dflash-drafter-default.json")))
         "dflash-real-ckpt-loader"
         "epistemic-trace-jit"
         "features/bitplane-fastweight/types"
@@ -33,7 +34,8 @@
         "features/epistemic-slot-slab/interface"
         "features/execution-residency/types"
         "features/jacobi-lookahead/types"
-        "features/jacobi-lookahead/shannon-bpat-optimality-policy"
+        (gxc: "features/jacobi-lookahead/shannon-bpat-optimality-policy"
+              (extra-inputs: ("runtime/epistemic-collapse/features/jacobi-lookahead/specs/shannon-bpat-decode-optimality-default.json")))
         "eagle-tree-draft-engine"
         "eagle-self-distiller"
         "eagle-bottleneck-distiller"
@@ -110,7 +112,12 @@
         "features/jacobi-lookahead/objects"
         "features/jacobi-lookahead/interface"
         "types"
-        "engine"
+        (gxc: "engine"
+              (extra-inputs: ("runtime/epistemic-collapse/strategies/b1-baseline.json"
+                              "runtime/epistemic-collapse/strategies/entropy-cascaded.json"
+                              "runtime/epistemic-collapse/strategies/lossless-spec.json"
+                              "runtime/epistemic-collapse/strategies/mtp-hybrid.json"
+                              "runtime/epistemic-collapse/strategies/tree-spec.json")))
         "features/epistemic-orchestrator/engine"
         "features/epistemic-orchestrator/objects"
         "features/epistemic-orchestrator/interface"

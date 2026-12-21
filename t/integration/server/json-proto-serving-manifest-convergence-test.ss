@@ -97,16 +97,13 @@
           (check (hash-get h "island-name") => "emmu")
           (check (length (hash-get h "routes")) => 23)
           (check (string? (hash-get (car (hash-get h "routes")) "path")) => #t)))
-      ;; Verify canonical codec + root `build.ss` track `(json-proto ...)` via S-exp AST check
-      ;; and redundant `dev/build-*.ss` drivers are purged (ADR-0161).
+      ;; Verify declarative subpackage `(extra-inputs: ...)` replaces ad-hoc scanners
+      ;; in root `build.ss` and redundant `dev/build-*.ss` drivers are purged (ADR-0161).
       (check (file-exists? "dev/build-fanout-serve.ss") => #f)
       (check (file-exists? "dev/build-kontinuum.ss") => #f)
-      (check (sexp-file-has-symbol? "build.ss" 'invalidate-stale-json-protos!) => #t)
-      (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'scan-json-proto!) => #t)
-      (check (sexp-file-has-form?
-               "profiles/inference/json-proto-codec.ss"
-               (lambda (x) (equal? x '(eq? (car expr) 'json-proto))))
-             => #t))
+      (check (sexp-file-has-symbol? "build.ss" '%module-json-proto-files) => #f)
+      (check (sexp-file-has-symbol? "runtime/residency/build.ss" 'extra-inputs:) => #t)
+      (check (sexp-file-has-symbol? "profiles/inference/build.ss" 'extra-inputs:) => #t))
 
     (test-case "REQ-JPROTO-2 & 3: Exact 64-entry manifest, 4/4 order constraints & upstream protocol parity"
       ;; Real POO inheritance across core -> extended profiles

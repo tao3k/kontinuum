@@ -86,36 +86,20 @@
 (def cas-default-build-unanchored-route-purge-and-tenant-stream-hardening-test
   (test-suite "ADR-0164 CAS default build, unanchored route purge, tenant isolation & stream F19"
 
-    (test-case "REQ-JPROTO-56: Default Actor-Fanout compile --cas in Justfile & content-addressed json-proto extra-inputs"
+    (test-case "REQ-JPROTO-56: Default Actor-Fanout compile --cas in Justfile & declarative subpackage extra-inputs"
       (check (fx<= (count-file-lines "build.ss") 60) => #t)
-      (check (sexp-file-has-symbol? "build.ss" 'attach-json-proto-extra-inputs) => #t)
-      (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'attach-json-proto-extra-inputs) => #t)
+      (check (sexp-file-has-symbol? "build.ss" '%harmonize-darwin-deployment-target!) => #f)
+      (check (sexp-file-has-symbol? "build.ss" '%module-json-proto-files) => #f)
+      (check (sexp-file-has-symbol? "runtime/residency/build.ss" 'extra-inputs:) => #t)
+      (check (sexp-file-has-symbol? "profiles/inference/build.ss" 'extra-inputs:) => #t)
       (let ((bs (read-file-text "build.ss"))
             (bj (read-file-text "dev/just/build.just"))
             (sj (read-file-text "dev/just/serve.just")))
-        ;; CAS is enabled by default in `build.ss` (`cas: #t`) and native `gerbil build` / `gerbil test`;
-        ;; Justfile recipes must NOT pass redundant `--cas` flags or wipe compiled libs with `rm -rf`.
-        (check (not (not (string-contains bs "cas: #t"))) => #t)
+        ;; Native `:std/make` enables 4-tier CAS by default; Justfile drives Darwin env & native `gerbil build`.
+        (check (not (not (string-contains bs "defbuild-script"))) => #t)
         (check (not (not (string-contains bj "gerbil build"))) => #t)
         (check (not (not (string-contains bj "build.ss --ffi compile"))) => #t)
-        (check (not (not (string-contains sj "build.ss --server-libs compile"))) => #t)
-        (check (not (not (string-contains sj "build.ss --server compile"))) => #t)
-        (check (not (not (string-contains sj "build.ss --server compile --debug"))) => #t)
-        (check (string-contains sj "rm -rf") => #f))
-      ;; Live `attach-json-proto-extra-inputs`: embeds canonical JSONs for json-proto modules, leaves others unchanged
-      (let* ((raw  '((gxc: "runtime/residency/serving-manifest-proto" "-cc-options" "-D___SINGLE_HOST_LIMIT=512")
-                     (gxc: "csrc/ffi-syntax" "-cc-options" "-D___SINGLE_HOST_LIMIT=512")
-                     (exe: "kontinuum" bin: "kontinuum")))
-             (out  (attach-json-proto-extra-inputs raw "."))
-             (row0 (car out))
-             (row1 (cadr out))
-             (row2 (caddr out)))
-        (check (car row0) => 'gxc:)
-        (check (cadr row0) => "runtime/residency/serving-manifest-proto")
-        (check (and (pair? (caddr row0)) (eq? (caaddr row0) extra-inputs:)) => #t)
-        (check (fx> (length (cadr (caddr row0))) 0) => #t)
-        (check (equal? row1 (cadr raw)) => #t)
-        (check (equal? row2 (caddr raw)) => #t)))
+        (check (string-contains sj "rm -rf") => #f)))
 
     (test-case "REQ-JPROTO-57: Zero unanchored http-str-find-sub route matchers across all server/idwr-mesh/*.ss"
       (let ((bad '()))

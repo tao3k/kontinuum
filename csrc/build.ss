@@ -48,7 +48,9 @@
 ;; `-ld-options -Wl,-no_compact_unwind` on pure Scheme modules (`csrc/ffi*` already
 ;; contributes `-Wl,-no_compact_unwind` once to `libgerbil-bundle.o1`).
 (def (%scheme-row m extra)
-  `(gxc: ,m "-cc-options" ,(%cc) ,@extra))
+  (if (and (pair? extra) (pair? (car extra)) (keyword? (caar extra)))
+    `(gxc: ,m ,(car extra) "-cc-options" ,(%cc) ,@(cdr extra))
+    `(gxc: ,m "-cc-options" ,(%cc) ,@extra)))
 
 ;; Only `csrc/ffi*` sidecar entries get `-lkontinuum_substrate`; pure Scheme caps GCC single-host
 ;; blocks (`-D___SINGLE_HOST_LIMIT=512`) without C sidecar linkage; `exe:` passes through unchanged.

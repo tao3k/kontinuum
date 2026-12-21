@@ -11,7 +11,8 @@
       '("banked-gdn-pool"
         "blueprint-plan-driver"
         "causal-spec"
-        "continuation-batch"
+        (gxc: "continuation-batch"
+              (extra-inputs: ("runtime/wavefront/batch-continuation-policy.json")))
         "concurrent-batch-server"
         "device-gpu-capability"
         "expert-trigger"
@@ -31,10 +32,14 @@
         "features/device-slab/objects"
         "features/device-slab/interface"
         "features/elastic-wavefront-moe/types"
-        "features/elastic-wavefront-moe/slab-convergence"
-        "features/elastic-wavefront-moe/grouped-gemm-policy"
-        "features/elastic-wavefront-moe/fastpath-and-overram-policy"
-        "features/elastic-wavefront-moe/inram-strided-policy"
+        (gxc: "features/elastic-wavefront-moe/slab-convergence"
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/slab-convergence-default.json")))
+        (gxc: "features/elastic-wavefront-moe/grouped-gemm-policy"
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/grouped-gemm-prefill-default.json")))
+        (gxc: "features/elastic-wavefront-moe/fastpath-and-overram-policy"
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/fastpath-and-overram-roofline-default.json")))
+        (gxc: "features/elastic-wavefront-moe/inram-strided-policy"
+              (extra-inputs: ("runtime/wavefront/features/elastic-wavefront-moe/specs/inram-strided-roofline-default.json")))
         "features/epistemic-wave-governor/types"
         "features/expert-planner/types"
         "features/expert-planner/planner"

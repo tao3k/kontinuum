@@ -10,7 +10,8 @@
   (.o spec:
       '("types"
         "features/budget-envelope/types"
-        "features/budget-envelope/objects"
+        (gxc: "features/budget-envelope/objects"
+              (extra-inputs: ("reasoning/causal-stability/specs/dynamical-stability-default.json")))
         "features/budget-envelope/interface"
         "features/phase-governor/types"
         "features/phase-governor/objects"
@@ -28,7 +29,8 @@
         "features/wavefront-bridge/objects"
         "features/wavefront-bridge/interface"
         "features/cjk-stability/types"
-        "features/cjk-stability/objects"
+        (gxc: "features/cjk-stability/objects"
+              (extra-inputs: ("reasoning/causal-stability/specs/cjk-stability-default.json")))
         "features/cjk-stability/interface"
         "objects"
         "interface")))

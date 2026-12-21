@@ -57,6 +57,19 @@
                  lineage-expert-reloader? lineage-expert-reloader-for-prog
                  lineage-expert-reloader-base-core-cap
                  lineage-expert-reloader-remove-overlay!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/logit-entropy-sensor
+                 logit-entropy-sensor logit-entropy-sensor?
+                 logit-entropy-sensor-supported? logit-entropy-sensor-discover!
+                 logit-entropy-sensor-free! logit-entropy-sensor-poll-wave!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-rewriter-stack? c4-rewriter-stack-active-logit-entropy-sensor
+                 c4-rewriter-stack-set-logit-entropy-sensor!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
+                 exact-lmhead-pruner exact-lmhead-pruner?
+                 exact-lmhead-pruner-wave-nonce exact-lmhead-pruner-last-margin
+                 exact-margin->conservative-entropy-bits)
+        (only-in :tao3k/kontinuum/std/algorithms/entropy-tree-governor
+                 entropy-tree-governor? entropy-governor-observe-silicon-entropy!)
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree)
 
@@ -71,6 +84,7 @@
   epistemic-session-quiescent-promote-turn-end!
   epistemic-session-extract-sediment-layer-scores
   epistemic-session-premount-hydrated-topic-slots!
+  epistemic-session-attach-default-entropy-hook!
   EpistemicSessionWarmup.)
 
 (def +epistemic-warmup-pow2-batches+ '(1 2 4 8 16 32))
@@ -325,6 +339,52 @@
                     (map car (expert-extract-top-candidates
                                (:- (vector-ref sv-vec li) :s32vector) E 1 (fxmin E (fx+ want 16))))))
                 (expert-fill-free-dynamic-layers! pdrv nl E bcap lvec want)))))))))
+
+;; Attach Law 1 `LogitEntropySensor.` (`528 B` GPU footprint) onto `c4stk` and build
+;; the default zero-blind-spot dual-sensor wave hook (`RFC-0007` `SC-2`):
+;; prefers fresh `LogitEntropySensor.` (`gpuWaves > lastSeenGpuWaves`), falling back
+;; to fresh `ExactBitplaneLmHeadPruner.` exact margin on `B = 1` pruned steps, and
+;; feeds `entropy-governor-observe-silicon-entropy!` so `live-h-valid? = #t` by default.
+(def (epistemic-session-attach-default-entropy-hook! prog tenc c4stk prn egov)
+  (let* ((existing (and (c4-rewriter-stack? c4stk)
+                        (c4-rewriter-stack-active-logit-entropy-sensor c4stk)))
+         (sens     (cond
+                     ((logit-entropy-sensor? existing) existing)
+                     ((and prog tenc (c4-rewriter-stack? c4stk))
+                      (let ((s (logit-entropy-sensor-discover! prog)))
+                        (if (and (logit-entropy-sensor? s)
+                                 (logit-entropy-sensor-supported? (:- s logit-entropy-sensor)))
+                          (begin
+                            (c4-rewriter-stack-set-logit-entropy-sensor!
+                              c4stk tenc (:- s logit-entropy-sensor))
+                            s)
+                          (begin
+                            (when (logit-entropy-sensor? s)
+                              (logit-entropy-sensor-free! (:- s logit-entropy-sensor)))
+                            #f))))
+                     (else #f)))
+         (has-p?   (exact-lmhead-pruner? prn)))
+    (if (or (not (entropy-tree-governor? egov)) (and (not sens) (not has-p?)))
+      #f
+      (let ((last-pn (if has-p? (exact-lmhead-pruner-wave-nonce (:- prn exact-lmhead-pruner)) 0)))
+        (lambda (eff-b)
+          (let ((s-cur (and (c4-rewriter-stack? c4stk)
+                            (c4-rewriter-stack-active-logit-entropy-sensor c4stk))))
+            (let-values (((fresh? _max-h spine-h _min-mrg)
+                          (if (logit-entropy-sensor? s-cur)
+                            (logit-entropy-sensor-poll-wave! (:- s-cur logit-entropy-sensor) eff-b)
+                            (values #f 0.0 0.0 0.0))))
+              (if fresh?
+                (entropy-governor-observe-silicon-entropy! egov spine-h)
+                (when has-p?
+                  (let* ((p   (:- prn exact-lmhead-pruner))
+                         (cur (exact-lmhead-pruner-wave-nonce p)))
+                    (when (fx> cur last-pn)
+                      (set! last-pn cur)
+                      (entropy-governor-observe-silicon-entropy!
+                        egov
+                        (exact-margin->conservative-entropy-bits
+                          (exact-lmhead-pruner-last-margin p 0))))))))))))))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])
   feature-name:        'residency-pow2-gpu-session-warmup

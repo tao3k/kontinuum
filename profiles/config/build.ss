@@ -9,11 +9,17 @@
   defbuild-script:
   (.o spec:
       '("types"
-        "dynamical-stability"
-        "epistemic-annihilation"
-        "grammar-catalog"
-        "tile-catalog"
+        (gxc: "dynamical-stability"
+              (extra-inputs: ("profiles/inference/specs/dynamical-stability-default.json")))
+        (gxc: "epistemic-annihilation"
+              (extra-inputs: ("profiles/inference/specs/epistemic-annihilation-default.json")))
+        (gxc: "grammar-catalog"
+              (extra-inputs: ("profiles/inference/specs/grammar-catalog-default.json")))
+        (gxc: "tile-catalog"
+              (extra-inputs: ("profiles/inference/specs/tile-catalog-default.json")))
         "http-server"
-        "objects"
+        (gxc: "objects"
+              (extra-inputs: ("profiles/inference/specs/host-symbiotic-serving-default.json"
+                              "profiles/inference/specs/model-catalog-default.json")))
         "presets"
         "interface")))

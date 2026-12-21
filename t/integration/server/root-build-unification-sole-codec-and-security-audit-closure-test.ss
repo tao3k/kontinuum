@@ -82,7 +82,8 @@
       (check (sexp-file-imports-symbol? "build.ss" ':std/cli/getopt) => #t)
       (check (sexp-file-has-symbol? "build.ss" 'defbuild-script) => #t)
       (check (sexp-file-has-symbol? "build.ss" '__std-make-spec) => #t)
-      (check (sexp-file-has-symbol? "build.ss" 'invalidate-stale-json-protos!) => #t)
+      (check (sexp-file-has-symbol? "build.ss" '%harmonize-darwin-deployment-target!) => #f)
+      (check (sexp-file-has-symbol? "build.ss" '%module-json-proto-files) => #f)
       (check (sexp-file-has-symbol? "build.ss" 'assert-no-server-umbrella-ffi-imports!) => #t)
       (check (sexp-file-has-symbol? "build.ss" 'assert-pure-scheme-control-plane-boundary!) => #t)
       ;; `server/http-plane/build.ss` declares the sole `exe:` slot and its own link flags
@@ -115,7 +116,7 @@
       (check (sexp-file-imports-mop? "profiles/inference/json-proto-codec.ss") => #f)
       (check (sexp-file-imports-prefix? "profiles/inference/json-proto-codec.ss" ":tao3k/kontinuum/runtime") => #f)
       (check (sexp-file-imports-prefix? "profiles/inference/json-proto-codec.ss" ":tao3k/kontinuum/server") => #f)
-      (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'scan-json-proto!) => #t)
+      (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'scan-json-proto!) => #f)
       ;; Live check of promoted POO combinators (`record-defaults`, `record-extend`, `json-proto-decode`)
       (let* ((BaseC (Record host: [String default: "127.0.0.1"]
                             port: [Integer default: 8080]))

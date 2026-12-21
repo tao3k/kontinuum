@@ -28,7 +28,8 @@
         "features/reasoning-sync-governor/types"
         "features/causal-anti-collapse/types"
         "features/optimizer/types"
-        "features/causal-anti-collapse/policy-spec"
+        (gxc: "features/causal-anti-collapse/policy-spec"
+              (extra-inputs: ("reasoning/evolution/features/causal-anti-collapse/specs/causal-anti-collapse-default.json")))
         "types"
         "features/event-driven-wire-guard/objects"
         "features/event-driven-wire-guard/interface"
@@ -44,6 +45,7 @@
         "features/reasoning-sync-governor/objects"
         "features/causal-anti-collapse/objects"
         "features/optimizer/objects"
+        "features/optimizer/wave-runner"
         "objects"
         "features/reasoning-sync-governor/interface"
         "features/causal-anti-collapse/interface"

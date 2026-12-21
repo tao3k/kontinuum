@@ -900,7 +900,7 @@
       "suffixes": [".ss"],
       "requiredTokens": [
         "%normalize-make-compile-args",
-        "%attach-json-proto-extra-inputs",
+        "defbuild-script",
         "%scheme-row",
         "ffi-sidecar-spec"
       ]

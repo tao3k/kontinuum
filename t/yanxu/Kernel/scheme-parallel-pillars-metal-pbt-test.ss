@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
         :tao3k/kontinuum/runtime/wavefront/lazy-residency-view
         :tao3k/kontinuum/reasoning/evolution/features/optimizer/objects
+        :tao3k/kontinuum/reasoning/evolution/features/optimizer/wave-runner
         :tao3k/kontinuum/kernel/tile-crucible/hardware-timing
         :tao3k/kontinuum/kernel/tile-crucible/s-tile-lang-operator-specs
         :tao3k/kontinuum/kernel/tile-crucible/parallel-silicon-wave)
