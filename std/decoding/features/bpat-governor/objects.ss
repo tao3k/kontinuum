@@ -32,6 +32,10 @@
   (inram-eblk-wakeup-h-cap := dec.inram-eblk-wakeup-h-cap)
   (inram-eblk-probation-wakeup? := dec.inram-eblk-probation-wakeup?)
   (inram-eblk-probation-wakeup-state := dec.inram-eblk-probation-wakeup-state)
+  (target-lmhead-shortlist-coverage-admissible? := dec.target-lmhead-shortlist-coverage-admissible?)
+  (spine-tip-extension-admissible? := dec.spine-tip-extension-admissible?)
+  (fresh-turn-calibration-reset-required? := dec.fresh-turn-calibration-reset-required?)
+  (kv-regime-tau-damp-milli := dec.kv-regime-tau-damp-milli)
   (bpat-renewal-reward-admits? := dec.bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))

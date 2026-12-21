@@ -14,6 +14,8 @@
         "features/bpat-governor/objects"
         "features/bpat-governor/interface"
         "features/dflash/types"
+        "features/dflash/tree-builder"
+        "features/dflash/governance"
         "features/dflash/objects"
         "features/dflash/interface"
         "features/eagle3/types"

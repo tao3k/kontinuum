@@ -189,7 +189,9 @@
                       (slbid (:- ((.@ jl dflash-frspec-ids-bid) df) :fixnum))
                       (kfr   (:- ((.@ jl dflash-k-fr) df) :fixnum))
                       (vsz   (:- (model-session-vocab-size rt-opt) :fixnum)))
-                 (when ((.@ jl dflash-shortlist-prewarm-admissible?) ir? (fx>= slbid 0) kfr vsz)
+                 ;; Prewarm high-coverage (`>= 1/3` vocab) shortlist 1-CB tapes so calm `bounded-kl`
+                 ;; waves run at fast shortlist bandwidth with zero cold tape compile spike.
+                 (when (and ir? (fx>= slbid 0) (>= (* kfr 3) vsz) (fx< kfr vsz))
                    (dynamic-wind
                      (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
                      (lambda ()

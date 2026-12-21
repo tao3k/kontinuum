@@ -446,9 +446,11 @@
 
 ;; 8b. Single-Read Register-Resident Split-K Stage 1 (`mg_dflash_topk_splitk_b`):
 ;;     `gx = n_splits` (`S = clamp(cdiv(K_fr, 2048), 1, 32)`), `gy = B_d`, `bx = 256`.
-;;     Proven by `dflash_splitk_partitioned_entropy_merge_exact_sound`:
+;;     Proven by `dflash_splitk_partitioned_entropy_merge_exact_sound` and
+;;     `topk_splitk_16reg_covers_all_chunks_up_to_131k`:
 ;;       - Lifts GPU occupancy `16x` (`128` TGs vs `8` TGs at `K_fr=32768, B_d=8`) with ZERO hardcoded core counts.
-;;       - Loads each chunk (`<= 2048` logits = `<= 8` floats/thread) ONCE into registers `rv0..rv7` (2x less DRAM traffic).
+;;       - Loads each chunk (`<= 4096` logits = `<= 16` floats/thread) ONCE into registers `rv0..rv15`
+;;         (covering the full `131,072` FR-Spec ceiling with ZERO unscanned logit holes!).
 ;;       - Applies exact interior-guarded monotone softcap inverse cutoff `m_s - 30 <= M - 30` strictly from registers.
 (.def (DFlashBlockTopKSplitKOp. self [TileOpBase.])
   op-family: 'dflash-block-diffusion
@@ -460,7 +462,7 @@
   pso-name: "mg_dflash_topk_splitk_b"
   .emit-ast:
     (lambda (L)
-      (let* ((rs '(0 1 2 3 4 5 6 7))
+      (let* ((rs '(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15))
              (rvs (lambda (k) (%df-sym "rv" k))))
         (tile-kernel-2d-tid L 'mg_dflash_topk_splitk_b
           ((ro float logits 0) (rw float part_f32 1) (rw uint part_u32 2)

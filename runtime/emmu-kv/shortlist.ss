@@ -184,7 +184,7 @@
          ;; budget core buckets (`bytes + cjk1 + cjkN + asc`) strictly inside `[0 .. k-head)` where
          ;; `k-head = lim - min(1024, lim / 8)`, placing overflow `biling-v`/`extra-v` in `[k-head .. lim)`
          ;; so dynamic prompt tail-pinning NEVER evicts core `cjkN` or high-frequency `asc` tokens!
-         (pin-tail (if (fx>= lim 256) (fxmin 1024 (fxquotient lim 8)) 0))
+         (pin-tail (if (fx>= lim 256) (fxmin 2048 (fxquotient lim 8)) 0))
          (core-lim (fxmax np (fx- lim pin-tail)))
          (rem      (fxmax 0 (fx- core-lim np)))
          (tot-rem  (fxmax 0 (fx- lim np)))

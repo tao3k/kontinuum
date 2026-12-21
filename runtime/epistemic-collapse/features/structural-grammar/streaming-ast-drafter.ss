@@ -3,13 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/streaming-ast-drafter
-;;; Feature:   Zero-GPU Incremental Streaming Code-AST Auxiliary Drafter (`SG-3`,
-;;;            `ShannonStructuredIrUnificationAndAstCollapseLaw.lean`).
+;;; Feature:   Zero-GPU Multi-Scope Incremental Streaming Code-AST & Spine-Tip
+;;;            Continuation Drafter (`SG-3` + `CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean`).
 ;;;
-;;; Tracks live code fences (````scheme / ```json / ```python / ```rust / ...```),
-;;; incremental delimiter stacks (`(`, `[`, `{`, `"`), and in-scope AST token
-;;; continuations (`O(1)` per observed token, POO/hash-memoized, ZERO GPU cost,
-;;; ZERO distribution shift — strictly `0-ULP` GPU-verified in spare verify slots).
+;;; Tracks:
+;;;   - Live code fences (````scheme / ```json / ```python / ```rust / ...```) AND
+;;;     unfenced code contexts (`import `, `from `, `def `, `class `, `async `, `(def `, `fn `, `struct `)
+;;;   - Cross-phase `<think>` -> Answer symbol/continuation transfer (`think-table`)
+;;;   - Incremental delimiter stacks (`(`, `[`, `{`, `"`) & Python/code block indentation
+;;;   - Multi-order in-scope AST continuations (`2048` entries, up to `12`-token chains)
+;;;   - Arbitrary `(prev-tok, tip-tok)` spine-tip queries for zero-GPU DFlash spine extension!
 ;;;
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO `server/`, ZERO mutexes, ZERO `Any`.
 
@@ -28,6 +31,7 @@
   streaming-ast-drafter-delim-depth
   streaming-ast-drafter-observe-token!
   streaming-ast-drafter-propose!
+  streaming-ast-drafter-propose-from-pair!
   streaming-ast-drafter-stats
   StreamingAstDrafter.)
 
@@ -35,42 +39,42 @@
 ;; 1. Exact Lean-Bound `SG-3` Admission & Bounded-Graft Predicates
 ;; ============================================================================
 
-;; Exact mirror of `streamingAstDraftAdmissible` in
-;; `ShannonStructuredIrUnificationAndAstCollapseLaw.lean`:
-;; activates strictly inside live code contexts with non-trivial continuations
-;; (`cand-len >= 2`) and `df-cap >= 2`, NEVER on plain prose!
 (def (streaming-ast-draft-admissible?
        (in-code? : :boolean) (cand-len : :fixnum) (df-cap : :fixnum)) => :boolean
   (and in-code? (fx>= cand-len 2) (fx>= df-cap 2)))
 
-;; Exact mirror of `streamingAstGraftedTotalNodes`:
-;; total verify nodes after grafting never exceeds `df-cap`.
 (def (streaming-ast-grafted-total-nodes
        (df-nodes : :fixnum) (ast-cand-len : :fixnum) (df-cap : :fixnum)) => :fixnum
   (fxmin df-cap (fx+ df-nodes (if (fx> ast-cand-len 0) (fx- ast-cand-len 1) 0))))
 
 ;; ============================================================================
-;; 2. Incremental Delimiter-Stack & Scoped Code-Token Continuation Drafter
+;; 2. Multi-Scope Incremental Code-AST, Indentation & Delimiter-Stack Drafter
 ;; ============================================================================
 
-(def +ast-max-entries+ 256)
-(def +ast-max-chain+   6)
+(def +ast-max-entries+ 2048)
+(def +ast-max-chain+   12)
+(def +ast-ring-cap+    16)
 
 (defstruct streaming-ast-drafter
-  ((in-fence?     : :boolean)
-   (direct-code?  : :boolean)
-   (in-string?    : :boolean)
-   (str-escape?   : :boolean)
-   (backtick-run  : :fixnum)
-   (delim-stack   : :list)       ;; stack of expected closing chars (#\) #\] #\})
-   (tok-ring      : :s32vector)  ;; rolling window of last 8 observed code token IDs
-   (ring-len      : :fixnum)
-   (prev-tok      : :fixnum)
-   (cont-table    : :t)          ;; hash-table-eqv: `(key -> s32vector)` of next-tok chains
-   (close-tok-tbl : :t)          ;; hash-table-eqv: `(char-int -> s32vector)` observed close tokens
-   (obs-tokens    : :fixnum)
-   (proposals     : :fixnum)
-   (hits          : :fixnum))
+  ((in-fence?      : :boolean)
+   (direct-code?   : :boolean)
+   (in-string?     : :boolean)
+   (str-escape?    : :boolean)
+   (backtick-run   : :fixnum)
+   (delim-stack    : :list)       ;; stack of expected closing chars (#\) #\] #\})
+   (tok-ring       : :s32vector)  ;; rolling window of last 16 observed token IDs
+   (ring-len       : :fixnum)
+   (prev-tok       : :fixnum)
+   (cont-table     : :t)          ;; hash-table-eqv: live code `(pair-key -> s32vector)`
+   (think-table    : :t)          ;; hash-table-eqv: cross-phase `<think>`/prose `(pair-key -> s32vector)`
+   (close-tok-tbl  : :t)          ;; hash-table-eqv: `(char-int -> fixnum)` observed close tokens
+   (after-nl?      : :boolean)
+   (last-line-col? : :boolean)
+   (indent-tok     : :fixnum)     ;; most recent leading indentation token observed after `\n` in code
+   (obs-tokens     : :fixnum)
+   (proposals      : :fixnum)
+   (hits           : :fixnum)
+   (spine-exts     : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#streaming-ast-drafter)
@@ -78,10 +82,12 @@
 (def (create-streaming-ast-drafter) => streaming-ast-drafter
   (make-streaming-ast-drafter
     #f #f #f #f 0 '()
-    (make-s32vector 8 -1) 0 -1
+    (make-s32vector +ast-ring-cap+ -1) 0 -1
     (make-hash-table-eqv)
     (make-hash-table-eqv)
-    0 0 0))
+    (make-hash-table-eqv)
+    #f #f -1
+    0 0 0 0))
 
 (def (streaming-ast-drafter-reset! (d : streaming-ast-drafter)) => :void
   (using (s d :- streaming-ast-drafter)
@@ -94,7 +100,11 @@
     (set! s.ring-len 0)
     (set! s.prev-tok -1)
     (hash-clear! s.cont-table)
+    (hash-clear! s.think-table)
     (hash-clear! s.close-tok-tbl)
+    (set! s.after-nl? #f)
+    (set! s.last-line-col? #f)
+    (set! s.indent-tok -1)
     (set! s.obs-tokens 0))
   (void))
 
@@ -114,50 +124,64 @@
       (hash-put! tbl k tid)))
   (void))
 
-(def (%ast-record-continuation! (s : streaming-ast-drafter) (tid : :fixnum)) => :void
+(def (%ast-record-into-table! (tbl : :t) (ring : :s32vector) (rlen : :fixnum) (tid : :fixnum)) => :void
+  (when (and (fx>= rlen 2) (fx< (hash-length tbl) +ast-max-entries+))
+    (let* ((a2  (s32vector-ref ring (fx- rlen 2)))
+           (a1  (s32vector-ref ring (fx- rlen 1)))
+           (pk  (%ast-pair-key a2 a1))
+           (old (hash-get tbl pk)))
+      (if (s32vector? old)
+        (when (not (fx= (s32vector-ref old 0) tid))
+          (hash-put! tbl pk (make-s32vector 1 tid)))
+        (hash-put! tbl pk (make-s32vector 1 tid)))))
+  (when (fx>= rlen 3)
+    (let ((k-idx (fxmax 0 (fx- rlen (fx+ +ast-max-chain+ 1)))))
+      (let lp ((j k-idx))
+        (when (fx<= (fx+ j 2) rlen)
+          (let* ((a2  (s32vector-ref ring j))
+                 (a1  (s32vector-ref ring (fx+ j 1)))
+                 (pk  (%ast-pair-key a2 a1))
+                 (rem (fx- rlen (fx+ j 2)))
+                 (len (fxmin +ast-max-chain+ (fx+ rem 1))))
+            (when (and (fx>= len 2)
+                       (or (hash-key? tbl pk) (fx< (hash-length tbl) +ast-max-entries+)))
+              (let ((nv (make-s32vector len 0)))
+                (do ((m 0 (fx+ m 1))) ((fx>= m rem))
+                  (s32vector-set! nv m (s32vector-ref ring (fx+ j (fx+ 2 m)))))
+                (s32vector-set! nv rem tid)
+                (hash-put! tbl pk nv))))
+          (lp (fx+ j 1))))))
+  (void))
+
+(def (%ast-push-ring! (s : streaming-ast-drafter) (tid : :fixnum)) => :void
   (let ((rlen s.ring-len)
         (ring s.tok-ring))
-    ;; Record multi-token chain behind recent anchors inside the active code block.
-    (when (and (fx>= rlen 2) (fx< (hash-length s.cont-table) +ast-max-entries+))
-      (let* ((a2 (s32vector-ref ring (fx- rlen 2)))
-             (a1 (s32vector-ref ring (fx- rlen 1)))
-             (pk (%ast-pair-key a2 a1))
-             (old (hash-get s.cont-table pk)))
-        (if (s32vector? old)
-          (let ((ol (s32vector-length old)))
-            (when (and (fx< ol +ast-max-chain+)
-                       (not (fx= (s32vector-ref old 0) tid)))
-              (let ((nv (make-s32vector 1 tid)))
-                (hash-put! s.cont-table pk nv))))
-          (hash-put! s.cont-table pk (make-s32vector 1 tid)))))
-    ;; Extend existing 2-token -> chain entries when consecutive tokens follow!
-    (when (fx>= rlen 3)
-      (let* ((k-idx (fxmax 0 (fx- rlen +ast-max-chain+))))
-        (let lp ((j k-idx))
-          (when (fx<= (fx+ j 2) rlen)
-            (let* ((a2  (s32vector-ref ring j))
-                   (a1  (s32vector-ref ring (fx+ j 1)))
-                   (pk  (%ast-pair-key a2 a1))
-                   (rem (fx- rlen (fx+ j 2)))
-                   (len (fxmin +ast-max-chain+ (fx+ rem 1))))
-              (when (and (fx>= len 2) (fx< (hash-length s.cont-table) +ast-max-entries+))
-                (let ((nv (make-s32vector len 0)))
-                  (do ((m 0 (fx+ m 1))) ((fx>= m rem))
-                    (s32vector-set! nv m (s32vector-ref ring (fx+ j (fx+ 2 m)))))
-                  (s32vector-set! nv rem tid)
-                  (hash-put! s.cont-table pk nv))))
-            (lp (fx+ j 1))))))
-    ;; Push `tid` into 8-slot rolling ring.
-    (if (fx< rlen 8)
+    (if (fx< rlen +ast-ring-cap+)
       (begin
         (s32vector-set! ring rlen tid)
         (set! s.ring-len (fx+ rlen 1)))
       (begin
-        (do ((i 0 (fx+ i 1))) ((fx>= i 7))
+        (do ((i 0 (fx+ i 1))) ((fx>= i (fx- +ast-ring-cap+ 1)))
           (s32vector-set! ring i (s32vector-ref ring (fx+ i 1))))
-        (s32vector-set! ring 7 tid)))
+        (s32vector-set! ring (fx- +ast-ring-cap+ 1) tid)))
     (set! s.prev-tok tid))
   (void))
+
+(def (%piece-all-spaces? (piece : :string)) => :boolean
+  (let ((n (string-length piece)))
+    (and (fx>= n 2)
+         (let lp ((i 0))
+           (cond ((fx>= i n) #t)
+                 ((char=? (string-ref piece i) #\space) (lp (fx+ i 1)))
+                 (else #f))))))
+
+(def (%piece-starts-unfenced-code? (piece : :string)) => :boolean
+  (let ((n (string-length piece)))
+    (and (fx>= n 3)
+         (or (string=? piece "import") (string=? piece "from")
+             (string=? piece "def") (string=? piece "class")
+             (string=? piece "async") (string=? piece "struct")
+             (string=? piece "fn ") (string=? piece "(def")))))
 
 (def (%ast-scan-piece! (s : streaming-ast-drafter) (tid : :fixnum) (piece : :string)) => :void
   (let ((n (string-length piece))
@@ -166,6 +190,14 @@
                (let ((c0 (string-ref piece 0)))
                  (or (char=? c0 #\)) (char=? c0 #\]) (char=? c0 #\}))))
       (set! only-close-ch (string-ref piece 0)))
+    ;; Detect unfenced code blocks (e.g., raw Python `import asyncio`, `def `, `class `)
+    (when (and (not s.in-fence?) (not s.direct-code?)
+               (or (fx<= s.obs-tokens 4) s.after-nl?)
+               (%piece-starts-unfenced-code? piece))
+      (set! s.direct-code? #t))
+    ;; Capture Python/indented block indentation token immediately after `\n` inside code.
+    (when (and (or s.in-fence? s.direct-code?) s.after-nl? (%piece-all-spaces? piece))
+      (set! s.indent-tok tid))
     (let lp ((i 0))
       (when (fx< i n)
         (let ((c (string-ref piece i)))
@@ -183,11 +215,16 @@
                  (set! s.backtick-run run))))
             (else
              (set! s.backtick-run 0)
-             ;; Direct code detection on raw S-expr / JSON / braced output (no fence needed).
              (when (and (not s.in-fence?) (not s.direct-code?)
                         (fx<= s.obs-tokens 4)
                         (or (char=? c #\() (char=? c #\{) (char=? c #\[)))
                (set! s.direct-code? #t))
+             (cond
+               ((char=? c #\newline)
+                (set! s.after-nl? #t))
+               ((not (char=? c #\space))
+                (set! s.after-nl? #f)
+                (set! s.last-line-col? (char=? c #\:))))
              (when (or s.in-fence? s.direct-code?)
                (cond
                  (s.in-string?
@@ -213,9 +250,43 @@
   (using (s d :- streaming-ast-drafter)
     (set! s.obs-tokens (fx+ s.obs-tokens 1))
     (%ast-scan-piece! s tid piece)
-    (when (or s.in-fence? s.direct-code?)
-      (%ast-record-continuation! s tid)))
+    ;; Record continuations in live code table when inside code, AND in cross-phase
+    ;; `think-table` unconditionally so identifiers/signatures planned during `<think>`
+    ;; transfer immediately when Answer enters code!
+    (if (or s.in-fence? s.direct-code?)
+      (%ast-record-into-table! s.cont-table s.tok-ring s.ring-len tid)
+      (%ast-record-into-table! s.think-table s.tok-ring s.ring-len tid))
+    (%ast-push-ring! s tid))
   (void))
+
+;; Query an exact continuation chain strictly anchored at arbitrary `(prev-tok, tip-tok)`
+;; (for zero-GPU DFlash spine-tip tail-extension beyond `bd = 8`!).
+;; Returns `(values ext-toks-s32 ext-len match-len in-code?)` or `(values #f 0 0 in-code?)`.
+(def (streaming-ast-drafter-propose-from-pair! (d : streaming-ast-drafter)
+                                               (prev-tok : :fixnum)
+                                               (tip-tok : :fixnum)
+                                               (max-add : :fixnum))
+  (using (s d :- streaming-ast-drafter)
+    (let ((in-code? (or s.in-fence? s.direct-code?)))
+      (if (or (fx< prev-tok 0) (fx< tip-tok 0) (fx< max-add 2))
+        (values #f 0 0 in-code?)
+        (let* ((pk    (%ast-pair-key prev-tok tip-tok))
+               (c1    (hash-get s.cont-table pk))
+               (c2    (and (not (s32vector? c1)) (hash-get s.think-table pk)))
+               (chain (or (and (s32vector? c1) c1)
+                          (and in-code? (s32vector? c2) c2)
+                          (and (s32vector? c2) (fx>= (s32vector-length (:- c2 :s32vector)) 3) c2))))
+          (if (not (s32vector? chain))
+            (values #f 0 0 in-code?)
+            (let* ((cv   (:- chain :s32vector))
+                   (clen (fxmin (fxmin +ast-max-chain+ max-add) (s32vector-length cv))))
+              (if (fx< clen 2)
+                (values #f 0 0 in-code?)
+                (let ((out (make-s32vector clen 0)))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i clen))
+                    (s32vector-set! out i (s32vector-ref cv i)))
+                  (set! s.spine-exts (fx+ s.spine-exts 1))
+                  (values out clen (fx+ 2 clen) in-code?))))))))))
 
 ;; Propose a strictly bounded (`<= df-cap`) linear auxiliary continuation anchored at
 ;; `cur-tok` (`toks[0] = cur-tok, pars[0] = -1, pars[i] = i - 1`).
@@ -228,10 +299,11 @@
       (if (or (not in-code?) (fx< df-cap 2))
         (values #f #f 0 0)
         (let* ((max-add (fxmin +ast-max-chain+ (fx- df-cap 1)))
-               ;; Priority 1: Exact in-scope AST `(prev-tok, cur-tok)` token chain!
+               ;; Priority 1: Live code `(prev-tok, cur-tok)` chain, falling back to `<think>` plan chain!
                (pk      (and (fx>= s.ring-len 2)
                              (%ast-pair-key (s32vector-ref s.tok-ring (fx- s.ring-len 2)) cur-tok)))
-               (chain   (and pk (hash-get s.cont-table pk))))
+               (chain   (and pk (or (hash-get s.cont-table pk)
+                                    (hash-get s.think-table pk)))))
           (cond
             ((and (s32vector? chain)
                   (let ((clen (fxmin max-add (s32vector-length chain))))
@@ -277,13 +349,15 @@
     `((in-code . ,(or s.in-fence? s.direct-code?))
       (delim-depth . ,(length s.delim-stack))
       (entries . ,(hash-length s.cont-table))
+      (think-entries . ,(hash-length s.think-table))
       (obs-tokens . ,s.obs-tokens)
       (proposals . ,s.proposals)
-      (hits . ,s.hits))))
+      (hits . ,s.hits)
+      (spine-exts . ,s.spine-exts))))
 
 (.def (StreamingAstDrafter. self [AlgorithmEngineBase.])
   feature-name:        'streaming-code-ast-auxiliary-drafter
-  implementation-name: 'zero-gpu-incremental-delimiter-and-scoped-ast-drafter
+  implementation-name: 'zero-gpu-multi-scope-streaming-ast-and-spine-extension-drafter
   zero-ulp-exact?:     #t
   admissible?:         streaming-ast-draft-admissible?
   grafted-total-nodes: streaming-ast-grafted-total-nodes
@@ -291,4 +365,5 @@
   reset!:              streaming-ast-drafter-reset!
   observe-token!:      streaming-ast-drafter-observe-token!
   propose!:            streaming-ast-drafter-propose!
+  propose-from-pair!:  streaming-ast-drafter-propose-from-pair!
   stats:               streaming-ast-drafter-stats)

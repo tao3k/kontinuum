@@ -38,7 +38,7 @@
 (def +dflash-max-ram-mb+ 384) (def +dflash-default-block-size+ 8)
 (def +dflash-tap-max-rows+ 128) (def +dflash-real-tap-max-rows+ 448)
 (def +dflash-stash-base+ 448) (def +dflash-stash-cap+ 64) (def +dflash-tap-buf-rows+ 512)
-(def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 65536) (def +dflash-q4gpu-tile-bytes+ 1152)
+(def +dflash-ground-chunk-rows+ 64) (def +dflash-max-frspec-k+ 131072) (def +dflash-q4gpu-tile-bytes+ 1152)
 (def +dflash-splitk-scratch-bytes+ 1048576)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum (fxquotient (fx+ a (fx- b 1)) b))
@@ -129,7 +129,10 @@
    (p-bf16-v4-m8 : :fixnum)
    (eblk-backoff-cur : :fixnum)
    (clean-ground-ms-ewma : :flonum)
-   (last-prop-br : :fixnum))
+   (last-prop-br : :fixnum)
+   (frspec-tail-set : :t)
+   (oov-pending-rev : :list)
+   (oov-waves-since-repack : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -245,18 +248,14 @@
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
-                       (sl? (dflash-shortlist-prewarm-admissible? ir? (fx>= fr-bid 0) kfr V)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 2 sl?) (dflash-init-tau-for-regime ir? cr? 1 2 sl?) (dflash-init-tau-for-regime ir? cr? 2 2 sl?)))
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
-                       (sl? (dflash-shortlist-prewarm-admissible? ir? (fx>= fr-bid 0) kfr V)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 4 sl?) (dflash-init-tau-for-regime ir? cr? 1 4 sl?) (dflash-init-tau-for-regime ir? cr? 2 4 sl?)))
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
-                       (sl? (dflash-shortlist-prewarm-admissible? ir? (fx>= fr-bid 0) kfr V)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 8 sl?) (dflash-init-tau-for-regime ir? cr? 1 8 sl?) (dflash-init-tau-for-regime ir? cr? 2 8 sl?)))
-                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog))
-                       (sl? (dflash-shortlist-prewarm-admissible? ir? (fx>= fr-bid 0) kfr V)))
-                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 16 sl?) (dflash-init-tau-for-regime ir? cr? 1 16 sl?) (dflash-init-tau-for-regime ir? cr? 2 16 sl?)))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 2 #f) (dflash-init-tau-for-regime ir? cr? 1 2 #f) (dflash-init-tau-for-regime ir? cr? 2 2 #f)))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 4 #f) (dflash-init-tau-for-regime ir? cr? 1 4 #f) (dflash-init-tau-for-regime ir? cr? 2 4 #f)))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 8 #f) (dflash-init-tau-for-regime ir? cr? 1 8 #f) (dflash-init-tau-for-regime ir? cr? 2 8 #f)))
+                (let* ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
+                  (f64vector (dflash-init-tau-for-regime ir? cr? 0 16 #f) (dflash-init-tau-for-regime ir? cr? 1 16 #f) (dflash-init-tau-for-regime ir? cr? 2 16 #f)))
                 (%dflash-inram-strided? prog) (%dflash-coal-ready? prog)
                 (%build-frspec-core-set fr-u32 kfr) 0
                 0.0 0.0 0.0 1.0 0 1 0 0
@@ -272,7 +271,7 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2 0))))))))
+                0 1.2 0 (make-hash-table-eqv) '() 8))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

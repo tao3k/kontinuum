@@ -386,11 +386,11 @@
 
 (def (model-profile-shortlist-ratios prof) => :pair
   (let ((cjk (if (and (object? prof) (.has? prof cjk-shortlist-ratio-pct))
-               (.@ prof cjk-shortlist-ratio-pct) 36))
+               (.@ prof cjk-shortlist-ratio-pct) 24))
         (asc (if (and (object? prof) (.has? prof ascii-shortlist-ratio-pct))
-               (.@ prof ascii-shortlist-ratio-pct) 58)))
-    (cons (/ (exact->inexact (if (fixnum? cjk) cjk 36)) 100.0)
-          (/ (exact->inexact (if (fixnum? asc) asc 58)) 100.0))))
+               (.@ prof ascii-shortlist-ratio-pct) 72)))
+    (cons (/ (exact->inexact (if (fixnum? cjk) cjk 24)) 100.0)
+          (/ (exact->inexact (if (fixnum? asc) asc 72)) 100.0))))
 
 (def (model-profile-catalog-unique-keys?) => :boolean
   (if (let lp ((es +model-profile-entries+) (seen '()))

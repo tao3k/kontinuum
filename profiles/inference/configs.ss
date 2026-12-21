@@ -219,8 +219,8 @@
     (if (and (.@ self abliterated)
              (memq 'cjk-stability (.@ self dynamical-stability-features)))
       #t #f)
-  cjk-shortlist-ratio-pct:   36
-  ascii-shortlist-ratio-pct: 58
+  cjk-shortlist-ratio-pct:   24
+  ascii-shortlist-ratio-pct: 72
   .lower: (lambda ()
             (.call self .validate)
             (%lower-model-runtime-config self)))

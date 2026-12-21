@@ -57,6 +57,17 @@
           eblk-probation-wakeup?:  impl.inram-eblk-probation-wakeup?
           eblk-probation-state:    impl.inram-eblk-probation-wakeup-state
           bf16-ground-max-chunk:   impl.bf16-ground-max-chunk
+          target-sl-cov?:          impl.target-lmhead-shortlist-coverage-admissible?
+          frspec-adaptive-k-v2:    impl.frspec-adaptive-k-v2
+          oov-tail-repack-ok?:     impl.oov-tail-repack-admissible?
+          frspec-dyn-head:         impl.frspec-dynamic-head-size
+          spine-tip-ext-ok?:       impl.spine-tip-extension-admissible?
+          spine-tip-ext-nodes:     impl.spine-tip-extended-nodes
+          spine-tip-parent-idx:    impl.spine-tip-parent-index
+          fresh-cal-reset?:        impl.fresh-turn-calibration-reset-required?
+          kv-contraction?:         impl.kv-regime-contraction-detected?
+          kv-tau-damp-milli:       impl.kv-regime-tau-damp-milli
+          pruner-uma-admissible?:  impl.exact-bitplane-pruner-uma-admissible?
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width

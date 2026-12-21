@@ -117,10 +117,10 @@
   (ProtoRecord
     (list
       (list 'dflash-auto-discover          ProtoBool    #t)
-      (list 'dflash-max-ram-mib            ProtoInteger 384)
-      (list 'dflash-block-size             ProtoInteger 8)
-      (list 'dflash-verify-cap             ProtoInteger 8)
-      (list 'dflash-frspec-k               ProtoInteger 32768)
+      (list 'dflash-max-ram-mib            ProtoInteger 448)
+      (list 'dflash-block-size             ProtoInteger 16)
+      (list 'dflash-verify-cap             ProtoInteger 16)
+      (list 'dflash-frspec-k               ProtoInteger 49152)
       (list 'dflash-max-obs-frac-pct       ProtoInteger 60)
       (list 'dflash-use-full-vocab-amx     ProtoBool    #f)
       (list 'dflash-suffix-override-min-len ProtoInteger 6)
@@ -200,10 +200,10 @@
         (df-kfr  (:- (.@ spec dflash-frspec-k) :fixnum))
         (df-ofp  (:- (.@ spec dflash-max-obs-frac-pct) :fixnum))
         (df-smin (:- (.@ spec dflash-suffix-override-min-len) :fixnum)))
-    (unless (and (fx>= df-ram 64) (fx<= df-ram 512)
+    (unless (and (fx>= df-ram 64) (fx<= df-ram 768)
                  (or (fx= df-blk 4) (fx= df-blk 8) (fx= df-blk 16))
                  (fx>= df-vcap 4) (fx<= df-vcap 16)
-                 (fx>= df-kfr 256) (fx<= df-kfr 65536) (fx= (fxmodulo df-kfr 64) 0)
+                 (fx>= df-kfr 256) (fx<= df-kfr 131072) (fx= (fxmodulo df-kfr 64) 0)
                  (fx>= df-ofp 5) (fx<= df-ofp 80)
                  (fx>= df-smin 2) (fx<= df-smin 16))
       (error "DFlashDraftPolicyContract violation"

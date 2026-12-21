@@ -3,7 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o object?)
-        (prefix-in "../../objects.ss" dec.))
+        (prefix-in "../../objects.ss" dec.)
+        (prefix-in "./tree-builder.ss" dft.)
+        (prefix-in "./governance.ss" dfg.))
 
 (export std-decoding-dflash-feature EnableStdDecodingDflash)
 
@@ -37,7 +39,28 @@
   (inram-eblk-probation-wakeup? := dec.inram-eblk-probation-wakeup?)
   (inram-eblk-probation-wakeup-state := dec.inram-eblk-probation-wakeup-state)
   (bf16-ground-max-chunk := dec.bf16-ground-max-chunk)
-  (bpat-renewal-reward-admits? := dec.bpat-renewal-reward-admits?))
+  (target-lmhead-shortlist-coverage-admissible? := dec.target-lmhead-shortlist-coverage-admissible?)
+  (frspec-adaptive-k-v2 := dec.frspec-adaptive-k-v2)
+  (oov-tail-repack-admissible? := dec.oov-tail-repack-admissible?)
+  (frspec-dynamic-head-size := dec.frspec-dynamic-head-size)
+  (spine-tip-extension-admissible? := dec.spine-tip-extension-admissible?)
+  (spine-tip-extended-nodes := dec.spine-tip-extended-nodes)
+  (spine-tip-parent-index := dec.spine-tip-parent-index)
+  (fresh-turn-calibration-reset-required? := dec.fresh-turn-calibration-reset-required?)
+  (kv-regime-contraction-detected? := dec.kv-regime-contraction-detected?)
+  (kv-regime-tau-damp-milli := dec.kv-regime-tau-damp-milli)
+  (exact-bitplane-pruner-uma-admissible? := dec.exact-bitplane-pruner-uma-admissible?)
+  (bpat-renewal-reward-admits? := dec.bpat-renewal-reward-admits?)
+  ;; Pure Tier-1 DFlash tree-builder & governance algorithms
+  (create-tree-scratch := dft.create-tree-scratch)
+  (tree-scratch-admissible? := dft.tree-scratch-admissible?)
+  (build-entropy-tree! := dft.build-entropy-tree!)
+  (graft-aux-branch! := dft.graft-aux-branch!)
+  (find-primary-spine-tip := dft.find-primary-spine-tip)
+  (extend-spine-with-aux! := dft.extend-spine-with-aux!)
+  (plan-frspec-tail-pin! := dfg.plan-frspec-tail-pin!)
+  (stepped-tau-for-width := dfg.stepped-tau-for-width)
+  (fused-ground-diffusion-admissible? := dfg.fused-ground-diffusion-admissible?))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))
   (.o (:: self inherited)

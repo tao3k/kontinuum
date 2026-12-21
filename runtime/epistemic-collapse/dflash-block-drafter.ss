@@ -42,6 +42,7 @@
         dflash-build-synthetic-safetensors dflash-resolve-companion-path
         dflash-engine-create dflash-engine-load-safetensors!
         dflash-engine-set-frspec-shortlist! dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec!
+        dflash-engine-observe-emitted-oov!
         dflash-engine-install-tap-hook!
         dflash-engine-ground-context! dflash-engine-ground-context-span! dflash-engine-ground-context-rows!
         dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
@@ -73,6 +74,15 @@
         dflash-shortlist-prewarm-admissible?
         dflash-plan-frspec-tail-pin!
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
+        dflash-find-primary-spine-tip dflash-extend-spine-with-aux!
+        dflash-target-lmhead-shortlist-admissible?
+        dflash-oov-tail-repack-admissible?
+        dflash-frspec-dynamic-head-size
+        dflash-spine-tip-extension-admissible?
+        dflash-fresh-turn-calibration-reset-required?
+        dflash-kv-regime-contraction-detected?
+        dflash-kv-regime-tau-damp
+        dflash-engine-tau-for-width
         dflash-update-right-censored-cal-q16
         dflash-pure-verify-wave-ms dflash-topk-splitk-count
         dflash-tree-node-cold-byte-admissible?
@@ -168,7 +178,34 @@
           (begin
             (when (dflash-prefill-sync-rollback-required? cg? abs-e st)
               (dflash-engine-rollback-ctx! eng st))
-            (set! e.block-size (dflash-turn-horizon-preserved-block-size e.block-size e.max-block-size))
+            ;; Fresh-turn calibration hygiene & KV-contraction tau damping
+            ;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 4):
+            ;; prevents a prior long-context Phase-2 turn from poisoning a fresh short turn!
+            (if (dflash-fresh-turn-calibration-reset-required? st abs-e)
+              (begin
+                (set! e.emp-p-ewma 0.72)
+                (set! e.diff-cal-q16 78643)
+                (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+)
+                (set! e.horizon-obs-waves 0)
+                (set! e.horizon-sat-streak 0)
+                (set! e.oov-pending-rev '())
+                (set! e.oov-waves-since-repack 8)
+                (when (fx> e.max-block-size 0)
+                  (set! e.block-size (dflash-initial-active-block-size e.max-block-size)))
+                (when (dflash-kv-regime-contraction-detected? abs-e pos)
+                  (let* ((ir? (%dflash-inram-strided? e.prog))
+                         (cr? (%dflash-coal-ready? e.prog)))
+                    (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+                      (let* ((d2  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b2-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 2 #f)  abs-e pos))
+                             (d4  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b4-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 4 #f)  abs-e pos))
+                             (d8  (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b8-by-cert lane)  (dflash-init-tau-for-regime ir? cr? lane 8 #f)  abs-e pos))
+                             (d16 (dflash-kv-regime-tau-damp (f64vector-ref e.tau-b16-by-cert lane) (dflash-init-tau-for-regime ir? cr? lane 16 #f) abs-e pos)))
+                        (let-values (((m2 m4 m8 m16) (dflash-monotone-tau-quad d2 d4 d8 d16)))
+                          (f64vector-set! e.tau-b2-by-cert lane m2)
+                          (f64vector-set! e.tau-b4-by-cert lane m4)
+                          (f64vector-set! e.tau-b8-by-cert lane m8)
+                          (f64vector-set! e.tau-b16-by-cert lane m16)))))))
+              (set! e.block-size (dflash-turn-horizon-preserved-block-size e.block-size e.max-block-size)))
             (dflash-engine-sync-prefill-context! eng)))))))
 
 (def (dflash-engine-sync-prefill-context! (eng : dflash-block-engine)) => :fixnum
@@ -257,15 +294,13 @@
 
 (def (%dflash-sync-tau-regime! (e : dflash-block-engine) (ir? : :boolean) (cr? : :boolean)) => :void
   (when (and ir? cr? (not e.tau-coal-regime?))
-    (let ((sl? (dflash-shortlist-prewarm-admissible?
-                 #t (fx>= e.frspec-ids-bid 0) e.K-fr (eagle-hidden-taps-vocab-size e.taps))))
-      (set! e.tau-inram-regime? #t)
-      (set! e.tau-coal-regime? #t)
-      (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
-        (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 sl?))
-        (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 sl?))
-        (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8 sl?))
-        (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16 sl?)))))
+    (set! e.tau-inram-regime? #t)
+    (set! e.tau-coal-regime? #t)
+    (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+      (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 #f))
+      (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 #f))
+      (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8 #f))
+      (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16 #f))))
   (void))
 
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum
@@ -289,6 +324,10 @@
             (sel e.tau-b4-by-cert 4)
             (sel e.tau-b8-by-cert 8)
             (sel e.tau-b16-by-cert 16)))))))
+
+(def (dflash-engine-tau-for-width (eng : dflash-block-engine) (B : :fixnum)) => :flonum
+  (using (e eng :- dflash-block-engine)
+    (%dflash-tau-for-width e B)))
 
 (def (dflash-engine-observe-cert-tau! (eng : dflash-block-engine) (B : :fixnum)
                                       (wave-ms : :flonum) (t1-ms : :flonum)
@@ -595,6 +634,8 @@
     (set! e.horizon-obs-waves 0)
     (set! e.horizon-sat-streak 0)
     (set! e.prefill-chunk-grounded? #f)
+    (set! e.oov-pending-rev '())
+    (set! e.oov-waves-since-repack 8)
     (when (fx> e.max-block-size 0)
       (set! e.block-size (dflash-initial-active-block-size e.max-block-size)))) (void))
 ;; Read-only zero-allocation Shannon next-wave bonus anchor extractor (`PO-4`):

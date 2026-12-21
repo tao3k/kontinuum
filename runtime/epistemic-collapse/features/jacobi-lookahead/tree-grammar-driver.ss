@@ -1151,15 +1151,16 @@
                                                     (make-collapse-aux-branch 'soft-grammar gtv gpv bn 0 8 #f))
                                                   #f))
                                               #f))
-                                          ;; `SG-3`: Zero-GPU streaming code-AST auxiliary branch (only inside live code,
-                                          ;; and on MoE strictly high-confidence `aml >= 5` so low-margin 2-grams never
-                                          ;; inflate MoE expert union or trip `DFlash` ROI skips!).
+                                          ;; `SG-3`: Zero-GPU multi-scope streaming code-AST auxiliary branch
+                                          ;; (transfers `<think>`-planned code identifiers into Answer code,
+                                          ;; supports zero-GPU preemption on long chains `>= df-smin`, AND
+                                          ;; extends DFlash's spine tip beyond `bd = 8` up to `df-cap <= 16`!).
                                           (ast-aux
                                             (if s.streaming-ast-opt
                                               (let-values (((atv apv an aml)
                                                             (streaming-ast-drafter-propose! s.streaming-ast-opt cur-tok df-cap)))
                                                 (and (fx> an 1)
-                                                     (or (not has-m?) (fx>= aml 5))
+                                                     (or (not has-m?) (fx>= aml 4))
                                                      (make-collapse-aux-branch 'streaming-ast atv apv an 0 aml #f)))
                                               #f))
                                           (aux-branches
@@ -1170,52 +1171,88 @@
                                                               (if fed-aux (list fed-aux) '())
                                                               pf-branches)
                                                       '()))))
-                                     ;; `SG-5` + `SG-8e`: When a soft-shadow KV-synthesized grammar predicts >= 5 deterministic
-                                     ;; forced structural tokens (`bn >= 6`, `0.00 ms` draft cost!), verify it directly on GPU
-                                     ;; (`0-ULP`) and bypass `DFlash`'s diffusion pass completely; otherwise run
-                                     ;; full-width `DFlash` (`df-cap`) with zero width shrinkage!
-                                     (if (and (soft-shadow-bypass-dflash-admissible?
-                                                (and soft-gram-aux #t)
-                                                s.grammar-hard-r1?
-                                                (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
-                                                6)
-                                              (dec.aux-preempt-dflash-admissible?
-                                                (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
-                                                df-cap df-on? df-pf-hit? (not df-cd?) #t))
-                                       (let ((gn (collapse-aux-branch-len soft-gram-aux)))
-                                         (do ((i 0 (fx+ i 1))) ((fx>= i gn))
-                                           (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
-                                           (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
-                                         (values gn 0 gn 'other))
-                                       (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
-                                         (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
-                                         (if (fx<= dn 1)
-                                           (cond (soft-gram-aux
-                                                  (let ((gn (collapse-aux-branch-len soft-gram-aux)))
-                                                    (do ((i 0 (fx+ i 1))) ((fx>= i gn))
-                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
-                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
-                                                    (values gn 0 gn 'other)))
-                                                 ((and (fx> ec-n 1) aux-ok?)
-                                                  (when ec-aux
-                                                    (do ((i 0 (fx+ i 1))) ((fx>= i ec-n))
-                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ec-aux) i))
-                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ec-aux) i))))
-                                                  (values ec-n ec-br 0 'other))
-                                                 ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
-                                                  (when fed-aux
-                                                    (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
-                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
-                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
-                                                  (values fed-n fed-br 0 'other))
-                                                 (else (values 1 0 0 'none)))
-                                           (if (pair? aux-branches)
-                                             (let-values (((hn hbr _gn)
-                                                           (collapse-frontier-graft-multi-aux!
-                                                             s.frontier-cache s.v-toks-buf s.v-pars-buf
-                                                             dn dbr aux-branches df-cap)))
-                                               (values hn hbr 0 'dflash))
-                                             (values dn dbr 0 'dflash)))))))
+                                     ;; `SG-5` + `SG-8e` + `SG-3`: When soft-shadow grammar (`bn >= 6`) OR
+                                     ;; high-confidence Streaming-AST (`an >= df-smin`, zero-GPU!) beats
+                                     ;; DFlash without discarding a live paid prefetch hit, verify directly!
+                                     (cond
+                                       ((and (soft-shadow-bypass-dflash-admissible?
+                                               (and soft-gram-aux #t)
+                                               s.grammar-hard-r1?
+                                               (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
+                                               6)
+                                             (dec.aux-preempt-dflash-admissible?
+                                               (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
+                                               df-cap df-on? df-pf-hit? (not df-cd?) #t))
+                                        (let ((gn (collapse-aux-branch-len soft-gram-aux)))
+                                          (do ((i 0 (fx+ i 1))) ((fx>= i gn))
+                                            (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
+                                            (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
+                                          (values gn 0 gn 'other)))
+                                       ((and ast-aux
+                                             (fx>= (collapse-aux-branch-len ast-aux) (fxmax 6 df-smin))
+                                             (dec.aux-preempt-dflash-admissible?
+                                               (collapse-aux-branch-len ast-aux)
+                                               df-cap df-on? df-pf-hit? (not df-cd?) #t))
+                                        (let ((an (collapse-aux-branch-len ast-aux)))
+                                          (do ((i 0 (fx+ i 1))) ((fx>= i an))
+                                            (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ast-aux) i))
+                                            (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ast-aux) i)))
+                                          (values an 0 an 'other)))
+                                       (else
+                                        (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
+                                          (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
+                                          (if (fx<= dn 1)
+                                            (cond (soft-gram-aux
+                                                   (let ((gn (collapse-aux-branch-len soft-gram-aux)))
+                                                     (do ((i 0 (fx+ i 1))) ((fx>= i gn))
+                                                       (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
+                                                       (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
+                                                     (values gn 0 gn 'other)))
+                                                  (ast-aux
+                                                   (let ((an (collapse-aux-branch-len ast-aux)))
+                                                     (do ((i 0 (fx+ i 1))) ((fx>= i an))
+                                                       (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ast-aux) i))
+                                                       (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ast-aux) i)))
+                                                     (values an 0 an 'other)))
+                                                  ((and (fx> ec-n 1) aux-ok?)
+                                                   (when ec-aux
+                                                     (do ((i 0 (fx+ i 1))) ((fx>= i ec-n))
+                                                       (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ec-aux) i))
+                                                       (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ec-aux) i))))
+                                                   (values ec-n ec-br 0 'other))
+                                                  ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
+                                                   (when fed-aux
+                                                     (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
+                                                       (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
+                                                       (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
+                                                   (values fed-n fed-br 0 'other))
+                                                  (else (values 1 0 0 'none)))
+                                            ;; Zero-GPU Streaming-AST Spine-Tip Tail-Extension (`dn >= 4 ∧ dn < df-cap`):
+                                            ;; extends DFlash's `bd = 8` spine directly out toward `df-cap <= 16`!
+                                            (let-values (((en0 _ext-add)
+                                                          (if (and s.streaming-ast-opt (fx>= dn 4) (fx< dn df-cap))
+                                                            (let-values (((tip-i tip-prev tip-tok)
+                                                                          (dflash-find-primary-spine-tip s.v-toks-buf s.v-pars-buf dn)))
+                                                              (if (fx>= tip-i 1)
+                                                                (let-values (((etv elen eml inc?)
+                                                                              (streaming-ast-drafter-propose-from-pair!
+                                                                                s.streaming-ast-opt tip-prev tip-tok (fx- df-cap dn))))
+                                                                  (if (and (s32vector? etv) (fx>= elen 2))
+                                                                    (let* ((cand-n (dec.spine-tip-extended-nodes dn elen df-cap))
+                                                                           (tb-m   (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt dn) 1000.0))))
+                                                                           (te-m   (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt cand-n) 1000.0)))))
+                                                                      (dflash-extend-spine-with-aux!
+                                                                        s.v-toks-buf s.v-pars-buf dn tip-i etv elen eml df-cap tb-m te-m inc?))
+                                                                    (values dn 0)))
+                                                                (values dn 0)))
+                                                            (values dn 0))))
+                                              (if (and (pair? aux-branches) (fx< en0 df-cap))
+                                                (let-values (((hn hbr _gn)
+                                                              (collapse-frontier-graft-multi-aux!
+                                                                s.frontier-cache s.v-toks-buf s.v-pars-buf
+                                                                en0 dbr aux-branches df-cap)))
+                                                  (values hn hbr 0 'dflash))
+                                                (values en0 dbr 0 'dflash)))))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d #t))
                                    (let* ((pdrv-m  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                                           (over-m? (and (pre-wired-expert-slab-driver? pdrv-m)
@@ -1323,14 +1360,14 @@
                                                  (bid (dflash-block-engine-frspec-ids-bid df))
                                                  (kfr (dflash-block-engine-K-fr df))
                                                  (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
-                                            (dflash-shortlist-prewarm-admissible? ir-s? (fx>= bid 0) kfr vsz))))
+                                            (and ir-s? (fx>= bid 0) (>= (* kfr 3) vsz) (fx< kfr vsz)))))
                             (df-sl? (and s.dflash-opt
                                          (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                                          (let* ((df  (:- s.dflash-opt dflash-block-engine))
                                                 (bid (dflash-block-engine-frspec-ids-bid df))
                                                 (kfr (dflash-block-engine-K-fr df))
                                                 (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
-                                           (lmhead-shortlist-cert-admissible? crk hard-esc? #f (fx>= bid 0) kfr vsz))))
+                                           (dec.target-lmhead-shortlist-coverage-admissible? crk hard-esc? #f (fx>= bid 0) #f kfr vsz))))
                             (b1-prn (if df-sl? #f (jacobi-device-pruner-for-b1 d tenc)))
                             (t-b1-0 (%now-us))
                             (rc     (if df-sl?
@@ -1392,7 +1429,7 @@
                                                  (bid (dflash-block-engine-frspec-ids-bid df))
                                                  (kfr (dflash-block-engine-K-fr df))
                                                  (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
-                                            (lmhead-shortlist-cert-admissible? crk hard-esc? #f (fx>= bid 0) kfr vsz))))
+                                            (dec.target-lmhead-shortlist-coverage-admissible? crk hard-esc? #f (fx>= bid 0) #f kfr vsz))))
                             (tm0     (graph-tape-encoder-cache-misses tenc))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
@@ -1471,7 +1508,8 @@
                                 (when s.dflash-opt
                                   (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
                                         (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1)))
-                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other))))
+                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other))
+                                    (dflash-engine-observe-emitted-oov! s.dflash-opt out-accepted n-acc)))
                                 (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
                                   (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                                   (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
@@ -1519,6 +1557,7 @@
       (epistemic-ctx . ,(and s.epistemic-ctx-opt (epistemic-context-bridge-stats s.epistemic-ctx-opt)))
       (moe-sparse . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt))) (cegar . ,(and s.cegar-opt (cegar-exit-stats s.cegar-opt)))
       (eagle . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt))) (dflash . ,(and s.dflash-opt (dflash-engine-stats s.dflash-opt)))
+      (streaming-ast . ,(and s.streaming-ast-opt (streaming-ast-drafter-stats s.streaming-ast-opt)))
       (frontier-cache . ,(collapse-frontier-cache-stats s.frontier-cache))
       (entropy . ,(entropy-governor-stats s.entropy-gov)))))
 

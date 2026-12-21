@@ -32,6 +32,7 @@
   dflash-engine-set-frspec-shortlist!
   dflash-engine-preplan-frspec-async!
   dflash-engine-refresh-frspec!
+  dflash-engine-observe-emitted-oov!
   dflash-engine-install-tap-hook!)
 
 (def (%lookup-any idx (names : :list)) (safetensors-lookup idx names))
@@ -208,6 +209,8 @@
                           (let ((n-sl (fxmin e.K-fr (u32vector-length shortlist-u32))))
                             (when (fx> n-sl 0)
                               (do ((i 0 (fx+ i 1))) ((fx>= i n-sl)) (u32vector-set! e.frspec-ids-u32 i (u32vector-ref shortlist-u32 i)))
+                              (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr))
+                              (%sync-frspec-tail-set! e)
                               (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 n-sl))))
                         (when can-fr-q4?
                           (if (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype tp) H e.K-fr (fx>= e.p-frspec-pack 0) #t)
@@ -326,8 +329,7 @@
                   (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t)))
       #f
       (let* ((kfr    e.K-fr)
-             (max-p  (fxmin 1024 (fxquotient kfr 8)))
-             (khead  (dflash-frspec-head-size kfr max-p))
+             (khead  (dflash-frspec-dynamic-head-size kfr))
              (tail-n (fx- (fxmin kfr (u32vector-length e.frspec-ids-u32)) khead))
              (sig    (%frspec-toks-sig ctx-toks)))
         (if (or (not sig)
@@ -385,7 +387,7 @@
                        (when ch?
                          (let* ((src   (:- (vector-ref pre-res 0) :u32vector))
                                 (kfr   e.K-fr)
-                                (khead (dflash-frspec-head-size kfr (fxmin 1024 (fxquotient kfr 8)))))
+                                (khead (dflash-frspec-dynamic-head-size kfr)))
                            (do ((i khead (fx+ i 1))) ((fx>= i kfr))
                              (u32vector-set! e.frspec-ids-u32 i (u32vector-ref src i)))))
                        ch?)
@@ -407,8 +409,79 @@
                  (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
                    (when (fx>= tk 0)
                      (set! e.pending-ground-tk tk)))
-                 (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))))))))))
+                 (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
+                 (%sync-frspec-tail-set! e)))))))))
   (void))
+
+(def (%sync-frspec-tail-set! (e : dflash-block-engine)) => :void
+  (let* ((kfr   e.K-fr)
+         (khead (dflash-frspec-dynamic-head-size kfr))
+         (lim   (fxmin kfr (u32vector-length e.frspec-ids-u32)))
+         (tht   (if (hash-table? e.frspec-tail-set)
+                  (begin (hash-clear! e.frspec-tail-set) e.frspec-tail-set)
+                  (let ((h (make-hash-table-eqv))) (set! e.frspec-tail-set h) h))))
+    (do ((i khead (fx+ i 1))) ((fx>= i lim))
+      (hash-put! tht (u32vector-ref e.frspec-ids-u32 i) #t)))
+  (void))
+
+;; Online rate-limited mid-turn OOV dynamic tail-pinning
+;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 2):
+;; observes committed target tokens in O(n-acc) (`~0.1 us`); any token absent
+;; from `core-set U tail-set` is queued and asynchronously pinned into `[k-head .. k-fr)`
+;; on Metal's serial FIFO queue (0 ms host wait!) once `oov-tail-repack-admissible?` holds.
+(def (dflash-engine-observe-emitted-oov! (eng : dflash-block-engine)
+                                         (acc-toks : :s32vector)
+                                         (n-acc : :fixnum)) => :fixnum
+  (using (e eng :- dflash-block-engine)
+    (let ((has-pk? (and e.has-weights? (not e.use-full-vocab?)
+                        (fx>= e.frspec-ids-bid 0) (fx>= e.fr-q4gpu-bid 0) (fx>= e.p-frspec-pack 0)
+                        (dflash-frspec-q4gpu-pack-admissible? (eagle-hidden-taps-lm-dtype e.taps) e.H e.K-fr #t #t))))
+      (if (or (not has-pk?) (fx<= n-acc 0))
+        0
+        (begin
+          (unless (hash-table? e.frspec-core-set)
+            (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 e.K-fr)))
+          (unless (hash-table? e.frspec-tail-set)
+            (%sync-frspec-tail-set! e))
+          (set! e.oov-waves-since-repack (fx+ e.oov-waves-since-repack 1))
+          (let ((vsz   (eagle-hidden-taps-vocab-size e.taps))
+                (core  e.frspec-core-set)
+                (tail  e.frspec-tail-set)
+                (lim   (fxmin n-acc (s32vector-length acc-toks)))
+                (added 0))
+            (do ((i 0 (fx+ i 1))) ((fx>= i lim))
+              (let ((tk (s32vector-ref acc-toks i)))
+                (when (and (fx>= tk 0) (fx< tk vsz)
+                           (not (hash-key? core tk))
+                           (not (hash-key? tail tk))
+                           (not (memv tk e.oov-pending-rev)))
+                  (set! e.oov-pending-rev (cons tk e.oov-pending-rev))
+                  (set! added (fx+ added 1)))))
+            (let ((pcnt (length e.oov-pending-rev))
+                  (pf-act? (or e.prefetch-valid? (fx>= e.prefetch-tk 0))))
+              ;; Never trigger full-shortlist 98K mid-turn repacks (`tail-slice-supported? = #f`)
+              ;; or discard live GPU prefetches (`pf-act? = #t`); queued OOV tokens stay recorded
+              ;; for zero-cost turn-boundary refresh or future tile-sliced tail kernels.
+              (when (dflash-oov-tail-repack-admissible? #t #f pf-act? e.cooldown-rem pcnt e.oov-waves-since-repack)
+                (let ((toks (reverse e.oov-pending-rev)))
+                  (set! e.oov-pending-rev '())
+                  (set! e.oov-waves-since-repack 0)
+                  (let-values (((_ad ch?)
+                                (dflash-plan-frspec-tail-pin!
+                                  e.frspec-ids-u32 e.frspec-core-set e.K-fr vsz toks)))
+                    (when ch?
+                      (%dflash-drain-pending-ground! e)
+                      (gpu-prog-write-u32! e.prog e.frspec-ids-bid 0 e.frspec-ids-u32 e.K-fr)
+                      (let ((tp e.taps))
+                        (%pack2d! e.tape-u8 0 e.p-frspec-pack (%cdiv e.K-fr 32) (fxquotient e.H 64) 128
+                                  `((0 ,(%h-w (eagle-hidden-taps-lm-wid tp))) (1 ,(%h-dev e.frspec-ids-bid)) (2 ,(%h-dev e.fr-q4gpu-bid)))
+                                  `((3 ,(u32s->u8v-le (list e.K-fr))) (4 ,(u32s->u8v-le (list e.H)))))
+                        (let ((tk (gpu-prog-submit-tape! e.prog e.tape-u8 1)))
+                          (when (fx>= tk 0)
+                            (set! e.pending-ground-tk tk)))
+                        (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))
+                        (%sync-frspec-tail-set! e)))))))
+            added))))))
 
 ;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-18b` C4-safe pre-submit, `SB-19` dyadic).
 (def (dflash-engine-install-tap-hook! (eng : dflash-block-engine) tenc) => :void

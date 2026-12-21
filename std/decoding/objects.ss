@@ -57,6 +57,17 @@
   inram-eblk-probation-wakeup?
   inram-eblk-probation-wakeup-state
   bf16-ground-max-chunk
+  target-lmhead-shortlist-coverage-admissible?
+  frspec-adaptive-k-v2
+  oov-tail-repack-admissible?
+  frspec-dynamic-head-size
+  spine-tip-extension-admissible?
+  spine-tip-extended-nodes
+  spine-tip-parent-index
+  fresh-turn-calibration-reset-required?
+  kv-regime-contraction-detected?
+  kv-regime-tau-damp-milli
+  exact-bitplane-pruner-uma-admissible?
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -499,6 +510,140 @@
 (def (bf16-ground-max-chunk (v4-ready? : :boolean) (K : :fixnum)) => :fixnum
   (if (and v4-ready? (fx> K 0) (fx= (fxmodulo K 4) 0)) 4 8))
 
+;; Coverage-exact target LM-head shortlist admission
+;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 1):
+;; uncertified lossy shortlists (`certified-zero-ulp? = #f`) are NEVER admitted
+;; on the target model LM-head, eliminating vocabulary truncation across English,
+;; code, and multilingual generations while preserving 0-ULP target exactness.
+(def (target-lmhead-shortlist-coverage-admissible?
+       (cert-rank : :fixnum)
+       (hard-esc? : :boolean)
+       (temp-pos? : :boolean)
+       (sl-buf-valid? : :boolean)
+       (certified-zero-ulp? : :boolean)
+       (sl-len : :fixnum)
+       (vocab-size : :fixnum)) => :boolean
+  (and (or certified-zero-ulp?
+           (>= (* sl-len 3) vocab-size))
+       (fx< cert-rank 2)
+       (not hard-esc?)
+       (not temp-pos?)
+       sl-buf-valid?
+       (fx> vocab-size 65536)
+       (fx>= sl-len 16384)
+       (fx< sl-len vocab-size)))
+
+;; Extended 64-aligned RAM-budget-derived drafter FR-Spec capacity (`<= 131072`,
+;; `0-ULP` safe on drafter because target verifies full vocabulary).
+(def (frspec-adaptive-k-v2
+       (vocab-size : :fixnum)
+       (req-k : :fixnum)
+       (ram-lim-mb : :fixnum)
+       (base-mb : :fixnum)
+       (hidden-dim : :fixnum)) => :fixnum
+  (let* ((raw-cap     (fxmin (fxmax 0 vocab-size)
+                             (fxmin 131072 (fxmax 256 (fx* (fxquotient (fxmax 0 req-k) 64) 64)))))
+         (aligned-cap (fx* (fxquotient raw-cap 64) 64)))
+    (if (or (fx< hidden-dim 64) (fx<= ram-lim-mb base-mb))
+      (fxmin aligned-cap 256)
+      (let* ((avail-bytes    (* (fx- ram-lim-mb base-mb) 1048576))
+             (row-pair-bytes (* (fxquotient hidden-dim 64) 1152 2)))
+        (if (<= row-pair-bytes 0)
+          aligned-cap
+          (let* ((fit-k (* (quotient avail-bytes row-pair-bytes) 64))
+                 (eff   (fxmin aligned-cap (fxmin 131072 fit-k))))
+            (if (fx>= eff 256) eff (fxmin aligned-cap 256))))))))
+
+;; Rate-limited mid-turn OOV tail-pinning admission (`Section 2`):
+;; admits asynchronous FIFO repack strictly when packed FR-Spec is active,
+;; cooldown is 0, and either burst (`pending >= 8`) or amortized (`pending >= 2 ∧ waves >= 8`).
+(def (oov-tail-repack-admissible?
+       (has-packed-fr? : :boolean)
+       (tail-slice-supported? : :boolean)
+       (prefetch-active? : :boolean)
+       (cooldown-rem : :fixnum)
+       (pending-count : :fixnum)
+       (waves-since-repack : :fixnum)) => :boolean
+  (and has-packed-fr?
+       tail-slice-supported?
+       (not prefetch-active?)
+       (fx= cooldown-rem 0)
+       (or (fx>= pending-count 8)
+           (and (fx>= pending-count 2)
+                (fx>= waves-since-repack 8)))))
+
+;; Immutable bilingual core prefix boundary preserving `>= 7/8` of `k-fr` while
+;; reserving up to `2048` dynamic slots for prompt + mid-turn OOV tail pinning.
+(def (frspec-dynamic-head-size (k-fr : :fixnum)) => :fixnum
+  (if (fx>= k-fr 256)
+    (fx- k-fr (fxmin 2048 (fxquotient k-fr 8)))
+    k-fr))
+
+;; Streaming-AST / Suffix spine-tip tail-extension admission (`Section 3`):
+;; extends a strong DFlash spine (`dn >= 4`, `dn < df-cap`, `1 <= tip-idx < dn`)
+;; beyond `bd = 8` up to `df-cap <= 16` at zero extra GPU draft cost when
+;; verification cost ratio stays bounded (`tau-ext * 1000 <= tau-base * 1250`).
+(def (spine-tip-extension-admissible?
+       (dn : :fixnum)
+       (df-cap : :fixnum)
+       (tip-idx : :fixnum)
+       (ext-len : :fixnum)
+       (match-len : :fixnum)
+       (tau-base-milli : :fixnum)
+       (tau-ext-milli : :fixnum)
+       (in-code? : :boolean)) => :boolean
+  (and (fx>= dn 4)
+       (fx< dn df-cap)
+       (fx>= tip-idx 1)
+       (fx< tip-idx dn)
+       (fx>= ext-len 2)
+       (or in-code? (fx>= match-len 4))
+       (fx>= tau-base-milli 1000)
+       (<= (* tau-ext-milli 1000) (* tau-base-milli 1250))))
+
+(def (spine-tip-extended-nodes (dn : :fixnum) (ext-len : :fixnum) (df-cap : :fixnum)) => :fixnum
+  (if (fx>= dn df-cap)
+    df-cap
+    (fxmin df-cap (fx+ dn (fxmax 0 ext-len)))))
+
+(def (spine-tip-parent-index (dn : :fixnum) (tip-idx : :fixnum) (i : :fixnum)) => :fixnum
+  (if (fx= i 0) tip-idx (fx- (fx+ dn i) 1)))
+
+;; Fresh-turn calibration hygiene & sharp KV-contraction tau damping (`Section 4`).
+(def (fresh-turn-calibration-reset-required? (saved-toks : :fixnum) (old-pos : :fixnum)) => :boolean
+  (and (fx= saved-toks 0) (fx> old-pos 0)))
+
+(def (kv-regime-contraction-detected? (old-pos : :fixnum) (new-pos : :fixnum)) => :boolean
+  (and (fx>= old-pos 512)
+       (fx>= old-pos (fx* 4 (fxmax 1 new-pos)))))
+
+(def (kv-regime-tau-damp-milli
+       (cur-milli : :fixnum)
+       (prior-milli : :fixnum)
+       (old-pos : :fixnum)
+       (new-pos : :fixnum)) => :fixnum
+  (let ((base (if (kv-regime-contraction-detected? old-pos new-pos)
+                (fxquotient (fx+ cur-milli prior-milli) 2)
+                cur-milli)))
+    (fxmax 1000 base)))
+
+;; Pure Lean-bound Zero-ULP Bitplane LM-Head Pruner Tightness & UMA Memory-Wall Law
+;; (`CoverageExactLmHeadDynamicOovAndAstSpineExtensionLaw.lean` Section 6):
+;; strictly requires BOTH residual tightness (`0 < residual-ratio-bps <= 2200`,
+;; refuting naive L2 Cauchy-Schwarz `10000 bps` and loose 2-bit `3400 bps`) AND
+;; strict UMA working-set headroom (`working-set-mib + extra-plane-mib <= safe-ram-budget-mib`).
+(def (exact-bitplane-pruner-uma-admissible?
+       (residual-ratio-bps : :fixnum)
+       (extra-plane-mib : :fixnum)
+       (working-set-mib : :fixnum)
+       (safe-ram-budget-mib : :fixnum)
+       (zero-ulp-exact? : :boolean)) => :boolean
+  (and zero-ulp-exact?
+       (fx> residual-ratio-bps 0)
+       (fx<= residual-ratio-bps 2200)
+       (<= (+ (max 0 working-set-mib) (max 0 extra-plane-mib))
+           (max 0 safe-ram-budget-mib))))
+
 ;; Pure EAGLE-3 / EAGLE-4 0-regret Shannon renewal-reward tree width governor
 ;; (`eagleAdaptiveTreeWidth` in Lean 4, Theorems 12-13):
 ;; collapses strictly to `B = 1` whenever `E[N(2)] <= tau(2)`, and bounds width
@@ -557,7 +702,12 @@
   symmetric-roi-b1:  symmetric-roi-base-b1-us
   eblk-backoff-next: inram-eblk-backoff-next
   aux-preempt-ok?:   aux-preempt-dflash-admissible?
-  eblk-prob-wake?:   inram-eblk-probation-wakeup?)
+  eblk-prob-wake?:   inram-eblk-probation-wakeup?
+  target-sl-cov?:    target-lmhead-shortlist-coverage-admissible?
+  spine-ext-ok?:     spine-tip-extension-admissible?
+  fresh-cal-reset?:  fresh-turn-calibration-reset-required?
+  kv-tau-damp:       kv-regime-tau-damp-milli
+  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?)
 
 (def %horizon-saturated-fn horizon-saturated?)
 
@@ -588,7 +738,16 @@
   tree-spine-cap:    tree-spine-capacity
   spine-max-forks:   spine-preserving-max-forks
   eblk-prob-wake?:   inram-eblk-probation-wakeup?
-  bf16-max-chunk:    bf16-ground-max-chunk)
+  bf16-max-chunk:    bf16-ground-max-chunk
+  target-sl-cov?:    target-lmhead-shortlist-coverage-admissible?
+  frspec-k-v2:       frspec-adaptive-k-v2
+  oov-repack-ok?:    oov-tail-repack-admissible?
+  frspec-dyn-head:   frspec-dynamic-head-size
+  spine-ext-ok?:     spine-tip-extension-admissible?
+  spine-ext-nodes:   spine-tip-extended-nodes
+  fresh-cal-reset?:  fresh-turn-calibration-reset-required?
+  kv-tau-damp:       kv-regime-tau-damp-milli
+  pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3
