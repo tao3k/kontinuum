@@ -30,6 +30,7 @@
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-server)
         (only-in :tao3k/kontinuum/std/contracts/host-console-port-capability host-console-error-port)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-http-status-reason)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close! host-port-read-subu8vector! host-port-write-subu8vector!))
 
 (export +max-rest-header-bytes+
@@ -64,20 +65,7 @@
     (get-output-string sp)))
 
 (def (http-status-reason (code : :fixnum)) => :string
-  (case code
-    ((200) "OK")
-    ((400) "Bad Request")
-    ((403) "Forbidden")
-    ((404) "Not Found")
-    ((408) "Request Timeout")
-    ((409) "Conflict")
-    ((410) "Gone")
-    ((413) "Payload Too Large")
-    ((422) "Unprocessable Entity")
-    ((429) "Too Many Requests")
-    ((502) "Bad Gateway")
-    ((503) "Service Unavailable")
-    (else  "Internal Server Error")))
+  (host-http-status-reason code))
 
 (def (http-framing-admit-conn-cap? (active : :fixnum) (max-conns : :fixnum)) => :boolean
   (and (fx>= max-conns 1)

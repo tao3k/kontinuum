@@ -23,6 +23,10 @@
         "features/route-dispatch/types"
         "features/route-dispatch/objects"
         "features/route-dispatch/interface"
+        "http-framework"
+        "features/http-framework/types"
+        "features/http-framework/objects"
+        "features/http-framework/interface"
         "types"
         "objects"
         "interface")))

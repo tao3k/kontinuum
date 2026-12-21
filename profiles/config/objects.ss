@@ -26,7 +26,8 @@
         "dynamical-stability.ss"
         "grammar-catalog.ss"
         "tile-catalog.ss"
-        "epistemic-annihilation.ss")
+        "epistemic-annihilation.ss"
+        "http-server.ss")
 
 (export
   (struct-out host-symbiotic-serving-desc)
@@ -77,6 +78,13 @@
   DynamicalStabilityProfile.
   validate-dynamical-stability-proto!
   DynamicalStabilityConfigDomain.
+  (struct-out http-server-config-desc)
+  HttpServerConfigContract
+  http-server-config-proto->desc
+  HttpServerConfigProfile.
+  validate-http-server-config-proto!
+  http-server-config-bounds-valid?
+  HttpServerConfigDomain.
   DefaultConfigInterface.
   certified-thinking-mode?
   certified-fact-projection-mode?
@@ -466,7 +474,9 @@
   tile-catalog:          TileCatalogConfigDomain.
   epistemic-annihilation: EpistemicAnnihilationConfigDomain.
   dynamical-stability:   DynamicalStabilityConfigDomain.
+  http-server:           HttpServerConfigDomain.
   ;; Declarative domain-level migrations (renamed domain -> target domain):
+  http-transport:        (make-config-domain-alias 'http-server "Consolidated into canonical `http-server` domain")
   serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
   model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
   grammar-catalog:       (make-config-domain-alias 'grammars "Consolidated into canonical `grammars` domain")
@@ -527,4 +537,6 @@
                 ModelCatalogConfigDomain.
                 DynamicalStabilityProfile.
                 DynamicalStabilityConfigDomain.
+                HttpServerConfigProfile.
+                HttpServerConfigDomain.
                 DefaultConfigInterface.))

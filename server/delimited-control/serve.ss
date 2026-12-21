@@ -27,6 +27,12 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile model-profile-checkpoint-relpath)
+        (only-in :tao3k/kontinuum/server/wire/http-framework
+                 http-framework-pull-transport-config)
+        (only-in :tao3k/kontinuum/profiles/config/objects
+                 http-server-config-desc-max-connections
+                 http-server-config-desc-request-timeout-s
+                 http-server-config-desc-response-timeout-s)
         (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/objects
                  +delimited-serve-worker-pipe-arm-byte+
                  delimited-serve-bootstrap-dynamic-config!
@@ -290,6 +296,7 @@
                (lambda ()
                  (let ((full (ensure-gw!)))
                    ((vector-ref full 1) (vector-ref full 0) req resp))))))
+         (http-cfg    (let-values (((desc _gen _rt) (http-framework-pull-transport-config))) desc))
          (mux         (host-http-server-make-static-mux
                         (list (cons "/health" handle-health!)
                               (cons "/v1/models" handle-models!)
@@ -297,8 +304,9 @@
          (httpd       (host-http-server-start!
                         mux: mux
                         listen: (list (host-transport-inet-address host-transport-localhost4 hport))
-                        request-timeout-s: 60
-                        response-timeout-s: 600)))
+                        max-connections: (http-server-config-desc-max-connections http-cfg)
+                        request-timeout-s: (http-server-config-desc-request-timeout-s http-cfg)
+                        response-timeout-s: (http-server-config-desc-response-timeout-s http-cfg))))
     (try
       (host-thread-spawn/name 'delimited-serve-worker-arm
         (lambda ()

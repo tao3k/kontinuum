@@ -27,6 +27,8 @@
         :tao3k/kontinuum/std/ops/atomic-cell-ops
         :std/sync/completion
         :std/sync/threads
+        (only-in :std/string/misc string-trim)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability host-http-status-reason)
         (only-in :clan/poo/object .def .o .@ .has? object?)
         :tao3k/kontinuum/profiles/config/objects
         (only-in :tao3k/kontinuum/server/idwr-mesh/gateway-feature-assembly
@@ -121,17 +123,8 @@
    (else "")))
 
 (def (%status-line-for-http-code code)
-  (case code
-    ((200) "200 OK")
-    ((201) "201 Created")
-    ((400) "400 Bad Request")
-    ((401) "401 Unauthorized")
-    ((403) "403 Forbidden")
-    ((404) "404 Not Found")
-    ((409) "409 Conflict")
-    ((422) "422 Unprocessable Entity")
-    ((503) "503 Service Unavailable")
-    (else  "400 Bad Request")))
+  (let ((c (if (fixnum? code) code 400)))
+    (string-append (number->string c) " " (host-http-status-reason c))))
 
 (def (%extract-catalog-profile-entries cat)
   (cond
@@ -416,14 +409,7 @@
             (if (and (pair? parts) (pair? (cdr parts))) (cadr parts) ""))))
 
 (def (%trim-ascii-ws s)
-  (let* ((n (string-length s))
-         (ws? (lambda (c) (or (char=? c #\space) (char=? c #\tab)
-                              (char=? c #\return) (char=? c #\newline))))
-         (lo (let lp ((i 0))
-               (if (and (fx< i n) (ws? (string-ref s i))) (lp (fx+ i 1)) i)))
-         (hi (let lp ((j n))
-               (if (and (fx> j lo) (ws? (string-ref s (fx- j 1)))) (lp (fx- j 1)) j))))
-    (substring s lo hi)))
+  (string-trim s))
 
 (def (%admin-token-authorized? expected-tok auth-header)
   (cond
@@ -562,10 +548,9 @@
 ;; back to direct execution for lightweight unstarted test instances.
 (def (delimited-gateway-handle-config-route! gw rl body (auth-header ""))
   (let-values (((_method path) (%parse-request-line-method-path rl)))
-    (if (not (or (and (fx>= (string-length path) 16)
-                      (string=? (substring path 0 16) "/v1/admin/config"))
-                 (and (fx>= (string-length path) 21)
-                      (string=? (substring path 0 21) "/v1/idwr/module-graph"))))
+    (if (not (or (string-prefix? "/v1/admin/config" path)
+                 (string-prefix? "/v1/admin/policy-envelope/" path)
+                 (string-prefix? "/v1/idwr/module-graph" path)))
       #f
       (let* ((ab   (%gw-config-actor-box gw))
              (peer (and ab (atomic-box-ref ab (memory-order acquire)))))

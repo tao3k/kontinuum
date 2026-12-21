@@ -14,9 +14,10 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/clock now-epoch-s)
         (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
-                 host-http-server-make-static-mux host-http-server-start! host-http-server-stop!
+                 host-http-status-reason
+                 host-http-dynamic-mux-set-handler!
                  host-http-request-method host-http-request-target host-http-request-header
-                 host-http-request-read-body-utf8 host-transport-localhost4 host-transport-inet-address)
+                 host-http-request-read-body-utf8)
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
@@ -25,6 +26,7 @@
         (only-in :tao3k/kontinuum/std/algorithms/breaker-birth-and-sse-framing-policy sse-stream-header-action)
         :tao3k/kontinuum/server/delimited-control/features/http-sse/objects
         :tao3k/kontinuum/server/wire/route-contract
+        :tao3k/kontinuum/server/wire/http-framework
         (except-in :tao3k/kontinuum/server/wire/features/route-dispatch/interface Feature)
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
@@ -87,6 +89,7 @@
   serialized-count-atomic:  #f
   hibernated-atomic:        #f
   srv-atomic:               #f
+  framework-server:         #f
   run-atomic:               #f
   barrier-armed-atomic:     #f
   disconnect-aborts-atomic: #f
@@ -119,6 +122,10 @@
          (tok-a       (make-atomic-fxbox 0))
          (lds-a       (make-atomic-fxbox 0))
          (acc-a       (make-atomic-box #f))
+         (fw          (make-http-framework-server
+                        dynamic-config: dc-rt
+                        admin-token: p-admin-token
+                        listen-port: p-http-port))
          (gw
            (.o (:: @ IdwrOpenAiSseGateway.)
              http-port:                p-http-port
@@ -143,6 +150,7 @@
              serialized-count-atomic:  ser-a
              hibernated-atomic:        hib-a
              srv-atomic:               srv-a
+             framework-server:         fw
              run-atomic:               run-a
              barrier-armed-atomic:     bar-a
              disconnect-aborts-atomic: dis-a
@@ -162,12 +170,14 @@
     (.@ gw serialized-count-atomic)
     (.@ gw hibernated-atomic)
     (.@ gw srv-atomic)
+    (.@ gw framework-server)
     (.@ gw run-atomic)
     (.@ gw barrier-armed-atomic)
     (.@ gw disconnect-aborts-atomic)
     (.@ gw tokens-saved-atomic)
     (.@ gw last-disconn-sent-atomic)
     (.@ gw last-accel-telem-atomic)
+    (%mount-delimited-gateway-features! gw fw)
     gw))
 
 ;; Lock-free CLH FIFO Completion gate (`max_in_flight == 1`, zero mutexes,
@@ -317,21 +327,33 @@
                                                            ("total_tokens" (+ pt ct))))))
                                     (http-send-sse-done! conn)))))))))))))))))))))
 
-(def (dispatch-openai-sse-parsed-request! gw conn rl bd auth-hdr)
-  (with-catch
-    (lambda (e)
-      (unless (http-sse-started? conn)
-        (with-catch %http-sse-record-fault!
-          (lambda ()
-            (http-send-json! conn "500 Internal Server Error"
-              (hash ("error" (let ((os (open-output-string))) (display-exception e os) (get-output-string os)))))))))
-    (lambda ()
-        (cond
-         ((rc-http-request-line-match? rl "GET" "/health")
+;; Declarative POO Feature Module Mounts onto `HttpFrameworkServer.`:
+;; Each module pulls its own config from `DynamicConfiguration` via its Feature
+;; and mounts declarative routes + LIFO `on-release` hooks into Gerbil's native
+;; `ServerMux` — zero hardcoded `cond` routing ladder in the HTTP server core.
+(def (%ctx->legacy-rl (ctx : http-ctx)) => :string
+  (string-append (http-ctx-method ctx) " " (http-ctx-target ctx) " HTTP/1.1"))
+
+(def (%ctx->conn (ctx : http-ctx))
+  (let ((r (http-ctx-resp ctx)))
+    (if (http-response-sink? r) r (open-http-response-sink r))))
+
+(def (%mount-delimited-gateway-features! gw fw)
+  ;; 1. Core health & models catalog (Dynamic Config `models` + `http-server`)
+  (http-framework-mount! fw
+    (make-http-feature-mount 'core-health-models
+      config-domain: '(models http-server)
+      pull-config: (lambda (_dc) (delimited-gateway-config-snapshot-ref gw))
+      on-config-reload: (lambda (_old _new) (delimited-gateway-sync-config-snapshot! gw))
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "GET" "/health"
+              (lambda (ctx)
                 (let* ((hib?  (not (not (delimited-gateway-flag-ref (.@ gw hibernated-atomic)))))
                        (vm    (darwin-vm-pressure-probe (adaptive-desktop-headroom-mib)))
                        (avail (cdr (assq 'avail-ram-mb vm))))
-                  (http-send-json! conn "200 OK"
+                  (http-ctx-send-json! ctx 200
                     (hash ("status" "ok")
                           ("coord_gpu_mb" 0)
                           ("active_big_max" 1)
@@ -339,76 +361,120 @@
                           ("max_in_flight_big" (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic)))
                           ("macOS_avail_mb" avail)
                           ("dynamic_config" (delimited-gateway-health-config-summary gw))
-                          ("adaptive_actor_pool" (delimited-gateway-adaptive-pool-summary gw))))))
-               ((rc-http-request-line-match? rl "GET" "/v1/models")
-                (http-send-json! conn "200 OK"
-                  (delimited-gateway-models-payload gw)))
-               ((rc-http-request-line-match? rl "POST" "/v1/models/warm")
-                (let* ((req    (if (fx> (string-length bd) 0) (http-parse-json-strict bd) (hash)))
+                          ("adaptive_actor_pool" (delimited-gateway-adaptive-pool-summary gw))
+                          ("http_framework" (http-framework-telemetry fw)))))))
+            (make-http-route "GET" "/v1/models"
+              (lambda (ctx)
+                (http-ctx-send-json! ctx 200 (delimited-gateway-models-payload gw))))
+            (make-http-route "POST" "/v1/models/warm"
+              (lambda (ctx)
+                (let* ((bd     (http-ctx-body-utf8 ctx))
+                       (req    (if (fx> (string-length bd) 0) (http-parse-json-strict bd) (hash)))
                        (m-str  (if req (rc-opt-string req "model" "") ""))
                        (async? (if req (rc-opt-bool req "async" #f) #f)))
                   (if (or (not req) (eq? m-str 'invalid) (eq? async? 'invalid))
-                    (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-warm-body")))
+                    (http-ctx-send-json! ctx 400 (hash ("error" "invalid-warm-body")))
                     (let-values (((_c slot model-id)
                                   (delimited-gateway-resolve-model-slot gw m-str bd)))
-                      ;; Silence preemptible warm: NEVER hold gateway big-admission lock so live
-                      ;; `/v1/chat/completions` turns reach the worker immediately and preempt Phase 2!
                       (let* ((res  (chat-session-warm-model! gw slot model-id %http-sse-record-fault! async?: async?))
-                             (code (if (and async? (equal? (hash-get res "status") "warming"))
-                                     "202 Accepted"
-                                     "200 OK")))
-                        (http-send-json! conn code res))))))
-               ((delimited-gateway-handle-config-route! gw rl bd auth-hdr)
-                => (lambda (res)
-                     (http-send-json! conn (car res) (cdr res))))
-               ((rc-http-request-line-match? rl "GET" "/v1/telemetry")
-                (handle-http-telemetry! gw conn))
-               ((rc-http-request-line-match? rl "GET" "/v1/sessions/list")
-                (handle-http-session-list! gw conn))
-               ((rc-http-request-line-match? rl "GET" "/v1/sessions/tree")
-                (handle-http-session-tree! gw conn rl bd))
-               ((rc-http-request-line-match? rl "GET" "/v1/sessions/audit")
-                (handle-http-session-audit! gw conn rl bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/rollback-verified")
+                             (code (if (and async? (equal? (hash-get res "status") "warming")) 202 200)))
+                        (http-ctx-send-json! ctx code res)))))))))))
+  ;; 2. Dynamic Config, Policy Envelope & Runtime Module Graph Admin routes
+  (let ((admin-handler
+          (lambda (ctx)
+            (let ((res (delimited-gateway-handle-config-route!
+                         gw (%ctx->legacy-rl ctx) (http-ctx-body-utf8 ctx) (http-ctx-auth-header ctx))))
+              (if res
+                (http-ctx-send-json! ctx (car res) (cdr res))
+                (http-ctx-send-json! ctx 404 (hash ("error" "not_found"))))))))
+    (http-framework-mount! fw
+      (make-http-feature-mount 'dynamic-config-admin
+        config-domain: 'serving
+        on-release: (lambda (_cfg) (stop-delimited-gateway-config-actor! gw))
+        build-routes:
+          (lambda (_cfg)
+            (list
+              (make-http-route "*" "/v1/admin/config" admin-handler match-kind: 'prefix)
+              (make-http-route "*" "/v1/admin/policy-envelope/" admin-handler match-kind: 'prefix)
+              (make-http-route "*" "/v1/idwr/module-graph" admin-handler match-kind: 'prefix))))))
+  ;; 3. Lock-free telemetry mount
+  (http-framework-mount! fw
+    (make-http-feature-mount 'telemetry
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "GET" "/v1/telemetry"
+              (lambda (ctx) (handle-http-telemetry! gw (%ctx->conn ctx))))))))
+  ;; 4. Proof Oracle Cache routes
+  (http-framework-mount! fw
+    (make-http-feature-mount 'proof-oracle
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "POST" "/v1/proof-cache/save"
+              (lambda (ctx) (handle-http-proof-cache-save! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/proof-cache/load"
+              (lambda (ctx) (handle-http-proof-cache-load! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))))))
+  ;; 5. Session Timeline DAG routes
+  (http-framework-mount! fw
+    (make-http-feature-mount 'session-dag
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "GET"  "/v1/sessions/list"
+              (lambda (ctx) (handle-http-session-list! gw (%ctx->conn ctx))))
+            (make-http-route "GET"  "/v1/sessions/tree"
+              (lambda (ctx) (handle-http-session-tree! gw (%ctx->conn ctx) (%ctx->legacy-rl ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "GET"  "/v1/sessions/audit"
+              (lambda (ctx) (handle-http-session-audit! gw (%ctx->conn ctx) (%ctx->legacy-rl ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/rollback-verified"
+              (lambda (ctx)
                 (chat-session-revoke-world-epoch!)
-                (handle-http-session-rollback-verified! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/proof-cache/save")
-                (handle-http-proof-cache-save! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/proof-cache/load")
-                (handle-http-proof-cache-load! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/schedule-plan")
-                (handle-http-session-schedule-plan! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/verified-workflow")
-                (handle-http-session-verified-workflow! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/diff-snapshots")
-                (handle-http-session-diff-snapshots! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/reverify-cone")
+                (handle-http-session-rollback-verified! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/schedule-plan"
+              (lambda (ctx) (handle-http-session-schedule-plan! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/verified-workflow"
+              (lambda (ctx) (handle-http-session-verified-workflow! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/diff-snapshots"
+              (lambda (ctx) (handle-http-session-diff-snapshots! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/reverify-cone"
+              (lambda (ctx)
                 (chat-session-revoke-world-epoch!)
-                (handle-http-session-reverify-cone! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/save")
-                (handle-http-session-save! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/load")
-                (handle-http-session-load! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/checkout")
-                (handle-http-session-checkout! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/compare")
-                (handle-http-session-compare! gw conn bd))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/merge")
-                (handle-http-session-merge! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/auto-merge")
-                (handle-http-session-auto-merge! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/verified-merge")
-                (handle-http-session-verified-merge! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/branch")
-                (handle-http-session-branch! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/turn")
-                (handle-http-session-turn! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/sessions/rewind")
-                (handle-http-session-rewind! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/chat/completions")
-                (let ((parsed (if (fx> (string-length bd) +DEFAULT-MAX-HTTP-BODY-BYTES+)
-                                #f
-                                (http-parse-json-strict bd))))
+                (handle-http-session-reverify-cone! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/save"
+              (lambda (ctx) (handle-http-session-save! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/load"
+              (lambda (ctx) (handle-http-session-load! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/checkout"
+              (lambda (ctx) (handle-http-session-checkout! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/compare"
+              (lambda (ctx) (handle-http-session-compare! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx))))
+            (make-http-route "POST" "/v1/sessions/merge"
+              (lambda (ctx) (handle-http-session-merge! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/auto-merge"
+              (lambda (ctx) (handle-http-session-auto-merge! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/verified-merge"
+              (lambda (ctx) (handle-http-session-verified-merge! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/branch"
+              (lambda (ctx) (handle-http-session-branch! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/turn"
+              (lambda (ctx) (handle-http-session-turn! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/sessions/rewind"
+              (lambda (ctx) (handle-http-session-rewind! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))))))
+  ;; 6. Canonical OpenAI Chat Completions & SSE streaming mount
+  (http-framework-mount! fw
+    (make-http-feature-mount 'openai-chat-completions
+      config-domain: 'serving
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "POST" "/v1/chat/completions"
+              (lambda (ctx)
+                (let* ((conn   (%ctx->conn ctx))
+                       (bd     (http-ctx-body-utf8 ctx))
+                       (parsed (if (fx> (string-length bd) +DEFAULT-MAX-HTTP-BODY-BYTES+)
+                                 #f
+                                 (http-parse-json-strict bd))))
                   (unified-dispatch-canonical-chat!
                     "POST" "/v1/chat/completions" bd parsed
                     (lambda (valid-obj)
@@ -416,36 +482,61 @@
                         (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!)
                         (%handle-sse-chat! gw conn bd)))
                     (lambda (verdict)
-                      (let ((st-line (case (route-ingress-verdict-http-status verdict)
-                                       ((413) "413 Payload Too Large")
-                                       ((503) "503 Service Unavailable")
-                                       ((404) "404 Not Found")
-                                       (else  "400 Bad Request"))))
-                        (http-send-json! conn st-line
+                      (let ((code (route-ingress-verdict-http-status verdict)))
+                        (http-ctx-send-json! ctx code
                           (hash ("error" (route-ingress-verdict-error-code verdict))
                                 ("message" (route-ingress-verdict-reason verdict)))))))))
-               ((rc-http-request-line-match? rl "POST" "/v1/agent/tool-loop")
-                (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/search")
-                (handle-http-resilient-search! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/fork")
-                (handle-http-fork! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/hibernate")
-                (handle-http-hibernate! gw conn bd %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/resume")
-                (handle-http-resume! gw conn %with-serialized-big-admission!))
-               ((rc-http-request-line-match? rl "POST" "/v1/park")
+              max-body-bytes: +DEFAULT-MAX-HTTP-BODY-BYTES+)))))
+  ;; 7. Agentic delimited-control routes + adaptive pool LIFO release hook
+  (http-framework-mount! fw
+    (make-http-feature-mount 'agent-control
+      on-release: (lambda (_cfg) (stop-delimited-gateway-adaptive-pool! gw))
+      build-routes:
+        (lambda (_cfg)
+          (list
+            (make-http-route "POST" "/v1/agent/tool-loop"
+              (lambda (ctx) (handle-http-tool-loop! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/search"
+              (lambda (ctx) (handle-http-resilient-search! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/fork"
+              (lambda (ctx) (handle-http-fork! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/hibernate"
+              (lambda (ctx) (handle-http-hibernate! gw (%ctx->conn ctx) (http-ctx-body-utf8 ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/resume"
+              (lambda (ctx) (handle-http-resume! gw (%ctx->conn ctx) %with-serialized-big-admission!)))
+            (make-http-route "POST" "/v1/park"
+              (lambda (ctx)
                 (%with-serialized-big-admission! gw
-                  (lambda ()
-                    (http-send-json! conn "200 OK" (chat-session-park! gw)))))
-               (else
-                (http-send-json! conn "404 Not Found" (hash ("error" "not_found"))))))))
+                  (lambda () (http-ctx-send-json! ctx 200 (chat-session-park! gw)))))))))))
+
+(def (%parse-rl-method-target rl)
+  (let* ((n   (if (string? rl) (string-length rl) 0))
+         (sp1 (let lp ((i 0))
+                (cond ((fx>= i n) #f)
+                      ((char=? (string-ref rl i) #\space) i)
+                      (else (lp (fx+ i 1)))))))
+    (if (not sp1)
+      (values "" "")
+      (let* ((m   (substring rl 0 sp1))
+             (s2  (fx+ sp1 1))
+             (sp2 (let lp ((i s2))
+                    (cond ((fx>= i n) n)
+                          ((char=? (string-ref rl i) #\space) i)
+                          (else (lp (fx+ i 1)))))))
+        (values m (substring rl s2 sp2))))))
+
+(def (dispatch-openai-sse-parsed-request! gw conn rl bd auth-hdr)
+  (let-values (((method target) (%parse-rl-method-target rl)))
+    (http-framework-dispatch-raw!
+      (.@ gw framework-server)
+      method target bd (if (string? auth-hdr) auth-hdr "") conn
+      ext-send!: (lambda (st obj) (http-send-json! conn st obj))
+      enforce-running?: #f)))
 
 (def (dispatch-openai-sse-http-request! gw req resp)
   (let* ((sink   (open-http-response-sink resp))
          (method (host-http-request-method req))
          (target (host-http-request-target req))
-         (rl     (string-append method " " target " HTTP/1.1"))
          (auth   (host-http-request-header req "authorization" ""))
          (body   (host-http-request-read-body-utf8 req +DEFAULT-MAX-HTTP-BODY-BYTES+))
          (done   (make-completion 'kont-http-req-done))
@@ -453,7 +544,11 @@
                    gw
                    (lambda ()
                      (try
-                       (dispatch-openai-sse-parsed-request! gw sink rl body auth)
+                       (http-framework-dispatch-raw!
+                         (.@ gw framework-server)
+                         method target body auth sink
+                         ext-send!: (lambda (st obj) (http-send-json! sink st obj))
+                         enforce-running?: #f)
                        (finally (completion-try-post! done #t)))))))
     (if (eq? res #t)
       (completion-wait! done)
@@ -468,27 +563,27 @@
 (def (start-openai-sse-gateway! gw)
   (start-delimited-gateway-config-actor! gw)
   (start-delimited-gateway-adaptive-pool! gw)
-  (let* ((port  (.@ gw http-port))
-         (mux   (host-http-server-make-static-mux
-                  (list (cons 'rest (cons "/" (lambda (req resp)
-                                                (dispatch-openai-sse-http-request! gw req resp)))))))
-         (httpd (host-http-server-start!
-                  mux: mux
-                  listen: (list (host-transport-inet-address host-transport-localhost4 port))
-                  request-timeout-s: 60
-                  response-timeout-s: 600)))
-    (delimited-gateway-flag-set! (.@ gw srv-atomic) httpd)
+  (let* ((fw   (.@ gw framework-server))
+         (dmux (.@ fw dynamic-mux)))
+    ;; Route live Gerbil `:std/net/http/server` connections through the gateway's
+    ;; adaptive actor pool -> compiled framework `ServerMux`.
+    (host-http-dynamic-mux-set-handler!
+      dmux
+      (lambda (req resp) (dispatch-openai-sse-http-request! gw req resp)))
+    (http-framework-start! fw listen-port: (.@ gw http-port))
+    (delimited-gateway-flag-set! (.@ gw srv-atomic) (atomic-box-ref (.@ fw httpd-box) (memory-order acquire)))
     (delimited-gateway-flag-set! (.@ gw run-atomic) #t)
     gw))
 
-;; Strict Drain-Before-Stop shutdown via native `:std/net/http/server`:
+;; Strict Drain-Before-Stop LIFO shutdown via `HttpFrameworkServer.`:
 ;;   1. Flip `run-atomic` -> `#f`;
-;;   2. Stop HTTP server (drains listeners & active handlers cleanly);
-;;   3. Close & drain adaptive pool (`'closed` fail-closed), then stop config Actor.
+;;   2. Stop framework (`phase -> 'stopped`, drain Gerbil `:std/net/http/server`,
+;;      then invoke all mounted module `on-release` hooks in LIFO order:
+;;      `agent-control` stops adaptive pool -> `dynamic-config-admin` stops config actor).
 (def (stop-openai-sse-gateway! gw)
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
-  (let ((httpd (atomic-box-take! (.@ gw srv-atomic))))
-    (when httpd
-      (with-catch %http-sse-record-fault! (lambda () (host-http-server-stop! httpd)))))
+  (atomic-box-take! (.@ gw srv-atomic))
+  (http-framework-stop! (.@ gw framework-server))
+  ;; Defensive idempotent cleanup if gateway actors were attached without framework start
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

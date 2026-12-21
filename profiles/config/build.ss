@@ -13,6 +13,7 @@
         "epistemic-annihilation"
         "grammar-catalog"
         "tile-catalog"
+        "http-server"
         "objects"
         "presets"
         "interface")))

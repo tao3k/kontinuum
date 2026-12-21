@@ -34,15 +34,18 @@
         "host-console-port-capability.ss")
 
 (export
-  ;; HTTP Status Constants & Status Code Extractor
-  OK Created No-Content
+  ;; HTTP Status Constants & Native Status Code/Reason Facade
+  OK Created Accepted No-Content
   Bad-Request Unauthorized Forbidden Not-Found Method-Not-Allowed
-  Conflict Request-Entity-Too-Large
-  Internal-Server-Error Service-Unavailable Gateway-Timeout
+  Request-Timeout Conflict Gone Request-Entity-Too-Large
+  Unprocessable-Entity Too-Many-Requests
+  Internal-Server-Error Bad-Gateway Service-Unavailable Gateway-Timeout
   host-http-status-code
+  host-http-status-reason
   host-http-status-valid?
   host-http-start-bounds-valid?
   host-http-port-sealed?
+  host-http-status-from-code
   host-http-status-from-string
   ;; Slice #11: HostHttpServerCap. (`host.http-server`)
   HostHttpServerContract HostHttpServerCap. PosixHostHttpServerCap.
@@ -53,12 +56,17 @@
   unregister-host-http-server-capability!
   active-host-http-server-capability
   with-host-http-server-capability
-  ;; Host HTTP Server Lifecycle & Wire Facade
+  ;; Host HTTP Server Lifecycle & Native Gerbil ServerMux / Wire Facade
   host-http-server-make-static-mux
+  host-http-server-make-dynamic-mux
+  host-http-dynamic-mux?
+  host-http-dynamic-mux-set-handler!
   host-http-server-make-quiet-log-sink
   host-http-server-start!
   host-http-server-stop!
+  host-http-server-active-connections
   host-http-request-body host-http-request-method host-http-request-target
+  host-http-request-path host-http-request-query
   host-http-request-header host-http-request-read-body-utf8
   host-http-response-write! host-http-response-begin!
   ;; Hermetic HTTP Request / Response / Server Inspection & Dispatch
@@ -114,8 +122,30 @@
         nxt
         (lp)))))
 
+(def Payload-Too-Large    (make-Status 413 "Payload Too Large"))
+(def Unprocessable-Entity (make-Status 422 "Unprocessable Entity"))
+(def Too-Many-Requests    (make-Status 429 "Too Many Requests"))
+
 (def (host-http-status-code st) => :fixnum
   (cond ((fixnum? st) st) ((Status? st) (:- (Status-code st) :fixnum)) (else 500)))
+
+(def (host-http-status-from-code (code : :fixnum)) => Status
+  (cond
+    ((or (fx< code 100) (fx> code 599)) Internal-Server-Error)
+    ((fx= code 413) Payload-Too-Large)
+    ((fx= code 422) Unprocessable-Entity)
+    ((fx= code 429) Too-Many-Requests)
+    (else
+     (:- (with-catch
+           (lambda (_e) (make-Status code "Internal Server Error"))
+           (lambda () (:- (status-code->status code) Status)))
+         Status))))
+
+(def (host-http-status-reason st) => :string
+  (cond
+    ((Status? st) (:- (Status-text st) :string))
+    ((fixnum? st) (:- (Status-text (host-http-status-from-code st)) :string))
+    (else (:- (Status-text Internal-Server-Error) :string))))
 
 (def (host-http-status-valid? st) => :boolean
   (let ((c (cond ((fixnum? st) st) ((Status? st) (:- (Status-code st) :fixnum)) (else -1))))
@@ -132,13 +162,9 @@
 
 (def (host-http-status-from-string (s : :string)) => Status
   (let ((v (and (fx>= (string-length s) 3) (string->number (substring s 0 3)))))
-    (case v
-      ((200) OK) ((201) Created) ((204) No-Content)
-      ((400) Bad-Request) ((401) Unauthorized) ((403) Forbidden)
-      ((404) Not-Found) ((405) Method-Not-Allowed) ((409) Conflict)
-      ((413) Request-Entity-Too-Large) ((500) Internal-Server-Error)
-      ((503) Service-Unavailable) ((504) Gateway-Timeout)
-      (else Internal-Server-Error))))
+    (if (and (fixnum? v) (exact? v))
+      (host-http-status-from-code (:- v :fixnum))
+      Internal-Server-Error)))
 
 ;; ── Quiet POSIX HTTP LogSink (Isolated Inside Tier-1 Port) ─────────────────
 
@@ -168,6 +194,25 @@
 (defstruct %hermetic-http-response (status-box headers-box body-box writer-box) final: #t)
 
 (defstruct hermetic-http-mux (routes route-table) final: #t)
+
+;; Native Gerbil `:std/net/http/server` `ServerMux` implementation backed by a
+;; wait-free SRFI-230 `atomic-box` dispatch handler so frameworks can mount,
+;; unmount, and reload routes atomically with zero raw sockets or mutexes.
+(defstruct host-http-dynamic-mux (handler-box) final: #t)
+
+(defmethod {request-handler host-http-dynamic-mux}
+  (lambda (self _req)
+    (let ((fn (atomic-box-ref (host-http-dynamic-mux-handler-box self) (memory-order acquire))))
+      (new-closure-handler fn)))
+  interface: ServerMux)
+(@implement ServerMux host-http-dynamic-mux)
+
+(def (host-http-server-make-dynamic-mux (initial-handler : :procedure))
+  (make-host-http-dynamic-mux (make-atomic-box initial-handler)))
+
+(def (host-http-dynamic-mux-set-handler! (mux : host-http-dynamic-mux) (handler : :procedure)) => :void
+  (atomic-box-set! (host-http-dynamic-mux-handler-box mux) handler (memory-order release))
+  (void))
 
 (def (%build-hermetic-route-table routes)
   (let ((ht (make-hash-table)))
@@ -244,6 +289,22 @@
         (string-append p "?" (:- q :string))
         p))))
 
+(def (host-http-request-path req) => :string
+  (if (%hermetic-http-request? req)
+    (%hermetic-strip-query (:- (%hermetic-http-request-path req) :string))
+    (:- (URL-path (Request-url req)) :string)))
+
+(def (host-http-request-query req) => :string
+  (if (%hermetic-http-request? req)
+    (let* ((raw (:- (%hermetic-http-request-path req) :string))
+           (n   (string-length raw)))
+      (let lp ((i 0)) => :string
+        (cond ((fx>= i n) "")
+              ((char=? (string-ref raw i) #\?) (substring raw (fx+ i 1) n))
+              (else (lp (fx+ i 1))))))
+    (let ((q (URL-query (Request-url req))))
+      (if (string? q) (:- q :string) ""))))
+
 (def (host-http-request-header req (name : :string) (default-val : :string := "")) => :string
   (let ((hdrs (if (%hermetic-http-request? req)
                 (%hermetic-http-request-headers req)
@@ -314,14 +375,15 @@
                     (cons (car entry) (cons path: args)))))))))
 
 (def (%posix-http-start-server! mux listen log-sink max-conns req-to-s resp-to-s)
-  (let ((httpd (new-http-server
-                 (ServerConfig
-                   mux: mux
-                   log: (or log-sink (%posix-make-quiet-log-sink))
-                   listen: listen
-                   max-connections: max-conns
-                   request-timeout: (IOTimeout req-to-s)
-                   response-timeout: (IOTimeout resp-to-s)))))
+  (let* ((resolved-mux (if (host-http-dynamic-mux? mux) (ServerMux mux) mux))
+         (httpd (new-http-server
+                  (ServerConfig
+                    mux: resolved-mux
+                    log: (or log-sink (%posix-make-quiet-log-sink))
+                    listen: listen
+                    max-connections: max-conns
+                    request-timeout: (IOTimeout req-to-s)
+                    response-timeout: (IOTimeout resp-to-s)))))
     (Server-start! httpd)
     httpd))
 
@@ -442,9 +504,13 @@
       (else
        (let* ((mux     (hermetic-http-server-mux srv))
               (clean-p (%hermetic-strip-query path))
-              (handler (and (hermetic-http-mux? mux)
-                            (or (hash-get (hermetic-http-mux-route-table mux) clean-p)
-                                (%hermetic-route-handler (hermetic-http-mux-routes mux) clean-p)))))
+              (handler (cond
+                         ((host-http-dynamic-mux? mux)
+                          (atomic-box-ref (host-http-dynamic-mux-handler-box mux) (memory-order acquire)))
+                         ((hermetic-http-mux? mux)
+                          (or (hash-get (hermetic-http-mux-route-table mux) clean-p)
+                              (%hermetic-route-handler (hermetic-http-mux-routes mux) clean-p)))
+                         (else #f))))
          (if (not handler)
            (begin
              (host-http-response-write! resp Not-Found
@@ -487,6 +553,15 @@
 (def (host-http-server-stop! httpd) => :void
   ((.@ (active-host-http-server-capability) stop-server!) httpd)
   (void))
+
+(def (host-http-server-active-connections httpd) => :fixnum
+  (cond
+    ((not httpd) 0)
+    ((hermetic-http-server? httpd)
+     (if (hermetic-http-server-stopped? httpd) 0 1))
+    ((Server? httpd)
+     (:- (Server-active-connections httpd) :fixnum))
+    (else 0)))
 
 ;; ── Network Address Isolation (`:std/net/address` sole port facade) ────────
 

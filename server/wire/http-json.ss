@@ -103,14 +103,14 @@
   => :boolean
   (let ((pl (string-length pre)))
     (and (fx>= (string-length s) pl)
-         (%string-match-at? s 0 pre pl))))
+         (string=? (substring s 0 pl) pre))))
 
 (def (string-suffix? (s : :string) (suf : :string))
   => :boolean
   (let ((sl (string-length s))
         (fl (string-length suf)))
     (and (fx>= sl fl)
-         (%string-match-at? s (fx- sl fl) suf fl))))
+         (string=? (substring s (fx- sl fl) sl) suf))))
 
 (def (%string-find-index (hay : :string) (needle : :string))
   => :fixnum
