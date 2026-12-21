@@ -20,6 +20,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind)
+        (only-in "eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss"
@@ -87,6 +88,7 @@
         dflash-roi-observe-admissible?
         dflash-horizon-saturated?
         dflash-next-horizon-sat-streak
+        dflash-b1-t1-calibration-mode
         dflash-inram-eblk-next-state
         dflash-inram-eblk-pause-wakeup?
         dflash-effective-post-chunk-window
@@ -240,13 +242,15 @@
 
 (def (%dflash-sync-tau-regime! (e : dflash-block-engine) (ir? : :boolean) (cr? : :boolean)) => :void
   (when (and ir? cr? (not e.tau-coal-regime?))
-    (set! e.tau-inram-regime? #t)
-    (set! e.tau-coal-regime? #t)
-    (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
-      (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2))
-      (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4))
-      (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8))
-      (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16))))
+    (let ((sl? (dflash-shortlist-prewarm-admissible?
+                 #t (fx>= e.frspec-ids-bid 0) e.K-fr (eagle-hidden-taps-vocab-size e.taps))))
+      (set! e.tau-inram-regime? #t)
+      (set! e.tau-coal-regime? #t)
+      (do ((lane 0 (fx+ lane 1))) ((fx>= lane 3))
+        (f64vector-set! e.tau-b2-by-cert lane (dflash-init-tau-for-regime #t #t lane 2 sl?))
+        (f64vector-set! e.tau-b4-by-cert lane (dflash-init-tau-for-regime #t #t lane 4 sl?))
+        (f64vector-set! e.tau-b8-by-cert lane (dflash-init-tau-for-regime #t #t lane 8 sl?))
+        (f64vector-set! e.tau-b16-by-cert lane (dflash-init-tau-for-regime #t #t lane 16 sl?)))))
   (void))
 
 (def (%dflash-tau-for-width (e : dflash-block-engine) (B : :fixnum)) => :flonum

@@ -35,6 +35,10 @@
           mi-union-cap-pct:        impl.std-decoding-mi-preserving-union-cap-pct
           horizon-saturated?:      impl.std-decoding-horizon-saturated?
           next-horizon-sat-streak: impl.std-decoding-next-horizon-sat-streak
+          cert-relax-dwell:        impl.std-decoding-cert-relax-dwell-threshold
+          cert-relax-h-admit?:     impl.std-decoding-cert-relax-h-admissible?
+          b1-t1-cal-mode:          impl.std-decoding-b1-t1-calibration-mode
+          inram-coal-init-tau:     impl.std-decoding-inram-coal-init-tau-milli
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width

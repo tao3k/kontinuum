@@ -18,6 +18,9 @@
   (std-decoding-roi-observe-admissible? := std-decoding-roi-observe-admissible?)
   (std-decoding-adaptive-union-cap-pct := std-decoding-adaptive-union-cap-pct)
   (std-decoding-mi-preserving-union-cap-pct := std-decoding-mi-preserving-union-cap-pct)
+  (std-decoding-cert-relax-dwell-threshold := std-decoding-cert-relax-dwell-threshold)
+  (std-decoding-cert-relax-h-admissible? := std-decoding-cert-relax-h-admissible?)
+  (std-decoding-b1-t1-calibration-mode := std-decoding-b1-t1-calibration-mode)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))

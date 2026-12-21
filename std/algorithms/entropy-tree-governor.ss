@@ -50,6 +50,7 @@
   entropy-governor-set-b1-bytes!
   entropy-governor-next-t1-ms-ewma
   entropy-governor-calibrate-t1!
+  entropy-governor-seed-t1!
   entropy-governor-tau-for-width
   entropy-governor-select-width
   entropy-governor-observe-silicon-entropy!
@@ -355,6 +356,16 @@
     (using (g gov :- entropy-tree-governor)
       (set! g.t1-ms-ewma (entropy-governor-next-t1-ms-ewma g.t1-ms-ewma wms g.t1-obs-count))
       (set! g.t1-obs-count (fx+ g.t1-obs-count 1))))
+  (void))
+
+;; Direct regime-transition `t1-ms-ewma` seed (`MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+;; snaps immediately to the first warm shortlist `B=1` observation without dragging a
+;; prior full-vocab `ZeroUlpExact` bootstrap across 8+ waves.
+(def (entropy-governor-seed-t1! (gov : entropy-tree-governor) (wms : :flonum)) => :void
+  (when (and (flfinite? wms) (fl> wms 0.5))
+    (using (g gov :- entropy-tree-governor)
+      (set! g.t1-ms-ewma (flmax 0.5 wms))
+      (set! g.t1-obs-count (fxmax 1 (fx+ g.t1-obs-count 1)))))
   (void))
 
 (def (entropy-governor-reset! (gov : entropy-tree-governor)) => :void

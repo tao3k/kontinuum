@@ -15,7 +15,9 @@
                  std-decoding-prefetch-launch-admissible?
                  std-decoding-roi-observe-admissible?
                  std-decoding-horizon-saturated?
-                 std-decoding-next-horizon-sat-streak)
+                 std-decoding-next-horizon-sat-streak
+                 std-decoding-b1-t1-calibration-mode
+                 std-decoding-inram-coal-init-tau-milli)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
@@ -79,6 +81,7 @@
   dflash-roi-observe-admissible?
   dflash-horizon-saturated?
   dflash-next-horizon-sat-streak
+  dflash-b1-t1-calibration-mode
   dflash-inram-eblk-next-state
   dflash-inram-eblk-pause-wakeup?
   dflash-effective-post-chunk-window
@@ -310,22 +313,19 @@
          (cond ((fx= eff 0) (dflash-init-tau-b16 #f)) ((fx= eff 1) 4.05) (else 4.45)))))))
 
 ;; Regime-calibrated double-monotone `tau(lane, B)` initial priors
-;; (`dflashInitTauCoalMilli` in `ShannonQuantumDecodeAndZeroWasteLaw.lean` `SQ-2c`).
+;; (`stdDecodingInramCoalInitTauMilli` in `Std.Decoding` SSOT):
+;; 4-arg calls (`shortlist-active? = #f`) preserve legacy priors identically;
+;; `shortlist-active? = #t` aligns In-RAM coalesced priors with `32K_SL` `B=1` speedup
+;; while keeping `4->8` quantum dark-slot fill strictly admitted (`<= 11800 bps`).
 (def (dflash-init-tau-for-regime (inram-strided? : :boolean)
                                  (coal-ready? : :boolean)
                                  (cert-rank : :fixnum)
-                                 (width-bucket : :fixnum)) => :flonum
+                                 (width-bucket : :fixnum)
+                                 (shortlist-active? : :boolean := #f)) => :flonum
   (if (and inram-strided? coal-ready?)
     (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
-      (cond
-        ((fx<= width-bucket 2)
-         (cond ((fx= lane 0) 1.40) ((fx= lane 1) 1.45) (else 1.50)))
-        ((fx<= width-bucket 4)
-         (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.68) (else 1.85)))
-        ((fx<= width-bucket 8)
-         (cond ((fx= lane 0) 1.65) ((fx= lane 1) 1.90) (else 2.20)))
-        (else
-         (cond ((fx= lane 0) 3.40) ((fx= lane 1) 3.65) (else 3.95)))))
+      (fl/ (exact->inexact (std-decoding-inram-coal-init-tau-milli shortlist-active? lane width-bucket))
+           1000.0))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
 
 (def (%dflash-inram-strided? prog) => :boolean
@@ -678,6 +678,15 @@
 (def (dflash-next-horizon-sat-streak
        (need-k : :fixnum) (cur-blk : :fixnum) (prev-streak : :fixnum)) => :fixnum
   (std-decoding-next-horizon-sat-streak need-k cur-blk prev-streak))
+
+(def (dflash-b1-t1-calibration-mode
+       (cold? : :boolean)
+       (sl-capable? : :boolean)
+       (df-sl? : :boolean)
+       (sl-calibrated? : :boolean)
+       (obs-count : :fixnum)) => :symbol
+  (std-decoding-b1-t1-calibration-mode
+    cold? sl-capable? df-sl? sl-calibrated? obs-count))
 
 (def (dflash-inram-eblk-next-state (is-eblk? : :boolean) (consec : :fixnum))
   (if (not is-eblk?)

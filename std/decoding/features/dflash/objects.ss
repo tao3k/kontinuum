@@ -20,6 +20,8 @@
   (std-decoding-roi-observe-admissible? := std-decoding-roi-observe-admissible?)
   (std-decoding-horizon-saturated? := std-decoding-horizon-saturated?)
   (std-decoding-next-horizon-sat-streak := std-decoding-next-horizon-sat-streak)
+  (std-decoding-b1-t1-calibration-mode := std-decoding-b1-t1-calibration-mode)
+  (std-decoding-inram-coal-init-tau-milli := std-decoding-inram-coal-init-tau-milli)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))

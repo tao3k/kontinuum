@@ -51,7 +51,10 @@
         (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
         "../../eagle-tree-draft-engine.ss"
         (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
-        (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible?)
+        (only-in "../../dflash-governance-policy.ss"
+                 lmhead-shortlist-cert-admissible?
+                 dflash-shortlist-prewarm-admissible?
+                 dflash-b1-t1-calibration-mode)
         "../../dflash-block-drafter.ss"
         "../../speculative-roi-gate.ss"
         "../../trace-jit-wave-bridge.ss"
@@ -354,7 +357,11 @@
    (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
    (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
    (r0-cst-waves : :fixnum) (r0-cst-tokens : :fixnum) (tree-branch-waves : :fixnum) (tree-branch-wins : :fixnum)
-   (grammar-tree-nodes : :fixnum) (trace-jit-waves : :fixnum) (moe-sparse-b1-steps : :fixnum) (cegar-b1-steps : :fixnum) (g5-tail-flushes : :fixnum))
+   (grammar-tree-nodes : :fixnum) (trace-jit-waves : :fixnum) (moe-sparse-b1-steps : :fixnum) (cegar-b1-steps : :fixnum) (g5-tail-flushes : :fixnum)
+   ;; Shortlist `B=1` calibration latch (`MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+   ;; snaps `t1-ms-ewma` cleanly on the first warm shortlist `B=1` observation and guards
+   ;; against subsequent transient full-vocab `ZeroUlpExact` `B=1` inflation.
+   (sl-t1-calibrated? : :boolean))
   transparent: #t final: #t)
 
 (def (create-epistemic-wave-session (jdrv : jacobi-device-driver)
@@ -397,7 +404,8 @@
       (create-collapse-frontier-cache 'epistemic-wave-frontier)
       #f
       0 #f
-      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+      #f)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)
@@ -473,7 +481,8 @@
     (set! s.r1-hard-waves 0) (set! s.r1-forced-tokens 0) (set! s.r1-fused-waves 0) (set! s.r1-fused-spec-bonus 0)
     (set! s.r1-closed-masked-steps 0) (set! s.r0-cst-waves 0) (set! s.r0-cst-tokens 0)
     (set! s.tree-branch-waves 0) (set! s.tree-branch-wins 0) (set! s.grammar-tree-nodes 0)
-    (set! s.trace-jit-waves 0) (set! s.moe-sparse-b1-steps 0) (set! s.cegar-b1-steps 0) (set! s.g5-tail-flushes 0))
+    (set! s.trace-jit-waves 0) (set! s.moe-sparse-b1-steps 0) (set! s.cegar-b1-steps 0) (set! s.g5-tail-flushes 0)
+    (set! s.sl-t1-calibrated? #f))
   (void))
 
 (def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
@@ -710,7 +719,8 @@
 (def (%pb-finish-b1-step! (s : epistemic-wave-session) (cur-tok : :fixnum)
                           (out-accepted : :s32vector) (nt : :fixnum) (t0 : :flonum)
                           (cold-tape? : :boolean := #f)
-                          (isolated-b1-us : :flonum := -1.0)) => :void
+                          (isolated-b1-us : :flonum := -1.0)
+                          (t1-cal-mode : :symbol := 'auto)) => :void
   (let* ((w-us   (if (fl> isolated-b1-us 0.0)
                    (flmax 1000.0 isolated-b1-us)
                    (flmax 1.0 (fl- (%now-us) t0))))
@@ -723,9 +733,19 @@
     (when s.epistemic-ctx-opt (epistemic-context-bridge-observe-committed! s.epistemic-ctx-opt 1 out-accepted 1))
     (%pb-record-emitted! s cur-tok out-accepted 1)
     (jacobi-device-observe-external-tokens! s.jdrv cur-tok out-accepted 1 w-us cold-tape?)
-    (unless cold-tape?
-      (entropy-governor-observe-wave!
-        s.entropy-gov 1 1 b1-ms s.last-eagle-obs))
+    (cond
+      ((eq? t1-cal-mode 'seed)
+       (entropy-governor-seed-t1! s.entropy-gov b1-ms)
+       (entropy-governor-observe-wave! s.entropy-gov 1 1 b1-ms s.last-eagle-obs 0.0))
+      ((eq? t1-cal-mode 'ewma)
+       (entropy-governor-observe-wave! s.entropy-gov 1 1 b1-ms s.last-eagle-obs))
+      ((eq? t1-cal-mode 'skip)
+       (unless cold-tape?
+         (entropy-governor-observe-wave! s.entropy-gov 1 1 b1-ms s.last-eagle-obs 0.0)))
+      (else
+       (unless cold-tape?
+         (entropy-governor-observe-wave!
+           s.entropy-gov 1 1 b1-ms s.last-eagle-obs))))
     (set! s.last-eagle-obs 0.0) (set! s.last-eagle-el 0.0)
     (set! s.accept-streak 0)
     (set! s.total-waves (fx+ s.total-waves 1))
@@ -1268,10 +1288,19 @@
                      (let* ((seed   s.step-seed)
                             (tm0    (graph-tape-encoder-cache-misses tenc))
                             (pdrv-s (pre-wired-expert-slab-driver-for-prog prog))
+                            (ir-s?  (and (pre-wired-expert-slab-driver? pdrv-s)
+                                         (pre-wired-expert-slab-driver-inram-strided? pdrv-s)
+                                         #t))
                             (crk    (if (pre-wired-expert-slab-driver? pdrv-s)
                                       (case (pre-wired-expert-slab-driver-cert-kind pdrv-s)
                                         ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
                                       2))
+                            (sl-cap? (and s.dflash-opt
+                                          (let* ((df  (:- s.dflash-opt dflash-block-engine))
+                                                 (bid (dflash-block-engine-frspec-ids-bid df))
+                                                 (kfr (dflash-block-engine-K-fr df))
+                                                 (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
+                                            (dflash-shortlist-prewarm-admissible? ir-s? (fx>= bid 0) kfr vsz))))
                             (df-sl? (and s.dflash-opt
                                          (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                                          (let* ((df  (:- s.dflash-opt dflash-block-engine))
@@ -1293,11 +1322,16 @@
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
                          (let* ((cold? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
-                                (w-us  (b1-isolated-wave-us t-b1-0 t-b1-1)))
+                                (w-us  (b1-isolated-wave-us t-b1-0 t-b1-1))
+                                (cal-m (dflash-b1-t1-calibration-mode
+                                         cold? sl-cap? df-sl? s.sl-t1-calibrated?
+                                         (entropy-tree-governor-t1-obs-count s.entropy-gov))))
+                           (when (and df-sl? (not (eq? cal-m 'skip)))
+                             (set! s.sl-t1-calibrated? #t))
                            (unless df-sl?
                              (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?))
                            (%pb-finish-b1-step! s cur-tok out-accepted
-                                                (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us)
+                                                (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us cal-m)
                            (maybe-wake-overram-midturn-canary! prog s d slot)
                            (values 1 0 'direct-b1)))))
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!

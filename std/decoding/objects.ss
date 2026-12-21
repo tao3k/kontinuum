@@ -35,6 +35,10 @@
   std-decoding-mi-preserving-union-cap-pct
   std-decoding-horizon-saturated?
   std-decoding-next-horizon-sat-streak
+  std-decoding-cert-relax-dwell-threshold
+  std-decoding-cert-relax-h-admissible?
+  std-decoding-b1-t1-calibration-mode
+  std-decoding-inram-coal-init-tau-milli
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -215,6 +219,63 @@
     (fx+ (fxmax 0 prev-streak) 1)
     0))
 
+;; Pure Lean-bound Asymmetric Root-Exact Certificate Relaxation Dwell Threshold
+;; (`certRelaxDwellThreshold` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+;; Under `asym-root-exact? = #t` (Row 0 + `B=1` remain 0-ULP exact under `ArgmaxInvariant`),
+;; relaxing `ZeroUlpExact (2) -> ArgmaxInvariant (1)` requires `1` calm confirmation wave,
+;; while `1 -> 0` and all non-asymmetric regimes strictly preserve `2`-wave dwell.
+(def (std-decoding-cert-relax-dwell-threshold
+       (asym-root-exact? : :boolean) (cur-rank : :fixnum)) => :fixnum
+  (if (and asym-root-exact? (fx= cur-rank 2)) 1 2))
+
+;; Pure Lean-bound Entropy-Monotone Certificate Relaxation Hysteresis Guard
+;; (`certRelaxHAdmissible` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+;; `ZeroUlpExact (2)` relaxes whenever `h + hyst <= h-hi` (eliminating the non-monotone
+;; `(750, 1000]` mbits dead zone), while `ArgmaxInvariant (1)` strictly enforces `h + hyst <= h-lo`.
+(def (std-decoding-cert-relax-h-admissible?
+       (cur-rank : :fixnum) (h-mbits : :fixnum)
+       (h-lo : :fixnum := 1000) (h-hi : :fixnum := 3500) (hyst : :fixnum := 250)) => :boolean
+  (if (fx>= cur-rank 2)
+    (fx<= (fx+ h-mbits hyst) h-hi)
+    (fx<= (fx+ h-mbits hyst) h-lo)))
+
+;; Pure Lean-bound Certificate-Consistent Shortlist `B=1` Baseline Calibration Mode
+;; (`stdDecodingB1T1CalMode` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+;; prevents transient full-vocab `ZeroUlpExact` `B=1` waves from inflating `t1-ms-ewma`
+;; on shortlist-capable models and snaps immediately on the first warm shortlist `B=1` wave.
+(def (std-decoding-b1-t1-calibration-mode
+       (cold? : :boolean)
+       (sl-capable? : :boolean)
+       (df-sl? : :boolean)
+       (sl-calibrated? : :boolean)
+       (obs-count : :fixnum)) => :symbol
+  (cond
+    (cold? 'skip)
+    ((and sl-capable? df-sl? (not sl-calibrated?)) 'seed)
+    ((and sl-capable? (not df-sl?) (fx> obs-count 0)) 'skip)
+    ((fx<= obs-count 0) 'seed)
+    (else 'ewma)))
+
+;; Pure Lean-bound Shortlist-Aware Double-Monotone In-RAM Coalesced `tau(B)` Priors
+;; (`stdDecodingInramCoalInitTauMilli` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
+;; preserves exact legacy priors when `shortlist-active? = #f` and aligns `B=2/4/8/16`
+;; priors with `32K_SL` `B=1` speedup while keeping `4->8` quantum fill `<= 11800 bps`.
+(def (std-decoding-inram-coal-init-tau-milli
+       (shortlist-active? : :boolean)
+       (lane : :fixnum)
+       (width-bucket : :fixnum)) => :fixnum
+  (if shortlist-active?
+    (cond
+      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1500) ((fx= lane 1) 1550) (else 1650)))
+      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 2250) ((fx= lane 1) 2350) (else 2550)))
+      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 2550) ((fx= lane 1) 2700) (else 3200)))
+      (else                   (cond ((fx= lane 0) 3550) ((fx= lane 1) 3750) (else 4200))))
+    (cond
+      ((fx<= width-bucket 2)  (cond ((fx= lane 0) 1400) ((fx= lane 1) 1450) (else 1500)))
+      ((fx<= width-bucket 4)  (cond ((fx= lane 0) 1550) ((fx= lane 1) 1680) (else 1850)))
+      ((fx<= width-bucket 8)  (cond ((fx= lane 0) 1650) ((fx= lane 1) 1900) (else 2200)))
+      (else                   (cond ((fx= lane 0) 3400) ((fx= lane 1) 3650) (else 3950))))))
+
 ;; Pure integer basis-point ratio (`ratioBps` in Lean 4).
 (def (decoding-ratio-bps (num : :fixnum) (den : :fixnum)) => :fixnum
   (if (fx<= den 0)
@@ -275,7 +336,9 @@
   quantum-ratio-bps: std-decoding-adaptive-quantum-ratio-bps
   quantum-fill:      std-decoding-quantum-fill-width
   roi-observe-admit?: std-decoding-roi-observe-admissible?
-  mi-union-cap-pct:  std-decoding-mi-preserving-union-cap-pct)
+  mi-union-cap-pct:  std-decoding-mi-preserving-union-cap-pct
+  cert-relax-dwell:  std-decoding-cert-relax-dwell-threshold
+  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode)
 
 (.def (DflashDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'dflash
@@ -291,7 +354,9 @@
   quantum-fill:      std-decoding-quantum-fill-width
   prefetch-admit?:   std-decoding-prefetch-launch-admissible?
   roi-observe-admit?: std-decoding-roi-observe-admissible?
-  horizon-saturated?: std-decoding-horizon-saturated?)
+  horizon-saturated?: std-decoding-horizon-saturated?
+  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
+  inram-tau-milli:   std-decoding-inram-coal-init-tau-milli)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3
