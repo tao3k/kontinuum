@@ -20,8 +20,7 @@
         (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp current-epistemic-collapse-think-oopp-spec)
         :tao3k/kontinuum/std/contracts/objects
-        (only-in :tao3k/kontinuum/std/decoding/objects
-                 std-decoding-precommit-entropy-sync-dispatch)
+        (prefix-in :tao3k/kontinuum/std/decoding/objects dec.)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/wavefront/device-program
@@ -1085,15 +1084,23 @@
                      (df-cd?  (and df-on?
                                    (or (fx> (dflash-block-engine-cooldown-rem s.dflash-opt) 0)
                                        (speculative-roi-gate-in-cooldown? (dflash-block-engine-roi-gate s.dflash-opt)))))
+                     (df-pf-hit? (and df-on? (not df-cd?) (dflash-engine-prefetch-hit? s.dflash-opt cur-tok)))
+                     (df-cap0 (fxmin (fxmin df-vcap df-hw) room))
                      (df-em   (if df-on? (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (dflash-block-engine-emp-p-ewma s.dflash-opt))) 1000.0))) 0))
                      (tj-pre? (shannon-bpat-cjk-trace-jit-preempts-dflash? (eq? fed-win 'trace-jit) fed-n df-on? df-cd? df-em))
                      (mtp-elig? (and (not hard-esc?) slot (SubMsDraftSlotIface? slot)))
-                     (sx-cand-ec? (and (fx> ec-n 1)
-                                       (or (and (not df-on?) (not mtp-elig?))
-                                           (fx>= ec-n df-smin))))
-                     (sx-cand-fed? (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
-                                        (or (and (not df-on?) (not mtp-elig?))
-                                            (fx>= fed-n df-smin) tj-pre?)))
+                     (sx-cand-ec?
+                       (dec.aux-preempt-dflash-admissible?
+                         ec-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                         (and (fx> ec-n 1)
+                              (or (and (not df-on?) (not mtp-elig?))
+                                  (fx>= ec-n df-smin)))))
+                     (sx-cand-fed?
+                       (dec.aux-preempt-dflash-admissible?
+                         fed-n df-cap0 df-on? df-pf-hit? (not df-cd?)
+                         (and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit))
+                              (or (and (not df-on?) (not mtp-elig?))
+                                  (fx>= fed-n df-smin) tj-pre?))))
                      (mtp-draft-us 0.0)
                      (mtp-admitted? #f))
               ;; Demand-driven ROI admission (`UnifiedSpeculativeRoiGateSafety`):
@@ -1167,11 +1174,14 @@
                                      ;; forced structural tokens (`bn >= 6`, `0.00 ms` draft cost!), verify it directly on GPU
                                      ;; (`0-ULP`) and bypass `DFlash`'s diffusion pass completely; otherwise run
                                      ;; full-width `DFlash` (`df-cap`) with zero width shrinkage!
-                                     (if (soft-shadow-bypass-dflash-admissible?
-                                           (and soft-gram-aux #t)
-                                           s.grammar-hard-r1?
-                                           (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
-                                           6)
+                                     (if (and (soft-shadow-bypass-dflash-admissible?
+                                                (and soft-gram-aux #t)
+                                                s.grammar-hard-r1?
+                                                (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
+                                                6)
+                                              (dec.aux-preempt-dflash-admissible?
+                                                (if soft-gram-aux (collapse-aux-branch-len soft-gram-aux) 0)
+                                                df-cap df-on? df-pf-hit? (not df-cd?) #t))
                                        (let ((gn (collapse-aux-branch-len soft-gram-aux)))
                                          (do ((i 0 (fx+ i 1))) ((fx>= i gn))
                                            (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
@@ -1347,7 +1357,7 @@
                            ;; strictly AFTER `[t-b1-0 .. t-b1-1]` (uncontaminated `t1`) and strictly BEFORE
                            ;; `%pb-finish-b1-step!` -> `dflash-engine-commit-wave!` so calm `B=1` recovery
                            ;; launches overlapped prefetch on the exact same wave.
-                           (when (std-decoding-precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) #t)
+                           (when (dec.precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) #t)
                              (s.entropy-sync-fn 1))
                            (%pb-finish-b1-step! s cur-tok out-accepted
                                                 (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us cal-m)
@@ -1443,7 +1453,7 @@
                               ;; runs immediately after GPU verify wait (`2 us` UMA read) and strictly BEFORE
                               ;; `dflash-engine-commit-wave!` so high-surprisal spikes suppress stale-entropy
                               ;; prefetch launches with zero lag while preserving `PO-3a` GPU-first commit order.
-                              (when (std-decoding-precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) (fx> n-acc 0))
+                              (when (dec.precommit-entropy-sync-dispatch (procedure? s.entropy-sync-fn) (fx> n-acc 0))
                                 (s.entropy-sync-fn n-acc))
                               ;; `PO-3a` (`gpuFirstCommitOrderValid`):
                               ;; Strictly enforce `roi-observe < dflash-commit < host-record-emitted`!

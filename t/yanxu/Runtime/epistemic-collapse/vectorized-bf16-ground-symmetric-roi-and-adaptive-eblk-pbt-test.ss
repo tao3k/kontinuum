@@ -28,8 +28,8 @@
           (let* ((g (car p))
                  (exp-b (cadr p))
                  (exp-r (caddr p))
-                 (b (std-decoding-bf16-ground-width-bucket g))
-                 (r (std-decoding-bf16-ground-rows-per-tg b)))
+                 (b (bf16-ground-width-bucket g))
+                 (r (bf16-ground-rows-per-tg b)))
             (check b => exp-b)
             (check (dflash-bf16-ground-width-bucket g) => exp-b)
             (check r => exp-r)
@@ -40,16 +40,16 @@
       ;; Monotonicity across all pairs
       (do ((g1 0 (+ g1 1))) ((> g1 10))
         (do ((g2 g1 (+ g2 1))) ((> g2 10))
-          (check (<= (std-decoding-bf16-ground-width-bucket g1)
-                     (std-decoding-bf16-ground-width-bucket g2)) => #t)))
+          (check (<= (bf16-ground-width-bucket g1)
+                     (bf16-ground-width-bucket g2)) => #t)))
       ;; 4-wide BF16 admissibility: fails closed on missing PSO, K=0, or K % 4 != 0
-      (check (std-decoding-bf16-v4-admissible? #t 16896) => #t)
-      (check (std-decoding-bf16-v4-admissible? #t 2816) => #t)
+      (check (bf16-v4-admissible? #t 16896) => #t)
+      (check (bf16-v4-admissible? #t 2816) => #t)
       (check (dflash-bf16-v4-admissible? #t 4) => #t)
-      (check (std-decoding-bf16-v4-admissible? #f 16896) => #f)
-      (check (std-decoding-bf16-v4-admissible? #t 0) => #f)
-      (check (std-decoding-bf16-v4-admissible? #t 1022) => #f)
-      (check (std-decoding-bf16-v4-admissible? #t 3) => #f))
+      (check (bf16-v4-admissible? #f 16896) => #f)
+      (check (bf16-v4-admissible? #t 0) => #f)
+      (check (bf16-v4-admissible? #t 1022) => #f)
+      (check (bf16-v4-admissible? #t 3) => #f))
 
     (test-case "Symmetric B=1 baseline ROI law: Over-RAM identity, In-RAM bounded [1.0x, 1.25x], no false eviction"
       ;; Over-RAM strict identity (zero drift)
@@ -57,7 +57,7 @@
         (lambda (b1)
           (for-each
             (lambda (gr)
-              (check (std-decoding-symmetric-roi-base-b1-us #f b1 gr) => b1)
+              (check (symmetric-roi-base-b1-us #f b1 gr) => b1)
               (check (fl= (dflash-symmetric-roi-base-b1-ms
                             #f (exact->inexact (/ b1 1000.0)) (exact->inexact (/ gr 1000.0)))
                           (exact->inexact (/ b1 1000.0))) => #t))
@@ -68,7 +68,7 @@
         (lambda (p)
           (let* ((raw (car p))
                  (gr  (cadr p))
-                 (eff (std-decoding-symmetric-roi-base-b1-us #t raw gr)))
+                 (eff (symmetric-roi-base-b1-us #t raw gr)))
             (check (>= eff raw) => #t)
             (check (<= eff (quotient (* 5 raw) 4)) => #t)))
         '((15880 0) (15880 1200) (15880 2200) (15880 9000) (20000 5000)))
@@ -88,13 +88,13 @@
         (check (speculative-roi-gate-in-cooldown? g) => #t)))
 
     (test-case "Async stash-cap serial FIFO flush admissibility fail-closed"
-      (check (std-decoding-async-stash-cap-flush-admissible? #t #t #t 4 4) => #t)
+      (check (async-stash-cap-flush-admissible? #t #t #t 4 4) => #t)
       (check (dflash-async-stash-cap-flush-admissible? #t #t #t 5 4) => #t)
-      (check (std-decoding-async-stash-cap-flush-admissible? #t #t #t 3 4) => #f)
-      (check (std-decoding-async-stash-cap-flush-admissible? #f #t #t 4 4) => #f)
-      (check (std-decoding-async-stash-cap-flush-admissible? #t #f #t 4 4) => #f)
-      (check (std-decoding-async-stash-cap-flush-admissible? #t #t #f 4 4) => #f)
-      (check (std-decoding-async-stash-cap-flush-admissible? #t #t #t 4 0) => #f))
+      (check (async-stash-cap-flush-admissible? #t #t #t 3 4) => #f)
+      (check (async-stash-cap-flush-admissible? #f #t #t 4 4) => #f)
+      (check (async-stash-cap-flush-admissible? #t #f #t 4 4) => #f)
+      (check (async-stash-cap-flush-admissible? #t #t #f 4 4) => #f)
+      (check (async-stash-cap-flush-admissible? #t #t #t 4 0) => #f))
 
     (test-case "Adaptive bounded exponential In-RAM eblk backoff (trigger=2, 3->6->12->12) and reset"
       ;; Episode 1: consec 0 -> (1, 0, 0), consec 1 -> (0, 3, 3)

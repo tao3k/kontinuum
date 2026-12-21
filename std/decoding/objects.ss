@@ -14,42 +14,49 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (export
-  +std-decoding-quantum-4to8-max-bps+
-  +std-decoding-cal-q16-min+
-  +std-decoding-cal-b2-init+
-  +std-decoding-cal-b2-max+
-  +std-decoding-cal-obs-floor+
-  +std-decoding-prefetch-static-h-cap-mbits+
+  +quantum-4to8-max-bps+
+  +cal-q16-min+
+  +cal-b2-init+
+  +cal-b2-max+
+  +cal-obs-floor+
+  +prefetch-static-h-cap-mbits+
   decoding-ratio-bps
   decoding-quantum-step-4-to-8-admitted?
-  std-decoding-unbiased-b2-cal-q16
-  std-decoding-hw-tau-bucket
-  std-decoding-quantum-ceiling
-  std-decoding-adaptive-quantum-ratio-bps
-  std-decoding-quantum-fill-width
-  std-decoding-predraft-h-cap-mbits
-  std-decoding-prefetch-h-cap-mbits
-  std-decoding-prefetch-launch-admissible?
-  std-decoding-roi-observe-admissible?
-  std-decoding-adaptive-union-cap-pct
-  std-decoding-mi-preserving-union-cap-pct
-  std-decoding-horizon-saturated?
-  std-decoding-next-horizon-sat-streak
-  std-decoding-cert-relax-dwell-threshold
-  std-decoding-cert-relax-h-admissible?
-  std-decoding-b1-t1-calibration-mode
-  std-decoding-inram-coal-init-tau-milli
-  std-decoding-precommit-entropy-sync-dispatch
-  std-decoding-postwave-entropy-poll-required?
-  std-decoding-silicon-entropy-ewma-next-mbits
-  std-decoding-robust-t1-obs-us
-  std-decoding-next-t1-us-ewma
-  std-decoding-bf16-ground-width-bucket
-  std-decoding-bf16-ground-rows-per-tg
-  std-decoding-bf16-v4-admissible?
-  std-decoding-symmetric-roi-base-b1-us
-  std-decoding-async-stash-cap-flush-admissible?
-  std-decoding-inram-eblk-backoff-next
+  unbiased-b2-cal-q16
+  hw-tau-bucket
+  quantum-ceiling
+  adaptive-quantum-ratio-bps
+  quantum-fill-width
+  predraft-h-cap-mbits
+  prefetch-h-cap-mbits
+  prefetch-launch-admissible?
+  roi-observe-admissible?
+  adaptive-union-cap-pct
+  mi-preserving-union-cap-pct
+  horizon-saturated?
+  next-horizon-sat-streak
+  cert-relax-dwell-threshold
+  cert-relax-h-admissible?
+  b1-t1-calibration-mode
+  inram-coal-init-tau-milli
+  precommit-entropy-sync-dispatch
+  postwave-entropy-poll-required?
+  silicon-entropy-ewma-next-mbits
+  robust-t1-obs-us
+  next-t1-us-ewma
+  bf16-ground-width-bucket
+  bf16-ground-rows-per-tg
+  bf16-v4-admissible?
+  symmetric-roi-base-b1-us
+  async-stash-cap-flush-admissible?
+  inram-eblk-backoff-next
+  aux-preempt-dflash-admissible?
+  tree-spine-capacity
+  spine-preserving-max-forks
+  inram-eblk-wakeup-h-cap
+  inram-eblk-probation-wakeup?
+  inram-eblk-probation-wakeup-state
+  bf16-ground-max-chunk
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -60,23 +67,23 @@
   JacobiDecodingProto.
   canonical-std-decoding-specs)
 
-(def +std-decoding-quantum-4to8-max-bps+        11800)
-(def +std-decoding-cal-q16-min+                 65536) ;; 1.00x
-(def +std-decoding-cal-b2-init+                 75366) ;; 1.15x (unbiased Bernoulli r=1 prior)
-(def +std-decoding-cal-b2-max+                  95027) ;; 1.45x (eliminates 2.25x B=2 saturation trap)
-(def +std-decoding-cal-obs-floor+               55705) ;; 0.85x
-(def +std-decoding-prefetch-static-h-cap-mbits+  1950)
+(def +quantum-4to8-max-bps+        11800)
+(def +cal-q16-min+                 65536) ;; 1.00x
+(def +cal-b2-init+                 75366) ;; 1.15x (unbiased Bernoulli r=1 prior)
+(def +cal-b2-max+                  95027) ;; 1.45x (eliminates 2.25x B=2 saturation trap)
+(def +cal-obs-floor+               55705) ;; 0.85x
+(def +prefetch-static-h-cap-mbits+  1950)
 
 ;; Pure Lean-bound Unbiased Bernoulli `r = 1` (`B = 2`) Calibration Update
 ;; (`stdDecodingUnbiasedB2CalQ16` in `UnbiasedB2CalBucketQuantumAndPrefetchCoherenceLaw.lean`):
 ;; Slot `r = 1` is an uncensored Bernoulli indicator `acc1 in {0, 1}`, NEVER right-censored.
 ;; Bounded strictly in `[1.00x, 1.45x]`, zero upward drift when calibrated, monotone retreat on misses.
-(def (std-decoding-unbiased-b2-cal-q16
+(def (unbiased-b2-cal-q16
        (prev-q16 : :fixnum)
        (real-acc : :fixnum)
        (p1-milli : :fixnum)
        (prop-width : :fixnum)) => :fixnum
-  (let ((pq (fxmax +std-decoding-cal-q16-min+ (fxmin +std-decoding-cal-b2-max+ prev-q16))))
+  (let ((pq (fxmax +cal-q16-min+ (fxmin +cal-b2-max+ prev-q16))))
     (if (fx< prop-width 2)
       pq
       (let* ((acc1-m (if (fx>= real-acc 2) 1000 0))
@@ -84,12 +91,12 @@
              (num    (* (+ acc1-m 250) 65536))
              (den    (fx+ p1-c 250))
              (obs    (quotient (+ num (fxquotient den 2)) den))
-             (oc     (fxmax +std-decoding-cal-obs-floor+ (fxmin +std-decoding-cal-b2-max+ obs)))
+             (oc     (fxmax +cal-obs-floor+ (fxmin +cal-b2-max+ obs)))
              (nxt    (fxquotient (fx+ (fx* 3 pq) oc) 4)))
-        (fxmax +std-decoding-cal-q16-min+ (fxmin +std-decoding-cal-b2-max+ nxt))))))
+        (fxmax +cal-q16-min+ (fxmin +cal-b2-max+ nxt))))))
 
 ;; Pure Lean-bound Hardware Tile Tau Bucket (`hwTauBucket` in Lean 4).
-(def (std-decoding-hw-tau-bucket (b : :fixnum)) => :fixnum
+(def (hw-tau-bucket (b : :fixnum)) => :fixnum
   (cond
     ((fx<= b 1) 0)
     ((fx= b 2)  2)
@@ -98,7 +105,7 @@
     (else       16)))
 
 ;; Pure Lean-bound Hardware Tile Quantum Ceiling (`stdDecodingQuantumCeiling` in Lean 4).
-(def (std-decoding-quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
+(def (quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
   (cond
     ((and (fx>= k 3) (fx<= k 8))  (fxmin added 8))
     ((and (fx>= k 9) (fx<= k 16)) (fxmin added 16))
@@ -108,17 +115,17 @@
 ;; (`stdDecodingAdaptiveQuantumRatioBps` in Lean 4):
 ;; admits BOTH `3 -> 8` and `4 -> 8` (identical hardware bucket 4) up to `11800` bps (`1.18x`)
 ;; strictly under Renewal-Reward dominance, while rejecting Over-RAM spikes (`> 1.18x`).
-(def (std-decoding-adaptive-quantum-ratio-bps (best-k : :fixnum) (ceil-k : :fixnum)) => :fixnum
+(def (adaptive-quantum-ratio-bps (best-k : :fixnum) (ceil-k : :fixnum)) => :fixnum
   (let ((bb (if (fx<= best-k 2) 2 (if (fx<= best-k 4) 4 (if (fx<= best-k 8) 8 16))))
         (cb (if (fx<= ceil-k 2) 2 (if (fx<= ceil-k 4) 4 (if (fx<= ceil-k 8) 8 16)))))
     (cond
       ((fx= bb cb) 10800)
-      ((and (fx= bb 4) (fx= cb 8)) +std-decoding-quantum-4to8-max-bps+)
+      ((and (fx= bb 4) (fx= cb 8)) +quantum-4to8-max-bps+)
       (else 10800))))
 
 ;; Pure Lean-bound Exact Integer Renewal-Reward Quantum Dark-Slot Fill Selector
 ;; (`stdDecodingQuantumFillWidth` in Lean 4).
-(def (std-decoding-quantum-fill-width
+(def (quantum-fill-width
        (best-k : :fixnum)
        (added : :fixnum)
        (tau-best-milli : :fixnum)
@@ -127,10 +134,10 @@
        (el-ceil-milli : :fixnum)
        (c-obs-milli : :fixnum)
        (quantum-ratio-bps : :fixnum := -1)) => :fixnum
-  (let* ((q-ceil (std-decoding-quantum-ceiling best-k added))
+  (let* ((q-ceil (quantum-ceiling best-k added))
          (r-bps  (if (fx> quantum-ratio-bps 0)
                    quantum-ratio-bps
-                   (std-decoding-adaptive-quantum-ratio-bps best-k q-ceil))))
+                   (adaptive-quantum-ratio-bps best-k q-ceil))))
     (if (and (fx> q-ceil best-k)
              (<= (* tau-ceil-milli 10000) (* tau-best-milli r-bps))
              (> (* el-ceil-milli (+ tau-best-milli c-obs-milli))
@@ -141,24 +148,24 @@
 ;; Pure Lean-bound Antitone Pre-Draft & Prefetch Entropy Ceilings (`shannonPredraftHCapMbits`,
 ;; `stdDecodingPrefetchHCapMbits`, `stdDecodingPrefetchLaunchAdmissible` in Lean 4):
 ;; Guarantees zero aux-preempted prefetch discards and zero commit-vs-predraft mismatch.
-(def (std-decoding-predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
+(def (predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
   (cond
     ((fx<= tau2-milli 1350) 2100)
     ((fx>= tau2-milli 1500) 1750)
     (else (fx- 2100 (fxquotient (fx* (fx- tau2-milli 1350) 350) 150)))))
 
-(def (std-decoding-prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (fxmin +std-decoding-prefetch-static-h-cap-mbits+
-         (std-decoding-predraft-h-cap-mbits tau2-milli)))
+(def (prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
+  (fxmin +prefetch-static-h-cap-mbits+
+         (predraft-h-cap-mbits tau2-milli)))
 
-(def (std-decoding-prefetch-launch-admissible?
+(def (prefetch-launch-admissible?
        (preempted-by-aux? : :boolean)
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (tau2-milli : :fixnum)) => :boolean
   (and (not preempted-by-aux?)
        (or (not live-h-valid?)
-           (fx<= live-h-mbits (std-decoding-prefetch-h-cap-mbits tau2-milli)))))
+           (fx<= live-h-mbits (prefetch-h-cap-mbits tau2-milli)))))
 
 ;; Pure Lean-bound Single-Authority In-RAM `eblk` ROI Isolation
 ;; (`stdDecodingRoiObserveAdmissible` in `SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
@@ -169,7 +176,7 @@
 ;; - In-RAM unverified `eblk` waves (`inram-strided? = #t, verified? = #f`) are governed
 ;;   solely by the bounded inner `eblk` pause state machine, eliminating double-authority
 ;;   cooldown lockouts and 4-wave canary-probe poisoning.
-(def (std-decoding-roi-observe-admissible?
+(def (roi-observe-admissible?
        (inram-strided? : :boolean)
        (verified? : :boolean)
        (force-unthrottled? : :boolean)) => :boolean
@@ -178,7 +185,7 @@
 
 ;; Pure Lean-bound Shannon Entropy-Adaptive Wave-Union Cap (`adaptiveUnionCapPct` in Lean 4):
 ;; `ZeroUlpExact` (`cert-rank >= 2`) and `base-pct <= 0` strictly return `0` (unbounded exact).
-(def (std-decoding-adaptive-union-cap-pct
+(def (adaptive-union-cap-pct
        (cert-rank : :fixnum)
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
@@ -199,7 +206,7 @@
 ;; eliminating the `200% -> 250%` (+4 experts/layer) margin-snap cliff while preserving
 ;; `ZeroUlpExact (2) -> 0` (unbounded exact), zero `125%` starvation, and full monotonicity
 ;; in `B`, `H`, and `cert-rank`.
-(def (std-decoding-mi-preserving-union-cap-pct
+(def (mi-preserving-union-cap-pct
        (B : :fixnum)
        (cert-rank : :fixnum)
        (live-h-valid? : :boolean)
@@ -207,7 +214,7 @@
        (base-pct : :fixnum)) => :fixnum
   (if (or (fx>= cert-rank 2) (fx<= base-pct 0) (fx<= B 1) (fx> B 16))
     0
-    (let* ((adapt   (std-decoding-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+    (let* ((adapt   (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
            (b-floor (cond
                       ((fx= B 2) 125)
                       ((fx<= B 4) 175)
@@ -221,12 +228,12 @@
 ;; Requires full active-block saturation (`need-k >= max(8, cur-blk)`) before advancing
 ;; `horizon-sat-streak` toward `bd = 16`, eliminating partial `7/8` ping-pong thrash while
 ;; keeping full `8/8` high-acceptance waves unlocked for `bd = 16`.
-(def (std-decoding-horizon-saturated? (need-k : :fixnum) (cur-blk : :fixnum)) => :boolean
+(def (horizon-saturated? (need-k : :fixnum) (cur-blk : :fixnum)) => :boolean
   (fx>= need-k (fxmax 8 cur-blk)))
 
-(def (std-decoding-next-horizon-sat-streak
+(def (next-horizon-sat-streak
        (need-k : :fixnum) (cur-blk : :fixnum) (prev-streak : :fixnum)) => :fixnum
-  (if (std-decoding-horizon-saturated? need-k cur-blk)
+  (if (horizon-saturated? need-k cur-blk)
     (fx+ (fxmax 0 prev-streak) 1)
     0))
 
@@ -235,7 +242,7 @@
 ;; Under `asym-root-exact? = #t` (Row 0 + `B=1` remain 0-ULP exact under `ArgmaxInvariant`),
 ;; relaxing `ZeroUlpExact (2) -> ArgmaxInvariant (1)` requires `1` calm confirmation wave,
 ;; while `1 -> 0` and all non-asymmetric regimes strictly preserve `2`-wave dwell.
-(def (std-decoding-cert-relax-dwell-threshold
+(def (cert-relax-dwell-threshold
        (asym-root-exact? : :boolean) (cur-rank : :fixnum)) => :fixnum
   (if (and asym-root-exact? (fx= cur-rank 2)) 1 2))
 
@@ -243,7 +250,7 @@
 ;; (`certRelaxHAdmissible` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
 ;; `ZeroUlpExact (2)` relaxes whenever `h + hyst <= h-hi` (eliminating the non-monotone
 ;; `(750, 1000]` mbits dead zone), while `ArgmaxInvariant (1)` strictly enforces `h + hyst <= h-lo`.
-(def (std-decoding-cert-relax-h-admissible?
+(def (cert-relax-h-admissible?
        (cur-rank : :fixnum) (h-mbits : :fixnum)
        (h-lo : :fixnum := 1000) (h-hi : :fixnum := 3500) (hyst : :fixnum := 250)) => :boolean
   (if (fx>= cur-rank 2)
@@ -254,7 +261,7 @@
 ;; (`stdDecodingB1T1CalMode` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
 ;; prevents transient full-vocab `ZeroUlpExact` `B=1` waves from inflating `t1-ms-ewma`
 ;; on shortlist-capable models and snaps immediately on the first warm shortlist `B=1` wave.
-(def (std-decoding-b1-t1-calibration-mode
+(def (b1-t1-calibration-mode
        (cold? : :boolean)
        (sl-capable? : :boolean)
        (df-sl? : :boolean)
@@ -271,7 +278,7 @@
 ;; (`stdDecodingInramCoalInitTauMilli` in `MonotoneCertRelaxShortlistT1AndTauPriorLaw.lean`):
 ;; preserves exact legacy priors when `shortlist-active? = #f` and aligns `B=2/4/8/16`
 ;; priors with `32K_SL` `B=1` speedup while keeping `4->8` quantum fill `<= 11800 bps`.
-(def (std-decoding-inram-coal-init-tau-milli
+(def (inram-coal-init-tau-milli
        (shortlist-active? : :boolean)
        (lane : :fixnum)
        (width-bucket : :fixnum)) => :fixnum
@@ -291,11 +298,11 @@
 ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 1-6):
 ;; ensures silicon entropy updates `live-h-ewma` and `cert-bridge` immediately after
 ;; GPU verify wait and strictly before `dflash-engine-commit-wave!` without double polling.
-(def (std-decoding-precommit-entropy-sync-dispatch
+(def (precommit-entropy-sync-dispatch
        (has-sync-cb? : :boolean) (wave-executed? : :boolean)) => :boolean
   (and has-sync-cb? wave-executed?))
 
-(def (std-decoding-postwave-entropy-poll-required?
+(def (postwave-entropy-poll-required?
        (polled-precommit? : :boolean)) => :boolean
   (not polled-precommit?))
 
@@ -306,7 +313,7 @@
 ;; - high surprisal (`> 3500 mbits`) snaps upward in `0` waves (`max(prev, h)`)
 ;; - Tier-1 calm (`<= 1000 mbits`) decays at half-life `(prev + h) / 2` (2-wave recovery)
 ;; - Tier-2 prose (`1000 < h <= 3500`) smooths at `(3 * prev + h) / 4`.
-(def (std-decoding-silicon-entropy-ewma-next-mbits
+(def (silicon-entropy-ewma-next-mbits
        (prev-valid? : :boolean) (sample-valid? : :boolean)
        (prev-mbits : :fixnum) (h-mbits : :fixnum)) => :fixnum
   (cond
@@ -320,7 +327,7 @@
 ;; (`PreCommitEntropySyncCalmEwmaAndRobustT1Law.lean` Theorems 14-19):
 ;; preserves exact first-wave zero-hardcode seed (`obs == 0`) and `>3x` hard spike rejection
 ;; while clamping `1.5x..3x` transient swap/OS stutters to `[65%, 150%]` of `prev-us`.
-(def (std-decoding-robust-t1-obs-us
+(def (robust-t1-obs-us
        (prev-us : :fixnum) (raw-us : :fixnum) (obs-count : :fixnum)) => :fixnum
   (let ((p (fxmax 500 prev-us))
         (w (fxmax 500 raw-us)))
@@ -332,7 +339,7 @@
              (hi (fxquotient (fx* p 150) 100)))
          (fxmin hi (fxmax lo w)))))))
 
-(def (std-decoding-next-t1-us-ewma
+(def (next-t1-us-ewma
        (prev-us : :fixnum) (raw-us : :fixnum) (obs-count : :fixnum)) => :fixnum
   (let ((p (fxmax 500 prev-us))
         (w (fxmax 500 raw-us)))
@@ -340,7 +347,7 @@
       ((fx<= obs-count 0) w)
       ((fx> w (fx* 3 p)) p)
       (else
-       (let ((cw (std-decoding-robust-t1-obs-us p w obs-count)))
+       (let ((cw (robust-t1-obs-us p w obs-count)))
          (if (fx= obs-count 1)
            (fxquotient (fx+ p cw) 2)
            (fxquotient (fx+ (fx* 4 p) cw) 5)))))))
@@ -350,17 +357,17 @@
 ;; maps chunk row count `g` strictly onto `{1, 2, 4, 8}` (`NR = 2` -> `8` rows/TG
 ;; for `<= 4`; `NR = 1` -> `4` rows/TG for `8`) and admits 4-wide `ushort4`+`float4`
 ;; partition iff a compiled `v4` PSO exists and `K > 0` is divisible by `4`.
-(def (std-decoding-bf16-ground-width-bucket (g : :fixnum)) => :fixnum
+(def (bf16-ground-width-bucket (g : :fixnum)) => :fixnum
   (cond
     ((fx<= g 1) 1)
     ((fx<= g 2) 2)
     ((fx<= g 4) 4)
     (else 8)))
 
-(def (std-decoding-bf16-ground-rows-per-tg (bucket : :fixnum)) => :fixnum
+(def (bf16-ground-rows-per-tg (bucket : :fixnum)) => :fixnum
   (if (fx<= bucket 4) 8 4))
 
-(def (std-decoding-bf16-v4-admissible? (has-v4-pso? : :boolean) (K : :fixnum)) => :boolean
+(def (bf16-v4-admissible? (has-v4-pso? : :boolean) (K : :fixnum)) => :boolean
   (and has-v4-pso? (fx> K 0) (fx= (fxmodulo K 4) 0)))
 
 ;; Pure Lean-bound Symmetric `direct-b1` Baseline ROI Accounting Law
@@ -369,7 +376,7 @@
 ;; - In-RAM (`inram-strided? = #t`): adds bounded amortized `B=1` grounding cost
 ;;   `min(ground-unit-us, raw-b1-us / 4)` (`<= 1.25 * raw-b1-us`) so `SpeculativeRoiGate`
 ;;   compares `direct-b1` and speculative waves on symmetric end-to-end work.
-(def (std-decoding-symmetric-roi-base-b1-us
+(def (symmetric-roi-base-b1-us
        (inram-strided? : :boolean) (raw-b1-us : :fixnum) (ground-unit-us : :fixnum)) => :fixnum
   (let ((b (fxmax 0 raw-b1-us))
         (g (fxmax 0 ground-unit-us)))
@@ -381,7 +388,7 @@
 ;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 12-13):
 ;; eliminates host-blocking stash-cap stalls (`0` host waits) whenever the target
 ;; queue is a single serial FIFO and `acc-idx` host writes drain first.
-(def (std-decoding-async-stash-cap-flush-admissible?
+(def (async-stash-cap-flush-admissible?
        (real-mtap? : :boolean) (same-fifo-queue? : :boolean)
        (drained-before-acc-idx? : :boolean)
        (pending-stash : :fixnum) (stash-cap : :fixnum)) => :boolean
@@ -396,7 +403,7 @@
 ;; - Verified wave (`is-eblk? = #f`): resets `(0, 0, 0)` immediately.
 ;; - Blocked wave (`is-eblk? = #t`): trigger at `2` consecutive `eblk` waves,
 ;;   ramping pause `3 -> 6 -> 12` (`<= 12` bounded liveness ceiling).
-(def (std-decoding-inram-eblk-backoff-next
+(def (inram-eblk-backoff-next
        (is-eblk? : :boolean) (consec : :fixnum) (cur-pause : :fixnum))
   (if (not is-eblk?)
     (values 0 0 0)
@@ -416,7 +423,81 @@
 ;; Pure `4 -> 8` quantum fill admission (`quantumStep4To8Admitted` in Lean 4):
 ;; admits stepping from `B = 4` to `B = 8` iff `tau(8)/tau(4) <= 1.18` (`11800 bps`).
 (def (decoding-quantum-step-4-to-8-admitted? (b4-us : :fixnum) (b8-us : :fixnum)) => :boolean
-  (fx<= (decoding-ratio-bps b8-us b4-us) +std-decoding-quantum-4to8-max-bps+))
+  (fx<= (decoding-ratio-bps b8-us b4-us) +quantum-4to8-max-bps+))
+
+;; Pure Lean-bound Prefetch-Preserving Multi-Aux Graft Arbitration
+;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 1):
+;; when `DFlash` is active, not in cooldown, and already has a valid live
+;; prefetched GPU diffusion (`df-pf-hit? = #t`), any sub-capacity auxiliary
+;; branch (`aux-n < df-cap`) defers to `DFlash` so the paid diffusion is
+;; harvested at zero launch cost and grafted with `aux` as a disjoint sibling.
+(def (aux-preempt-dflash-admissible?
+       (aux-n : :fixnum)
+       (df-cap : :fixnum)
+       (df-on? : :boolean)
+       (df-pf-hit? : :boolean)
+       (df-not-in-cd? : :boolean)
+       (aux-cand? : :boolean)) => :boolean
+  (cond
+    ((not aux-cand?) #f)
+    ((and df-on? df-pf-hit? df-not-in-cd? (fx< aux-n df-cap)) #f)
+    (else #t)))
+
+;; Pure Lean-bound Topological Tree Spine-Capacity Right-Censoring Law
+;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 2):
+;; exact maximum root-to-leaf path capacity `prop-n - br-cnt` (clamped `>= 2`
+;; for `prop-n >= 2`), eliminating false uncensored-miss deflation on forked trees.
+(def (tree-spine-capacity
+       (prop-n : :fixnum)
+       (br-cnt : :fixnum)) => :fixnum
+  (let ((pn (fxmax 0 prop-n))
+        (br (fxmax 0 br-cnt)))
+    (if (fx<= pn 1)
+      pn
+      (fxmax 2 (fx- pn br)))))
+
+;; Pure Lean-bound Spine-Preserving Conditional-Entropy Fork Budget
+;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 2):
+;; reserves 100% pure linear spine depth (`0` forks) under high-confidence
+;; lock-in (`p01-milli >= 850`), allowing `<= 1` fork in `[650, 849]` and `<= 2`
+;; forks below `650`.
+(def (spine-preserving-max-forks
+       (p01-milli : :fixnum)
+       (allow-branch? : :boolean)) => :fixnum
+  (cond
+    ((not allow-branch?) 0)
+    ((fx>= p01-milli 850) 0)
+    ((fx>= p01-milli 650) 1)
+    (else 2)))
+
+;; Pure Lean-bound Probation-Preserving Adaptive In-RAM Eblk Backoff Wakeup
+;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 3):
+;; tightens calm wakeup ceiling from `900 -> 650` mbits once deep backoff (`>= 6`)
+;; is active, and clears `pause-rem` while preserving `consec >= 1` and `backoff-cur`
+;; so a failed canary escalates in 1 wave instead of burning 2 waves and resetting.
+(def (inram-eblk-wakeup-h-cap (backoff-cur : :fixnum)) => :fixnum
+  (if (fx>= backoff-cur 6) 650 900))
+
+(def (inram-eblk-probation-wakeup?
+       (pause-rem : :fixnum)
+       (backoff-cur : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)) => :boolean
+  (and (fx> pause-rem 0)
+       live-h-valid?
+       (fx<= live-h-mbits (inram-eblk-wakeup-h-cap backoff-cur))))
+
+(def (inram-eblk-probation-wakeup-state
+       (consec-blocks : :fixnum)
+       (backoff-cur : :fixnum))
+  (values 0 (fxmax 1 consec-blocks) (fxmax 0 backoff-cur)))
+
+;; Pure Lean-bound Vectorized BF16 V4 Ground Max-Chunk-4 Striping Law
+;; (`PrefetchPreservingAuxGraftSpineCapacityAndProbationWakeupLaw.lean` Part 4):
+;; selects `4` (`NR=2` vectorized `m1/m2/m4` tiles) when `v4` is admissible,
+;; falling back cleanly to `8` for legacy `mg_qmm_spec_bf16_m8`.
+(def (bf16-ground-max-chunk (v4-ready? : :boolean) (K : :fixnum)) => :fixnum
+  (if (and v4-ready? (fx> K 0) (fx= (fxmodulo K 4) 0)) 4 8))
 
 ;; Pure EAGLE-3 / EAGLE-4 0-regret Shannon renewal-reward tree width governor
 ;; (`eagleAdaptiveTreeWidth` in Lean 4, Theorems 12-13):
@@ -464,17 +545,21 @@
   max-draft-width:   16
   admits?:           bpat-renewal-reward-admits?
   step-4-to-8?:      decoding-quantum-step-4-to-8-admitted?
-  quantum-ratio-bps: std-decoding-adaptive-quantum-ratio-bps
-  quantum-fill:      std-decoding-quantum-fill-width
-  roi-observe-admit?: std-decoding-roi-observe-admissible?
-  mi-union-cap-pct:  std-decoding-mi-preserving-union-cap-pct
-  cert-relax-dwell:  std-decoding-cert-relax-dwell-threshold
-  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
-  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch
-  entropy-ewma-next: std-decoding-silicon-entropy-ewma-next-mbits
-  robust-t1-us:      std-decoding-robust-t1-obs-us
-  symmetric-roi-b1:  std-decoding-symmetric-roi-base-b1-us
-  eblk-backoff-next: std-decoding-inram-eblk-backoff-next)
+  quantum-ratio-bps: adaptive-quantum-ratio-bps
+  quantum-fill:      quantum-fill-width
+  roi-observe-admit?: roi-observe-admissible?
+  mi-union-cap-pct:  mi-preserving-union-cap-pct
+  cert-relax-dwell:  cert-relax-dwell-threshold
+  b1-t1-cal-mode:    b1-t1-calibration-mode
+  precommit-sync?:   precommit-entropy-sync-dispatch
+  entropy-ewma-next: silicon-entropy-ewma-next-mbits
+  robust-t1-us:      robust-t1-obs-us
+  symmetric-roi-b1:  symmetric-roi-base-b1-us
+  eblk-backoff-next: inram-eblk-backoff-next
+  aux-preempt-ok?:   aux-preempt-dflash-admissible?
+  eblk-prob-wake?:   inram-eblk-probation-wakeup?)
+
+(def %horizon-saturated-fn horizon-saturated?)
 
 (.def (DflashDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'dflash
@@ -486,19 +571,24 @@
   max-draft-width:   16
   initial-active-block-size: (lambda ((eff-blk : :fixnum)) (if (fx>= eff-blk 8) 8 4))
   step-4-to-8?:      decoding-quantum-step-4-to-8-admitted?
-  unbiased-b2-cal:   std-decoding-unbiased-b2-cal-q16
-  quantum-fill:      std-decoding-quantum-fill-width
-  prefetch-admit?:   std-decoding-prefetch-launch-admissible?
-  roi-observe-admit?: std-decoding-roi-observe-admissible?
-  horizon-saturated?: std-decoding-horizon-saturated?
-  b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
-  inram-tau-milli:   std-decoding-inram-coal-init-tau-milli
-  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch
-  bf16-width-bucket: std-decoding-bf16-ground-width-bucket
-  bf16-v4-admit?:    std-decoding-bf16-v4-admissible?
-  symmetric-roi-b1:  std-decoding-symmetric-roi-base-b1-us
-  async-stash-cap?:  std-decoding-async-stash-cap-flush-admissible?
-  eblk-backoff-next: std-decoding-inram-eblk-backoff-next)
+  unbiased-b2-cal:   unbiased-b2-cal-q16
+  quantum-fill:      quantum-fill-width
+  prefetch-admit?:   prefetch-launch-admissible?
+  roi-observe-admit?: roi-observe-admissible?
+  horizon-saturated?: %horizon-saturated-fn
+  b1-t1-cal-mode:    b1-t1-calibration-mode
+  inram-tau-milli:   inram-coal-init-tau-milli
+  precommit-sync?:   precommit-entropy-sync-dispatch
+  bf16-width-bucket: bf16-ground-width-bucket
+  bf16-v4-admit?:    bf16-v4-admissible?
+  symmetric-roi-b1:  symmetric-roi-base-b1-us
+  async-stash-cap?:  async-stash-cap-flush-admissible?
+  eblk-backoff-next: inram-eblk-backoff-next
+  aux-preempt-ok?:   aux-preempt-dflash-admissible?
+  tree-spine-cap:    tree-spine-capacity
+  spine-max-forks:   spine-preserving-max-forks
+  eblk-prob-wake?:   inram-eblk-probation-wakeup?
+  bf16-max-chunk:    bf16-ground-max-chunk)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3

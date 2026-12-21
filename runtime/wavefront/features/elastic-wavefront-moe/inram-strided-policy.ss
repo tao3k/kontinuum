@@ -15,8 +15,8 @@
 
 (import (only-in :clan/poo/object .def .@ force-object)
         (only-in :tao3k/kontinuum/std/decoding/objects
-                 std-decoding-adaptive-union-cap-pct
-                 std-decoding-mi-preserving-union-cap-pct)
+                 adaptive-union-cap-pct
+                 mi-preserving-union-cap-pct)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export
@@ -240,7 +240,7 @@
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (base-pct : :fixnum)) => :fixnum
-  (std-decoding-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+  (adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
 
 ;; Pure Lean-bound Entropy-Stratified Asymmetric Root-Exact Union Cap
 ;; (`stdDecodingMiPreservingUnionCapPct` in `SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`):
@@ -253,7 +253,7 @@
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (base-pct : :fixnum)) => :fixnum
-  (std-decoding-mi-preserving-union-cap-pct B cert-rank live-h-valid? live-h-mbits base-pct))
+  (mi-preserving-union-cap-pct B cert-rank live-h-valid? live-h-mbits base-pct))
 
 (def (wavefront-inram-effective-union-cap-pct) => :fixnum
   (let* ((pol (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum))

@@ -8,22 +8,7 @@
 ;;;
 ;;; Strictly ZERO GPU tape submission, ZERO I/O, ZERO C/FFI.
 
-(import (only-in :tao3k/kontinuum/std/decoding/objects
-                 std-decoding-hw-tau-bucket
-                 std-decoding-predraft-h-cap-mbits
-                 std-decoding-prefetch-h-cap-mbits
-                 std-decoding-prefetch-launch-admissible?
-                 std-decoding-roi-observe-admissible?
-                 std-decoding-horizon-saturated?
-                 std-decoding-next-horizon-sat-streak
-                 std-decoding-b1-t1-calibration-mode
-                 std-decoding-inram-coal-init-tau-milli
-                 std-decoding-bf16-ground-width-bucket
-                 std-decoding-bf16-ground-rows-per-tg
-                 std-decoding-bf16-v4-admissible?
-                 std-decoding-symmetric-roi-base-b1-us
-                 std-decoding-async-stash-cap-flush-admissible?
-                 std-decoding-inram-eblk-backoff-next)
+(import (prefix-in :tao3k/kontinuum/std/decoding/objects dec.)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
@@ -96,6 +81,13 @@
   dflash-bf16-v4-admissible?
   dflash-symmetric-roi-base-b1-ms
   dflash-async-stash-cap-flush-admissible?
+  dflash-aux-preempt-admissible?
+  dflash-tree-spine-capacity
+  dflash-spine-preserving-max-forks
+  dflash-inram-eblk-wakeup-h-cap
+  dflash-inram-eblk-probation-wakeup?
+  dflash-inram-eblk-probation-wakeup-state
+  dflash-bf16-ground-max-chunk
   dflash-effective-post-chunk-window
   dflash-frspec-async-plan-admissible?
   focal-facts-async-defer-admissible?
@@ -336,7 +328,7 @@
                                  (shortlist-active? : :boolean := #f)) => :flonum
   (if (and inram-strided? coal-ready?)
     (let ((lane (dflash-asymmetric-tau-lane #t #t cert-rank)))
-      (fl/ (exact->inexact (std-decoding-inram-coal-init-tau-milli shortlist-active? lane width-bucket))
+      (fl/ (exact->inexact (dec.inram-coal-init-tau-milli shortlist-active? lane width-bucket))
            1000.0))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))
 
@@ -623,7 +615,7 @@
 ;; maps verify width `B` strictly onto exact GPU kernel tile tiers (`2`, `3..4`, `5..8`, `>= 9`)
 ;; with ZERO off-by-one cross-tier poisoning (`B=3` never writes `b2`; `B=5` never writes `b4`).
 (def (dflash-hw-tau-bucket (B : :fixnum)) => :fixnum
-  (std-decoding-hw-tau-bucket B))
+  (dec.hw-tau-bucket B))
 
 ;; Monotone hardware-stepped `tau(B)` query matching exact tile-tier ceilings
 ;; (`B=5..8` priced honestly at `e8` instead of linear under-pricing `(e4+e8)/2`).
@@ -664,32 +656,32 @@
       (fx<= live-h-mbits +dflash-prefetch-h-gate-mbits+)))
 
 (def (dflash-shannon-predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (std-decoding-predraft-h-cap-mbits tau2-milli))
+  (dec.predraft-h-cap-mbits tau2-milli))
 
 (def (dflash-prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (std-decoding-prefetch-h-cap-mbits tau2-milli))
+  (dec.prefetch-h-cap-mbits tau2-milli))
 
 (def (dflash-prefetch-launch-admissible?
        (preempted-by-aux? : :boolean)
        (live-h-valid? : :boolean)
        (live-h-mbits : :fixnum)
        (tau2-milli : :fixnum)) => :boolean
-  (std-decoding-prefetch-launch-admissible?
+  (dec.prefetch-launch-admissible?
     preempted-by-aux? live-h-valid? live-h-mbits tau2-milli))
 
 (def (dflash-roi-observe-admissible?
        (inram-strided? : :boolean)
        (verified? : :boolean)
        (force-unthrottled? : :boolean)) => :boolean
-  (std-decoding-roi-observe-admissible?
+  (dec.roi-observe-admissible?
     inram-strided? verified? force-unthrottled?))
 
 (def (dflash-horizon-saturated? (need-k : :fixnum) (cur-blk : :fixnum)) => :boolean
-  (std-decoding-horizon-saturated? need-k cur-blk))
+  (dec.horizon-saturated? need-k cur-blk))
 
 (def (dflash-next-horizon-sat-streak
        (need-k : :fixnum) (cur-blk : :fixnum) (prev-streak : :fixnum)) => :fixnum
-  (std-decoding-next-horizon-sat-streak need-k cur-blk prev-streak))
+  (dec.next-horizon-sat-streak need-k cur-blk prev-streak))
 
 (def (dflash-b1-t1-calibration-mode
        (cold? : :boolean)
@@ -697,7 +689,7 @@
        (df-sl? : :boolean)
        (sl-calibrated? : :boolean)
        (obs-count : :fixnum)) => :symbol
-  (std-decoding-b1-t1-calibration-mode
+  (dec.b1-t1-calibration-mode
     cold? sl-capable? df-sl? sl-calibrated? obs-count))
 
 (def (dflash-inram-eblk-next-state (is-eblk? : :boolean) (consec : :fixnum))
@@ -713,18 +705,18 @@
 ;; delegates strictly to Tier-1 `Std.Decoding` SSOT (`trigger = 2`, `3 -> 6 -> 12` ramp).
 (def (dflash-inram-eblk-backoff-next
        (is-eblk? : :boolean) (consec : :fixnum) (cur-pause : :fixnum))
-  (std-decoding-inram-eblk-backoff-next is-eblk? consec cur-pause))
+  (dec.inram-eblk-backoff-next is-eblk? consec cur-pause))
 
 ;; Pure Lean-bound Vectorized 4-Wide BF16 Grounding Width Bucket & Admissibility
 ;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 1-6).
 (def (dflash-bf16-ground-width-bucket (g : :fixnum)) => :fixnum
-  (std-decoding-bf16-ground-width-bucket g))
+  (dec.bf16-ground-width-bucket g))
 
 (def (dflash-bf16-ground-rows-per-tg (bucket : :fixnum)) => :fixnum
-  (std-decoding-bf16-ground-rows-per-tg bucket))
+  (dec.bf16-ground-rows-per-tg bucket))
 
 (def (dflash-bf16-v4-admissible? (has-v4-pso? : :boolean) (K : :fixnum)) => :boolean
-  (std-decoding-bf16-v4-admissible? has-v4-pso? K))
+  (dec.bf16-v4-admissible? has-v4-pso? K))
 
 ;; Pure Lean-bound Symmetric Direct-B=1 Baseline ROI Accounting
 ;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 7-11):
@@ -736,7 +728,7 @@
     raw-b1-ms
     (let* ((raw-us (fxmax 0 (inexact->exact (round (fl* (flmax 0.0 raw-b1-ms) 1000.0)))))
            (gr-us  (fxmax 0 (inexact->exact (round (fl* (flmax 0.0 ground-unit-ms) 1000.0)))))
-           (eff-us (std-decoding-symmetric-roi-base-b1-us #t raw-us gr-us)))
+           (eff-us (dec.symmetric-roi-base-b1-us #t raw-us gr-us)))
       (fl/ (exact->inexact eff-us) 1000.0))))
 
 ;; Pure Lean-bound Async Stash-Cap Serial FIFO Flush Admissibility
@@ -745,7 +737,7 @@
        (real-mtap? : :boolean) (same-fifo-queue? : :boolean)
        (drained-before-acc-idx? : :boolean)
        (pending-stash : :fixnum) (stash-cap : :fixnum)) => :boolean
-  (std-decoding-async-stash-cap-flush-admissible?
+  (dec.async-stash-cap-flush-admissible?
     real-mtap? same-fifo-queue? drained-before-acc-idx? pending-stash stash-cap))
 
 (def (dflash-inram-eblk-pause-wakeup?
@@ -755,6 +747,37 @@
   (and (fx> pause-rem 0)
        live-h-valid?
        (fx<= live-h-mbits +dflash-inram-eblk-wake-h-mbits+)))
+
+;; Pure Lean-bound Prefetch-Preserving Multi-Aux Graft Arbitration, Tree Spine-Capacity
+;; Right-Censoring, Spine-Preserving Fork Allocation, Probation-Preserving Eblk Wakeup,
+;; and BF16 V4 Ground Max-Chunk-4 Striping wrappers delegating 1-to-1 to `Std.Decoding`.
+(def (dflash-aux-preempt-admissible?
+       (aux-n : :fixnum) (df-cap : :fixnum)
+       (df-on? : :boolean) (df-pf-hit? : :boolean)
+       (df-not-in-cd? : :boolean) (aux-cand? : :boolean)) => :boolean
+  (dec.aux-preempt-dflash-admissible?
+    aux-n df-cap df-on? df-pf-hit? df-not-in-cd? aux-cand?))
+
+(def (dflash-tree-spine-capacity (prop-n : :fixnum) (br-cnt : :fixnum)) => :fixnum
+  (dec.tree-spine-capacity prop-n br-cnt))
+
+(def (dflash-spine-preserving-max-forks (p01-milli : :fixnum) (allow-branch? : :boolean)) => :fixnum
+  (dec.spine-preserving-max-forks p01-milli allow-branch?))
+
+(def (dflash-inram-eblk-wakeup-h-cap (backoff-cur : :fixnum)) => :fixnum
+  (dec.inram-eblk-wakeup-h-cap backoff-cur))
+
+(def (dflash-inram-eblk-probation-wakeup?
+       (pause-rem : :fixnum) (backoff-cur : :fixnum)
+       (live-h-valid? : :boolean) (live-h-mbits : :fixnum)) => :boolean
+  (dec.inram-eblk-probation-wakeup? pause-rem backoff-cur live-h-valid? live-h-mbits))
+
+(def (dflash-inram-eblk-probation-wakeup-state
+       (consec-blocks : :fixnum) (backoff-cur : :fixnum))
+  (dec.inram-eblk-probation-wakeup-state consec-blocks backoff-cur))
+
+(def (dflash-bf16-ground-max-chunk (v4-ready? : :boolean) (K : :fixnum)) => :fixnum
+  (dec.bf16-ground-max-chunk v4-ready? K))
 
 (def (dflash-inram-unprefetched-predraft-admissible?
        (prefetch-hit? : :boolean)

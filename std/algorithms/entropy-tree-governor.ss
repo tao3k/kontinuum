@@ -26,9 +26,9 @@
         (only-in :clan/poo/type define-type Or Exactly)
         :tao3k/kontinuum/std/contracts/objects
         (only-in :tao3k/kontinuum/std/decoding/objects
-                 std-decoding-silicon-entropy-ewma-next-mbits
-                 std-decoding-robust-t1-obs-us
-                 std-decoding-next-t1-us-ewma))
+                 silicon-entropy-ewma-next-mbits
+                 robust-t1-obs-us
+                 next-t1-us-ewma))
 
 (export
   +entropy-tier0-max-bits+

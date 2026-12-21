@@ -19,13 +19,7 @@
 
 (import (only-in :std/encoding/json json->string)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u32s->u8v-le pack-gpu-dispatch-256b!)
-        (only-in :tao3k/kontinuum/std/decoding/objects
-                 +std-decoding-cal-b2-init+
-                 +std-decoding-cal-b2-max+
-                 std-decoding-unbiased-b2-cal-q16
-                 std-decoding-quantum-ceiling
-                 std-decoding-adaptive-quantum-ratio-bps
-                 std-decoding-quantum-fill-width)
+        (prefix-in :tao3k/kontinuum/std/decoding/objects dec.)
         :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/wavefront/device-program
         "eagle-keg3-codec.ss"
@@ -285,8 +279,8 @@
 ;;   3. Monotonic auto-retreat: `obs <= raw_el` strictly decays `cal_q16` back toward `65536`.
 (def +dflash-cal-q16-min+      65536)  ;; 1.00x
 (def +dflash-cal-q16-init+     78643)  ;; 1.20x
-(def +dflash-cal-b2-q16-init+  +std-decoding-cal-b2-init+)  ;; 1.15x (unbiased Bernoulli r=1 prior)
-(def +dflash-cal-b2-q16-max+   +std-decoding-cal-b2-max+)   ;; 1.45x (eliminates 2.25x B=2 saturation trap)
+(def +dflash-cal-b2-q16-init+  dec.+cal-b2-init+)  ;; 1.15x (unbiased Bernoulli r=1 prior)
+(def +dflash-cal-b2-q16-max+   dec.+cal-b2-max+)   ;; 1.45x (eliminates 2.25x B=2 saturation trap)
 (def +dflash-cal-q16-max+     108134)  ;; 1.65x (legacy uncensored ceiling)
 (def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
 (def +dflash-frechet-cal-q16-max+ 88474) ;; 1.35x (Fréchet-coupled non-double-boosting ceiling)
@@ -388,7 +382,7 @@
 (def (dflash-update-decoupled-b2-cal-q16 (prev-b2-q16 : :fixnum) (real-acc : :fixnum)
                                          (raw-b2-el : :flonum) (prop-width : :fixnum)) => :fixnum
   (let ((p1-milli (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (fl- raw-b2-el 1.0))) 1000.0)))))
-    (std-decoding-unbiased-b2-cal-q16 prev-b2-q16 real-acc p1-milli prop-width)))
+    (dec.unbiased-b2-cal-q16 prev-b2-q16 real-acc p1-milli prop-width)))
 
 ;; Pure Lean-bound decoupled `k >= 3` Frechet-coupled calibration update
 ;; (`decoupledCalUpdateFrechet` in `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`):
@@ -479,7 +473,7 @@
 ;; (`3..8 -> min(added, 8)`, `9..16 -> min(added, 16)`) strictly when measured
 ;; `tau(ceil)/tau(k) <= quantum-ratio-bps/10000` AND Renewal-Reward strictly improves.
 (def (dflash-quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
-  (std-decoding-quantum-ceiling k added))
+  (dec.quantum-ceiling k added))
 
 ;; Exact hardware-tier tile quantum ceiling (`exactTileQuantumCeiling` in
 ;; `ZeroSpawnEgressTileQuantumAndHttpBridgeLaw.lean` Theorems 7-10):
@@ -514,7 +508,7 @@
 ;; admits BOTH `3 -> 8` and `4 -> 8` up to `11800` bps (`1.18x`) under strict Renewal-Reward
 ;; dominance while rejecting Over-RAM spikes (`> 1.18x`).
 (def (dflash-adaptive-quantum-ratio-bps-v2 (best-k : :fixnum) (ceil-k : :fixnum)) => :fixnum
-  (std-decoding-adaptive-quantum-ratio-bps best-k ceil-k))
+  (dec.adaptive-quantum-ratio-bps best-k ceil-k))
 
 (def (dflash-quantum-fill-width
        (best-k : :fixnum)
@@ -525,7 +519,7 @@
        (el-ceil-milli : :fixnum)
        (c-obs-milli : :fixnum)
        (quantum-ratio-bps : :fixnum := 10800)) => :fixnum
-  (std-decoding-quantum-fill-width
+  (dec.quantum-fill-width
     best-k added tau-best-milli tau-ceil-milli el-best-milli el-ceil-milli c-obs-milli
     quantum-ratio-bps))
 

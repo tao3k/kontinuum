@@ -18,8 +18,8 @@
 
 (import (only-in :clan/poo/object .def .@ .has? .mix)
         (only-in :tao3k/kontinuum/std/decoding/objects
-                 std-decoding-cert-relax-dwell-threshold
-                 std-decoding-cert-relax-h-admissible?)
+                 cert-relax-dwell-threshold
+                 cert-relax-h-admissible?)
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget)
 
 (export
@@ -179,8 +179,8 @@
          ((fx< c +stream-cert-rank-argmax+)
           (values +stream-cert-rank-argmax+ (fxmax f +stream-cert-rank-argmax+) 0))
          ((and (fx= c +stream-cert-rank-zero-ulp+)
-               (std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
-          (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #f c))
+               (cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
+          (if (fx>= dw (cert-relax-dwell-threshold #f c))
             (values +stream-cert-rank-argmax+ (fxmax f +stream-cert-rank-argmax+) 0)
             (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
          (else
@@ -189,8 +189,8 @@
        (cond
          ((fx= c +stream-cert-rank-bounded-kl+)
           (values +stream-cert-rank-bounded-kl+ f (fx+ dw 1)))
-         ((std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
-          (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #f c))
+         ((cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
+          (if (fx>= dw (cert-relax-dwell-threshold #f c))
             (let ((nxt (fx- c 1)))
               (values nxt (fxmax f nxt) 0))
             (values c (fxmax f c) (fx+ dw 1))))
@@ -244,8 +244,8 @@
              (let ((tgt (fxmax f +stream-cert-rank-argmax+)))
                (values tgt tgt 0)))
             ((and (fx= c +stream-cert-rank-zero-ulp+)
-                  (std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
-             (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+                  (cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
+             (if (fx>= dw (cert-relax-dwell-threshold #t c))
                (let ((tgt (fxmax f +stream-cert-rank-argmax+)))
                  (values tgt tgt 0))
                (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
@@ -256,8 +256,8 @@
           (cond
             ((fx<= c f)
              (values f f (fx+ dw 1)))
-            ((std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
-             (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+            ((cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
+             (if (fx>= dw (cert-relax-dwell-threshold #t c))
                (let ((nxt (fxmax f (fx- c 1))))
                  (values nxt nxt 0))
                (values c (fxmax f c) (fx+ dw 1))))
@@ -290,8 +290,8 @@
             ((fx< c +stream-cert-rank-argmax+)
              (values +stream-cert-rank-argmax+ sf 0))
             ((and (fx= c +stream-cert-rank-zero-ulp+)
-                  (std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
-             (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+                  (cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
+             (if (fx>= dw (cert-relax-dwell-threshold #t c))
                (values +stream-cert-rank-argmax+ sf 0)
                (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
             (else
@@ -300,8 +300,8 @@
           (cond
             ((fx<= c +stream-cert-rank-argmax+)
              (values +stream-cert-rank-argmax+ sf (fx+ dw 1)))
-            ((std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
-             (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+            ((cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
+             (if (fx>= dw (cert-relax-dwell-threshold #t c))
                (let ((nxt (fxmax +stream-cert-rank-argmax+ (fx- c 1))))
                  (values nxt (fxmax sf nxt) 0))
                (values c (fxmax sf c) (fx+ dw 1))))
@@ -348,8 +348,8 @@
            ((fx< c +stream-cert-rank-argmax+)
             (values +stream-cert-rank-argmax+ sf 0))
            ((and (fx= c +stream-cert-rank-zero-ulp+)
-                 (std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
-            (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+                 (cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+))
+            (if (fx>= dw (cert-relax-dwell-threshold #t c))
               (values +stream-cert-rank-argmax+ sf 0)
               (values +stream-cert-rank-zero-ulp+ +stream-cert-rank-zero-ulp+ (fx+ dw 1))))
            (else
@@ -358,8 +358,8 @@
          (cond
            ((fx<= c +stream-cert-rank-argmax+)
             (values +stream-cert-rank-argmax+ sf (fx+ dw 1)))
-           ((std-decoding-cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
-            (if (fx>= dw (std-decoding-cert-relax-dwell-threshold #t c))
+           ((cert-relax-h-admissible? c h-mbits +stream-cert-h-lo-mbits+ +stream-cert-h-hi-mbits+ +stream-cert-hyst-mbits+)
+            (if (fx>= dw (cert-relax-dwell-threshold #t c))
               (let ((nxt (fxmax +stream-cert-rank-argmax+ (fx- c 1))))
                 (values nxt (fxmax sf nxt) 0))
               (values c (fxmax sf c) (fx+ dw 1))))

@@ -128,7 +128,8 @@
    (p-bf16-v4-m4 : :fixnum)
    (p-bf16-v4-m8 : :fixnum)
    (eblk-backoff-cur : :fixnum)
-   (clean-ground-ms-ewma : :flonum))
+   (clean-ground-ms-ewma : :flonum)
+   (last-prop-br : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -271,7 +272,7 @@
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
                 bd 0 0 #f
                 p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
-                0 1.2))))))))
+                0 1.2 0))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

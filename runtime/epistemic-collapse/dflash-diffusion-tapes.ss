@@ -44,7 +44,7 @@
         "eagle-keg3-codec.ss"
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
-        (only-in "dflash-config-and-taps.ss" dflash-ground-rebase-needed? dflash-bf16-m8-chunk-plan)
+        (only-in "dflash-config-and-taps.ss" dflash-ground-rebase-needed?)
         "speculative-roi-gate.ss"
         "dflash-governance-policy.ss"
         "dflash-engine-state.ss")
@@ -108,31 +108,34 @@
   (let* ((plan (resolve-linear-dispatch-plan/cached
                  MetalTileLowering. Bf16NativeWeightFormat. (resolve-tile-batch-regime g)
                  N K g #f 0))
+         (v4-rdy? (and (fx>= e.p-bf16-v4-m1 0) (fx>= e.p-bf16-v4-m2 0) (fx>= e.p-bf16-v4-m4 0)))
+         (max-ch  (dflash-bf16-ground-max-chunk v4-rdy? K))
          (hw (%h-dev w-bid)) (hx (%h-dev x-bid)) (hy (%h-dev y-bid))
          (uN (u32s->u8v-le (list N))) (uK (u32s->u8v-le (list K))) (uA (u32s->u8v-le (list add-y))))
     (using (pl plan :- tile-linear-dispatch-plan)
-      (let lp ((chunks (dflash-bf16-m8-chunk-plan g N K)) (ci ci0))
-        (if (null? chunks)
-          ci
-          (let* ((ch (car chunks))
-                 (cm (cadr ch))
-                 (xo (caddr ch))
-                 (yo (cadddr ch))
-                 (bkt (dflash-bf16-ground-width-bucket cm))
-                 (p-v4 (case bkt
-                         ((1)  e.p-bf16-v4-m1)
-                         ((2)  e.p-bf16-v4-m2)
-                         ((4)  e.p-bf16-v4-m4)
-                         (else e.p-bf16-v4-m8)))
-                 (use-v4? (dflash-bf16-v4-admissible? (fx>= p-v4 0) K))
-                 (pso (if use-v4? p-v4 e.p-bf16-m8))
-                 (gx  (if use-v4?
-                        (%cdiv N (dflash-bf16-ground-rows-per-tg bkt))
-                        pl.gx)))
-            (%pack2d! tape ci pso gx pl.gy pl.threads-tg
-                      `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
-                      `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
-            (lp (cdr chunks) (fx+ ci 1))))))))
+      (if (or (fx<= g 0) (fx<= N 0) (fx<= K 0))
+        ci0
+        (let lp ((r0 0) (ci ci0))
+          (if (fx>= r0 g)
+            ci
+            (let* ((cm  (fxmin max-ch (fx- g r0)))
+                   (xo  (* r0 K 4))
+                   (yo  (* r0 N 4))
+                   (bkt (dflash-bf16-ground-width-bucket cm))
+                   (p-v4 (case bkt
+                           ((1)  e.p-bf16-v4-m1)
+                           ((2)  e.p-bf16-v4-m2)
+                           ((4)  e.p-bf16-v4-m4)
+                           (else e.p-bf16-v4-m8)))
+                   (use-v4? (dflash-bf16-v4-admissible? (fx>= p-v4 0) K))
+                   (pso (if use-v4? p-v4 e.p-bf16-m8))
+                   (gx  (if use-v4?
+                          (%cdiv N (dflash-bf16-ground-rows-per-tg bkt))
+                          pl.gx)))
+              (%pack2d! tape ci pso gx pl.gy pl.threads-tg
+                        `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
+                        `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
+              (lp (fx+ r0 cm) (fx+ ci 1)))))))))
 
 ;; Shared ground-chunk tape packer (`ci` -> `new-ci`) used by both standalone grounding and 1-CB fused prefetch.
 (def (%dflash-pack-ground-chunk!

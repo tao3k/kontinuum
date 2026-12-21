@@ -97,6 +97,14 @@
         dflash-bf16-v4-admissible?
         dflash-symmetric-roi-base-b1-ms
         dflash-async-stash-cap-flush-admissible?
+        dflash-aux-preempt-admissible?
+        dflash-tree-spine-capacity
+        dflash-spine-preserving-max-forks
+        dflash-inram-eblk-wakeup-h-cap
+        dflash-inram-eblk-probation-wakeup?
+        dflash-inram-eblk-probation-wakeup-state
+        dflash-bf16-ground-max-chunk
+        dflash-engine-prefetch-hit?
         dflash-effective-post-chunk-window
         dflash-frspec-async-plan-admissible?
         focal-facts-async-defer-admissible?
@@ -191,6 +199,7 @@
       (set! e.cooldown-rem (fxmax e.cooldown-rem vcd))
       (set! e.emp-p-ewma (dflash-veto-next-emp-p e.emp-p-ewma had-spec-drop?))
       (set! e.last-prop-n 0)
+      (set! e.last-prop-br 0)
       (dflash-engine-rollback-ctx! eng target-pos)))
   (void))
 
@@ -368,6 +377,14 @@
                 0)))))))
   (void))
 
+;; Pure read-only live prefetch-hit query (zero mutation, zero cooldown burn).
+(def (dflash-engine-prefetch-hit? (eng : dflash-block-engine) (anchor-tok : :fixnum)) => :boolean
+  (using (e eng :- dflash-block-engine)
+    (and e.has-weights?
+         (dflash-prefetch-reuse-admissible?
+           e.prefetch-valid? e.prefetch-anchor e.prefetch-epoch e.prefetch-tk
+           anchor-tok e.ctx-epoch e.pending-stash (fx> e.veto-cooldown-rem 0) #f))))
+
 (def (dflash-engine-propose-tree! (eng : dflash-block-engine) (anchor-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector) (cap : :fixnum) (allow-branch? : :boolean := #t) (force-unthrottled? : :boolean := #f))
   (using (e eng :- dflash-block-engine)
     (set! e.last-obs-ms (dflash-effective-step-obs-ms #f 0.0))
@@ -379,11 +396,12 @@
         (when (and (not force-unthrottled?)
                    (or (dflash-entropy-drop-wakeup? ir? e.veto-cooldown-rem e.cooldown-rem lh-ok? lh-mb e.backoff-h-mbits)
                        (and ir? (fx= e.veto-cooldown-rem 0)
-                            (dflash-inram-eblk-pause-wakeup? e.cooldown-rem lh-ok? lh-mb))))
-          (set! e.cooldown-rem 0)
-          (set! e.backoff-h-mbits 0)
-          (set! e.consec-blocks 0)
-          (set! e.eblk-backoff-cur 0))
+                            (dflash-inram-eblk-probation-wakeup? e.cooldown-rem e.eblk-backoff-cur lh-ok? lh-mb))))
+          (let-values (((np nc nb) (dflash-inram-eblk-probation-wakeup-state e.consec-blocks e.eblk-backoff-cur)))
+            (set! e.cooldown-rem np)
+            (set! e.backoff-h-mbits 0)
+            (set! e.consec-blocks nc)
+            (set! e.eblk-backoff-cur nb)))
         ;; Single-authority governor + bounded In-RAM `eblk` short pause (`<= 3` waves) &
         ;; monotone tau(2)-aware pre-draft Shannon cap (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
         (let* ((canary (if ir? 4 8))
@@ -470,6 +488,7 @@
                           (set! e.consec-blocks nc)
                           (set! e.eblk-backoff-cur ncur)
                           (set! e.last-prop-n vn)
+                          (set! e.last-prop-br br)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
                           (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
 
@@ -479,21 +498,23 @@
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
-        (let* ((prop-n e.last-prop-n)
-               (obs    (dflash-right-censored-emp-p n-acc prop-n))
-               (need-k (dflash-horizon-realized-demand n-acc prop-n))
-               (nobs   (fx+ e.horizon-obs-waves 1))
-               (nsat   (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
-               (nblk   (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
+        (let* ((prop-n  e.last-prop-n)
+               (spine-w (dflash-tree-spine-capacity prop-n e.last-prop-br))
+               (obs     (dflash-right-censored-emp-p n-acc spine-w))
+               (need-k  (dflash-horizon-realized-demand n-acc prop-n))
+               (nobs    (fx+ e.horizon-obs-waves 1))
+               (nsat    (dflash-next-horizon-sat-streak need-k e.block-size e.horizon-sat-streak))
+               (nblk    (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
-          (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) prop-n))
-          (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 n-acc e.last-el prop-n))
+          (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) spine-w))
+          (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 n-acc e.last-el spine-w))
           (set! e.horizon-obs-waves nobs)
           (set! e.horizon-sat-streak (if (fx= nblk e.block-size) nsat 0))
           (unless (fx= nblk e.block-size)
             (%dflash-drain-prefetch! e)
             (set! e.block-size nblk))
-          (set! e.last-prop-n 0)))
+          (set! e.last-prop-n 0)
+          (set! e.last-prop-br 0)))
       ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`UnbiasedB2CalBucketQuantumAndPrefetchCoherenceLaw.lean`):
       ;; Suppresses redundant GPU diffusion prefetch on aux-preempted (`suffix`/`trace-jit`/`ec`) waves
       ;; and aligns commit-time entropy ceiling strictly with `min(1950, predraft-h-cap(tau2))`.
@@ -555,7 +576,7 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.eblk-backoff-cur 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
+    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.eblk-backoff-cur 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.last-prop-br 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))

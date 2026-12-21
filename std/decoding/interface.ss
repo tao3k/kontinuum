@@ -25,31 +25,38 @@
       (.o decoding-spec-valid?:    decoding-algorithm-spec-valid?
           decoding-ratio-bps:      impl.decoding-ratio-bps
           decoding-step-4-to-8?:   impl.decoding-quantum-step-4-to-8-admitted?
-          unbiased-b2-cal-q16:     impl.std-decoding-unbiased-b2-cal-q16
-          adaptive-quantum-bps:    impl.std-decoding-adaptive-quantum-ratio-bps
-          quantum-fill-width:      impl.std-decoding-quantum-fill-width
-          prefetch-h-cap-mbits:    impl.std-decoding-prefetch-h-cap-mbits
-          prefetch-launch-admit?:  impl.std-decoding-prefetch-launch-admissible?
-          roi-observe-admit?:      impl.std-decoding-roi-observe-admissible?
-          adaptive-union-cap-pct:  impl.std-decoding-adaptive-union-cap-pct
-          mi-union-cap-pct:        impl.std-decoding-mi-preserving-union-cap-pct
-          horizon-saturated?:      impl.std-decoding-horizon-saturated?
-          next-horizon-sat-streak: impl.std-decoding-next-horizon-sat-streak
-          cert-relax-dwell:        impl.std-decoding-cert-relax-dwell-threshold
-          cert-relax-h-admit?:     impl.std-decoding-cert-relax-h-admissible?
-          b1-t1-cal-mode:          impl.std-decoding-b1-t1-calibration-mode
-          inram-coal-init-tau:     impl.std-decoding-inram-coal-init-tau-milli
-          precommit-entropy-sync?: impl.std-decoding-precommit-entropy-sync-dispatch
-          postwave-entropy-poll?:  impl.std-decoding-postwave-entropy-poll-required?
-          silicon-h-ewma-mbits:    impl.std-decoding-silicon-entropy-ewma-next-mbits
-          robust-t1-obs-us:        impl.std-decoding-robust-t1-obs-us
-          next-t1-us-ewma:         impl.std-decoding-next-t1-us-ewma
-          bf16-width-bucket:       impl.std-decoding-bf16-ground-width-bucket
-          bf16-rows-per-tg:        impl.std-decoding-bf16-ground-rows-per-tg
-          bf16-v4-admissible?:     impl.std-decoding-bf16-v4-admissible?
-          symmetric-roi-base-b1:   impl.std-decoding-symmetric-roi-base-b1-us
-          async-stash-cap-admit?:  impl.std-decoding-async-stash-cap-flush-admissible?
-          inram-eblk-backoff-next: impl.std-decoding-inram-eblk-backoff-next
+          unbiased-b2-cal-q16:     impl.unbiased-b2-cal-q16
+          adaptive-quantum-bps:    impl.adaptive-quantum-ratio-bps
+          quantum-fill-width:      impl.quantum-fill-width
+          prefetch-h-cap-mbits:    impl.prefetch-h-cap-mbits
+          prefetch-launch-admit?:  impl.prefetch-launch-admissible?
+          roi-observe-admit?:      impl.roi-observe-admissible?
+          adaptive-union-cap-pct:  impl.adaptive-union-cap-pct
+          mi-union-cap-pct:        impl.mi-preserving-union-cap-pct
+          horizon-saturated?:      impl.horizon-saturated?
+          next-horizon-sat-streak: impl.next-horizon-sat-streak
+          cert-relax-dwell:        impl.cert-relax-dwell-threshold
+          cert-relax-h-admit?:     impl.cert-relax-h-admissible?
+          b1-t1-cal-mode:          impl.b1-t1-calibration-mode
+          inram-coal-init-tau:     impl.inram-coal-init-tau-milli
+          precommit-entropy-sync?: impl.precommit-entropy-sync-dispatch
+          postwave-entropy-poll?:  impl.postwave-entropy-poll-required?
+          silicon-h-ewma-mbits:    impl.silicon-entropy-ewma-next-mbits
+          robust-t1-obs-us:        impl.robust-t1-obs-us
+          next-t1-us-ewma:         impl.next-t1-us-ewma
+          bf16-width-bucket:       impl.bf16-ground-width-bucket
+          bf16-rows-per-tg:        impl.bf16-ground-rows-per-tg
+          bf16-v4-admissible?:     impl.bf16-v4-admissible?
+          symmetric-roi-base-b1:   impl.symmetric-roi-base-b1-us
+          async-stash-cap-admit?:  impl.async-stash-cap-flush-admissible?
+          inram-eblk-backoff-next: impl.inram-eblk-backoff-next
+          aux-preempt-dflash?:     impl.aux-preempt-dflash-admissible?
+          tree-spine-capacity:     impl.tree-spine-capacity
+          spine-max-forks:         impl.spine-preserving-max-forks
+          eblk-wakeup-h-cap:       impl.inram-eblk-wakeup-h-cap
+          eblk-probation-wakeup?:  impl.inram-eblk-probation-wakeup?
+          eblk-probation-state:    impl.inram-eblk-probation-wakeup-state
+          bf16-ground-max-chunk:   impl.bf16-ground-max-chunk
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width

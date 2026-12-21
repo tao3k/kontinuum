@@ -3,9 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Yanxu PBT for Batch 7:
-;;;   1. Single-Authority In-RAM `eblk` ROI isolation (`std-decoding-roi-observe-admissible?`)
-;;;   2. Entropy-Stratified Asymmetric Root-Exact Union Cap (`std-decoding-mi-preserving-union-cap-pct`)
-;;;   3. Full-Horizon Saturation Guard (`std-decoding-horizon-saturated?` / `next-horizon-sat-streak`)
+;;;   1. Single-Authority In-RAM `eblk` ROI isolation (`roi-observe-admissible?`)
+;;;   2. Entropy-Stratified Asymmetric Root-Exact Union Cap (`mi-preserving-union-cap-pct`)
+;;;   3. Full-Horizon Saturation Guard (`horizon-saturated?` / `next-horizon-sat-streak`)
 ;;;
 ;;; Bound 1-to-1 with:
 ;;;   - Lean 4: `dev/proofs/lean/ShannonEntropyBpat/SingleAuthorityEblkUnionCapAndHorizonSaturationLaw.lean`
@@ -31,17 +31,17 @@
         (lambda (ir)
           (for-each
             (lambda (ver)
-              (check (std-decoding-roi-observe-admissible? ir ver #t) => #f)
+              (check (roi-observe-admissible? ir ver #t) => #f)
               (check (dflash-roi-observe-admissible? ir ver #t) => #f))
             '(#t #f)))
         '(#t #f))
       ;; Verified waves ALWAYS feed outer ROI gate (100% honest accounting)
-      (check (std-decoding-roi-observe-admissible? #t #t #f) => #t)
-      (check (std-decoding-roi-observe-admissible? #f #t #f) => #t)
+      (check (roi-observe-admissible? #t #t #f) => #t)
+      (check (roi-observe-admissible? #f #t #f) => #t)
       ;; Over-RAM unverified eblk remains observed (cold-DMA protection)
-      (check (std-decoding-roi-observe-admissible? #f #f #f) => #t)
+      (check (roi-observe-admissible? #f #f #f) => #t)
       ;; In-RAM unverified eblk is strictly isolated from outer SpeculativeRoiGate
-      (check (std-decoding-roi-observe-admissible? #t #f #f) => #f)
+      (check (roi-observe-admissible? #t #f #f) => #f)
       (check (dflash-roi-observe-admissible? #t #f #f) => #f)
       ;; Synthetic witness: 4-wave In-RAM canary probe survives intervening In-RAM eblk waves
       ;; without poisoning `SpeculativeRoiGate`, while genuinely slow verified waves still trip cooldown!
@@ -73,12 +73,12 @@
       ;; 0-ULP Exactness & disabled guards
       (for-each
         (lambda (B)
-          (check (std-decoding-mi-preserving-union-cap-pct B 2 #t 500 150) => 0)
+          (check (mi-preserving-union-cap-pct B 2 #t 500 150) => 0)
           (check (wavefront-inram-mi-preserving-union-cap-pct B 2 #t 500 150) => 0)
-          (check (std-decoding-mi-preserving-union-cap-pct B 0 #t 500 0) => 0))
+          (check (mi-preserving-union-cap-pct B 0 #t 500 0) => 0))
         '(1 2 4 8 16 32))
-      (check (std-decoding-mi-preserving-union-cap-pct 1 0 #t 500 150) => 0)
-      (check (std-decoding-mi-preserving-union-cap-pct 32 1 #t 500 150) => 0)
+      (check (mi-preserving-union-cap-pct 1 0 #t 500 150) => 0)
+      (check (mi-preserving-union-cap-pct 32 1 #t 500 150) => 0)
       ;; Strict margin-snap cost reduction: calm/mid ArgmaxInvariant (cert=1) stays at 200%/225% (no 250% spike!)
       (check (wavefront-inram-mi-preserving-union-cap-pct 8 1 #t 500 150) => 200)
       (check (wavefront-inram-mi-preserving-union-cap-pct 8 1 #t 1500 150) => 200)
@@ -95,10 +95,10 @@
             (lambda (h)
               (for-each
                 (lambda (B)
-                  (let ((c0 (std-decoding-mi-preserving-union-cap-pct B 0 #t h bp))
-                        (c1 (std-decoding-mi-preserving-union-cap-pct B 1 #t h bp))
-                        (a0 (std-decoding-adaptive-union-cap-pct 0 #t h bp))
-                        (a1 (std-decoding-adaptive-union-cap-pct 1 #t h bp)))
+                  (let ((c0 (mi-preserving-union-cap-pct B 0 #t h bp))
+                        (c1 (mi-preserving-union-cap-pct B 1 #t h bp))
+                        (a0 (adaptive-union-cap-pct 0 #t h bp))
+                        (a1 (adaptive-union-cap-pct 1 #t h bp)))
                     (check (<= c0 300) => #t)
                     (check (<= c1 300) => #t)
                     (check (>= c0 a0) => #t)
@@ -117,40 +117,40 @@
               (let ((prev 0))
                 (for-each
                   (lambda (B)
-                    (let ((v (std-decoding-mi-preserving-union-cap-pct B ck #t 1000 bp)))
+                    (let ((v (mi-preserving-union-cap-pct B ck #t 1000 bp)))
                       (check (>= v prev) => #t)
                       (set! prev v)))
                   '(2 3 4 6 8 12 16)))
-              (check (<= (std-decoding-mi-preserving-union-cap-pct 8 ck #t 500 bp)
-                         (std-decoding-mi-preserving-union-cap-pct 8 ck #t 2000 bp)) => #t)
-              (check (<= (std-decoding-mi-preserving-union-cap-pct 8 ck #t 2000 bp)
-                         (std-decoding-mi-preserving-union-cap-pct 8 ck #t 3000 bp)) => #t))
+              (check (<= (mi-preserving-union-cap-pct 8 ck #t 500 bp)
+                         (mi-preserving-union-cap-pct 8 ck #t 2000 bp)) => #t)
+              (check (<= (mi-preserving-union-cap-pct 8 ck #t 2000 bp)
+                         (mi-preserving-union-cap-pct 8 ck #t 3000 bp)) => #t))
             '(0 1)))
         '(125 150 200 250 300)))
 
     (test-case "Section 3: Full-Horizon Saturation Guard & Std.Decoding POO Wiring (Theorems 15-17)"
       ;; Partial 7/8 reject is NOT saturated and resets streak to 0
-      (check (std-decoding-horizon-saturated? 7 8) => #f)
+      (check (horizon-saturated? 7 8) => #f)
       (check (dflash-horizon-saturated? 7 8) => #f)
-      (check (std-decoding-next-horizon-sat-streak 7 8 2) => 0)
+      (check (next-horizon-sat-streak 7 8 2) => 0)
       (check (dflash-next-horizon-sat-streak 7 8 2) => 0)
       ;; Full 8/8 accept IS saturated and increments streak -> unlocks bd=16 after 3 full waves!
-      (check (std-decoding-horizon-saturated? 8 8) => #t)
+      (check (horizon-saturated? 8 8) => #t)
       (check (dflash-horizon-saturated? 8 8) => #t)
-      (check (std-decoding-next-horizon-sat-streak 8 8 0) => 1)
-      (check (std-decoding-next-horizon-sat-streak 8 8 2) => 3)
+      (check (next-horizon-sat-streak 8 8 0) => 1)
+      (check (next-horizon-sat-streak 8 8 2) => 3)
       (check (dflash-adaptive-diffusion-block-size 16 8 8 8
                (dflash-next-horizon-sat-streak 8 8 2)) => 16)
       ;; Partial 7/8 NEVER expands bd=8 -> 16!
       (check (dflash-adaptive-diffusion-block-size 16 8 7 8
                (dflash-next-horizon-sat-streak 7 8 2)) => 8)
       ;; POO Prototype & Yuanxu Module Wiring Parity
-      (check (eq? (.@ DflashDecodingProto. roi-observe-admit?) std-decoding-roi-observe-admissible?) => #t)
-      (check (eq? (.@ DflashDecodingProto. horizon-saturated?) std-decoding-horizon-saturated?) => #t)
-      (check (eq? (.@ BpatGovernorDecodingProto. roi-observe-admit?) std-decoding-roi-observe-admissible?) => #t)
-      (check (eq? (.@ BpatGovernorDecodingProto. mi-union-cap-pct) std-decoding-mi-preserving-union-cap-pct) => #t)
-      (check (eq? (.@ (.@ (.@ Decoding core) exports) roi-observe-admit?) std-decoding-roi-observe-admissible?) => #t)
-      (check (eq? (.@ (.@ (.@ Decoding core) exports) mi-union-cap-pct) std-decoding-mi-preserving-union-cap-pct) => #t)
-      (check (eq? (.@ (.@ (.@ Decoding core) exports) horizon-saturated?) std-decoding-horizon-saturated?) => #t)
-      (check (eq? (.@ std-decoding-dflash-feature std-decoding-roi-observe-admissible?) std-decoding-roi-observe-admissible?) => #t)
-      (check (eq? (.@ std-decoding-bpat-governor-feature std-decoding-mi-preserving-union-cap-pct) std-decoding-mi-preserving-union-cap-pct) => #t))))
+      (check (eq? (.@ DflashDecodingProto. roi-observe-admit?) roi-observe-admissible?) => #t)
+      (check (eq? (.@ DflashDecodingProto. horizon-saturated?) horizon-saturated?) => #t)
+      (check (eq? (.@ BpatGovernorDecodingProto. roi-observe-admit?) roi-observe-admissible?) => #t)
+      (check (eq? (.@ BpatGovernorDecodingProto. mi-union-cap-pct) mi-preserving-union-cap-pct) => #t)
+      (check (eq? (.@ (.@ (.@ Decoding core) exports) roi-observe-admit?) roi-observe-admissible?) => #t)
+      (check (eq? (.@ (.@ (.@ Decoding core) exports) mi-union-cap-pct) mi-preserving-union-cap-pct) => #t)
+      (check (eq? (.@ (.@ (.@ Decoding core) exports) horizon-saturated?) horizon-saturated?) => #t)
+      (check (eq? (.@ std-decoding-dflash-feature roi-observe-admissible?) roi-observe-admissible?) => #t)
+      (check (eq? (.@ std-decoding-bpat-governor-feature mi-preserving-union-cap-pct) mi-preserving-union-cap-pct) => #t))))

@@ -25,13 +25,13 @@
       ;; Former dead zone (750, 1000] under ZeroUlpExact (rank 2) MUST be admissible
       (for-each
         (lambda (h)
-          (check (std-decoding-cert-relax-h-admissible? 2 h) => #t))
+          (check (cert-relax-h-admissible? 2 h) => #t))
         '(0 400 750 751 850 950 1000 1500 3250))
-      (check (std-decoding-cert-relax-h-admissible? 2 3251) => #f)
+      (check (cert-relax-h-admissible? 2 3251) => #f)
       ;; ArgmaxInvariant (rank 1) strictly keeps h + 250 <= 1000 (h <= 750)
-      (check (std-decoding-cert-relax-h-admissible? 1 750) => #t)
-      (check (std-decoding-cert-relax-h-admissible? 1 751) => #f)
-      (check (std-decoding-cert-relax-h-admissible? 1 900) => #f)
+      (check (cert-relax-h-admissible? 1 750) => #t)
+      (check (cert-relax-h-admissible? 1 751) => #f)
+      (check (cert-relax-h-admissible? 1 900) => #f)
       ;; Non-asymmetric stream-next-cert-state advances dwell in (750, 1000] when c=2
       (let-values (((g1 e1 d1) (stream-next-cert-state 2 0 2 0 #f #t 850 600)))
         (check g1 => 2) (check e1 => 2) (check d1 => 1))
@@ -39,9 +39,9 @@
         (check g2 => 1) (check e2 => 1) (check d2 => 0)))
 
     (test-case "Theorem 4-9: Asymmetric fast 2->1 recovery and fail-closed safety"
-      (check (std-decoding-cert-relax-dwell-threshold #t 2) => 1)
-      (check (std-decoding-cert-relax-dwell-threshold #t 1) => 2)
-      (check (std-decoding-cert-relax-dwell-threshold #f 2) => 2)
+      (check (cert-relax-dwell-threshold #t 2) => 1)
+      (check (cert-relax-dwell-threshold #t 1) => 2)
+      (check (cert-relax-dwell-threshold #f 2) => 2)
       ;; Asymmetric prose in (750, 1000] relaxes 2 -> 1 in 1 confirmation wave
       (let-values (((g0 e0 d0) (asymmetric-stream-next-cert-state #t 2 0 2 0 #f #t 850 600)))
         (check g0 => 2) (check e0 => 2) (check d0 => 1)
@@ -117,14 +117,14 @@
         (lambda (lane)
           (for-each
             (lambda (w)
-              (check (fx<= (std-decoding-inram-coal-init-tau-milli #f lane w)
-                           (std-decoding-inram-coal-init-tau-milli #t lane w)) => #t))
+              (check (fx<= (inram-coal-init-tau-milli #f lane w)
+                           (inram-coal-init-tau-milli #t lane w)) => #t))
             '(2 4 8 16)))
         '(0 1 2))
-      (check (<= (* (std-decoding-inram-coal-init-tau-milli #t 0 8) 10000)
-                 (* (std-decoding-inram-coal-init-tau-milli #t 0 4) +std-decoding-quantum-4to8-max-bps+)) => #t)
-      (check (<= (* (std-decoding-inram-coal-init-tau-milli #t 1 8) 10000)
-                 (* (std-decoding-inram-coal-init-tau-milli #t 1 4) +std-decoding-quantum-4to8-max-bps+)) => #t)
+      (check (<= (* (inram-coal-init-tau-milli #t 0 8) 10000)
+                 (* (inram-coal-init-tau-milli #t 0 4) +quantum-4to8-max-bps+)) => #t)
+      (check (<= (* (inram-coal-init-tau-milli #t 1 8) 10000)
+                 (* (inram-coal-init-tau-milli #t 1 4) +quantum-4to8-max-bps+)) => #t)
       ;; Yuanxu Std.Decoding SSOT exports & POO prototypes wired
       (let ((ex (.@ (.@ Decoding core) exports)))
         (check (procedure? (.@ ex cert-relax-dwell)) => #t)

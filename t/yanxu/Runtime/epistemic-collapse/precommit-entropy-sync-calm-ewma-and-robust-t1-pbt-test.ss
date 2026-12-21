@@ -25,8 +25,8 @@
         (lambda (has-cb?)
           (for-each
             (lambda (exec?)
-              (let* ((pre  (std-decoding-precommit-entropy-sync-dispatch has-cb? exec?))
-                     (post (std-decoding-postwave-entropy-poll-required? pre))
+              (let* ((pre  (precommit-entropy-sync-dispatch has-cb? exec?))
+                     (post (postwave-entropy-poll-required? pre))
                      (cnt  (fx+ (if pre 1 0) (if post 1 0))))
                 (check (and pre post) => #f)
                 (check cnt => 1)))
@@ -35,8 +35,8 @@
       ;; Exported on Tier-1 Std.Decoding & JacobiLookahead feature object
       (check (procedure? (.@ DecodeJacobiLookaheadExports pb-attach-entropy-sync!)) => #t)
       (check (procedure? (.@ DecodeJacobiLookaheadExports postwave-entropy-poll-required?)) => #t)
-      (check (eq? (.@ BpatGovernorDecodingProto. precommit-sync?) std-decoding-precommit-entropy-sync-dispatch) => #t)
-      (check (eq? (.@ DflashDecodingProto. precommit-sync?) std-decoding-precommit-entropy-sync-dispatch) => #t))
+      (check (eq? (.@ BpatGovernorDecodingProto. precommit-sync?) precommit-entropy-sync-dispatch) => #t)
+      (check (eq? (.@ DflashDecodingProto. precommit-sync?) precommit-entropy-sync-dispatch) => #t))
 
     (test-case "Obligation 2: Zero-lag spike suppresses prefetch; calm recovery admits immediately"
       (for-each
@@ -44,18 +44,18 @@
           (for-each
             (lambda (h-spike)
               ;; High surprisal spike updated pre-commit strictly suppresses prefetch launch
-              (let ((h-next (std-decoding-silicon-entropy-ewma-next-mbits #t #t 400 h-spike)))
+              (let ((h-next (silicon-entropy-ewma-next-mbits #t #t 400 h-spike)))
                 (check (fx>= h-next h-spike) => #t)
-                (check (std-decoding-prefetch-launch-admissible? #f #t h-next tau2-m) => #f)))
+                (check (prefetch-launch-admissible? #f #t h-next tau2-m) => #f)))
             '(3501 4200 6000))
           ;; Invalid sensor reading fails closed to 16000 mbits and suppresses prefetch
-          (let ((h-inv (std-decoding-silicon-entropy-ewma-next-mbits #t #f 300 200)))
+          (let ((h-inv (silicon-entropy-ewma-next-mbits #t #f 300 200)))
             (check h-inv => 16000)
-            (check (std-decoding-prefetch-launch-admissible? #f #t h-inv tau2-m) => #f))
+            (check (prefetch-launch-admissible? #f #t h-inv tau2-m) => #f))
           ;; Calm recovery dropping <= 1750 mbits immediately admits non-preempted prefetch
           (for-each
             (lambda (h-calm)
-              (check (std-decoding-prefetch-launch-admissible? #f #t h-calm tau2-m) => #t))
+              (check (prefetch-launch-admissible? #f #t h-calm tau2-m) => #t))
             '(0 300 1000 1400 1750)))
         '(1300 1400 1500 1650)))
 
@@ -67,8 +67,8 @@
             (lambda (h1)
               (for-each
                 (lambda (h2)
-                  (let* ((e1 (std-decoding-silicon-entropy-ewma-next-mbits #t #t prev h1))
-                         (e2 (std-decoding-silicon-entropy-ewma-next-mbits #t #t e1 h2))
+                  (let* ((e1 (silicon-entropy-ewma-next-mbits #t #t prev h1))
+                         (e2 (silicon-entropy-ewma-next-mbits #t #t e1 h2))
                          (leg (fxquotient (fx+ (fx* 3 prev) h1) 4)))
                     (check (fx<= e2 1725) => #t)
                     (when (fx>= prev (fx+ h1 4))
@@ -97,19 +97,19 @@
 
     (test-case "Obligation 4: Jitter-robust B=1 t1 filter prevents 2x..3x swap stutter from collapsing tau"
       ;; Exact first-wave zero-hardcode seed preserved
-      (check (std-decoding-next-t1-us-ewma 22500 16500 0) => 16500)
+      (check (next-t1-us-ewma 22500 16500 0) => 16500)
       (check (fl< (flabs (fl- (entropy-governor-next-t1-ms-ewma 22.5 16.5 0) 16.5)) 1e-6) => #t)
       ;; >3x spike hard-rejected
-      (check (std-decoding-next-t1-us-ewma 16500 55000 2) => 16500)
+      (check (next-t1-us-ewma 16500 55000 2) => 16500)
       (check (fl< (flabs (fl- (entropy-governor-next-t1-ms-ewma 16.5 55.0 2) 16.5)) 1e-6) => #t)
       ;; Normal [65%, 150%] band passes through bit-identically
-      (check (std-decoding-robust-t1-obs-us 16500 18000 2) => 18000)
-      (check (std-decoding-robust-t1-obs-us 16500 14000 2) => 14000)
+      (check (robust-t1-obs-us 16500 18000 2) => 18000)
+      (check (robust-t1-obs-us 16500 14000 2) => 14000)
       ;; 2.8x swap stutter (46.2ms vs 16.5ms) clamped to 1.50x (24.75ms) -> <= +10% single-wave EWMA shift!
-      (let* ((nxt-us (std-decoding-next-t1-us-ewma 16500 46200 2))
+      (let* ((nxt-us (next-t1-us-ewma 16500 46200 2))
              (nxt-ms (entropy-governor-next-t1-ms-ewma 16.5 46.2 2)))
         (check (fx<= nxt-us (fxquotient (fx* 16500 110) 100)) => #t)
         (check (fl<= nxt-ms (fl* 16.5 1.100001)) => #t)
         ;; Verify floor bound on low outlier
-        (check (fx>= (std-decoding-next-t1-us-ewma 16500 500 2) (fxquotient (fx* 16500 92) 100)) => #t)
+        (check (fx>= (next-t1-us-ewma 16500 500 2) (fxquotient (fx* 16500 92) 100)) => #t)
         (check (fl>= (entropy-governor-next-t1-ms-ewma 16.5 0.5 2) (fl* 16.5 0.92)) => #t)))))
