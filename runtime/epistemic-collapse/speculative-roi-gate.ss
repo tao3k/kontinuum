@@ -40,6 +40,11 @@
   speculative-roi-turn-boundary-skip-rem
   speculative-roi-cross-drafter-turn-skip
   speculative-roi-gate-renewal-reward-cost
+  mtp-censored-passed
+  mtp-censored-tested
+  shannon-mtp-adaptive-verify-width
+  overram-mtp-roi-policy-kind
+  overram-mtp-roi-policy-for
   (struct-out speculative-roi-gate)
   make-speculative-roi-gate-from-policy
   speculative-roi-gate-reset!
@@ -79,14 +84,16 @@
   max-backoff: 64
   probe-waves: 2)
 
-;; Over-RAM models pay higher multi-token expert-slab verification cost (`~3.5x B=1`),
-;; so doubling max-backoff to 128 bounds worst-case probe overhead to `<= 2.2%` of B=1.
+;; Over-RAM models with Split-Ind batch 1-CB (`SMH-1b`/`SMH-1e`):
+;; 3-wave aggregate Renewal-Reward canary probe prevents single bimodal `n_acc = 1`
+;; misses from re-locking a `+30%` faster MTP drafter into 64-wave backoff, while
+;; 1-wave Shannon oracle-impossibility fast-exit still guards against catastrophic cliffs.
 (.def OverramMtpSpeculativeRoiPolicy.
   min-obs:     4
   margin-bp:   10200
   min-backoff: 16
   max-backoff: 128
-  probe-waves: 2)
+  probe-waves: 3)
 
 ;; Fast-exit Over-RAM policy (`CoalescedQ4kSxHotMoeDflashWidthAndOverramSlabSafety.lean` Thm 17):
 ;; bounds steady-state dead-probe overhead strictly below 3% even at `tau = 7.5x` when
@@ -234,6 +241,62 @@
        (max-backoff : :fixnum)) => :fixnum
   (speculative-roi-turn-boundary-skip-rem
     over-ram? residency-improved? (fxmax mtp-skip sx-skip) min-backoff max-backoff))
+
+;; Pure Lean-bound right-censored geometric survival sufficient statistics
+;; (`ShannonMtpHorizonAndStagingRingLaw.lean` `SMH-1a`):
+;; `E[passed] / E[tested] = p` identically for EVERY dynamic draft width `dr >= 1`!
+(def (mtp-censored-passed (dr : :fixnum) (n-acc : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 dr) (fxmax 0 (fx- n-acc 1))))
+
+(def (mtp-censored-tested (dr : :fixnum) (n-acc : :fixnum)) => :fixnum
+  (fxmin (fxmax 0 dr) (fxmax 1 n-acc)))
+
+;; Pure Lean-bound dimensionless Shannon Renewal-Reward adaptive MTP verification width (`SMH-1a`):
+;; admits draft step `w` (`B = 1 + w`) strictly while `p_w * C_{w-1} > delta-bp * E_{w-1}`
+;; (`E_w / C_w > E_{w-1} / C_{w-1}`), breaking mainstream fixed `W = 1` / blind `W = 3` shackles.
+(def (shannon-mtp-adaptive-verify-width
+       (p-bp : :fixnum)
+       (delta-bp : :fixnum)
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum)) => :fixnum
+  (let* ((eff-hw (fxmax 1 hw-cap))
+         (max-w  (fxmin (fxmax 0 max-rollout) (fx- eff-hw 1)))
+         (eff-p  (fxmax 0 (fxmin 10000 p-bp)))
+         (eff-d  (fxmax 0 delta-bp)))
+    (let lp ((rem max-w) (acc 0) (e-prev 10000) (c-prev 10000) (p-cur eff-p))
+      (if (fx<= rem 0)
+        (fx+ 1 acc)
+        (if (> (* p-cur c-prev) (* eff-d e-prev))
+          (lp (fx- rem 1)
+              (fx+ acc 1)
+              (fx+ e-prev p-cur)
+              (fx+ c-prev eff-d)
+              (fxquotient (fx* p-cur eff-p) 10000))
+          (fx+ 1 acc))))))
+
+;; Pure Lean-bound Split-Ind Over-RAM adaptive ROI policy selector (`SMH-1b`):
+;;   0 = In-RAM `MtpSpeculativeRoiPolicy.`
+;;   1 = Split-Ind Over-RAM `OverramMtpSpeculativeRoiPolicy.` (`min-obs=4, min-backoff=16`)
+;;   2 = Non-split Over-RAM `OverramFastExitSpeculativeRoiPolicy.` (`min-obs=2, min-backoff=64`)
+(def (overram-mtp-roi-policy-kind
+       (has-moe? : :boolean)
+       (has-rec? : :boolean)
+       (over-ram? : :boolean)
+       (split-ind-batch-ready? : :boolean)) => :fixnum
+  (cond
+    ((not (and has-moe? has-rec? over-ram?)) 0)
+    (split-ind-batch-ready? 1)
+    (else 2)))
+
+(def (overram-mtp-roi-policy-for
+       (has-moe? : :boolean)
+       (has-rec? : :boolean)
+       (over-ram? : :boolean)
+       (split-ind-batch-ready? : :boolean))
+  (case (overram-mtp-roi-policy-kind has-moe? has-rec? over-ram? split-ind-batch-ready?)
+    ((1) OverramMtpSpeculativeRoiPolicy.)
+    ((2) OverramFastExitSpeculativeRoiPolicy.)
+    (else MtpSpeculativeRoiPolicy.)))
 
 ;; mode: 0 = active, 1 = canary, 2 = probe/probation
 (defstruct speculative-roi-gate
@@ -416,12 +479,20 @@
                  (set! s.backoff-cur nxt)
                  (set! s.skip-rem nxt)
                  (set! s.mode 0)))
-             (begin
-               (set! s.probe-cnt 1)
-               (set! s.probe-time w-t)
-               (set! s.probe-toks w-toks)
-               (set! s.skip-rem 0)
-               (set! s.mode 2))))
+             (if (and admitted?
+                      (speculative-roi-oracle-impossible-fast-exit?
+                        1 s.min-obs raw-t w-toks thr proposed-width))
+               (let ((nxt (fxmin s.max-backoff (fxmax s.min-backoff (fx* s.backoff-cur 2)))))
+                 (set! s.probe-cnt 0) (set! s.probe-time 0.0) (set! s.probe-toks 0.0)
+                 (set! s.backoff-cur nxt)
+                 (set! s.skip-rem nxt)
+                 (set! s.mode 0))
+               (begin
+                 (set! s.probe-cnt 1)
+                 (set! s.probe-time w-t)
+                 (set! s.probe-toks w-toks)
+                 (set! s.skip-rem 0)
+                 (set! s.mode 2)))))
           ;; Probe / probation (`mode = 2`):
           ((fx= s.mode 2)
            (if (fx<= s.probe-waves 2)

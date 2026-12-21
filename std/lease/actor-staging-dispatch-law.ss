@@ -20,7 +20,12 @@
   actor-staging-copy-inner-stripes
   actor-staging-slot-ranges-disjoint?
   actor-staging-qsbr-safe?
-  actor-continuation-overlap-admissible?)
+  actor-continuation-overlap-admissible?
+  actor-staging-decouple-evict?
+  actor-staging-3tensor-fanout
+  staging-ring-hit-admissible?
+  staging-ring-write-slot-safe?
+  staging-ring-extra-wired-bytes)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -84,3 +89,45 @@
   (and (> t-io 0)
        (> t-gpu 0)
        (< (max t-io t-gpu) (+ t-io t-gpu))))
+
+;; Pure Lean-bound single-miss (`miss-cnt >= 1`) async `MADV_DONTNEED` decoupling predicate
+;; (`ShannonMtpHorizonAndStagingRingLaw.lean` `SMH-1c`):
+;; offloads serialized `MADV_DONTNEED` onto the single-writer VM-map Actor even for
+;; single-cold-expert decode layers (`miss-cnt = 1`), preserving `CE-8` & `ΔSwapouts = 0`.
+(def (actor-staging-decouple-evict?
+       (evict-cold? : :boolean)
+       (miss-cnt : :fixnum)
+       (has-evict-actor? : :boolean)) => :boolean
+  (and evict-cold? (fx>= miss-cnt 1) has-evict-actor?))
+
+;; Pure Lean-bound 3-tensor disjoint-slice `(gate, up, down)` N:M Actor fan-out (`SMH-1c`):
+;; flattens `miss-cnt` cold experts into `3 * miss-cnt` data-race-free tasks (`t / 3 -> slot`,
+;; `t % 3 -> Metal buffer`), unlocking 3-core parallel staging on `miss-cnt = 1` while keeping
+;; `fanout <= 1` whenever `copy-evict? = #t` (`CE-8`).
+(def (actor-staging-3tensor-fanout
+       (miss-cnt : :fixnum)
+       (host-procs : :fixnum)
+       (inner-stripes : :fixnum := 1)
+       (copy-evict? : :boolean := #f)) => :fixnum
+  (actor-staging-worker-fanout
+    (fx* 3 (fxmax 0 miss-cnt))
+    host-procs inner-stripes copy-evict?))
+
+;; Pure Lean-bound zero-extra-RAM Tier-2 staging ring L2 hit & 3-domain QSBR WAR guards (`SMH-1d`).
+(def (staging-ring-hit-admissible?
+       (slot-layer : :fixnum) (slot-eid : :fixnum)
+       (req-layer : :fixnum)  (req-eid : :fixnum)) => :boolean
+  (and (fx>= req-layer 0)
+       (fx>= req-eid 0)
+       (fx= slot-layer req-layer)
+       (fx= slot-eid req-eid)))
+
+(def (staging-ring-write-slot-safe?
+       (pinned-in-call? : :boolean)
+       (slot-gpu-ep : :fixnum)
+       (completed-gpu-ep : :fixnum)) => :boolean
+  (and (not pinned-in-call?)
+       (fx<= slot-gpu-ep completed-gpu-ep)))
+
+(def (staging-ring-extra-wired-bytes (ring-cap : :fixnum) (stage-cap : :fixnum)) => :fixnum
+  (fxmax 0 (fx- ring-cap stage-cap)))

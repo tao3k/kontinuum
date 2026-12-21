@@ -439,7 +439,7 @@
         `((aux-drafter-kind  ,+feature-opt-prio-derived+ native-blk40-mtp)
           (mtp-min-avail-mib ,+feature-opt-prio-derived+ ,eff-mtp-min)
           (mtp-slice-mmap    ,+feature-opt-prio-force+   #t)
-          (mtp-rollout-cap   ,+feature-opt-prio-derived+ 2))
+          (mtp-rollout-cap   ,+feature-opt-prio-derived+ 3))
         `((mtp-slice-isolated-mmap
             ,(lambda (p)
                (let ((mm (:- (feature-module-plan-option p 'mtp-min-avail-mib shared-mtp-min) :fixnum)))

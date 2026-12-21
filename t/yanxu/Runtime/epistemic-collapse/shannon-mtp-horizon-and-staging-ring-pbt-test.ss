@@ -1,0 +1,108 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yanxu PBT for `SMH-1`:
+;;;   Shannon Adaptive MTP Horizon, Split-Ind Over-RAM ROI Policy Selection,
+;;;   3-Tensor Disjoint-Slice N:M Actor Fan-out (`cnt >= 1` Async Evict Decoupling),
+;;;   and Zero-Extra-RAM Cross-Layer Tier-2 Pre-Wired Staging Ring L2 Victim Cache.
+;;;
+;;; Grounded 1-to-1 in:
+;;;   - `dev/proofs/lean/ShannonEntropyBpat/ShannonMtpHorizonAndStagingRingLaw.lean`
+;;;   - `dev/proofs/quint/shannon-entropy-bpat/shannon_mtp_horizon_and_staging_ring_spec.qnt`
+;;;   - `dev/proofs/attacks/shannon-mtp-horizon-and-staging-ring-attack.json`
+
+(import :std/test
+        :tao3k/kontinuum/std/lease/actor-staging-dispatch-law
+        :tao3k/kontinuum/runtime/epistemic-collapse/speculative-roi-gate)
+
+(export shannon-mtp-horizon-and-staging-ring-pbt-test)
+
+(def shannon-mtp-horizon-and-staging-ring-pbt-test
+  (test-suite "SMH-1 Shannon Adaptive MTP Horizon & Disjoint-Tensor Tier-2 Staging Ring"
+
+    (test-case "SMH-1a: Right-censored survival bounds and adaptive Renewal-Reward MTP horizon"
+      ;; Censored survival invariant across all (dr, n-acc)
+      (do ((dr 1 (+ dr 1))) ((> dr 6))
+        (do ((n-acc 1 (+ n-acc 1))) ((> n-acc (+ dr 1)))
+          (let ((p (mtp-censored-passed dr n-acc))
+                (t (mtp-censored-tested dr n-acc)))
+            (check (and (>= p 0) (<= p t) (<= t dr) (>= t 1)) => #t))))
+      ;; Low-entropy code/JSON expands past mainstream fixed W=1 (B=2) to B=4
+      (check (shannon-mtp-adaptive-verify-width 8000 2800 4 3) => 4)
+      ;; Medium-entropy code expands to B=3
+      (check (shannon-mtp-adaptive-verify-width 6500 2800 4 3) => 3)
+      ;; Neutral prior starts conservatively at B=2
+      (check (shannon-mtp-adaptive-verify-width 5000 4000 4 3) => 2)
+      ;; High-entropy prose contracts strictly to B=1 (refutes blind fixed W=3!)
+      (check (shannon-mtp-adaptive-verify-width 2500 4000 4 3) => 1)
+      (check (shannon-mtp-adaptive-verify-width 1800 4900 8 3) => 1)
+      ;; Zero-entropy forced structural span expands to full min(hw-cap, 1 + max-rollout)
+      (check (shannon-mtp-adaptive-verify-width 10000 2800 8 7) => 8)
+      (check (shannon-mtp-adaptive-verify-width 10000 2800 4 7) => 4)
+      ;; Boundedness across arbitrary parameter grid
+      (for-each
+        (lambda (p)
+          (for-each
+            (lambda (d)
+              (for-each
+                (lambda (hw)
+                  (let ((w (shannon-mtp-adaptive-verify-width p d hw 4)))
+                    (check (and (>= w 1) (<= w hw) (<= w 5)) => #t)
+                    (when (<= p d)
+                      (check w => 1))))
+                '(1 2 3 4 8)))
+            '(500 2000 3500 6000 10000)))
+        '(0 1500 3500 6500 8500 10000)))
+
+    (test-case "SMH-1b: Split-Ind Over-RAM selects smoothed OverramMtp policy over 64-wave FastExit"
+      (check (overram-mtp-roi-policy-kind #t #t #t #t) => 1)
+      (check (overram-mtp-roi-policy-kind #t #t #t #f) => 2)
+      (check (overram-mtp-roi-policy-kind #t #t #f #f) => 0)
+      (let ((g-split (make-speculative-roi-gate-from-policy (overram-mtp-roi-policy-for #t #t #t #t)))
+            (g-nospl (make-speculative-roi-gate-from-policy (overram-mtp-roi-policy-for #t #t #t #f))))
+        (check (speculative-roi-gate-min-obs g-split) => 4)
+        (check (speculative-roi-gate-min-backoff g-split) => 16)
+        (check (speculative-roi-gate-min-obs g-nospl) => 2)
+        (check (speculative-roi-gate-min-backoff g-nospl) => 64)
+        ;; Two mild misses (`1.15x` base) must NOT lock out Split-Ind Over-RAM MTP!
+        (speculative-roi-gate-observe! g-split #t 1 1500.0 113500.0 0.0 100000.0 #f #t 2)
+        (speculative-roi-gate-observe! g-split #t 1 1500.0 113500.0 0.0 100000.0 #f #t 2)
+        (check (speculative-roi-gate-in-cooldown? g-split) => #f)
+        ;; SMH-1e: 3-wave aggregate Renewal-Reward canary survives 1 bimodal miss when aggregate wins!
+        (check (speculative-roi-gate-probe-waves g-split) => 3)
+        (speculative-roi-gate-arm-canary! g-split)
+        (speculative-roi-gate-observe! g-split #t 1 1500.0 118500.0 0.0 100000.0 #f #t 2) ;; wave 1 miss (120ms / 1 tok)
+        (speculative-roi-gate-observe! g-split #t 2 1500.0 118500.0 0.0 100000.0 #f #t 2) ;; wave 2 hit  (120ms / 2 tok)
+        (speculative-roi-gate-observe! g-split #t 2 1500.0 118500.0 0.0 100000.0 #f #t 2) ;; wave 3 hit  (360ms / 5 tok = 72ms <= 102ms!)
+        (check (speculative-roi-gate-in-cooldown? g-split) => #f)
+        ;; Yet 1-wave Shannon oracle-impossible canary (`raw-t > 2 * thr`) STILL exits immediately!
+        (speculative-roi-gate-arm-canary! g-split)
+        (speculative-roi-gate-observe! g-split #t 1 1500.0 260000.0 0.0 100000.0 #f #t 2)
+        (check (speculative-roi-gate-in-cooldown? g-split) => #t)))
+
+    (test-case "SMH-1c: Single cold expert (miss-cnt=1) decouples MADV_DONTNEED and fans out 3-way"
+      (check (actor-staging-decouple-evict? #t 1 #t) => #t)
+      (check (actor-staging-decouple-evict? #t 0 #t) => #f)
+      (check (actor-staging-decouple-evict? #t 1 #f) => #f)
+      ;; Single cold expert with async evict actor -> 3 disjoint (gate, up, down) Actor tasks
+      (check (actor-staging-3tensor-fanout 1 12 1 #f) => 3)
+      (check (actor-staging-3tensor-fanout 2 12 1 #f) => 6)
+      (check (actor-staging-3tensor-fanout 8 12 1 #f) => 12)
+      ;; CE-8 guard: synchronous MADV_DONTNEED strictly serializes to <= 1 worker
+      (check (actor-staging-3tensor-fanout 1 12 1 #t) => 1)
+      (check (actor-staging-3tensor-fanout 8 12 1 #t) => 1)
+      ;; Zero misses -> 0 workers
+      (check (actor-staging-3tensor-fanout 0 12 1 #f) => 0))
+
+    (test-case "SMH-1d: Zero-extra-RAM Tier-2 staging ring hit & 3-domain QSBR WAR safety"
+      (check (staging-ring-extra-wired-bytes 48 48) => 0)
+      (check (staging-ring-hit-admissible? 5 42 5 42) => #t)
+      (check (staging-ring-hit-admissible? 5 42 6 42) => #f)
+      (check (staging-ring-hit-admissible? -1 -1 -1 -1) => #f)
+      ;; WAR safety: unpinned AND slot-gpu-ep <= completed-ep
+      (check (staging-ring-write-slot-safe? #f 9 9) => #t)
+      (check (staging-ring-write-slot-safe? #f 5 9) => #t)
+      ;; Reject in-flight GPU slot or same-wave pinned slot
+      (check (staging-ring-write-slot-safe? #f 10 9) => #f)
+      (check (staging-ring-write-slot-safe? #t 5 9) => #f))))

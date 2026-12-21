@@ -32,8 +32,11 @@
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/wavefront/exact-lmhead-pruner
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
-                 pre-wired-expert-slab-driver-cert-kind)
+                 pre-wired-expert-slab-driver-cert-kind
+                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-split-ind-batch-ready?)
         "../../canonical-quotient-verifier.ss"
         "../../speculative-roi-gate.ss"
         "types.ss"
@@ -71,6 +74,7 @@
   jacobi-mtp-roi-admit-policy?
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
+  jacobi-device-mtp-adaptive-width
   jacobi-device-mtp-in-cooldown?
   jacobi-device-mtp-sync-overram-infeasible!
   jacobi-device-direct-b1-pruner-admitted?
@@ -160,9 +164,14 @@
    (escape-force-tok      : :fixnum)
    (escape-count          : :fixnum)
    (escape-ood-exhausted? : :boolean)
-   ;; Unified POO-parameterized zero-regret online MTP Break-Even ROI Gate:
-   (b1-cal?          : :boolean)
-   (mtp-roi-gate     : speculative-roi-gate))
+   ;; Unified POO-parameterized zero-regret online MTP Break-Even ROI Gate
+   ;; + SMH-1a unbiased right-censored geometric survival & marginal-cost estimators:
+   (b1-cal?            : :boolean)
+   (mtp-roi-gate       : speculative-roi-gate)
+   (mtp-passed-ewma    : :flonum)
+   (mtp-tested-ewma    : :flonum)
+   (mtp-delta-num-ewma : :flonum)
+   (mtp-delta-den-ewma : :flonum))
   transparent: #t
   final: #t)
 
@@ -177,6 +186,11 @@
   (let* ((has-moe? (and prog (%prog-has-moe? prog)))
          (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
          (has-ple? (and prog (gpu-prog-has-ple? prog) #t))
+         (pdrv     (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+         (over-m?  (and (pre-wired-expert-slab-driver? pdrv)
+                        (not (pre-wired-expert-slab-driver-inram-strided? pdrv))))
+         (spl-b?   (and (pre-wired-expert-slab-driver? pdrv)
+                        (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)))
          (cbuf     (if (and prog has-moe?) (gpu-prog-alloc-raw-buf! prog 516 0) -1))
          (planner  (create-jacobi-lookahead-planner
                      init-budget max-j
@@ -192,9 +206,8 @@
       (make-s32vector 8 -1) 0 -1
       baseline-us 0 0 0 0 0 0 #f quotient-opt 0 0 #f '() '() '() '() -1 14.0 3.0 0 -1 0 #f
       #f (make-speculative-roi-gate-from-policy
-           (if (and has-moe? has-rec?)
-             OverramFastExitSpeculativeRoiPolicy.
-             MtpSpeculativeRoiPolicy.)))))
+           (overram-mtp-roi-policy-for has-moe? has-rec? over-m? spl-b?))
+      0.0 0.0 0.0 0.0)))
 
 ;; Pure Causal-Cone Zero-Drop MoE Certification predicate (Lean Theorem 40 + `[RED-NEG 41]`):
 ;; Given tree `parents` (`s32vector`, root `-1`, `parent[b] < b`) and per-row expert drop counts
@@ -480,6 +493,13 @@
        (residency-improved? : :boolean)
        (peer-skip-rem : :fixnum)) => :void
   (using (d drv :- jacobi-device-driver)
+    ;; `SMH-1e`: Reset per-turn right-censored survival & marginal-cost estimators so
+    ;; a low-entropy code turn (`B = 4`) NEVER leaks wide speculation into a subsequent
+    ;; long-context high-entropy prose turn (`4K+80`); each turn starts safely at `B = 2`.
+    (set! d.mtp-passed-ewma 0.0)
+    (set! d.mtp-tested-ewma 0.0)
+    (set! d.mtp-delta-num-ewma 0.0)
+    (set! d.mtp-delta-den-ewma 0.0)
     (speculative-roi-gate-begin-turn-with-peer! d.mtp-roi-gate over-ram? residency-improved? peer-skip-rem))
   (void))
 
@@ -519,8 +539,48 @@
                                  (proposed-width : :fixnum := 4)) => :void
   (using (d drv :- jacobi-device-driver)
     (speculative-roi-gate-observe!
-      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal? proposed-width))
+      d.mtp-roi-gate #t n-acc draft-us verify-us 0.0 d.base-b1-us cold-tape? d.b1-cal? proposed-width)
+    ;; `SMH-1a`: Unbiased right-censored geometric survival & marginal-cost EWMA update.
+    (when (and (fx> proposed-width 1) (fx> n-acc 0))
+      (let* ((dr     (fx- proposed-width 1))
+             (passed (exact->inexact (mtp-censored-passed dr n-acc)))
+             (tested (exact->inexact (mtp-censored-tested dr n-acc))))
+        (if (fl<= d.mtp-tested-ewma 0.0)
+          (begin
+            (set! d.mtp-passed-ewma passed)
+            (set! d.mtp-tested-ewma tested))
+          (begin
+            (set! d.mtp-passed-ewma (fl+ (fl* 0.75 d.mtp-passed-ewma) (fl* 0.25 passed)))
+            (set! d.mtp-tested-ewma (fl+ (fl* 0.75 d.mtp-tested-ewma) (fl* 0.25 tested)))))
+        (when (and (not cold-tape?) d.b1-cal? (fl> d.base-b1-us 1.0))
+          (let* ((wave-us (fl+ (flmax 0.0 draft-us) (flmax 0.0 verify-us)))
+                 (marg-us (flmax 0.0 (fl/ (fl- wave-us d.base-b1-us) (exact->inexact dr))))
+                 (clamped (flmin marg-us (fl* 2.0 d.base-b1-us))))
+            (if (fl<= d.mtp-delta-den-ewma 0.0)
+              (begin
+                (set! d.mtp-delta-num-ewma clamped)
+                (set! d.mtp-delta-den-ewma d.base-b1-us))
+              (begin
+                (set! d.mtp-delta-num-ewma (fl+ (fl* 0.75 d.mtp-delta-num-ewma) (fl* 0.25 clamped)))
+                (set! d.mtp-delta-den-ewma (fl+ (fl* 0.75 d.mtp-delta-den-ewma) (fl* 0.25 d.base-b1-us))))))))))
   (void))
+
+;; `SMH-1a`: Online Shannon Renewal-Reward adaptive MTP verification width (`2 .. min(hw-cap, 1 + max-rollout)`).
+;; SpeculativeRoiGate governs `B = 1` cooldown/canary; this scales `B = 2 -> 3 -> 4` strictly when
+;; live empirical survival `p-bp` beats live marginal verification cost `delta-bp`.
+(def (jacobi-device-mtp-adaptive-width
+       (drv : jacobi-device-driver)
+       (hw-cap : :fixnum)
+       (max-rollout : :fixnum := 3)) => :fixnum
+  (using (d drv :- jacobi-device-driver)
+    (let* ((p-bp     (if (fl> d.mtp-tested-ewma 0.5)
+                       (fxmax 0 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-passed-ewma d.mtp-tested-ewma))))))
+                       5000))
+           (delta-bp (if (fl> d.mtp-delta-den-ewma 1.0)
+                       (fxmax 500 (fxmin 10000 (inexact->exact (round (fl* 10000.0 (fl/ d.mtp-delta-num-ewma d.mtp-delta-den-ewma))))))
+                       4000))
+           (w-opt    (shannon-mtp-adaptive-verify-width p-bp delta-bp hw-cap max-rollout)))
+      (fxmin (fxmax 1 hw-cap) (fxmax (fxmin 2 hw-cap) w-opt)))))
 
 (def (jacobi-device-mtp-in-cooldown? (drv : jacobi-device-driver)) => :boolean
   (using (d drv :- jacobi-device-driver)
@@ -604,6 +664,10 @@
     (set! d.escape-count 0)
     (set! d.escape-ood-exhausted? #f)
     (set! d.b1-cal? #f)
+    (set! d.mtp-passed-ewma 0.0)
+    (set! d.mtp-tested-ewma 0.0)
+    (set! d.mtp-delta-num-ewma 0.0)
+    (set! d.mtp-delta-den-ewma 0.0)
     (speculative-roi-gate-reset! d.mtp-roi-gate))
   (void))
 
