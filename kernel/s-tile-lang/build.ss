@@ -31,6 +31,7 @@
         "dispatch-mop"
         "dispatch-mop-ssm"
         "superwave-ssm"
+        "superwave-mla-moe"
         "types"
         "objects"
         "interface")))

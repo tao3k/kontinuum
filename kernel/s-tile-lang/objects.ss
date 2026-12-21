@@ -28,6 +28,7 @@
         "dispatch-mop.ss"
         "dispatch-mop-ssm.ss"
         "superwave-ssm.ss"
+        "superwave-mla-moe.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -52,6 +53,7 @@
   (import: "dispatch-mop.ss")
   (import: "dispatch-mop-ssm.ss")
   (import: "superwave-ssm.ss")
+  (import: "superwave-mla-moe.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -201,6 +203,12 @@
   .emit-fused-norm-rope:     emit-fused-splitqg-norm-rope-ast
   .emit-gdn-chunk-wy:        emit-npu-gdn-chunk-wy-superwave-ast
   .benchmark-gdn-chunk-wy:   benchmark-cst-gdn-chunk-wy-vs-unfused
+  .emit-mla-absorbed-score:  emit-mla-absorbed-score-ast
+  .emit-moe-router-topk:     emit-moe-router-topk-0ulp-ast
+  .emit-mla-absorbed-npu:    emit-npu-mla-absorbed-superwave-ast
+  .benchmark-mla-absorbed:   benchmark-cst-mla-absorbed-vs-unfused
+  .emit-moe-grouped-npu:     emit-npu-moe-grouped-cube-superwave-ast
+  .benchmark-moe-grouped:    benchmark-cst-moe-grouped-vs-unfused
   .compile-super-wave-layer: compile-super-wave-layer
   .benchmark-layer:          benchmark-layer-vs-baseline
   .audit-npu-cst:
