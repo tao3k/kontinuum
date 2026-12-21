@@ -55,7 +55,7 @@
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 model-session-encode-text model-session-decode-tokens->string model-session-eos-ids
+                 model-session-encode-text model-session-decode-tokens->string model-session-last-prompt-ids model-session-eos-ids
                  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
@@ -510,45 +510,73 @@
                  (agrm! (.@ jl pb-attach-grammar!))
                  (sgov! (.@ jl dflash-set-governor!))
                  (egov  ((.@ jl pb-entropy-gov) ws))
-                 (acc   (make-s32vector 64 0)))
+                 (acc   (make-s32vector 64 0))
+                 (inited? #f))
              (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn (warm-continue? #f) (on-extra-tok!-opt #f))
-               (sgov! df egov)
-               (att! ws df)
-               (agrm! ws #f #f #f)
-               ;; Sync DFlash to the freshly prefilled forced-key prefix before speculative open-span waves!
                (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
-                 (rb! df p0)
-                 (sync! df))
-               (unless warm-continue?
-                 (beg! ws))
-               (let lp ((cur cur-tok) (em 0) (wvs 0))
-                 (if (or (fx>= em max-n) (stop?-fn))
-                   (begin
-                     (fls! ws)
-                     (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                     wvs)
-                   (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
-                     (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
-                       (if (or (fx<= n-acc 0) (fx> nanf 0))
-                         (begin
-                           (fls! ws)
-                           (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                           (fx+ wvs 1))
-                         (begin
-                           (let feed ((i 0))
-                             (when (fx< i n-acc)
-                               (if (stop?-fn)
-                                 (when (procedure? on-extra-tok!-opt)
-                                   (on-extra-tok!-opt (s32vector-ref acc i)))
-                                 (on-tok! (s32vector-ref acc i)))
-                               (feed (fx+ i 1))))
-                           (flush-wave!)
-                           (if (stop?-fn)
-                             (begin
-                               (fls! ws)
-                               (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                               (fx+ wvs 1))
-                             (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1)))))))))))))))
+                 (cond
+                   ;; `SG-8c`: Eager prompt-entry grounding BEFORE Stage B overwrites `tap_mh_f16`!
+                   ;; Run `beg! ws` FIRST (resets ROI gate & clears stale turn state), THEN seed
+                   ;; prompt corpus + refresh FR-spec + `rb! df` + `sync! df` so DFlash prompt KV
+                   ;; is NEVER wiped right before Field 1!
+                   ((eq? cur-tok 'init-prompt!)
+                    (set! inited? #t)
+                    ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
+                    ((.@ jl pb-set-post-close-ban-toks!) ws '())
+                    ((.@ jl pb-set-eos-exclude-toks!) ws (model-session-eos-ids rt))
+                    ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                    ((.@ jl pb-attach-streaming-ast!) ws #f)
+                    (agrm! ws #f #f #f)
+                    (sgov! df egov)
+                    (att! ws df)
+                    (beg! ws)
+                    (let ((pids (model-session-last-prompt-ids rt)))
+                      (when (pair? pids)
+                        ((.@ jl pb-seed-tokens-async!) ws pids)
+                        ((.@ jl dflash-refresh-frspec!) df pids)))
+                    (rb! df p0)
+                    (sync! df)
+                    0)
+                   ;; `SG-8c`: Eager per-pass incremental grounding (`gap <= last-tap-rows` -> 0 rebases!).
+                   ((eq? cur-tok 'sync-kv!)
+                    (sync! df)
+                    0)
+                   (else
+                    (sgov! df egov)
+                    (att! ws df)
+                    (agrm! ws #f #f #f)
+                    (unless (or warm-continue? inited?)
+                      (beg! ws))
+                    (rb! df p0)
+                    (sync! df)
+                    (let lp ((cur cur-tok) (em 0) (wvs 0))
+                      (if (or (fx>= em max-n) (stop?-fn))
+                        (begin
+                          (fls! ws)
+                          (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                          wvs)
+                        (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
+                          (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+                            (if (or (fx<= n-acc 0) (fx> nanf 0))
+                              (begin
+                                (fls! ws)
+                                (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                                (fx+ wvs 1))
+                              (begin
+                                (let feed ((i 0))
+                                  (when (fx< i n-acc)
+                                    (if (stop?-fn)
+                                      (when (procedure? on-extra-tok!-opt)
+                                        (on-extra-tok!-opt (s32vector-ref acc i)))
+                                      (on-tok! (s32vector-ref acc i)))
+                                    (feed (fx+ i 1))))
+                                (flush-wave!)
+                                (if (stop?-fn)
+                                  (begin
+                                    (fls! ws)
+                                    (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                                    (fx+ wvs 1))
+                                  (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1))))))))))))))))))
 
 ;; matching `full-rt-rpc.ss`'s telemetry contract.
 (def (full-rt-wave-session-run-stream!
@@ -622,17 +650,21 @@
          (ast-d ((.@ sir create-streaming-ast-drafter)))
          (ast-obs! (.@ sir streaming-ast-observe-token!))
          (kv-obs!  (.@ sir kv-observe-turn!))
+         (kv-plen  (.@ sir kv-shared-prefix-len))
          (kv-snap  (and rt-opt (pair? hist-ids) ((.@ sir kv-lookup-for-prompt) hist-ids)))
          (ans-out  (open-output-string))
          (ans-chars 0)
          (finish-kv-observe!
            (lambda ()
              (when (and rt-opt (pair? hist-ids) (not (broken-fn)) (fx>= ans-chars 8))
-               (let-values (((ok? pkey _snap) (kv-obs! hist-ids (get-output-string ans-out) #f)))
-                 (when ok?
-                   (let ((ep (current-error-port)))
-                     (display (string-append "[kv-synth] synthesized soft-shadow POO grammar key=" (if (string? pkey) pkey "?") "\n") ep)
-                     (force-output ep)))))))
+               (let ((dec-fn (lambda (ts)
+                               (with-catch (lambda (_e) "")
+                                 (lambda () (:- (model-session-decode-tokens->string rt-opt ts) :string))))))
+                 (let-values (((ok? pkey _snap) (kv-obs! hist-ids (get-output-string ans-out) #f #f dec-fn)))
+                   (when ok?
+                     (let ((ep (current-error-port)))
+                       (display (string-append "[kv-synth] synthesized soft-shadow POO grammar key=" (if (string? pkey) pkey "?") "\n") ep)
+                       (force-output ep))))))))
          (_reg-pe0 (when cgov (%ensure-causal-policy-envelope-registered!)))
          (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))

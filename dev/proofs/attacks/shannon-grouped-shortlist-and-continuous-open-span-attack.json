@@ -1,0 +1,44 @@
+{
+  "catalog": "shannon-grouped-shortlist-and-continuous-open-span-attack",
+  "version": "sg-8.v1",
+  "lean_module": "dev/proofs/lean/ShannonEntropyBpat/ShannonGroupedShortlistAndContinuousOpenSpanLaw.lean",
+  "quint_spec": "dev/proofs/quint/shannon-entropy-bpat/shannon_grouped_shortlist_and_continuous_open_span_spec.qnt",
+  "attacks": [
+    {
+      "id": "SG8-ATK-1",
+      "name": "artificial-b16-cap-doubles-inram-waves",
+      "description": "Reject clamping an In-RAM Grouped-GEMM backend (gg_cap=64, lean_cap=64) to 16 on 18-token forced keys; capability-derived cap must stay >= 18 so single-pass Grouped-GEMM executes in 1 wave.",
+      "expected": "grouped_cap >= 18 and grouped_cap <= lean_cap"
+    },
+    {
+      "id": "SG8-ATK-2",
+      "name": "overram-exceeds-coalesced-cap",
+      "description": "Reject exceeding coal_cap on an Over-RAM backend (inram_strided=#f), preventing staging overflow.",
+      "expected": "overram_cap <= coal_cap"
+    },
+    {
+      "id": "SG8-ATK-3",
+      "name": "recurrent-or-single-field-multi-field-wave",
+      "description": "Reject multi-field grouped shortlist waves on recurrent GDN models or F=1 single-field waves or U>15 shortlist overflow.",
+      "expected": "multi_field_admissible == #f"
+    },
+    {
+      "id": "SG8-ATK-4",
+      "name": "deferred-dflash-sync-prompt-kv-wipe",
+      "description": "Detect when deferred sync leaves gap > last_tap_rows and prove eager per-pass sync keeps gap <= last_tap_rows (zero prompt rebase).",
+      "expected": "eager_sync_needed == #t and deferred_gap_exceeds_tap == #f"
+    },
+    {
+      "id": "SG8-ATK-5",
+      "name": "suffix-present-value-promoted-to-const",
+      "description": "Reject promoting a Turn-1/Turn-2 equal value to soft-shadow const when it appeared in either variable turn suffix (e.g. stratum=inram_strided varying to elastic_vmm on Turn 3).",
+      "expected": "prefix_invariant_admissible == #f"
+    },
+    {
+      "id": "SG8-ATK-6",
+      "name": "hard-forcing-inferred-const-or-bypass",
+      "description": "Reject hard-forcing (hard-r1=#t) any inferred prefix-invariant const or soft-shadow DFlash bypass.",
+      "expected": "prefix_invariant_admissible == #f and bypass_admissible == #f"
+    }
+  ]
+}

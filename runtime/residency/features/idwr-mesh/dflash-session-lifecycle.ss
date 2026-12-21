@@ -195,7 +195,12 @@
                      (lambda ()
                        (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
                          pdrv tenc '(1 2 4 6 8) '(64 256)))
-                     (lambda () (graph-tape-clear-shortlist! tenc))))))
+                     (lambda () (graph-tape-clear-shortlist! tenc))))
+                 ;; `SG-8e`: CPU-only zero-cold-spike prewarm of structured `dfa-collapse`
+                 ;; `v-sh = 64` shortlist 1-CB tapes (`lm-off = B - 1` & `lm-off = 0`).
+                 (when ir?
+                   ((.@ (.@ FullRtWorkerFeatures. idwr-nodecode-collapse) prewarm-shortlist-tapes!)
+                    prog tenc vsz))))
              (concurrent-table-set! +full-rt-dflash-cache+ prog df)
              (when ws-opt ((.@ jl pb-attach-dflash!) ws-opt df))
              df)

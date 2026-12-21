@@ -29,9 +29,9 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        (only-in :std/encoding/json read-json)
+        (only-in :std/encoding/json read-json write-json)
         (only-in :std/encoding/json/util json->alist)
-        (only-in :std/list/walist WAList?)
+        (only-in :std/list/walist WAList? walist)
         (only-in :clan/poo/object .def .o .@ .ref .slot? object? .mix)
         (only-in :gerbil-parser/src/runtime/identity sha256-text)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
@@ -55,6 +55,14 @@
   spec-multi-field-rewind-pos
   open-span-retained-prefix-len
   open-span-rewind-target-pos
+  ;; Pure Lean-bound `SG-8` Grouped-Shortlist, Continuous Open-Span & Prefix-Invariant KV Laws
+  grouped-shortlist-fused-batch-cap
+  grouped-shortlist-field-regime-cap
+  multi-field-grouped-wave-admissible?
+  open-span-dflash-continuity-sync-needed?
+  open-span-opening-quote-retained?
+  kv-synth-prefix-invariant-field-admissible?
+  soft-shadow-bypass-dflash-admissible?
   ;; Open-Recursion POO Typed Structured IR Prototypes
   StructuredIrGrammarPrototype.
   JsonObjectIrPrototype.
@@ -68,6 +76,7 @@
   ;; Adaptive Repeated-Content / KV-Cache Self-Synthesizing Grammar Prototype (`SG-5`)
   AdaptiveKvGrammarSynthesizer.
   adaptive-kv-extract-json-object-snippet
+  adaptive-kv-shared-prefix-len
   adaptive-kv-prompt-prefix-key
   adaptive-kv-grammar-observe-and-synthesize!
   adaptive-kv-grammar-observe-turn!
@@ -159,6 +168,86 @@
   (fxmin pos-after
          (fx+ pos-before (fx+ 1 (fx+ body-toks (fx+ close-toks retained-match))))))
 
+;; `SG-8a` (`groupedShortlistFusedBatchCap`): capability-derived fused forced-prefix +
+;; shortlist batch cap (In-RAM Grouped-GEMM up to `min(gg-cap, lean-cap)`, Over-RAM `<= coal-cap`).
+(def (grouped-shortlist-fused-batch-cap
+       (inram-strided? : :boolean)
+       (gg-batch-cap : :fixnum)
+       (lean-batch-cap : :fixnum)
+       (coal-batch-cap : :fixnum)) => :fixnum
+  (let ((eff-coal (fxmax 1 coal-batch-cap)))
+    (if (and inram-strided? (fx> gg-batch-cap coal-batch-cap))
+      (fxmin gg-batch-cap (fxmin lean-batch-cap (fxmax eff-coal gg-batch-cap)))
+      (fxmin lean-batch-cap eff-coal))))
+
+;; `SG-8a` Two-Regime Field-Amortized Cap: keeps `F < min-gg-fields` (`F <= 2`) strictly in
+;; `coal-ind` (`<= 16`), unlocking Grouped-GEMM 1-CB (`<= 64`) when `F >= min-gg-fields` (`F >= 3`).
+(def (grouped-shortlist-field-regime-cap
+       (inram-strided? : :boolean)
+       (field-cnt : :fixnum)
+       (min-gg-fields : :fixnum)
+       (gg-batch-cap : :fixnum)
+       (lean-batch-cap : :fixnum)
+       (coal-batch-cap : :fixnum)) => :fixnum
+  (if (fx>= field-cnt min-gg-fields)
+    (grouped-shortlist-fused-batch-cap inram-strided? gg-batch-cap lean-batch-cap coal-batch-cap)
+    (fxmin lean-batch-cap (fxmax 1 coal-batch-cap))))
+
+;; `SG-8b` (`multiFieldGroupedWaveAdmissible`): non-recurrent multi-field grouped shortlist wave.
+(def (multi-field-grouped-wave-admissible?
+       (is-recurrent? : :boolean)
+       (batch-n : :fixnum)
+       (field-cnt : :fixnum)
+       (max-batch : :fixnum)
+       (u-cnt : :fixnum)
+       (sl-max-u : :fixnum)) => :boolean
+  (and (not is-recurrent?)
+       (fx>= field-cnt 2)
+       (fx>= batch-n 2)
+       (fx<= batch-n max-batch)
+       (fx>= u-cnt 2)
+       (fx<= u-cnt sl-max-u)))
+
+;; `SG-8c` (`openSpanDflashContinuitySyncNeeded`): eager per-pass sync keeps `gap <= last-tap-rows`.
+(def (open-span-dflash-continuity-sync-needed?
+       (has-df? : :boolean)
+       (kv-pos : :fixnum)
+       (df-abs-end : :fixnum)
+       (last-tap-rows : :fixnum)) => :boolean
+  (and has-df?
+       (fx> kv-pos df-abs-end)
+       (fx<= (fx- kv-pos df-abs-end) last-tap-rows)))
+
+;; `SG-8c` (`openSpanOpeningQuoteRetained`): Stage C1 opening quote matched in verified tail.
+(def (open-span-opening-quote-retained?
+       (extra-len : :fixnum)
+       (chain-len : :fixnum)
+       (open-q-len : :fixnum)
+       (matched-len : :fixnum)) => :boolean
+  (and (fx> extra-len 0)
+       (fx> open-q-len 0)
+       (fx= matched-len (fx+ chain-len open-q-len))))
+
+;; `SG-8d` (`kvSynthPrefixInvariantFieldAdmissible`): empirical prefix-invariant scalar `const`
+;; strictly in soft-shadow (`hard-r1? = #f`) when absent from both variable turn suffixes.
+(def (kv-synth-prefix-invariant-field-admissible?
+       (val-eq-t1-t2? : :boolean)
+       (is-scalar? : :boolean)
+       (in-suffix-t1? : :boolean)
+       (in-suffix-t2? : :boolean)
+       (hard-r1? : :boolean)) => :boolean
+  (and val-eq-t1-t2? is-scalar? (not in-suffix-t1?) (not in-suffix-t2?) (not hard-r1?)))
+
+;; `SG-8e` (`softShadowBypassDflashAdmissible`): direct GPU verify of deterministic soft-shadow chain.
+(def (soft-shadow-bypass-dflash-admissible?
+       (has-soft-gram? : :boolean)
+       (hard-r1? : :boolean)
+       (branch-nodes : :fixnum)
+       (min-bypass-nodes : :fixnum)) => :boolean
+  (and has-soft-gram?
+       (not hard-r1?)
+       (fx>= branch-nodes (fxmax 2 min-bypass-nodes))))
+
 ;; ============================================================================
 ;; 2. Open-Recursion POO Typed Structured IR Prototypes (ZERO `cond` Switches!)
 ;; ============================================================================
@@ -228,12 +317,14 @@
 ;; ============================================================================
 
 (def +adaptive-kv-prompt-grammars+ (make-atomic-box (make-concurrent-table 64 equal? equal?-hash)))
+(def +adaptive-kv-turn1-samples+   (make-atomic-box (make-concurrent-table 64 equal? equal?-hash)))
 (def +adaptive-kv-max-entries+     64)
 (def *adaptive-kv-synth-count*     (make-atomic-fxbox 0))
 (def *adaptive-kv-lookup-count*    (make-atomic-fxbox 0))
 (def *adaptive-kv-hit-count*       (make-atomic-fxbox 0))
 
 (def (%kv-bank-tbl) (atomic-box-ref +adaptive-kv-prompt-grammars+))
+(def (%kv-t1-tbl)   (atomic-box-ref +adaptive-kv-turn1-samples+))
 
 (def (%short-digest (s : :string)) => :string
   (let* ((raw (sha256-text s))
@@ -334,12 +425,17 @@
                                 (display (%json-val-type-tag (cdr p)) out)
                                 (lp (cdr xs) #f)))))))))))))))))
 
+;; Shared KV-prefix length (`min(16, max(4, 2/3 * len))`) used consistently for
+;; both `adaptive-kv-prompt-prefix-key` and variable suffix extraction (`SG-8d`).
+(def (adaptive-kv-shared-prefix-len (prompt-ids : :list)) => :fixnum
+  (let ((n (length prompt-ids)))
+    (fxmin n (fxmax 4 (fxmin 16 (fxquotient (fx* n 2) 3))))))
+
 ;; Stable KV-prefix fingerprint over leading shared prompt tokens (`min(16, 2/3 * len)`),
 ;; so repeated agent/KV-cached requests sharing the same system/instruction prefix
 ;; resolve to the same O(1) adaptive grammar slot while differing only in variable suffix.
 (def (adaptive-kv-prompt-prefix-key (prompt-ids : :list)) => :string
-  (let* ((n    (length prompt-ids))
-         (take (fxmin n (fxmax 4 (fxmin 16 (fxquotient (fx* n 2) 3)))))
+  (let* ((take (adaptive-kv-shared-prefix-len prompt-ids))
          (out  (open-output-string)))
     (let lp ((xs prompt-ids) (i 0))
       (when (and (pair? xs) (fx< i take))
@@ -347,6 +443,76 @@
         (display (car xs) out)
         (lp (cdr xs) (fx+ i 1))))
     (%short-digest (get-output-string out))))
+
+(def (%kv-str-downcase (s : :string)) => :string
+  (let* ((n (string-length s)) (out (make-string n)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i n) out)
+      (string-set! out i (char-downcase (string-ref s i))))))
+
+(def (%kv-str-contains-ci? (hay-lc : :string) (needle : :string)) => :boolean
+  (let* ((nd (%kv-str-downcase needle))
+         (hn (string-length hay-lc))
+         (nn (string-length nd)))
+    (if (or (fx<= nn 0) (fx> nn hn))
+      #f
+      (let lp ((i 0))
+        (cond
+          ((fx> (fx+ i nn) hn) #f)
+          ((let chk ((j 0))
+             (or (fx>= j nn)
+                 (and (char=? (string-ref hay-lc (fx+ i j)) (string-ref nd j))
+                      (chk (fx+ j 1)))))
+           #t)
+          (else (lp (fx+ i 1))))))))
+
+(def (%kv-scalar->needle v) => :string
+  (cond
+    ((string? v)    v)
+    ((number? v)    (number->string v))
+    ((boolean? v)   (if v "true" "false"))
+    ((eq? v #!void) "null")
+    (else           "")))
+
+(def (%kv-json-val->open-schema v)
+  (cond
+    ((or (WAList? v) (hash-table? v))
+     (let* ((al   (if (WAList? v) (:- (json->alist v) :list) (hash->list v)))
+            (keys (map car al))
+            (prps (walist (map (lambda (p) (cons (car p) (%kv-json-val->open-schema (cdr p)))) al))))
+       (walist (list (cons "type" "object") (cons "properties" prps) (cons "required" keys)))))
+    ((boolean? v) (walist (list (cons "type" "boolean"))))
+    ((number? v)  (walist (list (cons "type" "integer"))))
+    ((string? v)  (walist (list (cons "type" "string"))))
+    (else         (walist (list (cons "type" "null"))))))
+
+;; Build a soft-shadow JSON Schema projecting empirically prefix-invariant scalar fields
+;; (`val_t1 == val_t2`, absent from both variable turn suffixes -> `I(V_f; S_t | P_shared) == 0`)
+;; to `"const"` while keeping suffix-dependent or varying fields open (`SG-8d`, `0-ULP` soft-shadow!).
+(def (%kv-build-prefix-invariant-schema-json (al1 : :list) (al2 : :list)
+                                             (sfx1-lc : :string) (sfx2-lc : :string)) => :string
+  (let* ((keys (map car al2))
+         (props
+           (walist
+             (map (lambda (p2)
+                    (let* ((k    (:- (car p2) :string))
+                           (v2   (cdr p2))
+                           (p1   (assoc k al1))
+                           (v1   (if p1 (cdr p1) #f))
+                           (sc?  (or (string? v2) (number? v2) (boolean? v2)))
+                           (eqv? (and p1 sc? (equal? v1 v2)))
+                           (ndl  (if eqv? (%kv-scalar->needle v2) ""))
+                           (in1? (and eqv? (fx> (string-length ndl) 0) (%kv-str-contains-ci? sfx1-lc ndl)))
+                           (in2? (and eqv? (fx> (string-length ndl) 0) (%kv-str-contains-ci? sfx2-lc ndl))))
+                      (cons k
+                            (if (kv-synth-prefix-invariant-field-admissible? eqv? sc? in1? in2? #f)
+                              (walist (list (cons "const" v2)))
+                              (%kv-json-val->open-schema v2)))))
+                  al2))))
+    (:- (write-json 'string
+          (walist (list (cons "type" "object")
+                        (cons "properties" props)
+                        (cons "required" keys))))
+        :string)))
 
 ;; Observe a repeated JSON/structured output or KV-cached response template:
 ;;   1. Records format observation frequency under `format-key`.
@@ -382,26 +548,89 @@
             (let ((snap (and ok? (pin-turn-grammar-snapshot gid 0 reg))))
               (values (grammar-turn-snapshot? snap) gid snap))))))))
 
-;; End-of-turn adaptive observer for unschema'd KV-cached requests (`SG-5`).
-;; Returns `(values synthesized? prompt-key snapshot-opt)`.
+(def (%list-lcp-len (a : :list) (b : :list)) => :fixnum
+  (let lp ((xs a) (ys b) (n 0 :- :fixnum)) => :fixnum
+    (if (and (pair? xs) (pair? ys) (fx= (:- (car xs) :fixnum) (:- (car ys) :fixnum)))
+      (lp (cdr xs) (cdr ys) (fx+ n 1))
+      n)))
+
+(def (%list-drop-n (xs : :list) (k : :fixnum)) => :list
+  (:- (let lp ((cur xs) (i k))
+        (if (or (fx<= i 0) (null? cur)) cur (lp (cdr cur) (fx- i 1))))
+      :list))
+
+;; End-of-turn adaptive observer for unschema'd KV-cached requests (`SG-5` + `SG-8d`).
+;; Computes exact `lcp(p1, p2)` between Turn 1 & Turn 2 prompt tokens when `decode-toks-opt`
+;; is supplied so ONLY genuinely varying suffix tokens (`I(V_f; S_t | P_shared) > 0`) block
+;; soft-shadow `const` projection. Returns `(values synthesized? prompt-key snapshot-opt)`.
 (def (adaptive-kv-grammar-observe-turn!
        (prompt-ids : :list)
        (emitted-text : :string)
        (explicit-schema? : :boolean := #f)
+       (suffix-text-opt #f)
+       (decode-toks-opt #f)
        reg: (reg : grammar-catalog-registry := default-grammar-catalog-registry))
   (if (or explicit-schema? (null? prompt-ids))
     (values #f #f #f)
     (let-values (((clean-json shape-sig) (adaptive-kv-extract-json-object-snippet emitted-text)))
       (if (not (and (string? clean-json) (string? shape-sig)))
         (values #f #f #f)
-        (let* ((pkey (adaptive-kv-prompt-prefix-key prompt-ids))
-               (fkey (string-append pkey ":" shape-sig)))
+        (let* ((pkey   (adaptive-kv-prompt-prefix-key prompt-ids))
+               (fkey   (string-append pkey ":" shape-sig))
+               (sfx-lc (if (string? suffix-text-opt) (%kv-str-downcase suffix-text-opt) ""))
+               (cur-al (with-catch (lambda (_e) #f)
+                         (lambda ()
+                           (let ((v (read-json (open-input-string clean-json))))
+                             (cond ((WAList? v) (:- (json->alist v) :list))
+                                   ((hash-table? v) (hash->list v))
+                                   (else #f))))))
+               (t1-tbl (%kv-t1-tbl))
+               (t1-rec (concurrent-table-ref t1-tbl fkey #f)))
+          (when (and (not t1-rec) (list? cur-al))
+            (when (fx>= (concurrent-table-size t1-tbl) +adaptive-kv-max-entries+)
+              (set! t1-tbl (make-concurrent-table 64 equal? equal?-hash))
+              (atomic-box-set! +adaptive-kv-turn1-samples+ t1-tbl))
+            (concurrent-table-set! t1-tbl fkey (vector cur-al sfx-lc prompt-ids)))
           (let-values (((ok? _gid snap)
-                        (adaptive-kv-grammar-observe-and-synthesize!
-                          fkey clean-json
-                          promote-hard?: #f
-                          explicit-schema?: #f
-                          reg: reg)))
+                        (if (and (vector? t1-rec) (list? cur-al)
+                                 (or (procedure? decode-toks-opt)
+                                     (and (string? suffix-text-opt) (fx> (string-length sfx-lc) 0))))
+                          (let* ((gid (string->symbol (string-append "kv_synth_" (%short-digest fkey))))
+                                 (hit (pin-turn-grammar-snapshot gid 0 reg)))
+                            (if (grammar-turn-snapshot? hit)
+                              (values #t gid hit)
+                              (let ((seen (record-grammar-format-observation! fkey reg)))
+                                (if (not (kv-synth-grammar-admissible? #f seen 64 96))
+                                  (values #f gid #f)
+                                  (let-values (((eff-s1 eff-s2)
+                                                (if (and (procedure? decode-toks-opt)
+                                                         (fx>= (vector-length t1-rec) 3)
+                                                         (list? (vector-ref t1-rec 2)))
+                                                  (let* ((p1  (:- (vector-ref t1-rec 2) :list))
+                                                         (lcp (%list-lcp-len p1 prompt-ids))
+                                                         (t1s (%list-drop-n p1 lcp))
+                                                         (t2s (%list-drop-n prompt-ids lcp)))
+                                                    (values
+                                                      (if (pair? t1s) (%kv-str-downcase (:- (decode-toks-opt t1s) :string)) "")
+                                                      (if (pair? t2s) (%kv-str-downcase (:- (decode-toks-opt t2s) :string)) "")))
+                                                  (values (:- (vector-ref t1-rec 1) :string) sfx-lc))))
+                                    (let ((sjson (%kv-build-prefix-invariant-schema-json
+                                                   (:- (vector-ref t1-rec 0) :list) cur-al
+                                                   eff-s1 eff-s2)))
+                                      (let-values (((cok? _r _e)
+                                                    (compile-json-schema-r1-grammar!
+                                                      gid sjson
+                                                      mode: 'object
+                                                      promote-hard?: #f
+                                                      source-layer: 'evolution
+                                                      reg: reg)))
+                                        (let ((sn (and cok? (pin-turn-grammar-snapshot gid 0 reg))))
+                                          (values (grammar-turn-snapshot? sn) gid sn)))))))))
+                          (adaptive-kv-grammar-observe-and-synthesize!
+                            fkey clean-json
+                            promote-hard?: #f
+                            explicit-schema?: #f
+                            reg: reg))))
             (when (and ok? (grammar-turn-snapshot? snap))
               (let ((tbl (%kv-bank-tbl)))
                 (unless (concurrent-table-ref tbl pkey #f)
@@ -433,6 +662,7 @@
 
 (def (reset-adaptive-kv-grammar-bank!) => :void
   (atomic-box-set! +adaptive-kv-prompt-grammars+ (make-concurrent-table 64 equal? equal?-hash))
+  (atomic-box-set! +adaptive-kv-turn1-samples+ (make-concurrent-table 64 equal? equal?-hash))
   (atomic-fxbox-set! *adaptive-kv-synth-count* 0 (memory-order release))
   (atomic-fxbox-set! *adaptive-kv-lookup-count* 0 (memory-order release))
   (atomic-fxbox-set! *adaptive-kv-hit-count* 0 (memory-order release))
@@ -443,13 +673,15 @@
   implementation-name: 'roi-gated-gerbil-parser-self-synthesizing-grammar-prototype
   zero-ulp-exact?:     #t
   extract-json-shape:      adaptive-kv-extract-json-object-snippet
+  shared-prefix-len:       adaptive-kv-shared-prefix-len
   prompt-prefix-key:       adaptive-kv-prompt-prefix-key
   observe-and-synthesize!: adaptive-kv-grammar-observe-and-synthesize!
   observe-turn!:           adaptive-kv-grammar-observe-turn!
   lookup-for-prompt:       adaptive-kv-grammar-lookup-for-prompt
   stats:                   adaptive-kv-grammar-stats
   reset-bank!:             reset-adaptive-kv-grammar-bank!
-  roi-admissible?:         kv-synth-grammar-admissible?)
+  roi-admissible?:         kv-synth-grammar-admissible?
+  prefix-invariant-admissible?: kv-synth-prefix-invariant-field-admissible?)
 
 ;; ============================================================================
 ;; 4. Lightweight POO Core Typed Structured IR Feature Exports & Contract (`SG-7`)
@@ -472,6 +704,7 @@
       (extend-pack-registry := structured-ir-registry-extend)
       (adaptive-kv-synthesizer := AdaptiveKvGrammarSynthesizer.)
       (kv-observe-turn! := adaptive-kv-grammar-observe-turn!)
+      (kv-shared-prefix-len := adaptive-kv-shared-prefix-len)
       (kv-lookup-for-prompt := adaptive-kv-grammar-lookup-for-prompt)
       (kv-stats := adaptive-kv-grammar-stats)
       (kv-reset-bank! := reset-adaptive-kv-grammar-bank!)
@@ -496,6 +729,13 @@
       (spec-multi-field-rewind-pos := spec-multi-field-rewind-pos)
       (open-span-retained-prefix-len := open-span-retained-prefix-len)
       (open-span-rewind-target-pos := open-span-rewind-target-pos)
+      (grouped-shortlist-fused-batch-cap := grouped-shortlist-fused-batch-cap)
+      (grouped-shortlist-field-regime-cap := grouped-shortlist-field-regime-cap)
+      (multi-field-grouped-wave-admissible? := multi-field-grouped-wave-admissible?)
+      (open-span-dflash-continuity-sync-needed? := open-span-dflash-continuity-sync-needed?)
+      (open-span-opening-quote-retained? := open-span-opening-quote-retained?)
+      (kv-synth-prefix-invariant-field-admissible? := kv-synth-prefix-invariant-field-admissible?)
+      (soft-shadow-bypass-dflash-admissible? := soft-shadow-bypass-dflash-admissible?)
       (create-streaming-ast-drafter := create-streaming-ast-drafter)
       (streaming-ast-observe-token! := streaming-ast-drafter-observe-token!)
       (streaming-ast-admissible? := streaming-ast-draft-admissible?)

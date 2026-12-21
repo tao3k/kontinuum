@@ -61,7 +61,7 @@
                  model-session-last-prompt-ids
                  model-session-decode-token->utf8!
                  model-session-eos-ids)
-        (only-in "dfa-collapse.ss" slot-dfa-run-stream!)
+        (only-in "dfa-collapse.ss" slot-dfa-run-stream! slot-dfa-prewarm-shortlist-tapes!)
         "strategy-codec.ss")
 
 (export
@@ -72,6 +72,7 @@
   slot-collapse-parse-hole-template
   slot-collapse-score-options-locked!
   slot-collapse-run-stream!
+  slot-dfa-prewarm-shortlist-tapes!
   slot-collapse-depth-exit-stats
   slot-collapse-fault-count
   reset-slot-collapse-fault-count!)

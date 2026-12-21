@@ -46,6 +46,7 @@
   lr-structural-oracle-stage
   lr-structural-oracle-fork
   lr-structural-oracle-advance-lexeme!
+  lr-structural-oracle-probe-soft-forced-span!
   lr-structural-oracle-probe-strict-closed-set!
   lr-structural-oracle-pass0-seeds
   lr-structural-oracle-last-step-us
@@ -465,6 +466,27 @@
             (atomic-fxbox-set! o.last-step-us-af dt (memory-order release)) (%lrs-rec! 8 dt))
           (when (fx> take 0) (%lrs-rec! 2 take))
           take)))))
+
+(def (lr-structural-oracle-probe-soft-forced-span! (self : lr-structural-oracle)
+                                                   (out-s32 : :s32vector)
+                                                   (cap : :fixnum)) => :fixnum
+  ;; `SG-5` + `SG-8d/e`: Soft-shadow speculative forced-chain probe (`0-ULP` GPU-verified,
+  ;; NEVER hard-forced without target verification!). Preserves the `'r1-hard-certified`
+  ;; firewall on `%lso-probe-forced!` while unlocking zero-draft-cost speculative skeletons
+  ;; on `'r1-soft-shadow` KV-synthesized grammars.
+  (using (o self :- lr-structural-oracle)
+    (if (or (not (lr-checkpoint? o.checkpoint)) (fx<= cap 0))
+      0
+      (let* ((v0  (if (fx= (string-length o.pending-text) 0)
+                    (%lso-compute-forced-vec o (lr-checkpoint-state o.checkpoint)) '#s32()))
+             (vec (if (fx> (s32vector-length v0) 0) v0
+                      (let-values (((rems cl?) (%lso-pending-matching-literals o)))
+                        (let ((lcp (if (and cl? (pair? rems)) (%string-lcp-list rems) "")))
+                          (if (fx> (string-length lcp) 0)
+                            (%list->s32vector (verify-bpe-roundtrip-forced-chain lcp o.bpe-codec)) '#s32())))))
+             (take (fxmin (fxmin cap (s32vector-length out-s32)) (s32vector-length vec))))
+        (do ((i 0 (fx+ i 1))) ((fx>= i take)) (s32vector-set! out-s32 i (s32vector-ref vec i)))
+        take))))
 
 (def (lr-structural-oracle-probe-strict-closed-set! (self : lr-structural-oracle)
                                                     (out-s32 : :s32vector)
