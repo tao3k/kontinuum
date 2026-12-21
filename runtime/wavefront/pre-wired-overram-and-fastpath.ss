@@ -255,6 +255,7 @@
       (values 0 0 0 (fxmax 0 B) #f 0)
       (let* ((e2s-len (s32vector-length e2s-s32))
              (admit   (make-u8vector E 0))
+             (zcmass  (make-f32vector E 0.0))
              (cmass   (make-f32vector E 0.0))
              (sp-used 0)
              (zw 0) (cd 0) (rp 0) (re 1) (any-ren? #f))
@@ -286,6 +287,13 @@
                       (set! hsum (fl+ hsum w))))))
               (when (and (fl> tot 0.0)
                          (overram-prefill-bulk-row-has-deficit? hcnt k-min hsum tot floor-q16))
+                ;; `SMH-3b`: Zero-coverage bulk rows (`hcnt == 0`, infinite distortion!)
+                ;; register their Top-1 cold expert into `zcmass` for strict priority admission
+                ;; inside `ccap <= stage-cap` before partial-coverage deficit rows (`hcnt >= 1`).
+                (when (and (fx= hcnt 0) (fx>= t1-e 0)
+                           (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
+                           (fx= (u8vector-ref admit t1-e) 0))
+                  (f32vector-set! zcmass t1-e (fl+ (f32vector-ref zcmass t1-e) t1-w)))
                 (do ((k 0 (fx+ k 1))) ((fx>= k K))
                   (let ((e (u32vector-ref ids-u32 (fx+ base k)))
                         (w (f32vector-ref ws-f32 (fx+ base k))))
@@ -297,7 +305,19 @@
                            (or (fx>= t1-e e2s-len) (fx< (s32vector-ref e2s-s32 t1-e) 0))
                            (fx= (u8vector-ref admit t1-e) 0))
                   (f32vector-set! cmass t1-e (fl+ (f32vector-ref cmass t1-e) (fl* 2.0 t1-w))))))))
-        ;; 3. Greedily admit top `(ccap - sp-used)` cold experts by descending mass (`nw = 1` bound!).
+        ;; 2.5. `SMH-3b` Zero-Coverage Infinite-Distortion Priority Admission inside `ccap <= stage-cap`.
+        (let zlp ()
+          (when (fx< sp-used ccap)
+            (let ((be -1) (bw 0.0))
+              (do ((e 0 (fx+ e 1))) ((fx>= e E))
+                (when (fx= (u8vector-ref admit e) 0)
+                  (let ((m (f32vector-ref zcmass e)))
+                    (when (fl> m bw) (set! bw m) (set! be e)))))
+              (when (fx>= be 0)
+                (u8vector-set! admit be 1)
+                (set! sp-used (fx+ sp-used 1))
+                (zlp)))))
+        ;; 3. Greedily admit remaining `(ccap - sp-used)` partial-deficit cold experts (`nw = 1` bound!).
         (let ((rem (fxmax 0 (fx- ccap sp-used))))
           (let glp ((picked 0))
             (when (fx< picked rem)

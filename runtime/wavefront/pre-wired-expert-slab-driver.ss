@@ -31,7 +31,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?
-                 wavefront-fisher-layer-caps)
+                 wavefront-fisher-layer-caps
+                 overram-fused-spine-compact-admissible?)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/information-certificate coerce-information-certificate cert-moe-corouting-alpha-q16 cert-residency-mass-floor-q16)
         "gguf-mmap-store.ss" "device-program.ss" "graph-dispatch-encoder.ss" "epistemic-collapse-moe-fastpath.ss" "pre-wired-transient-staging.ss" "pre-wired-split-moe-ops.ss" "pre-wired-grouped-gemm-dispatch.ss" "pre-wired-inram-strided.ss" "pre-wired-overram-and-fastpath.ss" "layer-residency-pipeline.ss"
         (only-in "expert-slab-hot-reload.ss" expert-slab-ind-table expert-slab-ind-table? expert-slab-ind-table-coal-st)
@@ -46,7 +47,7 @@
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
   pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-handoff-ops pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -349,17 +350,28 @@
          (pf?    (split-ind-subrange-is-prefill? fused? wave-lm? lm? B (:- (.@ WaveExecutionGovernorSpec. prefill-corouted-max-batch) :fixnum)))
          (cnts   (make-s32vector E 0))
          (pstr-u32 (%align-up (fxmax 64 (fx+ tot-p 16)) 64)))
-    (let-values (((zw cd rp re ren? pfp)
-                  (cond
-                    ((ect-moe-fpv-compact-eligible? fused? (pre-wired-expert-slab-driver-cert-alpha-q16 drv) B cap E sc sp-row)
-                     (ect-moe-fpv-prefix-compact! pool li B K E ids-u32 ws-f32 sc sp-row))
-                    (fused?
-                     (nd9-dispatch-tight-moe-batch-prune! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
-                       liveh cap sc fused? pf? sp-row (current-nd3-spine-mask) (graph-tape-encoder-moe-verify-count enc)))
-                    (else
-                     (let* ((fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E))
-                            (k-min  (if pf? (bounded-kl-effective-k-min K fl-eff) (ect-moe-shannon-k-min K fl-eff))))
-                       (let ((foc (pre-wired-expert-slab-driver-fp-overram drv)))
+    (let* ((foc    (pre-wired-expert-slab-driver-fp-overram drv))
+           (fl-eff (expert-slab-b1-safe-floor-q16 (pre-wired-expert-slab-driver-cert-kind drv) (pre-wired-expert-slab-driver-res-mass-floor-q16 drv) cap E)))
+      (let-values (((zw cd rp re ren? pfp)
+                    (cond
+                      ;; `SMH-3a`: Over-RAM fused forced-prefix + spine-at-tail (`sp-row == B - 1`, `B >= 2`)
+                      ;; routes directly into `nw = 1` Shannon demand-only compaction (`100%` exact spine `sp-row`),
+                      ;; eliminating multi-micro-wave cold-copy cliffs on `STRUCT-JSON` shortlist hops & short prompts.
+                      ((and (pre-wired-fastpath-overram-ctx? foc)
+                            (overram-fused-spine-compact-admissible?
+                              (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx))
+                              fused? B sp-row fl-eff sc (pre-wired-transient-staging-evict-cold-mmap? stg)))
+                       (pre-wired-overram-prefill-compact!
+                         (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32
+                         (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector)
+                         liveh sc fl-eff sp-row (pre-wired-transient-staging-evict-cold-mmap? stg)))
+                      ((ect-moe-fpv-compact-eligible? fused? (pre-wired-expert-slab-driver-cert-alpha-q16 drv) B cap E sc sp-row)
+                       (ect-moe-fpv-prefix-compact! pool li B K E ids-u32 ws-f32 sc sp-row))
+                      (fused?
+                       (nd9-dispatch-tight-moe-batch-prune! pool li B K E ids-u32 ws-f32 (pre-wired-expert-slab-driver-cert-alpha-q16 drv)
+                         liveh cap sc fused? pf? sp-row (current-nd3-spine-mask) (graph-tape-encoder-moe-verify-count enc)))
+                      (else
+                       (let ((k-min (if pf? (bounded-kl-effective-k-min K fl-eff) (ect-moe-shannon-k-min K fl-eff))))
                          (cond
                            ((and (pre-wired-fastpath-overram-ctx? foc) (pre-wired-fastpath-overram-ctx-over-ram? (:- foc pre-wired-fastpath-overram-ctx)) pf? (fx>= B 4))
                             (pre-wired-overram-prefill-compact! (:- foc pre-wired-fastpath-overram-ctx) B K E ids-u32 ws-f32 (:- (vector-ref (pre-wired-pool-state-e2s-vec pool) li) :s32vector) liveh sc fl-eff (if pf? (fx- B 1) 0) (pre-wired-transient-staging-evict-cold-mmap? stg)))
@@ -398,11 +410,11 @@
                                               (ect-moe-decode-wave-freeride-recover!
                                                 B K E orig-ids orig-ws ids-u32 ws-f32 e2s)))
                                   (values z0 rcd rrp rre rren? rcd))
-                                (values z0 c0 p0 e0 r0 c0)))))))))))
-      (%hr-record-stats! drv zw cd rp re pfp)
-      (when ren?
-        (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
-        (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv) (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1))))
+                                (values z0 c0 p0 e0 r0 c0))))))))))
+        (%hr-record-stats! drv zw cd rp re pfp)
+        (when ren?
+          (gpu-prog-write-f32! prog (pre-wired-slab-layer-b-top-w lay) 0 ws-f32 tot-p)
+          (set! (pre-wired-expert-slab-driver-hr-renorm-writes drv) (fx+ (pre-wired-expert-slab-driver-hr-renorm-writes drv) 1)))))
     (do ((i 0 (fx+ i 1))) ((fx>= i tot-p))
       (let ((eid (u32vector-ref ids-u32 i)))
         (when (and (fx>= eid 0) (fx< eid E))
@@ -918,6 +930,15 @@
 (def (pre-wired-expert-slab-driver-split-ind-sb-misses drv) => :fixnum
   (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
     (pre-wired-split-ind-sb-misses (pre-wired-expert-slab-driver-split-up drv))
+    0))
+(def (pre-wired-expert-slab-driver-handoff-ops drv) => :fixnum
+  (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
+    (let ((stg (pre-wired-expert-slab-driver-staging drv)))
+      (if (pre-wired-transient-staging? stg)
+        (let ((s (:- stg pre-wired-transient-staging)))
+          (fx+ (pre-wired-transient-staging-handoff-fills s)
+               (pre-wired-transient-staging-handoff-swaps s)))
+        0))
     0))
 (def (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv enc
                                                             (widths : :list) (pos-list : :list)) => :fixnum

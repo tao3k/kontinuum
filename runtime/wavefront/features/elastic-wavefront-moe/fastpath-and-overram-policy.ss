@@ -38,6 +38,8 @@
   wavefront-over-ram-prefill-cold-cap
   wavefront-over-ram-prefill-batch-cold-cap
   wavefront-over-ram-prefill-compact-safe?
+  overram-fused-spine-compact-admissible?
+  overram-zero-cov-priority-alloc
   wavefront-over-ram-ssd-read-mib
   wavefront-over-ram-ssd-wall-ms)
 
@@ -297,6 +299,45 @@
        spine-exact?
        evict-cold-mmap?))
 
+;; Pure Lean-bound Over-RAM Fused Spine-At-Tail `nw = 1` Compaction Admission (`SMH-3a`,
+;; `OverramFusedSpineCollapseAndHandoffRoiLaw.lean`):
+;; Admits `pre-wired-overram-prefill-compact!` on pure Over-RAM fused forced-prefix +
+;; spine decision hops (`sp-row == batch - 1`, `batch >= 2`) such as `STRUCT-JSON`
+;; shortlist hops and short fused prompts, strictly leaving In-RAM (`over-ram? = #f`),
+;; `zero-ulp-exact` (`floor-q16 >= 65536`), and fused verify-suffix waves (`sp-row < batch - 1`)
+;; completely untouched.
+(def (overram-fused-spine-compact-admissible?
+       (over-ram? : :boolean)
+       (fused? : :boolean)
+       (batch : :fixnum)
+       (sp-row : :fixnum)
+       (floor-q16 : :fixnum)
+       (stage-cap : :fixnum)
+       (evict-cold-mmap? : :boolean)) => :boolean
+  (and over-ram?
+       fused?
+       (fx>= batch 2)
+       (fx= sp-row (fx- batch 1))
+       (fx>= floor-q16 39322)
+       (fx< floor-q16 65536)
+       (fx> stage-cap 0)
+       evict-cold-mmap?))
+
+;; Pure Lean-bound Shannon Infinite-Distortion-First Zero-Coverage Priority Budget (`SMH-3b`):
+;; Allocates remaining `cold-cap - sp-used` single-micro-wave slots to zero-coverage bulk rows
+;; (`kn == 0`) strictly before partial-coverage deficit rows (`kn >= 1`).
+;; Returns `(values zc-admit def-admit)`.
+(def (overram-zero-cov-priority-alloc
+       (cold-cap : :fixnum)
+       (sp-used : :fixnum)
+       (zc-need : :fixnum)
+       (def-need : :fixnum))
+  (let* ((rem0   (fxmax 0 (fx- (fxmax 0 cold-cap) (fxmax 0 sp-used))))
+         (zc-adm (fxmin rem0 (fxmax 0 zc-need)))
+         (rem1   (fxmax 0 (fx- rem0 zc-adm)))
+         (df-adm (fxmin rem1 (fxmax 0 def-need))))
+    (values zc-adm df-adm)))
+
 ;; Roofline SSD read volume (MiB) across `n-layers` for `cold-per-layer` experts of `slice-kib` KiB.
 (def (wavefront-over-ram-ssd-read-mib
        (n-layers : :fixnum) (cold-per-layer : :fixnum) (slice-kib : :fixnum)) => :fixnum
@@ -365,5 +406,7 @@
   over-ram-prefill-cold-cap:       wavefront-over-ram-prefill-cold-cap
   over-ram-prefill-batch-cold-cap: wavefront-over-ram-prefill-batch-cold-cap
   over-ram-prefill-compact-safe?:  wavefront-over-ram-prefill-compact-safe?
+  fused-spine-compact-admissible?: overram-fused-spine-compact-admissible?
+  zero-cov-priority-alloc:         overram-zero-cov-priority-alloc
   over-ram-ssd-read-mib:           wavefront-over-ram-ssd-read-mib
   over-ram-ssd-wall-ms:            wavefront-over-ram-ssd-wall-ms)

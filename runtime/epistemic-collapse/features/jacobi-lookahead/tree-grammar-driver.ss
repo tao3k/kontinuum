@@ -35,6 +35,7 @@
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits
                  pre-wired-expert-slab-driver-split-ind-batch-sb-compiles
+                 pre-wired-expert-slab-driver-handoff-ops
                  pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-staging)
@@ -160,19 +161,22 @@
          (fx> n-exp 0)
          (fx>= (fx* (fxmax 0 hot0) 100) (fx* n-exp 30)))))
 
-;; Pure Lean-bound Over-RAM 1-CB cold-compile ROI filter
-;; (`overram_split_ind_1cb_cold_compile_zero_roi_poison`):
-;; A one-time cold PSO/tape compile on a `split-ind-batch-1cb` hit (0 fallback!) is
-;; exempt from poisoning the ROI gate; recurring Over-RAM multi-chunk fallbacks
-;; (`split-ind-batch-1cb-hit? = #f`) remain charged so oracle-impossibility still guards them.
+;; Pure Lean-bound Over-RAM 1-CB cold-compile & one-time prefill-handoff ROI filter
+;; (`overram_split_ind_1cb_cold_compile_zero_roi_poison`, `SMH-3c`):
+;; A one-time cold PSO/tape compile on a `split-ind-batch-1cb` hit (0 fallback!) OR a
+;; one-time synchronous `prefill-handoff` SSD I/O wave (`handoff-io? = #t`) is exempt
+;; from poisoning the ROI gate; recurring Over-RAM multi-chunk fallbacks
+;; (`handoff-io? = #f ∧ split-ind-batch-1cb-hit? = #f`) remain strictly charged.
 (def (overram-wave-roi-cold?
        (cold-tape? : :boolean)
        (has-moe? : :boolean)
        (has-rec? : :boolean)
-       (split-ind-batch-1cb-hit? : :boolean)) => :boolean
-  (and cold-tape?
-       (or (not (and has-moe? has-rec?))
-           split-ind-batch-1cb-hit?)))
+       (split-ind-batch-1cb-hit? : :boolean)
+       (handoff-io? : :boolean := #f)) => :boolean
+  (or handoff-io?
+      (and cold-tape?
+           (or (not (and has-moe? has-rec?))
+               split-ind-batch-1cb-hit?))))
 
 ;; ============================================================================
 ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
@@ -1351,6 +1355,9 @@
                             (ir-s?  (and (pre-wired-expert-slab-driver? pdrv-s)
                                          (pre-wired-expert-slab-driver-inram-strided? pdrv-s)
                                          #t))
+                            (ho0-b1 (if (pre-wired-expert-slab-driver? pdrv-s)
+                                      (pre-wired-expert-slab-driver-handoff-ops pdrv-s)
+                                      0))
                             (crk    (if (pre-wired-expert-slab-driver? pdrv-s)
                                       (case (pre-wired-expert-slab-driver-cert-kind pdrv-s)
                                         ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
@@ -1381,11 +1388,13 @@
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
-                         (let* ((cold? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
-                                (w-us  (b1-isolated-wave-us t-b1-0 t-b1-1))
-                                (cal-m (dflash-b1-t1-calibration-mode
-                                         cold? sl-cap? df-sl? s.sl-t1-calibrated?
-                                         (entropy-tree-governor-t1-obs-count s.entropy-gov))))
+                         (let* ((ho-io? (and (pre-wired-expert-slab-driver? pdrv-s)
+                                             (fx> (pre-wired-expert-slab-driver-handoff-ops pdrv-s) ho0-b1)))
+                                (cold?  (or ho-io? (fx> (graph-tape-encoder-cache-misses tenc) tm0)))
+                                (w-us   (b1-isolated-wave-us t-b1-0 t-b1-1))
+                                (cal-m  (dflash-b1-t1-calibration-mode
+                                          cold? sl-cap? df-sl? s.sl-t1-calibrated?
+                                          (entropy-tree-governor-t1-obs-count s.entropy-gov))))
                            (when (and df-sl? (not (eq? cal-m 'skip)))
                              (set! s.sl-t1-calibrated? #t))
                            (unless df-sl?
@@ -1418,6 +1427,9 @@
                                        0))
                             (bsbc0   (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pdrv-r)
+                                       0))
+                            (ho0-sp  (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-handoff-ops pdrv-r)
                                        0))
                             (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
@@ -1465,10 +1477,13 @@
                                                    (fx> (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r) b1cb0)))
                                   (bsb-comp?  (and (pre-wired-expert-slab-driver? pdrv-r)
                                                    (fx> (pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pdrv-r) bsbc0)))
+                                  (ho-io?     (and (pre-wired-expert-slab-driver? pdrv-r)
+                                                   (fx> (pre-wired-expert-slab-driver-handoff-ops pdrv-r) ho0-sp)))
                                   ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), exempt genuine one-time
-                                  ;; `B >= 2` Split-Ind 1-CB or Mode-B cold PSO/sb-cache compiles (`Law OMR-1`);
-                                  ;; recurring multi-chunk fallbacks (`b1cb-hit? = #f ∧ bsb-comp? = #f`) stay charged!
-                                  (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? (or b1cb-hit? bsb-comp?))))
+                                  ;; `B >= 2` Split-Ind 1-CB / Mode-B compiles (`Law OMR-1`) AND one-time
+                                  ;; synchronous `prefill-handoff` SSD I/O (`SMH-3c`); recurring multi-chunk
+                                  ;; fallbacks (`ho-io? = #f ∧ b1cb-hit? = #f ∧ bsb-comp? = #f`) stay charged!
+                                  (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? (or b1cb-hit? bsb-comp?) ho-io?)))
                               (when (and slot (not (eq? draft-src 'mtp)) (fx>= n-acc 2)
                                          (not (jacobi-device-driver-last-wave-ncmp? d)))
                                 (jacobi-planner-sync-non-mtp-post! planner out-accepted n-acc pos0-v))
