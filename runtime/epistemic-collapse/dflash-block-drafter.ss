@@ -402,7 +402,7 @@
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch)))
+                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
                         ;; `dflash_unverified_block_no_emp_poisoning` + Single-Authority:

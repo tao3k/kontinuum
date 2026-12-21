@@ -37,9 +37,11 @@
   +q4gpu-wire-dtype+
   +q4gpu-tile-bytes+
   +q4gpu-auto-max-dense-bytes+
+  +q4gpu-moe-inram-max-pack-mib+
   (struct-out q4gpu-weight-arena)
   q4gpu-arena-estimate-bytes
   q4gpu-arena-admissible-dense?
+  q4gpu-arena-moe-inram-admissible?
   q4gpu-arena-create
   q4gpu-arena-free!
   q4gpu-arena-install-rewriter!
@@ -52,6 +54,7 @@
 (def +q4gpu-tile-bytes+ 1152)
 (def +f32-one-bits+     #x3F800000)
 (def +q4gpu-auto-max-dense-bytes+ (* 4608 1048576))
+(def +q4gpu-moe-inram-max-pack-mib+ 2048)
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
@@ -89,6 +92,35 @@
 (def (q4gpu-arena-admissible-dense? prog (max-bytes : :fixnum := +q4gpu-auto-max-dense-bytes+)) => :boolean
   (let ((tot (q4gpu-arena-estimate-bytes prog)))
     (and (> tot 0) (<= tot max-bytes))))
+
+;; Model-blind, Over-RAM-safe admission for `Q4GpuWeightArena.` on shared-dense `Q4_0`
+;; backbones of In-RAM Strided MoE models (`SC-6`, `InramMoeQ4GpuSplitkFrechetAndKmslSealSafety.lean`).
+;; Strictly rejects Over-RAM (`inram-strided? = #f`) so Over-RAM models incur 0 B extra!
+(def (q4gpu-arena-moe-inram-admissible?
+       (has-moe? : :boolean)
+       (inram-strided? : :boolean)
+       (arena-attached? : :boolean)
+       (allow-sync-pack? : :boolean)
+       (active-turns : :fixnum)
+       (avail-ram-mb : :fixnum)
+       (est-pack-mb : :fixnum)
+       (floor-ram-mb : :fixnum := 4096)
+       (swap-used-mb : :fixnum := 0)
+       (pressure-level : :fixnum := 0)
+       (max-idle-swap-mb : :fixnum := 12288)
+       (max-moe-pack-mb : :fixnum := +q4gpu-moe-inram-max-pack-mib+)) => :boolean
+  (let ((flr (fxmax 2048 (fxmin 8192 floor-ram-mb)))
+        (swm (fxmax 4096 (fxmin 16384 max-idle-swap-mb))))
+    (and has-moe?
+         inram-strided?
+         (not arena-attached?)
+         allow-sync-pack?
+         (fx= active-turns 0)
+         (fx> est-pack-mb 0)
+         (fx<= est-pack-mb max-moe-pack-mb)
+         (fx= pressure-level 0)
+         (fx>= avail-ram-mb (fx+ est-pack-mb flr))
+         (fx< swap-used-mb swm))))
 
 (defstruct q4gpu-weight-arena
   (prog
@@ -323,13 +355,13 @@
            (b34mma? (and reg? (not (eq? mode 'reg128-m1))))
            (nk64    (fxarithmetic-shift-right K 6))
            (gx64    (%cdiv N 64))
-           ;; Lean Theorems 32 & 35 + DW-1a/1b (`DyadicWideWaveAndSlcLifecycleSafety.lean`):
-           ;; Deterministic Split-K (`S = 4`, `>= 16` K-steps/split) checked against
+           ;; Lean Theorems 32 & 35 + DW-1a/1b + SC-7 (`InramMoeQ4GpuSplitkFrechetAndKmslSealSafety.lean`):
+           ;; Deterministic Split-K (`S = 4`, `nk64 >= 32` -> `>= 8` K-tiles/split) checked against
            ;; `dyadic-batch-class eff-b` guarantees 100% dyadic class uniformity and
            ;; strict `<= 1 MiB` scratch safety across `B in [3..16]`.
            (sk-min  (if b34mma? 3 5))
            (sk-s    (if (and reg? (fx>= eff-b sk-min) (fx<= eff-b 16)
-                             (fx<= N 4096) (fx<= gx64 48) (fx>= nk64 64)
+                             (fx<= N 4096) (fx<= gx64 48) (fx>= nk64 32)
                              (fx>= a.sk-buf 0) (fx>= a.p-sk-red 0))
                       4 0))
            (sk-pso  (cond ((fx= sk-s 0) -1)

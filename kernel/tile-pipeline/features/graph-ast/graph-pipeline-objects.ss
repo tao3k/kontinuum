@@ -226,6 +226,7 @@
     "mg_dflash_bidir_attn_sw_amx_f16_b"
     "mg_dflash_bidir_attn_sw_amx_sk_f16_b"
     "mg_dflash_bidir_attn_sw_sk_reduce_f16_b"
+    "mg_dflash_qk_rmsnorm_dual_b"
     "mg_gdn_recurrence_c16_b"
     "mg_hc_down_sb_tt"
     "mg_hc_down_inject_b_tt"
