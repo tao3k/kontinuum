@@ -63,7 +63,7 @@
   expert-slab-split-ind-try-submit!
   expert-slab-split-ind-try-submit-b1!
   expert-slab-split-ind-batch-ready?
-  expert-slab-split-ind-batch-1cb-hits
+  expert-slab-split-ind-batch-1cb-hits expert-slab-split-ind-batch-sb-compiles expert-slab-split-ind-sb-misses
   split-ind-mark-recur-saved-flag
   split-ind-full-1cb-batch-admissible?
   split-ind-suffix-slice-nd
@@ -90,7 +90,7 @@
    (miss-u32 : :u32vector) (zero-u32 : :u32vector)
    (tape-u8 : :u8vector) (tape-cap : :fixnum)
    (sb-cache : :t) (sb-cache-enc : :t) (sb-cache-rev : :fixnum)
-   (fast-1cb-hits : :fixnum) (batch-1cb-hits : :fixnum) (superblock-hits : :fixnum) (superblock-misses : :fixnum)
+   (fast-1cb-hits : :fixnum) (batch-1cb-hits : :fixnum) (batch-sb-compiles : :fixnum) (superblock-hits : :fixnum) (superblock-misses : :fixnum)
    (in-place-recoveries : :fixnum) (consec-clean : :fixnum)
    (roi-score : :fixnum) (cooldown-left : :fixnum) (last-miss-layer : :fixnum)
    (closed? : :boolean))
@@ -260,7 +260,7 @@
               gbufs ubufs dbufs wbufs seids mflag
               (make-u32vector 1 0) (make-u32vector 1 0)
               (make-u8vector (fx* 1024 +dev-disp-bytes+) 0) 1024
-              (make-hash-table) #f -1 0 0 0 0 0 0 8 0 -1 #f)))))))
+              (make-hash-table) #f -1 0 0 0 0 0 0 0 8 0 -1 #f)))))))
 
 ;; Strict 3-tensor unbind-before-free (`S4`): zero ALL three GPU addresses BEFORE unbind!
 (def (expert-slab-split-ind-sync-unbind! tbl prog (li : :fixnum) (slot : :fixnum)) => :void
@@ -575,6 +575,7 @@
                                     (let ((uA (make-u8vector (fx* (fx+ nA 16) +dev-disp-bytes+) 0)))
                                       (subu8vector-move! tA 0 (fx* nA +dev-disp-bytes+) uA 0)
                                       (hash-put! ht key (vector uA nA p0v p1v sdv))
+                                      (when (fx> B 1) (set! (expert-slab-split-ind-table-batch-sb-compiles tbl) (fx+ (expert-slab-split-ind-table-batch-sb-compiles tbl) 1)))
                                       (set! (graph-tape-encoder-cache-misses enc)
                                         (fx+ (graph-tape-encoder-cache-misses enc) 1))
                                       (values #t uA nA (vector s uA nA sdv)))
@@ -600,9 +601,11 @@
               (fx>= (expert-slab-split-ind-table-max-ind-b t) 2)))))
 
 (def (expert-slab-split-ind-batch-1cb-hits tbl) => :fixnum
-  (if (expert-slab-split-ind-table? tbl)
-    (:- (expert-slab-split-ind-table-batch-1cb-hits (:- tbl expert-slab-split-ind-table)) :fixnum)
-    0))
+  (if (expert-slab-split-ind-table? tbl) (:- (expert-slab-split-ind-table-batch-1cb-hits (:- tbl expert-slab-split-ind-table)) :fixnum) 0))
+(def (expert-slab-split-ind-batch-sb-compiles tbl) => :fixnum
+  (if (expert-slab-split-ind-table? tbl) (:- (expert-slab-split-ind-table-batch-sb-compiles (:- tbl expert-slab-split-ind-table)) :fixnum) 0))
+(def (expert-slab-split-ind-sb-misses tbl) => :fixnum
+  (if (expert-slab-split-ind-table? tbl) (:- (expert-slab-split-ind-table-superblock-misses (:- tbl expert-slab-split-ind-table)) :fixnum) 0))
 
 ;; Pure Lean-bound Split-Ind recurrent-input completion flag (`split_ind_mark_recur_saved_enables_replay`):
 ;; marks `gpu-program-recur-inputs-saved?` iff the wave requested recurrent input capture (`save-recur-in?`)
@@ -787,6 +790,7 @@
     (let ((t (:- tbl expert-slab-split-ind-table)))
       (list (cons 'split-ind-1cb-hits      (expert-slab-split-ind-table-fast-1cb-hits t))
             (cons 'split-ind-batch-1cb-hits (expert-slab-split-ind-table-batch-1cb-hits t))
+            (cons 'split-ind-batch-sb-compiles (expert-slab-split-ind-table-batch-sb-compiles t))
             (cons 'split-ind-sb-hits       (expert-slab-split-ind-table-superblock-hits t))
             (cons 'split-ind-sb-misses     (expert-slab-split-ind-table-superblock-misses t))
             (cons 'split-ind-recoveries    (expert-slab-split-ind-table-in-place-recoveries t))

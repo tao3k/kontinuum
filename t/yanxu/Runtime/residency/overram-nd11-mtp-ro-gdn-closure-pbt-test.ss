@@ -10,7 +10,9 @@
 (import :std/test
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
         :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
+        :tao3k/kontinuum/std/lease/lexicographic-lcb-tiering
         :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+        :tao3k/kontinuum/runtime/wavefront/expert-residency-handoff
         :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
         :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
         :tao3k/kontinuum/runtime/wavefront/topic-sediment-store
@@ -136,4 +138,31 @@
       ;; Over-RAM 47.6% with consec-clean = 0 -> Mode-B superblocks (no O(M^2) full-40 miss storm)
       (check (split-ind-full-1cb-batch-admissible? 2 45430 122 256 0) => #f)
       ;; ZeroUlpExactCert (65536) -> never full 1-CB bypass
-      (check (split-ind-full-1cb-batch-admissible? 2 65536 256 256 5) => #f))))
+      (check (split-ind-full-1cb-batch-admissible? 2 65536 256 256 5) => #f))
+
+    (test-case "9. Law OMR-1 & OMR-2: decode-untouched dynamic slot exits Schmitt-Core to Halo & cold expert enters"
+      ;; Untouched slot (`dt=0`) accumulates decode waves even when Split-Ind keeps tick-misses=0
+      (check (handoff-victim-effective-misses 0 0 12) => 12)
+      (check (handoff-victim-effective-misses 0 5 12) => 12)
+      (check (handoff-victim-effective-misses 0 0 400) => 256)
+      ;; Decode-touched slot (`dt>0`) preserves exact tick-misses (protected from wave aging)
+      (check (handoff-victim-effective-misses 1 0 50) => 0)
+      (check (handoff-victim-effective-misses 1 7 50) => 7)
+      ;; Exact Lean 4 OMR-2c parity: untouched f=4 exits Schmitt-Core (< 3500), wtc=2/gf=10 enters (>= 5000)
+      (let* ((lcb-old  (empirical-bayes-beta-lcb-bp 1 1 4 0 256))
+             (lcb-new  (empirical-bayes-beta-lcb-bp 1 1 4 (handoff-victim-effective-misses 0 0 12) 256))
+             (lcb-cand (empirical-bayes-beta-lcb-bp 2 1 10 2 256)))
+        (check (schmitt-core-admitted? #t lcb-old 5000 3500) => #t)
+        (check (schmitt-core-admitted? #t lcb-new 5000 3500) => #f)
+        (check (schmitt-core-admitted? #f lcb-cand 5000 3500) => #t)))
+
+    (test-case "10. Law OMR-3: overram-midturn-quiescent-promote-admissible? enforces Over-RAM, cooldown, misses & calm UMA"
+      ;; Admitted strictly on Over-RAM + >=12 waves + >=24 misses + calm UMA (swp=0, press=0)
+      (check (overram-midturn-quiescent-promote-admissible? #t 12 24 0 0) => #t)
+      (check (overram-midturn-quiescent-promote-admissible? #t 20 50 0 0) => #t)
+      ;; In-RAM, swapout, pressure, cooldown, or low-miss -> strictly #f
+      (check (overram-midturn-quiescent-promote-admissible? #f 20 50 0 0) => #f)
+      (check (overram-midturn-quiescent-promote-admissible? #t 11 50 0 0) => #f)
+      (check (overram-midturn-quiescent-promote-admissible? #t 20 23 0 0) => #f)
+      (check (overram-midturn-quiescent-promote-admissible? #t 20 50 1 0) => #f)
+      (check (overram-midturn-quiescent-promote-admissible? #t 20 50 0 1) => #f))))

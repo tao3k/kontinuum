@@ -72,6 +72,8 @@
   pre-wired-split-try-ind-b1!
   pre-wired-split-ind-batch-ready?
   pre-wired-split-ind-batch-1cb-hits
+  pre-wired-split-ind-batch-sb-compiles
+  pre-wired-split-ind-sb-misses
   pre-wired-split-ind-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -613,6 +615,18 @@
 (def (pre-wired-split-ind-batch-1cb-hits stg-up) => :fixnum
   (if (pre-wired-split-up-staging? stg-up)
     (expert-slab-split-ind-batch-1cb-hits
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
+    0))
+
+(def (pre-wired-split-ind-batch-sb-compiles stg-up) => :fixnum
+  (if (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-batch-sb-compiles
+      (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
+    0))
+
+(def (pre-wired-split-ind-sb-misses stg-up) => :fixnum
+  (if (pre-wired-split-up-staging? stg-up)
+    (expert-slab-split-ind-sb-misses
       (pre-wired-split-up-staging-ind-table (:- stg-up pre-wired-split-up-staging)))
     0))
 

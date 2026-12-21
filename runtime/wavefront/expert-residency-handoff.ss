@@ -11,7 +11,8 @@
 ;;;   - Enforces GPU epoch quiescence (`last-gpu-epoch <= completed-epoch`).
 ;;;   - Zero C/FFI, zero new Metal kernels, zero raw mutexes, `GLOBAL_SCC = 0`.
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/concurrent
+        (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/std/lease/expert-base-core-and-ascent-policy
         :tao3k/kontinuum/std/lease/online-expert-residency-convergence
@@ -21,6 +22,12 @@
                  schmitt-halo-handoff-swap-admissible?)
         (only-in :tao3k/kontinuum/std/algorithms/wave-residency-convergence
                  live-handoff-midturn-swap-admissible? live-handoff-free-fill-cap)
+        (only-in :tao3k/kontinuum/std/algorithms/wave-execution-governor-policy
+                 wave-gov-quiescent-promote-admissible?)
+        (only-in :tao3k/kontinuum/std/contracts/host-os-probe-port-capability
+                 host-os-detailed-memory-telemetry
+                 host-memory-telemetry-kernel-pressure-level
+                 host-memory-telemetry-swapout-pages-per-s)
         (only-in :tao3k/kontinuum/profiles/inference/wave-execution-governor WaveExecutionGovernorSpec.)
         "device-program.ss"
         "epistemic-collapse-moe-fastpath.ss"
@@ -30,9 +37,12 @@
         (only-in "layer-residency-pipeline.ss" current-silence-warm-yield?-fn))
 
 (export
+  handoff-victim-effective-misses
+  overram-midturn-quiescent-promote-admissible?
   expert-apply-shift-dynamic-decay!
   expert-handoff-prefill-to-decode!
-  expert-quiescent-promote-turn-boundary!)
+  expert-quiescent-promote-turn-boundary!
+  expert-maybe-midturn-quiescent-promote!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -62,10 +72,37 @@
               (s32vector-set! dtv-l e 0)
               (set! cnt (fx+ cnt 1)))))))))
 
+;; Pure Lean-bound effective miss count for Schmitt-Halo victim evaluation
+;; (`OverRamMidturnResidencyAndModeBRoiLaw.lean` Law `OMR-2`):
+;; Under Split-Ind GPU hits, `tick-counter` advances only on recovered layers,
+;; so decode-untouched (`dt == 0`) dynamic slots must accumulate real decode waves
+;; instead of staying frozen at `ms = 0` inside Schmitt-Core!
+(def (handoff-victim-effective-misses (dt : :fixnum) (tick-misses : :fixnum) (decode-waves : :fixnum)) => :fixnum
+  (if (fx= dt 0)
+    (fxmin 256 (fxmax (fxmax 0 tick-misses) (fxmax 0 decode-waves)))
+    (fxmin 256 (fxmax 0 tick-misses))))
+
+;; Pure Lean-bound mid-turn batched quiescent promotion gate (`Law OMR-3`):
+;; strictly Over-RAM, cooldown >= 12 waves, >= 24 accumulated Split-Ind misses,
+;; and calm UMA (`press == 0` and `swp == 0`).
+(def (overram-midturn-quiescent-promote-admissible?
+       (over-ram? : :boolean)
+       (waves-since : :fixnum)
+       (sb-misses-since : :fixnum)
+       (swapout-pps : :fixnum)
+       (pressure-level : :fixnum)
+       (min-waves : :fixnum := 12)
+       (min-misses : :fixnum := 24)) => :boolean
+  (and over-ram?
+       (fx>= waves-since (fxmax 8 min-waves))
+       (fx>= sb-misses-since (fxmax 12 min-misses))
+       (wave-gov-quiescent-promote-admissible? #t swapout-pps pressure-level)))
+
 (def (%find-coldest-handoff-victim
        (slots : :vector) (n-layers : :fixnum) (dtv-l : :s32vector) (phv-l : :s32vector)
        (cur-tick : :fixnum) (bcap : :fixnum) (cap : :fixnum)
-       (comp-ep : :fixnum) (next-wep : :fixnum) (reserved : :list))
+       (comp-ep : :fixnum) (next-wep : :fixnum) (reserved : :list)
+       (decode-waves : :fixnum := 0))
   (let* ((lim (fxmin cap (vector-length slots)))
          (tick-div (fxmax 1 (fx* lim (fxmax 1 n-layers)))))
     (let lp ((s (fxmax 0 (fxmin bcap lim))) (best -1) (bp 999999) (bf 999999) (bt 0) (bhalo? #f))
@@ -84,7 +121,8 @@
                      (ph (s32vector-ref phv-l e))
                      (dt (s32vector-ref dtv-l e))
                      (a0 (fxmin 4 (fxmax 1 ph)))
-                     (ms (fxmin 256 (fxquotient (fxmax 0 (fx- cur-tick t)) tick-div)))
+                     (tms (fxmin 256 (fxquotient (fxmax 0 (fx- cur-tick t)) tick-div)))
+                     (ms (handoff-victim-effective-misses dt tms decode-waves))
                      (lcb (empirical-bayes-beta-lcb-bp a0 1 f ms 256))
                      (core? (schmitt-core-admitted? #t lcb 5000 3500))
                      (cons? (and core? (fx> ph 0) (fx> dt 0)))
@@ -311,11 +349,12 @@
                           (let-values (((vic vf vhalo?)
                                         (%find-coldest-handoff-victim
                                           slots nl dtv-l phv-l (pre-wired-pool-state-tick-counter pool)
-                                          lbcap lcap comp-ep next-wep res)))
+                                          lbcap lcap comp-ep next-wep res
+                                          (pre-wired-transient-staging-wave-seq stg))))
                             (let* ((wtc-e    (s32vector-ref wtc-l e))
                                    (cand-lcb (empirical-bayes-beta-lcb-bp 2 1 (fxmax wtc-e gf) 2 256))
                                    (schmitt-ok? (and vhalo?
-                                                     (fx>= wtc-e 3)
+                                                     (fx>= wtc-e 2)
                                                      (schmitt-core-admitted? #f cand-lcb 5000 3500))))
                               (when (and (fx>= vic 0) (or (fx>= gf (fx+ vf hyst)) schmitt-ok?))
                               (let* ((sl (:- (vector-ref slots vic) pre-wired-pool-slot))
@@ -337,6 +376,41 @@
                   (pre-wired-expert-slab-driver-materialize-tier1-binds! drv lay (reverse binds) (reverse unbinds))
                   (set! tot (fx+ tot (length binds))))))))))))
 
-;; Register quiescent prefill-to-decode handoff & turn-boundary promote hooks on the slab driver.
+;; Per-driver mid-turn promotion watermarks `(cons last-wave-seq last-sb-misses)`.
+(def +midturn-promote-watermarks+ (make-concurrent-table 16 eq? eq?-hash))
+
+;; Between-wave quiescent batched Hot-Core convergence (`Law OMR-3` & `OMR-4`):
+;; runs strictly when GPU CB is already complete, Over-RAM driver is active,
+;; cooldown (`>= 12` waves) & accumulated Split-Ind misses (`>= 24`) fired,
+;; and UMA is calm (`press == 0` and `swp == 0`). Zero `sb-cache` invalidations!
+(def (expert-maybe-midturn-quiescent-promote!
+       (drv : pre-wired-expert-slab-driver)
+       (max-per-layer : :fixnum := 2)) => :fixnum
+  (let ((stg-raw (pre-wired-expert-slab-driver-staging drv)))
+    (if (or (pre-wired-expert-slab-driver-closed? drv)
+            (pre-wired-expert-slab-driver-inram-strided? drv)
+            (not (pre-wired-transient-staging? stg-raw)))
+      0
+      (let* ((stg  (:- stg-raw pre-wired-transient-staging))
+             (cur-w (pre-wired-transient-staging-wave-seq stg))
+             (cur-m (pre-wired-expert-slab-driver-split-ind-sb-misses drv))
+             (wm    (concurrent-table-ref +midturn-promote-watermarks+ drv #f))
+             (lw    (if (pair? wm) (:- (car wm) :fixnum) 0))
+             (lm    (if (pair? wm) (:- (cdr wm) :fixnum) 0))
+             (dw    (fxmax 0 (fx- cur-w lw)))
+             (dm    (fxmax 0 (fx- cur-m lm))))
+        (if (or (fx< dw 12) (fx< dm 24))
+          0
+          (let* ((tel (host-os-detailed-memory-telemetry))
+                 (swp (host-memory-telemetry-swapout-pages-per-s tel))
+                 (prs (host-memory-telemetry-kernel-pressure-level tel)))
+            (if (not (overram-midturn-quiescent-promote-admissible? #t dw dm swp prs 12 24))
+              0
+              (begin
+                (concurrent-table-set! +midturn-promote-watermarks+ drv (cons cur-w cur-m))
+                (expert-quiescent-promote-turn-boundary! drv max-per-layer)))))))))
+
+;; Register quiescent prefill-to-decode handoff, turn-boundary, and mid-turn promote hooks.
 (pre-wired-expert-slab-driver-set-handoff-hook! expert-handoff-prefill-to-decode!)
 (pre-wired-expert-slab-driver-set-quiescent-promote-hook! expert-quiescent-promote-turn-boundary!)
+(pre-wired-expert-slab-driver-set-midturn-promote-hook! expert-maybe-midturn-quiescent-promote!)

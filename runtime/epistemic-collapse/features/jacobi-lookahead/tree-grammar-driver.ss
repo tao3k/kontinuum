@@ -33,6 +33,8 @@
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits
+                 pre-wired-expert-slab-driver-split-ind-batch-sb-compiles
+                 pre-wired-expert-slab-driver-maybe-midturn-promote!
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-staging)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
@@ -1172,6 +1174,7 @@
                              (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?))
                            (%pb-finish-b1-step! s cur-tok out-accepted
                                                 (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us)
+                           (when prog (pre-wired-expert-slab-driver-maybe-midturn-promote! (pre-wired-expert-slab-driver-for-prog prog)))
                            (values 1 0 'direct-b1)))))
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else
@@ -1187,6 +1190,9 @@
                             (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
                             (b1cb0   (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r)
+                                       0))
+                            (bsbc0   (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pdrv-r)
                                        0))
                             (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
                                        (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
@@ -1232,10 +1238,12 @@
                                   (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
                                   (b1cb-hit?  (and (pre-wired-expert-slab-driver? pdrv-r)
                                                    (fx> (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r) b1cb0)))
-                                  ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), only exempt genuine one-time
-                                  ;; `B >= 2` Split-Ind 1-CB cold PSO compiles (`b1cb-hit? = #t`); recurring
-                                  ;; multi-chunk fallbacks (`b1cb-hit? = #f`) stay charged to the ROI gate!
-                                  (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? b1cb-hit?)))
+                                  (bsb-comp?  (and (pre-wired-expert-slab-driver? pdrv-r)
+                                                   (fx> (pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pdrv-r) bsbc0)))
+                                  ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), exempt genuine one-time
+                                  ;; `B >= 2` Split-Ind 1-CB or Mode-B cold PSO/sb-cache compiles (`Law OMR-1`);
+                                  ;; recurring multi-chunk fallbacks (`b1cb-hit? = #f ∧ bsb-comp? = #f`) stay charged!
+                                  (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? (or b1cb-hit? bsb-comp?))))
                               (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
                                 (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))
@@ -1297,6 +1305,7 @@
                             (when (jacobi-device-driver-last-wave-ncmp? d) (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                             (set! s.accept-streak (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2))) (fx+ s.accept-streak 1) 0))
                             (set! s.total-waves (fx+ s.total-waves 1)) (set! s.total-tokens (fx+ s.total-tokens n-acc))
+                            (when pdrv-r (pre-wired-expert-slab-driver-maybe-midturn-promote! pdrv-r))
                             (values n-acc 0 (cond (tj-hit? 'trace-jit-wave) ((fx> ec-n 1) 'epistemic-ctx-wave) ((fx> br-cnt 0) 'tree-branch) (else 'linear-wave))))))))))))))))))))))))))
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list

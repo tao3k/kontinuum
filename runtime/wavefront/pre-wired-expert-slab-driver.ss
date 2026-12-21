@@ -45,8 +45,8 @@
   pre-wired-expert-slab-driver-set-live-entropy-mbits!
   pre-wired-expert-slab-driver-mass-floor-q16 pre-wired-expert-slab-driver-materialize-tier1-binds!
   pre-wired-expert-slab-driver-set-observe-hook! pre-wired-expert-slab-driver-set-stats-hook!
-  pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook!
-  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
+  pre-wired-expert-slab-driver-set-handoff-hook! pre-wired-expert-slab-driver-set-quiescent-promote-hook! pre-wired-expert-slab-driver-set-midturn-promote-hook!
+  pre-wired-expert-slab-driver-quiescent-promote! pre-wired-expert-slab-driver-maybe-midturn-promote! pre-wired-expert-slab-driver-inram-strided? pre-wired-expert-slab-driver-coal-ready? pre-wired-expert-slab-driver-split-ind-batch-ready? pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pre-wired-expert-slab-driver-split-ind-batch-sb-compiles pre-wired-expert-slab-driver-split-ind-sb-misses pre-wired-expert-slab-driver-gg-batch-cap pre-wired-expert-slab-driver-prewarm-inram-ind-cache! pre-wired-expert-slab-driver-close! pre-wired-expert-slab-driver-stats)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -57,6 +57,7 @@
 (def (pre-wired-expert-slab-driver-set-stats-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'stats fn) (void))
 (def (pre-wired-expert-slab-driver-set-handoff-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'prefill-handoff fn) (void))
 (def (pre-wired-expert-slab-driver-set-quiescent-promote-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'quiescent-promote fn) (void))
+(def (pre-wired-expert-slab-driver-set-midturn-promote-hook! fn) => :void (concurrent-table-set! +pool-slab-hooks+ 'midturn-promote fn) (void))
 
 (def (%str-suffix? (s : :string) (suf : :string)) => :boolean
   (let ((n (string-length s)) (m (string-length suf))) (and (fx>= n m) (string=? (substring s (fx- n m) n) suf))))
@@ -892,6 +893,14 @@
   (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
     (pre-wired-split-ind-batch-1cb-hits (pre-wired-expert-slab-driver-split-up drv))
     0))
+(def (pre-wired-expert-slab-driver-split-ind-batch-sb-compiles drv) => :fixnum
+  (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
+    (pre-wired-split-ind-batch-sb-compiles (pre-wired-expert-slab-driver-split-up drv))
+    0))
+(def (pre-wired-expert-slab-driver-split-ind-sb-misses drv) => :fixnum
+  (if (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
+    (pre-wired-split-ind-sb-misses (pre-wired-expert-slab-driver-split-up drv))
+    0))
 (def (pre-wired-expert-slab-driver-prewarm-inram-ind-cache! drv enc
                                                             (widths : :list) (pos-list : :list)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv))
@@ -919,6 +928,9 @@
 (def (pre-wired-expert-slab-driver-quiescent-promote! drv (max-per-layer : :fixnum := 4)) => :fixnum
   (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
     (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'quiescent-promote #f))) (if hk (hk drv max-per-layer) 0))))
+(def (pre-wired-expert-slab-driver-maybe-midturn-promote! drv (max-per-layer : :fixnum := 2)) => :fixnum
+  (if (or (not (pre-wired-expert-slab-driver? drv)) (pre-wired-expert-slab-driver-closed? drv) (pre-wired-expert-slab-driver-inram-strided? drv)) 0
+    (let ((hk (concurrent-table-ref +pool-slab-hooks+ 'midturn-promote #f))) (if hk (hk drv max-per-layer) 0))))
 (def (pre-wired-expert-slab-driver-close! drv) => :void
   (when (and (pre-wired-expert-slab-driver? drv) (not (pre-wired-expert-slab-driver-closed? drv)))
     (set! (pre-wired-expert-slab-driver-closed? drv) #t)
