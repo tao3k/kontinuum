@@ -71,12 +71,16 @@
                (champ-us (cdr (assq 'champion-us summary)))
                (speedup  (cdr (assq 'speedup summary)))
                (proms    (cdr (assq 'promotions summary)))
+               (untried  (list-untried-single-factor-moves sess 10))
                (prompt   (optimizer-build-prompt SuperwaveOpenAiAgentOptimizer. sess)))
           (check (> base-us 0.0) => #t)
           (check (<= champ-us base-us) => #t)
           (check (> speedup 1.0) => #t)
           (check (>= proms 1) => #t)
-          (check (string-contains prompt "Proof-Carrying Super-Wave Constraints") ? number?))))
+          (check (list? untried) => #t)
+          (check (pair? untried) => #t)
+          (check (string-contains prompt "Proof-Carrying Super-Wave Constraints") ? number?)
+          (check (string-contains prompt "Untried Non-Taboo Single-Factor Moves") ? number?))))
 
     (test-case "Parallel Chase-Lev WSDeque wave runner executes SuperwaveFactorGuidedOptimizer cleanly"
       (let-values (((_sess summary)
