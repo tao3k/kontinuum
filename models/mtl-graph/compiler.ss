@@ -463,7 +463,18 @@
                         (let ((np (min (- max-seq-len 2) (+ bp 1))))
                           (atomic-box-set! base-pos-box np)
                           (when sl-st
-                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np)))))))))))))))))
+                            (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) np))))))))
+              ;; 7. rewind-fn: (target-base-pos target-last-slot) -> O(1) pure-attention blk.N KV rewind
+              ;;    for Stage-C open-span boundary rewinds (`SMH-2b`, preserves `base-pos + 1 == main-pos`).
+              (lambda (target-base-pos target-last-slot)
+                (let ((bp (max 0 (min (- max-seq-len 2) target-base-pos))))
+                  (gpu-prog-set-pos! mg bp)
+                  (atomic-box-set! base-pos-box bp)
+                  (when (>= target-last-slot 0)
+                    (atomic-box-set! last-slot-box target-last-slot))
+                  (atomic-box-set! last-drafted-box 0)
+                  (when sl-st
+                    (set! (emmu-kv-shortlist-state-mtp-kv-pos sl-st) bp)))))))))))))
 
 (def (%compile-hc-hybrid-graph! proto store g max-seq-len)
   (let* ((mp          (.@ proto metadata-prefix))

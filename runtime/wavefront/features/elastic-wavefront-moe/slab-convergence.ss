@@ -114,7 +114,8 @@
 
 ;; Asymmetric row floor for 1-CB Split-Indirect (`splitIndRowFloorQ16`):
 ;; preserves `65536/65536` across ALL rows under `zero-ulp-exact`, keeps Row 0 at
-;; `fl-eff`, and allows speculative rows `b >= 1` to use `min(fl-eff, 39322)`.
+;; `fl-eff`, and allows speculative rows `b >= 1` to use `min(fl-eff, 39322)`
+;; (empirically verified: raising `fl-spec` to `49152` on tight `cap = 84` triggers a 9x cold-copy cliff!).
 (def (split-ind-row-floor-q16
        (B : :fixnum) (row-idx : :fixnum)
        (fl-eff : :fixnum) (raw-floor-q16 : :fixnum)) => :fixnum

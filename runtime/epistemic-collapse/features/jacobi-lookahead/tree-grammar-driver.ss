@@ -40,6 +40,7 @@
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
                  pre-wired-pool-state
                  pre-wired-pool-state?
+                 pre-wired-pool-state-cap-per-layer
                  pre-wired-pool-state-n-experts)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-transient-staging
                  pre-wired-transient-staging?
@@ -93,6 +94,29 @@
 
 (def (%now-us) => :flonum
   (fl* (host-clock-now-s) 1000000.0))
+
+;; Hygienic `defrules` macro for `SMH-2a` single-shot mid-turn residency crossing canary wake
+;; (`<= 1` wake per turn; replaces 22 lines of nested `direct-b1` residency probing boilerplate).
+(defrules maybe-wake-overram-midturn-canary! ()
+  ((_ prog s d slot)
+   (when prog
+     (let ((pdrv (pre-wired-expert-slab-driver-for-prog prog)))
+       (when (pre-wired-expert-slab-driver? pdrv)
+         (pre-wired-expert-slab-driver-maybe-midturn-promote! pdrv)
+         (when (and slot (SubMsDraftSlotIface? slot) (not (epistemic-wave-session-mtp-midturn-wake-used? s)))
+           (let* ((pl (pre-wired-expert-slab-driver-pool pdrv))
+                  (st (pre-wired-expert-slab-driver-staging pdrv))
+                  (cap (if (pre-wired-pool-state? pl) (pre-wired-pool-state-cap-per-layer (:- pl pre-wired-pool-state)) 0))
+                  (ne  (if (pre-wired-pool-state? pl) (pre-wired-pool-state-n-experts (:- pl pre-wired-pool-state)) 0))
+                  (h0  (if (pre-wired-transient-staging? st) (pre-wired-transient-layer-live-hot st 0) 0)))
+             (when (overram-midturn-residency-canary-wake?
+                     (not (pre-wired-expert-slab-driver-inram-strided? pdrv))
+                     (pre-wired-expert-slab-driver-split-ind-batch-ready? pdrv)
+                     (jacobi-device-mtp-in-cooldown? d)
+                     (epistemic-wave-session-mtp-midturn-wake-used? s)
+                     (epistemic-wave-session-turn-start-hot0 s) h0 cap ne)
+               (set! (epistemic-wave-session-mtp-midturn-wake-used? s) #t)
+               (speculative-roi-gate-arm-canary! (jacobi-device-driver-mtp-roi-gate d))))))))))
 
 ;; Pure Lean-bound Over-RAM Recurrent MoE MTP Verify Cap
 ;; (`BeyondBandwidthFrSpecHybridTreeAndWarpCoalescerSafety.lean` Theorem 20):
@@ -323,6 +347,9 @@
    ;; Persistent Metal PSO compile latch (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Thms 11-12):
    ;; isolates ONLY the first-ever `B >= 2` cold Metal PSO compile from `SpeculativeRoiGate`.
    (mtp-b2-compiled? : :boolean)
+   ;; `SMH-2a`: Turn-start Layer-0 residency & single-shot mid-turn canary wake latch (`<= 1` per turn).
+   (turn-start-hot0 : :fixnum)
+   (mtp-midturn-wake-used? : :boolean)
    ;; Telemetry
    (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
    (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
@@ -369,6 +396,7 @@
           SuffixSpeculativeRoiPolicy.))
       (create-collapse-frontier-cache 'epistemic-wave-frontier)
       #f
+      0 #f
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
@@ -440,6 +468,7 @@
     (collapse-frontier-cache-patch-corpus! s.frontier-cache reason: 'session-reset)
     (collapse-frontier-cache-patch-regime! s.frontier-cache reason: 'session-reset)
     (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
+    (set! s.turn-start-hot0 0) (set! s.mtp-midturn-wake-used? #f)
     (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.df-block-streak 0) (set! s.df-skip-rem 0) (speculative-roi-gate-reset! s.sx-roi-gate) (set! s.total-waves 0) (set! s.total-tokens 0)
     (set! s.r1-hard-waves 0) (set! s.r1-forced-tokens 0) (set! s.r1-fused-waves 0) (set! s.r1-fused-spec-bonus 0)
     (set! s.r1-closed-masked-steps 0) (set! s.r0-cst-waves 0) (set! s.r0-cst-tokens 0)
@@ -475,6 +504,8 @@
                            (mtp-overram-b2-turn-admissible? over? spl? mwrm? #t hot0 n-exp))))
            (sx-sk (speculative-roi-gate-skip-rem s.sx-roi-gate))
            (mt-sk (speculative-roi-gate-skip-rem (jacobi-device-driver-mtp-roi-gate d))))
+      (set! s.turn-start-hot0 hot0)
+      (set! s.mtp-midturn-wake-used? #f)
       (speculative-roi-gate-begin-turn-with-peer! s.sx-roi-gate over? imp? mt-sk)
       (jacobi-device-begin-turn-mtp-roi-gate! d over? mimp? (if mimp? 0 sx-sk)))
     (when s.dflash-opt (dflash-engine-reset-roi-gate! s.dflash-opt))
@@ -1267,7 +1298,7 @@
                              (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?))
                            (%pb-finish-b1-step! s cur-tok out-accepted
                                                 (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us)
-                           (when prog (pre-wired-expert-slab-driver-maybe-midturn-promote! (pre-wired-expert-slab-driver-for-prog prog)))
+                           (maybe-wake-overram-midturn-canary! prog s d slot)
                            (values 1 0 'direct-b1)))))
                     ;; Regime 2: Coalesced Multi-Branch Tree `V ∪ J` + Gap `G4` MoE Confinement!
                     (else

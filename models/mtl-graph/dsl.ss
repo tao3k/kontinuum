@@ -58,7 +58,7 @@
   mg-tok-encode-list mg-parse-turns-wire spm-clean-effective-len mg-clean-spm-bytes
   register-model-arch! registered-model-arches open-model-session model-session-close! model-session-reset!
   model-session-vocab-size model-session-op-count model-session-arch model-session-graph model-session-eos-ids
-  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-reset! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre! model-session-ranked-shortlist-core
+  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-reset! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre! model-session-mtp-rewind! model-session-ranked-shortlist-core
   +mtp-oopp-max-sync-cap+ +mtp-batched-prefill-sync-cap+ mtp-effective-sync-cap mtp-oopp-final-lslot mtp-oopp-sync-len mtp-oopp-src-off
   model-session-next-input-tok model-session-last-prompt-ids model-session-decode-token->utf8! model-session-decode-tokens->string
   model-session-hidden-size model-session-read-hidden-f32! model-session-encode-text model-session-encode-chat-tokens
@@ -242,9 +242,9 @@
 ;; Register optional native MTP hooks
 ;; `(vector draft-fn advance-fn reset-fn close-fn [seed-tok-fn] [prefill-chunk-fn])` for `g`.
 (def (mg-register-graph-mtp! g draft-fn advance-fn reset-fn close-fn
-                             (seed-tok-fn #f) (prefill-chunk-fn #f) (sync-b1-pre-fn #f))
+                             (seed-tok-fn #f) (prefill-chunk-fn #f) (sync-b1-pre-fn #f) (rewind-fn #f))
   (concurrent-table-set! +graph-mtp-hooks+ g
-                         (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn sync-b1-pre-fn)))
+                         (vector draft-fn advance-fn reset-fn close-fn seed-tok-fn prefill-chunk-fn sync-b1-pre-fn rewind-fn)))
 
 (def (%make-raw-piece-decoder tok clean-bytes-fn)
   (let ((raw-tmp (make-u8vector 256 0)))
@@ -400,6 +400,10 @@
   (let* ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13)))
          (sf  (and mtp (> (vector-length mtp) 6) (vector-ref mtp 6))))
     (when sf (sf cur-tok))))
+(def (model-session-mtp-rewind! sess target-base-pos (target-last-slot -1))
+  (let* ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13)))
+         (rf  (and mtp (> (vector-length mtp) 7) (vector-ref mtp 7))))
+    (when rf (rf target-base-pos target-last-slot))))
 
 (def (model-session-ranked-shortlist-core sess (cap 8192) (cjk-ratio 0.58) (ascii-ratio 0.28))
   (let ((b (and (fx= cap 8192) (= cjk-ratio 0.58) (= ascii-ratio 0.28)

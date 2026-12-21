@@ -34,6 +34,17 @@
                  lr-state-expectation?
                  lr-state-expectation-literals lr-state-expectation-token-kinds
                  lr-state-expectation-forced-literal grammar-snapshot-state-expectation)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+                 open-span-tail-ctx
+                 open-span-tail-ctx?
+                 make-open-span-tail-ctx
+                 OpenSpanRunnerIface?
+                 OpenSpanRunnerIface-init-prompt!
+                 OpenSpanRunnerIface-pre-delta!
+                 OpenSpanRunnerIface-sync-mtp-delta!
+                 OpenSpanRunnerIface-sync-kv!
+                 OpenSpanRunnerIface-rewind-to!
+                 OpenSpanRunnerIface-run-span!)
         (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/engine
                  make-closure-bpe-codec-iface make-lr-structural-oracle-iface
                  lr-structural-oracle-state lr-structural-oracle-accepted?
@@ -382,20 +393,40 @@
             (and (char=? (string-ref hay (fx+ off i)) (string-ref pfx i))
                  (lp (fx+ i 1))))))))
 
+;; Hygienic `defrules` macro unifying pre-delta MTP sync, phase-cert delta/shortlist
+;; execution, post-delta MTP chunk sync, and DFlash KV sync (`0` duplicated boilerplate!).
+(defrules with-open-span-delta-sync ()
+  ((_ prog runner has-open? toks-expr body ...)
+   (let ((r      runner)
+         (toks   toks-expr)
+         (pos0   (:- (gpu-prog-pos prog) :fixnum))
+         (sync?  (and has-open? (OpenSpanRunnerIface? runner))))
+     (when (and sync? (pair? toks))
+       (OpenSpanRunnerIface-pre-delta! r (:- (car toks) :fixnum)))
+     (let ((res (begin body ...)))
+       (when (and sync? (pair? toks))
+         (OpenSpanRunnerIface-sync-mtp-delta! r pos0 toks)
+         (OpenSpanRunnerIface-sync-kv! r))
+       res))))
+
 (def (%dfa-sync-open-kv! open-span-runner-opt (has-open? : :boolean)) => :void
-  (when (and has-open? (procedure? open-span-runner-opt))
-    (open-span-runner-opt 'sync-kv! 0 void void (lambda () #t)))
+  (when (and has-open? (OpenSpanRunnerIface? open-span-runner-opt))
+    (OpenSpanRunnerIface-sync-kv! open-span-runner-opt))
   (void))
+
+(def (%dfa-rewind-open-kv! prog open-span-runner-opt (rtgt : :fixnum)) => :boolean
+  (if (OpenSpanRunnerIface? open-span-runner-opt)
+    (and (OpenSpanRunnerIface-rewind-to! open-span-runner-opt rtgt) #t)
+    (begin (gpu-prog-set-pos! prog rtgt) #t)))
 
 (def (%flush-pending-to-cur-tok! rt prog (pending : :list) (fallback-tok : :fixnum)
                                  (open-span-runner-opt #f) (has-open? : :boolean := #f)) => :fixnum
   (let ((plen (length pending)))
     (cond
       ((fx> plen 1)
-       (%with-phase-cert prog 'stage-b-prefill-delta
-         (lambda ()
-           (model-session-prefill-delta! rt (%take-n pending (fx- plen 1)))))
-       (%dfa-sync-open-kv! open-span-runner-opt has-open?)
+       (with-open-span-delta-sync prog open-span-runner-opt has-open? (%take-n pending (fx- plen 1))
+         (%with-phase-cert prog 'stage-b-prefill-delta
+           (lambda () (model-session-prefill-delta! rt (%take-n pending (fx- plen 1))))))
        (:- (list-ref pending (fx- plen 1)) :fixnum))
       ((fx= plen 1) (:- (car pending) :fixnum))
       (else fallback-tok))))
@@ -416,11 +447,11 @@
              ;; capability ceiling `fused-cap` (`<= 64` Grouped-GEMM on In-RAM, `<= 16` Over-RAM).
              (f-cap  (fxmin raw-n (fxmax 1 fused-cap)))
              (eff-p  (if (fx> raw-n f-cap)
-                       (let ((pre-n (fx- raw-n f-cap)))
-                         (%with-phase-cert prog 'stage-b-prefill-delta
-                           (lambda ()
-                             (model-session-prefill-delta! rt (%take-n raw-p pre-n))))
-                         (%dfa-sync-open-kv! open-span-runner-opt has-open?)
+                       (let* ((pre-n (fx- raw-n f-cap))
+                              (pre-t (%take-n raw-p pre-n)))
+                         (with-open-span-delta-sync prog open-span-runner-opt has-open? pre-t
+                           (%with-phase-cert prog 'stage-b-prefill-delta
+                             (lambda () (model-session-prefill-delta! rt pre-t))))
                          (%drop-n raw-p pre-n))
                        raw-p))
              (B      (length eff-p))
@@ -450,6 +481,8 @@
               (%with-phase-cert prog 'stage-b-shortlist
                 (lambda ()
                   (let* ((pos0 (:- (gpu-prog-pos prog) :fixnum))
+                         (_pre (when (and has-open? (OpenSpanRunnerIface? open-span-runner-opt))
+                                 (OpenSpanRunnerIface-pre-delta! open-span-runner-opt (:- (car eff-p) :fixnum))))
                          (r0   (gpu-prog-begin-wave! prog tokB B 0 #f))
                          (tk   (if (fx= r0 0)
                                  (if fused?
@@ -462,7 +495,9 @@
                     (if (not (fx= r2 0))
                       (values #f -1 0 0)
                       (begin
-                        (%dfa-sync-open-kv! open-span-runner-opt has-open?)
+                        (when (and has-open? (OpenSpanRunnerIface? open-span-runner-opt))
+                          (OpenSpanRunnerIface-sync-mtp-delta! open-span-runner-opt pos0 eff-p)
+                          (OpenSpanRunnerIface-sync-kv! open-span-runner-opt))
                         (gpu-prog-read-f32! prog b2 0 logits cnt)
                         (let-values (((wi wb rb) (%logits->winner-bp logits cnt)))
                           (values #t (:- (list-ref tok-list wi) :fixnum) wb (fxmax 0 (fx- wb rb))))))))))
@@ -849,13 +884,15 @@
 ;; 2. `:gerbil-parser` LALR(1) State-Degree Collapse Execution Engine
 ;; ============================================================================
 
-(def (%maybe-rewind-spec-open-kv! prog bk (pos0 : :fixnum) (body-toks : :fixnum)) => :void
-  (when (fx= (nd2-dfa-open-span-mode (decode-backend-recurrent? bk) #f) +nd2-open-mode-spec-kv-rewind+)
+(def (%maybe-rewind-spec-open-kv! prog bk (pos0 : :fixnum) (body-toks : :fixnum)
+                                  (open-span-runner-opt #f)) => :void
+  (when (or (OpenSpanRunnerIface? open-span-runner-opt)
+            (fx= (nd2-dfa-open-span-mode (decode-backend-recurrent? bk) #f) +nd2-open-mode-spec-kv-rewind+))
     (let* ((pos1 (:- (gpu-prog-pos prog) :fixnum))
            (tgt  (nd2-kv-rewind-pos pos0 pos1 body-toks)))
       (when (and (fx> pos1 tgt) (nd2-kv-rewind-in-bounds? pos0 pos1 body-toks))
-        (gpu-prog-set-pos! prog tgt)
-        (atomic-fxbox-fetch-add! *dfa-spec-open-rewinds* 1 (memory-order relaxed)))))
+        (when (%dfa-rewind-open-kv! prog open-span-runner-opt tgt)
+          (atomic-fxbox-fetch-add! *dfa-spec-open-rewinds* 1 (memory-order relaxed))))))
   (void))
 
 (def (%run-lr-open-str! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
@@ -895,10 +932,10 @@
                            (char=? (string-ref frag i) #\return))
                        (atomic-box-try-set-once! stop? #t))
                       (else (scan (fx+ i 1) #f)))))))))
-         (used-ws? (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t))
+         (used-ws? (dfa-open-span-wave-session-admissible? temp-milli (OpenSpanRunnerIface? open-span-runner-opt) #t))
          (wvs
           (if used-ws?
-            (:- (open-span-runner-opt cur-tok (fxmax 1 max-toks) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont? on-extra!) :fixnum)
+            (:- (OpenSpanRunnerIface-run-span! open-span-runner-opt cur-tok (fxmax 1 max-toks) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont? on-extra!) :fixnum)
             (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
                    (eng (make-decode-engine (resolve-decode-strategy snm) bk))
                    (tel (decode-engine-run!
@@ -913,7 +950,7 @@
          ;; `close-tid` + matching `extra-toks` in KV without re-prefill or BPE fragmentation!
          (has-tail? (and used-ws? (fx>= close-tid 0))))
     (unless has-tail?
-      (%maybe-rewind-spec-open-kv! prog bk pos0 body-n))
+      (%maybe-rewind-spec-open-kv! prog bk pos0 body-n open-span-runner-opt))
     (unless closed? (emit-text-str! "\"") (set! em-n (fx+ em-n 1)))
     (flush-wave!)
     (let* ((prefix (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string))
@@ -925,8 +962,7 @@
            (npnd   (cond ((fx>= exact-tid 0) (list exact-tid))
                          ((fx> (string-length slice-str) 0) (%dfa-encode-text-cached rt slice-str))
                          (else (%dfa-encode-text-cached rt "\""))))
-           ;; `tail-ctx`: #(pos0 pos1 body-n close-tid after-str extra-toks slice-str)
-           (tail-ctx (and has-tail? (vector pos0 pos1 body-n close-tid after-str extra-toks slice-str))))
+           (tail-ctx (and has-tail? (make-open-span-tail-ctx pos0 pos1 body-n close-tid after-str extra-toks slice-str))))
       (values (string-append "\"" safe "\"") npnd em-n wvs tail-ctx))))
 
 (def (%run-lr-open-num! rt prog bk (eos : :fixnum) (cur-tok : :fixnum)
@@ -958,15 +994,15 @@
                            (emit-text-str! sl) (set! slice-str sl) (set! em-n (fx+ em-n 1))))
                        (atomic-box-try-set-once! stop? #t)))))))))
          (wvs
-          (if (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t)
-            (:- (open-span-runner-opt cur-tok (fxmax 1 (fxmin 16 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont?) :fixnum)
+          (if (dfa-open-span-wave-session-admissible? temp-milli (OpenSpanRunnerIface? open-span-runner-opt) #t)
+            (:- (OpenSpanRunnerIface-run-span! open-span-runner-opt cur-tok (fxmax 1 (fxmin 16 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont? #f) :fixnum)
             (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
                    (eng (make-decode-engine (resolve-decode-strategy snm) bk))
                    (tel (decode-engine-run!
                           eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 (fxmin 16 max-toks)) temp seed
                           on-tok! flush-wave! #f (lambda () (atomic-box-ref stop?)))))
               (:- (decode-telemetry-waves tel) :fixnum)))))
-    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
+    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev) open-span-runner-opt)
     (flush-wave!)
     (let* ((raw0 (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
            (rn   (string-length raw0))
@@ -1014,15 +1050,15 @@
                          (unless any? (set! first-bad (cons tid frag))))
                        (atomic-box-try-set-once! stop? #t)))))))))
          (wvs
-          (if (dfa-open-span-wave-session-admissible? temp-milli (procedure? open-span-runner-opt) #t)
-            (:- (open-span-runner-opt cur-tok (fxmax 1 (fxmin 12 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont?) :fixnum)
+          (if (dfa-open-span-wave-session-admissible? temp-milli (OpenSpanRunnerIface? open-span-runner-opt) #t)
+            (:- (OpenSpanRunnerIface-run-span! open-span-runner-opt cur-tok (fxmax 1 (fxmin 12 max-toks)) on-tok! flush-wave! (lambda () (atomic-box-ref stop?)) warm-cont? #f) :fixnum)
             (let* ((snm (nd2-dfa-open-span-strategy-name (decode-backend-recurrent? bk) #f))
                    (eng (make-decode-engine (resolve-decode-strategy snm) bk))
                    (tel (decode-engine-run!
                           eng cur-tok (model-session-last-prompt-ids rt) (fxmax 1 (fxmin 12 max-toks)) temp seed
                           on-tok! flush-wave! #f (lambda () (atomic-box-ref stop?)))))
               (:- (decode-telemetry-waves tel) :fixnum)))))
-    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev))
+    (%maybe-rewind-spec-open-kv! prog bk pos0 (length toks-rev) open-span-runner-opt)
     (flush-wave!)
     (let* ((raw0 (string-append (:- (model-session-decode-tokens->string rt (reverse toks-rev)) :string) slice-str))
            ;; Trim leading whitespace so LALR lexeme advances cleanly on `identifier`
@@ -1113,8 +1149,8 @@
     ;; the freshly prefilled prompt into DFlash ONCE at turn entry BEFORE Stage B overwrites
     ;; `tap_mh_f16`. Certificate switching is strictly phase-scoped via `%with-phase-cert` so
     ;; Stage B stays `ZeroUlpExact` while Stage C open spans keep `ecc-structural-decode-cert-rank`!
-    (when (and has-open? (procedure? open-span-runner-opt))
-      (open-span-runner-opt 'init-prompt! 0 void void (lambda () #t)))
+    (when (and has-open? (OpenSpanRunnerIface? open-span-runner-opt))
+      (OpenSpanRunnerIface-init-prompt! open-span-runner-opt))
     (let-values (((_iface raw) (make-lr-structural-oracle-iface snap bpe)))
         (let lp ((pending (list first-in-tok)) (emitted 0) (full-wvs 0)
                  (cum-risk 0) (min-wb 10000) (min-mb 10000) (esc? #f) (open-fidx 0) (last-word? #f) (tail-ctx #f))
@@ -1149,50 +1185,51 @@
                          (tlen    (string-length target-str))
                          (oq-toks (if is-str? (%dfa-encode-text-cached rt "\"") '())))
                     (let-values (((pend1 q-in-pend?)
-                                  (if (vector? tail-ctx)
-                                    (let* ((p0   (:- (vector-ref tail-ctx 0) :fixnum))
-                                           (p1   (:- (vector-ref tail-ctx 1) :fixnum))
-                                           (bn   (:- (vector-ref tail-ctx 2) :fixnum))
-                                           (ctid (:- (vector-ref tail-ctx 3) :fixnum))
-                                           (astr (:- (vector-ref tail-ctx 4) :string))
-                                           (xtok (vector-ref tail-ctx 5))
-                                           (sl-s (:- (vector-ref tail-ctx 6) :string))
-                                           (alen (string-length astr))
-                                           (aok? (%str-starts-with-at? target-str 0 astr)))
-                                      (if (open-span-merged-tail-admissible? alen tlen aok?)
-                                        ;; `ctid` ALREADY covers `astr` in KV! Greedily match `xtok` against `target-str[alen..]`.
-                                        (let match-lp ((xs xtok) (off alen) (ret-x 0) (last-t ctid))
-                                          (let ((done?
-                                                 (or (null? xs) (fx>= off tlen)
-                                                     (let* ((t  (:- (car xs) :fixnum))
-                                                            (pc (:- (model-session-decode-tokens->string rt (list t)) :string))
-                                                            (pl (string-length pc)))
-                                                       (not (and (fx> pl 0) (%str-starts-with-at? target-str off pc)))))))
-                                            (if (not done?)
-                                              (let* ((t  (:- (car xs) :fixnum))
-                                                     (pc (:- (model-session-decode-tokens->string rt (list t)) :string)))
-                                                (match-lp (cdr xs) (fx+ off (string-length pc)) (fx+ ret-x 1) t))
-                                              (let ((rtgt (open-span-merged-rewind-target-pos p0 bn 1 ret-x p1)))
-                                                (if (fx>= off tlen)
-                                                  ;; Entire `target-str` (`chain` + opening `"`) ALREADY verified in KV!
-                                                  (let ((rtgt1 (fxmax (fx+ p0 1) (fx- rtgt 1))))
-                                                    (when (fx> p1 rtgt1) (gpu-prog-set-pos! prog rtgt1))
-                                                    (values (list last-t) is-str?))
-                                                  ;; Retained `ctid` + `ret-x` verified tokens; encode ONLY unmatched suffix contiguously!
-                                                  (let* ((rem-s (substring target-str off tlen))
-                                                         (rem-t (%dfa-encode-text-cached rt rem-s)))
-                                                    (when (fx> p1 rtgt) (gpu-prog-set-pos! prog rtgt))
-                                                    (if (pair? rem-t)
-                                                      (values rem-t is-str?)
-                                                      (let ((rtgt1 (fxmax (fx+ p0 1) (fx- rtgt 1))))
-                                                        (when (fx> p1 rtgt1) (gpu-prog-set-pos! prog rtgt1))
-                                                        (values (list last-t) is-str?)))))))))
-                                        ;; Fail-closed rewind on suffix mismatch (`SG-9b` Counterexample 4):
-                                        ;; re-encode closing slice/quote + `target-str` contiguously!
-                                        (let* ((q-pfx (if (fx> (string-length sl-s) 0) sl-s "\""))
-                                               (re-s  (string-append q-pfx target-str)))
-                                          (%maybe-rewind-spec-open-kv! prog bk p0 bn)
-                                          (values (%dfa-encode-text-cached rt re-s) is-str?))))
+                                  (if (open-span-tail-ctx? tail-ctx)
+                                    (using (tc tail-ctx :- open-span-tail-ctx)
+                                      (let* ((p0   tc.pos0)
+                                             (p1   tc.pos1)
+                                             (bn   tc.body-n)
+                                             (ctid tc.close-tid)
+                                             (astr tc.after-str)
+                                             (xtok tc.extra-toks)
+                                             (sl-s tc.slice-str)
+                                             (alen (string-length astr))
+                                             (aok? (%str-starts-with-at? target-str 0 astr)))
+                                        (if (open-span-merged-tail-admissible? alen tlen aok?)
+                                          ;; `ctid` ALREADY covers `astr` in KV! Greedily match `xtok` against `target-str[alen..]`.
+                                          (let match-lp ((xs xtok) (off alen) (ret-x 0) (last-t ctid))
+                                            (let ((done?
+                                                   (or (null? xs) (fx>= off tlen)
+                                                       (let* ((t  (:- (car xs) :fixnum))
+                                                              (pc (:- (model-session-decode-tokens->string rt (list t)) :string))
+                                                              (pl (string-length pc)))
+                                                         (not (and (fx> pl 0) (%str-starts-with-at? target-str off pc)))))))
+                                              (if (not done?)
+                                                (let* ((t  (:- (car xs) :fixnum))
+                                                       (pc (:- (model-session-decode-tokens->string rt (list t)) :string)))
+                                                  (match-lp (cdr xs) (fx+ off (string-length pc)) (fx+ ret-x 1) t))
+                                                (let ((rtgt (open-span-merged-rewind-target-pos p0 bn 1 ret-x p1)))
+                                                  (if (fx>= off tlen)
+                                                    ;; Entire `target-str` (`chain` + opening `"`) ALREADY verified in KV!
+                                                    (let ((rtgt1 (fxmax (fx+ p0 1) (fx- rtgt 1))))
+                                                      (when (fx> p1 rtgt1) (%dfa-rewind-open-kv! prog open-span-runner-opt rtgt1))
+                                                      (values (list last-t) is-str?))
+                                                    ;; Retained `ctid` + `ret-x` verified tokens; encode ONLY unmatched suffix contiguously!
+                                                    (let* ((rem-s (substring target-str off tlen))
+                                                           (rem-t (%dfa-encode-text-cached rt rem-s)))
+                                                      (when (fx> p1 rtgt) (%dfa-rewind-open-kv! prog open-span-runner-opt rtgt))
+                                                      (if (pair? rem-t)
+                                                        (values rem-t is-str?)
+                                                        (let ((rtgt1 (fxmax (fx+ p0 1) (fx- rtgt 1))))
+                                                          (when (fx> p1 rtgt1) (%dfa-rewind-open-kv! prog open-span-runner-opt rtgt1))
+                                                          (values (list last-t) is-str?)))))))))
+                                          ;; Fail-closed rewind on suffix mismatch (`SG-9b` Counterexample 4):
+                                          ;; re-encode closing slice/quote + `target-str` contiguously!
+                                          (let* ((q-pfx (if (fx> (string-length sl-s) 0) sl-s "\""))
+                                                 (re-s  (string-append q-pfx target-str)))
+                                            (%maybe-rewind-spec-open-kv! prog bk p0 bn open-span-runner-opt)
+                                            (values (%dfa-encode-text-cached rt re-s) is-str?)))))
                                     ;; No `tail-ctx`: `SG-9c` contiguous `chain ++ "\""` canonical BPE encode for Stage C1!
                                     (if (open-span-contiguous-chain-encode? is-str? #f clen)
                                       (values (append pending (%dfa-encode-text-cached rt target-str)) #t)

@@ -72,7 +72,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
                  wavefront-inram-dflash-asymmetric-floor-rank)
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath
-                 ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap)
+                 ect-moe-quiescent-free-fill-cap ect-moe-premount-target-fill-cap
+                 ect-moe-premount-deficit-slots)
         (only-in :tao3k/kontinuum/runtime/wavefront/lineage-expert-hot-reloader
                  lineage-expert-reloader-warm-base-profile!)
         (only-in :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
@@ -609,7 +610,13 @@
                                                           (qcap (if (and (pre-wired-pool-state? pool) (fx> nl 0) (> sb 0))
                                                                   (let* ((cap0 (pre-wired-pool-state-cap-per-layer pool))
                                                                          (E0   (pre-wired-pool-state-n-experts pool))
-                                                                         (tgt  (fxmax 8 (fx- (fxquotient (fx+ (fx* E0 40) 99) 100) (fxquotient cap0 2)))))
+                                                                         (stg0 (pre-wired-expert-slab-driver-staging pdrv))
+                                                                         (hot0 (if (pre-wired-transient-staging? stg0)
+                                                                                 (pre-wired-transient-layer-live-hot stg0 0)
+                                                                                 0))
+                                                                         ;; `SMH-2a`: Subtract actual live `hot0` (never assumed `cap0 / 2`)
+                                                                         ;; so cold Turn-1 reaches warm Split-Ind residency while reserving `>= 16` slots.
+                                                                         (tgt  (ect-moe-premount-deficit-slots hot0 cap0 E0 40 16)))
                                                                     (fxmin tgt (ect-moe-premount-target-fill-cap raw-q cap0 nl E0 sb)))
                                                                   raw-q))
                                                           (qtel   (host-os-detailed-memory-telemetry))

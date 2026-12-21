@@ -37,6 +37,8 @@
   speculative-roi-oracle-impossible-fast-exit?
   speculative-roi-fast-exit-backoff
   speculative-roi-overram-residency-improved?
+  overram-split-ind-warm-residency?
+  overram-midturn-residency-canary-wake?
   speculative-roi-turn-boundary-skip-rem
   speculative-roi-cross-drafter-turn-skip
   speculative-roi-gate-renewal-reward-cost
@@ -210,6 +212,42 @@
   (and (fx> n-experts 0)
        (fx>= (fx* (fxmax 0 live-hot) 100)
              (fx* n-experts (fxmax 1 exact-min-pct)))))
+
+;; Pure Lean-bound Over-RAM Split-Ind Mode-B warm residency threshold (`SMH-2a`,
+;; `overramSplitIndWarmResidency`): `hot0 >= 30% * E` and `hot0 >= 50% * cap`.
+(def (overram-split-ind-warm-residency?
+       (hot0 : :fixnum)
+       (cap : :fixnum)
+       (n-experts : :fixnum)) => :boolean
+  (let ((h (fxmax 0 hot0)))
+    (and (fx> n-experts 0)
+         (fx> cap 0)
+         (fx>= (fx* h 100) (fx* n-experts 30))
+         (fx>= (fx* h 100) (fx* cap 50)))))
+
+;; Pure Lean-bound single-shot mid-turn residency crossing canary wake (`SMH-2a`,
+;; `overramMidturnResidencyCanaryWake`): wakes an Over-RAM Split-Ind MTP gate out
+;; of cold-boot cooldown AT MOST ONCE per turn (`wake-used? = #f`) the instant
+;; free Tier-1 fills lift `hot0` across warm residency (or grow by >= 10% of `E`).
+(def (overram-midturn-residency-canary-wake?
+       (over-ram? : :boolean)
+       (split-ind-ready? : :boolean)
+       (in-cooldown? : :boolean)
+       (wake-used? : :boolean)
+       (turn-start-hot0 : :fixnum)
+       (live-hot0 : :fixnum)
+       (cap : :fixnum)
+       (n-experts : :fixnum)) => :boolean
+  (let ((ts (fxmax 0 turn-start-hot0))
+        (lv (fxmax 0 live-hot0)))
+    (and over-ram?
+         split-ind-ready?
+         in-cooldown?
+         (not wake-used?)
+         (overram-split-ind-warm-residency? lv cap n-experts)
+         (or (not (overram-split-ind-warm-residency? ts cap n-experts))
+             (and (fx>= lv ts)
+                  (fx>= (fx* (fx- lv ts) 100) (fx* n-experts 10)))))))
 
 ;; Pure Lean-bound turn-boundary Over-RAM ROI persistence & Turn-1 cold-boot guard
 ;; (`turnBoundaryRoiSkipRem` in `OverRamCbfEnvelopeAndSingleWavePrefillLaw.lean`, `OR-ROI-3a/3e`):

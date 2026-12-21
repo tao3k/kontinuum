@@ -46,6 +46,7 @@
   ect-moe-over-ram-cold-evict?
   ect-moe-over-ram-cap-clamp
   ect-moe-premount-target-fill-cap
+  ect-moe-premount-deficit-slots
   ect-moe-sediment-persist-topk
   ect-moe-stage-chunk-preadvise?
   ect-moe-active-wave-free-fill-ok?
@@ -438,6 +439,21 @@
       cap tot-b tram
       (:- (.@ sp over-ram-cold-evict-min-pct) :fixnum))))
 
+;; 10b. Live-`hot0` silence-warm premount deficit (`SMH-2a`, `ectMoePremountDeficitSlots`):
+;; computes exact free-dynamic slots needed to lift live `hot0` to `min(cap - reserve, ceil(E * tgt / 100))`
+;; with strictly `0` evictions and `>= reserve` dynamic slots preserved!
+(def (ect-moe-premount-deficit-slots
+       (hot0 : :fixnum) (cap : :fixnum) (n-experts : :fixnum)
+       (target-pct : :fixnum := 40) (reserve : :fixnum := 16)) => :fixnum
+  (let* ((h0   (fxmax 0 hot0))
+         (c0   (fxmax 0 cap))
+         (e0   (fxmax 0 n-experts))
+         (res  (fxmax 0 reserve))
+         (tgt  (fxquotient (fx+ (fx* e0 (fxmax 0 target-pct)) 99) 100))
+         (mhot (fxmax 0 (fx- c0 res)))
+         (goal (fxmin mhot tgt)))
+    (fxmax 0 (fx- goal h0))))
+
 ;; 11. Dynamic-Config sediment persistence top-K per layer for full warm restart hydration.
 (def (ect-moe-sediment-persist-topk) => :fixnum
   (:- (.@ (current-epistemic-collapse-think-oopp-spec) sediment-persist-topk-per-layer) :fixnum))
@@ -650,6 +666,7 @@
   over-ram-cold-evict?:        ect-moe-over-ram-cold-evict?
   over-ram-cap-clamp:          ect-moe-over-ram-cap-clamp
   premount-target-fill-cap:    ect-moe-premount-target-fill-cap
+  premount-deficit-slots:      ect-moe-premount-deficit-slots
   sediment-persist-topk:       ect-moe-sediment-persist-topk
   stage-chunk-preadvise?:      ect-moe-stage-chunk-preadvise?
   active-wave-free-fill-ok?:   ect-moe-active-wave-free-fill-ok?

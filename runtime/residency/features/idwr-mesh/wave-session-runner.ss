@@ -56,9 +56,18 @@
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
                  model-session-encode-text model-session-decode-tokens->string model-session-last-prompt-ids model-session-eos-ids
-                 model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre!)
+                 model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre!
+                 model-session-mtp-rewind!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
-                 gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
+                 gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?
+                 gpu-program-recur-inputs-saved? gpu-program-recur-wave-B)
+        (only-in :tao3k/kontinuum/runtime/wavefront/device-program-waves
+                 gpu-prog-recur-snapshot! gpu-prog-recur-restore! gpu-prog-recur-restore-and-replay!)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/types
+                 make-closure-open-span-runner-iface)
+        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-ir
+                 open-span-wave-runner-admissible?
+                 recurrent-open-span-rewind-action)
         (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
                  c4-rewriter-stack? c4-rewriter-stack-super32-bank
                  c4-rewriter-stack-active-logit-entropy-sensor)
@@ -485,98 +494,140 @@
               (lp (fx+ i 1))
               #t)))))))
 
-;; Greedy Stage-C Open-Span Speculative Runner (`EC-3`):
-;; runs open string/number spans inside `response_format` JSON-Schema / LALR(1)
-;; through the warm persistent `EpistemicWaveSession` (`DFlash`) on pure-attention
-;; models where O(1) KV rewind at the closing delimiter is exact (`0-ULP`).
+;; Greedy Stage-C Open-Span Speculative Runner (`EC-3` + `SMH-2b`):
+;; returns a typed `OpenSpanRunnerIface` backed by the warm persistent `EpistemicWaveSession`
+;; for BOTH pure-attention + DFlash (`Gemma-4-26B`) AND recurrent GDN + native MTP (`Qwen4-35B-A3B`).
 (def (full-rt-wave-session-make-open-span-runner rt prog (temp : :flonum))
-  (if (or (fl> temp 1e-4)
-          (gpu-prog-has-recurrent? prog)
-          (not (full-rt-wave-session-dflash-active? prog)))
-    #f
-    (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
-           (tenc (if (and (vector? rt) (fx> (vector-length rt) 14))
-                   (vector-ref rt 14)
-                   #f))
-           (ws   (and tenc (full-rt-wave-session-ensure! prog tenc #f (model-session-eos-ids rt) rt)))
-           (df   (full-rt-dflash-cache-ref prog)))
-      (and ws ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df)
-           (let ((step! (.@ jl pb-step!))
-                 (beg!  (.@ jl pb-begin-turn!))
-                 (fls!  (.@ jl pb-flush!))
-                 (sync! (.@ jl dflash-sync-prefill-context!))
-                 (rb!   (.@ jl dflash-rollback-ctx!))
-                 (att!  (.@ jl pb-attach-dflash!))
-                 (agrm! (.@ jl pb-attach-grammar!))
-                 (sgov! (.@ jl dflash-set-governor!))
-                 (egov  ((.@ jl pb-entropy-gov) ws))
-                 (acc   (make-s32vector 64 0))
-                 (inited? #f))
-             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn (warm-continue? #f) (on-extra-tok!-opt #f))
-               (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
-                 (cond
-                   ;; `SG-8c`: Eager prompt-entry grounding BEFORE Stage B overwrites `tap_mh_f16`!
-                   ;; Run `beg! ws` FIRST (resets ROI gate & clears stale turn state), THEN seed
-                   ;; prompt corpus + refresh FR-spec + `rb! df` + `sync! df` so DFlash prompt KV
-                   ;; is NEVER wiped right before Field 1!
-                   ((eq? cur-tok 'init-prompt!)
-                    (set! inited? #t)
-                    ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
-                    ((.@ jl pb-set-post-close-ban-toks!) ws '())
-                    ((.@ jl pb-set-eos-exclude-toks!) ws (model-session-eos-ids rt))
-                    ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
-                    ((.@ jl pb-attach-streaming-ast!) ws #f)
-                    (agrm! ws #f #f #f)
-                    (sgov! df egov)
-                    (att! ws df)
-                    (beg! ws)
-                    (let ((pids (model-session-last-prompt-ids rt)))
-                      (when (pair? pids)
-                        ((.@ jl pb-seed-tokens-async!) ws pids)
-                        ((.@ jl dflash-refresh-frspec!) df pids)))
-                    (rb! df p0)
-                    (sync! df)
-                    0)
-                   ;; `SG-8c`: Eager per-pass incremental grounding (`gap <= last-tap-rows` -> 0 rebases!).
-                   ((eq? cur-tok 'sync-kv!)
-                    (sync! df)
-                    0)
-                   (else
-                    (sgov! df egov)
-                    (att! ws df)
-                    (agrm! ws #f #f #f)
-                    (unless (or warm-continue? inited?)
-                      (beg! ws))
-                    (rb! df p0)
-                    (sync! df)
-                    (let lp ((cur cur-tok) (em 0) (wvs 0))
-                      (if (or (fx>= em max-n) (stop?-fn))
-                        (begin
-                          (fls! ws)
-                          (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                          wvs)
-                        (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
-                          (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
-                            (if (or (fx<= n-acc 0) (fx> nanf 0))
-                              (begin
-                                (fls! ws)
-                                (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                                (fx+ wvs 1))
-                              (begin
-                                (let feed ((i 0))
-                                  (when (fx< i n-acc)
-                                    (if (stop?-fn)
-                                      (when (procedure? on-extra-tok!-opt)
-                                        (on-extra-tok!-opt (s32vector-ref acc i)))
-                                      (on-tok! (s32vector-ref acc i)))
-                                    (feed (fx+ i 1))))
-                                (flush-wave!)
-                                (if (stop?-fn)
-                                  (begin
-                                    (fls! ws)
-                                    (rb! df (:- (gpu-prog-pos prog) :fixnum))
-                                    (fx+ wvs 1))
-                                  (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1))))))))))))))))))
+  (let* ((temp-milli (inexact->exact (round (fl* (flmax 0.0 temp) 1000.0))))
+         (has-rec?   (and (gpu-prog-has-recurrent? prog) #t))
+         (has-df?    (and (full-rt-wave-session-dflash-active? prog) #t))
+         (has-mtp?   (and rt (model-session-mtp-draft-fn rt)
+                          (epistemic-session-mtp-roi-admissible? prog) #t)))
+    (if (not (open-span-wave-runner-admissible? temp-milli has-df? has-rec? has-mtp?))
+      #f
+      (let* ((jl     (.@ FullRtWorkerFeatures. jacobi-lookahead))
+             (tenc   (and (vector? rt) (fx> (vector-length rt) 14) (vector-ref rt 14)))
+             (ws     (and tenc (full-rt-wave-session-ensure! prog tenc #f (model-session-eos-ids rt) rt)))
+             (df     (and has-df? (full-rt-dflash-cache-ref prog)))
+             (df-ok? (and df ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df) #t)))
+        (and ws (or df-ok? has-mtp?)
+             (let ((step! (.@ jl pb-step!))
+                   (beg!  (.@ jl pb-begin-turn!))
+                   (fls!  (.@ jl pb-flush!))
+                   (sync! (.@ jl dflash-sync-prefill-context!))
+                   (rb!   (.@ jl dflash-rollback-ctx!))
+                   (att!  (.@ jl pb-attach-dflash!))
+                   (agrm! (.@ jl pb-attach-grammar!))
+                   (sgov! (.@ jl dflash-set-governor!))
+                   (egov  ((.@ jl pb-entropy-gov) ws))
+                   (acc   (make-s32vector 64 0))
+                   (inited? #f)
+                   (last-w-pos0 0))
+               (make-closure-open-span-runner-iface
+                 ;; `init-prompt!`: eager turn-entry grounding BEFORE Stage B overwrites `tap_mh_f16`.
+                 (lambda ()
+                   (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
+                     (set! inited? #t)
+                     (set! last-w-pos0 p0)
+                     ((.@ jl pb-set-escape-directive!) ws '() 0 -1 14.0)
+                     ((.@ jl pb-set-post-close-ban-toks!) ws '())
+                     ((.@ jl pb-set-eos-exclude-toks!) ws (model-session-eos-ids rt))
+                     ((.@ jl pb-set-in-think-eos-redirect!) ws -1)
+                     ((.@ jl pb-attach-streaming-ast!) ws #f)
+                     (agrm! ws #f #f #f)
+                     (when df-ok? (sgov! df egov) (att! ws df))
+                     (beg! ws)
+                     (let ((pids (model-session-last-prompt-ids rt)))
+                       (when (pair? pids)
+                         ((.@ jl pb-seed-tokens-async!) ws pids)
+                         (when df-ok? ((.@ jl dflash-refresh-frspec!) df pids))))
+                     (when df-ok? (rb! df p0) (sync! df))
+                     0))
+                 ;; `pre-delta!`: pre-delta `blk.N` MTP sync BEFORE Stage A/B overwrites `main-b-h4`.
+                 (lambda (first-tok)
+                   (when (and has-mtp? (fx>= first-tok 0))
+                     (model-session-mtp-sync-b1-pre! rt first-tok))
+                   0)
+                 ;; `sync-mtp-delta!`: post-delta `blk.N` MTP chunk sync (`base-pos + 1 == main-pos`).
+                 (lambda (pos0 toks)
+                   (when (and has-mtp? (pair? toks))
+                     (let* ((del-n (length toks))
+                            (mc    (fx- del-n 1)))
+                       (if (fx> mc 0)
+                         (let ((min2 (make-s32vector mc 0)))
+                           (let lp-m ((xs (cdr toks)) (j 0))
+                             (when (and (pair? xs) (fx< j mc))
+                               (s32vector-set! min2 j (:- (car xs) :fixnum))
+                               (lp-m (cdr xs) (fx+ j 1))))
+                           (model-session-mtp-prefill-chunk! rt min2 mc pos0 (fx- del-n 1)))
+                         (model-session-mtp-prefill-chunk! rt '#s32() 0 pos0 0))))
+                   0)
+                 ;; `sync-kv!`: eager per-pass incremental DFlash grounding.
+                 (lambda () (when df-ok? (sync! df)) 0)
+                 ;; `rewind-to!`: `0-ULP` Stage-C boundary rewind via `recurrent-open-span-rewind-action`.
+                 (lambda (rtgt)
+                   (let* ((p0  (:- (gpu-prog-pos prog) :fixnum))
+                          (act (recurrent-open-span-rewind-action
+                                 has-rec? last-w-pos0 p0 rtgt
+                                 (and (gpu-program-recur-inputs-saved? prog) #t)
+                                 (:- (gpu-program-recur-wave-B prog) :fixnum))))
+                     (case act
+                       ((none) #t)
+                       ((kv-only)
+                        (gpu-prog-set-pos! prog rtgt)
+                        (when df-ok? (rb! df rtgt))
+                        (when has-mtp? (model-session-mtp-rewind! rt (fxmax 0 (fx- rtgt 1)) -1))
+                        #t)
+                       ((recur-restore-zero)
+                        (gpu-prog-set-pos! prog rtgt)
+                        (gpu-prog-recur-restore! prog)
+                        (when has-mtp? (model-session-mtp-rewind! rt rtgt 0))
+                        #t)
+                       ((recur-restore-replay)
+                        (let ((keep (fx- rtgt last-w-pos0)))
+                          (gpu-prog-set-pos! prog rtgt)
+                          (gpu-prog-recur-restore-and-replay! prog keep)
+                          (when has-mtp?
+                            (model-session-mtp-rewind! rt (fxmax 0 (fx- rtgt 1)) (fxmax 0 (fx- keep 1))))
+                          #t))
+                       (else #f))))
+                 ;; `run-span!`: Stage-C speculative open-span wave loop.
+                 (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn warm-continue? on-extra-tok!-opt)
+                   (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
+                     (when df-ok? (sgov! df egov) (att! ws df))
+                     (agrm! ws #f #f #f)
+                     (unless (or warm-continue? inited?) (beg! ws))
+                     (when df-ok? (rb! df p0) (sync! df))
+                     (let lp ((cur cur-tok) (em 0) (wvs 0))
+                       (if (or (fx>= em max-n) (stop?-fn))
+                         (begin
+                           (fls! ws)
+                           (when df-ok? (rb! df (:- (gpu-prog-pos prog) :fixnum)))
+                           wvs)
+                         (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
+                           (set! last-w-pos0 (:- (gpu-prog-pos prog) :fixnum))
+                           (when has-rec? (gpu-prog-recur-snapshot! prog))
+                           (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+                             (if (or (fx<= n-acc 0) (fx> nanf 0))
+                               (begin
+                                 (fls! ws)
+                                 (when df-ok? (rb! df (:- (gpu-prog-pos prog) :fixnum)))
+                                 (fx+ wvs 1))
+                               (begin
+                                 (let feed ((i 0))
+                                   (when (fx< i n-acc)
+                                     (if (stop?-fn)
+                                       (when (procedure? on-extra-tok!-opt)
+                                         (on-extra-tok!-opt (s32vector-ref acc i)))
+                                       (on-tok! (s32vector-ref acc i)))
+                                     (feed (fx+ i 1))))
+                                 (flush-wave!)
+                                 (if (stop?-fn)
+                                   (begin
+                                     (fls! ws)
+                                     (when df-ok? (rb! df (:- (gpu-prog-pos prog) :fixnum)))
+                                     (fx+ wvs 1))
+                                   (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1))))))))))))))))))
 
 ;; matching `full-rt-rpc.ss`'s telemetry contract.
 (def (full-rt-wave-session-run-stream!

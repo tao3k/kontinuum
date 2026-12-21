@@ -68,6 +68,9 @@
   open-span-merged-tail-admissible?
   open-span-merged-rewind-target-pos
   open-span-contiguous-chain-encode?
+  ;; Pure Lean-bound `SMH-2b` Recurrent + Native MTP Universal Open-Span & `0-ULP` Rewind Laws
+  open-span-wave-runner-admissible?
+  recurrent-open-span-rewind-action
   ;; Open-Recursion POO Typed Structured IR Prototypes
   StructuredIrGrammarPrototype.
   JsonObjectIrPrototype.
@@ -105,11 +108,13 @@
        (is-recurrent? : :boolean)
        (caller-floor-rank : :fixnum)
        (prewired-min-rank : :fixnum)) => :fixnum
-  (let* ((base-rk (if has-pdrv? (fxmax caller-floor-rank prewired-min-rank) caller-floor-rank))
+  (let* ((base-rk (if (and has-pdrv? inram-strided?)
+                    (fxmax caller-floor-rank prewired-min-rank)
+                    caller-floor-rank))
          (asym-rk (if (and inram-strided? df-active? coal-ready? (fx= caller-floor-rank 0))
                     0
                     base-rk))
-         (rec-fl  (if is-recurrent? 1 0)))
+         (rec-fl  (if (and is-recurrent? inram-strided?) 1 0)))
     (fxmax rec-fl asym-rk)))
 
 (def (ecc-fused-forced-prefix-batch-cap
@@ -291,6 +296,39 @@
        (has-tail-ctx? : :boolean)
        (chain-len : :fixnum)) => :boolean
   (and is-str? (not has-tail-ctx?) (fx> chain-len 0)))
+
+;; `SMH-2b` (`openSpanWaveRunnerAdmissible`): greedy Stage-C open-span wave-session admission
+;; for BOTH pure-attention DFlash (`Gemma-4-26B`) AND recurrent/non-recurrent native MTP (`Qwen4-35B-A3B`).
+(def (open-span-wave-runner-admissible?
+       (temp-milli : :fixnum)
+       (has-dflash? : :boolean)
+       (has-recurrent? : :boolean)
+       (has-mtp-slot? : :boolean)) => :boolean
+  (and (fx<= temp-milli 0)
+       (or (and (not has-recurrent?) has-dflash?)
+           has-mtp-slot?)))
+
+;; `SMH-2b` (`recurrentOpenSpanRewindAction`): bit-for-bit `0-ULP` Stage-C boundary rewind dispatcher.
+;; Strictly forbids `'kv-only` when `has-rec? = #t`, mandating exact recurrent restore/replay
+;; (`'recur-restore-zero` / `'recur-restore-replay`) or `'fail-closed` on out-of-bounds/missing inputs.
+(def (recurrent-open-span-rewind-action
+       (has-rec? : :boolean)
+       (w-pos0 : :fixnum)
+       (pos1 : :fixnum)
+       (rtgt : :fixnum)
+       (inputs-saved? : :boolean)
+       (wave-B : :fixnum)) => :symbol
+  (cond
+    ((fx> rtgt pos1) 'fail-closed)
+    ((fx= rtgt pos1) 'none)
+    ((not has-rec?) 'kv-only)
+    ((fx< rtgt w-pos0) 'fail-closed)
+    (else
+     (let ((keep (fx- rtgt w-pos0)))
+       (cond
+         ((fx= keep 0) 'recur-restore-zero)
+         ((and inputs-saved? (fx< keep wave-B)) 'recur-restore-replay)
+         (else 'fail-closed))))))
 
 ;; ============================================================================
 ;; 2. Open-Recursion POO Typed Structured IR Prototypes (ZERO `cond` Switches!)
