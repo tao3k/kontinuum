@@ -41,9 +41,11 @@
         :std/sync/atomic)
 
 (export
+  *mtp-shortlist-cap*
   *mtp-rollout-cap*
   *mtp-force-compile-on-tight-uma*
   *mtp-shared-mmap-min-avail-mib*
+  mtp-optimal-shortlist-cap
   mtp-uma-compile-admissible?
   mtp-advance-bonus-required?
   mtp-kv-aligned?
@@ -57,8 +59,23 @@
   register-model-json-file!)
 
 (def *mtp-concat-order* (make-parameter 0))
-(def *mtp-shortlist-cap* (make-parameter 4096))
+(def *mtp-shortlist-cap* (make-parameter -1))
 (def *mtp-rollout-cap* (make-parameter 0))
+
+;; Pure Lean-bound Above-Shannon Native MTP Optimal Vocabulary Law
+;; (`mtpOptimalShortlistCap` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
+;;   - `override-cap >= 0`: explicit caller override (`0` = full exact vocab; `> 0` clamped `[64, V]`).
+;;   - `override-cap < 0` (auto): Over-RAM or `V <= 32768` -> `0` (100% exact recall, zero OOV,
+;;     zero cold shortlist PSO compile spikes); In-RAM large vocab -> `min(V, 32768)`.
+(def (mtp-optimal-shortlist-cap (override-cap : :fixnum)
+                                (vocab-size : :fixnum)
+                                (over-ram? : :boolean)) => :fixnum
+  (let ((v (fxmax 0 vocab-size)))
+    (cond
+      ((fx>= override-cap 0)
+       (if (fx= override-cap 0) 0 (fxmin v (fxmax 64 override-cap))))
+      ((or (fx<= v 32768) over-ram?) 0)
+      (else (fxmin v 32768)))))
 (def *mtp-force-compile-on-tight-uma* (make-parameter #f))
 (def *mtp-shared-mmap-min-avail-mib* (make-parameter #f))
 (def +mtp-tight-uma-min-avail-mib+ 4096)
@@ -168,7 +185,8 @@
 (def (%compile-hc-mtp-graph! store main-g main-b-h4 mtp-layer max-seq-len
                              H ns hc-lr n-q n-kv hd rot-dim rope-base eps
                              n-experts top-k moe-ffn sh-ffn vocab-size eos-ids
-                             (own-store? : :boolean := #f))
+                             (own-store? : :boolean := #f)
+                             (over-ram? : :boolean := #f))
   (let* ((pfx (string-append "blk." (number->string mtp-layer) "."))
          (t   (lambda (suf) (string-append pfx suf)))
          (has-all? (and (mg-has-tensor? store (t "nextn.eh_proj.weight"))
@@ -277,7 +295,7 @@
                  (tok1-s32 (make-s32vector 1 0))
                  (out1-s32 (make-s32vector 1 -1))
                  (sl-cfg (*mtp-shortlist-cap*))
-                 (sl-cap (if (> sl-cfg 0) (min vocab-size (max 64 sl-cfg)) 0))
+                 (sl-cap (mtp-optimal-shortlist-cap sl-cfg vocab-size over-ram?))
                  (sl-buf (if (> sl-cap 0) (gpu-prog-alloc-raw-buf! mg (* sl-cap 4) 0) -1))
                  (sl-st  (if (> sl-cap 0) (make-emmu-kv-shortlist vocab-size max-seq-len sl-cap) #f))
                  (mg-nops (gpu-prog-op-count mg))
@@ -636,11 +654,12 @@
                        min-mb)
                      min-mb)))
         (let* ((own?  (fx= src-kind 1))
+               (pw?   (and (current-gpu-prog-bind-weight-hook) #t))
                (mstor (if own? (gguf-mmap-store-open sidecar-p) store)))
           (when mstor
             (%compile-hc-mtp-graph! mstor g b-h4 n-layers max-seq-len
                                     H ns hc-lr n-q n-kv hd rot-dim rope-base eps
-                                    n-experts top-k moe-ffn sh-ffn vocab-size all-eos own?))))
+                                    n-experts top-k moe-ffn sh-ffn vocab-size all-eos own? pw?))))
       (values (mtl-graph-make-turn-encoder (.@ proto chat-template) (.@ proto template-tokens) 0)
               all-eos
               (and (.@ proto spm-clean) mg-clean-spm-bytes)))))

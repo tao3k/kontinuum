@@ -31,6 +31,12 @@
                  model-session-eos-ids)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
+                 graph-tape-encoder? graph-tape-set-shortlist! graph-tape-clear-shortlist!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+                 pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-inram-strided?
+                 pre-wired-expert-slab-driver-prewarm-inram-ind-cache!)
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner
                  oopp-prefill-enabled?)
         "./full-rt-feature-assembly.ss")
@@ -171,6 +177,25 @@
                   ((.@ jl dflash-load-safetensors!) df dflash-path-opt shortlist-u32: df-ids))
            (begin
              (when tenc ((.@ jl dflash-install-tap-hook!) df tenc))
+             ;; Zero-Cold-Spike Shortlist 1-CB Tape Prewarm
+             ;; (`AboveShannonMtpVocabAndUnionCapPreservationLaw.lean` Section 3):
+             ;; CPU-only (`0` GPU submits) prewarm of `(sl-bid, kfr)` 1-CB indirect tapes
+             ;; inside `dynamic-wind` restoring cleared shortlist `(-1, 0)` on exit.
+             (when (and (graph-tape-encoder? tenc) rt-opt)
+               (let* ((pdrv  (pre-wired-expert-slab-driver-for-prog prog))
+                      (ir?   (and (pre-wired-expert-slab-driver? pdrv)
+                                  (pre-wired-expert-slab-driver-inram-strided? pdrv)
+                                  #t))
+                      (slbid (:- ((.@ jl dflash-frspec-ids-bid) df) :fixnum))
+                      (kfr   (:- ((.@ jl dflash-k-fr) df) :fixnum))
+                      (vsz   (:- (model-session-vocab-size rt-opt) :fixnum)))
+                 (when ((.@ jl dflash-shortlist-prewarm-admissible?) ir? (fx>= slbid 0) kfr vsz)
+                   (dynamic-wind
+                     (lambda () (graph-tape-set-shortlist! tenc slbid kfr))
+                     (lambda ()
+                       (pre-wired-expert-slab-driver-prewarm-inram-ind-cache!
+                         pdrv tenc '(1 2 4 6 8) '(64 256)))
+                     (lambda () (graph-tape-clear-shortlist! tenc))))))
              (concurrent-table-set! +full-rt-dflash-cache+ prog df)
              (when ws-opt ((.@ jl pb-attach-dflash!) ws-opt df))
              df)

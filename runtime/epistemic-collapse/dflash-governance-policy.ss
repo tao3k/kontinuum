@@ -51,6 +51,7 @@
   dflash-effective-block-size
   dflash-adaptive-diffusion-block-size
   lmhead-shortlist-cert-admissible?
+  dflash-shortlist-prewarm-admissible?
   %build-frspec-core-set
   dflash-plan-frspec-tail-pin!
   dflash-attn-regime-bucket
@@ -398,6 +399,21 @@
        (fx> vocab-size 65536)
        (fx>= sl-len 16384)
        (fx< sl-len vocab-size)))
+
+;; Pure Lean-bound Zero-Cold-Spike Shortlist 1-CB Prewarm Admission
+;; (`shortlistPrewarmAdmissible` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
+;; admits CPU-only In-RAM 1-CB tape prewarm for the active `FR-Spec` shortlist strictly
+;; on In-RAM Strided large-vocab models with valid `sl-buf` and `16384 <= k-fr < vocab-size`.
+(def (dflash-shortlist-prewarm-admissible?
+       (inram-strided? : :boolean)
+       (sl-buf-valid? : :boolean)
+       (k-fr : :fixnum)
+       (vocab-size : :fixnum)) => :boolean
+  (and inram-strided?
+       sl-buf-valid?
+       (fx> vocab-size 65536)
+       (fx>= k-fr 16384)
+       (fx< k-fr vocab-size)))
 
 (def (%build-frspec-core-set (ids : :u32vector) (k-fr : :fixnum))
   (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))

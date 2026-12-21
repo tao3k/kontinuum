@@ -27,6 +27,7 @@
         (only-in "../../dflash-block-drafter.ss"
                  dflash-block-engine? dflash-block-engine-has-weights?
                  dflash-block-engine-max-ctx dflash-block-engine-block-size
+                 dflash-block-engine-frspec-ids-bid dflash-block-engine-K-fr
                  dflash-block-engine-entropy-blocked dflash-block-engine-governor-set!
                  dflash-engine-create dflash-engine-load-safetensors!
                  dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
@@ -36,6 +37,7 @@
                  dflash-engine-sample-tap-hamming-dist! dflash-engine-veto-periodic-loop!
                  dflash-effective-post-chunk-window
                  dflash-frspec-async-plan-admissible?
+                 dflash-shortlist-prewarm-admissible?
                  focal-facts-async-defer-admissible?
                  dflash-engine-stats)
         (only-in "shannon-bpat-optimality-policy.ss" shannon-bpat-greedy-sensor-poll-rows)
@@ -159,6 +161,8 @@
       (dflash-has-weights? := dflash-block-engine-has-weights?)
       (dflash-max-ctx := dflash-block-engine-max-ctx)
       (dflash-block-size := dflash-block-engine-block-size)
+      (dflash-frspec-ids-bid := dflash-block-engine-frspec-ids-bid)
+      (dflash-k-fr := dflash-block-engine-K-fr)
       (dflash-entropy-blocked := dflash-block-engine-entropy-blocked)
       (dflash-set-governor! := dflash-block-engine-governor-set!)
       (dflash-create := dflash-engine-create)
@@ -176,6 +180,7 @@
       (dflash-veto-periodic-loop! := dflash-engine-veto-periodic-loop!)
       (dflash-effective-post-chunk-window := dflash-effective-post-chunk-window)
       (dflash-frspec-async-plan-admissible? := dflash-frspec-async-plan-admissible?)
+      (dflash-shortlist-prewarm-admissible? := dflash-shortlist-prewarm-admissible?)
       (focal-facts-async-defer-admissible? := focal-facts-async-defer-admissible?)
       (dflash-stats := dflash-engine-stats)
       (stability-loop-evidence-sound? := stability-loop-evidence-sound?)))

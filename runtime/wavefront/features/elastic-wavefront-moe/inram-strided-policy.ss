@@ -29,6 +29,7 @@
   wavefront-inram-dflash-asymmetric-floor-rank
   wavefront-inram-speculative-union-cap
   wavefront-inram-adaptive-union-cap-pct
+  wavefront-inram-mi-preserving-union-cap-pct
   wavefront-inram-effective-union-cap-pct
   wavefront-gqa-vgrp-admissible?
   wavefront-gqa-regshare-queries-per-tg
@@ -245,6 +246,27 @@
          ((fx<= live-h-mbits 1500) (fxmin eff-base 125))
          ((fx<= live-h-mbits 2500) (fxmin eff-base 150))
          (else eff-base))))))
+
+;; Pure Lean-bound Above-Shannon Mutual-Information-Preserving Batch-Scaled Union Cap
+;; (`miPreservingUnionCapPct` in `AboveShannonMtpVocabAndUnionCapPreservationLaw.lean`):
+;; prevents `125%` (`2`-expert) starvation on `B = 4..16` speculative rows while keeping
+;; `ZeroUlpExact` (`cert-rank >= 2`), `B <= 1`, and `B > 16` strictly unbounded (`0`).
+(def (wavefront-inram-mi-preserving-union-cap-pct
+       (B : :fixnum)
+       (cert-rank : :fixnum)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (base-pct : :fixnum)) => :fixnum
+  (if (or (fx>= cert-rank 2) (fx<= base-pct 0) (fx<= B 1) (fx> B 16))
+    0
+    (let* ((adapt   (wavefront-inram-adaptive-union-cap-pct cert-rank live-h-valid? live-h-mbits base-pct))
+           (b-floor (cond
+                      ((fx= B 2) 125)
+                      ((fx<= B 4) 175)
+                      ((and (fx= cert-rank 0) live-h-valid? (fx<= live-h-mbits 1500)) 200)
+                      ((and (fx= cert-rank 0) live-h-valid? (fx<= live-h-mbits 2500)) 225)
+                      (else 250))))
+      (fxmin 300 (fxmax adapt b-floor)))))
 
 (def (wavefront-inram-effective-union-cap-pct) => :fixnum
   (let* ((pol (:- (.@ WavefrontInRamStridedPolicy. speculative-union-cap-pct) :fixnum))

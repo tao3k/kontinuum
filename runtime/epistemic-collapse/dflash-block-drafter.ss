@@ -67,6 +67,7 @@
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
         dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
+        dflash-shortlist-prewarm-admissible?
         dflash-plan-frspec-tail-pin!
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
         dflash-update-right-censored-cal-q16
