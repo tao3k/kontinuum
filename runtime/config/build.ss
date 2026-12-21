@@ -8,15 +8,17 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("cli-bridge"
-        "config-evolution"
-        "config-guard"
-        "dynamic-config"
-        "dynamic-config-codec"
+      '("dynamic-config-codec"
+        "dynamic-config-state"
         "dynamic-config-coupled"
         "dynamic-config-introspect"
         "dynamic-config-io"
-        "dynamic-config-state"
+        "dynamic-config"
+        "active-snapshot"
+        "dynamic-config-cli"
+        "cli-bridge"
+        "config-evolution"
+        "config-guard"
         "features/policy-envelope/types"
         "features/policy-envelope/objects"
         "features/policy-envelope/interface"

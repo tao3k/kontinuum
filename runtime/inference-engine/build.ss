@@ -9,6 +9,7 @@
   defbuild-script:
   (.o spec:
       '("bpe-snapshot-cache"
+        "bpe-table-loader"
         "bpe-tokenizer"
         "dtype-bridge"
         "execution-policy"
