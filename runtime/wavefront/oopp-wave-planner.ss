@@ -56,6 +56,8 @@
   oopp-swa-rope-horizon-reset-required?
   with-six-law-oopp-context
   oopp-hc-gdn-moe-pyramid-admissible?
+  oopp-hc-gdn-moe-exec-path
+  oopp-hc-gdn-moe-overram-admissible?
   oopp-mode0-token-bin
   oopp-hc-gdn-router-params-sound?
   (struct-out oopp-layer-desc)
@@ -168,6 +170,26 @@
        (fx>= nl 4)
        (fx> warmup first-attn-l)
        (fx< warmup nl)))
+
+;; Lean-bound Over-RAM 4-stream HC + GDN + MoE executor selector (`OOPP-HC-OR`,
+;; `OoppHcGdnMoeOverRamPyramidLaw.lean`): prefers In-RAM 1-CB `omh`, falls back
+;; cleanly to Over-RAM per-layer `range-submit-hook` when `b-hc-tmp >= 0`, else `'flat`.
+(def (oopp-hc-gdn-moe-exec-path
+       (omh-ready? : :boolean) (range-hook-ready? : :boolean) (b-hc-tmp : :fixnum)) => :symbol
+  (cond
+    ((fx< b-hc-tmp 0) 'flat)
+    (omh-ready? 'inram-1cb)
+    (range-hook-ready? 'overram-per-layer)
+    (else 'flat)))
+
+(def (oopp-hc-gdn-moe-overram-admissible?
+       (ns : :fixnum) (H : :fixnum) (nl : :fixnum) (warmup : :fixnum)
+       (b-hc-tmp : :fixnum) (omh-ready? : :boolean) (range-hook-ready? : :boolean)) => :boolean
+  (and (fx>= ns 2) (fx<= ns 8)
+       (fx>= H 64) (fx= (fxmodulo (fx* ns H) 64) 0)
+       (fx>= nl 4)
+       (fx>= warmup 1) (fx< warmup nl)
+       (not (eq? (oopp-hc-gdn-moe-exec-path omh-ready? range-hook-ready? b-hc-tmp) 'flat))))
 
 ;; Pure Lean-bound bin assignment mirror (`oopp_bin255_sink_preservation_and_hc_router_sound`):
 ;; bin 255 is strictly exclusive to pinned tokens; unpinned boundary neighbors get bin 254.
@@ -370,53 +392,64 @@
          (lkv      (gpu-prog-layer-emuu-kv-pos prog))
          (zero-f   (f32->u32-bits 0.0)))
     (graph-tape-begin-oopp-wave! enc)
-    ;; Op 0: Token Embedding at full `cb`
-    (graph-tape-encode-oopp-op! enc 0 cb c0 #f #f)
+    ;; Op 0 (plus any leading Layer-0 PLE ops before layer 0 start) at full `cb`
+    (let ((l0-start (if (fx> nl 0) (oopp-layer-desc-start-op (vector-ref layers 0)) 1)))
+      (do ((op-i 0 (fx+ op-i 1))) ((fx>= op-i l0-start))
+        (graph-tape-encode-oopp-op! enc op-i cb c0 #f #f)))
     (cond
-      ((and (or (eq? mode 'pyramid-moe) (eq? mode 'pyramid-gdn-attn))
+      ((and (memq mode '(pyramid-moe pyramid-gdn-attn pyramid-hc-gdn-moe))
             (graph-tape-has-range-submit-hook? enc)
-            (not (and (eq? mode 'pyramid-moe) (graph-tape-oopp-moe-hook enc))))
-       ;; Per-layer ticket reaping on the serial Metal queue (`LCP-9` / `[RED-NEG-LCP-7]`):
+            (not (and (memq mode '(pyramid-moe pyramid-hc-gdn-moe))
+                      (graph-tape-oopp-moe-hook enc))))
+       ;; Per-layer ticket reaping on the serial Metal queue (`LCP-9` / `OOPP-HC-OR`):
        ;; `graph-tape-submit-range!` synchronously waits router `tk-A`, so `prev-tk` and
        ;; `tk-pre` are ALREADY completed (~1us reap, 0 GPU stall), keeping peak active
        ;; tickets strictly `<= 3` across arbitrary layer counts and chunk counts.
-       (let lp ((l 0) (cur-B cb) (prev-tk -1))
-         (if (= l nl)
-           prev-tk
-           (let* ((ld      (vector-ref layers l))
-                  (tgt-B   (vector-ref lt-vec l))
-                  (kv-p0   (u32vector-ref lkv l))
-                  (b-o     (oopp-layer-desc-b-o ld))
-                  (ares    (oopp-layer-desc-attn-res-op ld))
-                  (rop     (oopp-layer-desc-router-op ld))
-                  (end-i   (oopp-layer-desc-end-op ld))
-                  (pre-end (if (>= rop 0) rop end-i)))
-             (when (> l 0) (graph-tape-begin-oopp-wave! enc))
-             (when (< tgt-B cur-B)
-               (graph-tape-emit-oopp-tg! enc "mg_oopp_pyramid_rank_b" 1 1 256
-                                         '((0 rt 8)) `((1 ,cur-B) (2 ,tgt-B) (3 0) (4 0)))
-               (graph-tape-emit-oopp-tg! enc "mg_oopp_compact_rows_b" tgt-B 1 256
-                                         `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H)))
-               (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
-                                         `((0 scratch ,b-o) (1 scratch ,b-x)) `((2 ,H)))
-               (set! cur-B tgt-B))
-             (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
-                 ((= op-i pre-end))
-               (when (= op-i ares)
-                 (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
-                                           `((0 scratch ,b-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
-               (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f))
-             (let ((tk-pre (graph-tape-submit-oopp-wave! enc)))
-               (if (< tk-pre 0)
-                 (begin (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk)) tk-pre)
-                 (if (>= rop 0)
-                   (let ((tk-post (graph-tape-submit-range! enc rop end-i cur-B kv-p0 0 0)))
-                     (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
-                     (gpu-prog-wait-ticket! prog tk-pre)
-                     (if (< tk-post 0) tk-post (lp (+ l 1) cur-B tk-post)))
-                   (begin
-                     (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
-                     (lp (+ l 1) cur-B tk-pre)))))))))
+       ;; Supports both 1-stream (`pyramid-moe`/`pyramid-gdn-attn`) and Over-RAM 4-stream
+       ;; HC + GDN + MoE (`pyramid-hc-gdn-moe` via `b-hc-tmp` and `ns * H`).
+       (let ((hc?      (eq? mode 'pyramid-hc-gdn-moe))
+             (h-stream (* (oopp-graph-meta-n-streams meta) H))
+             (b-hc-tmp (oopp-graph-meta-b-hc-tmp meta)))
+         (let lp ((l 0) (cur-B cb) (prev-tk -1))
+           (if (= l nl)
+             prev-tk
+             (let* ((ld      (vector-ref layers l))
+                    (tgt-B   (vector-ref lt-vec l))
+                    (kv-p0   (u32vector-ref lkv l))
+                    (b-o     (oopp-layer-desc-b-o ld))
+                    (c-tmp   (if hc? b-hc-tmp b-o))
+                    (c-dim   (if hc? h-stream H))
+                    (nov-x   (if hc? (oopp-layer-desc-b-h ld) b-x))
+                    (ares    (oopp-layer-desc-attn-res-op ld))
+                    (rop     (oopp-layer-desc-router-op ld))
+                    (end-i   (oopp-layer-desc-end-op ld))
+                    (pre-end (if (>= rop 0) rop end-i)))
+               (when (> l 0) (graph-tape-begin-oopp-wave! enc))
+               (when (< tgt-B cur-B)
+                 (graph-tape-emit-oopp-tg! enc "mg_oopp_pyramid_rank_b" 1 1 256
+                                           '((0 rt 8)) `((1 ,cur-B) (2 ,tgt-B) (3 0) (4 0)))
+                 (graph-tape-emit-oopp-tg! enc "mg_oopp_compact_rows_b" tgt-B 1 256
+                                           `((0 scratch ,b-x) (1 scratch ,c-tmp) (2 rt 8)) `((3 ,c-dim)))
+                 (graph-tape-emit-oopp-tg! enc "mg_oopp_copy_rows_b" tgt-B 1 256
+                                           `((0 scratch ,c-tmp) (1 scratch ,b-x)) `((2 ,c-dim)))
+                 (set! cur-B tgt-B))
+               (do ((op-i (oopp-layer-desc-start-op ld) (+ op-i 1)))
+                   ((= op-i pre-end))
+                 (when (= op-i ares)
+                   (graph-tape-emit-oopp-tg! enc "mg_conv_novelty_eval_b" cur-B 1 256
+                                             `((0 scratch ,nov-x) (1 scratch ,b-o) (2 rt 8)) `((3 ,H))))
+                 (graph-tape-encode-oopp-op! enc op-i cur-B kv-p0 #t #f))
+               (let ((tk-pre (graph-tape-submit-oopp-wave! enc)))
+                 (if (< tk-pre 0)
+                   (begin (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk)) tk-pre)
+                   (if (>= rop 0)
+                     (let ((tk-post (graph-tape-submit-range! enc rop end-i cur-B kv-p0 0 0)))
+                       (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
+                       (gpu-prog-wait-ticket! prog tk-pre)
+                       (if (< tk-post 0) tk-post (lp (+ l 1) cur-B tk-post)))
+                     (begin
+                       (when (>= prev-tk 0) (gpu-prog-wait-ticket! prog prev-tk))
+                       (lp (+ l 1) cur-B tk-pre))))))))))
       ((eq? mode 'pyramid-moe)
        (let ((cur-B cb) (omh (graph-tape-oopp-moe-hook enc)))
          (do ((l 0 (+ l 1))) ((= l nl))
@@ -568,7 +601,11 @@
                  (plan     (plan-oopp-wave meta cb n-sink n-tail n-spine #f bulk? swa-lv?)))
             (if (or (eq? (oopp-wave-plan-mode plan) 'flat)
                     (and (eq? (oopp-wave-plan-mode plan) 'pyramid-hc-gdn-moe)
-                         (not (graph-tape-oopp-moe-hook enc))))
+                         (eq? (oopp-hc-gdn-moe-exec-path
+                                (and (graph-tape-oopp-moe-hook enc) #t)
+                                (graph-tape-has-range-submit-hook? enc)
+                                (oopp-graph-meta-b-hc-tmp meta))
+                              'flat)))
               'flat
               (let ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f)))
                 (if (not (= r0 0))
@@ -595,7 +632,7 @@
 ;;   - `128 < last-c < 256` -> `(128, 64, last-c - 192)` if `last-c > 192`, else `(128, last-c - 128)`
 ;;   - `64 < last-c < 128` -> `(64, last-c - 64)`
 ;;   - `last-c <= 64`, `last-c == 128`, or `256 <= last-c <= 1280` -> unchanged `(last-c)`
-(def (oopp-split-tail-chunks chunks)
+(def (oopp-split-tail-chunks chunks (split-small-tail? : :boolean := #t))
   (if (null? chunks)
     '()
     (let lp ((xs chunks) (acc '()))
@@ -604,6 +641,8 @@
           (cond
             ((> last-c 1280)
              (reverse (cons (- last-c 1024) (cons 1024 acc))))
+            ((not split-small-tail?)
+             (reverse (cons last-c acc)))
             ((and (> last-c 192) (< last-c 256))
              (reverse (cons (- last-c 192) (cons 64 (cons 128 acc)))))
             ((and (> last-c 128) (<= last-c 192))
@@ -622,12 +661,12 @@
 (def (oopp-run-prefill-chunks-async! prog enc (s32-all : :s32vector)
                                      (start-off : :fixnum) (chunks-in : :list)
                                      (total-pf : :fixnum) decode-piece-fn)
-  (let ((chunks (if (oopp-prefill-enabled?) (oopp-split-tail-chunks chunks-in) chunks-in)))
+  (let* ((hook?  (and (graph-tape-has-range-submit-hook? enc) (not (graph-tape-oopp-moe-hook enc))))
+         (chunks (if (oopp-prefill-enabled?) (oopp-split-tail-chunks chunks-in (not hook?)) chunks-in)))
     (if (null? chunks)
       0
       (let* ((max-cb   (apply max chunks))
            (nops     (gpu-prog-op-count prog))
-           (hook?    (and (graph-tape-has-range-submit-hook? enc) (not (graph-tape-oopp-moe-hook enc))))
            (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
            (elig?    (and meta (oopp-graph-meta-eligible? meta)))
            (tail-len (%clamp-int 256 64 1024))
@@ -661,7 +700,11 @@
                  (c0  (gpu-prog-pos prog))
                  (use-oopp? (and elig? (>= cb 64)
                                  (or (not (eq? (oopp-graph-meta-mode meta) 'pyramid-hc-gdn-moe))
-                                     (and (graph-tape-oopp-moe-hook enc) #t)))))
+                                     (not (eq? (oopp-hc-gdn-moe-exec-path
+                                                 (and (graph-tape-oopp-moe-hook enc) #t)
+                                                 (graph-tape-has-range-submit-hook? enc)
+                                                 (oopp-graph-meta-b-hc-tmp meta))
+                                               'flat))))))
             (do ((j 0 (+ j 1))) ((= j cb))
               (s32vector-set! cin j (s32vector-ref s32-all (+ start-off rel j))))
             (if use-oopp?
