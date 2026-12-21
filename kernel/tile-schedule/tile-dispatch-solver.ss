@@ -28,13 +28,15 @@
         "./ascend-davinci-ub-cube-router.ss"
         "./ordered-egraph-cps-mimo.ss"
         "./tile-descriptor-catalog.ss"
-        "./tile-dispatch-cost-model.ss")
+        "./tile-dispatch-cost-model.ss"
+        "./superwave-dispatch-planner.ss")
 
 (export
   (import: "./ascend-davinci-ub-cube-router.ss")
   (import: "./ordered-egraph-cps-mimo.ss")
   (import: "./tile-descriptor-catalog.ss")
   (import: "./tile-dispatch-cost-model.ss")
+  (import: "./superwave-dispatch-planner.ss")
   ;; Tile-engine contract vocabulary (owned by `kernel/s-tile-lang/contract.ss`), re-exported
   ;; by name only so dispatch consumers keep one import without pulling the whole language.
   QuantDtypeSymbol TileOperatorSymbol TileFamilySymbol AccumulatorPrecisionSymbol
@@ -146,6 +148,7 @@
                      (memory-order acquire-release))
                    st)
         (lp))))
+  (flush-superwave-dispatch-cache!)
   (.call ParetoOverlapOptimizer. memo-clear! +tile-engine-cache+))
 
 ;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys

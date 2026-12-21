@@ -167,6 +167,7 @@
           ("turn_unwind_faults" (quiescent-turn-unwind-fault-count))
           ("openapi_digest"     (tile-crucible-openapi-digest))
           ("solver_calibration" (%calibration->hash cal))
+          ("superwave_dispatch_cache" (superwave-dispatch-cache-stats))
           ("available_presets"  (map car +tile-crucible-http-presets+)))))
 
 ;; ---------------------------------------------------------------------------
@@ -282,11 +283,27 @@
                (fw-rcpt  (and fw-spec (.call STileLang. .admit-npu-shadow-candidate fw-spec)))
                (ab-spec  (and (hash-key? j "npu_abba_gate") (hash-get j "npu_abba_gate")))
                (ab-rcpt  (and ab-spec (.call STileLang. .evaluate-abba-gate ab-spec)))
+               (pl-spec  (and (hash-key? j "persistent_layer_wave") (hash-get j "persistent_layer_wave")))
+               (pl-dec   (and (hash-table? pl-spec)
+                              (let* ((pt (rc-opt-string pl-spec "target" "ascend-910c"))
+                                     (pl (rc-opt-string pl-spec "layer_arch" "hybrid-gdn-moe"))
+                                     (pq (rc-opt-string pl-spec "quant_dtype" "q4_0"))
+                                     (pm (rc-opt-exact-int pl-spec "m_dim" 8 1 4096))
+                                     (pn (rc-opt-exact-int pl-spec "n_dim" 128 16 16384))
+                                     (pk (rc-opt-exact-int pl-spec "k_dim" 256 16 16384))
+                                     (nl (rc-opt-exact-int pl-spec "n_layers" 32 1 256))
+                                     (sl (rc-opt-exact-int pl-spec "slice_us" 1200 100 8000)))
+                                (if (rc-any-invalid? (list pt pl pq pm pn pk nl sl))
+                                  (solve-vsync-persistent-layer-wave-plan "ascend-910c" 'hybrid-gdn-moe 'q4_0 0 0 0)
+                                  (solve-vsync-persistent-layer-wave-plan
+                                    pt (string->symbol pl) (string->symbol pq) pm pn pk
+                                    n-layers: nl requested-slice-us: sl)))))
                (adm?     (and (.@ rcpt admitted?)
                               (or (not gantt) (.@ gantt admitted?))
                               (or (not pareto) (.@ pareto admitted?))
                               (or (not fw-rcpt) (.@ fw-rcpt admitted?))
-                              (or (not ab-rcpt) (.@ ab-rcpt admitted?))))
+                              (or (not ab-rcpt) (.@ ab-rcpt admitted?))
+                              (or (not pl-dec) (vsync-persistent-layer-decision-admitted? pl-dec))))
                (out      (wave-boundary-receipt->hash rcpt)))
           (when gantt
             (hash-put! out "npu_pipe_gantt" (npu-pipe-gantt-receipt->hash gantt))
@@ -308,6 +325,11 @@
             (unless (.@ ab-rcpt admitted?)
               (hash-put! out "admitted" #f)
               (hash-put! out "reason" (symbol->string (.@ ab-rcpt reason)))))
+          (when pl-dec
+            (hash-put! out "persistent_layer_wave" (vsync-persistent-layer-decision->hash pl-dec))
+            (unless (vsync-persistent-layer-decision-admitted? pl-dec)
+              (hash-put! out "admitted" #f)
+              (hash-put! out "reason" (symbol->string (vsync-persistent-layer-decision-reason pl-dec)))))
           (%tc-json-resp adm? (if adm? 200 422) out))))))
 
 (def (%handle-crucible-measure-wave! (body : :string))

@@ -84,9 +84,8 @@
                           (make-checked-sram-live-buf 'l0a_buf 'l0a a-bytes 1 3 double-buffer: db)
                           (make-checked-sram-live-buf 'l0b_buf 'l0b b-bytes 1 3 double-buffer: db)
                           (make-checked-sram-live-buf 'l0c_acc 'l0c c-bytes 1 4 double-buffer: 1))
-                    ;; Phase [4, 5]: Epilogue UB (reuses Prologue UB offsets cleanly!)
-                    (list (make-checked-sram-live-buf 'ub_in   'ub c-bytes 4 5 double-buffer: 1)
-                          (make-checked-sram-live-buf 'ub_out  'ub c-bytes 4 5 double-buffer: 1)))))
+                    ;; Phase [4, 5]: In-place Epilogue UB (reuses Prologue UB offsets cleanly!)
+                    (list (make-checked-sram-live-buf 'ub_out  'ub c-bytes 4 5 double-buffer: db)))))
     (plan-sram-lifetimes bufs pool-caps: caps)))
 
 (def (%evaluate-candidate

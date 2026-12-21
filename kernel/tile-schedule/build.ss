@@ -14,6 +14,7 @@
         "online-solver"
         "tile-descriptor-catalog"
         "tile-dispatch-cost-model"
+        "superwave-dispatch-planner"
         "tile-dispatch-solver"
         "graph-dag-analyzer"
         "features/csr-dag-analyzer/types"

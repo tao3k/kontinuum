@@ -33,6 +33,12 @@
       (schedule-phase-split-mimo-wave := schedule-phase-split-mimo-wave)
       (solve-mimo-dark-slot-wave-plan := solve-mimo-dark-slot-wave-plan)
       (solve-cps-megakernel-wave-plan := solve-cps-megakernel-wave-plan)
+      (solve-stile-mop-operator-bundle := solve-stile-mop-operator-bundle)
+      (solve-certified-superwave-dispatch-plan := solve-certified-superwave-dispatch-plan)
+      (solve-persistent-layer-dispatch-plan := solve-persistent-layer-dispatch-plan)
+      (solve-vsync-persistent-layer-wave-plan := solve-vsync-persistent-layer-wave-plan)
+      (flush-superwave-dispatch-cache! := flush-superwave-dispatch-cache!)
+      (superwave-dispatch-cache-stats := superwave-dispatch-cache-stats)
       (admit-epistemic-trace-cartridge := admit-epistemic-trace-cartridge)))
 
 (def (EnableTileScheduleParetoEngine (inherited :~ object?))

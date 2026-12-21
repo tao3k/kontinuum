@@ -59,7 +59,11 @@
   effective-prefill-strict-zero-ulp?
   prefill-post-softcap-mu2
   set-prefill-post-softcap-mu2!
-  epistemic-attn-dispatch-plan)
+  epistemic-attn-dispatch-plan
+  spec-stile-mop-operator-bundle
+  spec-certified-superwave-plan
+  spec-persistent-layer-wave-plan
+  spec-vsync-persistent-layer-plan)
 
 (def (plan-name p) (car p))
 (def (plan-rpt  p) (cadr p))
@@ -268,3 +272,72 @@
                    (head-role-split-plan-sink-blocks plan)
                    (head-role-split-plan-local-blocks plan)
                    rlo rhi flgs theta))))))
+
+;; ---------------------------------------------------------------------------
+;; S-Tile-Lang Certified Super-Wave & Persistent Layer Runtime Dispatch Hooks
+;; (generation-checked O(1) hotpath cache; invalidated atomically via
+;; `flush-graph-dispatch-spec-cache!` -> `flush-tile-dispatch-cache!`)
+;; ---------------------------------------------------------------------------
+
+(def (spec-stile-mop-operator-bundle dtype-or-id (B : :fixnum) (N : :fixnum := 1024) (K : :fixnum := 1024)
+                                     profile: (profile #f)
+                                     n-q-heads: (n-q : :fixnum := 16)
+                                     n-kv-heads: (n-kv : :fixnum := 4)
+                                     head-dim: (hd : :fixnum := 128)
+                                     n-experts: (n-exp : :fixnum := 8)
+                                     top-k: (top-k : :fixnum := 2)
+                                     vocab-size: (vocab : :fixnum := 65536)
+                                     seq-len: (seq-len : :fixnum := 64))
+  => stile-mop-operator-bundle
+  (let ((target (or profile (active-machine-profile))))
+    (solve-stile-mop-operator-bundle
+      target dtype-or-id B N K
+      n-q-heads: n-q n-kv-heads: n-kv head-dim: hd
+      n-experts: n-exp top-k: top-k vocab-size: vocab seq-len: seq-len)))
+
+(def (spec-certified-superwave-plan (op-kind : :symbol) dtype-or-id
+                                    (B : :fixnum) (N : :fixnum := 128) (K : :fixnum := 256)
+                                    profile: (profile #f)
+                                    epilogue-vec: (epi : :symbol := 'silu-vrec-nr)
+                                    npu-profile: (npu-prof-opt #f))
+  => certified-superwave-dispatch-plan
+  (let ((target (or profile (active-machine-profile))))
+    (solve-certified-superwave-dispatch-plan
+      target op-kind dtype-or-id B N K
+      epilogue-vec: epi npu-profile: npu-prof-opt)))
+
+(def (spec-persistent-layer-wave-plan (layer-arch : :symbol) dtype-or-id
+                                      (B : :fixnum) (N : :fixnum := 128) (K : :fixnum := 256)
+                                      profile: (profile #f)
+                                      npu-profile: (npu-prof-opt #f)
+                                      n-q-heads: (n-q : :fixnum := 16)
+                                      n-kv-heads: (n-kv : :fixnum := 4)
+                                      head-dim: (hd : :fixnum := 128)
+                                      n-experts: (n-exp : :fixnum := 8)
+                                      top-k: (top-k : :fixnum := 2)
+                                      vocab-size: (vocab : :fixnum := 65536))
+  => certified-layer-wave-dispatch-plan
+  (let ((target (or profile (active-machine-profile))))
+    (solve-persistent-layer-dispatch-plan
+      target layer-arch dtype-or-id B N K
+      npu-profile: npu-prof-opt
+      n-q-heads: n-q n-kv-heads: n-kv head-dim: hd
+      n-experts: n-exp top-k: top-k vocab-size: vocab)))
+
+(def (spec-vsync-persistent-layer-plan (layer-arch : :symbol) dtype-or-id
+                                       (B : :fixnum) (N : :fixnum := 128) (K : :fixnum := 256)
+                                       profile: (profile #f)
+                                       n-layers: (n-layers : :fixnum := 32)
+                                       requested-slice-us: (req-slice-us : :fixnum := 1200)
+                                       fixed-overhead-us: (fixed-oh-us : :fixnum := 60)
+                                       in-flight-cmdbufs: (inflight-cb : :fixnum := 1)
+                                       npu-profile: (npu-prof-opt #f))
+  => vsync-persistent-layer-decision
+  (let ((target (or profile (active-machine-profile))))
+    (solve-vsync-persistent-layer-wave-plan
+      target layer-arch dtype-or-id B N K
+      n-layers: n-layers
+      requested-slice-us: req-slice-us
+      fixed-overhead-us: fixed-oh-us
+      in-flight-cmdbufs: inflight-cb
+      npu-profile: npu-prof-opt)))

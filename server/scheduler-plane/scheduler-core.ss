@@ -54,6 +54,11 @@
                  create-kont-actor-scheduler
                  actor-exec-continuation-scheduler-close!)
         :tao3k/kontinuum/runtime/concurrency/staged-device-pipeline
+        (only-in :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+                 superwave-dispatch-cache-stats)
+        (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-spec
+                 spec-persistent-layer-wave-plan
+                 spec-vsync-persistent-layer-plan)
         (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-yield!))
 
 (export compute-idle-coalesce-target
@@ -68,11 +73,13 @@
         scheduler-ingress-guard-telemetry
         scheduler-wave-vsync-metrics
         scheduler-core-telemetry-snapshot
+        scheduler-plan-persistent-layer-wave
         scheduler-loop!
         SchedulerCoreEngine.
         SchedulerCoreTelemetryCollector.
         SchedulerAdmissionStage.
         SchedulerWaveGuardStage.
+        SchedulerSuperwavePlanStage.
         SchedulerDispatchPipeline.)
 
 ;; Single-pass zero-alloc active sweep checking cancel/timeout/fact-invalidation
@@ -490,14 +497,36 @@
     (hash-put! h "hot_before_cold" (atomic-fxbox-ref %sched-coop-hot-before-cold-b (memory-order acquire)))
     h))
 
-;; Wait-free snapshot combining ingress guard, VSync wave, and zero-GC coop wave-mux metrics.
+;; Wait-free snapshot combining ingress guard, VSync wave, zero-GC coop wave-mux,
+;; and certified S-Tile-Lang persistent super-wave cache metrics.
 (def (scheduler-core-telemetry-snapshot) => :object
   (let ((h (make-hash-table)))
     (hash-put! h "ingress_guards" (scheduler-ingress-guard-telemetry))
     (hash-put! h "wave_vsync" (scheduler-wave-vsync-metrics))
     (hash-put! h "fastpath" (scheduler-fastpath-metrics))
     (hash-put! h "coop_wave_mux" (%scheduler-coop-mux-metrics))
+    (hash-put! h "superwave_dispatch_cache" (superwave-dispatch-cache-stats))
     h))
+
+;; Certified S-Tile-Lang persistent decoder-layer wave planner gated by the
+;; scheduler's active 120Hz VSync micro-quantum slice estimator.
+(def (scheduler-plan-persistent-layer-wave (layer-arch : :symbol)
+                                           dtype-or-id
+                                           (wlen : :fixnum)
+                                           (N : :fixnum := 128)
+                                           (K : :fixnum := 256)
+                                           need-dense?: (need-dense? : :boolean := #f)
+                                           overlapped-pf?: (overlapped-pf? : :boolean := #f)
+                                           n-layers: (n-layers : :fixnum := 32)
+                                           profile: (profile #f)
+                                           npu-profile: (npu-prof-opt #f))
+  (let ((slice-us (scheduler-estimate-wave-slice-us wlen need-dense? overlapped-pf?)))
+    (spec-vsync-persistent-layer-plan
+      layer-arch dtype-or-id (fxmax 1 wlen) N K
+      profile: profile
+      n-layers: n-layers
+      requested-slice-us: slice-us
+      npu-profile: npu-prof-opt)))
 
 ;;; =========================================================================
 ;;; POO, Tracked CLOS-MOP, Std.Telemetry & Std.Pipelines Integration
@@ -514,6 +543,9 @@
   admit-with-credit!:     scheduler-admit-single-req-with-credit!
   drain-teardown!:        scheduler-drain-pending-on-teardown!
   run-coop-wave-batch!:   scheduler-exec-cooperative-wave-batch!
+  plan-persistent-layer:  spec-persistent-layer-wave-plan
+  plan-vsync-layer-wave:  scheduler-plan-persistent-layer-wave
+  superwave-cache-stats:  superwave-dispatch-cache-stats
   telemetry:              scheduler-core-telemetry-snapshot)
 
 (defmethod/tracked (engine-contract-admissible? (eng (prototype SchedulerCoreEngine.)) ctx)
@@ -544,6 +576,7 @@
     decode-step-bounds-firewall
     unified-plain-and-general-vsync-admission
     zero-gc-cooperative-actor-wave-mux
+    certified-persistent-superwave-dispatch
     abnormal-teardown-drain))
 
 (defmethod/tracked (engine-specialize (eng (prototype SchedulerCoreEngine.))
@@ -601,10 +634,35 @@
       (cons (cons 'vsync-slice-us slice)
             (if (list? ctx) ctx '())))))
 
+(define-pipeline-stage SchedulerSuperwavePlanStage. (GuardStageMixin.)
+  (feature: 'scheduler-core-superwave-plan-stage)
+  (implementation: 'guard-stage-certified-persistent-superwave-dispatch)
+  (stage-name: 'scheduler-core-superwave-plan)
+  (guard: (ctx)
+    (let* ((w-pair (and (list? ctx) (assq 'wlen ctx)))
+           (wlen   (if (and w-pair (fixnum? (cdr w-pair))) (cdr w-pair) 0)))
+      (fx> wlen 0)))
+  (step: (ctx _escape!)
+    (let* ((w-pair  (and (list? ctx) (assq 'wlen ctx)))
+           (l-pair  (and (list? ctx) (assq 'layer-arch ctx)))
+           (dt-pair (and (list? ctx) (assq 'quant-dtype ctx)))
+           (d-pair  (and (list? ctx) (assq 'need-dense ctx)))
+           (p-pair  (and (list? ctx) (assq 'overlapped-pf ctx)))
+           (wlen    (if (and w-pair (fixnum? (cdr w-pair))) (cdr w-pair) 1))
+           (larch   (if (and l-pair (symbol? (cdr l-pair))) (cdr l-pair) 'hybrid-gdn-moe))
+           (qdt     (if (and dt-pair (symbol? (cdr dt-pair))) (cdr dt-pair) 'q4_0))
+           (dense?  (and d-pair (cdr d-pair) #t))
+           (pf?     (and p-pair (cdr p-pair) #t))
+           (dec     (scheduler-plan-persistent-layer-wave
+                      larch qdt wlen 128 256
+                      need-dense?: dense? overlapped-pf?: pf?)))
+      (cons (cons 'persistent-layer-decision dec)
+            (if (list? ctx) ctx '())))))
+
 (define-composed-pipeline SchedulerDispatchPipeline.
   (feature: 'scheduler-core-composed-dispatch)
-  (implementation: 'bounds-and-vsync-guarded-scheduler-dispatch-pipeline)
-  (stages: SchedulerAdmissionStage. SchedulerWaveGuardStage.))
+  (implementation: 'bounds-vsync-and-superwave-guarded-scheduler-dispatch-pipeline)
+  (stages: SchedulerAdmissionStage. SchedulerWaveGuardStage. SchedulerSuperwavePlanStage.))
 
 (for-each force-object
           (list SchedulerCoreEngine.

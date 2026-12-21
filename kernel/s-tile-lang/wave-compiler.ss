@@ -126,9 +126,8 @@
             (make-checked-sram-live-buf 'l0a_buf        'l0a a-bytes 1 3 double-buffer: db)
             (make-checked-sram-live-buf 'l0b_buf        'l0b b-bytes 1 3 double-buffer: db)
             (make-checked-sram-live-buf 'l0c_acc        'l0c c-bytes 1 4 double-buffer: 1))
-      ;; Phase [4, 5]: Epilogue UB (reuses Prologue UB offsets!)
-      (list (make-checked-sram-live-buf 'ub_epilogue_in 'ub c-bytes 4 5 double-buffer: 1)
-            (make-checked-sram-live-buf 'ub_epilogue_o  'ub c-bytes 4 5 double-buffer: 1))
+      ;; Phase [4, 5]: In-place Epilogue UB (reuses Prologue UB offsets!)
+      (list (make-checked-sram-live-buf 'ub_epilogue_o  'ub c-bytes 4 5 double-buffer: db))
       ;; Cross-phase GPU shared memory arena (Prologue [0,1] reused by Epilogue [2,3])
       (if has-gpu?
         (list (make-checked-sram-live-buf 'smem_stage_a 'shared 8192 0 1 double-buffer: 1)
