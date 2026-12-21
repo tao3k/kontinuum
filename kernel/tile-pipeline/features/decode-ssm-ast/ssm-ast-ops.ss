@@ -12,7 +12,10 @@
 ;;;   7. `stage-msl-raw-ptq1-gemm-bm4-tglut`,
 ;;;      `stage-msl-raw-ptq1-fused-swiglu-bm4-tglut` (ADR-0061 Raw PTQ1_0).
 
-(import :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/tile-algebra)
 
 (export stage-msl-flash-gqa-s8-merge-d256
@@ -20,7 +23,12 @@
         stage-msl-gqa-sigmoid-gate-f4
         stage-msl-cascade-super32-pack-q-d256
         stage-msl-raw-ptq1-gemm-bm4-tglut
-        stage-msl-raw-ptq1-fused-swiglu-bm4-tglut)
+        stage-msl-raw-ptq1-fused-swiglu-bm4-tglut
+        ;; 5-Backend Portable S-Tile-Lang Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+        FusedSplitQgNormRopeTileOp.
+        FlashGqaSplitMergeTileOp.
+        +ssm-ast-s-tile-op-catalog+
+        emit-ssm-ast-s-tile-ops-ast)
 
 ;;; =========================================================================
 ;;; 5. Pure-AST 27B Output-Gated GQA `head_dim=256` Kernels (ADR-0058)
@@ -397,3 +405,70 @@
     (unless (msl-sexpr-audit-0ulp-clean? ir)
       (error "stage-msl-raw-ptq1-fused-swiglu-bm4-tglut failed Audit0ULP AST lint" fn-name))
     (finalize-staged-kernel "raw_ptq1_fused_swiglu_bm4_tglut" fn-name k-dim 2560 ir #t)))
+
+;; ===========================================================================
+;; 5-Backend Portable S-Tile-Lang IR Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+;; ===========================================================================
+
+(.def (FusedSplitQgNormRopeTileOp. self [TileOpBase.])
+  op-family: 'hybrid-ssm-norm-rope
+  feature-name: 'decode-ssm-ast
+  impl-name: 'fused-splitqg-norm-rope-s-tile
+  op-kind: 'fused-splitqg-norm-rope dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_ssm"
+  bm: 1 bn: 256 bk: 256 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 4096
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_fused_splitqg_norm_rope"
+  .emit-ast: (.@ STileLang. .emit-fused-norm-rope))
+
+(.def (FlashGqaSplitMergeTileOp. self [TileOpBase.])
+  op-family: 'flash-gqa-split-merge
+  feature-name: 'decode-ssm-ast
+  impl-name: 'flash-gqa-split-merge-s-tile
+  op-kind: 'flash-gqa-split-merge dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_gqa"
+  bm: 1 bn: 256 bk: 8 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 4096
+  sram-bytes: 64 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_flash_gqa_split_merge"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'kont_stile_flash_gqa_split_merge
+        ((ro float split_o 0) (ro float split_m 1) (ro float split_l 2) (rw float out 3)
+         (const uint B 4) (const uint n_heads 5) (const uint head_dim 6) (const uint n_splits 7))
+        (decl uint h (gid-x))
+        (decl uint b (gid-y))
+        (if (or (>= b B) (>= h n_heads)) ((return)))
+        (local-array float smem_sc 16)
+        (decl ulong bh (+ (* (call ulong b) (call ulong n_heads)) (call ulong h)))
+        ;; Exact log-sum-exp max-merge across split partitions in FP32
+        (decl float g_max (f -1.0e30))
+        (for (decl uint s (u 0)) (< s n_splits) (++ s)
+          (decl ulong ms_idx (+ (* bh (call ulong n_splits)) (call ulong s)))
+          (decl float l_s (ref split_l ms_idx))
+          (decl float m_s (ref split_m ms_idx))
+          (if (and (> l_s (f 0.0)) (> m_s g_max))
+            ((set! g_max m_s))))
+        (decl float g_sum (f 0.0))
+        (for (decl uint s (u 0)) (< s n_splits) (++ s)
+          (decl ulong ms_idx (+ (* bh (call ulong n_splits)) (call ulong s)))
+          (decl float l_s (ref split_l ms_idx))
+          (decl float sc (?: (> l_s (f 0.0)) (call exp (- (ref split_m ms_idx) g_max)) (f 0.0)))
+          (if (== tid (u 0))
+            ((set! (ref smem_sc (bit-and s (u 15))) sc)))
+          (+= g_sum (* l_s sc)))
+        (barrier)
+        (decl float inv_l (/ (f 1.0) (?: (> g_sum (f 1.0e-12)) g_sum (f 1.0))))
+        (for (decl uint d tid) (< d head_dim) (+= d (u 32))
+          (decl float acc (f 0.0))
+          (for (decl uint s (u 0)) (< s n_splits) (++ s)
+            (decl ulong ms_idx (+ (* bh (call ulong n_splits)) (call ulong s)))
+            (decl float l_s (ref split_l ms_idx))
+            (if (> l_s (f 0.0))
+              ((decl ulong o_idx (+ (* ms_idx (call ulong head_dim)) (call ulong d)))
+               (+= acc (* (ref split_o o_idx) (ref smem_sc (bit-and s (u 15))))))))
+          (set! (ref out (+ (* bh (call ulong head_dim)) (call ulong d)))
+                (* acc inv_l))))))
+
+(def +ssm-ast-s-tile-op-catalog+
+  (list FusedSplitQgNormRopeTileOp. FlashGqaSplitMergeTileOp.))
+
+(def (emit-ssm-ast-s-tile-ops-ast (L MetalTileLowering.))
+  (map (lambda (op) ((.@ op .emit-ast) L)) +ssm-ast-s-tile-op-catalog+))

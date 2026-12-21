@@ -16,9 +16,12 @@
 ;;;
 ;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/gpu-dsl
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast)
 
@@ -26,7 +29,12 @@
         stage-msl-moe-build-group-plan
         stage-msl-moe-grouped-amx-8x16
         stage-msl-moe-canonical-reduce-0ulp
-        moe-router-bundle-entries)
+        moe-router-bundle-entries
+        ;; 5-Backend Portable S-Tile-Lang Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+        MoeRouterTopk0UlpTileOp.
+        MoeCanonicalReduce0UlpTileOp.
+        +moe-router-s-tile-op-catalog+
+        emit-moe-router-s-tile-ops-ast)
 
 (def +mr-10dt-loaders+
   '((f32      . kont_load16_f32)
@@ -326,3 +334,49 @@
          +mr-10dt-loaders+)
     (list
       (cons (stage-msl-moe-canonical-reduce-0ulp)   "kont_msl_moe_canonical_reduce_0ulp"))))
+
+;; ===========================================================================
+;; 5-Backend Portable S-Tile-Lang IR Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+;; ===========================================================================
+
+(.def (MoeRouterTopk0UlpTileOp. self [TileOpBase.])
+  op-family: 'sparse-moe-routing
+  feature-name: 'attention-moe-ast
+  impl-name: 'moe-router-topk-0ulp-s-tile
+  op-kind: 'moe-router-topk-0ulp dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_moe"
+  bm: 1 bn: 64 bk: 64 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 4096
+  sram-bytes: 512 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_moe_router_topk_0ulp"
+  .emit-ast: (.@ STileLang. .emit-moe-router-topk))
+
+(.def (MoeCanonicalReduce0UlpTileOp. self [TileOpBase.])
+  op-family: 'sparse-moe-routing
+  feature-name: 'attention-moe-ast
+  impl-name: 'moe-canonical-reduce-0ulp-s-tile
+  op-kind: 'moe-canonical-reduce-0ulp dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_moe"
+  bm: 1 bn: 256 bk: 8 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 4096
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_moe_canonical_reduce_0ulp"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'kont_stile_moe_canonical_reduce_0ulp
+        ((ro float moe_out_bk 0) (ro float top_w 1) (ro float sh_out 2) (rw float x_inout 3)
+         (const uint B 4) (const uint H 5) (const uint K 6) (const uint has_shared 7))
+        (decl uint h (+ (* (gid-x) (u 256)) tid))
+        (decl uint b (gid-y))
+        (if (or (>= h H) (>= b B)) ((return)))
+        (decl float acc (f 0.0))
+        (for (decl uint k (u 0)) (< k K) (++ k)
+          (decl ulong bk (+ (* (call ulong b) (call ulong K)) (call ulong k)))
+          (+= acc (* (ref top_w bk)
+                     (ref moe_out_bk (+ (* bk (call ulong H)) (call ulong h))))))
+        (decl ulong bh (+ (* (call ulong b) (call ulong H)) (call ulong h)))
+        (if (> has_shared (u 0))
+          ((+= acc (ref sh_out bh))))
+        (+= (ref x_inout bh) acc))))
+
+(def +moe-router-s-tile-op-catalog+
+  (list MoeRouterTopk0UlpTileOp. MoeCanonicalReduce0UlpTileOp.))
+
+(def (emit-moe-router-s-tile-ops-ast (L MetalTileLowering.))
+  (map (lambda (op) ((.@ op .emit-ast) L)) +moe-router-s-tile-op-catalog+))

@@ -13,15 +13,23 @@
 ;;;
 ;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/gpu-dsl
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast)
 
 (export stage-msl-mla-batched-wuk-amx-8x32
         stage-msl-mla-batched-wuv-amx-8x16
-        mla-amx-bundle-entries)
+        mla-amx-bundle-entries
+        ;; 5-Backend Portable S-Tile-Lang Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+        MlaAbsorbedScoreTileOp.
+        MlaLatentProjectTileOp.
+        +mla-amx-s-tile-op-catalog+
+        emit-mla-amx-s-tile-ops-ast)
 
 (def +ma-10dt-loaders+
   '((f32      . kont_load16_f32)
@@ -209,3 +217,51 @@
            (let ((k (stage-msl-mla-batched-wuv-amx-8x16 (car entry) (cdr entry))))
              (cons k (staged-msl-kernel-fn-name k))))
          +ma-10dt-loaders+)))
+
+;; ===========================================================================
+;; 5-Backend Portable S-Tile-Lang IR Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+;; ===========================================================================
+
+(.def (MlaAbsorbedScoreTileOp. self [TileOpBase.])
+  op-family: 'mla-latent-attention
+  feature-name: 'attention-moe-ast
+  impl-name: 'mla-absorbed-score-s-tile
+  op-kind: 'mla-absorbed-score dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_mla"
+  bm: 32 bn: 64 bk: 64 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 4096
+  sram-bytes: 256 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_mla_absorbed_score"
+  .emit-ast: (.@ STileLang. .emit-mla-absorbed-score))
+
+(.def (MlaLatentProjectTileOp. self [TileOpBase.])
+  op-family: 'mla-latent-attention
+  feature-name: 'attention-moe-ast
+  impl-name: 'mla-latent-project-s-tile
+  op-kind: 'mla-latent-project dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_mla"
+  bm: 8 bn: 32 bk: 64 bank-pad: 0 warps: 1 min-batch: 1 max-batch: 4096
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_mla_latent_project"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'kont_stile_mla_latent_project
+        ((ro float x_in 0) (ro float w_proj 1) (rw float y_out 2)
+         (const uint B 3) (const uint n_heads 4) (const uint d_in 5) (const uint d_out 6))
+        (decl uint od (gid-x))
+        (decl uint bh (gid-y))
+        (if (or (>= od d_out) (>= bh (* B n_heads))) ((return)))
+        (decl uint h (% bh n_heads))
+        (decl ulong x_base (* (call ulong bh) (call ulong d_in)))
+        (decl ulong w_base (* (+ (* (call ulong h) (call ulong d_out)) (call ulong od))
+                              (call ulong d_in)))
+        (decl float acc (f 0.0))
+        (for (decl uint k tid) (< k d_in) (+= k (u 32))
+          (+= acc (* (ref x_in (+ x_base (call ulong k)))
+                     (ref w_proj (+ w_base (call ulong k))))))
+        (decl float tot (warp-sum acc))
+        (if (== lane (u 0))
+          ((set! (ref y_out (+ (* (call ulong bh) (call ulong d_out)) (call ulong od))) tot))))))
+
+(def +mla-amx-s-tile-op-catalog+
+  (list MlaAbsorbedScoreTileOp. MlaLatentProjectTileOp.))
+
+(def (emit-mla-amx-s-tile-ops-ast (L MetalTileLowering.))
+  (map (lambda (op) ((.@ op .emit-ast) L)) +mla-amx-s-tile-op-catalog+))
