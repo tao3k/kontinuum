@@ -208,7 +208,7 @@
   (using (b bridge :- entropy-certificate-bridge)
     (let ((old-eff b.eff-rank))
       (let-values (((nxt-gov nxt-eff nxt-dw)
-                    (asymmetric-stream-next-cert-state
+                    (asymmetric-root-exact-span-next-cert-state
                       b.asym-root-exact?
                       b.gov-rank b.floor-rank b.span-guard-rank b.calm-dwell
                       b.in-protected-span? fresh? h-mbits margin-milli)))

@@ -149,8 +149,10 @@
        (min-obs : :fixnum)
        (time-ewma : :flonum)
        (toks-ewma : :flonum)
-       (thr-cost : :flonum)) => :boolean
-  (and (fx>= obs-cnt 2)
+       (thr-cost : :flonum)
+       (probe-waves : :fixnum := 2)) => :boolean
+  (and (fx<= probe-waves 2)
+       (fx>= obs-cnt 2)
        (fx< obs-cnt min-obs)
        (fl> time-ewma (fl* 1.75 (fl* thr-cost (flmax 1.0 toks-ewma))))))
 
@@ -484,7 +486,7 @@
                                  (speculative-roi-oracle-impossible-fast-exit?
                                    cnt1 s.min-obs raw-t w-toks thr proposed-width))))
                   (when (or ora?
-                            (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr))
+                            (speculative-roi-catastrophic-loss-fast-exit? cnt1 s.min-obs te1 ke1 thr s.probe-waves))
                     (let ((fast-bk (speculative-roi-fast-exit-backoff ora? s.min-backoff s.max-backoff)))
                       (set! s.backoff-cur fast-bk)
                       (set! s.skip-rem fast-bk)

@@ -96,6 +96,7 @@
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
    (entropy-blocked : :fixnum) (cooldown-rem : :fixnum) (veto-cooldown-rem : :fixnum) (backoff-h-mbits : :fixnum) (consec-blocks : :fixnum) (pre-draft-skips : :fixnum)
    (last-prop-n : :fixnum) (emp-p-ewma : :flonum) (diff-cal-q16 : :fixnum)
+   (diff-cal-b2-q16 : :fixnum) (last-p1-prob : :flonum)
    (tau-b2-by-cert : :f64vector) (tau-b4-by-cert : :f64vector) (tau-b8-by-cert : :f64vector) (tau-b16-by-cert : :f64vector)
    (tau-inram-regime? : :boolean) (tau-coal-regime? : :boolean)
    (frspec-core-set : :t) (frspec-tail-repacks : :fixnum)
@@ -230,7 +231,7 @@
                 p-sk8 p-sk16 p-skr p-qknd
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0 0 0 0.72 78643
+                0 0 0 0 0 0 0 0 0 0 0.72 78643 98304 0.5
                 (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
                   (f64vector (dflash-init-tau-for-regime ir? cr? 0 2) (dflash-init-tau-for-regime ir? cr? 1 2) (dflash-init-tau-for-regime ir? cr? 2 2)))
                 (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))

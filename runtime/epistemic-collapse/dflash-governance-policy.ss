@@ -310,7 +310,7 @@
         ((fx<= width-bucket 4)
          (cond ((fx= lane 0) 1.55) ((fx= lane 1) 1.68) (else 1.85)))
         ((fx<= width-bucket 8)
-         (cond ((fx= lane 0) 1.68) ((fx= lane 1) 1.90) (else 2.20)))
+         (cond ((fx= lane 0) 1.65) ((fx= lane 1) 1.90) (else 2.20)))
         (else
          (cond ((fx= lane 0) 3.40) ((fx= lane 1) 3.65) (else 3.95)))))
     (dflash-init-tau-for-cert inram-strided? cert-rank width-bucket)))

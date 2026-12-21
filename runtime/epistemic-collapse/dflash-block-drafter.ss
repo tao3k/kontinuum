@@ -97,9 +97,13 @@
         dflash-quantum-ceiling
         dflash-exact-tile-quantum-ceiling
         dflash-adaptive-quantum-ratio-bps
+        dflash-adaptive-quantum-ratio-bps-v2
         dflash-quantum-fill-width
         dflash-tier-aware-quantum-fill-width
         dflash-width-aware-cal-q16-cap
+        dflash-decoupled-cal-select
+        dflash-update-decoupled-b2-cal-q16
+        dflash-update-decoupled-frechet-cal-q16
         dflash-engine-drain-inflight-fifo!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
         dflash-engine-peek-frontier-anchors
@@ -406,10 +410,11 @@
                                     #f
                                     (lambda (depth is-fork? prob)
                                       (dflash-tree-node-cold-byte-admissible? #f depth is-fork? prob)))))
+                    (set! e.last-p1-prob (flmax 0.0 (flmin 1.0 (f32vector-ref e.host-meta 4))))
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma)))
+                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch e.emp-p-ewma e.diff-cal-b2-q16)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
                         ;; `dflash_unverified_block_no_emp_poisoning` + Single-Authority:
@@ -454,7 +459,8 @@
                (nsat   (if (fx>= need-k 7) (fx+ e.horizon-sat-streak 1) 0))
                (nblk   (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
-          (set! e.diff-cal-q16 (dflash-update-right-censored-cal-q16 e.diff-cal-q16 n-acc e.last-el prop-n))
+          (set! e.diff-cal-b2-q16 (dflash-update-decoupled-b2-cal-q16 e.diff-cal-b2-q16 n-acc (fl+ 1.0 e.last-p1-prob) prop-n))
+          (set! e.diff-cal-q16 (dflash-update-decoupled-frechet-cal-q16 e.diff-cal-q16 n-acc e.last-el prop-n))
           (set! e.horizon-obs-waves nobs)
           (set! e.horizon-sat-streak (if (fx= nblk e.block-size) nsat 0))
           (unless (fx= nblk e.block-size)
@@ -519,7 +525,7 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643)
+    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 98304) (set! e.last-p1-prob 0.5)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))
@@ -591,7 +597,7 @@
       (prefetch-hits . ,e.prefetch-hits) (prefetch-discards . ,e.prefetch-discards)
       (total-tree-forks . ,e.total-tree-forks) (entropy-blocked . ,e.entropy-blocked) (roi-skips . ,(speculative-roi-gate-roi-skips e.roi-gate))
       (last-draft-ms . ,e.last-draft-ms) (last-flush-ms . ,e.last-flush-ms) (last-el . ,e.last-el)
-      (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16)
+      (emp-p-ewma . ,e.emp-p-ewma) (diff-cal-q16 . ,e.diff-cal-q16) (diff-cal-b2-q16 . ,e.diff-cal-b2-q16)
       (tau-b2 . ,(f64vector-ref e.tau-b2-by-cert 0))
       (tau-b4 . ,(f64vector-ref e.tau-b4-by-cert 0))
       (tau-b8 . ,(f64vector-ref e.tau-b8-by-cert 0))

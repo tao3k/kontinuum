@@ -30,5 +30,6 @@
   "prefix-publish-policy": "exact-boundary",
   "tier3-cartridge-mode": "kslab-only",
   "checkpoint-dir": "Gemma-4-26B-A4B",
-  "checkpoint-file": "gemma-4-26B_q4_0-it.gguf"
+  "checkpoint-file": "gemma-4-26B_q4_0-it.gguf",
+  "dflash-dir": "dflash-gemma4-26b"
 }

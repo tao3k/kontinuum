@@ -53,12 +53,17 @@
   dflash-quantum-ceiling
   dflash-exact-tile-quantum-ceiling
   dflash-adaptive-quantum-ratio-bps
+  dflash-adaptive-quantum-ratio-bps-v2
   dflash-quantum-fill-width
   dflash-tier-aware-quantum-fill-width
   dflash-select-entropy-gated-span
   +dflash-frechet-cal-q16-max+
+  +dflash-cal-b2-q16-init+
   dflash-effective-cal-q16-cap
   dflash-width-aware-cal-q16-cap
+  dflash-decoupled-cal-select
+  dflash-update-decoupled-b2-cal-q16
+  dflash-update-decoupled-frechet-cal-q16
   dflash-frechet-coupled-step
   (struct-out dflash-tree-scratch)
   create-dflash-tree-scratch
@@ -272,6 +277,7 @@
 ;;   3. Monotonic auto-retreat: `obs <= raw_el` strictly decays `cal_q16` back toward `65536`.
 (def +dflash-cal-q16-min+      65536)  ;; 1.00x
 (def +dflash-cal-q16-init+     78643)  ;; 1.20x
+(def +dflash-cal-b2-q16-init+  98304)  ;; 1.50x (decoupled non-Frechet B=2 initial prior)
 (def +dflash-cal-q16-max+     108134)  ;; 1.65x (legacy uncensored ceiling)
 (def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
 (def +dflash-frechet-cal-q16-max+ 88474) ;; 1.35x (Fréchet-coupled non-double-boosting ceiling)
@@ -290,6 +296,17 @@
   (if (and (fx>= k 3) (fl> emp-p 0.0))
     +dflash-frechet-cal-q16-max+
     +dflash-rc-cal-q16-max+))
+
+;; Pure Lean-bound decoupled dual-regime calibration selector (`decoupledCalSelect` in
+;; `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`):
+;; `k <= 2` reads the non-Frechet `cal-b2-q16` lane (bounded `[1.00x, 2.25x]`), strictly
+;; isolated from `k >= 3` Frechet residuals; `k >= 3` with active `emp-p > 0` reads the
+;; Frechet-coupled `cal-fr-q16` lane (bounded `[1.00x, 1.35x]`).
+(def (dflash-decoupled-cal-select (k : :fixnum) (emp-p : :flonum)
+                                  (cal-b2-q16 : :fixnum) (cal-fr-q16 : :fixnum)) => :fixnum
+  (if (and (fx>= k 3) (fl> emp-p 0.0))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-frechet-cal-q16-max+ cal-fr-q16))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ cal-b2-q16))))
 
 ;; Exact Fréchet-Coupled Non-Autoregressive Block-Diffusion Survival
 ;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 1-7):
@@ -355,6 +372,35 @@
                  ewma)))
     (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ nxt))))
 
+;; Pure Lean-bound decoupled `r = 1` (`B = 2`) non-Frechet calibration update
+;; (`decoupledCalUpdateB2` in `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`):
+;; updates strictly from first-slot acceptance (`min(2, real-acc)`) against `1 + p0[1]`
+;; (`raw-b2-el`), never poisoned by `k >= 3` Frechet coupling and strictly retreating on OOD.
+(def (dflash-update-decoupled-b2-cal-q16 (prev-b2-q16 : :fixnum) (real-acc : :fixnum)
+                                         (raw-b2-el : :flonum) (prop-width : :fixnum)) => :fixnum
+  (if (fx>= prop-width 2)
+    (let ((acc-b2 (if (fx>= real-acc 2) 2 1)))
+      (dflash-update-right-censored-cal-q16 prev-b2-q16 acc-b2 raw-b2-el 2))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-rc-cal-q16-max+ prev-b2-q16))))
+
+;; Pure Lean-bound decoupled `k >= 3` Frechet-coupled calibration update
+;; (`decoupledCalUpdateFrechet` in `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`):
+;; strictly invariant on `prop-width <= 2` waves and bounded within `[1.00x, 1.35x]`.
+(def (dflash-update-decoupled-frechet-cal-q16 (prev-fr-q16 : :fixnum) (real-acc : :fixnum)
+                                              (raw-el : :flonum) (prop-width : :fixnum)) => :fixnum
+  (if (fx>= prop-width 3)
+    (let* ((pq   (fxmax +dflash-cal-q16-min+ (fxmin +dflash-frechet-cal-q16-max+ prev-fr-q16)))
+           (d-r  (flmax 0.0 (fl- (exact->inexact (fxmax 1 real-acc)) 1.0)))
+           (d-0  (flmax 0.0 (fl- (flmax 1.0 raw-el) 1.0)))
+           (obs  (inexact->exact (round (fl* (fl/ (fl+ d-r 0.25) (fl+ d-0 0.25)) 65536.0))))
+           (oc   (fxmax +dflash-cal-obs-floor+ (fxmin +dflash-frechet-cal-q16-max+ obs)))
+           (ewma (fxquotient (fx+ (fx* 3 pq) oc) 4))
+           (nxt  (if (fx>= real-acc prop-width)
+                   (fxmax ewma (fx+ pq +dflash-rc-cal-step+))
+                   ewma)))
+      (fxmax +dflash-cal-q16-min+ (fxmin +dflash-frechet-cal-q16-max+ nxt)))
+    (fxmax +dflash-cal-q16-min+ (fxmin +dflash-frechet-cal-q16-max+ prev-fr-q16))))
+
 ;; Pure Certificate-Stratified `tau(certRank, B)` (`dflash_cert_stratified_tau_isolated`):
 ;; Keeps `BoundedKl (0)`, `ArgmaxInvariant (1)`, and `ZeroUlpExact (2)` latency ratios
 ;; strictly isolated so an expensive `ZeroUlp` wave never poisons `BoundedKl` DFlash admission.
@@ -362,10 +408,17 @@
   (let ((idx (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2))))
     (f64vector-ref v idx)))
 
+;; Outlier-clamped certificate-stratified tau EWMA (`outlierClampedTauUpdateMilli` in
+;; `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`): bounds upward single-wave
+;; swap-jitter spikes to `cur * 1.35` while preserving full `[0.85, 6.0]` range and
+;; unrestricted downward convergence when silicon latency improves.
 (def (dflash-cert-stratified-tau-update! (v : :f64vector) (cert-rank : :fixnum) (obs-tau : :flonum)) => :flonum
-  (let* ((idx (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))
-         (cl  (flmax 0.85 (flmin 6.0 obs-tau)))
-         (nxt (fl+ (fl* 0.80 (f64vector-ref v idx)) (fl* 0.20 cl))))
+  (let* ((idx     (cond ((fx<= cert-rank 0) 0) ((fx= cert-rank 1) 1) (else 2)))
+         (cur     (flmax 0.85 (flmin 6.0 (f64vector-ref v idx))))
+         (hi-step (fl* cur 1.35))
+         (capped  (flmin obs-tau hi-step))
+         (cl      (flmax 0.85 (flmin 6.0 capped)))
+         (nxt     (flmax 0.85 (flmin 6.0 (fl+ (fl* 0.80 cur) (fl* 0.20 cl))))))
     (f64vector-set! v idx nxt)
     nxt))
 
@@ -450,6 +503,16 @@
   (cond
     ((fx= (%hw-tau-bucket-local best-k) (%hw-tau-bucket-local ceil-k)) 10800)
     ((and (fx= best-k 4) (fx= ceil-k 8)) 11500)
+    (else 10800)))
+
+;; Aligned adaptive quantum-fill ratio ceiling (`adaptiveQuantumRatioBpsV2` in
+;; `DecoupledCalibrationBimodalRoiAndAsymSpanLaw.lean`): admits `4 -> 8` up to `11800` bps
+;; (`1.18x`) under strict Renewal-Reward dominance, absorbing EWMA jitter on flat In-RAM
+;; coalesced silicon while strictly rejecting Over-RAM spikes (`>= 1.25x`).
+(def (dflash-adaptive-quantum-ratio-bps-v2 (best-k : :fixnum) (ceil-k : :fixnum)) => :fixnum
+  (cond
+    ((fx= (%hw-tau-bucket-local best-k) (%hw-tau-bucket-local ceil-k)) 10800)
+    ((and (fx= best-k 4) (fx= ceil-k 8)) 11800)
     (else 10800)))
 
 (def (dflash-quantum-fill-width
@@ -556,11 +619,15 @@
                                  (cold-budget-fn #f)
                                  (sunk-cost-post-diff? : :boolean := #t)
                                  (scratch-opt #f)
-                                 (emp-p : :flonum := 0.0))
+                                 (emp-p : :flonum := 0.0)
+                                 (diff-cal-b2-q16 : :fixnum := -1))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
-         (c-obs (fl/ (flmax 0.0 obs-ms) t1)))
+         (c-obs (fl/ (flmax 0.0 obs-ms) t1))
+         (eff-b2-cal (if (fx>= diff-cal-b2-q16 +dflash-cal-q16-min+)
+                       diff-cal-b2-q16
+                       diff-cal-q16)))
     (if (or (fx<= lim 1) (fx<= bd 1)
             (and (not force-unthrottled?) (fl> c-obs max-obs-frac)))
       (values 1 0 1.0)
@@ -675,12 +742,14 @@
                                     (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (cal-b  (dflash-width-aware-cal-q16-cap best-k emp-p))
                                            (cal-c  (dflash-width-aware-cal-q16-cap q-ceil emp-p))
-                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k diff-cal-q16 cal-b))
+                                           (cq-b   (dflash-decoupled-cal-select best-k emp-p eff-b2-cal diff-cal-q16))
+                                           (cq-c   (dflash-decoupled-cal-select q-ceil emp-p eff-b2-cal diff-cal-q16))
+                                           (el-b   (dflash-calibrated-diffusion-el (dflash-linear-cal-el best-el cal-scale) p1-m best-k cq-b cal-b))
                                            (el-cr  (f64vector-ref node-el (fx- q-ceil 1)))
-                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil diff-cal-q16 cal-c))
+                                           (el-c   (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-cr cal-scale) p1-m q-ceil cq-c cal-c))
                                            (tau-b  (flmax 1.0 (:- (tau-fn best-k) :flonum)))
                                            (tau-c  (flmax 1.0 (:- (tau-fn q-ceil) :flonum)))
-                                           (rbps   (dflash-adaptive-quantum-ratio-bps best-k q-ceil))
+                                           (rbps   (dflash-adaptive-quantum-ratio-bps-v2 best-k q-ceil))
                                            (fk     (dflash-quantum-fill-width
                                                      best-k added
                                                      (inexact->exact (round (fl* tau-b 1000.0)))
@@ -694,8 +763,9 @@
                                         (let ((eq-ceil (dflash-exact-tile-quantum-ceiling best-k added)))
                                           (if (and (fx> eq-ceil best-k) (fx< eq-ceil q-ceil) (fx<= eq-ceil added))
                                             (let* ((cal-e (dflash-width-aware-cal-q16-cap eq-ceil emp-p))
+                                                   (cq-e  (dflash-decoupled-cal-select eq-ceil emp-p eff-b2-cal diff-cal-q16))
                                                    (el-er (f64vector-ref node-el (fx- eq-ceil 1)))
-                                                   (el-e  (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-er cal-scale) p1-m eq-ceil diff-cal-q16 cal-e))
+                                                   (el-e  (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-er cal-scale) p1-m eq-ceil cq-e cal-e))
                                                    (tau-e (flmax 1.0 (:- (tau-fn eq-ceil) :flonum))))
                                               (if (and (fl<= tau-e (fl* tau-b 1.08))
                                                        (fl> (fl* el-e (fl+ tau-b (flmax 0.0 c-obs)))
@@ -711,7 +781,8 @@
                                            (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (el-lin (dflash-linear-cal-el el-raw cal-scale))
                                            (cal-hi (dflash-width-aware-cal-q16-cap k emp-p))
-                                           (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16 cal-hi))
+                                           (cq-k   (dflash-decoupled-cal-select k emp-p eff-b2-cal diff-cal-q16))
+                                           (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k cq-k cal-hi))
                                            (br-k   (s32vector-ref node-br (fx- k 1)))
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
                                            (gain   (fl/ el-k (fl+ tau-b c-obs)))
