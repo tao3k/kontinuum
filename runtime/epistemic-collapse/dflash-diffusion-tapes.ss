@@ -12,7 +12,7 @@
         "eagle-keg3-codec.ss"
         "dflash-tree-builder.ss"
         "dflash-real-ckpt-loader.ss"
-        (only-in "dflash-config-and-taps.ss" dflash-ground-rebase-needed?)
+        (only-in "dflash-config-and-taps.ss" dflash-ground-rebase-needed? dflash-bf16-m8-chunk-plan)
         "speculative-roi-gate.ss"
         "dflash-governance-policy.ss"
         "dflash-engine-state.ss")
@@ -64,6 +64,24 @@
        (fx+ ci 1)))))
 
 
+;; Emit native BF16 `M=8` striped projection (`DF-FC-BF16`) via compiled `mg_qmm_spec_bf16_m8`.
+(def (%emit-dflash-bf16-lin! (e : dflash-block-engine) tape (ci0 : :fixnum)
+                             (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
+                             (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum)) => :fixnum
+  (let ((gx (%cdiv N 4)) (hw (%h-dev w-bid)) (hx (%h-dev x-bid)) (hy (%h-dev y-bid))
+        (uN (u32s->u8v-le (list N))) (uK (u32s->u8v-le (list K))) (uA (u32s->u8v-le (list add-y))))
+    (let lp ((chunks (dflash-bf16-m8-chunk-plan g N K)) (ci ci0))
+      (if (null? chunks)
+        ci
+        (let* ((ch (car chunks))
+               (cm (cadr ch))
+               (xo (caddr ch))
+               (yo (cadddr ch)))
+          (%pack2d! tape ci e.p-bf16-m8 gx 1 128
+                    `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
+                    `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
+          (lp (cdr chunks) (fx+ ci 1)))))))
+
 ;; Shared ground-chunk tape packer (`ci` -> `new-ci`) used by both standalone grounding and 1-CB fused prefetch.
 (def (%dflash-pack-ground-chunk!
        (e : dflash-block-engine) (tape : :u8vector) (ci0 : :fixnum)
@@ -82,7 +100,9 @@
     (%pack2d! tape ci e.p-gather (%cdiv MH 256) g 256
               `((0 ,(%h-dev e.tap-mh-f16-bid)) (1 ,(%h-dev e.acc-idx-bid)) (2 ,(%h-dev e.ctx-3h-bid)))
               `((3 ,(u32s->u8v-le (list MH))) (4 ,(u32s->u8v-le (list (fx+ row-start off)))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list (if use-i? 1 0))))))
-    (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0 e.fc-packed-q4gpu?))
+    (set! ci (if (and e.fc-bf16? (fx>= e.p-bf16-m8 0))
+               (%emit-dflash-bf16-lin! e tape (fx+ ci 1) e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0)
+               (%emit-dflash-lin! e tape (fx+ ci 1) e.w-fc-bid e.ctx-3h-bid e.ctx-h-bid H MH g 0 e.fc-packed-q4gpu?)))
     (%pack2d! tape ci e.p-norm g 1 256
               `((0 ,(%h-dev e.ctx-h-bid)) (1 ,(%h-dev e.ctx-h-bid)) (2 ,(%h-dev e.wn-hid-bid)) (3 ,(%h-dev e.ctx-h-bid)))
               `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list g))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(0)))))

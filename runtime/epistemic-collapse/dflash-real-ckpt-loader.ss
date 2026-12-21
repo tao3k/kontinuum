@@ -28,6 +28,7 @@
   dflash-open-st-source
   dflash-src-read-slice
   dflash-src-read-f32v
+  dflash-src-upload-raw-bf16!
   dflash-src-upload-q4gpu!
   dflash-pack-any-lmhead-q4gpu!
   dflash-stash-b1-tap-async!
@@ -203,6 +204,23 @@
                   (safetensors-tensor-entry-name e) (safetensors-tensor-entry-dtype e)
                   (safetensors-tensor-entry-shape e) 0 nb)))
       (safetensors-read-f32-vector sl e0 n))))
+
+;; Streaming raw BF16 tensor uploader for zero-decode-cost `w-fc` grounding (`DF-FC-BF16`).
+;; Fails closed (`-1`) if entry is not `"BF16"`, has non-positive byte length, or GPU alloc fails.
+(def (dflash-src-upload-raw-bf16! prog (src : dflash-st-source) entry) => :fixnum
+  (if (not (safetensors-tensor-entry? entry))
+    -1
+    (let* ((e  (:- entry safetensors-tensor-entry))
+           (dt (safetensors-tensor-entry-dtype e))
+           (nb (safetensors-tensor-entry-byte-len e)))
+      (if (or (not (string=? dt "BF16")) (<= nb 0))
+        -1
+        (let ((bid (gpu-prog-alloc-raw-buf! prog nb 0)))
+          (if (fx< bid 0)
+            -1
+            (let ((sl (dflash-src-read-slice src (safetensors-tensor-entry-data-off e) nb)))
+              (gpu-prog-write-u8! prog bid 0 sl nb)
+              bid)))))))
 
 ;; Fast GPU-side BF16/F16 -> Q4_0 -> Q4_0_GPU uploader (`~10 ms` total for 430M params!).
 ;; Falls back transparently to CPU `Q4_0` on small/F32 synthetic PBT tensors.

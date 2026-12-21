@@ -60,7 +60,7 @@
 (defstruct dflash-block-engine
   (prog (taps : eagle-hidden-taps) (governor : entropy-tree-governor)
    (has-weights? : :boolean) (packed-q4gpu? : :boolean) (real-mtap? : :boolean)
-   (fc-packed-q4gpu? : :boolean) (use-full-vocab? : :boolean)
+   (fc-packed-q4gpu? : :boolean) (fc-bf16? : :boolean) (use-full-vocab? : :boolean)
    (H : :fixnum) (I-d : :fixnum) (n-q : :fixnum) (n-kv : :fixnum) (hd : :fixnum)
    (n-layers : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum) (ctx-len : :fixnum)
    (K-fr : :fixnum) (max-ram-mb : :fixnum) (max-obs-frac : :flonum) (eps : :flonum) (rope-theta : :flonum)
@@ -91,6 +91,7 @@
    (p-bidir-sw-amx-sk : :fixnum) (p-bidir-sw-sk-red : :fixnum)
    (p-cbn-m8 : :fixnum) (p-cbn-m16 : :fixnum) (p-cbn-red : :fixnum)
    (p-q4-sk-m8 : :fixnum) (p-q4-sk-m16 : :fixnum) (p-sk-red : :fixnum) (p-qknorm-dual : :fixnum)
+   (p-bf16-m8 : :fixnum)
    (tape-u8 : :u8vector) (host-tok1 : :u32vector) (host-acc-idx : :u32vector)
    (host-toks : :u32vector) (host-meta : :f32vector) (host-probs : :f32vector)
    (total-blocks : :fixnum) (total-proposed : :fixnum) (total-tree-forks : :fixnum)
@@ -197,7 +198,8 @@
                (p-cb8 (%cbn-pso-for-dtype prog tp.lm-dtype #f))
                (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
                (p-sk8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")) (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
-               (p-skr (%pso1 prog "mg_splitk_reduce_f32")) (p-qknd (%pso1 prog "mg_dflash_qk_rmsnorm_dual_b")))
+               (p-skr (%pso1 prog "mg_splitk_reduce_f32")) (p-qknd (%pso1 prog "mg_dflash_qk_rmsnorm_dual_b"))
+               (p-bf16m8 (%pso1 prog "mg_qmm_spec_bf16_m8")))
           (if (or (fx< p-fr 0) (fx< p-seed 0) (fx< p-norm 0) (fx< p-lin 0) (fx< p-glu 0) (fx< p-ckv 0) (fx< p-att 0) (fx< p-top 0)) #f
             (let* ((tap-b (fx* (fx* +dflash-tap-max-rows+ H) 4)) (fr-u32 (make-u32vector kfr 0))
                    (fr-bid (gpu-prog-alloc-raw-buf! prog (fx* kfr 4) 0))
@@ -211,7 +213,7 @@
                 (do ((i 0 (fx+ i 1))) ((fx>= i kfr)) (u32vector-set! fr-u32 i i)))
               (gpu-prog-write-u32! prog fr-bid 0 fr-u32 kfr)
               (make-dflash-block-engine
-                prog taps egov #f #f #f #f use-cbn? H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 1 #f fr-u32
+                prog taps egov #f #f #f #f #f use-cbn? H 0 0 0 0 0 bd mctx 0 kfr mram mobs 1e-6 1000000.0 0 #f 3 0 -1 1 #f fr-u32
                 -1 -1 -1 -1 -1 -1 '#() (gpu-prog-alloc-raw-buf! prog tap-b 0) (gpu-prog-alloc-raw-buf! prog tap-b 0) (gpu-prog-alloc-raw-buf! prog tap-b 0)
                 -1 +dflash-tap-max-rows+ 0 (gpu-prog-alloc-raw-buf! prog 256 0)
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* +dflash-tap-max-rows+ (fx* 3 H)) 4) 0)
@@ -228,7 +230,7 @@
                 (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 2) 4) 0) (gpu-prog-alloc-raw-buf! prog (fx* (fx* bd 4) 4) 0)
                 p-tap p-cat p-ccat p-emb p-seed p-norm p-qkn p-lin p-glu p-pk4 p-ql8 p-ql16 p-qg8 p-qg16
                 p-ckv p-att p-fr p-frb p-frpk p-top p-tsk p-tmg p-b2q p-f2q p-tsc p-gth p-ck16 p-asw p-aswa p-aswsk p-aswred p-cb8 p-cb16 p-cbr
-                p-sk8 p-sk16 p-skr p-qknd
+                p-sk8 p-sk16 p-skr p-qknd p-bf16m8
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
                 0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5

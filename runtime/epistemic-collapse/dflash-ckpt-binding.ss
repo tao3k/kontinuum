@@ -21,7 +21,8 @@
         "dflash-real-ckpt-loader.ss"
         (only-in "dflash-config-and-taps.ss"
                  dflash-tap-grid-rows dflash-effective-tap-cap
-                 dflash-frspec-q4gpu-pack-admissible?)
+                 dflash-frspec-q4gpu-pack-admissible?
+                 dflash-fc-bf16-extra-mb dflash-fc-bf16-admissible?)
         "dflash-governance-policy.ss"
         "dflash-engine-state.ss"
         "dflash-diffusion-tapes.ss")
@@ -149,7 +150,18 @@
                             (if real? (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 2) 0) -1)
                             (if real? (gpu-prog-alloc-raw-buf! e.prog (* e.max-ctx kvdim 2) 0) -1)
                             (if (and real? is-sw? (fx> sw 0)) sw 0))))))
-                  (let ((w-fc (and ok? (dflash-src-upload-q4gpu! e.prog src (list e-fc) (and real? fc-pk? pk?) e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8))))
+                  (let* ((want-fc-bf16? (and ok?
+                                             (dflash-fc-bf16-admissible?
+                                               real?
+                                               (string=? (safetensors-tensor-entry-dtype e-fc) "BF16")
+                                               e.p-bf16-m8 H fc-c ram-mb ram-lim)))
+                         (w-fc-raw (and want-fc-bf16? (dflash-src-upload-raw-bf16! e.prog src e-fc)))
+                         (fc-bf16? (and (fixnum? w-fc-raw) (fx>= w-fc-raw 0)))
+                         (w-fc (cond
+                                 ((not ok?) #f)
+                                 (fc-bf16? w-fc-raw)
+                                 (else (dflash-src-upload-q4gpu! e.prog src (list e-fc) (and real? fc-pk? pk?) e.p-bf16-q4 e.p-pack-q4gpu bf16-tmp q4-tmp e.tape-u8))))
+                         (eff-ram-mb (if fc-bf16? (fx+ ram-mb (dflash-fc-bf16-extra-mb H fc-c)) ram-mb)))
                     (if (not ok?)
                       (begin (when (fx>= bf16-tmp 0) (gpu-prog-free-buf! e.prog bf16-tmp)) (when (fx>= q4-tmp 0) (gpu-prog-free-buf! e.prog q4-tmp)) #f)
                       (let* ((ek0 (%lookup-layer idx pfx 0 "self_attn.k_proj.weight")) (ev0 (%lookup-layer idx pfx 0 "self_attn.v_proj.weight"))
@@ -163,8 +175,9 @@
                                         (if (and (fx>= mtid 0) (fx>= e.p-embed 0) (fx>= (eagle-hidden-taps-embed-wid tp) 0))
                                           (%embed-mask-token! e mtid mb) (gpu-prog-write-f32! e.prog mb 0 (make-f32vector H 0.0) H)) mb)))
                              (k0-norm (dflash-layer-bufs-wn-k (vector-ref lays 0))))
-                        (set! e.I-d Id) (set! e.n-q nq) (set! e.n-kv nkv) (set! e.hd hd) (set! e.n-layers n-lay) (set! e.ram-mb ram-mb)
-                        (set! e.fc-in-mult fc-m) (set! e.packed-q4gpu? pk?) (set! e.real-mtap? real?) (set! e.fc-packed-q4gpu? (and real? fc-pk? pk?))
+                        (set! e.I-d Id) (set! e.n-q nq) (set! e.n-kv nkv) (set! e.hd hd) (set! e.n-layers n-lay) (set! e.ram-mb eff-ram-mb)
+                        (set! e.fc-in-mult fc-m) (set! e.packed-q4gpu? pk?) (set! e.real-mtap? real?)
+                        (set! e.fc-bf16? fc-bf16?) (set! e.fc-packed-q4gpu? (and (not fc-bf16?) real? fc-pk? pk?))
                         (set! e.eps (dflash-ckpt-config-rms-norm-eps cfg)) (set! e.rope-theta (dflash-ckpt-config-rope-theta cfg))
                         (set! e.mask-token-id mtid) (set! e.act-kind (dflash-ckpt-config-act-kind cfg))
                         (set! e.target-layer-ids (and (pair? tids) (list->vector tids)))

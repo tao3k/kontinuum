@@ -42,6 +42,9 @@
   dflash-ground-rebase-needed?
   dflash-prefer-frspec-over-full-amx?
   dflash-frspec-q4gpu-pack-admissible?
+  dflash-fc-bf16-extra-mb
+  dflash-fc-bf16-admissible?
+  dflash-bf16-m8-chunk-plan
   dflash-tap-layer-index-aligned?
   dflash-frspec-shortlist-complete?
   dflash-tap-grid-rows
@@ -661,3 +664,45 @@
                 (if pl-kv? (gpu-prog-alloc-raw-buf! prog (* max-ctx kvdim 4) 0) -1)
                 (if pl-kv? (gpu-prog-alloc-raw-buf! prog (* max-ctx kvdim 4) 0) -1)))))))
     (and ok? lays)))
+
+;; Pure Lean-bound Zero-Decode-Cost Native BF16 `w-fc` Grounding Precision Law
+;; (`DF-FC-BF16`, `DflashFcBf16GroundingPrecisionLaw.lean`):
+;; Keeps `fc.weight` (`M*H -> H`) in native BF16 strictly during context grounding
+;; when remaining RAM headroom after `FR-Spec` fits `extra-mb` (0 shortlist loss,
+;; 0 decode-loop cost), failing closed to `Q4_0_GPU` otherwise.
+(def (dflash-fc-bf16-extra-mb (H : :fixnum) (fc-c : :fixnum)) => :fixnum
+  (if (or (fx<= H 0) (fx<= fc-c 0))
+    0
+    (let* ((b16 (* H fc-c 2))
+           (bq4 (* H (fxquotient fc-c 32) 18))
+           (ex  (- b16 bq4)))
+      (if (<= ex 0) 0 (quotient (+ ex 1048575) 1048576)))))
+
+(def (dflash-fc-bf16-admissible?
+       (real-mtap? : :boolean)
+       (dtype-bf16? : :boolean)
+       (p-bf16-m8 : :fixnum)
+       (H : :fixnum)
+       (fc-c : :fixnum)
+       (ram-mb-with-fr : :fixnum)
+       (ram-lim-mb : :fixnum)) => :boolean
+  (and real-mtap?
+       dtype-bf16?
+       (fx>= p-bf16-m8 0)
+       (fx> H 0)
+       (fx> fc-c 0)
+       (fx= (fxmodulo fc-c 32) 0)
+       (fx<= (fx+ ram-mb-with-fr (dflash-fc-bf16-extra-mb H fc-c)) ram-lim-mb)))
+
+;; Exact `M=8` chunk striping plan for `mg_qmm_spec_bf16_m8`:
+;; returns list of `(row0 chunk-m x-byte-off y-byte-off)` covering `[0, g)`
+;; contiguously with `1 <= chunk-m <= 8` and strictly in-bounds byte offsets.
+(def (dflash-bf16-m8-chunk-plan (g : :fixnum) (H : :fixnum) (K : :fixnum)) => :list
+  (if (or (fx<= g 0) (fx<= H 0) (fx<= K 0))
+    '()
+    (let lp ((r0 0) (acc '()))
+      (if (fx>= r0 g)
+        (reverse acc)
+        (let ((cm (fxmin 8 (fx- g r0))))
+          (lp (fx+ r0 cm)
+              (cons (list r0 cm (* r0 K 4) (* r0 H 4)) acc)))))))
