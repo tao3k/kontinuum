@@ -99,6 +99,9 @@
                               e.K-fr))
                    (_sync-kfr (begin
                                 (set! e.block-size eff-blk)
+                                (set! e.max-block-size eff-blk)
+                                (set! e.horizon-obs-waves 0)
+                                (set! e.horizon-sat-streak 0)
                                 (when (and (fx> eff-kfr 0) (fx< eff-kfr e.K-fr))
                                   (set! e.K-fr eff-kfr)
                                   (set! e.frspec-core-set (%build-frspec-core-set e.frspec-ids-u32 eff-kfr)))))

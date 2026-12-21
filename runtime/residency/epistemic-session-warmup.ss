@@ -106,6 +106,7 @@
               (append
                 '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
                   "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b" "mg_gqa_attn_d512_b"
+                  "mg_gqa_rsh_d128_b" "mg_gqa_rsh_d256_b" "mg_gqa_rsh_d512_b"
                   "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b" "mg_gqa_vgrp_d512_b")
                 (if (gpu-prog-has-recurrent? prog)
                   '("mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"

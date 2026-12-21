@@ -15,6 +15,7 @@
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan)
         "speculative-roi-gate.ss"
         "dflash-governance-policy.ss"
+        (only-in "dflash-tree-builder.ss" dflash-tree-scratch create-dflash-tree-scratch)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -110,7 +111,11 @@
    (lane2-obs : :fixnum)
    (diff-tape-cache : :t)
    (frspec-plan-handle : :t)
-   (frspec-plan-sig : :t))
+   (frspec-plan-sig : :t)
+   (tree-scratch : dflash-tree-scratch)
+   (max-block-size : :fixnum)
+   (horizon-obs-waves : :fixnum)
+   (horizon-sat-streak : :fixnum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -232,7 +237,9 @@
                 0
                 (make-hash-table)
                 #f
-                #f))))))))
+                #f
+                (create-dflash-tree-scratch 32 (fxmax 32 block-size))
+                bd 0 0))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

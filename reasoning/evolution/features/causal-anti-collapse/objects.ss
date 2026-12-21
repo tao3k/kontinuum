@@ -196,9 +196,9 @@
        (fx>= rolling-d3-bp 5800)
        (fx>= novel-bigram-bp (causal-anti-collapse-policy-novel-bigram-min-bp pol))))
 
-;; Bit-identical to Lean 4 `clauseFuzzyCollapseTriggered`:
-;; short comma-separated CJK sub-clauses (`< 6` tokens) and globally diverse prose
-;; (`rolling-d3-bp >= 8500` AND `recent32-d3-bp >= 8500`) NEVER trigger false fuzzy loops,
+;; Bit-identical to Lean 4 `calibratedFuzzyCollapse` (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean`):
+;; short comma-separated CJK sub-clauses (`< 6` tokens) and healthy diverse prose
+;; (`rolling-d3-bp >= 7200` AND `recent32-d3-bp >= 7200`) NEVER trigger false fuzzy loops,
 ;; while real low-diversity paraphrase collapse remains 100% caught.
 (def (causal-clause-fuzzy-collapse?
        (exact-dup? : :boolean)
@@ -212,8 +212,8 @@
        (not skel-dup?)
        (fx>= clause-tokens 6)
        (fx< novel-bigram-bp (causal-anti-collapse-policy-novel-bigram-min-bp pol))
-       (or (fx< rolling-d3-bp 8500)
-           (fx< recent32-d3-bp 8500))))
+       (or (fx< rolling-d3-bp 7200)
+           (fx< recent32-d3-bp 7200))))
 
 ;; Bit-identical to Lean 4 `nextLivenessGatedDebt`:
 ;; Recent-32 liveness gate prevents stale 96-token sliding-window false truncations

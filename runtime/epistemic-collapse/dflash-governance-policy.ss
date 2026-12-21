@@ -49,6 +49,8 @@
   dflash-frspec-head-size
   dflash-adaptive-frspec-k
   dflash-effective-block-size
+  dflash-adaptive-diffusion-block-size
+  lmhead-shortlist-cert-admissible?
   %build-frspec-core-set
   dflash-plan-frspec-tail-pin!
   dflash-attn-regime-bucket
@@ -354,6 +356,48 @@
     (cond ((fx>= raw 16) 16)
           ((fx>= raw 8)   8)
           (else           4))))
+
+;; Pure Lean-bound Above-Shannon Adaptive DFlash Block-Diffusion Horizon
+;; (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean` Section 2):
+;; shrinks `16 -> 8` once warmup (`obs-waves >= 4`) confirms draft demand stays
+;; within `<= 6` slots (halving unused diffusion slots `8..15`), and re-expands
+;; `8 -> 16` cleanly whenever saturation persists (`sat-streak >= 3`).
+(def (dflash-adaptive-diffusion-block-size
+       (cfg-blk : :fixnum)
+       (cur-blk : :fixnum)
+       (max-need-k : :fixnum)
+       (obs-waves : :fixnum)
+       (sat-streak : :fixnum)) => :fixnum
+  (let ((top (cond ((fx>= cfg-blk 16) 16)
+                   ((fx>= cfg-blk 8)   8)
+                   (else               4))))
+    (cond
+      ((fx<= top 8) top)
+      ((fx< obs-waves 4) top)
+      ((fx<= cur-blk 8) (if (fx>= sat-streak 3) 16 8))
+      ((fx<= max-need-k 6) 8)
+      (else 16))))
+
+;; Pure Lean-bound Above-Shannon Certificate-Gated FR-Spec Shortlist LM-Head
+;; (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean` Section 3):
+;; admits the prompt-tail-pinned `FR-Spec` shortlist ONLY on calm `BoundedKl` /
+;; `ArgmaxInvariant` waves (`cert-rank < 2`, `not hard-esc?`, `not temp-pos?`)
+;; on large vocabularies (`vocab-size > 65536`, `16384 <= sl-len < vocab-size`),
+;; strictly preserving full-vocab 0-ULP verification under `ZeroUlpExact` & escape.
+(def (lmhead-shortlist-cert-admissible?
+       (cert-rank : :fixnum)
+       (hard-esc? : :boolean)
+       (temp-pos? : :boolean)
+       (sl-buf-valid? : :boolean)
+       (sl-len : :fixnum)
+       (vocab-size : :fixnum)) => :boolean
+  (and (fx< cert-rank 2)
+       (not hard-esc?)
+       (not temp-pos?)
+       sl-buf-valid?
+       (fx> vocab-size 65536)
+       (fx>= sl-len 16384)
+       (fx< sl-len vocab-size)))
 
 (def (%build-frspec-core-set (ids : :u32vector) (k-fr : :fixnum))
   (let* ((max-pin (fxmin 1024 (fxquotient k-fr 8)))

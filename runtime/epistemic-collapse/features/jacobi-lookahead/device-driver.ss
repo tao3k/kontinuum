@@ -66,6 +66,7 @@
   jacobi-dual-sensor-poll-outcome
   jacobi-device-pruner-wave-nonce
   jacobi-device-poll-pruner-margin!
+  jacobi-mtp-roi-admit-policy?
   jacobi-device-mtp-roi-admit?
   jacobi-device-mtp-observe!
   jacobi-device-mtp-in-cooldown?
@@ -494,9 +495,17 @@
        (fx<= eff-n 8)
        (or (not has-ple?) (not is-tree?))))
 
-(def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver)) => :boolean
+;; Pure Lean-bound aligned Wave-0 MTP admission law
+;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 8-10):
+;; Admits an aligned Turn-1 Wave-0 native MTP slot (`mtp-aligned? = #t`, `skip-rem = 0`)
+;; even before the first `B=1` wave calibrates `b1-cal?`, preventing permanent Turn-1
+;; `mtp-base-pos + 1 != main-pos` desynchronization while strictly enforcing cooldowns.
+(def (jacobi-mtp-roi-admit-policy? (b1-cal? : :boolean) (mtp-aligned? : :boolean) (skip-rem : :fixnum)) => :boolean
+  (and (or b1-cal? mtp-aligned?) (fx= skip-rem 0)))
+
+(def (jacobi-device-mtp-roi-admit? (drv : jacobi-device-driver) (mtp-aligned? : :boolean := #f)) => :boolean
   (using (d drv :- jacobi-device-driver)
-    (speculative-roi-gate-admit? d.mtp-roi-gate d.b1-cal?)))
+    (speculative-roi-gate-admit? d.mtp-roi-gate (or d.b1-cal? mtp-aligned?))))
 
 (def (jacobi-device-mtp-observe! (drv : jacobi-device-driver) (n-acc : :fixnum)
                                  (verify-us : :flonum) (cold-tape? : :boolean)

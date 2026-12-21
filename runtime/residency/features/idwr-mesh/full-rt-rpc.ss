@@ -14,6 +14,8 @@
 
 (import :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/completion-gate with-completion-fifo-gate)
+        (only-in :tao3k/kontinuum/runtime/concurrency/ws-steal-pool
+                 default-ws-pool-submit-async! ws-pool-await-async!)
         (only-in :clan/poo/object .o .@ force-object)
         "full-rt-feature-assembly.ss"
         "runtime-module-graph.ss"
@@ -465,21 +467,48 @@
                                            (first-in-tok (:- (model-session-next-input-tok rt) :fixnum))
                                            (emitted-rev  (make-atomic-box '()))
                                            (out-u8       (make-u8vector 256 0))
-                                           (wave-buf     (make-u8vector 24576 0))
+                                           (wave-buf-a   (make-u8vector 24576 0))
+                                           (wave-buf-b   (make-u8vector 24576 0))
+                                           (wave-front   (make-atomic-box wave-buf-a))
+                                           (wave-back    (make-atomic-box wave-buf-b))
+                                           (egress-h     (make-atomic-box #f))
                                            (wave-pos     (make-atomic-box 0))
                                            (wave-rss     (make-atomic-box rss0))
                                            (step-box     (make-atomic-box 0))
                                            (broken?      (make-atomic-box #f))
+                                           ;; Ordered Single-Inflight Async Egress (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean`
+                                           ;; Theorems 10-13): strictly drains any prior in-flight `WSDeque` TCP flush FIRST
+                                           ;; (guaranteeing zero concurrent socket writes & exact FIFO order), swaps front/back
+                                           ;; buffers O(1) zero-copy, and overlaps TCP write + flush with Wave `W+1` GPU verify!
+                                           (drain-egress!
+                                             (lambda ()
+                                               (let ((h (atomic-box-ref egress-h)))
+                                                 (when h
+                                                   (atomic-box-set! egress-h #f)
+                                                   (with-catch
+                                                     (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
+                                                     (lambda () (ws-pool-await-async! h)))))))
                                            (flush-wave!
                                              (lambda ()
                                                (let ((wlen (atomic-box-ref wave-pos)))
                                                  (when (and (> wlen 0) (not (atomic-box-ref broken?)))
-                                                   (atomic-box-set! wave-pos 0)
-                                                   (with-catch
-                                                     (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
-                                                     (lambda ()
-                                                       (host-port-write-subu8vector! wave-buf 0 wlen conn)
-                                                       (force-output conn))))))))
+                                                   (drain-egress!)
+                                                   (unless (atomic-box-ref broken?)
+                                                     (let ((cur-front (atomic-box-ref wave-front))
+                                                           (cur-back  (atomic-box-ref wave-back)))
+                                                       (atomic-box-set! wave-pos 0)
+                                                       (atomic-box-set! wave-front cur-back)
+                                                       (atomic-box-set! wave-back cur-front)
+                                                       (let ((h (default-ws-pool-submit-async!
+                                                                  1 1
+                                                                  (lambda (_tid _scratch _lo _hi)
+                                                                    (with-catch
+                                                                      (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
+                                                                      (lambda ()
+                                                                        (host-port-write-subu8vector! cur-front 0 wlen conn)
+                                                                        (force-output conn))))
+                                                                  1)))
+                                                         (atomic-box-set! egress-h h)))))))))
                                       (host-port-write-subu8vector!
                                         (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
                                         0 64 conn)
@@ -494,9 +523,10 @@
                                                     (atomic-box-update! host-step-cnt-box (lambda (cur) (+ cur 1)))
                                                     (when (> (+ (atomic-box-ref wave-pos) need) 24576) (flush-wave!))
                                                     (unless (atomic-box-ref broken?)
-                                                      (let ((wo (atomic-box-ref wave-pos)))
-                                                        (%enc-frame-4words-into! wave-buf wo +op-idwr-full-stream+ seq st-code tok-id st-i len (atomic-box-ref wave-rss))
-                                                        (when (> len 0) (subu8vector-move! buf off (+ off len) wave-buf (+ wo 64)))
+                                                      (let ((wo (atomic-box-ref wave-pos))
+                                                            (wb (atomic-box-ref wave-front)))
+                                                        (%enc-frame-4words-into! wb wo +op-idwr-full-stream+ seq st-code tok-id st-i len (atomic-box-ref wave-rss))
+                                                        (when (> len 0) (subu8vector-move! buf off (+ off len) wb (+ wo 64)))
                                                         (atomic-box-set! wave-pos (+ wo need))))))))
                                              (emit-text-str! (lambda (txt) (%feat idwr-natural-fork emit-text! txt broken? (lambda (u8 off len) (append-frame! 0 u8 off len)) flush-wave!)))
                                              (nf-box (make-atomic-box #f))
@@ -534,7 +564,7 @@
                                               (cond
                                                 (use-ecc? (%feat idwr-nodecode-collapse run-stream! rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
                                                 (use-span?
-                                                 (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
+                                                 (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf-a out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
                                                    (when sp-brk? (atomic-box-set! broken? #t)) tsum))
                                                 (use-pb?
                                                  (let* ((tenc (make-metal-tape-encoder prog)) (guard (default-vsync-pre-wave-guard))
@@ -558,6 +588,7 @@
                                              (rss-end (quotient (host-os-port-footprint-kb) 1024)))
                                         (%feat idwr-span-stream drain-evict-locked! st)
                                         (flush-wave!)
+                                        (drain-egress!)
                                         (unless (atomic-box-ref broken?)
                                           (when (> eos-len 0)
                                             (with-catch

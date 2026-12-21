@@ -31,6 +31,8 @@
   wavefront-inram-adaptive-union-cap-pct
   wavefront-inram-effective-union-cap-pct
   wavefront-gqa-vgrp-admissible?
+  wavefront-gqa-regshare-queries-per-tg
+  wavefront-gqa-regshare-admissible?
   wavefront-dual-bucket-coal-meta-words
   wavefront-coal-hot-reg-fastpath-admissible?
   wavefront-coal-hot-pk-reg-fastpath-admissible?
@@ -265,6 +267,23 @@
   (and (fx<= head-dim 256)
        (fx>= B 16)
        (fx>= gsize 4)))
+
+;; Pure Lean-bound Barrier-Free Register-Shared Multi-Query GQA law
+;; (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean` Theorems 1-9):
+;; Admits `D = 128` (`M = 4`, `36` FP32 regs/thread <= 64-reg occupancy cliff, `1.09x-1.17x`
+;; cold-DRAM speedup at 0-ULP parity), while keeping `D >= 256` on `mg_gqa_attn_d*_b`.
+(def (wavefront-gqa-regshare-queries-per-tg (head-dim : :fixnum)) => :fixnum
+  (if (fx= head-dim 128) 4 0))
+
+(def (wavefront-gqa-regshare-admissible? (n-kv : :fixnum) (gsize : :fixnum) (B : :fixnum) (head-dim : :fixnum)) => :boolean
+  (let ((m (wavefront-gqa-regshare-queries-per-tg head-dim)))
+    (and (fx> m 0)
+         (fx> n-kv 0)
+         (fx>= B 2)
+         (fx>= gsize 1)
+         (let ((ngq (fx* gsize B)))
+           (and (fx>= ngq m)
+                (fx>= (fx* n-kv (fxquotient (fx+ ngq (fx- m 1)) m)) 16))))))
 
 ;; Pure Lean-bound dual-bucket `coal_meta` descriptor word count (`dualBucketCoalMetaWords`
 ;; in Section 13): `288 + n-hot * 20 <= 1568 <= 2048` words (`8192 B`, zero overflow).

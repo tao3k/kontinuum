@@ -29,6 +29,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver?
                  pre-wired-expert-slab-driver-for-prog
+                 pre-wired-expert-slab-driver-cert-kind
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
                  pre-wired-expert-slab-driver-split-ind-batch-1cb-hits
@@ -44,8 +45,10 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/epistemic-collapse-moe-fastpath ect-moe-cold-probe-batch-cap)
         "../../cegar-early-exit-driver.ss"
         :tao3k/kontinuum/runtime/wavefront/moe-certified-sparse-driver
+        (only-in "../../eagle-keg3-codec.ss" eagle-hidden-taps-vocab-size)
         "../../eagle-tree-draft-engine.ss"
         (only-in "../../dflash-config-and-taps.ss" dflash-aligned-verify-cap)
+        (only-in "../../dflash-governance-policy.ss" lmhead-shortlist-cert-admissible?)
         "../../dflash-block-drafter.ss"
         "../../speculative-roi-gate.ss"
         "../../trace-jit-wave-bridge.ss"
@@ -73,6 +76,7 @@
   mtp-overram-verify-cap
   mtp-overram-b2-turn-admissible?
   overram-wave-roi-cold?
+  mtp-effective-roi-cold?
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-tokens-async!
@@ -311,6 +315,9 @@
    (sx-roi-gate : speculative-roi-gate)
    ;; Three-Pillar POO Lazy Hash-Memoized Collapse Frontier Cache (`CP-1`..`CP-5`)
    (frontier-cache : collapse-frontier-cache)
+   ;; Persistent Metal PSO compile latch (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Thms 11-12):
+   ;; isolates ONLY the first-ever `B >= 2` cold Metal PSO compile from `SpeculativeRoiGate`.
+   (mtp-b2-compiled? : :boolean)
    ;; Telemetry
    (total-waves : :fixnum) (total-tokens : :fixnum) (r1-hard-waves : :fixnum) (r1-forced-tokens : :fixnum)
    (r1-fused-waves : :fixnum) (r1-fused-spec-bonus : :fixnum) (r1-closed-masked-steps : :fixnum)
@@ -355,6 +362,7 @@
           OverramSuffixSpeculativeRoiPolicy.
           SuffixSpeculativeRoiPolicy.))
       (create-collapse-frontier-cache 'epistemic-wave-frontier)
+      #f
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
@@ -682,6 +690,20 @@
     (set! s.total-waves (fx+ s.total-waves 1))
     (set! s.total-tokens (fx+ s.total-tokens 1)))
   (void))
+
+;; Pure Lean-bound First-Ever `B >= 2` Cold Metal PSO Compile Isolation
+;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 11-12):
+;; Isolates the first cold PSO compilation wave (`b2-compiled-yet? = #f`) as `roi-cold? = #t`
+;; so it never trips 128-wave Over-RAM ROI cooldown, while keeping subsequent recurring
+;; Over-RAM MoE+GDN slab-miss cold waves visible (`roi-cold? = #f`).
+(def (mtp-effective-roi-cold?
+       (cold-tape? : :boolean)
+       (has-m? : :boolean)
+       (has-r? : :boolean)
+       (b2-compiled-yet? : :boolean)) => :boolean
+  (and cold-tape?
+       (or (not b2-compiled-yet?)
+           (not (and has-m? has-r?)))))
 
 ;; Live Six-Guard `R0` Incremental CST Reuse Fast-Path (`0` DRAM per reused token!).
 ;; Enforces Gap `G5` canonical flush and commits verified span in ONE AMX wave.
@@ -1052,7 +1074,7 @@
                                                            dn dbr aux-branches df-cap)))
                                              (values hn hbr 0 'dflash))
                                            (values dn dbr 0 'dflash))))))
-                                  ((and mtp-elig? (jacobi-device-mtp-roi-admit? d))
+                                  ((and mtp-elig? (jacobi-device-mtp-roi-admit? d #t))
                                    (set! mtp-admitted? #t)
                                    (let* ((tm-d0 (%now-us))
                                           (pdrv-m (and prog (pre-wired-expert-slab-driver-for-prog prog)))
@@ -1107,7 +1129,8 @@
                            (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
                            (values 1 0 'cegar-b1)))))
                     ;; Regime 3c: Direct zero-overhead `B=1` fast-path with unified warm-probe pruner ROI gate
-                    ;; (`pruner_roi_gate_rejects_slower_pruner_on_pure_b1`).
+                    ;; (`pruner_roi_gate_rejects_slower_pruner_on_pure_b1`) and Above-Shannon certificate-gated
+                    ;; `FR-Spec` Shortlist LM-Head (`Q6kTwoHalfZeroSpillAndAdaptiveDflashHorizonSafety.lean`).
                     (pure-b1?
                      (pb-session-flush! s)
                      (when (and slot (not (jacobi-device-mtp-in-cooldown? d)))
@@ -1118,16 +1141,35 @@
                        (dflash-engine-drain-inflight-fifo! s.dflash-opt))
                      (let* ((seed   s.step-seed)
                             (tm0    (graph-tape-encoder-cache-misses tenc))
-                            (b1-prn (jacobi-device-pruner-for-b1 d tenc))
+                            (pdrv-s (pre-wired-expert-slab-driver-for-prog prog))
+                            (crk    (if (pre-wired-expert-slab-driver? pdrv-s)
+                                      (case (pre-wired-expert-slab-driver-cert-kind pdrv-s)
+                                        ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
+                                      2))
+                            (df-sl? (and s.dflash-opt
+                                         (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                                         (let* ((df  (:- s.dflash-opt dflash-block-engine))
+                                                (bid (dflash-block-engine-frspec-ids-bid df))
+                                                (kfr (dflash-block-engine-K-fr df))
+                                                (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
+                                           (lmhead-shortlist-cert-admissible? crk hard-esc? #f (fx>= bid 0) kfr vsz))))
+                            (b1-prn (if df-sl? #f (jacobi-device-pruner-for-b1 d tenc)))
                             (t-b1-0 (%now-us))
-                            (rc     (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 b1-prn))
+                            (rc     (if df-sl?
+                                      (let ((df (:- s.dflash-opt dflash-block-engine)))
+                                        (dynamic-wind
+                                          (lambda () (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df)))
+                                          (lambda () (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 #f))
+                                          (lambda () (graph-tape-clear-shortlist! tenc))))
+                                      (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 b1-prn)))
                             (t-b1-1 (%now-us)))
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)
                          (let* ((cold? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
                                 (w-us  (b1-isolated-wave-us t-b1-0 t-b1-1)))
-                           (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?)
+                           (unless df-sl?
+                             (jacobi-device-observe-b1-pruner-us! d (and b1-prn #t) w-us cold?))
                            (%pb-finish-b1-step! s cur-tok out-accepted
                                                 (jacobi-device-apply-b1-post-guard! d (u32vector-ref s.meta4 0)) t0 cold? w-us)
                            (values 1 0 'direct-b1)))))
@@ -1143,15 +1185,39 @@
                             (_b1p    (when (and (fx= eff-vn 1) slot (not (jacobi-device-mtp-in-cooldown? d)))
                                        (jacobi-planner-sync-b1-pre! planner cur-tok)))
                             (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
-                            (b1cb0   (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r))
+                            (b1cb0   (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r)
+                                       0))
+                            (crk     (if (pre-wired-expert-slab-driver? pdrv-r)
+                                       (case (pre-wired-expert-slab-driver-cert-kind pdrv-r)
+                                         ((bounded-kl) 0) ((argmax-invariant) 1) (else 2))
+                                       2))
+                            (df-sl?  (and s.dflash-opt
+                                          (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                                          (let* ((df  (:- s.dflash-opt dflash-block-engine))
+                                                 (bid (dflash-block-engine-frspec-ids-bid df))
+                                                 (kfr (dflash-block-engine-K-fr df))
+                                                 (vsz (eagle-hidden-taps-vocab-size (dflash-block-engine-taps df))))
+                                            (lmhead-shortlist-cert-admissible? crk hard-esc? #f (fx>= bid 0) kfr vsz))))
                             (tm0     (graph-tape-encoder-cache-misses tenc))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
-                                   (jacobi-device-exec-wave!
-                                     d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
-                                     on-gpu-inflight-fn:
-                                     (and (fx> eff-vn 1)
-                                          (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap))))))
+                                   (if df-sl?
+                                     (let ((df (:- s.dflash-opt dflash-block-engine)))
+                                       (dynamic-wind
+                                         (lambda () (graph-tape-set-shortlist! tenc (dflash-block-engine-frspec-ids-bid df) (dflash-block-engine-K-fr df)))
+                                         (lambda ()
+                                           (jacobi-device-exec-wave!
+                                             d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
+                                             on-gpu-inflight-fn:
+                                             (and (fx> eff-vn 1)
+                                                  (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap)))))
+                                         (lambda () (graph-tape-clear-shortlist! tenc))))
+                                     (jacobi-device-exec-wave!
+                                       d s.v-toks-buf s.v-pars-buf v-n out-accepted 0 eff-cap 0
+                                       on-gpu-inflight-fn:
+                                       (and (fx> eff-vn 1)
+                                            (lambda () (%pb-launch-gpu-inflight-frontier! s eff-vn wave-cap)))))))
                        (collapse-frontier-await-prefetch! s.frontier-cache)
                        (if (or (fx<= n-acc 0) (fx> nanf 0))
                          (values 0 1 'wave-error)
@@ -1164,11 +1230,14 @@
                                   (w-ms       (dflash-pure-verify-wave-ms t-ver0 t-ver1))
                                   (flush-ms   (if s.dflash-opt (dflash-block-engine-last-flush-ms s.dflash-opt) 0.0))
                                   (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
-                                  (b1cb-hit?  (fx> (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r) b1cb0))
+                                  (b1cb-hit?  (and (pre-wired-expert-slab-driver? pdrv-r)
+                                                   (fx> (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r) b1cb0)))
                                   ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), only exempt genuine one-time
                                   ;; `B >= 2` Split-Ind 1-CB cold PSO compiles (`b1cb-hit? = #t`); recurring
                                   ;; multi-chunk fallbacks (`b1cb-hit? = #f`) stay charged to the ROI gate!
                                   (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? b1cb-hit?)))
+                              (when (and (eq? draft-src 'mtp) (fx>= eff-vn 2) (not s.mtp-b2-compiled?))
+                                (set! s.mtp-b2-compiled? #t))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))
                                 (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
                                   (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)

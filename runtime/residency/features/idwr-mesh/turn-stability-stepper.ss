@@ -29,6 +29,7 @@
 (export
   (struct-out turn-stability-dispatch)
   build-turn-stability-dispatch
+  stability-triggers-hard-veto?
   full-rt-step-decode-wave-stability!)
 
 ;; Per-turn hoisted POO feature method table (`0` dynamic `.@` lookups per decode wave!).
@@ -105,6 +106,19 @@
     (.@ cac verdict-consec-stalls)
     (.@ cac stats)
     (.@ cac policy-subspace-ttl)))
+
+;; Pure Lean-bound non-periodic hard-veto guard
+;; (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean` Theorems 17-18):
+;; An isolated mild single-wave warning (`per? = #f`, `skel? = #f`, `stop? = #f`,
+;; `reg-esc? = #f`, `consec-stalls < 2`) applies soft damping ONLY and NEVER vetoes
+;; DFlash or drops speculative tokens.
+(def (stability-triggers-hard-veto?
+       (per? : :boolean)
+       (skel? : :boolean)
+       (stop? : :boolean)
+       (reg-esc? : :boolean)
+       (consec-stalls : :fixnum)) => :boolean
+  (or per? skel? stop? reg-esc? (fx>= consec-stalls 2)))
 
 (def (%filter-non-eos-bans (sub : :list) (base : :list) (eos-ids : :list) (close-think-tok : :fixnum)) => :list
   (if (not (pair? sub))
@@ -202,15 +216,15 @@
                     periodic-draft-span?: (or per? c-skel?)
                     raw-draft-len: spec0))
            (reg    (d.ds-receipt-regime rcpt))
-           (esc?   (or per? rec? c-skel? c-stag?
-                       (eq? reg 'rollback-excise-and-ban)
-                       (eq? reg 'forward-span-mask-and-ban)))
+           (reg-esc? (or (eq? reg 'rollback-excise-and-ban)
+                         (eq? reg 'forward-span-mask-and-ban)))
            (stop?  (if cgov
                      c-hstop?
                      (or (eq? reg 'clean-stop-graceful)
                          (eq? reg 'clean-stop-with-closure)
-                         (and hard? (not esc?)))))
-           (veto?  (or per? c-skel? stop? esc?))
+                         (and hard? (not (or per? rec? c-skel? reg-esc?))))))
+           (veto?  (stability-triggers-hard-veto? (or per? rec?) c-skel? stop? reg-esc? c-stalls))
+           (esc?   (or veto? (and c-stag? (fx>= c-stalls 2))))
            (cap-n  (if (and veto? (fx> n-acc 1)) 1 n-acc))
            (next-esc esc-used)
            (next-fc  forced-closed?))

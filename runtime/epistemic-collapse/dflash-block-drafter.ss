@@ -66,6 +66,7 @@
         dflash-tap-hamming-in-flight-action
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
+        dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
         dflash-plan-frspec-tail-pin!
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
         dflash-update-right-censored-cal-q16
@@ -371,7 +372,7 @@
                     (let-values (((vn br el)
                                   (dflash-build-entropy-tree! anchor-tok e.host-toks e.host-meta e.block-size out-toks out-pars cap dt-ms
                                     (entropy-tree-governor-t1-ms-ewma e.governor) (lambda (B) (%dflash-tau-for-width e B))
-                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t)))
+                                    allow-branch? force-unthrottled? 0.02 e.max-obs-frac cal e.diff-cal-q16 cold-fn #t e.tree-scratch)))
                       (set! e.last-el el)
                       (if (fx<= vn 1)
                         ;; `dflash_unverified_block_no_emp_poisoning` + Single-Authority:
@@ -409,9 +410,19 @@
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
-        (let ((obs (dflash-right-censored-emp-p n-acc e.last-prop-n)))
+        (let* ((prop-n e.last-prop-n)
+               (obs    (dflash-right-censored-emp-p n-acc prop-n))
+               (need-k (fxmax n-acc (fx- prop-n 1)))
+               (nobs   (fx+ e.horizon-obs-waves 1))
+               (nsat   (if (fx>= need-k 7) (fx+ e.horizon-sat-streak 1) 0))
+               (nblk   (dflash-adaptive-diffusion-block-size e.max-block-size e.block-size need-k nobs nsat)))
           (set! e.emp-p-ewma (dflash-next-emp-p-ewma e.emp-p-ewma #t obs))
-          (set! e.diff-cal-q16 (dflash-update-right-censored-cal-q16 e.diff-cal-q16 n-acc e.last-el e.last-prop-n))
+          (set! e.diff-cal-q16 (dflash-update-right-censored-cal-q16 e.diff-cal-q16 n-acc e.last-el prop-n))
+          (set! e.horizon-obs-waves nobs)
+          (set! e.horizon-sat-streak (if (fx= nblk e.block-size) nsat 0))
+          (unless (fx= nblk e.block-size)
+            (%dflash-drain-prefetch! e)
+            (set! e.block-size nblk))
           (set! e.last-prop-n 0)))
       ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`
       ;; + `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):
@@ -486,7 +497,11 @@
     (set! e.last-flush-ms 0.0) (set! e.last-obs-ms 0.0)
     (speculative-roi-gate-reset! e.roi-gate)
     (set! e.roi-backoff-h-mbits 0)
-    (set! e.last-wave-eblk? #f)) (void))
+    (set! e.last-wave-eblk? #f)
+    (set! e.horizon-obs-waves 0)
+    (set! e.horizon-sat-streak 0)
+    (when (fx> e.max-block-size 0)
+      (set! e.block-size e.max-block-size))) (void))
 ;; Read-only zero-allocation Shannon next-wave bonus anchor extractor (`PO-4`):
 ;; extracts `F_next(V) = {top1(eff-vc)} U {top2(r) | 1 <= r < min(4, eff-vc)}`
 ;; from immutable `e.host-toks` while the exclusive target Metal verify ticket

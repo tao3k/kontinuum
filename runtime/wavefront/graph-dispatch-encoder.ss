@@ -13,7 +13,10 @@
                  DefaultDispatchPolicy. dispatch-residency-tape-cache-evict?
                  derive-adaptive-dispatch-policy default-dispatch-residency-governor)
         (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure fp-gdn-narrow-linear-admissible? fp-lmhead-row-offset)
-        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy wavefront-gqa-vgrp-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/inram-strided-policy
+                 wavefront-gqa-vgrp-admissible?
+                 wavefront-gqa-regshare-queries-per-tg
+                 wavefront-gqa-regshare-admissible?)
         "graph-dispatch-spec.ss" "unified-wave-compiler.ss")
 
 (export +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+ +gpu-disp-blit-copy+ +gpu-disp-blit-zero+
@@ -349,13 +352,20 @@
                                     196 br)))
                (tape-patch-record-pos! col (fx+ ab0 192))))
            (let* ((gsize (if (fx> u1 0) (fxquotient u0 u1) 1))
-                  (vgrp (and (wavefront-gqa-vgrp-admissible? B gsize u2) (fx> u1 0)
+                  (rsh-m (wavefront-gqa-regshare-queries-per-tg u2))
+                  (rsh  (and (wavefront-gqa-regshare-admissible? u1 gsize B u2) (fx> u1 0) (fx> rsh-m 0)
+                             (case u2 ((128) (%pso enc 1 "mg_gqa_rsh_d128_b")) ((256) (%pso enc 1 "mg_gqa_rsh_d256_b")) ((512) (%pso enc 1 "mg_gqa_rsh_d512_b")) (else #f))))
+                  (vgrp (and (not rsh) (wavefront-gqa-vgrp-admissible? B gsize u2) (fx> u1 0)
                              (case u2 ((128) (%pso enc 1 "mg_gqa_vgrp_d128_b")) ((256) (%pso enc 1 "mg_gqa_vgrp_d256_b")) ((512) (%pso enc 1 "mg_gqa_vgrp_d512_b")) (else #f))))
                   (abufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1))))
-                  (base (if vgrp
-                          (%emit-btg! enc col vgrp u1 (%ceil-div (fx* gsize B) 8) 256 abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0) (6 ,(fx* gsize B))) 208 8 gsize)
-                          (let ((vp (case u2 ((128) (%pso enc 1 "mg_gqa_attn_d128_b")) ((256) (%pso enc 1 "mg_gqa_attn_d256_b")) ((512) (%pso enc 1 "mg_gqa_attn_d512_b")) (else #f))))
-                            (%emit-btg! enc col (or vp (%pso enc 1 "mg_gqa_attn_b")) u0 B (if vp 256 128) abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0)) 0 -1)))))
+                  (base (cond
+                          (rsh
+                           (%emit-btg! enc col rsh u1 (%ceil-div (fx* gsize B) rsh-m) 256 abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0) (6 ,(fx* gsize B))) 208 rsh-m gsize))
+                          (vgrp
+                           (%emit-btg! enc col vgrp u1 (%ceil-div (fx* gsize B) 8) 256 abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0) (6 ,(fx* gsize B))) 208 8 gsize))
+                          (else
+                           (let ((vp (case u2 ((128) (%pso enc 1 "mg_gqa_attn_d128_b")) ((256) (%pso enc 1 "mg_gqa_attn_d256_b")) ((512) (%pso enc 1 "mg_gqa_attn_d512_b")) (else #f))))
+                             (%emit-btg! enc col (or vp (%pso enc 1 "mg_gqa_attn_b")) u0 B (if vp 256 128) abufs `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0)) 0 -1))))))
              (tape-patch-record-pos-plus-one! col (fx+ base 192))))))
       ((8) ;; ROUTER_TOPK
        (let* ((H u0) (E u1) (K u2) (flags u3)

@@ -53,6 +53,11 @@
   dflash-quantum-ceiling
   dflash-quantum-fill-width
   dflash-select-entropy-gated-span
+  +dflash-frechet-cal-q16-max+
+  dflash-frechet-coupled-step
+  (struct-out dflash-tree-scratch)
+  create-dflash-tree-scratch
+  dflash-tree-scratch-admissible?
   dflash-build-entropy-tree!
   dflash-hybrid-tree-target-cap
   dflash-graft-aux-branch!
@@ -264,6 +269,20 @@
 (def +dflash-cal-q16-init+     78643)  ;; 1.20x
 (def +dflash-cal-q16-max+     108134)  ;; 1.65x (legacy uncensored ceiling)
 (def +dflash-rc-cal-q16-max+  147456)  ;; 2.25x (right-censored bd=16 conditional ceiling)
+(def +dflash-frechet-cal-q16-max+ 88474) ;; 1.35x (Fréchet-coupled non-double-boosting ceiling)
+
+;; Exact Fréchet-Coupled Non-Autoregressive Block-Diffusion Survival
+;; (`FrechetCoupledSurvivalAndMtpLiveUnlockSafety.lean` Theorems 1-7):
+;; Refutes the quadratic `alpha^(r(r+1)/2)` independence-product DPI collapse on
+;; non-autoregressive block-diffusion marginals `p0[r] = Q(X_r | ctx, [MASK])` while
+;; strictly obeying monotonicity (`<= pi-prev`) and Fréchet marginal soundness (`<= p-slot`).
+(def (dflash-frechet-coupled-step (pi-prev : :flonum) (p-slot : :flonum) (emp-p : :flonum)) => :flonum
+  (let* ((pp  (flmax 0.0 (flmin 1.0 pi-prev)))
+         (ps  (flmax 0.0 (flmin 1.0 p-slot)))
+         (ep  (flmax 0.25 (flmin 0.92 emp-p)))
+         (ind (fl* pp ps))
+         (cnd (flmin (fl* pp ep) ps)))
+    (flmin pp (flmax ind cnd))))
 (def +dflash-rc-cal-step+       8192)  ;; +0.125x per 100%-accepted right-censored wave
 (def +dflash-cal-obs-floor+    55705)  ;; 0.85x (allows clean decay when over-confident)
 (def +dflash-cal-p1-floor+     0.30)
@@ -402,6 +421,44 @@
       q-ceil
       best-k)))
 
+;; Reusable zero-allocation session scratch for `dflash-build-entropy-tree!`
+;; (`RegShareGqaAsyncEgressAndCacFuzzySafety.lean` Theorem 14): eliminates 8 per-wave
+;; vector allocations on the decode hot path.
+(defstruct dflash-tree-scratch
+  ((lim-cap   : :fixnum)
+   (bd-cap    : :fixnum)
+   (cand-toks : :s32vector)
+   (cand-pars : :s32vector)
+   (pi-sp     : :f64vector)
+   (sp-idx    : :s32vector)
+   (sp-used   : :u8vector)
+   (fk-used   : :u8vector)
+   (node-el   : :f64vector)
+   (node-br   : :s32vector))
+  transparent: #t
+  final: #t)
+
+(def (create-dflash-tree-scratch (lim-cap : :fixnum := 32) (bd-cap : :fixnum := 32)) => dflash-tree-scratch
+  (let ((lc (fxmax 2 lim-cap))
+        (bc (fxmax 2 bd-cap)))
+    (make-dflash-tree-scratch
+      lc bc
+      (make-s32vector lc 0)
+      (make-s32vector lc -1)
+      (make-f64vector bc 1.0)
+      (make-s32vector bc -1)
+      (make-u8vector bc 0)
+      (make-u8vector bc 0)
+      (make-f64vector lc 1.0)
+      (make-s32vector lc 0))))
+
+(def (dflash-tree-scratch-admissible? (sc-opt : :t) (req-lim : :fixnum) (req-bd : :fixnum)) => :boolean
+  (and (dflash-tree-scratch? sc-opt)
+       (fx> req-lim 0)
+       (fx> req-bd 0)
+       (fx>= (dflash-tree-scratch-lim-cap sc-opt) req-lim)
+       (fx>= (dflash-tree-scratch-bd-cap sc-opt) req-bd)))
+
 ;; Optimal Top-2 Probability-Ranked Multi-Branch Tree Builder (Lean Theorem 34):
 ;; Constructs a topological tree `[0..v-n)` anchored at `anchor-tok` (`parent[0] = -1`)
 ;; from parallel diffusion Top-2 readback `host-toks[2*r + {0,1}]` and `host-meta[4*r + {0,1}]`.
@@ -425,7 +482,9 @@
                                  (cal-scale : :flonum := 1.0)
                                  (diff-cal-q16 : :fixnum := 65536)
                                  (cold-budget-fn #f)
-                                 (sunk-cost-post-diff? : :boolean := #t))
+                                 (sunk-cost-post-diff? : :boolean := #t)
+                                 (scratch-opt #f)
+                                 (emp-p : :flonum := 0.0))
   (let* ((lim   (fxmax 1 (fxmin cap (fxmin (s32vector-length out-toks)
                                            (s32vector-length out-pars)))))
          (t1    (flmax 0.5 t1-ms))
@@ -434,21 +493,37 @@
             (and (not force-unthrottled?) (fl> c-obs max-obs-frac)))
       (values 1 0 1.0)
       (let* ((ns        (fx- bd 1))
-             (cand-toks (make-s32vector lim 0))
-             (cand-pars (make-s32vector lim -1))
-             (pi-sp     (make-f64vector bd 1.0))
-             (sp-idx    (make-s32vector bd -1))
-             (sp-used   (make-u8vector bd 0))
-             (fk-used   (make-u8vector bd 0))
-             (node-el   (make-f64vector lim 1.0))
-             (node-br   (make-s32vector lim 0)))
+             (use-sc?   (dflash-tree-scratch-admissible? scratch-opt lim bd))
+             (cand-toks (if use-sc? (dflash-tree-scratch-cand-toks scratch-opt) (make-s32vector lim 0)))
+             (cand-pars (if use-sc? (dflash-tree-scratch-cand-pars scratch-opt) (make-s32vector lim -1)))
+             (pi-sp     (if use-sc? (dflash-tree-scratch-pi-sp scratch-opt)     (make-f64vector bd 1.0)))
+             (sp-idx    (if use-sc? (dflash-tree-scratch-sp-idx scratch-opt)    (make-s32vector bd -1)))
+             (sp-used   (if use-sc? (dflash-tree-scratch-sp-used scratch-opt)   (make-u8vector bd 0)))
+             (fk-used   (if use-sc? (dflash-tree-scratch-fk-used scratch-opt)   (make-u8vector bd 0)))
+             (node-el   (if use-sc? (dflash-tree-scratch-node-el scratch-opt)   (make-f64vector lim 1.0)))
+             (node-br   (if use-sc? (dflash-tree-scratch-node-br scratch-opt)   (make-s32vector lim 0))))
+        (when use-sc?
+          (do ((i 0 (fx+ i 1))) ((fx>= i lim))
+            (s32vector-set! cand-toks i 0)
+            (s32vector-set! cand-pars i -1)
+            (f64vector-set! node-el i 1.0)
+            (s32vector-set! node-br i 0))
+          (do ((r 0 (fx+ r 1))) ((fx>= r bd))
+            (f64vector-set! pi-sp r 1.0)
+            (s32vector-set! sp-idx r -1)
+            (u8vector-set! sp-used r 0)
+            (u8vector-set! fk-used r 0)))
         (s32vector-set! cand-toks 0 anchor-tok)
         (s32vector-set! cand-pars 0 -1)
         (s32vector-set! sp-idx 0 0)
         (u8vector-set! sp-used 0 1)
         (do ((r 1 (fx+ r 1))) ((fx>= r bd))
-          (let ((p0 (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4))))))
-            (f64vector-set! pi-sp r (fl* (f64vector-ref pi-sp (fx- r 1)) p0))))
+          (let* ((p0   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta (fx* r 4)))))
+                 (prev (f64vector-ref pi-sp (fx- r 1)))
+                 (nxt  (if (fl> emp-p 0.0)
+                         (dflash-frechet-coupled-step prev p0 emp-p)
+                         (fl* prev p0))))
+            (f64vector-set! pi-sp r nxt)))
         ;; Greedily add highest-marginal-survival valid frontier nodes in topological order!
         (let* ((p0-1-m    (inexact->exact (round (fl* (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))) 1000.0))))
                (max-forks (dflash-adaptive-max-forks p0-1-m allow-branch?))
@@ -516,7 +591,7 @@
                           (let* ((min-g (if sunk-cost-post-diff?
                                           (fl/ (fl+ 1.0 eps) (fl+ 1.0 (flmax 0.0 c-obs)))
                                           (fl+ 1.0 eps))))
-                            (let lp ((ks '(2 3 4 6 8 12 16))
+                            (let lp ((ks '(2 3 4 6 8 10 12 16))
                                      (best-k 1) (best-g min-g) (best-el 1.0) (best-br 0))
                               (if (null? ks)
                                 ;; `SQ-2b` Hardware-Quantum Dark-Slot Filling:
@@ -547,7 +622,8 @@
                                     (let* ((el-raw (f64vector-ref node-el (fx- k 1)))
                                            (p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
                                            (el-lin (dflash-linear-cal-el el-raw cal-scale))
-                                           (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16))
+                                           (cal-hi (if (fl> emp-p 0.0) +dflash-frechet-cal-q16-max+ +dflash-rc-cal-q16-max+))
+                                           (el-k   (dflash-calibrated-diffusion-el el-lin p1-m k diff-cal-q16 cal-hi))
                                            (br-k   (s32vector-ref node-br (fx- k 1)))
                                            (tau-b  (flmax 1.0 (:- (tau-fn k) :flonum)))
                                            (gain   (fl/ el-k (fl+ tau-b c-obs)))
