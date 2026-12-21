@@ -221,7 +221,7 @@
                                            (plane (.@ gw plane)))
                                        (map (lambda (t)
                                               (let* ((mid  (cdr (assq 'model t)))
-                                                     (slot (if (http-str-contains? (string-downcase mid) "qwen") 2 1))
+                                                     (slot (let-values (((_c s _m) (delimited-gateway-resolve-model-slot gw mid ""))) s))
                                                      (pr   (cdr (assq 'prompt t)))
                                                      (r    (timeline-step! store plane sid slot mid pr max-toks)))
                                                 (hash ("id" (cdr (assq 'id t)))
@@ -358,7 +358,9 @@
                                                ("dirty_cone_dropped" (cdr (assq 'dirty-cone-dropped ev)))
                                                ("restored_proof_cert" (cdr (assq 'restored-proof-cert ev)))
                                                ("dag_merkle_root" (cdr (assq 'dag-merkle-root ev))))))))
-                                   inj-sk)))
+                                   inj-sk
+                                   (lambda (mid)
+                                     (let-values (((_c s _m) (delimited-gateway-resolve-model-slot gw mid ""))) s)))))
                         (if (not res)
                           (send-sse! (hash ("object" "workflow.failed") ("workflow_ok" #f)))
                           (let ((h (wf->json-hash res)))
@@ -368,7 +370,9 @@
                           (with-catch %http-proof-routes-record-fault!
                             (lambda () (http-send-sse-done! conn)))))))
                   (let ((res (execute-verified-epistemic-workflow!
-                               store plane eng pcache sid specs max-toks req-vt? #f inj-sk)))
+                               store plane eng pcache sid specs max-toks req-vt? #f inj-sk
+                               (lambda (mid)
+                                 (let-values (((_c s _m) (delimited-gateway-resolve-model-slot gw mid ""))) s)))))
                     (if (not res)
                       (http-send-json! conn "400 Bad Request"
                         (hash ("workflow_ok" #f) ("error" "workflow_execution_failed")))

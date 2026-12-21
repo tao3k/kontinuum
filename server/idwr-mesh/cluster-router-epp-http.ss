@@ -32,8 +32,13 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-scoring
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp-state
-        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client host-transport-open-tcp-server)
-        (only-in :tao3k/kontinuum/std/contracts/host-thread-port-capability host-thread-join! host-thread-make host-thread-start!)
+        (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-transport-open-tcp-client)
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-server-make-dynamic-mux host-http-dynamic-mux-set-handler!
+                 host-http-server-start! host-http-server-stop!
+                 host-http-request-method host-http-request-target
+                 host-http-request-header host-http-request-read-body-utf8
+                 host-transport-localhost4 host-transport-inet-address host-transport-string->address)
         (only-in :tao3k/kontinuum/std/contracts/host-endpoints-and-paths-capability host-default-loopback-address host-port-close!)
         :std/sync/atomic
         :tao3k/kontinuum/std/ops/atomic-cell-ops)
@@ -203,16 +208,7 @@
                                             (,(.ref policy 'routing-reason-header) . ,decision)
                                             ("X-Router-Policy-ID"                  . ,(.ref policy 'policy-id))))))
                       (if (http-str-find-sub (string-downcase ctype) "text/event-stream" 0)
-                        (begin
-                          (display (string-append "HTTP/1.1 " st-str "\r\n"
-                                                  "Content-Type: text/event-stream\r\n"
-                                                  "Cache-Control: no-cache\r\n")
-                                   conn)
-                          (for-each (lambda (h)
-                                      (display (string-append (car h) ": " (cdr h) "\r\n") conn))
-                                    extra)
-                          (display "Connection: close\r\n\r\n" conn)
-                          (force-output conn)
+                        (let ((sse-out (mesh-http-begin-sse! conn st-str extra)))
                           (let lp ((deltas 0) (done-ok? #f))
                             (let ((ln (read-line p)))
                               (if (eof-object? ln)
@@ -235,8 +231,7 @@
                                            (rid  (and (hash-table? robj) (hash-get robj "id"))))
                                       (when (string? rid)
                                         (cluster-router-record-owner! r bearer-tok rid bidx))))
-                                  (display (string-append cl "\n") conn)
-                                  (force-output conn)
+                                  (mesh-http-write-sse-line! sse-out cl)
                                   (lp d-next dn-nxt))))))
                         (let ((bbody (router-read-all-string p)))
                           (when (= code 200)
@@ -255,7 +250,7 @@
       (lambda ()
         (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
           (let* ((obj       (http-json-parse body))
-                 (model     (http-json-extract-str obj "model" (%epp-default-model-id "qwen4-35b-a3b")))
+                 (model     (http-json-extract-str obj "model" (%epp-default-model-id "")))
                  (prev-id   (http-json-extract-str obj "previous_response_id" ""))
                  (cache-key (http-json-extract-str obj "prompt_cache_key" ""))
                  (stream?   (http-json-extract-bool obj "stream" #f))
@@ -406,7 +401,7 @@
     (http-write-json-response conn "403 Forbidden"
       (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
     (let-values (((policy pver) (cluster-router-policy-snapshot r)))
-      (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "qwen4-35b-a3b") "" "" bearer-tok)))
+      (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "") "" "" bearer-tok)))
         (let-values (((healthy sleeping) (cluster-router-update-health-snapshot! r probes)))
           (http-write-json-response conn "200 OK"
             (list->hash-table
@@ -509,6 +504,82 @@
               (http-write-json-response conn (router-aref res 'status-str "200 OK") (router-aref res 'body ""))
               (lp (cdr xs)))))))))
 
+(def (%cluster-router-dispatch-parsed! r conn req method path body bearer)
+  (let ((adm? (cluster-router-admin-authorized? r bearer)))
+    (cond
+     ((and (string=? method "GET") (string=? path "/healthz"))
+      (http-write-json-response conn "200 OK"
+        (list->hash-table '(("status" . "ok") ("role" . "cluster-router-epp") ("cache_engine" . "emmu-cache")))))
+     ((and (string=? method "GET") (string=? path "/readyz"))
+      (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
+        (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "") "" "" (.@ r admin-token))))
+          (let-values (((h _s) (cluster-router-update-health-snapshot! r probes)))
+            (http-write-json-response conn (if (>= h 1) "200 OK" "503 Service Unavailable")
+              (list->hash-table `(("ready" . ,(>= h 1)) ("healthy_backends" . ,h) ("cache_engine" . "emmu-cache"))))))))
+     ((and (string=? method "GET") (string=? path "/metrics"))
+      (http-write-text-response conn "200 OK" "text/plain; version=0.0.4" (cluster-router-format-metrics r)))
+     ((and (string=? method "GET") (string=? path "/v1/cluster/policy"))
+      (let-values (((policy pver) (cluster-router-policy-snapshot r)))
+        (http-write-json-response conn "200 OK"
+          (list->hash-table `(("ok" . #t) ("policy_version" . ,pver)
+                              ("policy" . ,(cluster-router-policy->json policy)))))))
+     ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
+      (cluster-state-snapshot-handle-interface! r conn bearer))
+     ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
+      (%handle-admin-nodes! r conn bearer))
+     ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
+      (%handle-admin-reload-policy! r conn body bearer))
+     ((cluster-membership-try-http-route! r conn method path body bearer
+        adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
+      #t)
+     ((cluster-health-rebalance-try-http-route! r conn method path body bearer
+        adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
+      #t)
+     ((cluster-traffic-governance-try-http-route! r conn method path body bearer adm?)
+      #t)
+     ((cluster-rollout-orchestrator-try-http-route! r conn method path body bearer
+        adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
+      #t)
+     ((cluster-state-snapshot-try-http-route! r conn method path body bearer adm?)
+      #t)
+     ((and (string=? method "POST") (string=? path "/v1/responses"))
+      (%handle-responses-post! r conn req body bearer))
+     ((and (or (string=? method "GET") (string=? method "DELETE"))
+           (%epp-prefix-item-match? "/v1/responses/" path))
+      (%handle-responses-item! r conn method (substring path 14 (string-length path)) bearer))
+     ((and (string=? method "GET")
+           (or (string=? path "/v1/protocols")
+               (%epp-prefix-item-match? "/v1/protocols/" path)
+               (string=? path "/get_server_info")))
+      (%handle-proxy-passthrough! r conn method path bearer))
+     (else
+      (http-write-json-response conn "404 Not Found"
+        (list->hash-table `(("ok" . #f) ("error" . "route_not_found") ("path" . ,path))))))))
+
+(def (%cluster-router-handle-native-http! r native-req native-resp)
+  (cluster-router-enter-handler! r)
+  (dynamic-wind
+    (lambda () #t)
+    (lambda ()
+      (with-exception-catcher %cluster-router-epp-http-record-fault-false!
+        (lambda ()
+          (let* ((sink   (make-mesh-http-response-sink native-resp))
+                 (method (host-http-request-method native-req))
+                 (target (host-http-request-target native-req))
+                 (rl     (string-append method " " target " HTTP/1.1"))
+                 (mp     (router-parse-req-method-path rl))
+                 (path   (cdr mp))
+                 (auth   (host-http-request-header native-req "Authorization" ""))
+                 (bearer (and (fx> (string-length auth) 0) (http-parse-bearer-auth auth)))
+                 (body   (if (or (string=? method "GET") (string=? method "HEAD"))
+                           ""
+                           (host-http-request-read-body-utf8 native-req)))
+                 (hfn    (lambda (nm def) (host-http-request-header native-req nm def)))
+                 (req    (list rl body bearer hfn)))
+            (%cluster-router-dispatch-parsed! r sink req method path body bearer)))))
+    (lambda ()
+      (cluster-router-leave-handler! r))))
+
 (def (cluster-router-handle-client! r conn)
   (cluster-router-enter-handler! r)
   (dynamic-wind
@@ -523,100 +594,51 @@
                      (bearer (http-req-bearer-token req))
                      (mp     (router-parse-req-method-path rl))
                      (method (car mp))
-                     (path   (cdr mp))
-                     (adm?   (cluster-router-admin-authorized? r bearer)))
-                (cond
-                 ((and (string=? method "GET") (string=? path "/healthz"))
-                  (http-write-json-response conn "200 OK"
-                    (list->hash-table '(("status" . "ok") ("role" . "cluster-router-epp") ("cache_engine" . "emmu-cache")))))
-                 ((and (string=? method "GET") (string=? path "/readyz"))
-                  (let-values (((policy _pver) (cluster-router-policy-snapshot r)))
-                    (let ((probes (cluster-router-probe-all-backends r policy (%epp-default-model-id "qwen4-35b-a3b") "" "" (.@ r admin-token))))
-                      (let-values (((h _s) (cluster-router-update-health-snapshot! r probes)))
-                        (http-write-json-response conn (if (>= h 1) "200 OK" "503 Service Unavailable")
-                          (list->hash-table `(("ready" . ,(>= h 1)) ("healthy_backends" . ,h) ("cache_engine" . "emmu-cache"))))))))
-                 ((and (string=? method "GET") (string=? path "/metrics"))
-                  (http-write-text-response conn "200 OK" "text/plain; version=0.0.4" (cluster-router-format-metrics r)))
-                 ((and (string=? method "GET") (string=? path "/v1/cluster/policy"))
-                  (let-values (((policy pver) (cluster-router-policy-snapshot r)))
-                    (http-write-json-response conn "200 OK"
-                      (list->hash-table `(("ok" . #t) ("policy_version" . ,pver)
-                                          ("policy" . ,(cluster-router-policy->json policy)))))))
-                 ((and (string=? method "GET") (string=? path "/v1/cluster/interface"))
-                  (cluster-state-snapshot-handle-interface! r conn bearer))
-                 ((and (string=? method "GET") (string=? path "/admin/cluster/nodes"))
-                  (%handle-admin-nodes! r conn bearer))
-                 ((and (string=? method "POST") (string=? path "/admin/cluster/reload-policy"))
-                  (%handle-admin-reload-policy! r conn body bearer))
-                 ((cluster-membership-try-http-route! r conn method path body bearer
-                    adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
-                  #t)
-                 ((cluster-health-rebalance-try-http-route! r conn method path body bearer
-                    adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
-                  #t)
-                 ((cluster-traffic-governance-try-http-route! r conn method path body bearer adm?)
-                  #t)
-                 ((cluster-rollout-orchestrator-try-http-route! r conn method path body bearer
-                    adm? cluster-router-probe-all-backends cluster-router-update-health-snapshot!)
-                  #t)
-                 ((cluster-state-snapshot-try-http-route! r conn method path body bearer adm?)
-                  #t)
-                 ((and (string=? method "POST") (string=? path "/v1/responses"))
-                  (%handle-responses-post! r conn req body bearer))
-                 ((and (or (string=? method "GET") (string=? method "DELETE"))
-                       (%epp-prefix-item-match? "/v1/responses/" path))
-                  (%handle-responses-item! r conn method (substring path 14 (string-length path)) bearer))
-                 ((and (string=? method "GET")
-                       (or (string=? path "/v1/protocols")
-                           (%epp-prefix-item-match? "/v1/protocols/" path)
-                           (string=? path "/get_server_info")))
-                  (%handle-proxy-passthrough! r conn method path bearer))
-                 (else
-                  (http-write-json-response conn "404 Not Found"
-                    (list->hash-table `(("ok" . #f) ("error" . "route_not_found") ("path" . ,path))))))))))))
+                     (path   (cdr mp)))
+                (%cluster-router-dispatch-parsed! r conn req method path body bearer)))))))
     (lambda ()
       (cluster-router-leave-handler! r)
       (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! conn))))))
 
-;; Exact-once CAS-guarded start: prevents duplicate TCP binds & accept loops.
+;; Exact-once CAS-guarded start backed natively by Gerbil `:std/net/http/server` (`HostHttpServerCap.`).
 (def (cluster-router-start! r)
   (if (not (cluster-router-try-begin-start! r))
     r
-    (let ((srv-box (make-atomic-box #f)))
+    (let ((httpd-box (make-atomic-box #f)))
       (with-exception-catcher
         (lambda (e)
-          (let ((srv (atomic-box-ref srv-box)))
-            (when srv
-              (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))))
+          (let ((httpd (atomic-box-ref httpd-box)))
+            (when httpd
+              (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-http-server-stop! httpd)))))
           (atomic-box-set! (.@ r srv-port-box) #f)
           (atomic-box-set! (.@ r running-box) #f (memory-order release))
           (cluster-router-abort-start! r)
           (raise e))
         (lambda ()
-          (let* ((srv (host-transport-open-tcp-server (list port-number: (.@ r port)
-                                             server-address: (.@ r host)
-                                             reuse-address: #t
-                                             char-encoding: 'UTF-8)))
-                 (_   (atomic-box-set! srv-box srv))
-                 (th  (host-thread-make
-                        (lambda ()
-                          (let lp ()
-                            (when (and (atomic-box-ref (.@ r running-box) (memory-order acquire))
-                                       (fx= (cluster-router-lifecycle-state r) +router-lifecycle-running+))
-                              (let ((c (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (read srv)))))
-                                (when c
-                                  (host-thread-start! (host-thread-make (lambda () (cluster-router-handle-client! r c))))
-                                  (lp)))))))))
+          (let* ((host  (.@ r host))
+                 (port  (.@ r port))
+                 (addr  (if (or (string=? host "127.0.0.1") (string=? host "localhost"))
+                          (host-transport-inet-address host-transport-localhost4 port)
+                          (host-transport-string->address (string-append host ":" (number->string port)))))
+                 (mux   (host-http-server-make-dynamic-mux
+                          (lambda (native-req native-resp)
+                            (%cluster-router-handle-native-http! r native-req native-resp))))
+                 (httpd (host-http-server-start!
+                          mux: mux
+                          listen: (list addr)
+                          max-connections: 512
+                          request-timeout-s: 30
+                          response-timeout-s: 300)))
+            (atomic-box-set! httpd-box httpd)
             (cluster-state-snapshot-on-start! r)
-            (atomic-box-set! (.@ r srv-port-box) srv)
+            (atomic-box-set! (.@ r srv-port-box) httpd)
             (atomic-box-set! (.@ r running-box) #t (memory-order release))
-            (atomic-box-set! (.@ r srv-thread-box) th (memory-order release))
+            (atomic-box-set! (.@ r srv-thread-box) #f (memory-order release))
             (cluster-router-finish-start! r)
-            (host-thread-start! th)
             (cluster-health-watch-start! r)
             r))))))
 
-;; Exact-once CAS-guarded stop: guarantees shutdown hooks fire once per start epoch.
+;; Exact-once CAS-guarded stop: cleanly stops Gerbil `:std/net/http/server` (`0` leaked listeners).
 (def (cluster-router-stop! r)
   (if (not (cluster-router-try-begin-stop! r))
     #t
@@ -626,12 +648,10 @@
         (atomic-box-set! (.@ r running-box) #f (memory-order release))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-health-watch-stop! r)))
         (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (cluster-state-snapshot-on-stop! r)))
-        (let ((srv (atomic-box-take! (.@ r srv-port-box))))
-          (when srv
-            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-port-close! srv)))))
-        (let ((th (atomic-box-take! (.@ r srv-thread-box))))
-          (when th
-            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-thread-join! th 1.0)))))
+        (let ((httpd (atomic-box-take! (.@ r srv-port-box))))
+          (when httpd
+            (with-exception-catcher %cluster-router-epp-http-record-fault-false! (lambda () (host-http-server-stop! httpd)))))
+        (atomic-box-set! (.@ r srv-thread-box) #f (memory-order release))
         #t)
       (lambda ()
         (cluster-router-finish-stop! r)))))

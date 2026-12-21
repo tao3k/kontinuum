@@ -51,6 +51,7 @@
   dflash-adaptive-max-forks
   dflash-adaptive-fork-prob-floor
   dflash-quantum-ceiling
+  dflash-exact-tile-quantum-ceiling
   dflash-quantum-fill-width
   dflash-select-entropy-gated-span
   +dflash-frechet-cal-q16-max+
@@ -412,6 +413,17 @@
     ((and (fx>= k 9) (fx<= k 16)) (fxmin added 16))
     (else k)))
 
+;; Exact hardware-tier tile quantum ceiling (`exactTileQuantumCeiling` in
+;; `ZeroSpawnEgressTileQuantumAndHttpBridgeLaw.lean` Theorems 7-10):
+;; aligns `k = 3` strictly to its own `B = 4` hardware bucket (`tau(4) == tau(3)`),
+;; `k in 4..8` to `8`, and `k in 9..16` to `16`.
+(def (dflash-exact-tile-quantum-ceiling (k : :fixnum) (added : :fixnum)) => :fixnum
+  (cond
+    ((fx= k 3)                    (fxmin added 4))
+    ((and (fx>= k 4) (fx<= k 8))  (fxmin added 8))
+    ((and (fx>= k 9) (fx<= k 16)) (fxmin added 16))
+    (else k)))
+
 (def (dflash-quantum-fill-width
        (best-k : :fixnum)
        (added : :fixnum)
@@ -599,12 +611,13 @@
                           (let* ((min-g (if sunk-cost-post-diff?
                                           (fl/ (fl+ 1.0 eps) (fl+ 1.0 (flmax 0.0 c-obs)))
                                           (fl+ 1.0 eps))))
-                            (let lp ((ks '(2 3 4 6 8 10 12 16))
+                            (let lp ((ks '(2 3 4 5 6 7 8 10 12 16))
                                      (best-k 1) (best-g min-g) (best-el 1.0) (best-br 0))
                               (if (null? ks)
-                                ;; `SQ-2b` Hardware-Quantum Dark-Slot Filling:
-                                ;; if `best-k` sits inside a flat hardware tile quantum (`3..7 -> 8` or `9..15 -> 16`)
-                                ;; with `tau(ceil)/tau(best-k) <= 1.08` and strictly higher Renewal-Reward, fill the quantum!
+                                ;; `SQ-2b` Hardware-Quantum Dark-Slot Filling + Exact Same-Tier Fallback:
+                                ;; first try full quantum fill (`3..7 -> 8`, `9..15 -> 16`); if `best-k = 3`
+                                ;; crossed a non-flat tier boundary (`tau(8)/tau(3) > 1.08`), fall back cleanly
+                                ;; to its exact same-tier ceiling `min(added, 4)` (`tau(4) == tau(3)`!).
                                 (let ((q-ceil (dflash-quantum-ceiling best-k added)))
                                   (if (and (fx>= best-k 3) (fx> q-ceil best-k) (fx<= q-ceil added))
                                     (let* ((p1-m   (flmax 0.0 (flmin 1.0 (f32vector-ref host-meta 4))))
@@ -623,7 +636,17 @@
                                                      (inexact->exact (round (fl* (flmax 0.0 c-obs) 1000.0))))))
                                       (if (fx= fk q-ceil)
                                         (values q-ceil (s32vector-ref node-br (fx- q-ceil 1)) el-cr)
-                                        (values best-k best-br best-el)))
+                                        (let ((eq-ceil (dflash-exact-tile-quantum-ceiling best-k added)))
+                                          (if (and (fx> eq-ceil best-k) (fx< eq-ceil q-ceil) (fx<= eq-ceil added))
+                                            (let* ((el-er (f64vector-ref node-el (fx- eq-ceil 1)))
+                                                   (el-e  (dflash-calibrated-diffusion-el (dflash-linear-cal-el el-er cal-scale) p1-m eq-ceil diff-cal-q16 cal-hi))
+                                                   (tau-e (flmax 1.0 (:- (tau-fn eq-ceil) :flonum))))
+                                              (if (and (fl<= tau-e (fl* tau-b 1.08))
+                                                       (fl> (fl* el-e (fl+ tau-b (flmax 0.0 c-obs)))
+                                                            (fl* el-b (fl+ tau-e (flmax 0.0 c-obs)))))
+                                                (values eq-ceil (s32vector-ref node-br (fx- eq-ceil 1)) el-er)
+                                                (values best-k best-br best-el)))
+                                            (values best-k best-br best-el)))))
                                     (values best-k best-br best-el)))
                                 (let ((k (:- (car ks) :fixnum)))
                                   (if (or (fx<= k 1) (fx> k added))

@@ -26,6 +26,8 @@
         :tao3k/kontinuum/server/delimited-control/proof-ledger
         :tao3k/kontinuum/server/wire/route-contract
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
+        (only-in :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
+                 delimited-gateway-resolve-catalog-slot)
         (only-in :tao3k/kontinuum/std/ops/atomic-cell-ops
                  atomic-box-update! atomic-box-update/old!))
 
@@ -64,7 +66,8 @@
 
 (def (execute-verified-epistemic-workflow! store plane eng pcache session-id task-specs
                                            max-toks require-verified-tail?
-                                           (on-event! #f) (inject-sigkill-step 0))
+                                           (on-event! #f) (inject-sigkill-step 0)
+                                           (slot-resolver #f))
   (let ((plan (schedule-epistemic-subgraph task-specs)))
     (if (not plan)
       #f
@@ -104,7 +107,9 @@
                        (pr    (cdr (assq 'prompt t)))
                        (cpw   (cdr (assq 'cp-weight t)))
                        (vm?   (let ((p (assq 'verified-merge t))) (and p (not (not (cdr p))))))
-                       (slot  (if (%wf-str-contains? (string-downcase mid) "qwen") 2 1))
+                       (slot  (if (procedure? slot-resolver)
+                                (slot-resolver mid)
+                                (delimited-gateway-resolve-catalog-slot #f mid)))
                        (cur-a (timeline-merkle-audit store session-id))
                        (cur-t (if cur-a (cdr (assq 'active-turns cur-a)) 0))
                        (pre-pid (session-worker-pid sess)))

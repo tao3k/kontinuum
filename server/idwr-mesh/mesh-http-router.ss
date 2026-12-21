@@ -35,9 +35,18 @@
         http-req-header
         http-write-json-response
         http-write-text-response
+        (struct-out mesh-http-response-sink)
+        mesh-http-begin-sse!
+        mesh-http-write-sse-line!
         http-format-mesh-telemetry-json)
 
 (import :std/encoding/json
+        (only-in :tao3k/kontinuum/std/contracts/host-http-port-capability
+                 host-http-status-from-string
+                 host-http-response-write!
+                 host-http-response-begin!
+                 host-transport-buffered-writer-write-string-utf8
+                 host-transport-buffered-writer-flush!)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-nibble-safe)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  str-trim str-prefix? str-suffix? str-find-sub))
@@ -361,12 +370,16 @@
 (def (http-req-header req name default-val)
   (let ((hdrs (and (pair? req) (pair? (cdr req)) (pair? (cddr req)) (pair? (cdddr req))
                    (cadddr req))))
-    (if (and (string? name) (pair? hdrs))
-      (let lp ((xs hdrs))
-        (cond ((null? xs) default-val)
-              ((and (pair? (car xs)) (%ascii-ci=? (caar xs) name)) (cdar xs))
-              (else (lp (cdr xs)))))
-      default-val)))
+    (cond
+      ((and (string? name) (procedure? hdrs))
+       (let ((v (hdrs name "")))
+         (if (and (string? v) (fx> (string-length v) 0)) v default-val)))
+      ((and (string? name) (pair? hdrs))
+       (let lp ((xs hdrs))
+         (cond ((null? xs) default-val)
+               ((and (pair? (car xs)) (%ascii-ci=? (caar xs) name)) (cdar xs))
+               (else (lp (cdr xs))))))
+      (else default-val))))
 
 (def (%split-header-pair h)
   (let ((n (string-length h)))
@@ -462,20 +475,84 @@
                  "Content-Length: " (number->string byte-len) "\r\n"
                  "Connection: close\r\n\r\n"))
 
+;; Native Gerbil `:std/net/http/server` response sink wrapper (`ZeroSpawnEgressTileQuantumAndHttpBridgeLaw.lean`):
+;; routes responses cleanly through Tier-1 `HostHttpServerCap.` with ZERO hand-rolled HTTP/1.1 framing.
+(defstruct mesh-http-response-sink (resp) transparent: #t final: #t)
+
+(def (%normalize-safe-headers hdrs)
+  (if (or (not (pair? hdrs)) (null? hdrs))
+    '()
+    (let lp ((xs hdrs) (acc '()))
+      (if (null? xs)
+        (reverse acc)
+        (let ((h (car xs)))
+          (if (and (pair? h) (string? (car h)))
+            (let ((k (car h))
+                  (v (if (string? (cdr h)) (cdr h) (number->string (cdr h)))))
+              (unless (and (fx> (string-length k) 0)
+                           (http-header-value-safe? k)
+                           (http-header-value-safe? v))
+                (error "mesh-http-router: CRLF/control injection in response header" k))
+              (lp (cdr xs) (cons (cons k v) acc)))
+            (lp (cdr xs) acc)))))))
+
 (def (http-write-json-response conn status-str payload extra-headers: (p-extra '()))
-  (let* ((json-body (if (string? payload) payload (json->string payload)))
-         (byte-len  (http-utf8-byte-length json-body)))
-    (display (string-append (http-format-response-head status-str "application/json" byte-len p-extra)
-                            json-body)
-             conn)
-    (force-output conn)))
+  (let ((json-body (if (string? payload) payload (json->string payload))))
+    (if (mesh-http-response-sink? conn)
+      (host-http-response-write!
+        (mesh-http-response-sink-resp conn)
+        (host-http-status-from-string status-str)
+        (cons '("Content-Type" . "application/json") (%normalize-safe-headers p-extra))
+        (string->utf8 json-body))
+      (let ((byte-len (http-utf8-byte-length json-body)))
+        (display (string-append (http-format-response-head status-str "application/json" byte-len p-extra)
+                                json-body)
+                 conn)
+        (force-output conn)))))
 
 (def (http-write-text-response conn status-str content-type body-str)
-  (let ((byte-len (http-utf8-byte-length body-str)))
-    (display (string-append (http-format-response-head status-str content-type byte-len '())
-                            body-str)
-             conn)
-    (force-output conn)))
+  (if (mesh-http-response-sink? conn)
+    (host-http-response-write!
+      (mesh-http-response-sink-resp conn)
+      (host-http-status-from-string status-str)
+      (list (cons "Content-Type" content-type))
+      (string->utf8 body-str))
+    (let ((byte-len (http-utf8-byte-length body-str)))
+      (display (string-append (http-format-response-head status-str content-type byte-len '())
+                              body-str)
+               conn)
+      (force-output conn))))
+
+(def (mesh-http-begin-sse! conn status-str (extra-headers '()))
+  (let ((safe-extra (%normalize-safe-headers extra-headers)))
+    (if (mesh-http-response-sink? conn)
+      (cons 'native-bw
+            (host-http-response-begin!
+              (mesh-http-response-sink-resp conn)
+              (host-http-status-from-string status-str)
+              (append '(("Content-Type" . "text/event-stream")
+                        ("Cache-Control" . "no-cache"))
+                      safe-extra)))
+      (begin
+        (display (string-append "HTTP/1.1 " status-str "\r\n"
+                                "Content-Type: text/event-stream\r\n"
+                                "Cache-Control: no-cache\r\n")
+                 conn)
+        (for-each (lambda (h)
+                    (display (string-append (car h) ": " (cdr h) "\r\n") conn))
+                  safe-extra)
+        (display "Connection: close\r\n\r\n" conn)
+        (force-output conn)
+        conn))))
+
+(def (mesh-http-write-sse-line! sse-out line)
+  (if (and (pair? sse-out) (eq? (car sse-out) 'native-bw))
+    (let ((bw (cdr sse-out)))
+      (host-transport-buffered-writer-write-string-utf8 bw (string-append line "\n"))
+      (host-transport-buffered-writer-flush! bw))
+    (begin
+      (display (string-append line "\n") sse-out)
+      (force-output sse-out))))
 
 (def (http-format-mesh-telemetry-json t)
   (let* ((p-gb   (assoc 'co-resident-gb t))

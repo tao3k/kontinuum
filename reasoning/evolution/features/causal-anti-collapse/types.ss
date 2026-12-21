@@ -71,7 +71,14 @@
    (regime                 : :symbol)
    (live-margin-nats       : :flonum)
    (clean-kv-pos           : :fixnum)
-   (excises-used           : :fixnum))
+   (excises-used           : :fixnum)
+   ;; Zero-alloc stamped open-addressed scratch (`512` slots) + `tok-ring-len` d3/r32 cache
+   (scratch-keys           : :s64vector)
+   (scratch-stamps         : :u32vector)
+   (scratch-stamp          : :fixnum)
+   (cached-d3-ring-len     : :fixnum)
+   (cached-d3-bp           : :fixnum)
+   (cached-r32-bp          : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#causal-anti-collapse-session)

@@ -109,6 +109,9 @@
 (def +causal-hard-stall-limit+       5)
 (def +causal-collapse-debt-limit+    24)
 (def +causal-tok-ring-cap+           192)
+(def +causal-scratch-slots+          512)
+(def +causal-scratch-mask+           511)
+(def +causal-stamp-wrap-limit+       1073741823)
 (def +causal-confirmed-attractor-delta+ 14.0)
 (def +causal-lyapunov-stall-delta+   7.5)
 (def +causal-soft-warning-delta+     3.0)
@@ -282,31 +285,92 @@
   (fxior (fxand a #x7FFFF)
          (fxarithmetic-shift-left (fxand b #x7FFFF) 19)))
 
-;; Rolling unique token-trigram distinctness in basis points (`0..10000`) over last `<= win` tokens.
-(def (%compute-window-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)
-                            (win : :fixnum) (min-n : :fixnum)) => :fixnum
-  (let* ((cap (s32vector-length ring))
+;; Zero-allocation 512-slot stamped open-addressed scratch table (`load <= 192/512 = 37.5%`,
+;; `ZeroAllocCacSlotRegistryAndTwoBarrierCoalescerLaw.lean` Section 1):
+;; O(1) epoch reset via monotonic stamp bump; clears `stamps` strictly on `#x3FFFFFFF` wrap.
+(def (%cac-scratch-reset! (s : causal-anti-collapse-session)) => :fixnum
+  (let ((cur s.scratch-stamp))
+    (if (fx< cur +causal-stamp-wrap-limit+)
+      (let ((nxt (fx+ cur 1)))
+        (set! s.scratch-stamp nxt)
+        nxt)
+      (let ((stamps s.scratch-stamps))
+        (do ((i 0 (fx+ i 1))) ((fx>= i +causal-scratch-slots+))
+          (u32vector-set! stamps i 0))
+        (set! s.scratch-stamp 1)
+        1))))
+
+(def (%cac-scratch-hash (k : :fixnum)) => :fixnum
+  (fxand (fxxor k (fxarithmetic-shift-right k 17)) +causal-scratch-mask+))
+
+(def (%cac-scratch-insert-new?! (keys : :s64vector) (stamps : :u32vector)
+                                (stamp : :fixnum) (k : :fixnum)) => :boolean
+  (let lp ((idx (%cac-scratch-hash k)) (probes 0))
+    (if (fx>= probes +causal-scratch-slots+)
+      #f
+      (let ((st (u32vector-ref stamps idx)))
+        (cond
+          ((not (fx= st stamp))
+           (u32vector-set! stamps idx stamp)
+           (s64vector-set! keys idx k)
+           #t)
+          ((= (s64vector-ref keys idx) k)
+           #f)
+          (else
+           (lp (fxand (fx+ idx 1) +causal-scratch-mask+) (fx+ probes 1))))))))
+
+(def (%cac-scratch-contains? (keys : :s64vector) (stamps : :u32vector)
+                             (stamp : :fixnum) (k : :fixnum)) => :boolean
+  (let lp ((idx (%cac-scratch-hash k)) (probes 0))
+    (if (fx>= probes +causal-scratch-slots+)
+      #f
+      (let ((st (u32vector-ref stamps idx)))
+        (cond
+          ((not (fx= st stamp)) #f)
+          ((= (s64vector-ref keys idx) k) #t)
+          (else (lp (fxand (fx+ idx 1) +causal-scratch-mask+) (fx+ probes 1))))))))
+
+;; Zero-allocation rolling unique token-trigram distinctness in basis points (`0..10000`)
+;; over last `<= win` tokens (bit-identical to reference set cardinality).
+(def (%compute-window-d3-bp! (s : causal-anti-collapse-session)
+                             (win : :fixnum) (min-n : :fixnum)) => :fixnum
+  (let* ((ring  s.tok-ring)
+         (pos   s.tok-ring-pos)
+         (len   s.tok-ring-len)
+         (cap   (s32vector-length ring))
          (avail (fxmin len cap)))
     (if (fx< avail min-n)
       10000
-      (let* ((w   (fxmin avail win))
-             (off (fx- avail w))
-             (tot (fx- w 2))
-             (ht  (make-hash-table)))
-        (let lp ((i 0))
+      (let* ((w      (fxmin avail win))
+             (off    (fx- avail w))
+             (tot    (fx- w 2))
+             (keys   s.scratch-keys)
+             (stamps s.scratch-stamps)
+             (stamp  (%cac-scratch-reset! s)))
+        (let lp ((i 0) (uniq 0))
           (if (fx>= i tot)
-            (fxquotient (fx* (hash-length ht) 10000) tot)
-            (let ((a (%ring-tok-at ring pos len (fx+ off i)))
-                  (b (%ring-tok-at ring pos len (fx+ off i 1)))
-                  (c (%ring-tok-at ring pos len (fx+ off i 2))))
-              (hash-put! ht (%pack-trigram57 a b c) #t)
-              (lp (fx+ i 1)))))))))
+            (fxquotient (fx* uniq 10000) tot)
+            (let* ((a (%ring-tok-at ring pos len (fx+ off i)))
+                   (b (%ring-tok-at ring pos len (fx+ off i 1)))
+                   (c (%ring-tok-at ring pos len (fx+ off i 2)))
+                   (k (%pack-trigram57 a b c)))
+              (lp (fx+ i 1)
+                  (if (%cac-scratch-insert-new?! keys stamps stamp k)
+                    (fx+ uniq 1)
+                    uniq)))))))))
 
-(def (%compute-rolling-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)) => :fixnum
-  (%compute-window-d3-bp ring pos len 96 32))
-
-(def (%compute-recent32-d3-bp (ring : :s32vector) (pos : :fixnum) (len : :fixnum)) => :fixnum
-  (%compute-window-d3-bp ring pos len 32 18))
+;; Ring-length-keyed `(d3-bp, r32-bp)` cache: computes each window at most ONCE per
+;; unique `tok-ring-len` across both `%evaluate-completed-clause!` and `step-wave!`.
+(def (%cac-get-d3-and-r32-bp! (s : causal-anti-collapse-session))
+  (let ((len s.tok-ring-len))
+    (if (and (fx> s.cached-d3-ring-len 0) (fx= s.cached-d3-ring-len len))
+      (values s.cached-d3-bp s.cached-r32-bp)
+      (let ((d3  (%compute-window-d3-bp! s 96 32))
+            (r32 (%compute-window-d3-bp! s 32 18)))
+        (set! s.cached-d3-ring-len (if (fx> len 0) len -1))
+        (set! s.cached-d3-bp d3)
+        (set! s.cached-r32-bp r32)
+        (values d3 r32)))))
 
 (def (%popcount16 (bits : :fixnum)) => :fixnum
   (let lp ((x (fxand bits #xFFFF)) (c 0))
@@ -314,23 +378,28 @@
       c
       (lp (fxand x (fx- x 1)) (fx+ c 1)))))
 
-;; Fraction of token bigrams in `clause-toks-rev` that did NOT appear in the preceding ring history.
-(def (%compute-clause-novel-bigram-bp
-       (ring : :s32vector) (pos : :fixnum) (len : :fixnum) (clause-toks-rev : :list)) => :fixnum
-  (let* ((ctoks (reverse clause-toks-rev))
-         (cn    (length ctoks))
-         (cap   (s32vector-length ring))
-         (avail (fxmin len cap))
+;; Zero-allocation fraction of token bigrams in `clause-toks-rev` not in preceding ring history.
+(def (%compute-clause-novel-bigram-bp!
+       (s : causal-anti-collapse-session) (clause-toks-rev : :list)) => :fixnum
+  (let* ((ctoks  (reverse clause-toks-rev))
+         (cn     (length ctoks))
+         (ring   s.tok-ring)
+         (pos    s.tok-ring-pos)
+         (len    s.tok-ring-len)
+         (cap    (s32vector-length ring))
+         (avail  (fxmin len cap))
          (hist-n (fxmax 0 (fx- avail cn))))
     (if (or (fx< cn 6) (fx< hist-n 16))
       10000
-      (let ((hht (make-hash-table)))
+      (let ((keys   s.scratch-keys)
+            (stamps s.scratch-stamps)
+            (stamp  (%cac-scratch-reset! s)))
         (let lp-h ((i 0))
           (when (fx< (fx+ i 1) hist-n)
-            (hash-put! hht
-                       (%pack-bigram38 (%ring-tok-at ring pos len i)
-                                       (%ring-tok-at ring pos len (fx+ i 1)))
-                       #t)
+            (%cac-scratch-insert-new?!
+              keys stamps stamp
+              (%pack-bigram38 (%ring-tok-at ring pos len i)
+                              (%ring-tok-at ring pos len (fx+ i 1))))
             (lp-h (fx+ i 1))))
         (let lp-c ((xs ctoks) (tot 0) (nov 0))
           (if (or (null? xs) (null? (cdr xs)))
@@ -338,7 +407,7 @@
             (let ((k (%pack-bigram38 (car xs) (cadr xs))))
               (lp-c (cdr xs)
                     (fx+ tot 1)
-                    (if (hash-get hht k) nov (fx+ nov 1))))))))))
+                    (if (%cac-scratch-contains? keys stamps stamp k) nov (fx+ nov 1))))))))))
 
 ;; Exact Induction-Head Suffix-Echo Predictor (`suffix_echo_never_bans_non_echo_function_words`):
 ;; Matches exact suffixes `W[n-L .. n-1]` for `L in (5 4 3 2)` against prior ring history
@@ -422,7 +491,10 @@
       (make-s32vector +causal-tok-ring-cap+ -1) 0 0 '() 10000 0 0 0 #f
       10000 10000 0 0 'healthy
       (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy))
-      -1 0)))
+      -1 0
+      (make-s64vector +causal-scratch-slots+ 0)
+      (make-u32vector +causal-scratch-slots+ 0)
+      0 -1 10000 10000)))
 
 (def (causal-anti-collapse-reset-turn! (sess : causal-anti-collapse-session)
                                        (in-think? : :boolean := #t))
@@ -465,7 +537,10 @@
       (set! s.regime 'healthy)
       (set! s.live-margin-nats (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy)))
       (set! s.clean-kv-pos -1)
-      (set! s.excises-used 0))
+      (set! s.excises-used 0)
+      (set! s.cached-d3-ring-len -1)
+      (set! s.cached-d3-bp 10000)
+      (set! s.cached-r32-bp 10000))
     sess))
 
 (def (%rehabilitate-active-premise! (sess : causal-anti-collapse-session) (reason-val : :symbol)) => :fixnum
@@ -508,6 +583,9 @@
       (set! s.live-margin-nats (causal-anti-collapse-policy-damping-margin-nats (current-causal-anti-collapse-policy)))
       (set! s.clean-kv-pos -1)
       (set! s.excises-used 0)
+      (set! s.cached-d3-ring-len -1)
+      (set! s.cached-d3-bp 10000)
+      (set! s.cached-r32-bp 10000)
       rehab)))
 
 ;; O(1) per-token ring observer (`768 B`, zero heap allocs) feeding rolling Shannon
@@ -556,54 +634,52 @@
                    (skel-dup?  (and (fx>= (string-length sk-str) 8)
                                     (fx> sk-cnt 0)
                                     (not exact-dup?)))
-                   (d3-bp    (%compute-rolling-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
-                   (r32-bp   (%compute-recent32-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
                    (cl-cnt   (length s.clause-toks-rev))
-                   (nov-bi   (%compute-clause-novel-bigram-bp
-                               s.tok-ring s.tok-ring-pos s.tok-ring-len s.clause-toks-rev))
-                   (fuzzy?   (causal-clause-fuzzy-collapse? exact-dup? skel-dup? cl-cnt d3-bp r32-bp nov-bi))
-                   (gen-nov? (and (not exact-dup?) (not skel-dup?) (not fuzzy?) (fx>= d3-bp 5800))))
-              (set! s.rolling-d3-bp d3-bp)
-              (set! s.clause-toks-rev '())
-              (hash-put! s.seen-exact-ht ex-dig (fx+ ex-cnt 1))
-              (when (fx>= (string-length sk-str) 8)
-                (hash-put! s.seen-skeleton-ht sk-dig (fx+ sk-cnt 1)))
-              (cond
-                ((or exact-dup? skel-dup? fuzzy?)
-                 (cond
-                   (skel-dup?
-                    (set! s.skeleton-loops (fx+ s.skeleton-loops 1))
-                    (set! s.clause-skel-this-wave? #t))
-                   (exact-dup?
-                    (set! s.duplicate-clauses (fx+ s.duplicate-clauses 1))
-                    (set! s.clause-dup-this-wave? #t))
-                   (else
-                    ;; Fuzzy / 1-char / synonym-mutation repetition: NEVER resets stalls or rehabilitates bans!
-                    (set! s.fuzzy-loops (fx+ s.fuzzy-loops 1))
-                    (set! s.clause-fuzzy-this-wave? #t)))
-                 (set! s.confidence-grad
-                       (evidence-attach-defeater
-                         (evidence-update-confidence-gradient s.confidence-grad 'stagnant 4200 600)
-                         (cond (skel-dup? "structural-skeleton-template-loop")
-                               (exact-dup? "duplicate-causal-clause")
-                               (else "fuzzy-paraphrase-novelty-collapse")))))
-                (gen-nov?
-                 ;; Genuinely novel causal clause discovered: advance |K_r| and surgically rehabilitate!
-                 (let* ((next-k    (fxmin s.k-max (fx+ s.known-k 1)))
-                        (next-lyap (make-epistemic-lyapunov-state s.k-max next-k 0 0)))
-                   (when (epistemic-lyapunov-admit-step? EpistemicKnowledgeLyapunovPolicy. s.lyap-state next-lyap)
-                     (set! s.lyapunov-admitted (fx+ s.lyapunov-admitted 1)))
-                   (set! s.known-k next-k)
-                   (set! s.hardness 0)
-                   (set! s.loop-core 0)
-                   (set! s.lyap-state next-lyap)
-                   (set! s.novel-clauses (fx+ s.novel-clauses 1))
-                   (set! s.clause-novel-this-wave? #t)
-                   (set! s.consec-stalls 0)
-                   (set! s.prov60 (ascent-pack-provenance-60 s.premise-ver 0 0))
-                   (set! s.confidence-grad (%make-fresh-grad 9200 3200))
-                   (when (pair? s.decaying-bans)
-                     (%rehabilitate-active-premise! sess 'novel-causal-clause-admitted))))))))
+                   (nov-bi   (%compute-clause-novel-bigram-bp! s s.clause-toks-rev)))
+              (let-values (((d3-bp r32-bp) (%cac-get-d3-and-r32-bp! s)))
+                (let* ((fuzzy?   (causal-clause-fuzzy-collapse? exact-dup? skel-dup? cl-cnt d3-bp r32-bp nov-bi))
+                       (gen-nov? (and (not exact-dup?) (not skel-dup?) (not fuzzy?) (fx>= d3-bp 5800))))
+                  (set! s.rolling-d3-bp d3-bp)
+                  (set! s.clause-toks-rev '())
+                  (hash-put! s.seen-exact-ht ex-dig (fx+ ex-cnt 1))
+                  (when (fx>= (string-length sk-str) 8)
+                    (hash-put! s.seen-skeleton-ht sk-dig (fx+ sk-cnt 1)))
+                  (cond
+                    ((or exact-dup? skel-dup? fuzzy?)
+                     (cond
+                       (skel-dup?
+                        (set! s.skeleton-loops (fx+ s.skeleton-loops 1))
+                        (set! s.clause-skel-this-wave? #t))
+                       (exact-dup?
+                        (set! s.duplicate-clauses (fx+ s.duplicate-clauses 1))
+                        (set! s.clause-dup-this-wave? #t))
+                       (else
+                        ;; Fuzzy / 1-char / synonym-mutation repetition: NEVER resets stalls or rehabilitates bans!
+                        (set! s.fuzzy-loops (fx+ s.fuzzy-loops 1))
+                        (set! s.clause-fuzzy-this-wave? #t)))
+                     (set! s.confidence-grad
+                           (evidence-attach-defeater
+                             (evidence-update-confidence-gradient s.confidence-grad 'stagnant 4200 600)
+                             (cond (skel-dup? "structural-skeleton-template-loop")
+                                   (exact-dup? "duplicate-causal-clause")
+                                   (else "fuzzy-paraphrase-novelty-collapse")))))
+                    (gen-nov?
+                     ;; Genuinely novel causal clause discovered: advance |K_r| and surgically rehabilitate!
+                     (let* ((next-k    (fxmin s.k-max (fx+ s.known-k 1)))
+                            (next-lyap (make-epistemic-lyapunov-state s.k-max next-k 0 0)))
+                       (when (epistemic-lyapunov-admit-step? EpistemicKnowledgeLyapunovPolicy. s.lyap-state next-lyap)
+                         (set! s.lyapunov-admitted (fx+ s.lyapunov-admitted 1)))
+                       (set! s.known-k next-k)
+                       (set! s.hardness 0)
+                       (set! s.loop-core 0)
+                       (set! s.lyap-state next-lyap)
+                       (set! s.novel-clauses (fx+ s.novel-clauses 1))
+                       (set! s.clause-novel-this-wave? #t)
+                       (set! s.consec-stalls 0)
+                       (set! s.prov60 (ascent-pack-provenance-60 s.premise-ver 0 0))
+                       (set! s.confidence-grad (%make-fresh-grad 9200 3200))
+                       (when (pair? s.decaying-bans)
+                         (%rehabilitate-active-premise! sess 'novel-causal-clause-admitted))))))))))
     (void)))
 
 ;; Observe decoded UTF-8 piece from the live wave loop (ZERO extra GPU waves).
@@ -685,11 +761,10 @@
            (novel?   s.clause-novel-this-wave?)
            (cdup?    s.clause-dup-this-wave?)
            (cskel?   s.clause-skel-this-wave?)
-           (cfuzzy?  s.clause-fuzzy-this-wave?)
-           (d3-bp    (%compute-rolling-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
-           (r32-bp   (%compute-recent32-d3-bp s.tok-ring s.tok-ring-pos s.tok-ring-len))
-           (d3-drop  (fxmax 0 (fx- s.prev-d3-bp d3-bp)))
-           (reg-sym  (causal-classify-regime d3-bp r32-bp s.echo-rate-bp d3-drop))
+           (cfuzzy?  s.clause-fuzzy-this-wave?))
+      (let-values (((d3-bp r32-bp) (%cac-get-d3-and-r32-bp! s)))
+        (let* ((d3-drop  (fxmax 0 (fx- s.prev-d3-bp d3-bp)))
+               (reg-sym  (causal-classify-regime d3-bp r32-bp s.echo-rate-bp d3-drop))
            (pre-col? (eq? reg-sym 'pre-collapse-tendency))
            (min-d3-n (if s.in-think? 32 48))
            ;; Recent-32 liveness gate: stale 96-token window NEVER fires once recent 32 tokens recovered!
@@ -860,7 +935,7 @@
              (make-causal-anti-collapse-verdict
                #t (or cskel? cfuzzy? low-d3-mod?) lyap-ok? #f #f close-th? hard-stp?
                eff-delta active-toks next-r next-cut (if do-excise? 0 next-st)
-               d3-bp next-debt sub-bans r32-bp reg-sym exc-pos))))))))
+               d3-bp next-debt sub-bans r32-bp reg-sym exc-pos))))))))))
 
 (def (causal-anti-collapse-stats (sess : causal-anti-collapse-session)) => :list
   (using (s sess :- causal-anti-collapse-session)

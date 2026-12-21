@@ -75,6 +75,7 @@
   search-eng:               #f
   timeline-store:           #f
   proof-cache:              #f
+  slot-tokenizers:          #f
   tok-gemma:                #f
   tok-qwen:                 #f
   dynamic-config:           #f
@@ -98,14 +99,26 @@
   last-accel-telem-atomic:  #f)
 
 (def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen
-                              dynamic-config: (p-dynamic-config #f)
-                              admin-token:    (p-admin-token #f))
+                              dynamic-config:  (p-dynamic-config #f)
+                              admin-token:     (p-admin-token #f)
+                              slot-tokenizers: (p-slot-tokenizers #f))
   ;; Eagerly allocate every synchronization primitive BEFORE building the POO
   ;; instance and materialize all sync slots once before returning `gw` so
   ;; multi-thousand-Actor Actor-Fanout first-touch never races on lazy `clan/poo`
   ;; slot memoization across OS cores.
   (let* ((dc-rt       (make-delimited-gateway-config-runtime p-dynamic-config))
          (dc-snap     (build-delimited-gateway-config-snapshot dc-rt))
+         (tok-reg     (let ((ht (make-hash-table)))
+                        (when p-tok-gemma (hash-put! ht 1 p-tok-gemma))
+                        (when p-tok-qwen  (hash-put! ht 2 p-tok-qwen))
+                        (cond
+                         ((hash-table? p-slot-tokenizers)
+                          (hash-for-each (lambda (k v) (hash-put! ht k v)) p-slot-tokenizers))
+                         ((list? p-slot-tokenizers)
+                          (for-each (lambda (p)
+                                      (when (pair? p) (hash-put! ht (car p) (cdr p))))
+                                    p-slot-tokenizers)))
+                        ht))
          (snap-ab     (make-atomic-box dc-snap))
          (actor-ab    (make-atomic-box #f))
          (apool-ab    (make-atomic-box #f))
@@ -136,6 +149,7 @@
              search-eng:               (make-resilient-search-engine p-plane (+ p-http-port 10))
              timeline-store:           (make-session-timeline-store)
              proof-cache:              (make-proof-oracle-cache)
+             slot-tokenizers:          tok-reg
              tok-gemma:                p-tok-gemma
              tok-qwen:                 p-tok-qwen
              dynamic-config:           dc-rt
@@ -158,6 +172,7 @@
              last-disconn-sent-atomic: lds-a
              last-accel-telem-atomic:  acc-a)))
     ;; Force-materialize all hot POO sync slots once before cross-core publication
+    (.@ gw slot-tokenizers)
     (.@ gw dynamic-config)
     (.@ gw config-snap-atomic)
     (.@ gw config-actor-atomic)

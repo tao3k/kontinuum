@@ -55,7 +55,9 @@
   delimited-gateway-sync-config-snapshot!
   delimited-gateway-models-payload
   delimited-gateway-health-config-summary
+  delimited-gateway-resolve-catalog-slot
   delimited-gateway-resolve-model-slot
+  gateway-resolve-slot-tokenizer
   delimited-gateway-default-model-id
   delimited-gateway-enable-thinking-default
   delimited-gateway-context-max-tokens
@@ -149,6 +151,54 @@
     (or (rc-string-contains? lo-fam "gemma")
         (rc-string-contains? lo-fam "compact")
         (rc-string-contains? lo-id "gemma"))))
+
+(def (%entry-explicit-slot pe)
+  (and (hash-table? pe)
+       (let ((s (hash-get pe "slot")))
+         (and (fixnum? s) (fx>= s 1) (fx<= s 16) s))))
+
+(def (%entry-slot-class pe)
+  (let ((sc (and (hash-table? pe) (hash-get pe "slot_class"))))
+    (if (string? sc) (string-downcase sc) "")))
+
+;; Declarative model-blind catalog slot resolver (`resolveCatalogSlot` in Lean 4):
+;;   1. Explicit `"slot"` in `[1..16]` on the DynamicConfiguration profile entry
+;;   2. Explicit `"slot_class"` (`"compact"` -> 1, `"primary"` -> 2, `"auxiliary"` -> 3)
+;;   3. Compatibility fallback for legacy profiles without declarative slot metadata
+(def (delimited-gateway-resolve-catalog-slot pe mid) => :fixnum
+  (let ((exp (%entry-explicit-slot pe)))
+    (if exp
+      exp
+      (let ((sc (%entry-slot-class pe)))
+        (cond
+         ((string=? sc "compact")   1)
+         ((string=? sc "primary")   2)
+         ((string=? sc "auxiliary") 3)
+         ((and (string? mid) (rc-string-contains? (string-downcase mid) "openjev")) 3)
+         ((%compact-slot-family? mid (%entry-family-str pe)) 1)
+         (else 2))))))
+
+;; Declarative slot -> tokenizer resolver (`resolveSlotTokenizer` in Lean 4):
+;; Resolves strictly by integer slot from `gw.slot-tokenizers` first, keeping
+;; legacy slot aliases strictly as backward-compatible fallbacks.
+(def (gateway-resolve-slot-tokenizer gw slot)
+  (let* ((resolve (lambda (t) (if (procedure? t) (t) t)))
+         (reg     (and (object? gw) (.has? gw slot-tokenizers) (.@ gw slot-tokenizers)))
+         (hit     (cond
+                   ((hash-table? reg) (hash-get reg slot))
+                   ((list? reg)       (let ((p (assv slot reg))) (and p (cdr p))))
+                   (else #f)))
+         (raw     (or hit
+                      (and (object? gw)
+                           (cond
+                            ((and (fx= slot 1) (.has? gw tok-gemma)) (.@ gw tok-gemma))
+                            ((and (fx= slot 2) (.has? gw tok-qwen))  (.@ gw tok-qwen))
+                            ((and (hash-table? reg) (hash-get reg 1)) (hash-get reg 1))
+                            ((and (hash-table? reg) (hash-get reg 2)) (hash-get reg 2))
+                            ((.has? gw tok-gemma) (.@ gw tok-gemma))
+                            ((.has? gw tok-qwen)  (.@ gw tok-qwen))
+                            (else #f))))))
+    (resolve raw)))
 
 (def (%dedup-default-first default-id raw-ids)
   (let ((seen (make-hash-table))
@@ -299,7 +349,7 @@
              (lambda (mid)
                (let* ((pe     (%find-profile-entry-for-id entries mid))
                       (fam    (%entry-family-str pe))
-                      (slot   (if (%compact-slot-family? mid fam) 1 2))
+                      (slot   (delimited-gateway-resolve-catalog-slot pe mid))
                       (record (hash ("id" mid)
                                     ("object" "model")
                                     ("owned_by" "kontinuum")
@@ -396,12 +446,9 @@
                                      (lp (cdr xs))))))))
                       def-id))
          (pe      (%find-profile-entry-for-id entries matched))
-         (fam     (%entry-family-str pe))
-         (openjev? (rc-string-contains? (string-downcase matched) "openjev"))
-         (compact? (or openjev? (%compact-slot-family? matched fam))))
-    (values compact?
-            (cond (openjev? 3) (compact? 1) (else 2))
-            matched)))
+         (slot    (delimited-gateway-resolve-catalog-slot pe matched))
+         (compact? (or (fx= slot 1) (fx= slot 3))))
+    (values compact? slot matched)))
 
 (def (%parse-request-line-method-path rl)
   (let ((parts (if (string? rl) (string-split rl #\space) '())))

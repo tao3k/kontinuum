@@ -98,6 +98,7 @@
   full-rt-worker-handle-prefill! full-rt-worker-handle-step!
   full-rt-worker-handle-stream! full-rt-worker-handle-warm!
   make-full-rt-direct-host full-rt-direct-dispatch-frame! full-rt-direct-host-close!
+  +egress-inline-write-cap+ egress-use-inline-write?
   full-rt-rpc-io-fault-count reset-full-rt-rpc-io-fault-count!)
 
 (defrules %feat ()
@@ -156,6 +157,18 @@
 (def %full-rt-rpc-io-faults (make-atomic-fxbox 0))
 (def %full-rt-active-turns  (make-atomic-fxbox 0))
 (def %full-rt-silence-warm  (%feat silence-warm make-controller))
+
+;; Pure Lean-bound Zero-Spawn Inline Loopback Wave Egress policy
+;; (`ZeroSpawnEgressTileQuantumAndHttpBridgeLaw.lean` Theorems 1-6):
+;; Single-processor workers (`procs <= 1`, e.g. `-:p1`) or small wave payloads
+;; (`wlen <= 4096 B << 131072 B SO_SNDBUF`) write directly to the loopback socket
+;; after draining any prior async flush, eliminating 1.1-6.0 ms/wave actor-spawn churn.
+(def +egress-inline-write-cap+ 4096)
+
+(def (egress-use-inline-write? (wlen : :fixnum)
+                               (procs : :fixnum)
+                               (inline-cap : :fixnum := +egress-inline-write-cap+)) => :boolean
+  (or (fx<= procs 1) (fx<= wlen inline-cap)))
 
 (def (full-rt-rpc-io-fault-count) => :fixnum
   (atomic-fxbox-ref %full-rt-rpc-io-faults (memory-order acquire)))
@@ -498,20 +511,31 @@
                                                    (drain-egress!)
                                                    (unless (atomic-box-ref broken?)
                                                      (let ((cur-front (atomic-box-ref wave-front))
-                                                           (cur-back  (atomic-box-ref wave-back)))
-                                                       (atomic-box-set! wave-pos 0)
-                                                       (atomic-box-set! wave-front cur-back)
-                                                       (atomic-box-set! wave-back cur-front)
-                                                       (let ((h (default-ws-pool-submit-async!
-                                                                  1 1
-                                                                  (lambda (_tid _scratch _lo _hi)
-                                                                    (with-catch
-                                                                      (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
-                                                                      (lambda ()
-                                                                        (host-port-write-subu8vector! cur-front 0 wlen conn)
-                                                                        (force-output conn))))
-                                                                  1)))
-                                                         (atomic-box-set! egress-h h)))))))))
+                                                           (procs     (fxmax 1 (##current-vm-processor-count))))
+                                                       (if (egress-use-inline-write? wlen procs)
+                                                         (begin
+                                                           (atomic-box-set! wave-pos 0)
+                                                           (with-catch
+                                                             (lambda (_)
+                                                               (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed))
+                                                               (atomic-box-set! broken? #t))
+                                                             (lambda ()
+                                                               (host-port-write-subu8vector! cur-front 0 wlen conn)
+                                                               (force-output conn))))
+                                                         (let ((cur-back (atomic-box-ref wave-back)))
+                                                           (atomic-box-set! wave-pos 0)
+                                                           (atomic-box-set! wave-front cur-back)
+                                                           (atomic-box-set! wave-back cur-front)
+                                                           (let ((h (default-ws-pool-submit-async!
+                                                                      1 1
+                                                                      (lambda (_tid _scratch _lo _hi)
+                                                                        (with-catch
+                                                                          (lambda (_) (atomic-fxbox-fetch-add! %full-rt-rpc-io-faults 1 (memory-order relaxed)) (atomic-box-set! broken? #t))
+                                                                          (lambda ()
+                                                                            (host-port-write-subu8vector! cur-front 0 wlen conn)
+                                                                            (force-output conn))))
+                                                                      1)))
+                                                             (atomic-box-set! egress-h h)))))))))))
                                       (host-port-write-subu8vector!
                                         (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
                                         0 64 conn)

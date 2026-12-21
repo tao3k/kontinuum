@@ -95,6 +95,7 @@
         dflash-adaptive-max-forks
         dflash-adaptive-fork-prob-floor
         dflash-quantum-ceiling
+        dflash-exact-tile-quantum-ceiling
         dflash-quantum-fill-width
         dflash-engine-drain-inflight-fifo!
         dflash-engine-reset! dflash-engine-stats dflash-engine->sub-ms-draft-slot
