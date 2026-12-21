@@ -10,6 +10,9 @@
   (.o spec:
       '("receipt-base"
         "npu-memory"
+        "lowering-base"
+        "lowering-simt"
+        "lowering-npu"
         "lowering"
         "syntax"
         "geometry-layout"
@@ -26,6 +29,8 @@
         "pipe-session"
         "algebra"
         "dispatch-mop"
+        "dispatch-mop-ssm"
+        "superwave-ssm"
         "types"
         "objects"
         "interface")))

@@ -26,6 +26,8 @@
         "pipe-session.ss"
         "algebra.ss"
         "dispatch-mop.ss"
+        "dispatch-mop-ssm.ss"
+        "superwave-ssm.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -48,6 +50,8 @@
   (import: "pipe-session.ss")
   (import: "algebra.ss")
   (import: "dispatch-mop.ss")
+  (import: "dispatch-mop-ssm.ss")
+  (import: "superwave-ssm.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -118,7 +122,18 @@
                                      full-cbn:      LmHeadFullCbnMode.
                                      frspec-q4gpu:  LmHeadFrSpecQ4GpuMode.
                                      frspec-blk:    LmHeadFrSpecBlkMode.
-                                     frspec-scalar: LmHeadFrSpecScalarMode.))
+                                     frspec-scalar: LmHeadFrSpecScalarMode.)
+                recurrent-modes: (.o base:          TileRecurrentModeBase.
+                                     gdn-decode:    GdnDecodeSingleStepMode.
+                                     gdn-chunk-wy:  GdnPrefillChunkWyMode.
+                                     mamba2-ssd:    Mamba2SsdChunkMode.)
+                norm-rope-modes: (.o base:          TileNormRopeModeBase.
+                                     unfused:       NormRopeUnfusedMode.
+                                     fused-2way:    NormRopeFused2WayMode.
+                                     fused-3way:    NormRopeSplitQgFused3WayMode.)
+                moe-route-modes: (.o base:          TileMoeRouteModeBase.
+                                     decode-tp:     MoeDecodeTokenParallelMode.
+                                     prefill-amx:   MoePrefillGroupedAmxMode.))
   schedules:(.o base:        NpuScheduleBase.
                 db1:         SingleBuffer1Mixin.
                 db2:         DoubleBuffer2Mixin.
@@ -180,6 +195,12 @@
   .plan-glu:                 resolve-glu-dispatch-plan/cached
   .plan-attn:                resolve-attn-dispatch-plan/cached
   .plan-lmhead:              resolve-lmhead-dispatch-plan/cached
+  .plan-recurrent:           resolve-recurrent-dispatch-plan/cached
+  .plan-norm-rope:           resolve-norm-rope-dispatch-plan/cached
+  .plan-moe-route:           resolve-moe-route-dispatch-plan/cached
+  .emit-fused-norm-rope:     emit-fused-splitqg-norm-rope-ast
+  .emit-gdn-chunk-wy:        emit-npu-gdn-chunk-wy-superwave-ast
+  .benchmark-gdn-chunk-wy:   benchmark-cst-gdn-chunk-wy-vs-unfused
   .compile-super-wave-layer: compile-super-wave-layer
   .benchmark-layer:          benchmark-layer-vs-baseline
   .audit-npu-cst:
