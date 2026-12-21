@@ -273,4 +273,22 @@
           (check (cdr (assq 'ast-base-min-len proj)) => 5)
           (check (cdr (assq 'ast-symbol-bonus proj)) => 3)
           ;; Direct POO config object ALSO works directly in `apply-feature-law` (ZERO bridge!)
-          (check (apply-feature-law StreamingAstDecodingProto. 'ast-symbol-preempt-min-len custom-poo #t #t 0 5) => 3))))))
+          (check (apply-feature-law StreamingAstDecodingProto. 'ast-symbol-preempt-min-len custom-poo #t #t 0 5) => 3)))
+
+      ;; 5. Pillar 6: Shannon Hardware-Tile-Cliff Verify-Cap & Multi-Hop AST / Indentation Laws
+      ;; M=8 cliff refutation (53.3ms vs 76.5ms): low-gain +0.35 fork rejected -> clamped to 8
+      (check (tile-cliff-crossing-admissible? 8 12 3100 350 53274 76450) => #f)
+      (check (tile-cliff-verify-cap 12 3100 350 53274 76450) => 8)
+      ;; High-yield deterministic +2.00 span beats cliff -> admitted to 12
+      (check (tile-cliff-crossing-admissible? 8 12 3100 2000 53274 73953) => #t)
+      (check (tile-cliff-verify-cap 12 3100 2000 53274 73953) => 12)
+      ;; Within quantum always admitted and bounded by raw-cap
+      (check (tile-cliff-verify-cap 4 3100 0 53274 76450) => 4)
+      ;; Multi-hop AST budget: prose=0, bounded by avail & max-chain
+      (check (ast-multihop-chain-budget 12 6 #f) => 0)
+      (check (ast-multihop-chain-budget 12 4 #t) => 4)
+      (check (ast-multihop-chain-budget 12 10 #t) => 6)
+      ;; Block-indentation gate: strictly prose-safe & string-literal-safe
+      (check (ast-indent-continuation-admissible? #f #t #t #t #f) => #f)
+      (check (ast-indent-continuation-admissible? #t #t #t #t #t) => #f)
+      (check (ast-indent-continuation-admissible? #t #t #t #t #f) => #t))))

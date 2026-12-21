@@ -79,7 +79,11 @@
           multi-drafter-ast-explain:   impl.multi-drafter-ast-wave-arbitrate/explain
           ast-preempt-min-len:         impl.ast-symbol-preempt-min-len
           ast-extension-budget:        impl.ast-cross-drafter-extension-budget
+          ast-multihop-budget:         impl.ast-multihop-chain-budget
           ast-graft-admissible?:       impl.ast-cross-drafter-graft-admissible?
+          ast-indent-admissible?:      impl.ast-indent-continuation-admissible?
+          tile-cliff-crossing-ok?:     impl.tile-cliff-crossing-admissible?
+          tile-cliff-verify-cap:       impl.tile-cliff-verify-cap
           streaming-ast-proto:         impl.StreamingAstDecodingProto.
           rule-packs:                  (list impl.BpatGovernorRulePack.
                                              impl.DflashRulePack.

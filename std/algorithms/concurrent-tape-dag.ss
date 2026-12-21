@@ -38,6 +38,8 @@
   dag-nodes-conflict?
   dag-extract-conservative-node
   dag-compute-levels
+  dag-compute-alap-levels
+  dag-compute-body-aligned-levels
   dag-remap-patch-byte-offset
   dag-remap-patch-u32vector
   dag-remap-patch-vector
@@ -158,6 +160,54 @@
         (s32vector-set! lvls i lvl)
         (when (fx> lvl maxl) (set! maxl lvl))))))
 
+;; Pure ALAP (As-Late-As-Possible) topological leveling (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean`):
+;; shifts non-critical branches out of early tiny-prefix levels while strictly preserving
+;; `∀ i < j, (dag-nodes-conflict? nodes[i] nodes[j]) => alap[i] < alap[j]` and `asap[i] <= alap[i] <= maxl`.
+(def (dag-compute-alap-levels (nodes : :vector))
+  (let-values (((asap maxl) (dag-compute-levels nodes)))
+    (let* ((n    (vector-length nodes))
+           (alap (make-s32vector n maxl)))
+      (do ((i (fx- n 1) (fx- i 1))) ((fx< i 0) (values alap maxl))
+        (let* ((ni (:- (vector-ref nodes i) dag-node))
+               (lv (let lp ((j (fx+ i 1)) (best maxl :- :fixnum)) => :fixnum
+                     (if (fx>= j n)
+                       best
+                       (let ((cand (fx- (s32vector-ref alap j) 1)))
+                         (lp (fx+ j 1)
+                             (if (and (fx< cand best)
+                                      (dag-nodes-conflict? ni (:- (vector-ref nodes j) dag-node)))
+                               cand
+                               best)))))))
+          (s32vector-set! alap i (fxmax (s32vector-ref asap i) lv)))))))
+
+;; Body-Aligned (`ALAP-1` when `slack >= 2`) topological leveling
+;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 1):
+;;   - Fixes critical-path nodes (`asap == alap`), never stalling tiny router/coalesce prefixes.
+;;   - Aligns slack-bearing parallel branches (e.g. Dense FFN alongside Coalesced MoE) directly
+;;     into the heavy compute body levels (`COLD_GU ∥ HOT_GU ∥ dense_GLU`, `COLD_DN ∥ HOT_DN ∥ dense_DN`).
+;;   - Backward hazard preservation pass guarantees `∀ i < j, conflict(i,j) => out[i] < out[j]` (100% 0-ULP).
+(def (dag-compute-body-aligned-levels (nodes : :vector))
+  (let-values (((asap maxl) (dag-compute-levels nodes)))
+    (let-values (((alap _m2) (dag-compute-alap-levels nodes)))
+      (let* ((n   (vector-length nodes))
+             (out (make-s32vector n 0)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i n))
+          (let ((a (s32vector-ref asap i))
+                (b (s32vector-ref alap i)))
+            (s32vector-set! out i (if (fx>= (fx- b a) 2) (fx- b 1) b))))
+        (do ((i (fx- n 1) (fx- i 1))) ((fx< i 0) (values out maxl))
+          (let ((ni  (:- (vector-ref nodes i) dag-node))
+                (cur (s32vector-ref out i)))
+            (let lp ((j (fx+ i 1)) (best cur))
+              (if (fx>= j n)
+                (s32vector-set! out i (fxmax (s32vector-ref asap i) best))
+                (let ((lim (fx- (s32vector-ref out j) 1)))
+                  (lp (fx+ j 1)
+                      (if (and (fx< lim best)
+                               (dag-nodes-conflict? ni (:- (vector-ref nodes j) dag-node)))
+                        lim
+                        best)))))))))))
+
 ;; ============================================================================
 ;; 3. Pos-Patch Bijection & Single-Block Concurrent Tape Compiler
 ;; ============================================================================
@@ -209,7 +259,7 @@
           (when (%record-wants-concurrent-flag? out 0)
             (tape-record-set-concurrent! out 0 #t)))
         (values out n p0-offs p1-offs 0 0))
-      (let-values (((lvls maxl) (dag-compute-levels nodes)))
+      (let-values (((lvls maxl) (dag-compute-body-aligned-levels nodes)))
         (let* ((n-lvls   (fx+ maxl 1))
                (buckets  (make-vector n-lvls '()))
                (has-cmp  (make-vector n-lvls #f))
@@ -524,7 +574,9 @@
   zero-ulp-exact?:     #t
   .region-overlap?:    dag-region-overlap?
   .nodes-conflict?:    dag-nodes-conflict?
-  .compute-levels:     dag-compute-levels
+  .compute-levels:              dag-compute-levels
+  .compute-alap-levels:         dag-compute-alap-levels
+  .compute-body-aligned-levels: dag-compute-body-aligned-levels
   .compile-tape!:      dag-compile-concurrent-tape!
   .compile-adaptive!:  dag-compile-adaptive-tape-with-patches!
   .fuse-adaptive!:     dag-fuse-adaptive-tapes!

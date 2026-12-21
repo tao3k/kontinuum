@@ -231,4 +231,38 @@
                 (check (dag-tape-concurrent? gu gnd) => #t)
                 (let ((dst (make-u8vector (fx* 128 256) 0)))
                   (check (dag-fuse-adaptive-tapes! dst gu gnd #t du dnd #f) => (fx+ gnd dnd))
-                  (check (dag-fuse-adaptive-tapes! dst gu gnd #t gu gnd #t) => (fx+ gnd 1 gnd)))))))))))
+                  (check (dag-fuse-adaptive-tapes! dst gu gnd #t gu gnd #t) => (fx+ gnd 1 gnd)))))))))
+
+    (test-case "Pillar 6: Body-aligned (ALAP-1) DAG overlaps Dense FFN with Coalesced MoE & preserves 100% hazards"
+      ;; 13-node hybrid Dense FFN + Coalesced MoE Layer DAG:
+      ;;   0: tri-norm -> 1: rtr_proj -> 2: rtr_sel -> 6: moe_coal -> 7/8: COLD/HOT_GU -> 9/10: COLD/HOT_DN -> 11: reduce_k -> 12: moe_NORM
+      ;;   3: dense_GLU -> 4: dense_DN -> 5: dense_NORM (independent of MoE!)
+      (let ((n-ffn (vector
+                     (make-dag-node (list (make-dag-access 8 'all)) (list (make-dag-access 100 'all) (make-dag-access 18 'all) (make-dag-access 9 'all)) #f)
+                     (make-dag-node (list (make-dag-access 100 'all)) (list (make-dag-access 100 'all)) #f)
+                     (make-dag-node (list (make-dag-access 100 'all)) (list (make-dag-access 19 'all) (make-dag-access 20 'all)) #f)
+                     (make-dag-node (list (make-dag-access 9 'all)) (list (make-dag-access 15 'all)) #f)
+                     (make-dag-node (list (make-dag-access 15 'all)) (list (make-dag-access 16 'all)) #f)
+                     (make-dag-node (list (make-dag-access 16 'all)) (list (make-dag-access 17 'all)) #f)
+                     (make-dag-node (list (make-dag-access 19 'all) (make-dag-access 20 'all)) (list (make-dag-access 200 'all)) #f)
+                     (make-dag-node (list (make-dag-access 200 'all) (make-dag-access 18 'all)) (list (make-dag-access 21 'cold)) #f)
+                     (make-dag-node (list (make-dag-access 200 'all) (make-dag-access 18 'all)) (list (make-dag-access 21 'hot)) #f)
+                     (make-dag-node (list (make-dag-access 200 'all) (make-dag-access 21 'cold)) (list (make-dag-access 201 'cold)) #f)
+                     (make-dag-node (list (make-dag-access 200 'all) (make-dag-access 21 'hot)) (list (make-dag-access 201 'hot)) #f)
+                     (make-dag-node (list (make-dag-access 201 'all) (make-dag-access 200 'all)) (list (make-dag-access 22 'all)) #f)
+                     (make-dag-node (list (make-dag-access 22 'all)) (list (make-dag-access 23 'all)) #f))))
+        (let-values (((lv maxl) (dag-compute-body-aligned-levels n-ffn)))
+          (check maxl => 7)
+          ;; Critical-path router/coalesce prefix is untouched (L1, L2, L3)
+          (check (s32vector-ref lv 1) => 1)
+          (check (s32vector-ref lv 2) => 2)
+          (check (s32vector-ref lv 6) => 3)
+          ;; Dense FFN shifts strictly into heavy MoE body (L4, L5, L6)!
+          (check (s32vector-ref lv 3) => 4)
+          (check (s32vector-ref lv 4) => 5)
+          (check (s32vector-ref lv 5) => 6)
+          ;; Exhaustive pairwise hazard check: forall i < j, conflict(i,j) => lv[i] < lv[j]
+          (do ((i 0 (fx+ i 1))) ((fx>= i 13))
+            (do ((j (fx+ i 1) (fx+ j 1))) ((fx>= j 13))
+              (when (dag-nodes-conflict? (vector-ref n-ffn i) (vector-ref n-ffn j))
+                (check (fx< (s32vector-ref lv i) (s32vector-ref lv j)) => #t)))))))))

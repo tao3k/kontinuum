@@ -118,6 +118,18 @@
   multi-drafter-ast-wave-arbitrate
   multi-drafter-ast-wave-arbitrate/explain
   multi-drafter-ast-wave-arbitrate/meta
+  tile-cliff-crossing-admissible?
+  tile-cliff-crossing-admissible?/explain
+  tile-cliff-crossing-admissible?/meta
+  tile-cliff-verify-cap
+  tile-cliff-verify-cap/cfg
+  tile-cliff-verify-cap/meta
+  ast-multihop-chain-budget
+  ast-multihop-chain-budget/cfg
+  ast-multihop-chain-budget/meta
+  ast-indent-continuation-admissible?
+  ast-indent-continuation-admissible?/explain
+  ast-indent-continuation-admissible?/meta
   BpatGovernorRulePack.
   DflashRulePack.
   Eagle3RulePack.
@@ -934,6 +946,92 @@
      (else
       => (select 'none 1 fallback-direct-b1))))
 
+;; Pure Lean-bound Shannon Hardware-Tile-Cliff Crossing Admission Law
+;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 2):
+;; within the hardware tile quantum (`cand-w <= tile-m`), always admissible;
+;; across the cliff (`cand-w > tile-m`), strictly requires throughput dominance:
+;; `(base-el-milli + ext-gain-milli) * tau-tile-us > base-el-milli * tau-over-us`.
+(decoding-gate-chain tile-cliff-crossing-admissible?
+  authority:  'tile-cliff-arbiter
+  invariants: '(tile-cliff-throughput-dominance lossless-0ulp)
+  inputs:     ((tile-m : :fixnum)
+               (cand-w : :fixnum)
+               (base-el-milli : :fixnum)
+               (ext-gain-milli : :fixnum)
+               (tau-tile-us : :fixnum)
+               (tau-over-us : :fixnum))
+  rules:
+    (((fx<= cand-w tile-m) => (allow within-hardware-tile-quantum))
+     ((or (fx<= tau-tile-us 0) (fx<= tau-over-us 0)
+          (fx<= base-el-milli 0) (fx<= ext-gain-milli 0))
+      => (reject missing-tile-cliff-telemetry))
+     ((> (* (+ base-el-milli ext-gain-milli) tau-tile-us)
+         (* base-el-milli tau-over-us))
+      => (allow tile-cliff-throughput-dominant))
+     (else => (reject tile-cliff-throughput-regression))))
+
+;; Pure Lean-bound Hardware-Tile-Cliff Verify-Cap Law
+;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 2):
+;; clamps `raw-cap` to `hw-tile-m` whenever crossing `hw-tile-m` fails strict
+;; Shannon throughput dominance (`<= raw-cap`, `>= 1` whenever `raw-cap >= 1`).
+(decoding-law tile-cliff-verify-cap
+  stage:      topology
+  law:        'Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.tileCliffVerifyCap
+  invariants: '(bounded-by-raw-cap positive-cap tile-cliff-throughput-dominance lossless-0ulp)
+  sealed:     ((min-tile-quantum 2))
+  tunable:    ((hw-tile-m 8 (4 16) tokens))
+  inputs:     ((raw-cap : :fixnum)
+               (base-el-milli : :fixnum)
+               (ext-gain-milli : :fixnum)
+               (tau-tile-us : :fixnum)
+               (tau-over-us : :fixnum))
+  output:     :fixnum
+  body:
+    (let ((rc (fxmax 1 raw-cap))
+          (tm (fxmax min-tile-quantum hw-tile-m)))
+      (if (fx<= rc tm)
+        rc
+        (if (tile-cliff-crossing-admissible? tm rc base-el-milli ext-gain-milli tau-tile-us tau-over-us)
+          rc
+          tm))))
+
+;; Pure Lean-bound Multi-Hop Streaming AST Chain Budget Law
+;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 3):
+;; strictly `0` in prose or when `< 2` slots remain, else bounded by both `avail-slots` and `max-chain`.
+(decoding-law ast-multihop-chain-budget
+  stage:      budget
+  law:        'Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.astMultihopChainBudget
+  invariants: '(prose-zero-budget bounded-by-avail-and-max lossless-0ulp)
+  sealed:     ((min-multihop-len 2))
+  tunable:    ((ast-multihop-cap 6 (2 12) tokens))
+  inputs:     ((max-chain : :fixnum)
+               (avail-slots : :fixnum)
+               (in-code? : :boolean))
+  output:     :fixnum
+  body:
+    (if (or (not in-code?) (fx< avail-slots min-multihop-len) (fx< max-chain min-multihop-len))
+      0
+      (fxmin avail-slots (fxmin max-chain (fxmax min-multihop-len ast-multihop-cap)))))
+
+;; Pure Lean-bound Block-Indentation Continuation Gate
+;; (`Pillar6BodyAlignedDagTileCliffAndAstMultihopLaw.lean` Section 3):
+;; strictly prose-safe AND string-literal-safe.
+(decoding-gate-chain ast-indent-continuation-admissible?
+  authority:  'streaming-ast-indent
+  invariants: '(prose-safe string-literal-safe lossless-0ulp)
+  inputs:     ((in-code? : :boolean)
+               (after-nl? : :boolean)
+               (last-line-colon? : :boolean)
+               (indent-tok-valid? : :boolean)
+               (in-string? : :boolean))
+  rules:
+    (((not in-code?) => (reject indent-outside-code))
+     (in-string? => (reject indent-inside-string-literal))
+     ((not after-nl?) => (reject indent-not-after-newline))
+     ((not last-line-colon?) => (reject indent-no-block-colon))
+     ((not indent-tok-valid?) => (reject indent-token-unobserved))
+     (else => (allow indent-continuation-admitted))))
+
 ;; Canonical Feature Rule Packs (0 sealed leakage; unified schema & audit ledger).
 (decoding-rule-pack BpatGovernorRulePack.
   pack-id:  'bpat-governor
@@ -944,9 +1042,11 @@
 
 (decoding-rule-pack DflashRulePack.
   pack-id:  'dflash
-  laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta)
+  laws:     (predraft-h-cap-mbits/meta prefetch-h-cap-mbits/meta spine-preserving-max-forks/meta
+             tile-cliff-verify-cap/meta)
   gates:    (prefetch-launch-admissible?/meta roi-observe-admissible?/meta
-             inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta)
+             inram-eblk-probation-wakeup?/meta spine-tip-extension-admissible?/meta
+             tile-cliff-crossing-admissible?/meta)
   arbiters: (multi-drafter-wave-arbitrate/meta multi-drafter-ast-wave-arbitrate/meta))
 
 (decoding-rule-pack Eagle3RulePack.
@@ -969,9 +1069,10 @@
 
 (decoding-rule-pack StreamingAstRulePack.
   pack-id:  'streaming-ast
-  laws:     (ast-symbol-preempt-min-len/meta ast-cross-drafter-extension-budget/meta)
+  laws:     (ast-symbol-preempt-min-len/meta ast-cross-drafter-extension-budget/meta
+             ast-multihop-chain-budget/meta)
   gates:    (ast-cross-drafter-graft-admissible?/meta spine-tip-extension-admissible?/meta
-             aux-preempt-dflash-admissible?/meta)
+             aux-preempt-dflash-admissible?/meta ast-indent-continuation-admissible?/meta)
   arbiters: (multi-drafter-ast-wave-arbitrate/meta))
 
 ;; Canonical POO Prototypes for Standard Exact Decoding Algorithms (all validated fail-closed).
@@ -1045,6 +1146,8 @@
   fresh-cal-reset?:  fresh-turn-calibration-reset-required?
   kv-tau-damp:       kv-regime-tau-damp-milli
   pruner-uma-ok?:    exact-bitplane-pruner-uma-admissible?
+  tile-cliff-ok?:    tile-cliff-crossing-admissible?
+  tile-cliff-cap:    tile-cliff-verify-cap
   rule-pack:         DflashRulePack.
   tunable-schema:    (decoding-rule-pack-tunable-schema DflashRulePack.))
 
@@ -1097,7 +1200,9 @@
   max-draft-width:   16
   preempt-min-len:   ast-symbol-preempt-min-len
   extension-budget:  ast-cross-drafter-extension-budget
+  multihop-budget:   ast-multihop-chain-budget
   graft-admissible?: ast-cross-drafter-graft-admissible?
+  indent-admissible?: ast-indent-continuation-admissible?
   arbitrate-wave:    multi-drafter-ast-wave-arbitrate
   rule-pack:         StreamingAstRulePack.
   tunable-schema:    (decoding-rule-pack-tunable-schema StreamingAstRulePack.))

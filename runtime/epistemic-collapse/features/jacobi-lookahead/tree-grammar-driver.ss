@@ -1142,8 +1142,21 @@
                                    ;; Preserves ALL independent auxiliary branches (`ec`, `suffix`/`trace-jit`,
                                    ;; and POO-memoized `frontier-cache` branches) and grafts every disjoint
                                    ;; sibling into spare verification slots `< df-cap` (`0-ULP` GPU verified).
-                                   (let* ((aux-ok? (or (not has-m?) (%pb-sx-roi-admit? s)))
-                                          (df-cap (fxmin (fxmin df-vcap df-hw) room))
+                                   (let* ((aux-ok?    (or (not has-m?) (%pb-sx-roi-admit? s)))
+                                          (raw-df-cap (fxmin (fxmin df-vcap df-hw) room))
+                                          ;; Pillar 6B: Shannon Hardware-Tile-Cliff Verify-Cap Law (`M_tile = 8` quantum):
+                                          ;; keeps speculative tree forks & grafts strictly inside the 1-pass `M=8` tile
+                                          ;; quantum (`~53 ms`) instead of crossing `B=8->9` (`~76.5 ms`, `+43.5%` tax),
+                                          ;; while still admitting `raw-df-cap` when high-yield exact spans dominate the cliff!
+                                          (tau8-m     (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 8) 1000.0))))
+                                          (tau16-m    (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt 16) 1000.0))))
+                                          (base-el-m  (fxmax 1500 (inexact->exact (round (fl* (flmax 1.5 (dflash-block-engine-last-el s.dflash-opt)) 1000.0)))))
+                                          (df-cap     (if dec-cfg
+                                                        (:- (apply-feature-law dec.DflashDecodingProto.
+                                                                               'tile-cliff-verify-cap
+                                                                               dec-cfg raw-df-cap base-el-m 350 tau8-m tau16-m)
+                                                            :fixnum)
+                                                        (dec.tile-cliff-verify-cap raw-df-cap base-el-m 350 tau8-m tau16-m)))
                                           ;; `SG-5` + `SG-8d/e`: Zero-GPU soft-shadow KV-synthesized `:gerbil-parser` forced-skeleton
                                           ;; branch (`hard-r1? = #f`, verified `0-ULP` by target GPU!).
                                           (soft-gram-aux
@@ -1243,8 +1256,9 @@
                                                                (when fed-aux (copy-aux! fed-aux fed-n))
                                                                (values fed-n fed-br 0 'other))
                                                               (else (values 1 0 0 'none))))))
-                                                       ;; Pillar 5B: Cross-Drafter Structured Streaming-AST / Symbol-Tree
-                                                       ;; Spine-Tip Extension governed by `ast-cross-drafter-extension-budget`!
+                                                       ;; Pillar 5B + 6B: Cross-Drafter Structured Streaming-AST / Symbol-Tree
+                                                       ;; Spine-Tip Extension governed by `ast-cross-drafter-extension-budget`
+                                                       ;; and `tile-cliff-verify-cap` (only crosses `M=8` cliff if exact gain dominates!).
                                                        (let-values (((en0 _ext-add)
                                                                      (let* ((ext-code? (and s.streaming-ast-opt
                                                                                             (streaming-ast-drafter-in-code? s.streaming-ast-opt)))
@@ -1254,10 +1268,10 @@
                                                                             (ext-bud   (if dec-cfg
                                                                                          (:- (apply-feature-law dec.StreamingAstDecodingProto.
                                                                                                                 'ast-cross-drafter-extension-budget
-                                                                                                                dec-cfg dn df-cap ext-code? ast-sym? ext-dd)
+                                                                                                                dec-cfg dn raw-df-cap ext-code? ast-sym? ext-dd)
                                                                                              :fixnum)
                                                                                          (dec.ast-cross-drafter-extension-budget
-                                                                                           dn df-cap ext-code? ast-sym? ext-dd))))
+                                                                                           dn raw-df-cap ext-code? ast-sym? ext-dd))))
                                                                        (if (and s.streaming-ast-opt (fx>= dn 4) (fx>= ext-bud 2))
                                                                          (let-values (((tip-i tip-prev tip-tok)
                                                                                        (dflash-find-primary-spine-tip s.v-toks-buf s.v-pars-buf dn)))
@@ -1266,11 +1280,19 @@
                                                                                            (streaming-ast-drafter-propose-from-pair!
                                                                                              s.streaming-ast-opt tip-prev tip-tok ext-bud)))
                                                                                (if (and (s32vector? etv) (fx>= elen 2))
-                                                                                 (let* ((cand-n (dec.spine-tip-extended-nodes dn elen df-cap))
-                                                                                        (tb-m   (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt dn) 1000.0))))
-                                                                                        (te-m   (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt cand-n) 1000.0)))))
-                                                                                   (dflash-extend-spine-with-aux!
-                                                                                     s.v-toks-buf s.v-pars-buf dn tip-i etv elen eml df-cap tb-m te-m inc?))
+                                                                                 (let* ((ext-cap (if dec-cfg
+                                                                                                   (:- (apply-feature-law dec.DflashDecodingProto.
+                                                                                                                          'tile-cliff-verify-cap
+                                                                                                                          dec-cfg raw-df-cap base-el-m (fx* elen 900) tau8-m tau16-m)
+                                                                                                       :fixnum)
+                                                                                                   (dec.tile-cliff-verify-cap raw-df-cap base-el-m (fx* elen 900) tau8-m tau16-m)))
+                                                                                        (cand-n  (dec.spine-tip-extended-nodes dn elen ext-cap))
+                                                                                        (tb-m    (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt dn) 1000.0))))
+                                                                                        (te-m    (inexact->exact (round (fl* (dflash-engine-tau-for-width s.dflash-opt cand-n) 1000.0)))))
+                                                                                   (if (fx> cand-n dn)
+                                                                                     (dflash-extend-spine-with-aux!
+                                                                                       s.v-toks-buf s.v-pars-buf dn tip-i etv elen eml ext-cap tb-m te-m inc?)
+                                                                                     (values dn 0)))
                                                                                  (values dn 0)))
                                                                              (values dn 0)))
                                                                          (values dn 0)))))
