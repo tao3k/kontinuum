@@ -8,6 +8,13 @@
 
 (import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u32s->u8v-le f32->u8v-le u8-put-u32-le! pack-gpu-dispatch-256b!)
+        (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
+                 MetalTileLowering. Q4_0PackedWeightFormat. Q4_0RawWeightFormat. Bf16NativeWeightFormat.
+                 resolve-tile-batch-regime resolve-linear-dispatch-plan/cached
+                 tile-linear-dispatch-plan
+                 tile-linear-dispatch-plan-strategy tile-linear-dispatch-plan-split-k
+                 tile-linear-dispatch-plan-gx tile-linear-dispatch-plan-gy
+                 tile-linear-dispatch-plan-threads-tg)
         :tao3k/kontinuum/runtime/wavefront/device-program
         "eagle-keg3-codec.ss"
         "dflash-tree-builder.ss"
@@ -29,58 +36,65 @@
   %dflash-launch-prefetch-async!
   %dflash-run-block-diffusion!)
 
-;; Emit linear projection for `g` rows (`g in 1..64`):
-;;   - Uses deterministic Split-K `Q4_0_GPU` MMA (`S in {2, 4}`, `<= 1 MiB` SLC scratch, `RFC-0007` `SC-1b`)
-;;     on narrow-N tall-K projections (`w-fc`, `w-o`, `w-down`, `w-kv`, `1 <= g <= 16`) for 4x GPU occupancy;
-;;   - Otherwise uses 2D `Q4_0_GPU` MMA (`gy = ceil(g/BM)`) or scalar `Q4_0`.
+;; Emit linear projection for `g` rows (`g in 1..64`) via S-Tile-Lang CLOS-MOP multi-dispatch
+;; over `(MetalTileLowering. x WeightFormat x BatchRegime)` (`resolve-linear-dispatch-plan/cached`).
 (def (%emit-dflash-lin! (e : dflash-block-engine) tape (ci : :fixnum) (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
                         (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum) (pk? : :boolean)) => :fixnum
-  (let* ((p-ql (if (fx<= g 8) e.p-q4-lin-m8 e.p-q4-lin-m16))
-         (p-sk (if (fx<= g 8) e.p-q4-sk-m8 e.p-q4-sk-m16))
-         (bm   (if (fx<= g 8) 8 16))
-         (S    (dflash-splitk-linear-splits
-                 pk? (and (fx>= p-sk 0) (fx>= e.p-sk-red 0) (fx>= e.sk-partial-bid 0))
-                 e.sk-partial-bytes N K g)))
-    (cond
-      ((fx> S 1)
-       (%pack2d! tape ci p-sk (%cdiv N 64) S 256
-                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid)))
-                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
-                   (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list S)))))
-       (%pack2d! tape (fx+ ci 1) e.p-sk-red (%cdiv (fx* g N) 256) 1 256
-                 `((0 ,(%h-dev e.sk-partial-bid)) (1 ,(%h-dev y-bid)))
-                 `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list g))) (4 ,(u32s->u8v-le (list S)))
-                   (5 ,(u32s->u8v-le (list (bitwise-and add-y 1)))) (6 ,(u32s->u8v-le '(0)))))
-       (fx+ ci 2))
-      ((and pk? (fx>= p-ql 0))
-       (%pack2d! tape ci p-ql (%cdiv N 64) (%cdiv g bm) 256
-                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
-       (fx+ ci 1))
-      (else
-       (%pack2d! tape ci e.p-lin (%cdiv N 4) g 128
-                 `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
-                 `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list add-y)))))
-       (fx+ ci 1)))))
+  (let* ((p-ql     (if (fx<= g 8) e.p-q4-lin-m8 e.p-q4-lin-m16))
+         (p-sk     (if (fx<= g 8) e.p-q4-sk-m8 e.p-q4-sk-m16))
+         (use-pk?  (and pk? (fx>= p-ql 0)))
+         (sk-ok?   (and use-pk? (fx>= p-sk 0) (fx>= e.p-sk-red 0) (fx>= e.sk-partial-bid 0)))
+         (wfmt     (if use-pk? Q4_0PackedWeightFormat. Q4_0RawWeightFormat.))
+         (plan     (resolve-linear-dispatch-plan/cached
+                     MetalTileLowering. wfmt (resolve-tile-batch-regime g)
+                     N K g sk-ok? e.sk-partial-bytes)))
+    (using (pl plan :- tile-linear-dispatch-plan)
+      (case pl.strategy
+        ((q4gpu-splitk)
+         (%pack2d! tape ci p-sk pl.gx pl.gy pl.threads-tg
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev e.sk-partial-bid)))
+                   `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K)))
+                     (5 ,(u32s->u8v-le (list g))) (6 ,(u32s->u8v-le (list pl.split-k)))))
+         (%pack2d! tape (fx+ ci 1) e.p-sk-red (%cdiv (fx* g N) 256) 1 256
+                   `((0 ,(%h-dev e.sk-partial-bid)) (1 ,(%h-dev y-bid)))
+                   `((2 ,(u32s->u8v-le (list N))) (3 ,(u32s->u8v-le (list g))) (4 ,(u32s->u8v-le (list pl.split-k)))
+                     (5 ,(u32s->u8v-le (list (bitwise-and add-y 1)))) (6 ,(u32s->u8v-le '(0)))))
+         (fx+ ci 2))
+        ((q4gpu-2d)
+         (%pack2d! tape ci p-ql pl.gx pl.gy pl.threads-tg
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                   `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
+                     (6 ,(u32s->u8v-le (list add-y))) (7 ,(u32s->u8v-le '(0)))))
+         (fx+ ci 1))
+        (else
+         (%pack2d! tape ci e.p-lin pl.gx pl.gy pl.threads-tg
+                   `((0 ,(%h-dev w-bid)) (1 ,(%h-dev x-bid)) (2 ,(%h-dev y-bid)))
+                   `((3 ,(u32s->u8v-le (list N))) (4 ,(u32s->u8v-le (list K))) (5 ,(u32s->u8v-le (list g)))
+                     (6 ,(u32s->u8v-le (list add-y)))))
+         (fx+ ci 1))))))
 
 
-;; Emit native BF16 `M=8` striped projection (`DF-FC-BF16`) via compiled `mg_qmm_spec_bf16_m8`.
+;; Emit native BF16 `M=8` striped projection (`DF-FC-BF16`) via S-Tile-Lang CLOS-MOP dispatch.
 (def (%emit-dflash-bf16-lin! (e : dflash-block-engine) tape (ci0 : :fixnum)
                              (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
                              (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum)) => :fixnum
-  (let ((gx (%cdiv N 4)) (hw (%h-dev w-bid)) (hx (%h-dev x-bid)) (hy (%h-dev y-bid))
-        (uN (u32s->u8v-le (list N))) (uK (u32s->u8v-le (list K))) (uA (u32s->u8v-le (list add-y))))
-    (let lp ((chunks (dflash-bf16-m8-chunk-plan g N K)) (ci ci0))
-      (if (null? chunks)
-        ci
-        (let* ((ch (car chunks))
-               (cm (cadr ch))
-               (xo (caddr ch))
-               (yo (cadddr ch)))
-          (%pack2d! tape ci e.p-bf16-m8 gx 1 128
-                    `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
-                    `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
-          (lp (cdr chunks) (fx+ ci 1)))))))
+  (let* ((plan (resolve-linear-dispatch-plan/cached
+                 MetalTileLowering. Bf16NativeWeightFormat. (resolve-tile-batch-regime g)
+                 N K g #f 0))
+         (hw (%h-dev w-bid)) (hx (%h-dev x-bid)) (hy (%h-dev y-bid))
+         (uN (u32s->u8v-le (list N))) (uK (u32s->u8v-le (list K))) (uA (u32s->u8v-le (list add-y))))
+    (using (pl plan :- tile-linear-dispatch-plan)
+      (let lp ((chunks (dflash-bf16-m8-chunk-plan g N K)) (ci ci0))
+        (if (null? chunks)
+          ci
+          (let* ((ch (car chunks))
+                 (cm (cadr ch))
+                 (xo (caddr ch))
+                 (yo (cadddr ch)))
+            (%pack2d! tape ci e.p-bf16-m8 pl.gx pl.gy pl.threads-tg
+                      `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
+                      `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
+            (lp (cdr chunks) (fx+ ci 1))))))))
 
 ;; Shared ground-chunk tape packer (`ci` -> `new-ci`) used by both standalone grounding and 1-CB fused prefetch.
 (def (%dflash-pack-ground-chunk!

@@ -25,6 +25,7 @@
         "npu-shadow-firewall.ss"
         "pipe-session.ss"
         "algebra.ss"
+        "dispatch-mop.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -46,6 +47,7 @@
   (import: "npu-shadow-firewall.ss")
   (import: "pipe-session.ss")
   (import: "algebra.ss")
+  (import: "dispatch-mop.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -95,7 +97,15 @@
                              mla-attn:       MlaLatentAttentionOp.
                              chunked-wy-gdn: AssociativeRecurrentScanOp.
                              quant-mlp:      QuantizedFusedMlpOp.
-                             epistemic-wave: EpistemicSparseWaveOp.))
+                             epistemic-wave: EpistemicSparseWaveOp.)
+                formats: (.o base:           TileWeightFormatBase.
+                             q4-0-packed:    Q4_0PackedWeightFormat.
+                             q4-0-raw:       Q4_0RawWeightFormat.
+                             bf16-native:    Bf16NativeWeightFormat.)
+                regimes: (.o base:           TileBatchRegimeBase.
+                             small-m8:       BatchSmallM8Regime.
+                             medium-m16:     BatchMediumM16Regime.
+                             prefill:        BatchPrefillRegime.))
   schedules:(.o base:        NpuScheduleBase.
                 db1:         SingleBuffer1Mixin.
                 db2:         DoubleBuffer2Mixin.

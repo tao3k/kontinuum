@@ -25,6 +25,7 @@
         "npu-shadow-firewall"
         "pipe-session"
         "algebra"
+        "dispatch-mop"
         "types"
         "objects"
         "interface")))
