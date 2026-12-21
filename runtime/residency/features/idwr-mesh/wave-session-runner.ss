@@ -55,7 +55,7 @@
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 model-session-encode-text
+                 model-session-encode-text model-session-eos-ids
                  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-sync-b1-pre!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
@@ -114,6 +114,7 @@
   full-rt-wave-session-entropy-gov
   full-rt-wave-session-stability-stats
   full-rt-make-abliterated-loop-stopper
+  full-rt-wave-session-make-open-span-runner
   full-rt-wave-session-run-stream!)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -194,10 +195,10 @@
   (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
        (let ((tok (vector-ref rt-opt 3))
              (cln (vector-ref rt-opt 6))
-             (raw (make-u8vector 64 0)))
+             (raw (make-u8vector 256 0)))
          (and tok
               (lambda (tid)
-                (let ((rlen (tok-decode-piece-into-u8! tok tid raw)))
+                (let ((rlen (fxmin (tok-decode-piece-into-u8! tok tid raw) (u8vector-length raw))))
                   (if (fx<= rlen 0)
                     0
                     (if (procedure? cln)
@@ -211,19 +212,19 @@
   (and (vector? rt-opt) (fx>= (vector-length rt-opt) 7)
        (let ((tok (vector-ref rt-opt 3))
              (cln (vector-ref rt-opt 6))
-             (raw (make-u8vector 128 0))
-             (acc (make-u8vector 128 0))
+             (raw (make-u8vector 256 0))
+             (acc (make-u8vector 256 0))
              (alen 0))
          (and tok
               (lambda (tid)
-                (let ((rlen (tok-decode-piece-into-u8! tok tid raw)))
+                (let ((rlen (fxmin (tok-decode-piece-into-u8! tok tid raw) (u8vector-length raw))))
                   (if (fx<= rlen 0)
                     ""
                     (let-values (((src slen)
                                   (if (procedure? cln)
                                     (cln raw rlen)
                                     (values raw rlen))))
-                      (let ((n (fxmin slen (fx- 128 alen))))
+                      (let ((n (fxmin slen (fx- 256 alen))))
                         (when (fx> n 0)
                           (subu8vector-move! src 0 n acc alen)
                           (set! alen (fx+ alen n)))
@@ -479,6 +480,65 @@
                     (char=? c #\return) (char=? c #\tab))
               (lp (fx+ i 1))
               #t)))))))
+
+;; Greedy Stage-C Open-Span Speculative Runner (`EC-3`):
+;; runs open string/number spans inside `response_format` JSON-Schema / LALR(1)
+;; through the warm persistent `EpistemicWaveSession` (`DFlash`) on pure-attention
+;; models where O(1) KV rewind at the closing delimiter is exact (`0-ULP`).
+(def (full-rt-wave-session-make-open-span-runner rt prog (temp : :flonum))
+  (if (or (fl> temp 1e-4)
+          (gpu-prog-has-recurrent? prog)
+          (not (full-rt-wave-session-dflash-active? prog)))
+    #f
+    (let* ((jl   (.@ FullRtWorkerFeatures. jacobi-lookahead))
+           (tenc (if (and (vector? rt) (fx> (vector-length rt) 14))
+                   (vector-ref rt 14)
+                   #f))
+           (ws   (and tenc (full-rt-wave-session-ensure! prog tenc #f (model-session-eos-ids rt) rt)))
+           (df   (full-rt-dflash-cache-ref prog)))
+      (and ws ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df)
+           (let ((step! (.@ jl pb-step!))
+                 (beg!  (.@ jl pb-begin-turn!))
+                 (fls!  (.@ jl pb-flush!))
+                 (sync! (.@ jl dflash-sync-prefill-context!))
+                 (rb!   (.@ jl dflash-rollback-ctx!))
+                 (att!  (.@ jl pb-attach-dflash!))
+                 (sgov! (.@ jl dflash-set-governor!))
+                 (egov  ((.@ jl pb-entropy-gov) ws))
+                 (acc   (make-s32vector 64 0)))
+             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn)
+               (sgov! df egov)
+               (att! ws df)
+               ;; Sync DFlash to the freshly prefilled forced-key prefix before speculative open-span waves!
+               (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
+                 (rb! df p0)
+                 (sync! df))
+               (beg! ws)
+               (let lp ((cur cur-tok) (em 0) (wvs 0))
+                 (if (or (fx>= em max-n) (stop?-fn))
+                   (begin
+                     (fls! ws)
+                     (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                     wvs)
+                   (let ((rem (fxmax 1 (fxmin 16 (fx- max-n em)))))
+                     (let-values (((n-acc nanf _reg) (step! ws cur acc rem)))
+                       (if (or (fx<= n-acc 0) (fx> nanf 0))
+                         (begin
+                           (fls! ws)
+                           (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                           (fx+ wvs 1))
+                         (begin
+                           (let feed ((i 0))
+                             (when (and (fx< i n-acc) (not (stop?-fn)))
+                               (on-tok! (s32vector-ref acc i))
+                               (feed (fx+ i 1))))
+                           (flush-wave!)
+                           (if (stop?-fn)
+                             (begin
+                               (fls! ws)
+                               (rb! df (:- (gpu-prog-pos prog) :fixnum))
+                               (fx+ wvs 1))
+                             (lp (s32vector-ref acc (fx- n-acc 1)) (fx+ em n-acc) (fx+ wvs 1)))))))))))))))
 
 ;; matching `full-rt-rpc.ss`'s telemetry contract.
 (def (full-rt-wave-session-run-stream!

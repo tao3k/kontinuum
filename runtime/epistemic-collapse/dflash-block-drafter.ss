@@ -67,6 +67,8 @@
         dflash-init-tau-for-cert dflash-init-tau-for-regime
         dflash-frspec-head-size dflash-adaptive-frspec-k dflash-effective-block-size
         dflash-horizon-realized-demand dflash-adaptive-diffusion-block-size lmhead-shortlist-cert-admissible?
+        dflash-chunk-stale-rollback-required? dflash-prefill-sync-rollback-required? dflash-turn-horizon-preserved-block-size
+        dflash-engine-sync-turn-prefill!
         dflash-shortlist-prewarm-admissible?
         dflash-plan-frspec-tail-pin!
         dflash-hybrid-tree-target-cap dflash-graft-aux-branch!
@@ -96,12 +98,14 @@
         dflash-engine-peek-frontier-anchors
         DFlashBlockDrafter.)
 
-;; Per-chunk multi-chunk prefill grounding hook: grounds aligned trailing prefill chunks
-;; immediately before the next chunk overwrites `tap_mh_f16`, refusing misaligned OOPP widths.
+;; Per-chunk multi-chunk prefill grounding hook: purges stale prior-turn KV `>= chunk-c0` (`EC-1`)
+;; and grounds aligned trailing prefill chunks immediately before the next chunk overwrites `tap_mh_f16`.
 (def (dflash-engine-on-prefill-chunk! (eng : dflash-block-engine) (chunk-c0 : :fixnum) (chunk-cb : :fixnum) (total-pf : :fixnum)) => :fixnum
   (using (e eng :- dflash-block-engine)
     (if (not e.has-weights?) 0
       (begin (%dflash-drain-prefetch! e) (%dflash-flush-stash! e)
+        (when (dflash-chunk-stale-rollback-required? (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash)) chunk-c0)
+          (dflash-engine-rollback-ctx! eng chunk-c0))
         (let-values (((eff-tmin eff-tmax)
                       (dflash-effective-chunk-tap-bounds e.tap-rows-min e.tap-rows-max e.last-tap-rows)))
           (let-values (((nb _nc row-start ground-n rebased?)
@@ -111,7 +115,29 @@
               (begin
                 (when rebased? (set! e.ctx-len 0) (set! e.base-pos nb) (set! e.ctx-epoch (fx+ e.ctx-epoch 1)) (set! e.ctx-rebases (fx+ e.ctx-rebases 1)))
                 (when (fx> ground-n 1) (set! e.consec-blocks 0) (set! e.cooldown-rem 0) (set! e.emp-p-ewma 0.72))
-                (if (dflash-engine-ground-context-rows! eng #f ground-n row-start) ground-n 0)))))))))
+                (if (dflash-engine-ground-context-rows! eng #f ground-n row-start)
+                  (begin (set! e.prefill-chunk-grounded? #t) ground-n)
+                  0)))))))))
+
+;; Turn-boundary prefill coherence sync (`EC-1`, `ShannonDflashTurnCoherenceSafeSpmAndFusedDfaLaw.lean`):
+;; purges stale prior-turn DFlash KV beyond `saved-toks` whenever neither multi-chunk prefill
+;; nor `pre-submit-hook` already rolled back/grounded during this turn, while preserving the
+;; live adaptive `SL-2` horizon (`block-size`) so blind `8 -> 16` reset never spikes `c_obs`.
+(def (dflash-engine-sync-turn-prefill! (eng : dflash-block-engine) (saved-toks : :fixnum := 0)) => :fixnum
+  (using (e eng :- dflash-block-engine)
+    (if (not e.has-weights?) 0
+      (let* ((pos    (:- (gpu-prog-pos e.prog) :fixnum))
+             (st     (fxmax 0 saved-toks))
+             (cg?    e.prefill-chunk-grounded?)
+             (abs-e  (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
+        (set! e.prefill-chunk-grounded? #f)
+        (if (fx<= pos 0)
+          (begin (dflash-engine-reset! eng) 0)
+          (begin
+            (when (dflash-prefill-sync-rollback-required? cg? abs-e st)
+              (dflash-engine-rollback-ctx! eng st))
+            (set! e.block-size (dflash-turn-horizon-preserved-block-size e.block-size e.max-block-size))
+            (dflash-engine-sync-prefill-context! eng)))))))
 
 (def (dflash-engine-sync-prefill-context! (eng : dflash-block-engine)) => :fixnum
   (using (e eng :- dflash-block-engine)
@@ -501,6 +527,7 @@
     (set! e.last-wave-eblk? #f)
     (set! e.horizon-obs-waves 0)
     (set! e.horizon-sat-streak 0)
+    (set! e.prefill-chunk-grounded? #f)
     (when (fx> e.max-block-size 0)
       (set! e.block-size e.max-block-size))) (void))
 ;; Read-only zero-allocation Shannon next-wave bonus anchor extractor (`PO-4`):

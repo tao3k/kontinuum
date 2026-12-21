@@ -122,7 +122,7 @@
           (emmu-shortlist-build-ranked-core
             v kfr
             (lambda (tid buf)
-              (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
+              (let ((rlen (fxmin (tok-decode-piece-into-u8! tok tid raw-tmp) (u8vector-length raw-tmp))))
                 (if (fx<= rlen 0)
                   0
                   (if (procedure? cln)
@@ -224,18 +224,13 @@
         (:- ((.@ jl dflash-effective-post-chunk-window) (and (oopp-prefill-enabled?) #t) base-win 256) :fixnum))
       0)))
 
-;; Dyadic prefill coherence: ground remaining prefill tail rows into DFlash KV.
+;; Dyadic prefill coherence (`EC-1`): purge stale prior-turn KV beyond `saved-toks`,
+;; reset adaptive horizon on fresh prompt turns, and ground remaining prefill tail rows.
 (def (full-rt-wave-session-sync-dflash-prefill! prog (saved-toks : :fixnum := 0)) => :void
   (let* ((jl (.@ FullRtWorkerFeatures. jacobi-lookahead))
          (df (and prog (concurrent-table-ref +full-rt-dflash-cache+ prog #f))))
     (when (and ((.@ jl dflash-engine?) df) ((.@ jl dflash-has-weights?) df))
-      (let ((pos (:- (gpu-prog-pos prog) :fixnum)))
-        (when (fx= pos 0)
-          ((.@ jl dflash-reset!) df))
-        (when (and (fx> saved-toks 0) (fx= pos saved-toks))
-          ((.@ jl dflash-rollback-ctx!) df saved-toks))
-        (when (fx> pos 0)
-          ((.@ jl dflash-sync-prefill-context!) df)))))
+      ((.@ jl dflash-sync-turn-prefill!) df saved-toks)))
   (void))
 
 (def (full-rt-wave-session-dflash-stats prog)

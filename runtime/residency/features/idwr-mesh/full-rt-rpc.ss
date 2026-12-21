@@ -562,7 +562,11 @@
                                              (use-ecc? (%feat idwr-nodecode-collapse strategy? strat-nm))
                                              (tel-summary
                                               (cond
-                                                (use-ecc? (%feat idwr-nodecode-collapse run-stream! rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
+                                                (use-ecc?
+                                                 (%feat idwr-nodecode-collapse run-stream!
+                                                   rt prog bk strat-nm first-in-tok max-toks temp seed
+                                                   emit-text-str! emit-token! flush-wave!
+                                                   (full-rt-wave-session-make-open-span-runner rt prog temp)))
                                                 (use-span?
                                                  (let-values (((tsum sp-brk?) (%feat idwr-span-stream run-span-first-stream! st bk conn seq +op-idwr-full-stream+ +stream-status-token+ %enc-frame %write-frame+payload! wave-buf-a out-u8 rss0 (.@ host step-cnt-box) max-toks temp seed)))
                                                    (when sp-brk? (atomic-box-set! broken? #t)) tsum))

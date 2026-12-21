@@ -70,7 +70,10 @@
   dflash-frspec-async-plan-admissible?
   focal-facts-async-defer-admissible?
   dflash-moe-pure-b1-admissible?
-  dflash-b1-pre-drain-required?)
+  dflash-b1-pre-drain-required?
+  dflash-chunk-stale-rollback-required?
+  dflash-prefill-sync-rollback-required?
+  dflash-turn-horizon-preserved-block-size)
 
 ;; Pure Lean-bound single-calibration non-compounding selector
 ;; (`shannon_prefill_deadline_warm_prime_and_single_cal_sound`):
@@ -715,6 +718,32 @@
 ;; `dflashB1PreDrainRequired` in `ShannonQuantumDecodeAndZeroWasteLaw.lean`):
 ;; drains any in-flight async DFlash FIFO CB strictly before sampling `t-b1-0`
 ;; so stale prefetch/ground latency never inflates `t1-ms-ewma`.
+;; Pure Lean-bound Multi-Turn DFlash Prefill KV Coherence & Turn-Start Horizon Reset (`EC-1`,
+;; `ShannonDflashTurnCoherenceSafeSpmAndFusedDfaLaw.lean`):
+;; - `dflash-chunk-stale-rollback-required?`: purges stale prior-turn KV `>= chunk-c0` before
+;;   grounding a new prefill chunk `[chunk-c0 .. chunk-c0+cb)`.
+;; - `dflash-prefill-sync-rollback-required?`: rolls back stale prior-turn KV to `saved-toks`
+;;   prior to `sync-prefill-context!` whenever no multi-chunk prefill already grounded this turn.
+;; - `dflash-turn-horizon-reset-required?`: restores `max-block-size` on fresh prompt turns
+;;   (`saved-toks < kv-pos`) so Turn-1 prose shrinkage (`bd=16->8`) never traps Turn-2 code.
+(def (dflash-chunk-stale-rollback-required? (df-abs-end : :fixnum) (chunk-c0 : :fixnum)) => :boolean
+  (fx< (fxmax 0 chunk-c0) (fxmax 0 df-abs-end)))
+
+(def (dflash-prefill-sync-rollback-required?
+       (chunk-grounded-this-turn? : :boolean)
+       (df-abs-end : :fixnum)
+       (saved-toks : :fixnum)) => :boolean
+  (and (not chunk-grounded-this-turn?)
+       (fx< (fxmax 0 saved-toks) (fxmax 0 df-abs-end))))
+
+;; - `dflash-turn-horizon-preserved-block-size`: preserves live adaptive `SL-2` horizon
+;;   across turns (`8` stays `8` until realized saturation `sat-streak >= 3` earns `16`),
+;;   refuting blind turn-start `8 -> 16` reset (`c_obs` spike `0.19 -> 0.33` & `eblk` regression).
+(def (dflash-turn-horizon-preserved-block-size (cur-blk : :fixnum) (max-blk : :fixnum)) => :fixnum
+  (if (fx> cur-blk 0)
+    (fxmin cur-blk (fxmax cur-blk max-blk))
+    (fxmax 4 max-blk)))
+
 (def (dflash-b1-pre-drain-required?
        (has-dflash? : :boolean)
        (prefetch-live? : :boolean)

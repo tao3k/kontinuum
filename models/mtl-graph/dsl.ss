@@ -55,7 +55,7 @@
   mg-meta-str mg-meta-u32 mg-meta-f32 mg-meta-u64-vec mg-has-tensor? mg-tensor-info
   mg-alloc-scratch! mg-alloc-decode-scratch! mg-alloc-state! mg-alloc-kv!
   mg-bind-w! mg-bind-w-opt! mg-bind-ple! mg-emit! mg-set-output! mg-copy-buf! mg-register-graph-mtp!
-  mg-tok-encode-list mg-parse-turns-wire mg-clean-spm-bytes
+  mg-tok-encode-list mg-parse-turns-wire spm-clean-effective-len mg-clean-spm-bytes
   register-model-arch! registered-model-arches open-model-session model-session-close! model-session-reset!
   model-session-vocab-size model-session-op-count model-session-arch model-session-graph model-session-eos-ids
   model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-reset! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre! model-session-ranked-shortlist-core
@@ -165,35 +165,42 @@
                 (lp nxt (cons (cons role content) acc)))))))
       (list (cons "user" turns-wire)))))
 
+;; Pure Lean-bound SentencePiece byte-clean length clamp (`EC-2`, `spmCleanEffectiveLen`):
+;; guarantees every read index `i < eff-len` stays strictly `< (u8vector-length raw-u8)`
+;; even when `tok-decode-piece-into-u8!` reports an untruncated piece length > buffer capacity.
+(def (spm-clean-effective-len (raw-len : :fixnum) (buf-cap : :fixnum)) => :fixnum
+  (fxmax 0 (fxmin raw-len (fxmax 0 buf-cap))))
+
 (def (mg-clean-spm-bytes raw-u8 raw-len)
   ;; Decodes SentencePiece `<0xNN>` byte fallback via `Std.Ops` (`hex-decode-byte`) and maps U+2581 -> space.
-  (if (and (= raw-len 6)
-           (= (u8vector-ref raw-u8 0) 60)  ;; '<'
-           (= (u8vector-ref raw-u8 1) 48)  ;; '0'
-           (= (u8vector-ref raw-u8 2) 120) ;; 'x'
-           (= (u8vector-ref raw-u8 5) 62)) ;; '>'
-    (let ((bv (with-catch %mtl-graph-dsl-record-fault-false!
-                          (lambda ()
-                            (hex-decode-byte
-                              (string (integer->char (u8vector-ref raw-u8 3))
-                                      (integer->char (u8vector-ref raw-u8 4)))
-                              0)))))
-      (if bv
-        (values (u8vector bv) 1)
-        (values raw-u8 raw-len)))
-    (let ((out (make-u8vector raw-len 0)))
-      (let lp ((i 0) (o 0))
-        (cond
-         ((>= i raw-len) (values out o))
-         ((and (<= (+ i 3) raw-len)
-               (= (u8vector-ref raw-u8 i) #xE2)
-               (= (u8vector-ref raw-u8 (+ i 1)) #x96)
-               (= (u8vector-ref raw-u8 (+ i 2)) #x81))
-          (u8vector-set! out o 32)
-          (lp (+ i 3) (+ o 1)))
-         (else
-          (u8vector-set! out o (u8vector-ref raw-u8 i))
-          (lp (+ i 1) (+ o 1))))))))
+  (let ((eff-len (spm-clean-effective-len raw-len (u8vector-length raw-u8))))
+    (if (and (= eff-len 6)
+             (= (u8vector-ref raw-u8 0) 60)  ;; '<'
+             (= (u8vector-ref raw-u8 1) 48)  ;; '0'
+             (= (u8vector-ref raw-u8 2) 120) ;; 'x'
+             (= (u8vector-ref raw-u8 5) 62)) ;; '>'
+      (let ((bv (with-catch %mtl-graph-dsl-record-fault-false!
+                            (lambda ()
+                              (hex-decode-byte
+                                (string (integer->char (u8vector-ref raw-u8 3))
+                                        (integer->char (u8vector-ref raw-u8 4)))
+                                0)))))
+        (if bv
+          (values (u8vector bv) 1)
+          (values raw-u8 eff-len)))
+      (let ((out (make-u8vector eff-len 0)))
+        (let lp ((i 0) (o 0))
+          (cond
+           ((>= i eff-len) (values out o))
+           ((and (<= (+ i 3) eff-len)
+                 (= (u8vector-ref raw-u8 i) #xE2)
+                 (= (u8vector-ref raw-u8 (+ i 1)) #x96)
+                 (= (u8vector-ref raw-u8 (+ i 2)) #x81))
+            (u8vector-set! out o 32)
+            (lp (+ i 3) (+ o 1)))
+           (else
+            (u8vector-set! out o (u8vector-ref raw-u8 i))
+            (lp (+ i 1) (+ o 1)))))))))
 
 ;; -------------------------------------------------------------------------
 ;; Wait-Free CAS COW Model Architecture Registry & Runtime Session
@@ -242,7 +249,7 @@
 (def (%make-raw-piece-decoder tok clean-bytes-fn)
   (let ((raw-tmp (make-u8vector 256 0)))
     (lambda (tid out-u8)
-      (let ((rlen (tok-decode-piece-into-u8! tok tid raw-tmp)))
+      (let ((rlen (spm-clean-effective-len (tok-decode-piece-into-u8! tok tid raw-tmp) (u8vector-length raw-tmp))))
         (if (<= rlen 0)
           0
           (if clean-bytes-fn
@@ -420,7 +427,7 @@
     (if is-eos?
       (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
       (let* ((raw-buf (make-u8vector 256 0))
-             (raw-len (tok-decode-piece-into-u8! tok tok-id raw-buf)))
+             (raw-len (spm-clean-effective-len (tok-decode-piece-into-u8! tok tok-id raw-buf) (u8vector-length raw-buf))))
         (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
           (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
 

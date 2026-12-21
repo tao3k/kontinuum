@@ -38,6 +38,8 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/fastpath-and-overram-policy
                  wavefront-thermodynamic-stratum-inram-working-set-mib
                  wavefront-thermodynamic-stratum-over-ram-regime?)
+        (only-in :tao3k/kontinuum/std/lease/fused-prefill-verify-and-hotcore-closure
+                 fp-lmhead-row-offset)
         (only-in :tao3k/kontinuum/std/algorithms/expert-slab-single-cb-and-cold-boot-policy
                  current-fused-lmhead-tail-tape
                  bounded-kl-b1-effective-floor-q16
@@ -293,6 +295,7 @@
                 (and rw (car rw)) (and ph (car ph)) (graph-tape-rewriter-subtags enc)
                 (if lm? (graph-tape-encoder-shortlist-buf-id enc) -1)
                 (if lm? (graph-tape-encoder-shortlist-len enc) 0)
+                (if lm? (fp-lmhead-row-offset B) 0)
                 (graph-tape-encoder-moe-verify-count enc) (graph-tape-encoder-moe-confine-buf-id enc)
                 tokb planb mtmp ooppb bk-buf))))))
 

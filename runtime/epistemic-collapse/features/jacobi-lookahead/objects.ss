@@ -32,6 +32,7 @@
                  dflash-engine-create dflash-engine-load-safetensors!
                  dflash-engine-preplan-frspec-async! dflash-engine-refresh-frspec! dflash-engine-install-tap-hook!
                  dflash-engine-on-prefill-chunk! dflash-engine-sync-prefill-context!
+                 dflash-engine-sync-turn-prefill!
                  dflash-engine-reset! dflash-engine-clear-telemetry!
                  dflash-engine-rollback-ctx! dflash-engine-propose-tree!
                  dflash-engine-sample-tap-hamming-dist! dflash-engine-veto-periodic-loop!
@@ -172,6 +173,7 @@
       (dflash-install-tap-hook! := dflash-engine-install-tap-hook!)
       (dflash-on-prefill-chunk! := dflash-engine-on-prefill-chunk!)
       (dflash-sync-prefill-context! := dflash-engine-sync-prefill-context!)
+      (dflash-sync-turn-prefill! := dflash-engine-sync-turn-prefill!)
       (dflash-reset! := dflash-engine-reset!)
       (dflash-clear-telemetry! := dflash-engine-clear-telemetry!)
       (dflash-rollback-ctx! := dflash-engine-rollback-ctx!)

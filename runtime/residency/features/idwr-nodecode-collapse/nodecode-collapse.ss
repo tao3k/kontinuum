@@ -47,7 +47,7 @@
         (only-in :tao3k/kontinuum/runtime/wavefront/device-wave-actuator
                  make-metal-tape-encoder)
         (only-in :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
-                 graph-tape-encoder
+                 graph-tape-encoder graph-tape-encoder?
                  graph-tape-encoder-shortlist-buf-id
                  graph-tape-encoder-shortlist-len
                  graph-tape-set-shortlist!
@@ -498,9 +498,12 @@
                                 (temp : :flonum) (seed : :fixnum)
                                 (emit-text-str! : :procedure)
                                 (emit-token! : :procedure)
-                                (flush-wave! : :procedure))
+                                (flush-wave! : :procedure)
+                                (open-span-runner-opt #f))
   (let ((t0 (%now-ms))
-        (tenc (make-metal-tape-encoder prog))
+        (tenc (if (and (vector? rt) (fx> (vector-length rt) 14) (graph-tape-encoder? (vector-ref rt 14)))
+                (vector-ref rt 14)
+                (make-metal-tape-encoder prog)))
         (temp-milli (inexact->exact (round (* temp 1000.0)))))
     (with-catch
       (lambda (e)
@@ -510,7 +513,8 @@
         (cond
           ((slot-dfa-strategy? strat-nm)
            (slot-dfa-run-stream!
-             rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!))
+             rt prog bk strat-nm first-in-tok max-toks temp seed emit-text-str! emit-token! flush-wave!
+             open-span-runner-opt))
           ((or (%str-prefix? "ecc-nodecode:" strat-nm)
                (%str-prefix? "ecc-nodecode-de:" strat-nm))
            (let-values (((ok-p? mc mm esc? dl lip opts) (%parse-nodecode-strategy strat-nm)))

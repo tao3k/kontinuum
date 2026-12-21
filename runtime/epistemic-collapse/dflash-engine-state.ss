@@ -115,7 +115,8 @@
    (tree-scratch : dflash-tree-scratch)
    (max-block-size : :fixnum)
    (horizon-obs-waves : :fixnum)
-   (horizon-sat-streak : :fixnum))
+   (horizon-sat-streak : :fixnum)
+   (prefill-chunk-grounded? : :boolean))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -239,7 +240,7 @@
                 #f
                 #f
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
-                bd 0 0))))))))
+                bd 0 0 #f))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

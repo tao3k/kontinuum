@@ -395,9 +395,11 @@
                 (let ((prows e.pending-prefill-rows))
                   (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
                   (%dflash-flush-stash! e)
-                  (dflash-engine-ground-context-rows! eng #f prows 0)))
+                  (when (dflash-engine-ground-context-rows! eng #f prows 0)
+                    (set! e.prefill-chunk-grounded? #t))))
               (when (and e.has-weights? (fx< pos0 (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
-                (dflash-engine-rollback-ctx! eng pos0))
+                (dflash-engine-rollback-ctx! eng pos0)
+                (set! e.prefill-chunk-grounded? #t))
               (let ((rows (dflash-tap-grid-rows B e.tap-max-rows)))
                 (set! e.last-tap-rows rows)
                 ;; Clear stale compiled tap-row bounds before each wave so tape-cache hits
