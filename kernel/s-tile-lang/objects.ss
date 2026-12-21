@@ -21,9 +21,11 @@
         "pipe-loop.ss"
         "npu-physics.ss"
         "pipe-gantt.ss"
-        "npu-pareto.ss"
         "npu-shadow-firewall.ss"
         "pipe-session.ss"
+        "sram-lifetime.ss"
+        "tail-split.ss"
+        "npu-pareto.ss"
         "algebra.ss"
         "dispatch-mop.ss"
         "dispatch-mop-ssm.ss"
@@ -46,9 +48,11 @@
   (import: "pipe-loop.ss")
   (import: "npu-physics.ss")
   (import: "pipe-gantt.ss")
-  (import: "npu-pareto.ss")
   (import: "npu-shadow-firewall.ss")
   (import: "pipe-session.ss")
+  (import: "sram-lifetime.ss")
+  (import: "tail-split.ss")
+  (import: "npu-pareto.ss")
   (import: "algebra.ss")
   (import: "dispatch-mop.ss")
   (import: "dispatch-mop-ssm.ss")
@@ -190,6 +194,11 @@
   .uflag-safe?:              npu-uflag-safe?
   .l2-512b-aligned?:         npu-l2-fixpipe-line-aligned?
   .synthesize-pipe-session:  synthesize-pipe-session
+  .plan-sram-lifetimes:      plan-sram-lifetimes
+  .emit-sram-lifetime-decls: emit-sram-lifetime-decls
+  .plan-dim-tail-split:      plan-dim-tail-split
+  .plan-gemm-tail-split:     plan-gemm-tail-split
+  .emit-tail-split-gemm:     emit-tail-split-gemm-kernel-ast
   .algebraic-admissible?:    algebraic-rewrite-admissible?
   .plan-layout-transition:   resolve-layout-transition/cached
   .rewrite-algebraic-op:     resolve-algebraic-rewrite/cached

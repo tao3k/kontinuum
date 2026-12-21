@@ -17,7 +17,7 @@
 
 (import (only-in :std/encoding/json/util json->alist)
         :std/list/walist
-        (only-in :clan/poo/object .def .@ .call force-object))
+        (only-in :clan/poo/object .def .@ .call .ref .all-slots object? force-object))
 
 (export
   ReceiptBase.
@@ -32,13 +32,16 @@
 (def %npu-cfg-miss (gensym 'npu-cfg-miss))
 
 (def (npu-config-obj? v) => :boolean
-  (if (or (hash-table? v)
+  (if (or (object? v)
+          (hash-table? v)
           (WAList? v)
           (and (list? v) (or (null? v) (pair? (car v)))))
     #t #f))
 
 (def (npu-config-get tbl (kstr : :string) (ksym : :symbol) default)
   (cond
+    ((object? tbl)
+     (if (memq ksym (.all-slots tbl)) (.ref tbl ksym) default))
     ((WAList? tbl)
      (let* ((al (json->alist tbl)) (p1 (assoc kstr al)))
        (if p1 (cdr p1) (let ((p2 (assq ksym al))) (if p2 (cdr p2) default)))))

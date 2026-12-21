@@ -29,7 +29,9 @@
         "receipt-base.ss"
         "pipe-loop.ss"
         "npu-physics.ss"
-        "pipe-gantt.ss")
+        "pipe-gantt.ss"
+        "sram-lifetime.ss"
+        "tail-split.ss")
 
 (export
   +default-npu-pareto-tile-lattice+
@@ -56,16 +58,48 @@
 
 (def (%round-3 (v : :flonum)) => :flonum (npu-round-3 v))
 
+(def (%candidate-sram-lifetime-plan (tm : :fixnum) (tn : :fixnum) (tk : :fixnum)
+                                    (db : :fixnum) (qdt : :symbol) physics)
+  (let* ((bits    (quant-dtype->bits qdt))
+         (a-bytes (fx* (fx* tm tk) 2))
+         (b-bytes (fx* (fx* tn tk) 2))
+         (q-bytes (fxmax 32 (fxquotient (fx* (fx* tn tk) bits) 8)))
+         (c-bytes (fx* (fx* tm tn) 4))
+         (caps    (if (.has? physics sram-pools-bytes)
+                    (map (lambda (p)
+                           (if (eq? (car p) 'ub)
+                             (cons 'ub (fxmin (cdr p) 180224))
+                             p))
+                         (.@ physics sram-pools-bytes))
+                    +default-sram-lifetime-caps+))
+         (bufs    (append
+                    ;; Phase [0, 1]: Prologue quant unpack in UB (dies before epilogue!)
+                    (if (fx< bits 16)
+                      (list (make-checked-sram-live-buf 'ub_qraw 'ub q-bytes 0 1 double-buffer: db)
+                            (make-checked-sram-live-buf 'ub_wf16 'ub b-bytes 0 1 double-buffer: db))
+                      '())
+                    ;; Phase [1, 3]: Mainloop L1 / L0A / L0B / L0C
+                    (list (make-checked-sram-live-buf 'l1_a    'l1  a-bytes 1 3 double-buffer: db)
+                          (make-checked-sram-live-buf 'l1_b    'l1  b-bytes 1 3 double-buffer: db)
+                          (make-checked-sram-live-buf 'l0a_buf 'l0a a-bytes 1 3 double-buffer: db)
+                          (make-checked-sram-live-buf 'l0b_buf 'l0b b-bytes 1 3 double-buffer: db)
+                          (make-checked-sram-live-buf 'l0c_acc 'l0c c-bytes 1 4 double-buffer: 1))
+                    ;; Phase [4, 5]: Epilogue UB (reuses Prologue UB offsets cleanly!)
+                    (list (make-checked-sram-live-buf 'ub_in   'ub c-bytes 4 5 double-buffer: 1)
+                          (make-checked-sram-live-buf 'ub_out  'ub c-bytes 4 5 double-buffer: 1)))))
+    (plan-sram-lifetimes bufs pool-caps: caps)))
+
 (def (%evaluate-candidate
        (tm0 : :fixnum) (tn0 : :fixnum) (tk0 : :fixnum)
        (db0 : :fixnum) (disagg0? : :boolean)
        (m0 : :fixnum) (n0 : :fixnum) (k0 : :fixnum)
        (qdt : :symbol) epilogue-vec physics
        microarch-exact?: (mexact? : :boolean := #f))
-  (let* ((full-k     (fxmax 1 (%ceil-div k0 tk0)))
+  (let* ((tsplit     (plan-gemm-tail-split m0 n0 k0 tm0 tn0 tk0))
+         (full-k     (fxmax 1 (.@ tsplit total-k-tiles)))
          (kt0        (fxmin 16 full-k))
          (k-scale    (fl/ (exact->inexact full-k) (exact->inexact kt0)))
-         (grid-cnt   (fx* (%ceil-div m0 tm0) (%ceil-div n0 tn0)))
+         (grid-cnt   (fxmax 1 (.@ tsplit total-grid-tiles)))
          (sim-w      (fxmin 8 grid-cnt))
          (wave-scale (fl/ (exact->inexact grid-cnt) (exact->inexact sim-w)))
          (lowbit?    (fx< (quant-dtype->bits qdt) 16))
@@ -87,6 +121,7 @@
          (pool-rep   (c-tree-audit-sram-pools cst
                        pool-budgets: (.@ physics sram-pools-bytes)
                        double-buffer: db0))
+         (life-plan  (%candidate-sram-lifetime-plan tm0 tn0 tk0 db0 qdt physics))
          (sram-ok?   (npu-sram-pool-report-admitted? pool-rep))
          (gantt      (simulate-c-tree-npu-5pipe-gantt cst
                        iterations: kt0 double-buffer: db0
@@ -101,8 +136,7 @@
          (rmw-f      (if (and mexact? (not l2-ok?) (.has? physics l2-sub512-rmw-factor))
                        (exact->inexact (.@ physics l2-sub512-rmw-factor))
                        1.0))
-         (rm-m       (fxmodulo tm0 128))
-         (uflag-ok?  (not (and (fx>= rm-m 1) (fx<= rm-m 112))))
+         (uflag-ok?  (not (.@ tsplit uflag-disable-required?)))
          (tile-us    (fl/ (fl* sim-us rmw-f) (exact->inexact sim-w)))
          (wave-us    (if adm?
                        (%round-3 (fl* wave-scale (fl* k-scale (fl* sim-us rmw-f))))
@@ -132,6 +166,12 @@
         sram-safe?: sram-ok?
         l2-512b-aligned?: l2-ok?
         uflag-safe?: uflag-ok?
+        has-tail?: (.@ tsplit has-any-tail?)
+        mac-efficiency-pct: (.@ tsplit mac-efficiency-pct)
+        tail-split: tsplit
+        sram-lifetime: life-plan
+        sram-lifetime-peak-bytes: (.@ life-plan total-peak-bytes)
+        sram-lifetime-saved-bytes: (.@ life-plan total-saved-bytes)
         sram-high-water-bytes: (npu-sram-pool-report-pool-usage-bytes pool-rep)
         sram-overflow-pools: (npu-sram-pool-report-overflow-pools pool-rep)
         bottleneck: bneck)))
@@ -206,9 +246,9 @@
                (dbs     (%pareto-get spec "double_buffers" 'double-buffers '(1 2)))
                (dmodes  (%pareto-get spec "disaggregation_modes" 'disaggregation-modes '(#f #t)))
                (mexact? (eq? (%pareto-get spec "microarch_exact" 'microarch-exact? #f) #t)))
-          (if (not (and (fixnum? m0) (fx>= m0 16)
-                        (fixnum? n0) (fx>= n0 16)
-                        (fixnum? k0) (fx>= k0 16)
+          (if (not (and (fixnum? m0) (fx>= m0 1)
+                        (fixnum? n0) (fx>= n0 1)
+                        (fixnum? k0) (fx>= k0 1)
                         (list? tiles) (pair? tiles)
                         (list? dbs) (pair? dbs)
                         (list? dmodes) (pair? dmodes)))
@@ -289,10 +329,14 @@
           ("overlap_efficiency_pct" (.@ c overlap-efficiency-pct))
           ("exposed_wait_bubble_us" (.@ c exposed-wait-bubble-us))
           ("sync_mode"              (symbol->string (.@ c sync-mode)))
-          ("pipe_safe"              (.@ c pipe-safe?))
-          ("zero_ulp_safe"          (.@ c zero-ulp-safe?))
-          ("sram_safe"              (.@ c sram-safe?))
-          ("sram_high_water_bytes"  hw-ht)
+          ("pipe_safe"                 (.@ c pipe-safe?))
+          ("zero_ulp_safe"             (.@ c zero-ulp-safe?))
+          ("sram_safe"                 (.@ c sram-safe?))
+          ("has_tail"                  (.@ c has-tail?))
+          ("mac_efficiency_pct"        (.@ c mac-efficiency-pct))
+          ("sram_lifetime_peak_bytes"  (.@ c sram-lifetime-peak-bytes))
+          ("sram_lifetime_saved_bytes" (.@ c sram-lifetime-saved-bytes))
+          ("sram_high_water_bytes"     hw-ht)
           ("bottleneck"             (npu-bottleneck-report->hash (.@ c bottleneck))))))
 
 (def (npu-pareto-receipt->hash rcpt)
