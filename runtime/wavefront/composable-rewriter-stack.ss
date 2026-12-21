@@ -74,6 +74,7 @@
   create-c4-rewriter-stack
   c4-rewriter-stack-sync!
   c4-register-post-tap-hook!
+  c4-register-pre-submit-hook!
   c4-rewriter-stack-set-superstage!
   c4-rewriter-stack-attach-superstage!
   c4-rewriter-stack-attach-live-four-dim!
@@ -139,6 +140,36 @@
   (%c4-chain-post-tap-hook! tenc tag leaf-fn)
   (void))
 
+;; SB-18b: Per-`tenc` auxiliary pre-submit hook registry (`dflash-tap-rows`) preserved
+;; across every `c4-rewriter-stack-sync!` with strict idempotency so attaching later C4
+;; layers (e.g. `logit-entropy-sensor` after `dflash-engine-install-tap-hook!`) NEVER
+;; wipes `e.last-tap-rows` tracking on warm-cache prefill waves.
+(def +c4-pre-submit-hooks+ (make-concurrent-table 8 eq? eq?-hash))
+(def +c4-pre-submit-base-hooks+ (make-concurrent-table 8 eq? eq?-hash))
+
+(def (%c4-chain-pre-submit-hook! (tenc : graph-tape-encoder) tag (leaf-fn : :procedure)) => :void
+  (let* ((cur  (graph-tape-encoder-pre-submit-hook tenc))
+         (ctag (and cur (car cur)))
+         (base (if (and (pair? ctag) (eq? (car ctag) 'c4-pre-submit))
+                 (concurrent-table-ref +c4-pre-submit-base-hooks+ tenc #f)
+                 (begin
+                   (if cur
+                     (concurrent-table-set! +c4-pre-submit-base-hooks+ tenc cur)
+                     (concurrent-table-delete! +c4-pre-submit-base-hooks+ tenc))
+                   cur)))
+         (pfn  (and base (cdr base)))
+         (ptag (and base (car base))))
+    (graph-tape-set-pre-submit-hook! tenc (list 'c4-pre-submit tag ptag)
+      (lambda (enc op-start op-end B pos0 lm? akb)
+        (leaf-fn enc op-start op-end B pos0 lm? akb)
+        (when pfn (pfn enc op-start op-end B pos0 lm? akb)))))
+  (void))
+
+(def (c4-register-pre-submit-hook! (tenc : graph-tape-encoder) tag (leaf-fn : :procedure)) => :void
+  (concurrent-table-set! +c4-pre-submit-hooks+ tenc (cons tag leaf-fn))
+  (%c4-chain-pre-submit-hook! tenc tag leaf-fn)
+  (void))
+
 (defstruct c4-rewriter-stack
   (external-prev        ;; saved external `op-rewriter` `(tag . fn)` or `#f`
    external-pre-sub     ;; saved external `pre-submit-hook` `(tag . fn)` or `#f`
@@ -166,6 +197,7 @@
   (if prev
     (graph-tape-set-op-rewriter! tenc (car prev) (cdr prev))
     (graph-tape-clear-op-rewriter! tenc))
+  (concurrent-table-delete! +c4-pre-submit-base-hooks+ tenc)
   (if prev-ps
     (graph-tape-set-pre-submit-hook! tenc (car prev-ps) (cdr prev-ps))
     (graph-tape-clear-pre-submit-hook! tenc))
@@ -196,7 +228,9 @@
         ;; (excluding registered `c4-post-tap` hooks so SB-18 never double-invokes them).
         (when (and any-active? (not st.installed?))
           (set! st.external-prev (graph-tape-encoder-op-rewriter tenc))
-          (set! st.external-pre-sub (graph-tape-encoder-pre-submit-hook tenc))
+          (let ((ps (graph-tape-encoder-pre-submit-hook tenc)))
+            (set! st.external-pre-sub
+              (if (and (pair? ps) (pair? (car ps)) (eq? (caar ps) 'c4-pre-submit)) #f ps)))
           (let ((po (graph-tape-encoder-post-op-hook tenc)))
             (set! st.external-post-op
               (if (and (pair? po) (pair? (car po)) (eq? (caar po) 'c4-post-tap)) #f po)))
@@ -247,10 +281,13 @@
                 tenc (:- st.holographic-moe-cr holographic-moe-corouter)))
             (when (holographic-router-tap? st.holographic-tap)
               (holographic-router-tap-install!
-                tenc (:- st.holographic-tap holographic-router-tap)))
-            (let ((pt (concurrent-table-ref +c4-post-tap-hooks+ tenc #f)))
-              (when (pair? pt)
-                (%c4-chain-post-tap-hook! tenc (car pt) (cdr pt)))))))))
+                tenc (:- st.holographic-tap holographic-router-tap)))))
+        (let ((ps (concurrent-table-ref +c4-pre-submit-hooks+ tenc #f)))
+          (when (pair? ps)
+            (%c4-chain-pre-submit-hook! tenc (car ps) (cdr ps))))
+        (let ((pt (concurrent-table-ref +c4-post-tap-hooks+ tenc #f)))
+          (when (pair? pt)
+            (%c4-chain-post-tap-hook! tenc (car pt) (cdr pt)))))))
   (void))
 
 (def (c4-rewriter-stack-set-superstage! (stack : c4-rewriter-stack)

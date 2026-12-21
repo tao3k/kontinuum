@@ -13,7 +13,8 @@
         :tao3k/kontinuum/runtime/wavefront/device-program
         :tao3k/kontinuum/runtime/wavefront/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/wavefront/oopp-wave-planner current-oopp-active-tail-cap)
-        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack c4-register-post-tap-hook!)
+        (only-in :tao3k/kontinuum/runtime/wavefront/composable-rewriter-stack
+                 c4-register-post-tap-hook! c4-register-pre-submit-hook!)
         "eagle-keg3-codec.ss"
         "eagle-safetensors-loader.ss"
         "dflash-tree-builder.ss"
@@ -396,34 +397,30 @@
                  (set! e.frspec-tail-repacks (fx+ e.frspec-tail-repacks 1))))))))))
   (void))
 
-;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-19` dyadic) + streaming prefill observer.
+;; Install in-CB multi-depth residual tap capture hook (`SB-18` C4-safe, `SB-18b` C4-safe pre-submit, `SB-19` dyadic).
 (def (dflash-engine-install-tap-hook! (eng : dflash-block-engine) tenc) => :void
   (using (e eng :- dflash-block-engine)
-    (let ((prev-ps (graph-tape-encoder-pre-submit-hook tenc)))
-      (unless (and (pair? prev-ps) (eq? (car prev-ps) 'dflash-tap-rows))
-        (graph-tape-set-pre-submit-hook! tenc 'dflash-tap-rows
-          (lambda (enc op-start op-end B pos0 lm? akb)
-            (when (and (fx= op-start 0) (fx> B 0))
-              (when (and e.has-weights? (fx> e.pending-prefill-rows 0) (fx= pos0 e.pending-prefill-end-pos))
-                (let ((prows e.pending-prefill-rows))
-                  (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
-                  (%dflash-flush-stash! e)
-                  (when (dflash-engine-ground-context-rows! eng #f prows 0)
-                    (set! e.prefill-chunk-grounded? #t))))
-              (when (and e.has-weights? (fx< pos0 (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
-                (dflash-engine-rollback-ctx! eng pos0)
-                (set! e.prefill-chunk-grounded? #t))
-              (let ((rows (dflash-tap-grid-rows B e.tap-max-rows)))
-                (set! e.last-tap-rows rows)
-                ;; Clear stale compiled tap-row bounds before each wave so tape-cache hits
-                ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
-                (set! e.tap-rows-min 0)
-                (set! e.tap-rows-max 0)
-                (if (and (not lm?) (fx> B 1))
-                  (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
-                  (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))
-            (when (and (pair? prev-ps) (procedure? (cdr prev-ps)))
-              ((cdr prev-ps) enc op-start op-end B pos0 lm? akb))))))
+    (c4-register-pre-submit-hook! tenc 'dflash-tap-rows
+      (lambda (enc op-start op-end B pos0 lm? akb)
+        (when (and (fx= op-start 0) (fx> B 0))
+          (when (and e.has-weights? (fx> e.pending-prefill-rows 0) (fx= pos0 e.pending-prefill-end-pos))
+            (let ((prows e.pending-prefill-rows))
+              (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)
+              (%dflash-flush-stash! e)
+              (when (dflash-engine-ground-context-rows! eng #f prows 0)
+                (set! e.prefill-chunk-grounded? #t))))
+          (when (and e.has-weights? (fx< pos0 (fx+ e.base-pos (fx+ e.ctx-len e.pending-stash))))
+            (dflash-engine-rollback-ctx! eng pos0)
+            (set! e.prefill-chunk-grounded? #t))
+          (let ((rows (dflash-tap-grid-rows B e.tap-max-rows)))
+            (set! e.last-tap-rows rows)
+            ;; Clear stale compiled tap-row bounds before each wave so tape-cache hits
+            ;; use `e.last-tap-rows` instead of an earlier chunk's compiled row count.
+            (set! e.tap-rows-min 0)
+            (set! e.tap-rows-max 0)
+            (if (and (not lm?) (fx> B 1))
+              (begin (set! e.pending-prefill-rows rows) (set! e.pending-prefill-end-pos (fx+ pos0 B)))
+              (begin (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1)))))))
     (if (and e.real-mtap? (fx>= e.p-tap-sc 0) (fx>= e.tap-mh-f16-bid 0))
       (let* ((lops (discover-target-layer-end-ops e.prog)) (nL (vector-length lops)) (M e.fc-in-mult)
              (tids (if (and (vector? e.target-layer-ids) (fx= (vector-length e.target-layer-ids) M)) e.target-layer-ids
