@@ -506,15 +506,20 @@
       (%mix-verify-catalog WarpArgmaxEpilogue.
         (list QuantQ4_0. QuantQ6_K.) lm-profs)
       ;; Single-Read Half-Superblock `BK=128, BN=32, 4-warp` (`10,560 B` SRAM -> `3` TGs/core)
-      ;; `Q6_K` verify MMA tiles (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
-      ;; eliminates 56% redundant `ql`/`qh`/`d`/`scales` loads and 50% K-loop barriers.
+      ;; `Q6_K` & `Q4_K` verify MMA tiles (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`
+      ;; + `Q4kBk128SingleReadAndMoeDownLaw.lean` `QK-1`):
+      ;; cuts redundant superblock header loads and K-loop barriers in half.
       (apply append
         (map (lambda (ep)
                (map (lambda (prec-m)
                       (.cc (.mix prec-m QuantQ6_K. NarrowVerify8Bk128W4Schedule. ep PairedKVerifyMatrixOp.)
                         bn: 32 custom-tag: "bk128"))
                     (list Fp16HighThroughput. Fp32ZeroUlp.)))
-             (list LinearStoreEpilogue. WarpArgmaxEpilogue.))))))
+             (list LinearStoreEpilogue. WarpArgmaxEpilogue.)))
+      (map (lambda (prec-m)
+             (.cc (.mix prec-m QuantQ4_K. NarrowVerify8Bk128W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)
+               bn: 32 custom-tag: "bk128"))
+           (list Fp16HighThroughput. Fp32ZeroUlp.)))))
 
 (def +paired-k-shortlist-op-catalog+
   (list

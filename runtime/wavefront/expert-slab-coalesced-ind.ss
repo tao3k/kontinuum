@@ -17,6 +17,8 @@
 
 (export
   (struct-out expert-slab-coal-ind-state)
+  wavefront-moe-down-coalesced-supported?
+  wavefront-moe-coal-layer-ready?
   expert-slab-coal-ind-create!
   expert-slab-coal-ind-close!
   expert-slab-coal-ind-admissible?
@@ -28,6 +30,16 @@
 (def (%h-dev (bid : :fixnum)) => :fixnum (bitwise-ior +dev-buf-device+ bid))
 (def (%ceil-div (a : :fixnum) (b : :fixnum)) => :fixnum
   (if (or (fx<= a 0) (fx<= b 0)) 0 (fxquotient (fx+ a (fx- b 1)) b)))
+
+;; Pure Lean-bound K-quant MoE Down coverage & Hot-MoE Gate+Up `BK=128` admissibility
+;; (`Q4kBk128SingleReadAndMoeDownLaw.lean` `QK-3`).
+(def (wavefront-moe-down-coalesced-supported? (dt : :fixnum)) => :boolean
+  (or (fx= dt 2) (fx= dt 6) (fx= dt 8) (fx= dt 12) (fx= dt 14)))
+
+(def (wavefront-moe-coal-layer-ready?
+       (has-cold-gu? : :boolean) (has-cold-dn? : :boolean)
+       (has-legacy-hot? : :boolean) (has-pk-hot? : :boolean) (has-w4-hot? : :boolean)) => :boolean
+  (and has-cold-gu? has-cold-dn? (or has-legacy-hot? (and has-pk-hot? has-w4-hot?))))
 
 (defstruct expert-slab-coal-ind-state
   ((n-layers : :fixnum)
@@ -90,7 +102,8 @@
                (gt (if (procedure? gu-type-fn) (:- (gu-type-fn ly) :fixnum) -1))
                (dt (if (procedure? dn-type-fn) (:- (dn-type-fn ly) :fixnum) -1))
                (gn (case gt ((2) "mg_moe_gu_ind_coal_q4_0") ((12) "mg_moe_gu_ind_coal_q4_k") (else #f)))
-               (dn (case dt ((2) "mg_moe_down_ind_coal_q4_0") ((6) "mg_moe_down_ind_coal_q5_0") ((8) "mg_moe_down_ind_coal_q8_0") (else #f)))
+               (dn (case dt ((2) "mg_moe_down_ind_coal_q4_0") ((6) "mg_moe_down_ind_coal_q5_0") ((8) "mg_moe_down_ind_coal_q8_0")
+                            ((12) "mg_moe_down_ind_coal_q4_k") ((14) "mg_moe_down_ind_coal_q6_k") (else #f)))
                (hgn (if (eq? hmode 'sx)
                       (case gt ((2) "mg_moe_gu_ind_hot_sx_q4_0") ((12) "mg_moe_gu_ind_hot_sx_q4_k") (else #f))
                       (case gt ((2) "mg_moe_gu_ind_hot_amx_q4_0") ((12) "mg_moe_gu_ind_hot_amx_q4_k") (else #f))))
@@ -98,9 +111,11 @@
                       (case dt ((2) "mg_moe_down_ind_hot_sx_q4_0") ((6) "mg_moe_down_ind_hot_sx_q5_0") ((8) "mg_moe_down_ind_hot_sx_q8_0") (else #f))
                       (case dt ((2) "mg_moe_down_ind_hot_amx_q4_0") ((6) "mg_moe_down_ind_hot_amx_q5_0") ((8) "mg_moe_down_ind_hot_amx_q8_0") (else #f))))
                (pkgn (case gt ((2) "mg_moe_gu_ind_hot_pk_f32_q4_0") ((12) "mg_moe_gu_ind_hot_pk_f32_q4_k") (else #f)))
-               (pkdn (case dt ((2) "mg_moe_down_ind_hot_pk_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_f32_q8_0") (else #f)))
+               (pkdn (case dt ((2) "mg_moe_down_ind_hot_pk_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_f32_q8_0")
+                              ((12) "mg_moe_down_ind_hot_pk_f32_q4_k") ((14) "mg_moe_down_ind_hot_pk_f32_q6_k") (else #f)))
                (w4gn (case gt ((2) "mg_moe_gu_ind_hot_pk_w4_f32_q4_0") ((12) "mg_moe_gu_ind_hot_pk_w4_f32_q4_k") (else #f)))
-               (w4dn (case dt ((2) "mg_moe_down_ind_hot_pk_w4_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_w4_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_w4_f32_q8_0") (else #f)))
+               (w4dn (case dt ((2) "mg_moe_down_ind_hot_pk_w4_f32_q4_0") ((6) "mg_moe_down_ind_hot_pk_w4_f32_q5_0") ((8) "mg_moe_down_ind_hot_pk_w4_f32_q8_0")
+                              ((12) "mg_moe_down_ind_hot_pk_w4_f32_q4_k") ((14) "mg_moe_down_ind_hot_pk_w4_f32_q6_k") (else #f)))
                (pg (if (and ok? gn) (gpu-prog-resolve-pso! prog 1 gn -1 0 0 0 0) -1))
                (pd (if (and ok? dn) (gpu-prog-resolve-pso! prog 1 dn -1 0 0 0 0) -1))
                (hpg (if (and ok? hgn) (gpu-prog-resolve-pso! prog 1 hgn -1 0 0 0 0) -1))
@@ -113,9 +128,14 @@
                (fdn (case dt ((6) "mg_moe_dn_ind_pk_f32_q5_0") ((8) "mg_moe_dn_ind_pk_f32_q8_0") ((12) "mg_moe_dn_ind_pk_f32_q4_k") (else #f)))
                (fpg (if (and pf-ok? fgn) (gpu-prog-resolve-pso! prog 1 fgn -1 0 0 0 0) -1))
                (fpd (if (and pf-ok? fdn) (gpu-prog-resolve-pso! prog 1 fdn -1 0 0 0 0) -1)))
-          (if (and (fx>= pg 0) (fx>= pd 0) (fx>= hpg 0) (fx>= hpd 0))
+          (if (wavefront-moe-coal-layer-ready?
+                (fx>= pg 0) (fx>= pd 0)
+                (and (fx>= hpg 0) (fx>= hpd 0))
+                (and (fx>= pkpg 0) (fx>= pkpd 0))
+                (and (fx>= w4pg 0) (fx>= w4pd 0)))
             (begin (s32vector-set! gv l pg) (s32vector-set! dv l pd)
-                   (s32vector-set! hgv l hpg) (s32vector-set! hdv l hpd))
+                   (s32vector-set! hgv l (if (fx>= hpg 0) hpg pkpg))
+                   (s32vector-set! hdv l (if (fx>= hpd 0) hpd pkpd)))
             (set! ok? #f))
           (if (and (fx>= pkpg 0) (fx>= pkpd 0))
             (begin (s32vector-set! hpkgv l pkpg) (s32vector-set! hpkdv l pkpd))

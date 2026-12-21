@@ -56,6 +56,8 @@
   tile-solver-lmhead-q6k-spill-penalty
   tile-solver-underoccupancy-penalty
   tile-solver-lmhead-tg-overhead-penalty
+  tile-solver-paired-k-divisible?
+  tile-solver-q4k-superblock-reread-factor
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
@@ -226,6 +228,26 @@
       1.15
       1.0)))
 
+;; Pure Lean-bound exact Paired-K `K % bk == 0` divisibility guard (`QK-2`,
+;; `pairedKDivisible` in `Q4kBk128SingleReadAndMoeDownLaw.lean`):
+;; refutes silent tail truncation on `K % 64 == 0 && K % 128 != 0` (e.g., `K = 704`).
+(def (tile-solver-paired-k-divisible?
+       (is-paired-k? : :boolean) (K : :fixnum) (bk : :fixnum)) => :boolean
+  (if (not is-paired-k?)
+    #t
+    (and (fx> bk 0) (fx= (fxmodulo K bk) 0))))
+
+;; Pure Lean-bound physical `Q4_K` superblock header-reread factor (`QK-2`,
+;; `q4kSuperblockRereadBps` in `Q4kBk128SingleReadAndMoeDownLaw.lean`):
+;; `BK=64` reads 4x16B headers (`192 B/sb`) vs `BK=128` 2x16B headers (`160 B/sb`)
+;; when `K % 128 == 0` on single-weight MMA tiles (zero hardcoded machine constants).
+(def (tile-solver-q4k-superblock-reread-factor
+       (uses-matrix? : :boolean) (dtype : :symbol) (staged-w : :fixnum)
+       (bk : :fixnum) (K : :fixnum)) => :flonum
+  (if (and uses-matrix? (eq? dtype 'q4_k) (fx= staged-w 1) (fx< bk 128) (fx= (bitwise-and K 127) 0))
+    1.12
+    1.0))
+
 ;; Smooth Compute/Memory Overlap + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
 (def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
@@ -298,7 +320,8 @@
                        1.65)
                       (else 1.0)))
          ;; DRAM weight transfer time (us)
-         (w-bytes  (* w-mult pass-w nf kf bpw coal-pen spill-pen))
+         (sb-reread (tile-solver-q4k-superblock-reread-factor mma? dt d.staged-weights bk K))
+         (w-bytes   (* w-mult pass-w nf kf bpw coal-pen spill-pen sb-reread))
          (t-w      (/ (* w-bytes 1e-3) bw-gbps))
          ;; Activation L2 transfer time (us): models per-warp vs per-TG operand-A sharing
          ;; and L1/SLC broadcast caching when `B*K*4` fits in per-core L1 or shared L2.
@@ -557,7 +580,8 @@
      (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
             (b-cls (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
             (k64?  (fx= (bitwise-and K 63) 0))
-            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) k64? sxhalf? require-0ulp-body?))
+            (k128? (fx= (bitwise-and K 127) 0))
+            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) k64? k128? sxhalf? require-0ulp-body?))
             (cached
               (.call self memo-ref-or-compute +tile-engine-cache+ key
                 (lambda ()
@@ -567,8 +591,9 @@
                                   (.call self select-pareto cands
                                     (lambda (c)
                                       (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
-                                           (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
-                                               (fx= (bitwise-and K 63) 0))
+                                           (tile-solver-paired-k-divisible?
+                                             (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
+                                             K (tile-kernel-descriptor-tile-k c))
                                            (tile-descriptor-predict-us c snap b-cls N K))))))
                       (if (not best)
                         'none
@@ -631,6 +656,7 @@
     (let* ((dtype  (ggml-wire-dtype->symbol dtype-or-id))
            (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
            (k64?   (fx= (bitwise-and K 63) 0))
+           (k128?  (fx= (bitwise-and K 127) 0))
            (dlen   (length descriptors))
            (head-p (if (pair? descriptors) (tile-kernel-descriptor-pso-name (car descriptors)) ""))
            (ckey   (list catalog-id dlen head-p))
@@ -639,7 +665,7 @@
                          (tile-solver-calibration-zero-shift-factor cal)
                          (tile-solver-calibration-fp32-epilogue-factor cal)
                          (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K)
-                         k64? sxhalf? require-0ulp-body?))
+                         k64? k128? sxhalf? require-0ulp-body?))
            (cached
              (.call UnifiedTileEngine. memo-ref-or-compute +tile-engine-cache+ mkey
                (lambda ()
@@ -649,8 +675,9 @@
                                  (.call UnifiedTileEngine. select-pareto cands
                                    (lambda (c)
                                      (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
-                                          (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
-                                              (fx= (bitwise-and K 63) 0))
+                                          (tile-solver-paired-k-divisible?
+                                            (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma)
+                                            K (tile-kernel-descriptor-tile-k c))
                                           (tile-descriptor-predict-us c snap b-cls N K cal))))))
                      (if (not best)
                        'none

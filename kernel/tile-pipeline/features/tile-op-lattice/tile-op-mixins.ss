@@ -154,7 +154,13 @@
 (.def (QuantQ4_0.   self [QuantizerBase.]) dtype-sym: 'q4_0    qname: "q4_0")
 (.def (QuantQ5_0.   self [QuantizerBase.]) dtype-sym: 'q5_0    qname: "q5_0")
 (.def (QuantQ8_0.   self [QuantizerBase.]) dtype-sym: 'q8_0    qname: "q8_0")
-(.def (QuantQ4_K.   self [QuantizerBase.]) dtype-sym: 'q4_k    qname: "q4_k")
+(.def (QuantQ4_K. self [QuantizerBase.])
+  dtype-sym: 'q4_k qname: "q4_k"
+  .emit-pk-stage-w:
+    (lambda (L wptr row-expr n-expr nk-expr kp-expr wq-expr dst-expr)
+      (if (fx= (.@ self bk) 128)
+        (emit-pk-q4k-stage-bk128 L wptr row-expr n-expr nk-expr kp-expr wq-expr dst-expr)
+        (emit-pk-load-w-row "q4_k" L wptr row-expr n-expr nk-expr kp-expr wq-expr dst-expr))))
 (.def (QuantQ5_K.   self [QuantizerBase.]) dtype-sym: 'q5_k    qname: "q5_k")
 (.def (QuantQ6_K. self [QuantizerBase.])
   dtype-sym: 'q6_k qname: "q6_k"

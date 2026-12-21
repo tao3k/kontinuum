@@ -42,7 +42,7 @@
              (g4k  (solve-tile-dispatch-plan prof 'gated-linear-unit 'q4_k 4 2112 2816 #t #t))
              (g8k  (solve-tile-dispatch-plan prof 'gated-linear-unit 'q4_k 8 2112 2816 #t #t)))
         (check (tile-dispatch-plan-pso-name p4k) => "mg_qmm_zshift_q4_k_m4")
-        (check (tile-dispatch-plan-pso-name p8k) => "mg_qmm_pk_v8_f32_q4_k_w4")
+        (check (tile-dispatch-plan-pso-name p8k) => "mg_qmm_pk_v8_f32_q4_k_bk128")
         (check (tile-dispatch-plan-pso-name g4k) => "mg_glu_zshift_q4_k_m4")
         (check (tile-dispatch-plan-pso-name g8k) => "mg_glu_pk_v8_f32_q4_k")))
 

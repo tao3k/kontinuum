@@ -13,7 +13,8 @@
   %emit-moe-ind-coalesce-b
   %emit-moe-gu-ind-coal-q4-k
   %emit-moe-gu-ind-coal-q4-0
-  %emit-moe-down-ind-coal-32b)
+  %emit-moe-down-ind-coal-32b
+  %emit-moe-down-ind-coal-256b)
 
 ;; 1. Parallel 128-Thread Dual-Bucket Cold/Hot GPU Expert Coalescer (`grid=(1,1,1), block=(128,1,1)`):
 ;;    `coal_meta` layout (`u32`, `<= 1568 <= 2048 u32 = 8192 B`):
@@ -555,6 +556,34 @@
         (decl ulong addr (ref e2addr_dn eid))
         (if (== addr (ul 0)) ((return)))
         (decl ulong rb (* (call ulong (shr ff_e (int 5))) (ul ,blk-bytes)))
+        (decl ,ro wd (cast ,ro addr))
+        (decl float4 v (call ,dot4-sym wd rb r0 H (+ moe_act (* (call ulong bk0) (call ulong ff_e))) ff_e lane))
+        (if (== lane (u 0))
+          ((decl ulong ob (+ (* (call ulong bk0) (call ulong H)) (call ulong r0)))
+           (if (< (+ r0 (u 0)) H) ((set! (ref ym_part (+ ob (ul 0))) (field v x))))
+           (if (< (+ r0 (u 1)) H) ((set! (ref ym_part (+ ob (ul 1))) (field v y))))
+           (if (< (+ r0 (u 2)) H) ((set! (ref ym_part (+ ob (ul 2))) (field v z))))
+           (if (< (+ r0 (u 3)) H) ((set! (ref ym_part (+ ob (ul 3))) (field v w))))))))))
+
+;; 4b. COLD (`cnt == 1`) Zero-Spill `B=1`-Grade 256-elem Superblock Down (`Q4_K`/`Q6_K`, `QK-3`)
+(def (%emit-moe-down-ind-coal-256b L kname dot4-sym sb-bytes)
+  (let ((ro (.call L .gptr-ro 'uchar)))
+    (.call L .kernel-2d kname
+      (list (.call L .buf-arg (.call L .gptr-ro 'ulong) 'e2addr_dn 0)
+            (.call L .buf-arg (.call L .gptr-ro 'uint)  'coal_meta 1)
+            (.call L .buf-arg (.call L .gptr-ro 'float) 'moe_act 2)
+            (.call L .buf-arg (.call L .gptr-rw 'float) 'ym_part 3)
+            (.call L .const-arg 'uint 'H 4)
+            (.call L .const-arg 'uint 'ff_e 5))
+      `((decl uint r0 (+ (* ,(.call L .gid-x) (u 16)) (* sg (u 4))))
+        (if (>= r0 H) ((return)))
+        (decl uint g ,(.call L .gid-y))
+        (decl uint goff (+ (u 32) (* g (u 2))))
+        (decl uint eid (ref coal_meta goff))
+        (decl uint bk0 (ref coal_meta (+ goff (u 1))))
+        (decl ulong addr (ref e2addr_dn eid))
+        (if (== addr (ul 0)) ((return)))
+        (decl ulong rb (* (call ulong (shr ff_e (int 8))) (ul ,sb-bytes)))
         (decl ,ro wd (cast ,ro addr))
         (decl float4 v (call ,dot4-sym wd rb r0 H (+ moe_act (* (call ulong bk0) (call ulong ff_e))) ff_e lane))
         (if (== lane (u 0))
