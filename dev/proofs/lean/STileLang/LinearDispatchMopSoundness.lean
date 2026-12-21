@@ -245,4 +245,191 @@ theorem npu_bulk_pipe_fractal_invariant (fmt : WeightFmt) (N K g : Nat)
     p.strategy = .npuFractalMmad ∧ p.bm = 16 ∧ p.bn = 16 ∧ p.threadsTg = 1 ∧ p.zeroUlpSafe = true := by
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-! ### Part 2: Fused GLU CLOS-MOP Dispatch Soundness -/
+
+inductive GluStrategy where
+  | q4gpuGluM8
+  | q4gpuGluM16
+  | q4GluScalar
+  | npuFractalGlu
+  deriving DecidableEq, Repr
+
+structure GluDispatchPlan where
+  strategy    : GluStrategy
+  bm          : Nat
+  bn          : Nat
+  gx          : Nat
+  gy          : Nat
+  threadsTg   : Nat
+  zeroUlpSafe : Bool
+  deriving DecidableEq, Repr
+
+def planGluDispatch (bk : BackendKind) (fmt : WeightFmt) (Id bd : Nat) : GluDispatchPlan :=
+  match bk with
+  | .bulkPipeNpu =>
+    { strategy := .npuFractalGlu, bm := 16, bn := 16,
+      gx := cdiv Id 16, gy := cdiv bd 16, threadsTg := 1, zeroUlpSafe := true }
+  | .simtGpu =>
+    match fmt with
+    | .q4Packed =>
+      match batchRegimeOf bd with
+      | .m1to8 =>
+        { strategy := .q4gpuGluM8, bm := 8, bn := 32,
+          gx := cdiv Id 32, gy := 1, threadsTg := 256, zeroUlpSafe := true }
+      | .m9to16 =>
+        { strategy := .q4gpuGluM16, bm := 16, bn := 32,
+          gx := cdiv Id 32, gy := 1, threadsTg := 256, zeroUlpSafe := true }
+      | .prefill =>
+        { strategy := .q4gpuGluM16, bm := 16, bn := 32,
+          gx := cdiv Id 32, gy := cdiv bd 16, threadsTg := 256, zeroUlpSafe := true }
+    | .q4Raw | .bf16Native =>
+      { strategy := .q4GluScalar, bm := 1, bn := 4,
+        gx := cdiv Id 4, gy := bd, threadsTg := 128, zeroUlpSafe := true }
+
+/-- Theorem 6: Every fused GLU dispatch plan across all backends, formats, and regimes
+    satisfies complete intermediate-channel coverage (`gx * bn >= Id`), row coverage
+    (`gy * bm >= bd`), and 0-ULP safety. -/
+theorem glu_dispatch_plan_full_coverage (bk : BackendKind) (fmt : WeightFmt) (Id bd : Nat) :
+    let p := planGluDispatch bk fmt Id bd
+    p.gx * p.bn ≥ Id ∧ p.gy * p.bm ≥ bd ∧ p.zeroUlpSafe = true := by
+  dsimp only
+  cases bk with
+  | bulkPipeNpu =>
+    exact ⟨cdiv_mul_ge Id 16 (by omega), cdiv_mul_ge bd 16 (by omega), rfl⟩
+  | simtGpu =>
+    cases fmt with
+    | q4Raw => exact ⟨cdiv_mul_ge Id 4 (by omega), by simp [planGluDispatch], rfl⟩
+    | bf16Native => exact ⟨cdiv_mul_ge Id 4 (by omega), by simp [planGluDispatch], rfl⟩
+    | q4Packed =>
+      unfold planGluDispatch batchRegimeOf
+      dsimp only
+      by_cases h8 : bd ≤ 8
+      · simp only [h8, ↓reduceIte]
+        exact ⟨cdiv_mul_ge Id 32 (by omega), by simp, trivial⟩
+      · simp only [h8, ↓reduceIte]
+        by_cases h16 : bd ≤ 16
+        · simp only [h16, ↓reduceIte]
+          exact ⟨cdiv_mul_ge Id 32 (by omega), by simp, trivial⟩
+        · simp only [h16, ↓reduceIte]
+          exact ⟨cdiv_mul_ge Id 32 (by omega), cdiv_mul_ge bd 16 (by omega), trivial⟩
+
+/-! ### Part 3: Bidirectional Sliding-Window Attention CLOS-MOP Dispatch Soundness -/
+
+inductive AttnTopology where
+  | bidirSw
+  | bidirFull
+  deriving DecidableEq, Repr
+
+inductive AttnRegime where
+  | scalar
+  | amxSingle
+  | amxSplit2
+  | amxSplit4
+  deriving DecidableEq, Repr
+
+inductive AttnStrategy where
+  | bidirLegacy
+  | bidirSwScalar
+  | bidirSwAmx
+  | bidirSwAmxSplitK
+  | npuAicAivBidirSw
+  deriving DecidableEq, Repr
+
+structure AttnDispatchPlan where
+  strategy    : AttnStrategy
+  splits      : Nat
+  gx          : Nat
+  gy          : Nat
+  threadsTg   : Nat
+  redGx       : Nat
+  redGy       : Nat
+  redThreads  : Nat
+  zeroUlpSafe : Bool
+  deriving DecidableEq, Repr
+
+def planAttnDispatch (bk : BackendKind) (topo : AttnTopology) (reg : AttnRegime)
+    (nQ nKv bd : Nat) : AttnDispatchPlan :=
+  match bk with
+  | .bulkPipeNpu =>
+    let kvSafe := if nKv > 0 then nKv else nQ
+    let ntot := (nQ / kvSafe) * bd
+    { strategy := .npuAicAivBidirSw, splits := 1,
+      gx := kvSafe, gy := cdiv ntot 16, threadsTg := 1,
+      redGx := 0, redGy := 0, redThreads := 0, zeroUlpSafe := true }
+  | .simtGpu =>
+    match topo with
+    | .bidirFull =>
+      { strategy := .bidirLegacy, splits := 1,
+        gx := nQ, gy := bd, threadsTg := 256,
+        redGx := 0, redGy := 0, redThreads := 0, zeroUlpSafe := true }
+    | .bidirSw =>
+      match reg with
+      | .scalar =>
+        { strategy := .bidirSwScalar, splits := 1,
+          gx := cdiv nQ 4, gy := bd, threadsTg := 128,
+          redGx := 0, redGy := 0, redThreads := 0, zeroUlpSafe := true }
+      | .amxSingle =>
+        let ntot := (nQ / nKv) * bd
+        { strategy := .bidirSwAmx, splits := 1,
+          gx := nKv, gy := cdiv ntot 8, threadsTg := 256,
+          redGx := 0, redGy := 0, redThreads := 0, zeroUlpSafe := true }
+      | .amxSplit2 =>
+        let ntot := (nQ / nKv) * bd
+        { strategy := .bidirSwAmxSplitK, splits := 2,
+          gx := nKv * 2, gy := cdiv ntot 8, threadsTg := 256,
+          redGx := nKv, redGy := ntot, redThreads := 128, zeroUlpSafe := true }
+      | .amxSplit4 =>
+        let ntot := (nQ / nKv) * bd
+        { strategy := .bidirSwAmxSplitK, splits := 4,
+          gx := nKv * 4, gy := cdiv ntot 8, threadsTg := 256,
+          redGx := nKv, redGy := ntot, redThreads := 128, zeroUlpSafe := true }
+
+/-- Theorem 7: Every Split-K AMX bidirectional attention plan satisfies
+    `splits in {2, 4}`, exact `gx = nKv * splits`, full GQA query coverage
+    `gy * 8 >= (nQ / nKv) * bd`, and exact reduction grid `redGx * redGy = nQ * bd`
+    when `nKv > 0` divides `nQ`. -/
+theorem attn_splitk_grid_and_reduction_exact (topo : AttnTopology) (reg : AttnRegime)
+    (nQ nKv bd : Nat) (hdiv : nKv > 0 ∧ nQ % nKv = 0) :
+    let p := planAttnDispatch .simtGpu topo reg nQ nKv bd
+    p.strategy = .bidirSwAmxSplitK →
+    (p.splits = 2 ∨ p.splits = 4) ∧
+    p.gx = nKv * p.splits ∧
+    p.gy * 8 ≥ (nQ / nKv) * bd ∧
+    p.redGx * p.redGy = nQ * bd ∧
+    p.zeroUlpSafe = true := by
+  dsimp only
+  have hmul : nKv * (nQ / nKv) = nQ := by
+    have hdm := Nat.div_add_mod nQ nKv
+    omega
+  cases topo with
+  | bidirFull => intro h; simp [planAttnDispatch] at h
+  | bidirSw =>
+    cases reg with
+    | scalar => intro h; simp [planAttnDispatch] at h
+    | amxSingle => intro h; simp [planAttnDispatch] at h
+    | amxSplit2 =>
+      intro _
+      refine ⟨Or.inl rfl, rfl, cdiv_mul_ge ((nQ / nKv) * bd) 8 (by omega), ?_, rfl⟩
+      show nKv * ((nQ / nKv) * bd) = nQ * bd
+      rw [← Nat.mul_assoc, hmul]
+    | amxSplit4 =>
+      intro _
+      refine ⟨Or.inr rfl, rfl, cdiv_mul_ge ((nQ / nKv) * bd) 8 (by omega), ?_, rfl⟩
+      show nKv * ((nQ / nKv) * bd) = nQ * bd
+      rw [← Nat.mul_assoc, hmul]
+
+/-- Theorem 8: Every NPU Bulk-Pipe attention dispatch uses 1 AIC : 2 AIV disaggregated
+    16-row fractal coverage with `threadsTg = 1` and `zeroUlpSafe = true`. -/
+theorem attn_npu_aic_aiv_invariant (topo : AttnTopology) (reg : AttnRegime)
+    (nQ nKv bd : Nat) (hkv : nKv > 0) :
+    let p := planAttnDispatch .bulkPipeNpu topo reg nQ nKv bd
+    p.strategy = .npuAicAivBidirSw ∧
+    p.gx = nKv ∧
+    p.gy * 16 ≥ (nQ / nKv) * bd ∧
+    p.threadsTg = 1 ∧
+    p.zeroUlpSafe = true := by
+  dsimp only [planAttnDispatch]
+  simp only [hkv, ↓reduceIte]
+  exact ⟨trivial, trivial, cdiv_mul_ge ((nQ / nKv) * bd) 16 (by omega), trivial, trivial⟩
+
 end Kontinuum.STileLang.LinearDispatchMop

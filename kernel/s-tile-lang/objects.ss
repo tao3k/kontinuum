@@ -105,7 +105,15 @@
                 regimes: (.o base:           TileBatchRegimeBase.
                              small-m8:       BatchSmallM8Regime.
                              medium-m16:     BatchMediumM16Regime.
-                             prefill:        BatchPrefillRegime.))
+                             prefill:        BatchPrefillRegime.)
+                attn-topologies: (.o base:      TileAttnTopologyBase.
+                                     bidir-sw:  BidirSwAttnTopology.
+                                     bidir-full: BidirFullAttnTopology.)
+                attn-regimes:    (.o base:      TileAttnRegimeBase.
+                                     scalar:    AttnScalarRegime.
+                                     amx:       AttnAmxSingleRegime.
+                                     amx-sk2:   AttnAmxSplit2Regime.
+                                     amx-sk4:   AttnAmxSplit4Regime.))
   schedules:(.o base:        NpuScheduleBase.
                 db1:         SingleBuffer1Mixin.
                 db2:         DoubleBuffer2Mixin.
@@ -163,6 +171,9 @@
   .algebraic-admissible?:    algebraic-rewrite-admissible?
   .plan-layout-transition:   resolve-layout-transition/cached
   .rewrite-algebraic-op:     resolve-algebraic-rewrite/cached
+  .plan-linear:              resolve-linear-dispatch-plan/cached
+  .plan-glu:                 resolve-glu-dispatch-plan/cached
+  .plan-attn:                resolve-attn-dispatch-plan/cached
   .compile-super-wave-layer: compile-super-wave-layer
   .benchmark-layer:          benchmark-layer-vs-baseline
   .audit-npu-cst:

@@ -10,11 +10,25 @@
                  u32s->u8v-le f32->u8v-le u8-put-u32-le! pack-gpu-dispatch-256b!)
         (only-in :tao3k/kontinuum/kernel/s-tile-lang/objects
                  MetalTileLowering. Q4_0PackedWeightFormat. Q4_0RawWeightFormat. Bf16NativeWeightFormat.
-                 resolve-tile-batch-regime resolve-linear-dispatch-plan/cached
+                 BidirSwAttnTopology. BidirFullAttnTopology.
+                 resolve-tile-batch-regime resolve-tile-attn-regime
+                 resolve-linear-dispatch-plan/cached
+                 resolve-glu-dispatch-plan/cached
+                 resolve-attn-dispatch-plan/cached
                  tile-linear-dispatch-plan
                  tile-linear-dispatch-plan-strategy tile-linear-dispatch-plan-split-k
                  tile-linear-dispatch-plan-gx tile-linear-dispatch-plan-gy
-                 tile-linear-dispatch-plan-threads-tg)
+                 tile-linear-dispatch-plan-threads-tg
+                 tile-glu-dispatch-plan
+                 tile-glu-dispatch-plan-strategy
+                 tile-glu-dispatch-plan-gx tile-glu-dispatch-plan-gy
+                 tile-glu-dispatch-plan-threads-tg
+                 tile-attn-dispatch-plan
+                 tile-attn-dispatch-plan-strategy tile-attn-dispatch-plan-splits
+                 tile-attn-dispatch-plan-gx tile-attn-dispatch-plan-gy
+                 tile-attn-dispatch-plan-threads-tg
+                 tile-attn-dispatch-plan-red-gx tile-attn-dispatch-plan-red-gy
+                 tile-attn-dispatch-plan-red-threads-tg)
         :tao3k/kontinuum/runtime/wavefront/device-program
         "eagle-keg3-codec.ss"
         "dflash-tree-builder.ss"
@@ -268,45 +282,57 @@
                                 (5 ,(u32s->u8v-le (list qdim))) (6 ,(u32s->u8v-le (list bd))) (7 ,(f32->u8v-le e.eps))))
                     (set! ci (fx+ ci 1)))))
               (set! ctx-offs (cons (fx+ (fx* ci +dev-disp-bytes+) 188) ctx-offs))
-              (if e.real-mtap?
-                (cond
-                  ((and has-sk? (fx> reg 0))
-                   (let* ((nsp (if (fx>= reg 2) 4 2)) (ntot (fx* (fxquotient e.n-q e.n-kv) bd)))
-                     (%pack2d! tape ci e.p-bidir-sw-amx-sk (fx* e.n-kv nsp) (%cdiv ntot 8) 256
+              ;; Bidirectional Attention via S-Tile-Lang CLOS-MOP `(Backend x AttnTopology x AttnRegime)`
+              (let* ((amx-ok? (and (fx>= e.p-bidir-sw-amx 0)
+                                   (or (fx= e.hd 128) (fx= e.hd 256))
+                                   (fx> e.n-kv 0)
+                                   (fx= (fxmodulo e.n-q e.n-kv) 0)
+                                   (fx<= bd 16)))
+                     (topo    (if e.real-mtap? BidirSwAttnTopology. BidirFullAttnTopology.))
+                     (areg    (resolve-tile-attn-regime amx-ok? has-sk? reg))
+                     (aplan   (resolve-attn-dispatch-plan/cached
+                                MetalTileLowering. topo areg e.n-q e.n-kv bd)))
+                (using (ap aplan :- tile-attn-dispatch-plan)
+                  (case ap.strategy
+                    ((bidir-sw-amx-splitk)
+                     (%pack2d! tape ci e.p-bidir-sw-amx-sk ap.gx ap.gy ap.threads-tg
                                `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.split-o-bid)) (4 ,(%h-dev e.split-ml-bid)))
                                `((5 ,(u32s->u8v-le (list e.n-q))) (6 ,(u32s->u8v-le (list e.n-kv))) (7 ,(u32s->u8v-le (list e.hd)))
                                  (8 ,(u32s->u8v-le (list e.ctx-len))) (9 ,(u32s->u8v-le (list bd))) (10 ,(u32s->u8v-le (list lb.win-len)))
-                                 (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list nsp)))))
+                                 (11 ,(f32->u8v-le e.rope-theta)) (12 ,(u32s->u8v-le (list ap.splits)))))
                      (set! ci (fx+ ci 1))
-                     (%pack2d! tape ci e.p-bidir-sw-sk-red e.n-kv ntot 128
+                     (%pack2d! tape ci e.p-bidir-sw-sk-red ap.red-gx ap.red-gy ap.red-threads-tg
                                `((0 ,(%h-dev e.split-o-bid)) (1 ,(%h-dev e.split-ml-bid)) (2 ,(%h-dev e.blk-attn-bid)))
-                               `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list nsp)))))))
-                  ((and (fx>= e.p-bidir-sw-amx 0) (or (fx= e.hd 128) (fx= e.hd 256)) (fx> e.n-kv 0) (fx= (fxmodulo e.n-q e.n-kv) 0) (fx<= bd 16))
-                   (%pack2d! tape ci e.p-bidir-sw-amx e.n-kv (%cdiv (fx* (fxquotient e.n-q e.n-kv) bd) 8) 256
-                             `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
-                             `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                               (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
-                  (else
-                   (%pack2d! tape ci e.p-bidir-sw (%cdiv e.n-q 4) bd 128
-                             `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
-                             `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                               (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta))))))
-                (%pack2d! tape ci e.p-bidir e.n-q bd 256
-                          `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,(%h-dev e.blk-attn-bid)))
-                          `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
-                            (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta)))))
+                               `((3 ,(u32s->u8v-le (list e.n-q))) (4 ,(u32s->u8v-le (list e.n-kv))) (5 ,(u32s->u8v-le (list bd))) (6 ,(u32s->u8v-le (list ap.splits))))))
+                    ((bidir-sw-amx)
+                     (%pack2d! tape ci e.p-bidir-sw-amx ap.gx ap.gy ap.threads-tg
+                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
+                    ((bidir-sw-scalar)
+                     (%pack2d! tape ci e.p-bidir-sw ap.gx ap.gy ap.threads-tg
+                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev lb.ctx-k)) (2 ,(%h-dev lb.ctx-v)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(u32s->u8v-le (list lb.win-len))) (10 ,(f32->u8v-le e.rope-theta)))))
+                    (else
+                     (%pack2d! tape ci e.p-bidir ap.gx ap.gy ap.threads-tg
+                               `((0 ,(%h-dev e.blk-qkv-bid)) (1 ,(%h-dev e.ctx-k-bid)) (2 ,(%h-dev e.ctx-v-bid)) (3 ,(%h-dev e.blk-attn-bid)))
+                               `((4 ,(u32s->u8v-le (list e.n-q))) (5 ,(u32s->u8v-le (list e.n-kv))) (6 ,(u32s->u8v-le (list e.hd)))
+                                 (7 ,(u32s->u8v-le (list e.ctx-len))) (8 ,(u32s->u8v-le (list bd))) (9 ,(f32->u8v-le e.rope-theta))))))))
               (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-o e.blk-attn-bid e.blk-proj-bid H qdim bd 0 use-q4?))
               (%pack2d! tape ci e.p-norm bd 1 256
                         `((0 ,(%h-dev e.blk-proj-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev lb.wn-ffn)) (3 ,(%h-dev e.blk-norm-bid)))
                         `((4 ,(u32s->u8v-le (list H))) (5 ,(u32s->u8v-le (list bd))) (6 ,(f32->u8v-le e.eps)) (7 ,(u32s->u8v-le '(1)))))
               (set! ci (fx+ ci 1))
-              (if (and use-q4? (fx>= p-qg 0))
-                (%pack2d! tape ci p-qg (%cdiv e.I-d 32) 1 256
-                          `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                          `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind)))))
-                (%pack2d! tape ci e.p-glu (%cdiv e.I-d 4) bd 128
-                          `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
-                          `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))
+              ;; Fused GLU via S-Tile-Lang CLOS-MOP `(Backend x WeightFormat x BatchRegime)`
+              (let* ((gwfmt (if (and use-q4? (fx>= p-qg 0)) Q4_0PackedWeightFormat. Q4_0RawWeightFormat.))
+                     (gplan (resolve-glu-dispatch-plan/cached
+                              MetalTileLowering. gwfmt (resolve-tile-batch-regime bd) e.I-d bd)))
+                (using (gp gplan :- tile-glu-dispatch-plan)
+                  (let ((p-exec (if (eq? gp.strategy 'q4-glu-scalar) e.p-glu p-qg)))
+                    (%pack2d! tape ci p-exec gp.gx gp.gy gp.threads-tg
+                              `((0 ,(%h-dev lb.w-gate)) (1 ,(%h-dev lb.w-up)) (2 ,(%h-dev e.blk-norm-bid)) (3 ,(%h-dev e.blk-ffn-bid)))
+                              `((4 ,(u32s->u8v-le (list e.I-d))) (5 ,(u32s->u8v-le (list H))) (6 ,(u32s->u8v-le (list bd))) (7 ,(u32s->u8v-le (list e.act-kind))))))))
               (set! ci (%emit-dflash-lin! e tape (fx+ ci 1) lb.w-down e.blk-ffn-bid e.blk-h-bid H e.I-d bd 1 use-q4?))))
           (%pack2d! tape ci e.p-norm bd 1 256
                     `((0 ,(%h-dev e.blk-h-bid)) (1 ,(%h-dev e.blk-h-bid)) (2 ,(%h-dev e.wn-out-bid)) (3 ,(%h-dev e.blk-norm-bid)))

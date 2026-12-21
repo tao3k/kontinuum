@@ -32,14 +32,34 @@
   BatchMediumM16Regime.
   BatchPrefillRegime.
   resolve-tile-batch-regime
-  ;; Typed Dispatch Plan Record & Pure Split-K Geometry Law
+  ;; Attention Topology & Split-Regime Prototypes
+  TileAttnTopologyBase.
+  BidirSwAttnTopology.
+  BidirFullAttnTopology.
+  TileAttnRegimeBase.
+  AttnScalarRegime.
+  AttnAmxSingleRegime.
+  AttnAmxSplit2Regime.
+  AttnAmxSplit4Regime.
+  resolve-tile-attn-regime
+  ;; Typed Dispatch Plan Records & Pure Split-K Geometry Law
   (struct-out tile-linear-dispatch-plan)
+  (struct-out tile-glu-dispatch-plan)
+  (struct-out tile-attn-dispatch-plan)
   stile-splitk-linear-splits
-  ;; Open Multi-Dispatch CLOS-MOP Generic + Generation-Checked Fast Cache
+  ;; Open Multi-Dispatch CLOS-MOP Generics + Generation-Checked Fast Caches
   resolve-linear-dispatch-planner
   resolve-linear-dispatch-planner$clos-generic
   plan-linear-dispatch
-  resolve-linear-dispatch-plan/cached)
+  resolve-linear-dispatch-plan/cached
+  resolve-glu-dispatch-planner
+  resolve-glu-dispatch-planner$clos-generic
+  plan-glu-dispatch
+  resolve-glu-dispatch-plan/cached
+  resolve-attn-dispatch-planner
+  resolve-attn-dispatch-planner$clos-generic
+  plan-attn-dispatch
+  resolve-attn-dispatch-plan/cached)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -277,3 +297,255 @@
   (:- ((clos-gen-cache-call-fast! +linear-dispatch-cache+ backend wfmt regime)
        N K g splitk-ready? scratch-bytes)
       tile-linear-dispatch-plan))
+
+;; ---------------------------------------------------------------------------
+;; 5. Multi-Backend CLOS-MOP Fused GLU Dispatch (`Backend x WeightFormat x BatchRegime`)
+;; ---------------------------------------------------------------------------
+
+(defstruct tile-glu-dispatch-plan
+  ((backend-sym    : :symbol)
+   (format-sym     : :symbol)
+   (regime-sym     : :symbol)
+   (strategy       : :symbol)
+   (kernel-sym     : :symbol)
+   (bm             : :fixnum)
+   (bn             : :fixnum)
+   (gx             : :fixnum)
+   (gy             : :fixnum)
+   (threads-tg     : :fixnum)
+   (zero-ulp-safe? : :boolean))
+  transparent: #t final: #t)
+
+(.defgeneric resolve-glu-dispatch-planner (backend wfmt regime))
+
+(without-observation
+  (lambda ()
+    ;; Fallback for SIMT raw Q4_0 / un-packed GLU across any batch regime
+    (.defmethod (resolve-glu-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                              (wfmt    (prototype TileWeightFormatBase.))
+                                              (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (I-d bd)
+          (make-tile-glu-dispatch-plan
+            bsym fsym rsym 'q4-glu-scalar 'mg_dflash_q4_glu_b
+            1 4 (%cdiv I-d 4) bd 128 #t))))
+
+    ;; SIMT packed Q4_0_GPU fused GLU for small batch (`bd in 1..8`, `BM = 8`)
+    (.defmethod (resolve-glu-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                              (wfmt    (prototype Q4_0PackedWeightFormat.))
+                                              (regime  (prototype BatchSmallM8Regime.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (I-d bd)
+          (make-tile-glu-dispatch-plan
+            bsym fsym rsym 'q4gpu-glu-m8 'mg_qmm_q4gpu_glu_m8
+            8 32 (%cdiv I-d 32) 1 256 #t))))
+
+    ;; SIMT packed Q4_0_GPU fused GLU for medium batch (`bd in 9..16`, `BM = 16`)
+    (.defmethod (resolve-glu-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                              (wfmt    (prototype Q4_0PackedWeightFormat.))
+                                              (regime  (prototype BatchMediumM16Regime.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (I-d bd)
+          (make-tile-glu-dispatch-plan
+            bsym fsym rsym 'q4gpu-glu-m16 'mg_qmm_q4gpu_glu_m16
+            16 32 (%cdiv I-d 32) 1 256 #t))))
+
+    ;; SIMT packed Q4_0_GPU fused GLU for prefill chunks (`bd >= 17`, `BM = 16`)
+    (.defmethod (resolve-glu-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                              (wfmt    (prototype Q4_0PackedWeightFormat.))
+                                              (regime  (prototype BatchPrefillRegime.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (I-d bd)
+          (make-tile-glu-dispatch-plan
+            bsym fsym rsym 'q4gpu-glu-m16 'mg_qmm_q4gpu_glu_m16
+            16 32 (%cdiv I-d 32) (%cdiv bd 16) 256 #t))))
+
+    ;; Bulk-Pipe NPU (Ascend DaVinci 910B/910C): Cube-Vector fused 16x16x16 GLU
+    (.defmethod (resolve-glu-dispatch-planner (backend (prototype BulkPipeTileLoweringBase.))
+                                              (wfmt    (prototype TileWeightFormatBase.))
+                                              (regime  (prototype TileBatchRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym))
+            (fsym (.@ wfmt format-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (I-d bd)
+          (make-tile-glu-dispatch-plan
+            bsym fsym rsym 'npu-fractal-glu 'kont_ascend_fused_glu_16x16x16
+            16 16 (%cdiv I-d 16) (%cdiv bd 16) 1 #t))))))
+
+(def +glu-dispatch-cache+
+  (clos-gen-cache-create
+    'resolve-glu-dispatch-planner
+    (lambda (_gf _gen)
+      (lambda (backend wfmt regime)
+        (resolve-glu-dispatch-planner backend wfmt regime)))))
+
+(def (plan-glu-dispatch backend wfmt regime I-d bd) => tile-glu-dispatch-plan
+  (:- ((resolve-glu-dispatch-planner backend wfmt regime) I-d bd)
+      tile-glu-dispatch-plan))
+
+(def (resolve-glu-dispatch-plan/cached backend wfmt regime I-d bd) => tile-glu-dispatch-plan
+  (:- ((clos-gen-cache-call-fast! +glu-dispatch-cache+ backend wfmt regime) I-d bd)
+      tile-glu-dispatch-plan))
+
+;; ---------------------------------------------------------------------------
+;; 6. Multi-Backend CLOS-MOP Bidirectional Attention Dispatch
+;;    (`Backend x TileAttnTopologyBase. x TileAttnRegimeBase.`)
+;; ---------------------------------------------------------------------------
+
+(.def (TileAttnTopologyBase. self [])
+  topology-id:     'generic-attn
+  sliding-window?: #f)
+
+(.def (BidirSwAttnTopology. self [TileAttnTopologyBase.])
+  topology-id:     'bidir-sliding-window
+  sliding-window?: #t)
+
+(.def (BidirFullAttnTopology. self [TileAttnTopologyBase.])
+  topology-id:     'bidir-full-legacy
+  sliding-window?: #f)
+
+(.def (TileAttnRegimeBase. self [])
+  regime-id: 'attn-generic
+  splits:    1)
+
+(.def (AttnScalarRegime. self [TileAttnRegimeBase.])
+  regime-id: 'attn-scalar
+  splits:    1)
+
+(.def (AttnAmxSingleRegime. self [TileAttnRegimeBase.])
+  regime-id: 'attn-amx-single
+  splits:    1)
+
+(.def (AttnAmxSplit2Regime. self [TileAttnRegimeBase.])
+  regime-id: 'attn-amx-split2
+  splits:    2)
+
+(.def (AttnAmxSplit4Regime. self [TileAttnRegimeBase.])
+  regime-id: 'attn-amx-split4
+  splits:    4)
+
+(def (resolve-tile-attn-regime (amx-ok? : :boolean) (has-sk? : :boolean) (reg : :fixnum))
+  (cond
+    ((and has-sk? (fx>= reg 2)) AttnAmxSplit4Regime.)
+    ((and has-sk? (fx= reg 1))  AttnAmxSplit2Regime.)
+    (amx-ok?                    AttnAmxSingleRegime.)
+    (else                       AttnScalarRegime.)))
+
+(defstruct tile-attn-dispatch-plan
+  ((backend-sym    : :symbol)
+   (topology-sym   : :symbol)
+   (regime-sym     : :symbol)
+   (strategy       : :symbol)
+   (kernel-sym     : :symbol)
+   (reduce-sym     : :symbol)
+   (splits         : :fixnum)
+   (gx             : :fixnum)
+   (gy             : :fixnum)
+   (threads-tg     : :fixnum)
+   (red-gx         : :fixnum)
+   (red-gy         : :fixnum)
+   (red-threads-tg : :fixnum)
+   (zero-ulp-safe? : :boolean))
+  transparent: #t final: #t)
+
+(.defgeneric resolve-attn-dispatch-planner (backend topo regime))
+
+(def (%simt-attn-sk-plan backend topo regime (nsp : :fixnum) (n-q : :fixnum) (n-kv : :fixnum) (bd : :fixnum))
+  => tile-attn-dispatch-plan
+  (let* ((ntot (fx* (fxquotient n-q n-kv) bd))
+         (bsym (.@ backend backend-sym))
+         (tsym (.@ topo topology-id))
+         (rsym (.@ regime regime-id)))
+    (make-tile-attn-dispatch-plan
+      bsym tsym rsym 'bidir-sw-amx-splitk 'mg_dflash_bidir_sw_amx_sk 'mg_dflash_bidir_sw_sk_red
+      nsp (fx* n-kv nsp) (%cdiv ntot 8) 256 n-kv ntot 128 #t)))
+
+(without-observation
+  (lambda ()
+    ;; Legacy full bidirectional attention (no sliding-window multi-tap)
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                               (topo    (prototype BidirFullAttnTopology.))
+                                               (regime  (prototype TileAttnRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym))
+            (tsym (.@ topo topology-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (n-q n-kv bd)
+          (make-tile-attn-dispatch-plan
+            bsym tsym rsym 'bidir-legacy 'mg_dflash_bidir_attn 'none
+            1 n-q bd 256 0 0 0 #t))))
+
+    ;; SIMT scalar sliding-window bidirectional attention fallback
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                               (topo    (prototype BidirSwAttnTopology.))
+                                               (regime  (prototype AttnScalarRegime.)))
+      (let ((bsym (.@ backend backend-sym))
+            (tsym (.@ topo topology-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (n-q n-kv bd)
+          (make-tile-attn-dispatch-plan
+            bsym tsym rsym 'bidir-sw-scalar 'mg_dflash_bidir_sw_attn 'none
+            1 (%cdiv n-q 4) bd 128 0 0 0 #t))))
+
+    ;; SIMT AMX single-split sliding-window bidirectional attention
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                               (topo    (prototype BidirSwAttnTopology.))
+                                               (regime  (prototype AttnAmxSingleRegime.)))
+      (let ((bsym (.@ backend backend-sym))
+            (tsym (.@ topo topology-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (n-q n-kv bd)
+          (let ((ntot (fx* (fxquotient n-q n-kv) bd)))
+            (make-tile-attn-dispatch-plan
+              bsym tsym rsym 'bidir-sw-amx 'mg_dflash_bidir_sw_amx 'none
+              1 n-kv (%cdiv ntot 8) 256 0 0 0 #t)))))
+
+    ;; SIMT AMX Split-K (2 splits) sliding-window bidirectional attention
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                               (topo    (prototype BidirSwAttnTopology.))
+                                               (regime  (prototype AttnAmxSplit2Regime.)))
+      (lambda (n-q n-kv bd)
+        (%simt-attn-sk-plan backend topo regime 2 n-q n-kv bd)))
+
+    ;; SIMT AMX Split-K (4 splits) sliding-window bidirectional attention
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype SimtTileLoweringBase.))
+                                               (topo    (prototype BidirSwAttnTopology.))
+                                               (regime  (prototype AttnAmxSplit4Regime.)))
+      (lambda (n-q n-kv bd)
+        (%simt-attn-sk-plan backend topo regime 4 n-q n-kv bd)))
+
+    ;; Bulk-Pipe NPU (Ascend DaVinci 910B/910C): 1 AIC : 2 AIV disaggregated sliding-window attention
+    (.defmethod (resolve-attn-dispatch-planner (backend (prototype BulkPipeTileLoweringBase.))
+                                               (topo    (prototype TileAttnTopologyBase.))
+                                               (regime  (prototype TileAttnRegimeBase.)))
+      (let ((bsym (.@ backend backend-sym))
+            (tsym (.@ topo topology-id))
+            (rsym (.@ regime regime-id)))
+        (lambda (n-q n-kv bd)
+          (let* ((kv-safe (if (fx> n-kv 0) n-kv n-q))
+                 (ntot    (fx* (fxquotient n-q kv-safe) bd)))
+            (make-tile-attn-dispatch-plan
+              bsym tsym rsym 'npu-aic-aiv-bidir-sw 'kont_ascend_bidir_sw_cube_vec 'none
+              1 kv-safe (%cdiv ntot 16) 1 0 0 0 #t)))))))
+
+(def +attn-dispatch-cache+
+  (clos-gen-cache-create
+    'resolve-attn-dispatch-planner
+    (lambda (_gf _gen)
+      (lambda (backend topo regime)
+        (resolve-attn-dispatch-planner backend topo regime)))))
+
+(def (plan-attn-dispatch backend topo regime n-q n-kv bd) => tile-attn-dispatch-plan
+  (:- ((resolve-attn-dispatch-planner backend topo regime) n-q n-kv bd)
+      tile-attn-dispatch-plan))
+
+(def (resolve-attn-dispatch-plan/cached backend topo regime n-q n-kv bd) => tile-attn-dispatch-plan
+  (:- ((clos-gen-cache-call-fast! +attn-dispatch-cache+ backend topo regime) n-q n-kv bd)
+      tile-attn-dispatch-plan))
