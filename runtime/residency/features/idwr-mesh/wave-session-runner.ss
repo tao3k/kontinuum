@@ -51,14 +51,11 @@
         (only-in "./turn-stability-stepper.ss"
                  build-turn-stability-dispatch
                  full-rt-step-decode-wave-stability!)
-        (only-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/streaming-ast-drafter
-                 create-streaming-ast-drafter
-                 streaming-ast-drafter-observe-token!)
         "./dflash-session-lifecycle.ss"
         (only-in :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
                  tok-decode-piece-into-u8!)
         (only-in :tao3k/kontinuum/models/mtl-graph/dsl
-                 model-session-encode-text model-session-eos-ids
+                 model-session-encode-text model-session-decode-tokens->string model-session-eos-ids
                  model-session-mtp-draft-fn model-session-mtp-advance! model-session-mtp-prefill-chunk! model-session-mtp-sync-b1-pre!)
         (only-in :tao3k/kontinuum/runtime/wavefront/device-program
                  gpu-prog-pos gpu-prog-max-seq gpu-prog-set-pos! gpu-prog-has-recurrent?)
@@ -510,12 +507,14 @@
                  (sync! (.@ jl dflash-sync-prefill-context!))
                  (rb!   (.@ jl dflash-rollback-ctx!))
                  (att!  (.@ jl pb-attach-dflash!))
+                 (agrm! (.@ jl pb-attach-grammar!))
                  (sgov! (.@ jl dflash-set-governor!))
                  (egov  ((.@ jl pb-entropy-gov) ws))
                  (acc   (make-s32vector 64 0)))
-             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn (warm-continue? #f))
+             (lambda (cur-tok max-n on-tok! flush-wave! stop?-fn (warm-continue? #f) (on-extra-tok!-opt #f))
                (sgov! df egov)
                (att! ws df)
+               (agrm! ws #f #f #f)
                ;; Sync DFlash to the freshly prefilled forced-key prefix before speculative open-span waves!
                (let ((p0 (:- (gpu-prog-pos prog) :fixnum)))
                  (rb! df p0)
@@ -537,8 +536,11 @@
                            (fx+ wvs 1))
                          (begin
                            (let feed ((i 0))
-                             (when (and (fx< i n-acc) (not (stop?-fn)))
-                               (on-tok! (s32vector-ref acc i))
+                             (when (fx< i n-acc)
+                               (if (stop?-fn)
+                                 (when (procedure? on-extra-tok!-opt)
+                                   (on-extra-tok!-opt (s32vector-ref acc i)))
+                                 (on-tok! (s32vector-ref acc i)))
                                (feed (fx+ i 1))))
                            (flush-wave!)
                            (if (stop?-fn)
@@ -616,7 +618,21 @@
          (bf-rec-tel!        (.@ bf record-telemetry!))
          (bslv  (%full-rt-ensure-bpat-solver! prog))
          (uma-geom (and bslv (%full-rt-capture-host-uma-geom)))
-         (ast-d (create-streaming-ast-drafter))
+         (sir   (.@ FullRtWorkerFeatures. structured-ir-core))
+         (ast-d ((.@ sir create-streaming-ast-drafter)))
+         (ast-obs! (.@ sir streaming-ast-observe-token!))
+         (kv-obs!  (.@ sir kv-observe-turn!))
+         (kv-snap  (and rt-opt (pair? hist-ids) ((.@ sir kv-lookup-for-prompt) hist-ids)))
+         (ans-out  (open-output-string))
+         (ans-chars 0)
+         (finish-kv-observe!
+           (lambda ()
+             (when (and rt-opt (pair? hist-ids) (not (broken-fn)) (fx>= ans-chars 8))
+               (let-values (((ok? pkey _snap) (kv-obs! hist-ids (get-output-string ans-out) #f)))
+                 (when ok?
+                   (let ((ep (current-error-port)))
+                     (display (string-append "[kv-synth] synthesized soft-shadow POO grammar key=" (if (string? pkey) pkey "?") "\n") ep)
+                     (force-output ep)))))))
          (_reg-pe0 (when cgov (%ensure-causal-policy-envelope-registered!)))
          (tok-piece-fn (and cgov (%make-rt-tok-piece-str-fn rt-opt)))
          (pc-bans   (if tg-opt ((.@ (.@ FullRtWorkerFeatures. think-oopp) post-close-ban-toks) tg-opt) '()))
@@ -666,6 +682,18 @@
     ((.@ jl pb-set-eos-exclude-toks!) ws eos-ids)
     ((.@ jl pb-set-in-think-eos-redirect!) ws (if in-think? close-think-tok -1))
     ((.@ jl pb-attach-streaming-ast!) ws ast-d)
+    ;; `SG-5`: Attach ROI-synthesized KV-cache POO grammar strictly in `0-ULP`
+    ;; soft-shadow mode (`hard-r1? = #f`) when this KV prefix has repeated JSON shape.
+    (if kv-snap
+      (let ((bpe ((.@ sir make-bpe-codec)
+                  (lambda (s) (model-session-encode-text rt-opt s))
+                  (lambda (ts) (model-session-decode-tokens->string rt-opt ts)))))
+        (let-values (((g-if g-raw) ((.@ sir make-lr-oracle) kv-snap bpe)))
+          ((.@ jl pb-attach-grammar!) ws g-if #f g-raw)
+          (let ((ep (current-error-port)))
+            (display "[kv-synth] attached soft-shadow POO grammar (hard-r1=#f, 0-ULP)\n" ep)
+            (force-output ep))))
+      ((.@ jl pb-attach-grammar!) ws #f #f #f))
     (beg! ws)
     ;; `PO-1`: If `full-rt-rpc.ss` already dispatched GPU-prefill-overlapped `WSDeque`
     ;; corpus seeding for this exact `hist-ids` signature, skip redundant re-seeding
@@ -700,6 +728,7 @@
             (when cgov (worker-set-live-causal-stats! ((.@ cac stats) cgov)))
             (when (and bslv (fx> waves 0))
               (worker-set-live-bpat-stats! ((.@ bf stats) bslv)))
+            (finish-kv-observe!)
             (log-decode-timing! emitted waves)
             (vector emitted waves d-prop d-acc (flmax 0.01 (fl- (%now-ms) t0))))
           (let ((rem (fxmax 1 (fxmin 32 (fx- max-tokens emitted)))))
@@ -809,6 +838,7 @@
                                 (fls! ws)
                                 (when ((.@ jl trace-jit?) tjb-opt)
                                   ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (finish-kv-observe!)
                                 (log-decode-timing! em (fx+ waves 1))
                                 (vector em (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0)))))
@@ -851,6 +881,7 @@
                                 (fls! ws)
                                 (when ((.@ jl trace-jit?) tjb-opt)
                                   ((.@ jl trace-jit-flush-tail!) tjb-opt))
+                                (finish-kv-observe!)
                                 (log-decode-timing! em (fx+ waves 1))
                                 (vector em (fx+ waves 1) next-dp next-da
                                         (flmax 0.01 (fl- (%now-ms) t0)))))
@@ -863,7 +894,10 @@
                                                   (tok-piece-fn (tok-piece-fn tk))
                                                   (else ""))))
                                 (when (and (not in-think?) (fx> (string-length pc) 0))
-                                  (streaming-ast-drafter-observe-token! ast-d tk pc))
+                                  (ast-obs! ast-d tk pc)
+                                  (when (fx< ans-chars 4096)
+                                    (display pc ans-out)
+                                    (set! ans-chars (fx+ ans-chars (string-length pc)))))
                                 (when (and (not in-think?)
                                            (or (fx< close-think-tok 0) (not (fx= tk close-think-tok))))
                                   (set! ans-emitted (fx+ ans-emitted 1))

@@ -77,6 +77,7 @@
         "features/structural-grammar/grammar-compiler-frontend"
         "features/structural-grammar/streaming-ast-drafter"
         "features/structural-grammar/core-ir"
+        "features/structural-grammar/core-interface"
         "features/structural-grammar/grammar-frontends"
         "features/structural-grammar/thought-graph-ast"
         "features/structural-grammar/thought-graph-fold"

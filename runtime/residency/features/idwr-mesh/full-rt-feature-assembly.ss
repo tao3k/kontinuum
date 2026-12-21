@@ -28,6 +28,8 @@
                    (Feature ThinkOoppFeature))
         (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/interface
                    (Feature JacobiLookaheadFeature))
+        (rename-in :tao3k/kontinuum/runtime/epistemic-collapse/features/structural-grammar/core-interface
+                   (Feature StructuredIrCoreFeature))
         (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/wavefront-bridge/interface
                    (Feature DynamicalStabilityFeature))
         (rename-in :tao3k/kontinuum/reasoning/causal-stability/features/cjk-stability/interface
@@ -55,6 +57,7 @@
      (silence-warm           SilenceWarmFeature          #t)
      (think-oopp             ThinkOoppFeature            #t)
      (jacobi-lookahead       JacobiLookaheadFeature      #t)
+     (structured-ir-core     StructuredIrCoreFeature     #t)
      (dynamical-stability    DynamicalStabilityFeature   #t)
      (cjk-stability          CjkStabilityFeature         #t)
      (causal-anti-collapse   CausalAntiCollapseFeature   #t)))

@@ -1054,6 +1054,26 @@
                                    ;; sibling into spare verification slots `< df-cap` (`0-ULP` GPU verified).
                                    (let* ((aux-ok? (or (not has-m?) (%pb-sx-roi-admit? s)))
                                           (df-cap (fxmin (fxmin df-vcap df-hw) room))
+                                          ;; `SG-5`: Zero-GPU soft-shadow KV-synthesized `:gerbil-parser` forced-skeleton
+                                          ;; branch (`hard-r1? = #f`, verified `0-ULP` by target GPU!).
+                                          (soft-gram-aux
+                                            (if (and s.grammar-opt (not s.grammar-hard-r1?) (fx> df-cap 2))
+                                              (let ((gk (fxmax 0 (fxmin (fxmin 15 (fx- df-cap 1))
+                                                                        (:- (StructuralGrammarOracleIface-probe-forced-span!
+                                                                              s.grammar-opt cur-tok s.r1-probe-buf (fxmin 15 (fx- df-cap 1)))
+                                                                            :fixnum)))))
+                                                (if (fx> gk 0)
+                                                  (let* ((bn  (fx+ gk 1))
+                                                         (gtv (make-s32vector bn 0))
+                                                         (gpv (make-s32vector bn -1)))
+                                                    (s32vector-set! gtv 0 cur-tok)
+                                                    (s32vector-set! gpv 0 -1)
+                                                    (do ((i 0 (fx+ i 1))) ((fx>= i gk))
+                                                      (s32vector-set! gtv (fx+ i 1) (s32vector-ref s.r1-probe-buf i))
+                                                      (s32vector-set! gpv (fx+ i 1) i))
+                                                    (make-collapse-aux-branch 'soft-grammar gtv gpv bn 0 8 #f))
+                                                  #f))
+                                              #f))
                                           ;; `SG-3`: Zero-GPU streaming code-AST auxiliary branch (only inside live code,
                                           ;; and on MoE strictly high-confidence `aml >= 5` so low-margin 2-grams never
                                           ;; inflate MoE expert union or trip `DFlash` ROI skips!).
@@ -1066,35 +1086,52 @@
                                                      (make-collapse-aux-branch 'streaming-ast atv apv an 0 aml #f)))
                                               #f))
                                           (aux-branches
-                                            (append (if ast-aux (list ast-aux) '())
+                                            (append (if soft-gram-aux (list soft-gram-aux) '())
+                                                    (if ast-aux (list ast-aux) '())
                                                     (if aux-ok?
                                                       (append (if ec-aux (list ec-aux) '())
                                                               (if fed-aux (list fed-aux) '())
                                                               pf-branches)
                                                       '()))))
-                                     (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
-                                       (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
-                                       (if (fx<= dn 1)
-                                         (cond ((and (fx> ec-n 1) aux-ok?)
-                                                (when ec-aux
-                                                  (do ((i 0 (fx+ i 1))) ((fx>= i ec-n))
-                                                    (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ec-aux) i))
-                                                    (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ec-aux) i))))
-                                                (values ec-n ec-br 0 'other))
-                                               ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
-                                                (when fed-aux
-                                                  (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
-                                                    (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
-                                                    (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
-                                                (values fed-n fed-br 0 'other))
-                                               (else (values 1 0 0 'none)))
-                                         (if (pair? aux-branches)
-                                           (let-values (((hn hbr _gn)
-                                                         (collapse-frontier-graft-multi-aux!
-                                                           s.frontier-cache s.v-toks-buf s.v-pars-buf
-                                                           dn dbr aux-branches df-cap)))
-                                             (values hn hbr 0 'dflash))
-                                           (values dn dbr 0 'dflash))))))
+                                     ;; `SG-5`: When a soft-shadow KV-synthesized grammar predicts >= 6 deterministic
+                                     ;; forced structural tokens (`0.00 ms` draft cost!), verify it directly on GPU
+                                     ;; (`0-ULP`) and bypass `DFlash`'s diffusion pass completely; otherwise run
+                                     ;; full-width `DFlash` (`df-cap`) with zero width shrinkage!
+                                     (if (and soft-gram-aux (fx>= (collapse-aux-branch-len soft-gram-aux) 7))
+                                       (let ((gn (collapse-aux-branch-len soft-gram-aux)))
+                                         (do ((i 0 (fx+ i 1))) ((fx>= i gn))
+                                           (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
+                                           (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
+                                         (values gn 0 gn 'other))
+                                       (let-values (((dn dbr del) (dflash-engine-propose-tree! s.dflash-opt cur-tok s.v-toks-buf s.v-pars-buf df-cap df-br? #f)))
+                                         (set! s.last-eagle-el del) (set! s.last-eagle-obs (dflash-block-engine-last-obs-ms s.dflash-opt))
+                                         (if (fx<= dn 1)
+                                           (cond (soft-gram-aux
+                                                  (let ((gn (collapse-aux-branch-len soft-gram-aux)))
+                                                    (do ((i 0 (fx+ i 1))) ((fx>= i gn))
+                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks soft-gram-aux) i))
+                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars soft-gram-aux) i)))
+                                                    (values gn 0 gn 'other)))
+                                                 ((and (fx> ec-n 1) aux-ok?)
+                                                  (when ec-aux
+                                                    (do ((i 0 (fx+ i 1))) ((fx>= i ec-n))
+                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks ec-aux) i))
+                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars ec-aux) i))))
+                                                  (values ec-n ec-br 0 'other))
+                                                 ((and (or (eq? fed-win 'suffix) (eq? fed-win 'trace-jit)) aux-ok?)
+                                                  (when fed-aux
+                                                    (do ((i 0 (fx+ i 1))) ((fx>= i fed-n))
+                                                      (s32vector-set! s.v-toks-buf i (s32vector-ref (collapse-aux-branch-toks fed-aux) i))
+                                                      (s32vector-set! s.v-pars-buf i (s32vector-ref (collapse-aux-branch-pars fed-aux) i))))
+                                                  (values fed-n fed-br 0 'other))
+                                                 (else (values 1 0 0 'none)))
+                                           (if (pair? aux-branches)
+                                             (let-values (((hn hbr _gn)
+                                                           (collapse-frontier-graft-multi-aux!
+                                                             s.frontier-cache s.v-toks-buf s.v-pars-buf
+                                                             dn dbr aux-branches df-cap)))
+                                               (values hn hbr 0 'dflash))
+                                             (values dn dbr 0 'dflash)))))))
                                   ((and mtp-elig? (jacobi-device-mtp-roi-admit? d #t))
                                    (set! mtp-admitted? #t)
                                    (let* ((tm-d0 (%now-us))
