@@ -31,6 +31,7 @@
         "dispatch-mop-ssm.ss"
         "superwave-ssm.ss"
         "superwave-mla-moe.ss"
+        "wave-compiler.ss"
         "types.ss"
         (only-in :tao3k/kontinuum/compiler/abi/c-ast tile-kernel-ast->c-tree)
         (only-in :tao3k/kontinuum/compiler/abi/c/tree c-tree->string)
@@ -58,6 +59,7 @@
   (import: "dispatch-mop-ssm.ss")
   (import: "superwave-ssm.ss")
   (import: "superwave-mla-moe.ss")
+  (import: "wave-compiler.ss")
   (import: "types.ss")
   (import: :tao3k/kontinuum/compiler/abi/c/npu-audit)
   (struct-out c-tree-resource-report)
@@ -220,6 +222,9 @@
   .benchmark-moe-grouped:    benchmark-cst-moe-grouped-vs-unfused
   .compile-super-wave-layer: compile-super-wave-layer
   .benchmark-layer:          benchmark-layer-vs-baseline
+  .synthesize-superwave:     synthesize-certified-superwave
+  .promote-superwave:        promote-certified-superwave-via-firewall
+  .compare-superwave-skus:   compare-superwave-across-skus
   .audit-npu-cst:
     (lambda (tree (db 2) (budgets +c-npu-910b-sram-pools-bytes+))
       (analyze-c-tree-resources tree

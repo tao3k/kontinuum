@@ -178,7 +178,10 @@ kernel/s-tile-lang/              # CORE LANGUAGE & NPU ALGEBRA (Single public im
 ├── npu-memory.ss                # 5-tier NPU address-space & legal DMA routing algebra
 ├── pipe-loop.ss                 # Orthogonal POO NpuSchedule mixins (one canonical .emit-aic-kstep)
 ├── npu-physics.ss / receipt-base.ss  # Multi-SKU physics prototypes (.cc) & polymorphic ReceiptBase.
-├── pipe-dag.ss / pipe-gantt.ss / npu-pareto.ss  # CST Event-DAG simulator & certified Pareto solver
+├── pipe-dag.ss / pipe-gantt.ss / npu-pareto.ss  # CST Event-DAG simulator & arbitrary-shape Pareto solver
+├── sram-lifetime.ss / tail-split.ss             # Interval-graph SRAM lifetime reuse & non-16 fractal tail-split
+├── superwave-ssm.ss / superwave-mla-moe.ss      # 5-backend & bare-CCE MLA / MoE / GDN super-wave emitters
+├── wave-compiler.ss                             # Unified 7-stage Proof-Carrying Super-Wave compiler flow
 └── npu-shadow-firewall.ss       # NPU shadow firewall, nZ==zN equivalence, 4-arm ABBA & scoped ledger
 
 kernel/tile-pipeline/features/tile-op-lattice/  # SHARED OPERATOR & ALGORITHM LIBRARY
@@ -202,6 +205,48 @@ dev/proofs/lean/ & t/{yanxu,conformance}/        # Lean 4 theorems, Quint projec
 | A new *NPU pipeline schedule / buffering topology* | Orthogonal mixin on =NpuScheduleBase.= in [[file:../../kernel/s-tile-lang/pipe-loop.ss][kernel/s-tile-lang/pipe-loop.ss]] (exposed via =STileLang.=) |
 | A new *hardware backend lowering* (GPU SIMT or NPU Bulk-Pipe) | Subclass =SimtTileLoweringBase.= or =BulkPipeTileLoweringBase.= in [[file:../../kernel/s-tile-lang/lowering.ss][kernel/s-tile-lang/lowering.ss]] |
 | A new *machine SKU / workload tuning profile* | Zero code: =json-proto= =.cc= overlay via [[file:../20-29-contributing/21.01-declarative-machine-and-json-proto-profiles.org::#jd-21-01-25][21.01.25]] (or built-in SKU in [[file:../../kernel/s-tile-lang/npu-physics.ss][npu-physics.ss]]) |
+
+** 31.06.45 Unified 7-Stage Proof-Carrying Super-Wave Flow (Three-Generation Gap)
+:PROPERTIES:
+:CUSTOM_ID: jd-31-06-45
+:END:
+
+Whereas Triton, Python TileLang, and Cutlass operate as *disconnected per-kernel
+codegen templates* coupled to black-box silicon autotuning, =S-Tile-Lang= unifies
+algebraic rewriting, arbitrary-shape tail splitting, CST Event-DAG Pareto search,
+interval-graph SRAM lifetime reuse, multi-backend CST lowering, and fail-closed
+certification into *one deterministic 7-stage pipeline*
+([[file:../../kernel/s-tile-lang/wave-compiler.ss][wave-compiler.ss]], exposed as
+=STileLang..synthesize-superwave=, =.promote-superwave=, and
+=.compare-superwave-skus=):
+
+1. *Stage 1 — CLOS-MOP Algebraic Rewrite & Layout Involution* ([[file:../../kernel/s-tile-lang/algebra.ss][algebra.ss]]):
+   Rewrites operator math /before/ tiling (MLA bilinear weight absorption, GDN
+   Chunked-WY Cube lifting, RMSNorm scale absorption, and zero-byte
+   =nZ(R,C) == zN(C,R)= L1 involution).
+2. *Stage 2 — Zero-Hardware Multi-SKU CST Event-DAG Pareto Search* ([[file:../../kernel/s-tile-lang/npu-pareto.ss][npu-pareto.ss]]):
+   Compiles real candidate CSTs across =(tm, tn, tk, db, fused/dual/tri-core)= and
+   selects the Pareto-optimal schedule in milliseconds on CPU without mounting an
+   accelerator board.
+3. *Stage 3 — Arbitrary-Shape Non-16 Fractal Tail-Split & 910C =uFlag= Guard* ([[file:../../kernel/s-tile-lang/tail-split.ss][tail-split.ss]]):
+   Decomposes any positive =(M, N, K)= (decode =M=1,3,7=, MoE =M=37=, prefill
+   =S=1000=) into full fractal tiles + =ceil16= zero-padded tails (Lean 4 Theorems
+   4–6 in [[file:../../dev/proofs/lean/STileLang/SramLifetimeAndTailSplitSoundness.lean][SramLifetimeAndTailSplitSoundness.lean]]: exact =0-ULP= inner product
+   + automatic =uFlag= hazard guard preventing =ACL 507014=).
+4. *Stage 4 — Multi-Pool Interval-Graph SRAM Lifetime & Bank-Stagger Planner* ([[file:../../kernel/s-tile-lang/sram-lifetime.ss][sram-lifetime.ss]]):
+   Reuses disjoint Prologue/Mainloop/Epilogue offsets across =ub / l1 / l0a / l0b / l0c / shared=
+   with 4-way 256B UB bank staggering (up to =2.95x= UB peak compression, keeping
+   3-phase waves below the =176 KiB= static UB hang ceiling; Lean 4 Theorems 1–3).
+5. *Stage 5 — Single-Source 5-Backend CST Lowering*:
+   Emits native Bare-CCE AscendC (=1 AIC : 2 AIV=, balanced =SetFlag=/=WaitFlag=,
+   zero =PIPE_ALL=) alongside Metal, CUDA, ROCm, and Vulkan CSTs from one source.
+6. *Stage 6 — Fail-Closed 7-Gate Proof-Carrying Certificate*:
+   Conjoins all 7 static verdicts into a content-addressed =SuperWaveCertificate.=
+   (Lean 4 Theorems 1 & 5 in [[file:../../dev/proofs/lean/STileLang/SuperwaveCompilerFlowSoundness.lean][SuperwaveCompilerFlowSoundness.lean]]).
+7. *Stage 7 — Closed-Loop ABBA Shadow-Firewall Promotion*:
+   Refuses silicon promotion fail-closed unless BOTH the compile-time 7-gate
+   certificate AND the live 4-arm =ABBA= drift-cancelled gate pass and the
+   condition-scoped knowledge ledger is clear (Lean 4 Theorem 2).
 
 ** 31.06.50 Honest Trade-Offs
 :PROPERTIES:

@@ -312,6 +312,20 @@ using a single canonical certifier (=certify-npu-cst= in
    demonstrating why hardware-grounded execution is non-negotiable alongside
    static CST verification.
 
+*** Completed Proof-Carrying Super-Wave Compiler Milestones (Lean 4 Verified)
+1. *Unified 7-Stage Proof-Carrying Super-Wave Synthesis Flow*
+   ([[file:../../kernel/s-tile-lang/wave-compiler.ss][wave-compiler.ss]],
+   [[file:../../dev/proofs/lean/STileLang/SuperwaveCompilerFlowSoundness.lean][SuperwaveCompilerFlowSoundness.lean]]):
+   Compounds algebraic HBM cuts (MLA 10.0x, SplitQG 3.0x, MoE 1.8x), interval-graph
+   SRAM lifetime reuse ([[file:../../kernel/s-tile-lang/sram-lifetime.ss][sram-lifetime.ss]], up to 2.95x UB compression below the
+   176 KiB ceiling), arbitrary non-16 fractal tail-splitting + 910C =uFlag= guard
+   ([[file:../../kernel/s-tile-lang/tail-split.ss][tail-split.ss]]), zero-hardware
+   multi-SKU CST Event-DAG Pareto search (=Ascend 910B/910C=, =TPU v5e=, =XDNA2=),
+   5-backend CST emission, and fail-closed 7-gate + 4-arm =ABBA= Shadow-Firewall
+   promotion in a single deterministic Scheme pass (reducing monolithic
+   =O(Ops * Quants * SKUs * Epilogues)= kernel zoos to linear
+   =O(Ops + Quants + SKUs + Epilogues)= orthogonal POO/CLOS-MOP composition).
+
 *** Remaining Hardware-Bringup Milestones (Live Ascend 910B/910C Silicon)
 1. *Zero-=TPipe= Blind Bare-CCE Actuator, Isolated =.so= & =ACL 507015= Die Quarantine*:
    Pair =S-Tile-Lang='s certified CST emission with a minimal zero-=TPipe=

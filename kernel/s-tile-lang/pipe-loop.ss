@@ -365,15 +365,23 @@
                                             (lp-k (fx+ ki 1) (cons (append unp (emit-k ki wsin-sym sl)) ka)))
                                           (lp-k (fx+ ki 1) (cons (emit-k ki b-gm ki) ka))))))
                               (epi  (if epi-vec
-                                      (list (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
-                                            (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
-                                            (.call L .tile-dma-copy ub-c l0c-d 'ub_in 'l0c_acc c-bytes)
-                                            (.call L .pipe-flag-set  'PIPE_FIX 'PIPE_V 0)
-                                            (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_V 0)
-                                            (.call L .tile-vec-map epi-vec (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems)
-                                            (.call L .pipe-flag-set  'PIPE_V 'PIPE_MTE3 0)
-                                            (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
-                                            (.call L .tile-dma-copy gm-c ub-c yout 'ub_out c-bytes))
+                                      (let ((vops (cond
+                                                    ((eq? epi-vec 'exp2-poly)
+                                                     (emit-softmax-exp2-poly-stmts L 'ub_out 'ub_in 'ub_in 'ub_out c-elems))
+                                                    ((eq? epi-vec 'silu-vrec-nr)
+                                                     (emit-silu-vrec-nr-stmts L 'ub_out 'ub_in 'ub_out c-elems))
+                                                    (else
+                                                     (list (.call L .tile-vec-map epi-vec (cons ub-c 'ub_out) (cons ub-c 'ub_in) c-elems))))))
+                                        (append
+                                          (list (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
+                                                (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
+                                                (.call L .tile-dma-copy ub-c l0c-d 'ub_in 'l0c_acc c-bytes)
+                                                (.call L .pipe-flag-set  'PIPE_FIX 'PIPE_V 0)
+                                                (.call L .pipe-flag-wait 'PIPE_FIX 'PIPE_V 0))
+                                          vops
+                                          (list (.call L .pipe-flag-set  'PIPE_V 'PIPE_MTE3 0)
+                                                (.call L .pipe-flag-wait 'PIPE_V 'PIPE_MTE3 0)
+                                                (.call L .tile-dma-copy gm-c ub-c yout 'ub_out c-bytes))))
                                       (list (.call L .pipe-flag-set  'PIPE_M 'PIPE_FIX 0)
                                             (.call L .pipe-flag-wait 'PIPE_M 'PIPE_FIX 0)
                                             (.call L .tile-dma-copy gm-c l0c-d yout 'l0c_acc c-bytes)))))

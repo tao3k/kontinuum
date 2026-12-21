@@ -122,7 +122,8 @@
                        pool-budgets: (.@ physics sram-pools-bytes)
                        double-buffer: db0))
          (life-plan  (%candidate-sram-lifetime-plan tm0 tn0 tk0 db0 qdt physics))
-         (sram-ok?   (npu-sram-pool-report-admitted? pool-rep))
+         (sram-ok?   (and (npu-sram-pool-report-admitted? pool-rep)
+                          (.@ life-plan admitted?)))
          (gantt      (simulate-c-tree-npu-5pipe-gantt cst
                        iterations: kt0 double-buffer: db0
                        tile-m: tm0 tile-n: tn0 tile-k: tk0
