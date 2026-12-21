@@ -14,7 +14,9 @@
         (gxc: "chat-wave-convergence"
               (extra-inputs: ("profiles/inference/specs/chat-wave-convergence-default.json")))
         (gxc: "epistemic-collapse-think-oopp"
-              (extra-inputs: ("profiles/inference/specs/epistemic-collapse-think-oopp-default.json")))
+              (extra-inputs: ("profiles/inference/specs/residency-slab-policy-default.json"
+                              "profiles/inference/specs/think-oopp-policy-default.json"
+                              "profiles/inference/specs/dflash-draft-policy-default.json")))
         (gxc: "concurrency-core"
               (extra-inputs: ("profiles/inference/specs/concurrency-default.json"
                               "profiles/inference/specs/memory-envelope-unbounded.json"

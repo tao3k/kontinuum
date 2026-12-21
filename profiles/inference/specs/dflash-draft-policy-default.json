@@ -1,0 +1,11 @@
+{
+  "dflash-auto-discover": true,
+  "dflash-max-ram-mib": 448,
+  "dflash-block-size": 16,
+  "dflash-verify-cap": 16,
+  "dflash-frspec-k": 32768,
+  "dflash-max-obs-frac-pct": 60,
+  "dflash-use-full-vocab-amx": false,
+  "dflash-suffix-override-min-len": 6,
+  "dflash-allow-moe-branch": true
+}

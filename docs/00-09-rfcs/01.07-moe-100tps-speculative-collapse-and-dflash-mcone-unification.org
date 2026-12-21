@@ -192,3 +192,18 @@ dependencies and zero model-specific fields in =std/=.
   - Cold Turn-0 Code Warmup (32t): =43.37 -> 74.79 tok/s= (=+72.4%=, =73.78 -> 53.49 ms/W=, =T/W: 3.20 -> 4.00=, =eblk = 0=).
   - Code (64t): =67.10 -> 77.28 tok/s= (=+15.2%=, =56.11 -> 48.72 ms/W=, =eblk: 1 -> 0=).
   - Prose (64t): =41.76--42.43 -> 46.27--47.43 tok/s= (=+9.1%..+13.6%=, =T/W: 2.29 -> 2.67=, =eblk: 4..5 -> 0= across all runs!).
+
+*** Lever A5 (=DF-FC-BF16=, =OOPP-HC-OR= & Wave 2B Convergence) Live Apple Silicon Metal 3 & Formal Evidence
+
+- =DF-FC-BF16= (Zero-Decode-Cost Native BF16 =w-fc= Context Grounding, commit =704ea7da2=):
+  - Retains DFlash's 6-layer hidden-state context projection =w-fc= (=2816 x 16896=) in native raw BF16 (+46.7 MiB vs =Q4_0_GPU=, admitted fail-closed by =dflash-fc-bf16-admissible?= without ever squeezing =FR-Spec K_fr = 32768=) and executes =M=8= striped grounding via =mg_qmm_spec_bf16_m8= (=0= decode-loop overhead).
+  - Formal proofs: Lean 4 =DflashFcBf16GroundingPrecisionLaw.lean= (=0 sorry, 0 warnings=), Quint =dflash_fc_bf16_grounding_precision_spec.qnt= (=2,000 x 31= steps, =[ok]=), Yanxu PBT =dflash-fc-bf16-grounding-precision-pbt-test.ss= (=OK=).
+  - Live Apple Silicon (=Gemma-4-26B-A4B Q4_0=, =inram=#t, coal=#t, fc-bf16?=#t, ram-mb=424<=448, kfr=32768, bd=8, nan=0=): =CODE-DEF-BKL= =T/W = 2.78=, =s1% = 76.09%= (+58.9% =T/W= over pre-SB-18b =1.75=), =eblk = 0=, =55.14 tok/s= (=CODE-CAP8-BKL = 58.66 tok/s=, =PROSE-CAP8-BKL = 57.20 tok/s=).
+  - Idle-bus ABA =Q4GPU-AUTO= vs =Q4GPU-OFF= latency X-Ray (=Gemma-4-26B-A4B Q4_0=): =BoundedKl B=1 = 20.93 ms= (=47.78 tok/s=), =B=4 = 38.73 ms= (-22.7% vs =50.09 ms=), =B=8 = 47.60--48.84 ms= (-17%..-20% vs =57.26--61.00 ms=).
+- =OOPP-HC-OR= (Over-RAM 4-Stream HC+GDN+MoE Per-Layer OOPP Prefill & Theorem 6 Tail NVMe Conservation, commit =4c8e90cf4=):
+  - Unlocks Over-RAM per-layer =range-submit-hook= pyramidal compaction for =pyramid-hc-gdn-moe= (=Qwen4-35B-A3B=, =ns=4=, lockstep =ns*H= compaction, Layer-0+PLE warmup, active tickets =<= 3=) and preserves cohesive Over-RAM tail chunks (=split-small-tail? = #f= on =hook?= so =254= tokens stay 1 NVMe sweep instead of 3).
+  - Formal proofs: Lean 4 =OoppHcGdnMoeOverRamPyramidLaw.lean= (6 theorems, =0 sorry, 0 warnings=), Quint =oopp_hc_gdn_moe_overram_pyramid_spec.qnt= (=2,000 x 51= steps, =[ok]=), Yanxu PBT =oopp-hc-gdn-moe-overram-pyramid-pbt-test.ss= (=OK=).
+  - Live Apple Silicon (=Qwen4-35B-A3B-Uncensored-Q4_K_M=, =inram=#f, exec-path=overram-per-layer, nan=0=): =PF-512= accelerated =98.83 -> 111.40 tok/s= (=+12.7%=).
+- Wave 2B Structural Convergence (commits =ad99e9352=, =d0255215f=, =e818f4f5f= + 3-domain POO policy split):
+  - Decomposed all 4 owned => 800= LOC monoliths strictly =<= 660= LOC (=graph-dispatch-encoder.ss= =880->653= + =graph-tape-core.ss= =334=; =device-driver.ss= =1181->653= + =device-driver-state-and-guards.ss= =526=; =dflash-block-diffusion-tiles.ss= =1026->400= + =dflash-frspec-and-topk-tiles.ss= =651=; =dflash-real-ckpt-tiles.ss= =930->409= + =dflash-real-ckpt-amx-tiles.ss= =543= with =actuator-boundary.json= closure).
+  - Decomposed the 67-knob monolithic =epistemic-collapse-think-oopp-default.json= into 3 domain-scoped POO contracts (=ResidencySlabPolicyContract= [43], =ThinkOoppPolicyContract= [15], =DFlashDraftPolicyContract= [9]) composed via =record-extend= + =proto-compose= with independent fail-closed validators and zero slot drift.

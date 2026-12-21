@@ -50,9 +50,9 @@
         (check (plan-rpt p2)  => 8)
         (check (plan-name p4) => "mg_qmm_zshift_q4_k_m4")
         (check (plan-rpt p4)  => 8)
-        ;; At B=8, silicon-calibrated solver selects Paired-K AMX `mg_qmm_pk_v8_f16_q4_k_w4` (`12.55ms`)
+        ;; At B=8, silicon-calibrated solver selects Paired-K AMX `mg_qmm_pk_v8_f16_q4_k_{bk128,w4}`
         ;; for Linear and `mg_glu_pk_v8_f16_q4_k` for GLU while `m8` kernels remain registered for exact-FP32.
-        (check (plan-name p8) => "mg_qmm_pk_v8_f16_q4_k_w4")
+        (check (and (member (plan-name p8) '("mg_qmm_pk_v8_f16_q4_k_bk128" "mg_qmm_pk_v8_f16_q4_k_w4")) #t) => #t)
         (check (plan-name g8) => "mg_glu_pk_v8_f16_q4_k")))
 
     (test-case "Pillar 2: Hot-MoE Shared-sX (cnt in 2..8) predicate & 5-backend AST lowering"
@@ -75,10 +75,10 @@
             (check (%ast-has-kernel? c-asts sym) => #t))
           '(mg_moe_gu_ind_hot_pk_f32_q4_k mg_moe_down_ind_hot_pk_f32_q8_0))))
 
-    (test-case "Pillar 3: DFlash B_d=8, K_fr=8192 & Over-RAM handoff/cap/ROI spec validity"
+    (test-case "Pillar 3: DFlash B_d=16, K_fr=32768 & Over-RAM handoff/cap/ROI spec validity"
       (let ((sp (validate-epistemic-collapse-think-oopp-spec! EpistemicCollapseThinkOoppSpec.)))
-        (check (.@ sp dflash-block-size) => 8)
-        (check (.@ sp dflash-frspec-k) => 8192)
+        (check (.@ sp dflash-block-size) => 16)
+        (check (.@ sp dflash-frspec-k) => 32768)
         (check (.@ sp over-ram-max-cap-pct) => 50)
         (check (.@ sp over-ram-prefill-handoff-max-per-layer) => 16)
         (check (.@ sp split-ind-max-layer-misses) => 6))

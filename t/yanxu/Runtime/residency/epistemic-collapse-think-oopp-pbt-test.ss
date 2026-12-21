@@ -10,7 +10,8 @@
 ;;; Caps (`EpistemicCollapseThinkOoppSafety.lean`).
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .o .ref .all-slots)
+        (only-in :tao3k/kontinuum/profiles/inference/json-proto-codec proto-compose)
         :tao3k/kontinuum/std/lease/slab-residency-single-cb-closure
         :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
         :tao3k/kontinuum/profiles/inference/epistemic-collapse-think-oopp
@@ -377,4 +378,45 @@
             (check (.@ sp fpv-cold-union-cap) => 12)
             (check (.@ sp quiescent-free-fill-max-per-layer) => 48)
             (check (ect-moe-mode-b-adaptive-span 64 128 1 30) => 6)
-            (check (ect-moe-mode-b-adaptive-span 64 128 3 30) => 10)))))))
+            (check (ect-moe-mode-b-adaptive-span 64 128 3 30) => 10)))))
+
+    (test-case "Three-Domain POO Policy Contract Decomposition & Exact Bijection"
+      ;; Each domain sub-spec validates independently and carries its exact default values.
+      (check (eq? (validate-residency-slab-policy-spec! ResidencySlabPolicySpec.) ResidencySlabPolicySpec.) => #t)
+      (check (eq? (validate-think-oopp-policy-spec! ThinkOoppPolicySpec.) ThinkOoppPolicySpec.) => #t)
+      (check (eq? (validate-dflash-draft-policy-spec! DFlashDraftPolicySpec.) DFlashDraftPolicySpec.) => #t)
+      (check (.@ ResidencySlabPolicySpec. premount-headroom-floor-mib) => 4096)
+      (check (.@ ResidencySlabPolicySpec. near-ram-max-cap-pct) => 72)
+      (check (.@ ThinkOoppPolicySpec. policy-id) => 'epistemic-collapse-think-oopp)
+      (check (.@ ThinkOoppPolicySpec. bkl-shannon-k-min) => 2)
+      (check (.@ DFlashDraftPolicySpec. dflash-frspec-k) => 32768)
+      (check (.@ DFlashDraftPolicySpec. dflash-max-ram-mib) => 448)
+      ;; Disjoint partition: Residency (43) + ThinkOopp (15) + DFlash (9) == 67 composed slots.
+      (let* ((s1 (.all-slots (.ref ResidencySlabPolicyContract 'effective-slots)))
+             (s2 (.all-slots (.ref ThinkOoppPolicyContract 'effective-slots)))
+             (s3 (.all-slots (.ref DFlashDraftPolicyContract 'effective-slots)))
+             (sc (.all-slots (.ref EpistemicCollapseThinkOoppContract 'effective-slots))))
+        (check (length s1) => 43)
+        (check (length s2) => 15)
+        (check (length s3) => 9)
+        (check (length sc) => 67)
+        (check (not (ormap (lambda (k) (memq k s2)) s1)) => #t)
+        (check (not (ormap (lambda (k) (memq k s3)) s1)) => #t)
+        (check (not (ormap (lambda (k) (memq k s3)) s2)) => #t)
+        ;; Every composed slot matches its originating domain sub-spec identically.
+        (for-each (lambda (k) (check (equal? (.ref EpistemicCollapseThinkOoppSpec. k) (.ref ResidencySlabPolicySpec. k)) => #t)) s1)
+        (for-each (lambda (k) (check (equal? (.ref EpistemicCollapseThinkOoppSpec. k) (.ref ThinkOoppPolicySpec. k)) => #t)) s2)
+        (for-each (lambda (k) (check (equal? (.ref EpistemicCollapseThinkOoppSpec. k) (.ref DFlashDraftPolicySpec. k)) => #t)) s3))
+      ;; Fail-closed standalone domain validators reject out-of-bounds overrides.
+      (check-exception
+        (validate-dflash-draft-policy-spec!
+          (proto-compose (.o dflash-block-size: 12) DFlashDraftPolicySpec.))
+        true)
+      (check-exception
+        (validate-think-oopp-policy-spec!
+          (proto-compose (.o think-min-floor-tokens: 999) ThinkOoppPolicySpec.))
+        true)
+      (check-exception
+        (validate-residency-slab-policy-spec!
+          (proto-compose (.o split-ind-max-layer-misses: 99) ResidencySlabPolicySpec.))
+        true))))
