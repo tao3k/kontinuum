@@ -9,11 +9,17 @@
 
 (import :std/test
         :tao3k/kontinuum/std/contracts/host-io-clock-port-capability
+        :tao3k/kontinuum/std/lease/topic-sediment-and-certificate-budget
         :tao3k/kontinuum/runtime/wavefront/expert-overlay-loader
+        :tao3k/kontinuum/runtime/wavefront/expert-slab-split-ind
+        :tao3k/kontinuum/runtime/wavefront/features/elastic-wavefront-moe/slab-convergence
+        :tao3k/kontinuum/runtime/wavefront/topic-sediment-store
+        :tao3k/kontinuum/runtime/residency/epistemic-session-warmup
         :tao3k/kontinuum/runtime/residency/features/silence-warm/lifecycle
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver)
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/device-driver
+        :tao3k/kontinuum/runtime/epistemic-collapse/features/jacobi-lookahead/tree-grammar-driver)
 
 (export overram-nd11-mtp-ro-gdn-closure-pbt-test)
 
@@ -82,4 +88,52 @@
       ;; B=1 and B>8 and non-recurrent stay #f
       (check (jacobi-ro-gdn-linear-ple-admissible? #t 1 #t #f) => #f)
       (check (jacobi-ro-gdn-linear-ple-admissible? #t 9 #t #f) => #f)
-      (check (jacobi-ro-gdn-linear-ple-admissible? #f 2 #f #f) => #f))))
+      (check (jacobi-ro-gdn-linear-ple-admissible? #f 2 #f #f) => #f))
+
+    (test-case "5. Theorem 28: epistemic-session-extract-sediment-layer-scores parses topic-sediment-export-records alists"
+      (let* ((nl 2) (ne 8)
+             (l0 (make-s32vector ne 0))
+             (l1 (make-s32vector ne 0))
+             (_  (begin (s32vector-set! l0 3 120) (s32vector-set! l0 5 80)
+                        (s32vector-set! l1 1 200) (s32vector-set! l1 7 50)))
+             (cfg (nd13-resolve-sediment-config #f))
+             (raw (list (list 11 1 1 99 '(7) 3 5 (vector l0 l1) 1 0)))
+             (recs (topic-sediment-export-records 12345 nl ne 5 cfg raw)))
+        (check (fx> (length recs) 0) => #t)
+        (let-values (((sv tot) (epistemic-session-extract-sediment-layer-scores recs nl ne)))
+          (check (fx> tot 0) => #t)
+          (check (s32vector-ref (vector-ref sv 0) 3) => 120)
+          (check (s32vector-ref (vector-ref sv 0) 5) => 80)
+          (check (s32vector-ref (vector-ref sv 1) 1) => 200)
+          (check (s32vector-ref (vector-ref sv 1) 7) => 50)
+          (check (s32vector-ref (vector-ref sv 0) 0) => 0))))
+
+    (test-case "6. Theorem 29: overram-wave-roi-cold? exempts 1-time Split-Ind 1-CB PSO compile while charging fallback"
+      (check (overram-wave-roi-cold? #t #t #t #t) => #t)
+      (check (overram-wave-roi-cold? #t #t #t #f) => #f)
+      (check (overram-wave-roi-cold? #f #t #t #t) => #f)
+      (check (overram-wave-roi-cold? #t #t #f #f) => #t)
+      (check (overram-wave-roi-cold? #t #f #t #f) => #t))
+
+    (test-case "7. Theorems 30-31: split-ind-mark-recur-saved-flag enables GDN+PLE replay & decode batch floor preserves 0-ULP"
+      (check (split-ind-mark-recur-saved-flag #t 420 420) => 1)
+      (check (split-ind-mark-recur-saved-flag #t 200 420) => 0)
+      (check (split-ind-mark-recur-saved-flag #f 420 420) => 0)
+      (check (split-ind-row-floor-q16 2 0 45430 65536) => 65536)
+      (check (split-ind-row-floor-q16 2 1 45430 65536) => 65536)
+      (check (split-ind-row-floor-q16 2 0 45430 45430) => 45430)
+      (check (split-ind-row-floor-q16 2 1 45430 45430) => 39322))
+
+    (test-case "8. Theorems 32-33: O(1) Split-Ind suffix slice bounds & residency-gated full 1-CB batch admission"
+      (check (split-ind-suffix-slice-nd 1 120) => 120)
+      (check (split-ind-suffix-slice-nd 45 120) => 76)
+      (check (split-ind-suffix-slice-nd 119 120) => 2)
+      (check (split-ind-suffix-slice-nd 0 120) => 0)
+      (check (split-ind-suffix-slice-nd 120 120) => 0)
+      ;; High residency (75%+) or consec-clean >= 1 -> full 1-CB admitted
+      (check (split-ind-full-1cb-batch-admissible? 2 45430 192 256 0) => #t)
+      (check (split-ind-full-1cb-batch-admissible? 2 45430 122 256 1) => #t)
+      ;; Over-RAM 47.6% with consec-clean = 0 -> Mode-B superblocks (no O(M^2) full-40 miss storm)
+      (check (split-ind-full-1cb-batch-admissible? 2 45430 122 256 0) => #f)
+      ;; ZeroUlpExactCert (65536) -> never full 1-CB bypass
+      (check (split-ind-full-1cb-batch-admissible? 2 65536 256 256 5) => #f))))

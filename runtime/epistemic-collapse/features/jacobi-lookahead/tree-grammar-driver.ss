@@ -31,6 +31,7 @@
                  pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-split-ind-batch-ready?
+                 pre-wired-expert-slab-driver-split-ind-batch-1cb-hits
                  pre-wired-expert-slab-driver-pool
                  pre-wired-expert-slab-driver-staging)
         (only-in :tao3k/kontinuum/std/lease/pre-wired-expert-slab-pool
@@ -71,6 +72,7 @@
   mtp-effective-verify-cap
   mtp-overram-verify-cap
   mtp-overram-b2-turn-admissible?
+  overram-wave-roi-cold?
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-tokens-async!
@@ -121,6 +123,20 @@
     (and split-ind-ready? mtp-warm? mtp-kv-synced?
          (fx> n-exp 0)
          (fx>= (fx* (fxmax 0 hot0) 100) (fx* n-exp 30)))))
+
+;; Pure Lean-bound Over-RAM 1-CB cold-compile ROI filter
+;; (`overram_split_ind_1cb_cold_compile_zero_roi_poison`):
+;; A one-time cold PSO/tape compile on a `split-ind-batch-1cb` hit (0 fallback!) is
+;; exempt from poisoning the ROI gate; recurring Over-RAM multi-chunk fallbacks
+;; (`split-ind-batch-1cb-hit? = #f`) remain charged so oracle-impossibility still guards them.
+(def (overram-wave-roi-cold?
+       (cold-tape? : :boolean)
+       (has-moe? : :boolean)
+       (has-rec? : :boolean)
+       (split-ind-batch-1cb-hit? : :boolean)) => :boolean
+  (and cold-tape?
+       (or (not (and has-moe? has-rec?))
+           split-ind-batch-1cb-hit?)))
 
 ;; ============================================================================
 ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
@@ -1126,6 +1142,8 @@
                             (eff-vn  (fxmin v-n eff-cap))
                             (_b1p    (when (and (fx= eff-vn 1) slot (not (jacobi-device-mtp-in-cooldown? d)))
                                        (jacobi-planner-sync-b1-pre! planner cur-tok)))
+                            (pdrv-r  (and prog (pre-wired-expert-slab-driver-for-prog prog)))
+                            (b1cb0   (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r))
                             (tm0     (graph-tape-encoder-cache-misses tenc))
                             (t-ver0  (%now-us)))
                      (let-values (((n-acc nanf jn _drops)
@@ -1146,10 +1164,11 @@
                                   (w-ms       (dflash-pure-verify-wave-ms t-ver0 t-ver1))
                                   (flush-ms   (if s.dflash-opt (dflash-block-engine-last-flush-ms s.dflash-opt) 0.0))
                                   (cold-tape? (fx> (graph-tape-encoder-cache-misses tenc) tm0))
-                                  ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), B>=2 expert-slab misses
-                                  ;; trigger multi-chunk fallback (`cold-tape? = #t`, 270-369ms/wave);
-                                  ;; never blind MTP/Suffix ROI gates to their own recurring miss tax!
-                                  (roi-cold?  (and cold-tape? (not (and has-m? has-r?)))))
+                                  (b1cb-hit?  (fx> (pre-wired-expert-slab-driver-split-ind-batch-1cb-hits pdrv-r) b1cb0))
+                                  ;; On Over-RAM MoE+GDN (`has-m? && has-r?`), only exempt genuine one-time
+                                  ;; `B >= 2` Split-Ind 1-CB cold PSO compiles (`b1cb-hit? = #t`); recurring
+                                  ;; multi-chunk fallbacks (`b1cb-hit? = #f`) stay charged to the ROI gate!
+                                  (roi-cold?  (overram-wave-roi-cold? cold-tape? has-m? has-r? b1cb-hit?)))
                               (when (and (eq? draft-src 'mtp) (fx> eff-vn 1))
                                 (let ((was-cd? (jacobi-device-mtp-in-cooldown? d)))
                                   (jacobi-device-mtp-observe! d n-acc t-ver-us roi-cold? mtp-draft-us eff-vn)

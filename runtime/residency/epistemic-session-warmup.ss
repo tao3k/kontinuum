@@ -69,6 +69,7 @@
   epistemic-mtp-roi-admissible-with-split-ind?
   epistemic-session-mtp-roi-admissible?
   epistemic-session-quiescent-promote-turn-end!
+  epistemic-session-extract-sediment-layer-scores
   epistemic-session-premount-hydrated-topic-slots!
   EpistemicSessionWarmup.)
 
@@ -252,10 +253,44 @@
           (pre-wired-expert-slab-driver-quiescent-promote! pdrv max-per-layer)
           0)))))
 
+;; Pure parser for `topic-sediment-export-records` alists (`nd13_alist_premount_free_slot_reserve_sound`):
+;; aggregates per-layer `(layer-topk . (((eid . score) ...) ...))` across hydrated topic clusters
+;; into `nl` dense `s32vector`s of length `E`, returning `(values sv-vec total-positive-score)`.
+(def (epistemic-session-extract-sediment-layer-scores
+       (recs : :list) (nl : :fixnum) (E : :fixnum))
+  (let ((sv-vec (make-vector (fxmax 0 nl) #f))
+        (tot    0))
+    (do ((li 0 (fx+ li 1))) ((fx>= li nl))
+      (vector-set! sv-vec li (make-s32vector (fxmax 0 E) 0)))
+    (when (and (fx> nl 0) (fx> E 0))
+      (for-each
+        (lambda (rec)
+          (when (pair? rec)
+            (let ((lt-cell (assq 'layer-topk rec)))
+              (when (and (pair? lt-cell) (list? (cdr lt-cell)))
+                (let lp ((rows (cdr lt-cell)) (li 0))
+                  (when (and (pair? rows) (fx< li nl))
+                    (let ((row (car rows))
+                          (dst (:- (vector-ref sv-vec li) :s32vector)))
+                      (when (list? row)
+                        (for-each
+                          (lambda (pr)
+                            (when (and (pair? pr) (fixnum? (car pr)) (fixnum? (cdr pr)))
+                              (let ((eid (:- (car pr) :fixnum))
+                                    (sc  (:- (cdr pr) :fixnum)))
+                                (when (and (fx>= eid 0) (fx< eid E) (fx> sc 0))
+                                  (s32vector-set! dst eid (fx+ (s32vector-ref dst eid) sc))
+                                  (set! tot (fx+ tot sc))))))
+                          row)))
+                    (lp (cdr rows) (fx+ li 1))))))))
+        recs))
+    (values sv-vec tot)))
+
 ;; Pre-mount top-ranked hydrated `nd13` topic-sediment experts into FREE dynamic
 ;; Tier-1 slots `[bcap .. cap - 1]` during Over-RAM silence-warm (`0` evictions,
-;; reserves `>= 16` dynamic slots per layer for Turn-1 lazy expansion, and lifts
-;; `hot0 >= 34%` so Split-Ind `1-CB` + native `B = 2` MTP activate on Turn 1 Wave 1!).
+;; strictly reserves `>= 16` dynamic slots per layer for Turn-1 lazy expansion,
+;; and lifts `hot0` up to `min(cap - 16, hot0 + max-per-layer)` so Split-Ind `1-CB`
+;; + native `B = 2` MTP activate cleanly on Turn 1 Wave 1!).
 (def (epistemic-session-premount-hydrated-topic-slots!
        prog (max-per-layer : :fixnum := 52)) => :fixnum
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
@@ -275,37 +310,20 @@
              (recs (if (and (fx> nl 0) (fx> E 0) (fx> cap 16))
                      (topic-lifecycle-export-sediment-records prog)
                      '()))
-             ;; Target `>= 34%` of `E` resident while keeping `>= 16` free dynamic slots per layer.
-             (tgt  (fxmin (fxmax 0 (fx- cap 16))
-                          (fxmax hot0 (fxquotient (fx+ (fx* E 34) 99) 100))))
-             (want (fxmin max-per-layer (fxmax 0 (fx- tgt hot0)))))
+             ;; Strictly reserve `>= 16` free dynamic slots per layer (`cap - 16`).
+             (avail (fxmax 0 (fx- (fxmax 0 (fx- cap 16)) hot0)))
+             (want  (fxmin max-per-layer avail)))
         (if (or (null? recs) (fx<= want 0))
           0
-          (let ((sv-vec (make-vector nl #f))
-                (lvec   (make-vector nl '())))
-            (do ((li 0 (fx+ li 1))) ((fx>= li nl))
-              (vector-set! sv-vec li (make-s32vector E 0)))
-            (for-each
-              (lambda (rec)
-                (when (and (list? rec) (fx>= (length rec) 8))
-                  (let ((lscores (list-ref rec 7)))
-                    (when (vector? lscores)
-                      (let ((lim (fxmin nl (vector-length lscores))))
-                        (do ((li 0 (fx+ li 1))) ((fx>= li lim))
-                          (let ((src (vector-ref lscores li))
-                                (dst (:- (vector-ref sv-vec li) :s32vector)))
-                            (when (s32vector? src)
-                              (let ((en (fxmin E (s32vector-length src))))
-                                (do ((e 0 (fx+ e 1))) ((fx>= e en))
-                                  (let ((v (s32vector-ref src e)))
-                                    (when (fx> v 0)
-                                      (s32vector-set! dst e (fx+ (s32vector-ref dst e) v))))))))))))))
-              recs)
-            (do ((li 0 (fx+ li 1))) ((fx>= li nl))
-              (vector-set! lvec li
-                (map car (expert-extract-top-candidates
-                           (:- (vector-ref sv-vec li) :s32vector) E 1 (fxmin E (fx+ want 16))))))
-            (expert-fill-free-dynamic-layers! pdrv nl E bcap lvec want)))))))
+          (let-values (((sv-vec tot) (epistemic-session-extract-sediment-layer-scores recs nl E)))
+            (if (fx<= tot 0)
+              0
+              (let ((lvec (make-vector nl '())))
+                (do ((li 0 (fx+ li 1))) ((fx>= li nl))
+                  (vector-set! lvec li
+                    (map car (expert-extract-top-candidates
+                               (:- (vector-ref sv-vec li) :s32vector) E 1 (fxmin E (fx+ want 16))))))
+                (expert-fill-free-dynamic-layers! pdrv nl E bcap lvec want)))))))))
 
 (.def (EpistemicSessionWarmup. self [AlgorithmEngineBase.])
   feature-name:        'residency-pow2-gpu-session-warmup

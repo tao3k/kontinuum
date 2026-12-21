@@ -650,4 +650,142 @@ theorem mtp_empty_draft_zero_roi_poison (draftSrcIsMtp : Bool) (effVn : Nat) (h 
     simp only [decide_eq_false_iff_not]; omega
   simp [hf]
 
+/-- Pure MTP warmup latch transition (`models/mtl-graph/compiler.ss`):
+    any completed `blk.N` Metal wave (`prefill-chunk` or `b1-presync` with `rc = 0`)
+    latches `mtpWarm = true`, breaking the Over-RAM cold-gate circular deadlock. -/
+def mtpWarmAfterBlkNExec (prevWarm : Bool) (rcZero : Bool) : Bool :=
+  prevWarm || rcZero
+
+/-- Over-RAM `B = 2` MTP turn admission (`tree-grammar-driver.ss`). -/
+def mtpOverRamTurnAdmissible (splitIndReady mtpWarm kvSynced : Bool) (hot0 nExp : Nat) : Bool :=
+  splitIndReady && mtpWarm && kvSynced && decide (0 < nExp) && decide (nExp * 30 ≤ hot0 * 100)
+
+/-- Theorem 27 (`mtp_prefill_chunk_warms_overram_gate`):
+    1. A completed `blk.N` silence-warm or prefill-chunk (`rcZero = true`) latches `mtpWarm = true`,
+       immediately admitting Over-RAM `B = 2` MTP when `splitIndReady ∧ kvSynced ∧ 100*hot0 ≥ 30*nExp`.
+    2. A failed cold `blk.N` execution (`prevWarm = false, rcZero = false`) keeps `mtpWarm = false`,
+       preserving cold-boot protection. -/
+theorem mtp_prefill_chunk_warms_overram_gate (hot0 nExp : Nat) :
+    ((0 < nExp ∧ nExp * 30 ≤ hot0 * 100) →
+      mtpOverRamTurnAdmissible true (mtpWarmAfterBlkNExec false true) true hot0 nExp = true) ∧
+    (mtpOverRamTurnAdmissible true (mtpWarmAfterBlkNExec false false) true hot0 nExp = false) := by
+  constructor
+  · intro ⟨hpos, hpct⟩
+    simp [mtpWarmAfterBlkNExec, mtpOverRamTurnAdmissible]
+    omega
+  · simp [mtpWarmAfterBlkNExec, mtpOverRamTurnAdmissible]
+
+/-- Pure free-slot premount budget (`epistemic-session-premount-hydrated-topic-slots!`):
+    computes `want = min(maxPerLayer, (cap - 16) - hot0)` (saturating in `Nat`). -/
+def nd13PremountWant (cap hot0 maxPerLayer : Nat) : Nat :=
+  let avail := (cap - 16) - hot0
+  if maxPerLayer ≤ avail then maxPerLayer else avail
+
+/-- Theorem 28 (`nd13_alist_premount_free_slot_reserve_sound`):
+    1. Whenever `cap ≥ 16` and `hot0 ≤ cap - 16`, pre-mounting `nd13PremountWant` free slots
+       strictly preserves the `≥ 16` free dynamic slot reserve (`hot0 + want ≤ cap - 16`).
+    2. Whenever `maxPerLayer > 0` and `hot0 < cap - 16`, pre-mounting strictly lifts `hot0`. -/
+theorem nd13_alist_premount_free_slot_reserve_sound (cap hot0 maxPerLayer : Nat)
+    (hcap : 16 ≤ cap) (hhot : hot0 ≤ cap - 16) :
+    (hot0 + nd13PremountWant cap hot0 maxPerLayer ≤ cap - 16) ∧
+    ((0 < maxPerLayer ∧ hot0 < cap - 16) → hot0 < hot0 + nd13PremountWant cap hot0 maxPerLayer) := by
+  unfold nd13PremountWant
+  dsimp only
+  constructor
+  · split <;> omega
+  · intro ⟨hmax, hlt⟩
+    split <;> omega
+
+/-- Pure Over-RAM 1-CB cold-compile ROI filter (`overram-wave-roi-cold?`). -/
+def overramWaveRoiCold (coldTape hasMoe hasRec splitIndBatch1cbHit : Bool) : Bool :=
+  coldTape && (!(hasMoe && hasRec) || splitIndBatch1cbHit)
+
+/-- Theorem 29 (`overram_split_ind_1cb_cold_compile_zero_roi_poison`):
+    1. A genuine one-time `B >= 2` Split-Ind 1-CB cold PSO compile (`coldTape = true`,
+       `splitIndBatch1cbHit = true`) on Over-RAM MoE+GDN is exempt from poisoning the ROI gate.
+    2. Any recurring Over-RAM multi-chunk fallback (`splitIndBatch1cbHit = false`) stays charged
+       (`overramWaveRoiCold = false`), preserving Shannon oracle-impossibility protection.
+    3. Any warm wave (`coldTape = false`) is always charged (`overramWaveRoiCold = false`). -/
+theorem overram_split_ind_1cb_cold_compile_zero_roi_poison (hasMoe hasRec splitHit : Bool) :
+    overramWaveRoiCold true true true true = true ∧
+    overramWaveRoiCold true true true false = false ∧
+    overramWaveRoiCold false hasMoe hasRec splitHit = false := by
+  simp [overramWaveRoiCold]
+
+/-- Pure Split-Ind recurrent-input completion flag (`split-ind-mark-recur-saved-flag`). -/
+def splitIndMarkRecurSaved (saveRecurIn : Bool) (opEnd nOps : Nat) : Nat :=
+  if saveRecurIn && decide (opEnd = nOps) then 1 else 0
+
+/-- Theorem 30 (`split_ind_mark_recur_saved_enables_replay`):
+    1. When a recurrent wave captures inputs (`saveRecurIn = true`) and Split-Ind completes
+       the full op range (`opEnd = nOps`), `splitIndMarkRecurSaved = 1`, enabling GDN+PLE
+       commit replay and eliminating the silent `-4` state-freeze bug.
+    2. Partial ranges (`opEnd < nOps`) or non-saving waves (`saveRecurIn = false`) yield `0`. -/
+theorem split_ind_mark_recur_saved_enables_replay (opEnd nOps : Nat) :
+    splitIndMarkRecurSaved true nOps nOps = 1 ∧
+    (opEnd < nOps → splitIndMarkRecurSaved true opEnd nOps = 0) ∧
+    splitIndMarkRecurSaved false opEnd nOps = 0 := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp [splitIndMarkRecurSaved]
+  · intro hlt
+    unfold splitIndMarkRecurSaved
+    have hne : decide (opEnd = nOps) = false := by
+      simp only [decide_eq_false_iff_not]; omega
+    simp [hne]
+  · simp [splitIndMarkRecurSaved]
+
+/-- Pure Split-Ind row floor (`split-ind-row-floor-q16`). -/
+def splitIndRowFloorQ16 (B rowIdx flEff rawFl : Nat) : Nat :=
+  if 65536 ≤ rawFl then 65536
+  else if B ≤ 1 ∨ rowIdx = 0 then flEff
+  else if flEff ≤ 39322 then flEff else 39322
+
+/-- Theorem 31 (`decode_batch_resident_first_floor_exact_zero_ulp`):
+    1. Under `ZeroUlpExactCert.` (`rawFl ≥ 65536`), EVERY row keeps exact floor `65536` (0 pruning).
+    2. Under `BoundedKlCert.` (`rawFl < 65536`), root row `0` matches `B = 1` (`flEff`) and
+       speculative rows `b > 0` match Split-Ind GPU (`≤ 39322`). -/
+theorem decode_batch_resident_first_floor_exact_zero_ulp (B rowIdx flEff rawFl : Nat) :
+    (65536 ≤ rawFl → splitIndRowFloorQ16 B rowIdx flEff rawFl = 65536) ∧
+    (rawFl < 65536 → splitIndRowFloorQ16 B 0 flEff rawFl = flEff) ∧
+    (rawFl < 65536 → 1 < B → 0 < rowIdx → splitIndRowFloorQ16 B rowIdx flEff rawFl ≤ 39322) := by
+  unfold splitIndRowFloorQ16
+  refine ⟨?_, ?_, ?_⟩
+  · intro h; simp [h]
+  · intro h
+    have h1 : ¬ (65536 ≤ rawFl) := by omega
+    simp [h1]
+  · intro h hB hr
+    have h1 : ¬ (65536 ≤ rawFl) := by omega
+    have h2 : ¬ (B ≤ 1 ∨ rowIdx = 0) := by omega
+    simp only [h1, h2, ↓reduceIte]
+    split <;> omega
+
+/-- Pure O(1) Split-Ind suffix-slice dispatch count (`split-ind-suffix-slice-nd`). -/
+def splitIndSuffixSliceNd (sd nA : Nat) : Nat :=
+  if 1 ≤ sd ∧ sd < nA then 1 + (nA - sd) else 0
+
+/-- Theorem 32 (`split_ind_suffix_slice_bounds_sound`): O(1) suffix-slice bounds (`2 ≤ nd ≤ nA`). -/
+theorem split_ind_suffix_slice_bounds_sound (sd nA : Nat) (hlo : 1 ≤ sd) (hhi : sd < nA) :
+    2 ≤ splitIndSuffixSliceNd sd nA ∧ splitIndSuffixSliceNd sd nA ≤ nA := by
+  unfold splitIndSuffixSliceNd; simp only [hlo, hhi, and_self, ↓reduceIte]; omega
+
+/-- Pure full-40-layer 1-CB batch gate (`split-ind-full-1cb-batch-admissible?`). -/
+def splitIndFull1cbBatchAdmissible (B resFloor cap E consecClean : Nat) : Bool :=
+  decide (1 < B) && decide (resFloor < 65536) &&
+    ((decide (0 < E) && decide (E * 75 ≤ cap * 100)) || decide (1 ≤ consecClean))
+
+/-- Theorem 33 (`split_ind_full_1cb_batch_residency_gated`): high residency or clean pool admits
+    full 1-CB; cold Over-RAM (`<75%`, `consecClean = 0`) uses bounded Mode-B superblocks. -/
+theorem split_ind_full_1cb_batch_residency_gated (B resFloor cap E consecClean : Nat) :
+    ((1 < B ∧ resFloor < 65536 ∧ 0 < E ∧ E * 75 ≤ cap * 100) →
+      splitIndFull1cbBatchAdmissible B resFloor cap E consecClean = true) ∧
+    ((cap * 100 < E * 75 ∧ consecClean = 0) →
+      splitIndFull1cbBatchAdmissible B resFloor cap E consecClean = false) := by
+  unfold splitIndFull1cbBatchAdmissible; constructor
+  · intro ⟨hB, hfl, hE, hcap⟩; simp [hB, hfl, hE, hcap]
+  · intro ⟨hlow, hcc⟩
+    have h1 : decide (E * 75 ≤ cap * 100) = false := by simp only [decide_eq_false_iff_not]; omega
+    have h2 : decide (1 ≤ consecClean) = false := by simp only [decide_eq_false_iff_not]; omega
+    simp [h1, h2]
+
 end Kontinuum.SchemeParallelPillars

@@ -415,6 +415,7 @@
                                    (_rl (gpu-prog-release-tickets! mg))
                                    (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg cb 0 1 out-s32 st4) -1)))
                               (when (= rc2 0)
+                                (gpu-prog-mark-mtp-warm! main-g #t)
                                 (let ((np (+ p0 cb)))
                                   (atomic-box-set! base-pos-box np)
                                   (when sl-st
@@ -440,6 +441,7 @@
                            (_rl (gpu-prog-release-tickets! mg))
                            (rc2 (if (= rc1 0) (gpu-prog-end-wave! mg 1 0 1 out1-s32 st4) -1)))
                       (when (= rc2 0)
+                        (gpu-prog-mark-mtp-warm! main-g #t)
                         (let ((np (min (- max-seq-len 2) (+ bp 1))))
                           (atomic-box-set! base-pos-box np)
                           (when sl-st
