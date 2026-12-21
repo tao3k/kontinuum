@@ -136,8 +136,9 @@
         idx dred inc0-id lsess #f '()))))
 
 (def (opt-session-taboo? (sess : opt-session) axis-sym val) => :boolean
-  (or (causal-opt-axis-taboo? sess axis-sym val)
-      (if (hash-key? (opt-session-taboo-ht sess) (%taboo-key axis-sym val)) #t #f)))
+  (if (opt-session-dred-receipt sess)
+    (causal-opt-axis-taboo? sess axis-sym val)
+    (if (hash-key? (opt-session-taboo-ht sess) (%taboo-key axis-sym val)) #t #f)))
 
 (def (opt-session-attributions (sess : opt-session))
   (diagnose-operator-factors
@@ -183,7 +184,9 @@
        (set! (opt-session-incumbent-report sess) cand-rep)
        (set! (opt-session-incumbent-config sess) cand-cfg)
        (set! (opt-session-promotions sess)
-             (fx+ (opt-session-promotions sess) 1)))
+             (fx+ (opt-session-promotions sess) 1))
+       ;; Sync fallback table with Kleene LFP DReD retraction on incumbent promotion
+       (hash-clear! (opt-session-taboo-ht sess)))
       (else
        (set! (opt-session-rejections sess)
              (fx+ (opt-session-rejections sess) 1))

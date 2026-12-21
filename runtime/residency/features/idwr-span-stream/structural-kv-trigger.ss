@@ -317,21 +317,27 @@
               (max 0 (- (structural-kv-pool-gpu-slab-bytes p) vbytes)))
         #t))))
 
-(def (%evict-lru-anchor-emkv2! (p : structural-kv-pool)) => :boolean
+(def (%anchor-evict-tier (e : structural-anchor-emkv2-entry) (pt : :fixnum) (pdk : :string) (ps : :fixnum)) => :fixnum
+  (let ((edk (structural-anchor-emkv2-entry-doc-key e)))
+    (cond ((and (fx> (string-length pdk) 0) (fx= (structural-anchor-emkv2-entry-tenant-tag e) pt)
+                (string=? edk pdk) (fx< (structural-anchor-emkv2-entry-tok-len e) ps)) 0)
+          ((fx> (string-length edk) 0) 1)
+          (else 2))))
+
+(def (%evict-lru-anchor-emkv2! (p : structural-kv-pool) (pt : :fixnum := -1) (pdk : :string := "") (ps : :fixnum := 0)) => :boolean
   (let ((ancs (structural-kv-pool-anchor-emkv2s p)))
-    (if (null? ancs)
-      #f
+    (if (null? ancs) #f
       (let* ((victim (let lp ((r (cdr ancs)) (best (car ancs)))
                        (if (null? r) best
-                         (lp (cdr r)
-                             (if (fx< (structural-anchor-emkv2-entry-last-use-seq (car r))
-                                      (structural-anchor-emkv2-entry-last-use-seq best))
-                               (car r) best)))))
+                         (let* ((c (car r)) (tc (%anchor-evict-tier c pt pdk ps)) (tb (%anchor-evict-tier best pt pdk ps)))
+                           (lp (cdr r) (if (or (fx< tc tb)
+                                               (and (fx= tc tb)
+                                                    (fx< (structural-anchor-emkv2-entry-last-use-seq c)
+                                                         (structural-anchor-emkv2-entry-last-use-seq best))))
+                                         c best))))))
              (vbytes (structural-anchor-emkv2-entry-byte-size victim)))
-        (set! (structural-kv-pool-anchor-emkv2s p)
-              (filter (lambda (x) (not (eq? x victim))) ancs))
-        (set! (structural-kv-pool-host-anchor-bytes p)
-              (max 0 (- (structural-kv-pool-host-anchor-bytes p) vbytes)))
+        (set! (structural-kv-pool-anchor-emkv2s p) (filter (lambda (x) (not (eq? x victim))) ancs))
+        (set! (structural-kv-pool-host-anchor-bytes p) (max 0 (- (structural-kv-pool-host-anchor-bytes p) vbytes)))
         #t))))
 
 ;; Mode 3 DReD `O(blast_radius)` Invalidation (Lean Theorem 5):
@@ -519,7 +525,7 @@
                               (let ev ((g 0))
                                 (when (and (fx< g 64)
                                            (> (+ p.host-anchor-bytes rlen) p.max-host-bytes)
-                                           (%evict-lru-anchor-emkv2! p))
+                                           (%evict-lru-anchor-emkv2! p tenant-tag doc-key anc-len))
                                   (ev (fx+ g 1))))
                               (if (> (+ p.host-anchor-bytes rlen) p.max-host-bytes)
                                 #f

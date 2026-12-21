@@ -143,6 +143,10 @@
           (not prog)
           (not (ics-resolved-turn-envelope? env))
           (not (ics-resolved-turn-envelope-has-org-c4-layers? env))
+          ;; Explicit `:EMUU_STRATUM:` Evolution sessions already capture `L_top`
+          ;; cleanly at the end of every round via `org-layer-capture-completed-top!`,
+          ;; so capturing `L_{n-2}` again would duplicate 300+ MiB Host-RAM slabs.
+          (ics-resolved-turn-envelope-has-org-structure? env)
           (fx< live-lcp +structural-kv-min-anchor-tokens+)
           (fx>= live-lcp (fx- n-pids 1)))
     #f

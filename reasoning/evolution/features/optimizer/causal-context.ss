@@ -55,6 +55,7 @@
   causal-opt-config-tried?
   causal-opt-axis-taboo?
   causal-opt-retracted-incumbents
+  causal-opt-retracted-taboos
   causal-opt-grounded-visible-ids
   causal-opt-grounded-cone-gql
   causal-opt-verify-lineage-dag
@@ -80,63 +81,31 @@
 ;; 1. Canonical 60-Bit Fingerprints, Node IDs & Pure Value Helpers
 ;; -------------------------------------------------------------------------
 
-(def (%cc-sexpr->str x) => :string
-  (call-with-output-string (lambda (p) (write x p))))
-
+(def (%cc-sexpr->str x) => :string (call-with-output-string (lambda (p) (write x p))))
 (def (%cc-fmt-dec x) => :string
-  (if (not (and (real? x) (finite? x)))
-    "NaN"
-    (let* ((v (exact->inexact x))
-           (s (inexact->exact (round (fl* v 100.0))))
-           (neg? (< s 0))
-           (a (abs s))
-           (w (quotient a 100))
-           (f (remainder a 100)))
-      (string-append (if neg? "-" "")
-                     (number->string w) "."
-                     (if (< f 10) "0" "")
-                     (number->string f)))))
-
+  (if (not (and (real? x) (finite? x))) "NaN"
+    (let* ((s (inexact->exact (round (fl* (exact->inexact x) 100.0))))
+           (a (abs s)) (w (quotient a 100)) (f (remainder a 100)))
+      (string-append (if (< s 0) "-" "") (number->string w) "." (if (< f 10) "0" "") (number->string f)))))
 (def (%cc-fnv1a-u64 (s : :string)) => :integer
   (let ((n (string-length s)))
     (let lp ((i 0 :- :fixnum) (h 14695981039346656037 :- :integer))
-      (if (fx>= i n)
-        h
-        (let ((b (char->integer (string-ref s i))))
-          (lp (fx+ i 1)
-              (bitwise-and (* (bitwise-xor h b) 1099511628211)
-                           #xFFFFFFFFFFFFFFFF)))))))
-
-(def (%cc-fnv1a-hex (s : :string)) => :string
-  (number->string (%cc-fnv1a-u64 s) 16))
-
+      (if (fx>= i n) h
+        (lp (fx+ i 1) (bitwise-and (* (bitwise-xor h (char->integer (string-ref s i))) 1099511628211) #xFFFFFFFFFFFFFFFF))))))
+(def (%cc-fnv1a-hex (s : :string)) => :string (number->string (%cc-fnv1a-u64 s) 16))
 (def (%cc-fp60 (tag : :string) (payload : :string)) => :fixnum
   (:- (bitwise-and (%cc-fnv1a-u64 (string-append tag ":" payload)) +causal-opt-fp60-mask+) :fixnum))
-
-(def (causal-opt-cfg-digest (cfg : :list)) => :string
-  (%cc-fnv1a-hex (%cc-sexpr->str cfg)))
-
-(def (causal-opt-cfg-fp60 (cfg : :list)) => :fixnum
-  (%cc-fp60 "opt-cfg" (%cc-sexpr->str cfg)))
-
-(def (causal-opt-taboo-key axis-sym val) => :string
-  (string-append (symbol->string axis-sym) "=" (%cc-sexpr->str val)))
-
-(def (causal-opt-taboo-fp60 axis-sym val) => :fixnum
-  (%cc-fp60 "opt-taboo" (causal-opt-taboo-key axis-sym val)))
-
-(def (causal-opt-spec-node-id spec) => :string
-  (string-append "OPT:SPEC:" (symbol->string (.@ spec operator-name))))
-
-(def (causal-opt-trial-node-id (iter : :fixnum)) => :string
-  (string-append "OPT:TRIAL:" (number->string iter)))
-
-(def (causal-opt-incumbent-node-id (iter : :fixnum)) => :string
-  (string-append "OPT:INCUMBENT:" (number->string iter)))
-
-(def (causal-opt-taboo-node-id axis-sym val) => :string
-  (string-append "OPT:TABOO:" (causal-opt-taboo-key axis-sym val)))
-
+(def (causal-opt-cfg-digest (cfg : :list)) => :string (%cc-fnv1a-hex (%cc-sexpr->str cfg)))
+(def (causal-opt-cfg-fp60 (cfg : :list)) => :fixnum (%cc-fp60 "opt-cfg" (%cc-sexpr->str cfg)))
+(def (causal-opt-taboo-key axis-sym val) => :string (string-append (symbol->string axis-sym) "=" (%cc-sexpr->str val)))
+(def (causal-opt-taboo-fp60 axis-sym val) => :fixnum (%cc-fp60 "opt-taboo" (causal-opt-taboo-key axis-sym val)))
+(def (causal-opt-spec-node-id spec) => :string (string-append "OPT:SPEC:" (symbol->string (.@ spec operator-name))))
+(def (causal-opt-trial-node-id (iter : :fixnum)) => :string (string-append "OPT:TRIAL:" (number->string iter)))
+(def (causal-opt-incumbent-node-id (iter : :fixnum)) => :string (string-append "OPT:INCUMBENT:" (number->string iter)))
+(def (causal-opt-taboo-node-id axis-sym val (inc-id : :string := "")) => :string
+  (if (fx> (string-length inc-id) 0)
+    (string-append "OPT:TABOO:" inc-id ":" (causal-opt-taboo-key axis-sym val))
+    (string-append "OPT:TABOO:" (causal-opt-taboo-key axis-sym val))))
 (def (causal-opt-mvcc-ctx (iter : :fixnum)) => epistemic-mvcc-query-ctx
   (make-epistemic-mvcc-query-ctx (fx+ iter 1) (fx+ iter 1) 0 "opt-evolution" 4))
 
@@ -295,7 +264,8 @@
                      0 0
                      (list (list 'incumbent 'cfg base-cfg)
                            (list 'incumbent 'lat-us (OperatorEvalReport-latency-us base-rep)))))
-         (e-dep    (%make-opt-edge inc0-id tr0-id 'depends-on 0))
+         (e-tr0    (%make-opt-edge spec-id tr0-id 'depends-on 0))
+         (e-dep    (%make-opt-edge tr0-id inc0-id 'depends-on 0))
          (nht      (make-hash-table)))
     (hash-put! nht spec-id n-spec)
     (hash-put! nht tr0-id n-tr0)
@@ -304,7 +274,7 @@
     (%seal-trial-evidence! lsess 0 spec-id base-cfg base-rep)
     ;; Pillar 3: Ban baseline config in Lineage's Seam-3 Immortal 60-bit `noneOf` table
     (causal-lineage-ban-fingerprint! lsess (causal-opt-cfg-fp60 base-cfg) "observed-baseline")
-    (let* ((graph (make-epistemic-org-graph (list n-spec n-tr0 n-inc0) (list e-dep) nht))
+    (let* ((graph (make-epistemic-org-graph (list n-spec n-tr0 n-inc0) (list e-tr0 e-dep) nht))
            (idx   (epistemic-build-org-graph-index graph))
            (dred  (epistemic-memory-compute-dred-revision idx (causal-opt-mvcc-ctx 0))))
       (values idx dred inc0-id lsess))))
@@ -338,17 +308,13 @@
                         (OperatorEvalReport-parity-ok? cand-rep))))
     ;; Pillar 2 (`Reasoning.evidence`): Seal Rank-3 measurement report
     (%seal-trial-evidence! lsess iter spec-id cand-cfg cand-rep)
-    ;; Pillar 3 (`Reasoning.lineage`): Step lineage DAG + immortal `noneOf` bans
+    ;; Pillar 3 (`Reasoning.lineage`): Step lineage DAG + immortal `noneOf` ban on EXACT full config ONLY
+    ;; (Context-conditioned single-factor taboos live in Pillar 1 TemporalCausality DReD so enabling
+    ;; promotions automatically retract stale taboos while keeping exact failing configs immortally banned!)
     (causal-lineage-step-and-seal! lsess (if promoted? 0 1) iter (not promoted?))
     (causal-lineage-ban-fingerprint!
       lsess (causal-opt-cfg-fp60 cand-cfg)
       (if promoted? "observed-promoted" "observed-rejected"))
-    (for-each
-      (lambda (kv)
-        (causal-lineage-ban-fingerprint!
-          lsess (causal-opt-taboo-fp60 (car kv) (cdr kv))
-          (symbol->string taboo-reason)))
-      new-taboos)
     ;; Pillar 1 (`Reasoning.temporal-causality`): Append graph nodes/edges & run DReD
     (let* ((gen-str (number->string (causal-lineage-session-active-gen lsess)))
            (n-tr    (%make-opt-org-node
@@ -369,20 +335,23 @@
                       iter iter
                       (list (list 'trial 'cfg cand-cfg)
                             (list 'trial 'lat-us (OperatorEvalReport-latency-us cand-rep)))))
+           ;; Empirical trial depends on immutable Stratum-0 `spec-id` (NOT `prev-inc-id`!),
+           ;; preventing incumbent supersession from collapsing winning trial observations.
            (cur-idx (epistemic-index-append-node!
-                      idx n-tr (list (%make-opt-edge tr-id prev-inc-id 'after iter))))
+                      idx n-tr (list (%make-opt-edge spec-id tr-id 'depends-on iter))))
            (cur-inc prev-inc-id))
       (for-each
         (lambda (kv)
           (let* ((tkey (causal-opt-taboo-key (car kv) (cdr kv)))
-                 (tid  (causal-opt-taboo-node-id (car kv) (cdr kv))))
+                 (tid  (causal-opt-taboo-node-id (car kv) (cdr kv) prev-inc-id)))
             (unless (hash-key? (epistemic-org-graph-index-id->rank cur-idx) tid)
               (let ((n-tab (%make-opt-org-node
                              tid spec-id spec-id 2 1
-                             (string-append "Taboo " tkey " (" (symbol->string taboo-reason) ")")
+                             (string-append "Taboo " tkey " |" prev-inc-id " (" (symbol->string taboo-reason) ")")
                              '("opt_taboo")
                              (list (cons "ID" tid)
                                    (cons "EMUU_STRATUM" "1")
+                                   (cons "CONDITION_INCUMBENT" prev-inc-id)
                                    (cons "TABOO_KEY" tkey)
                                    (cons "TABOO_AXIS" (symbol->string (car kv)))
                                    (cons "TABOO_VAL" (%cc-sexpr->str (cdr kv)))
@@ -390,10 +359,14 @@
                                    (cons "LINEAGE_GEN" gen-str)
                                    (cons "WITNESS_DIGEST" cfg-dig))
                              iter iter
-                             (list (list 'taboo (car kv) (cdr kv))))))
+                             (list (list 'taboo (car kv) (cdr kv) prev-inc-id)))))
+                ;; Conditioned DReD support: `prev-inc-id --depends-on--> tid` so promoting a new
+                ;; incumbent (`new-inc --supersedes--> prev-inc`) transitively retracts `tid`!
                 (set! cur-idx
                       (epistemic-index-append-node!
-                        cur-idx n-tab (list (%make-opt-edge tid tr-id 'invalidates iter))))))))
+                        cur-idx n-tab
+                        (list (%make-opt-edge prev-inc-id tid 'depends-on iter)
+                              (%make-opt-edge tid tr-id 'invalidates iter))))))))
         new-taboos)
       (when promoted?
         (let* ((new-inc-id (causal-opt-incumbent-node-id iter))
@@ -416,7 +389,7 @@
                 (epistemic-index-append-node!
                   cur-idx n-inc
                   (list (%make-opt-edge new-inc-id prev-inc-id 'supersedes iter)
-                        (%make-opt-edge new-inc-id tr-id 'depends-on iter))))
+                        (%make-opt-edge tr-id new-inc-id 'depends-on iter))))
           (set! cur-inc new-inc-id)))
       (let ((dred (epistemic-memory-compute-dred-revision cur-idx (causal-opt-mvcc-ctx iter))))
         (values cur-idx dred cur-inc)))))
@@ -437,17 +410,49 @@
                       (causal-opt-mvcc-ctx (opt-session-iteration sess)))))
         (if (hash-key? (opt-session-tried-configs-ht sess) (%cc-sexpr->str cfg)) #t #f))))
 
+;; Context-conditioned DReD taboo check (Lean `ConditionedDredTabooEvolutionSafety`):
+;; `(axis, val)` is actively taboo iff an `opt_taboo` node with `TABOO_KEY` is in the
+;; current Kleene LFP DReD `grounded-visible-ids` (i.e. its supporting incumbent has NOT
+;; been superseded by an enabling promotion!).
 (def (causal-opt-axis-taboo? (sess : opt-session) axis-sym val) => :boolean
-  (let ((lsess (opt-session-lineage-session sess))
-        (idx   (opt-session-causal-index sess)))
-    (or (and (causal-lineage-session? lsess)
-             (causal-lineage-fingerprint-banned? lsess (causal-opt-taboo-fp60 axis-sym val)))
-        (and (epistemic-org-graph-index? idx)
-             (pair? (epistemic-index-sexpr-select-node-ids
-                      idx
-                      `(and (tag "opt_taboo") (prop "TABOO_KEY" ,(causal-opt-taboo-key axis-sym val)))
-                      (causal-opt-mvcc-ctx (opt-session-iteration sess)))))
-        (if (hash-key? (opt-session-taboo-ht sess) (causal-opt-taboo-key axis-sym val)) #t #f))))
+  (let ((dred (opt-session-dred-receipt sess))
+        (idx  (opt-session-causal-index sess))
+        (tkey (causal-opt-taboo-key axis-sym val)))
+    (if (and (memory-revision-receipt? dred) (epistemic-org-graph-index? idx))
+      (let ((cands (epistemic-index-sexpr-select-node-ids
+                     idx
+                     `(and (tag "opt_taboo") (prop "TABOO_KEY" ,tkey))
+                     (causal-opt-mvcc-ctx (opt-session-iteration sess))))
+            (gvis  (memory-revision-receipt-grounded-visible-ids dred)))
+        (let lp ((xs cands))
+          (cond ((null? xs) #f)
+                ((member (car xs) gvis) #t)
+                (else (lp (cdr xs))))))
+      (if (hash-key? (opt-session-taboo-ht sess) tkey) #t #f))))
+
+(def (%extract-taboo-key-from-id (id : :string)) => :string
+  (let lp ((i (fx- (string-length id) 1)))
+    (cond ((fx< i 0) id)
+          ((char=? (string-ref id i) #\:) (substring id (fx+ i 1) (string-length id)))
+          (else (lp (fx- i 1))))))
+
+;; Returns deduplicated list of `TABOO_KEY` strings (e.g. `("n-tile=128")`) whose
+;; conditioned taboo nodes were transitively retracted by Kleene LFP DReD upon
+;; incumbent supersession!
+(def (causal-opt-retracted-taboos (sess : opt-session)) => :list
+  (let ((dred (opt-session-dred-receipt sess)))
+    (if (not (memory-revision-receipt? dred))
+      '()
+      (let ((seen (make-hash-table)) (out '()))
+        (for-each
+          (lambda (id)
+            (when (and (string? id) (string-prefix? "OPT:TABOO:" id))
+              (let ((tk (%extract-taboo-key-from-id id)))
+                (unless (hash-key? seen tk)
+                  (hash-put! seen tk #t)
+                  (set! out (cons tk out))))))
+          (memory-revision-receipt-all-retired-ids dred))
+        (reverse out)))))
 
 (def (causal-opt-retracted-incumbents (sess : opt-session)) => :list
   (let ((dred (opt-session-dred-receipt sess)))
@@ -516,10 +521,13 @@
                                axes))
              (reverse out)))
          (seen-cfg (make-hash-table))
+         (unlocked-ht (let ((h (make-hash-table)))
+                        (for-each (lambda (tk) (hash-put! h tk #t)) (causal-opt-retracted-taboos sess))
+                        h))
          (per-axis-queues
            (map (lambda (ax)
                   (let* ((nm (OperatorFactorAxis-name ax)) (cur (operator-config-ref inc-cfg nm #f))
-                         (sc (%axis-headroom-score attrs nm)) (qs '()))
+                         (sc (%axis-headroom-score attrs nm)) (pri '()) (qs '()))
                     (for-each
                       (lambda (v)
                         (unless (or (equal? v cur) (causal-opt-axis-taboo? sess nm v))
@@ -528,9 +536,11 @@
                                  (ckey (%cc-sexpr->str cand-cfg)))
                             (unless (or (hash-key? seen-cfg ckey) (causal-opt-config-tried? sess cand-cfg))
                               (hash-put! seen-cfg ckey #t)
-                              (set! qs (cons (vector ovs cand-cfg sc nm) qs))))))
+                              (if (hash-key? unlocked-ht (causal-opt-taboo-key nm v))
+                                (set! pri (cons (vector ovs cand-cfg (+ sc 0.5) nm) pri))
+                                (set! qs  (cons (vector ovs cand-cfg sc nm) qs)))))))
                       (OperatorFactorAxis-domain ax))
-                    (reverse qs)))
+                    (append (reverse pri) (reverse qs))))
                 ordered-axes))
          (two-resv (if (and include-two-factor? (fx>= max-moves 8)) 4 0))
          (s-cap    (fxmax 1 (fx- max-moves two-resv)))
@@ -609,6 +619,7 @@
           (cons 'grounded-visible-count (length gvis))
           (cons 'retracted-incumbent-count (length rets))
           (cons 'retracted-incumbent-ids rets)
+          (cons 'dred-retracted-taboos (causal-opt-retracted-taboos sess))
           (cons 'active-incumbent-node (opt-session-incumbent-node-id sess))
           (cons 'evidence-sealed-count
                 (if (causal-lineage-session? lsess)
@@ -682,6 +693,7 @@
             ("active_incumbent_id" (opt-session-incumbent-node-id sess))
             ("active_incumbent_lat_us" (OperatorEvalReport-latency-us inc-rep))
             ("retracted_incumbents" (causal-opt-retracted-incumbents sess))
+            ("dred_retracted_taboos" (causal-opt-retracted-taboos sess))
             ("lineage_immortal_bans"
              (if (causal-lineage-session? lsess)
                (hash-length (causal-lineage-session-immortal-bans lsess))

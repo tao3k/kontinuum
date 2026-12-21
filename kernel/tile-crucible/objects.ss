@@ -20,6 +20,7 @@
         "./hardware-calibration.ss"
         "./catalog-persistence.ss"
         "./s-tile-lang-operator-specs.ss"
+        "./s-tile-lang-metal-coupled-spec.ss"
         "./s-tile-lang-superwave-specs.ss"
         "./parallel-silicon-wave.ss")
 
@@ -40,5 +41,6 @@
   (import: "./hardware-calibration.ss")
   (import: "./catalog-persistence.ss")
   (import: "./s-tile-lang-operator-specs.ss")
+  (import: "./s-tile-lang-metal-coupled-spec.ss")
   (import: "./s-tile-lang-superwave-specs.ss")
   (import: "./parallel-silicon-wave.ss"))

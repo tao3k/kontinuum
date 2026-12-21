@@ -89,9 +89,13 @@
              (hist  (opt-run-loop! sess human 4))
              (sum   (opt-session-summary sess)))
         (check (length hist) => 3)
-        ;; Step 1 (`vec=4`) regressed by 1.35x -> rejected & tabooed!
+        ;; Step 1 (`vec=4`) regressed by 1.35x -> rejected & conditioned-tabooed under OPT:INCUMBENT:0;
+        ;; subsequent promotions retract stale OPT:INCUMBENT:0 taboos via Kleene LFP DReD while
+        ;; keeping the exact failing config immortally banned!
         (check (opt-step-record-promoted? (list-ref hist 0)) => #f)
-        (check (opt-session-taboo? sess 'vec 4) => #t)
+        (check (opt-step-record-tabooed-pairs (list-ref hist 0)) => '((vec . 4)))
+        (check (pair? (member "vec=4" (causal-opt-retracted-taboos sess))) => #t)
+        (check (causal-opt-config-tried? sess (opt-step-record-config-alist (list-ref hist 0))) => #t)
         ;; Steps 2 & 3 strictly promoted monotonically!
         (check (opt-step-record-promoted? (list-ref hist 1)) => #t)
         (check (opt-step-record-promoted? (list-ref hist 2)) => #t)
