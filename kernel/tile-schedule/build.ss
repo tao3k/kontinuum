@@ -13,6 +13,7 @@
         "funcs"
         "online-solver"
         "tile-descriptor-catalog"
+        "tile-dispatch-cost-model"
         "tile-dispatch-solver"
         "graph-dag-analyzer"
         "features/csr-dag-analyzer/types"

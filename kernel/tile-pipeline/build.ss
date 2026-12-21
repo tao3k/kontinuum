@@ -146,6 +146,7 @@
         "features/graph-ast/per-expert-sliced-moe-grouped-gemm-tiles"
         "features/graph-ast/expert-grouped-moe-tiles"
         "features/graph-ast/q4-zero-shift-and-narrow-tiles"
+        "features/graph-ast/q6k-and-narrow-hoisted-tiles"
         "features/graph-ast/kquant-and-q5-hoisted-tiles"
         "features/graph-ast/zero-shift-hoisted-tiles"
         "features/msl-staging/cross-backend-ast-kernels"
