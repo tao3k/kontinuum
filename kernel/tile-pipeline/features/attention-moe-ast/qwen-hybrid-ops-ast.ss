@@ -13,9 +13,12 @@
 ;;;
 ;;; Compiled AOT Actor-Fanout shader CST module (composable with POO prototypes).
 
-(import :tao3k/kontinuum/compiler/abi/c/tree
+(import (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/gpu-dsl
+        :tao3k/kontinuum/kernel/s-tile-lang/objects
+        :tao3k/kontinuum/kernel/tile-pipeline/features/tile-op-lattice/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/features/msl-staging/cross-backend-ast)
 
@@ -24,7 +27,13 @@
         stage-gpu-qwen35-gdn-v-perm-0ulp
         stage-msl-qwen35-split-qg-0ulp
         stage-msl-qwen35-sigmoid-gate-0ulp
-        stage-msl-qwen35-gdn-v-perm-0ulp)
+        stage-msl-qwen35-gdn-v-perm-0ulp
+        ;; 5-Backend Portable S-Tile-Lang Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+        Qwen35SplitQgTileOp.
+        Qwen35SigmoidGateTileOp.
+        Qwen35GdnVPermTileOp.
+        +qwen-hybrid-s-tile-op-catalog+
+        emit-qwen-hybrid-s-tile-ops-ast)
 
 (def (%q35-gpu->msl (gk : staged-gpu-kernel)) => staged-msl-kernel
   (using (g gk :- staged-gpu-kernel)
@@ -162,3 +171,84 @@
 
 (def (stage-msl-qwen35-gdn-v-perm-0ulp (dim : :fixnum := 5120)) => staged-msl-kernel
   (%q35-gpu->msl (stage-gpu-qwen35-gdn-v-perm-0ulp 'apple8-m2pro dim)))
+
+;; ===========================================================================
+;; 5-Backend Portable S-Tile-Lang IR Prototypes (Metal/CUDA/ROCm/Vulkan/Ascend)
+;; ===========================================================================
+
+(.def (Qwen35SplitQgTileOp. self [TileOpBase.])
+  op-family: 'qwen-hybrid-ssm
+  feature-name: 'attention-moe-ast
+  impl-name: 'qwen35-split-qg-s-tile
+  op-kind: 'qwen35-split-qg dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_qwen35"
+  bm: 1 bn: 256 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 4096
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_qwen35_split_qg"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'kont_stile_qwen35_split_qg
+        ((ro float q_full 0) (rw float q_out 1) (rw float gate_out 2)
+         (const uint B 3) (const uint n_heads 4) (const uint hd 5))
+        (decl uint gx (+ (* (gid-x) (u 256)) tid))
+        (decl uint bh (gid-y))
+        (if (or (>= bh (* B n_heads)) (>= gx hd)) ((return)))
+        (decl ulong s (+ (* (call ulong bh) (call ulong (* (u 2) hd))) (call ulong gx)))
+        (decl ulong o (+ (* (call ulong bh) (call ulong hd)) (call ulong gx)))
+        (set! (ref q_out o) (ref q_full s))
+        (set! (ref gate_out o) (ref q_full (+ s (call ulong hd)))))))
+
+(.def (Qwen35SigmoidGateTileOp. self [TileOpBase.])
+  op-family: 'qwen-hybrid-ssm
+  feature-name: 'attention-moe-ast
+  impl-name: 'qwen35-sigmoid-gate-s-tile
+  op-kind: 'qwen35-sigmoid-gate dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_qwen35"
+  bm: 1 bn: 256 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 4096
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_qwen35_sigmoid_gate"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'kont_stile_qwen35_sigmoid_gate
+        ((rw float x_inout 0) (ro float gate 1) (const uint count 2))
+        (decl uint idx (+ (* (gid-1d) (u 256)) tid))
+        (if (< idx count)
+          ((decl float g (ref gate idx))
+           (set! (ref x_inout idx)
+                 (* (ref x_inout idx) (/ (f 1.0) (+ (f 1.0) (call exp (neg g)))))))))))
+
+(.def (Qwen35GdnVPermTileOp. self [TileOpBase.])
+  op-family: 'qwen-hybrid-ssm
+  feature-name: 'attention-moe-ast
+  impl-name: 'qwen35-gdn-v-perm-s-tile
+  op-kind: 'qwen35-gdn-v-perm dtype-sym: 'f32 qname: "f32" pso-prefix: "kont_stile_qwen35"
+  bm: 1 bn: 256 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 4096
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "kont_stile_qwen35_gdn_v_perm"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-2d-tid L 'kont_stile_qwen35_gdn_v_perm
+        ((ro float src_tiled 0) (rw float dst_grouped 1)
+         (const uint B 2) (const uint n_k 3) (const uint n_v 4) (const uint d_v 5))
+        (decl uint d (+ (* (gid-x) (u 256)) tid))
+        (decl uint bh (gid-y))
+        (if (or (>= d d_v) (>= bh (* B n_v)) (== n_v (u 0))) ((return)))
+        (decl uint b (/ bh n_v))
+        (decl uint dst_h (% bh n_v))
+        (decl uint src_h dst_h)
+        (if (and (> n_k (u 0)) (< n_k n_v) (== (% n_v n_k) (u 0)))
+          ((decl uint rep (/ n_v n_k))
+           (decl uint k (/ dst_h rep))
+           (decl uint r (% dst_h rep))
+           (set! src_h (+ (* r n_k) k))))
+        (decl ulong dv_tot (* (call ulong n_v) (call ulong d_v)))
+        (set! (ref dst_grouped (+ (* (call ulong b) dv_tot)
+                                  (* (call ulong dst_h) (call ulong d_v))
+                                  (call ulong d)))
+              (ref src_tiled (+ (* (call ulong b) dv_tot)
+                                (* (call ulong src_h) (call ulong d_v))
+                                (call ulong d)))))))
+
+(def +qwen-hybrid-s-tile-op-catalog+
+  (list Qwen35SplitQgTileOp. Qwen35SigmoidGateTileOp. Qwen35GdnVPermTileOp.))
+
+(def (emit-qwen-hybrid-s-tile-ops-ast (L MetalTileLowering.))
+  (map (lambda (op) ((.@ op .emit-ast) L)) +qwen-hybrid-s-tile-op-catalog+))
