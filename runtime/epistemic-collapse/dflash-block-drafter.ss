@@ -90,7 +90,13 @@
         dflash-next-horizon-sat-streak
         dflash-b1-t1-calibration-mode
         dflash-inram-eblk-next-state
+        dflash-inram-eblk-backoff-next
         dflash-inram-eblk-pause-wakeup?
+        dflash-bf16-ground-width-bucket
+        dflash-bf16-ground-rows-per-tg
+        dflash-bf16-v4-admissible?
+        dflash-symmetric-roi-base-b1-ms
+        dflash-async-stash-cap-flush-admissible?
         dflash-effective-post-chunk-window
         dflash-frspec-async-plan-admissible?
         focal-facts-async-defer-admissible?
@@ -322,6 +328,7 @@
     (when (fx= e.veto-cooldown-rem 0)
       (set! e.cooldown-rem 0)
       (set! e.consec-blocks 0)
+      (set! e.eblk-backoff-cur 0)
       (set! e.backoff-h-mbits 0)
       (set! e.pre-draft-skips 0)))
   (void))
@@ -349,9 +356,11 @@
   (using (e eng :- dflash-block-engine)
     (let ((t1-ms (entropy-tree-governor-t1-ms-ewma e.governor)))
       (when (fl> t1-ms 1.0)
-        (let ((was-cd? (speculative-roi-gate-in-cooldown? e.roi-gate)))
+        (let* ((was-cd? (speculative-roi-gate-in-cooldown? e.roi-gate))
+               (eff-b1  (dflash-symmetric-roi-base-b1-ms
+                          (%dflash-inram-strided? e.prog) t1-ms e.clean-ground-ms-ewma)))
           (speculative-roi-gate-observe!
-            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms t1-ms cold-tape? #t proposed-width)
+            e.roi-gate admitted? n-acc draft-ms verify-ms extra-ms eff-b1 cold-tape? #t proposed-width)
           (when (and (not was-cd?) (speculative-roi-gate-in-cooldown? e.roi-gate))
             (set! e.roi-backoff-h-mbits
               (if (entropy-tree-governor-live-h-valid? e.governor)
@@ -373,7 +382,8 @@
                             (dflash-inram-eblk-pause-wakeup? e.cooldown-rem lh-ok? lh-mb))))
           (set! e.cooldown-rem 0)
           (set! e.backoff-h-mbits 0)
-          (set! e.consec-blocks 0))
+          (set! e.consec-blocks 0)
+          (set! e.eblk-backoff-cur 0))
         ;; Single-authority governor + bounded In-RAM `eblk` short pause (`<= 3` waves) &
         ;; monotone tau(2)-aware pre-draft Shannon cap (`Q6kBk128SingleReadAndEntropyGatedPrefetchSafety.lean`):
         (let* ((canary (if ir? 4 8))
@@ -439,8 +449,9 @@
                           (when (dflash-roi-observe-admissible? ir? #f force-unthrottled?)
                             (dflash-engine-roi-observe! eng #f 1 dt-ms 0.0 0.0 #f))
                           (if ir?
-                            (let-values (((nc np) (dflash-inram-eblk-next-state #t e.consec-blocks)))
+                            (let-values (((nc np ncur) (dflash-inram-eblk-backoff-next #t e.consec-blocks e.eblk-backoff-cur)))
                               (set! e.consec-blocks nc)
+                              (set! e.eblk-backoff-cur ncur)
                               (when (fx> np 0)
                                 (set! e.cooldown-rem np)
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0))))
@@ -450,11 +461,15 @@
                                 (set! e.cooldown-rem (fxmax e.cooldown-rem ncd))
                                 (set! e.backoff-h-mbits (if lh-ok? lh-mb 0)))))
                           (values 1 0 1.0))
-                        (let-values (((nc _ncd) (if ir?
-                                                  (dflash-inram-eblk-next-state #f e.consec-blocks)
-                                                  (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?)))))
+                        (let-values (((nc _ncd ncur)
+                                      (if ir?
+                                        (dflash-inram-eblk-backoff-next #f e.consec-blocks e.eblk-backoff-cur)
+                                        (let-values (((c2 d2) (shannon-bpat-dflash-canary-backoff-next #f e.consec-blocks 3 (if ir? 4 8) (dflash-canary-cooldown-cap ir?))))
+                                          (values c2 d2 0)))))
                           (set! e.last-wave-eblk? #f)
-                          (set! e.consec-blocks nc) (set! e.last-prop-n vn)
+                          (set! e.consec-blocks nc)
+                          (set! e.eblk-backoff-cur ncur)
+                          (set! e.last-prop-n vn)
                           (set! e.total-proposed (fx+ e.total-proposed (fx- vn 1)))
                           (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
 
@@ -510,7 +525,10 @@
          (%dflash-drain-prefetch! e)
          (when (dflash-stash-b1-tap-async! e.prog e.tap-mh-f16-bid (fx* e.fc-in-mult e.H) +dflash-stash-base+ e.pending-stash e.tape-u8)
            (set! e.pending-stash (fx+ e.pending-stash 1)) (set! e.tap-valid? #t)
-           (when (fx>= e.pending-stash +dflash-stash-cap+) (%dflash-flush-stash! e))))
+           (when (fx>= e.pending-stash +dflash-stash-cap+)
+             (if (dflash-async-stash-cap-flush-admissible? e.real-mtap? #t #t e.pending-stash +dflash-stash-cap+)
+               (%dflash-flush-stash! e async?: #t)
+               (%dflash-flush-stash! e)))))
         (e.real-mtap?
          (%dflash-flush-stash! e async?: #t)
          (dflash-engine-ground-context-rows! e acc-nodes n-acc 0 wait?: #f)
@@ -537,7 +555,7 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
+    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.eblk-backoff-cur 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))

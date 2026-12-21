@@ -24,6 +24,12 @@
   (std-decoding-inram-coal-init-tau-milli := std-decoding-inram-coal-init-tau-milli)
   (std-decoding-precommit-entropy-sync-dispatch := std-decoding-precommit-entropy-sync-dispatch)
   (std-decoding-postwave-entropy-poll-required? := std-decoding-postwave-entropy-poll-required?)
+  (std-decoding-bf16-ground-width-bucket := std-decoding-bf16-ground-width-bucket)
+  (std-decoding-bf16-ground-rows-per-tg := std-decoding-bf16-ground-rows-per-tg)
+  (std-decoding-bf16-v4-admissible? := std-decoding-bf16-v4-admissible?)
+  (std-decoding-symmetric-roi-base-b1-us := std-decoding-symmetric-roi-base-b1-us)
+  (std-decoding-async-stash-cap-flush-admissible? := std-decoding-async-stash-cap-flush-admissible?)
+  (std-decoding-inram-eblk-backoff-next := std-decoding-inram-eblk-backoff-next)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))

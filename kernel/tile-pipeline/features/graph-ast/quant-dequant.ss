@@ -77,6 +77,13 @@
       (return (deref-cast (device const half *) p)))
     (inline-fn float mg_load_bf16 (((device const uchar *) p))
       (return (call-t as_type (float) (shl (call uint (deref-cast (device const ushort *) p)) (int 16)))))
+    (inline-fn float4 mg_load_bf16x4 (((device const uchar *) p))
+      (decl uint2 u (deref-cast (device const uint2 *) p))
+      (return (call float4
+                (call-t as_type (float) (shl (bit-and (field u x) (u 65535)) (int 16)))
+                (call-t as_type (float) (bit-and (field u x) (shl (u 65535) (int 16))))
+                (call-t as_type (float) (shl (bit-and (field u y) (u 65535)) (int 16)))
+                (call-t as_type (float) (bit-and (field u y) (shl (u 65535) (int 16)))))))
     (inline-fn float mg_sig ((float x))
       (return (/ (f 1.0) (+ (f 1.0) (call exp (neg (call clamp x (neg (f 40.0)) (f 40.0))))))))
     (inline-fn float mg_silu ((float x))

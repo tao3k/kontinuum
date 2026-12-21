@@ -99,7 +99,9 @@
          (fx+ ci 1))))))
 
 
-;; Emit native BF16 `M=8` striped projection (`DF-FC-BF16`) via S-Tile-Lang CLOS-MOP dispatch.
+;; Emit native BF16 striped projection (`DF-FC-BF16`) via vectorized 4-wide width-bucketed
+;; `mg_qmm_bf16_v4_m{1,2,4,8}` (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean`),
+;; with fail-closed fallback to S-Tile-Lang CLOS-MOP `mg_qmm_spec_bf16_m8`.
 (def (%emit-dflash-bf16-lin! (e : dflash-block-engine) tape (ci0 : :fixnum)
                              (w-bid : :fixnum) (x-bid : :fixnum) (y-bid : :fixnum)
                              (N : :fixnum) (K : :fixnum) (g : :fixnum) (add-y : :fixnum)) => :fixnum
@@ -115,8 +117,19 @@
           (let* ((ch (car chunks))
                  (cm (cadr ch))
                  (xo (caddr ch))
-                 (yo (cadddr ch)))
-            (%pack2d! tape ci e.p-bf16-m8 pl.gx pl.gy pl.threads-tg
+                 (yo (cadddr ch))
+                 (bkt (dflash-bf16-ground-width-bucket cm))
+                 (p-v4 (case bkt
+                         ((1)  e.p-bf16-v4-m1)
+                         ((2)  e.p-bf16-v4-m2)
+                         ((4)  e.p-bf16-v4-m4)
+                         (else e.p-bf16-v4-m8)))
+                 (use-v4? (dflash-bf16-v4-admissible? (fx>= p-v4 0) K))
+                 (pso (if use-v4? p-v4 e.p-bf16-m8))
+                 (gx  (if use-v4?
+                        (%cdiv N (dflash-bf16-ground-rows-per-tg bkt))
+                        pl.gx)))
+            (%pack2d! tape ci pso gx pl.gy pl.threads-tg
                       `((0 ,hw 0) (1 ,hx ,xo) (2 ,hy ,yo))
                       `((3 ,uN) (4 ,uK) (5 ,(u32s->u8v-le (list cm))) (6 ,uA)))
             (lp (cdr chunks) (fx+ ci 1))))))))
@@ -187,7 +200,8 @@
                     (set! e.tap-valid? #t)
                     (set! e.tap-write-epoch (fx+ e.tap-write-epoch 1))
                     #t)
-                  (let* ((g  (fxmin +dflash-ground-chunk-rows+ (fx- tot off)))
+                  (let* ((g   (fxmin +dflash-ground-chunk-rows+ (fx- tot off)))
+                         (tg0 (if (and wait? (fx<= g 8)) (%now-ms) 0.0))
                          (ci (%dflash-pack-ground-chunk! e tape 0 acc-nodes off g row-start e.ctx-len))
                          (tk (gpu-prog-submit-tape! e.prog tape ci)))
                     (if (fx< tk 0) #f
@@ -196,7 +210,12 @@
                           (begin
                             (gpu-prog-wait-ticket! e.prog tk)
                             (gpu-prog-release-tickets! e.prog)
-                            (set! e.pending-ground-tk -1))
+                            (set! e.pending-ground-tk -1)
+                            (when (and wait? (fx<= g 8) (fl> tg0 0.0))
+                              (let* ((gms (flmax 0.2 (flmin 4.0 (fl- (%now-ms) tg0))))
+                                     (cur e.clean-ground-ms-ewma))
+                                (set! e.clean-ground-ms-ewma
+                                  (if (fl<= cur 0.01) gms (fl+ (fl* 0.75 cur) (fl* 0.25 gms)))))))
                           (set! e.pending-ground-tk tk))
                         (set! e.ctx-len (fx+ e.ctx-len g))
                         (lp (fx+ off g))))))))))))))

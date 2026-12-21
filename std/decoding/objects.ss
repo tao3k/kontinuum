@@ -44,6 +44,12 @@
   std-decoding-silicon-entropy-ewma-next-mbits
   std-decoding-robust-t1-obs-us
   std-decoding-next-t1-us-ewma
+  std-decoding-bf16-ground-width-bucket
+  std-decoding-bf16-ground-rows-per-tg
+  std-decoding-bf16-v4-admissible?
+  std-decoding-symmetric-roi-base-b1-us
+  std-decoding-async-stash-cap-flush-admissible?
+  std-decoding-inram-eblk-backoff-next
   eagle-adaptive-tree-width
   bpat-renewal-reward-admits?
   jacobi-adaptive-window-width
@@ -339,6 +345,68 @@
            (fxquotient (fx+ p cw) 2)
            (fxquotient (fx+ (fx* 4 p) cw) 5)))))))
 
+;; Pure Lean-bound Vectorized 4-Wide BF16 Grounding Dispatch Laws
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 1-6):
+;; maps chunk row count `g` strictly onto `{1, 2, 4, 8}` (`NR = 2` -> `8` rows/TG
+;; for `<= 4`; `NR = 1` -> `4` rows/TG for `8`) and admits 4-wide `ushort4`+`float4`
+;; partition iff a compiled `v4` PSO exists and `K > 0` is divisible by `4`.
+(def (std-decoding-bf16-ground-width-bucket (g : :fixnum)) => :fixnum
+  (cond
+    ((fx<= g 1) 1)
+    ((fx<= g 2) 2)
+    ((fx<= g 4) 4)
+    (else 8)))
+
+(def (std-decoding-bf16-ground-rows-per-tg (bucket : :fixnum)) => :fixnum
+  (if (fx<= bucket 4) 8 4))
+
+(def (std-decoding-bf16-v4-admissible? (has-v4-pso? : :boolean) (K : :fixnum)) => :boolean
+  (and has-v4-pso? (fx> K 0) (fx= (fxmodulo K 4) 0)))
+
+;; Pure Lean-bound Symmetric `direct-b1` Baseline ROI Accounting Law
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 7-11):
+;; - Over-RAM (`inram-strided? = #f`): strict identity `raw-b1-us` (zero Over-RAM drift).
+;; - In-RAM (`inram-strided? = #t`): adds bounded amortized `B=1` grounding cost
+;;   `min(ground-unit-us, raw-b1-us / 4)` (`<= 1.25 * raw-b1-us`) so `SpeculativeRoiGate`
+;;   compares `direct-b1` and speculative waves on symmetric end-to-end work.
+(def (std-decoding-symmetric-roi-base-b1-us
+       (inram-strided? : :boolean) (raw-b1-us : :fixnum) (ground-unit-us : :fixnum)) => :fixnum
+  (let ((b (fxmax 0 raw-b1-us))
+        (g (fxmax 0 ground-unit-us)))
+    (if inram-strided?
+      (fx+ b (fxmin g (fxquotient b 4)))
+      b)))
+
+;; Pure Lean-bound Async Stash-Cap Serial FIFO Flush Admissibility Law
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 12-13):
+;; eliminates host-blocking stash-cap stalls (`0` host waits) whenever the target
+;; queue is a single serial FIFO and `acc-idx` host writes drain first.
+(def (std-decoding-async-stash-cap-flush-admissible?
+       (real-mtap? : :boolean) (same-fifo-queue? : :boolean)
+       (drained-before-acc-idx? : :boolean)
+       (pending-stash : :fixnum) (stash-cap : :fixnum)) => :boolean
+  (and real-mtap?
+       same-fifo-queue?
+       drained-before-acc-idx?
+       (fx> stash-cap 0)
+       (fx>= pending-stash stash-cap)))
+
+;; Pure Lean-bound Adaptive Bounded Exponential In-RAM Eblk Backoff Law
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 14-20):
+;; - Verified wave (`is-eblk? = #f`): resets `(0, 0, 0)` immediately.
+;; - Blocked wave (`is-eblk? = #t`): trigger at `2` consecutive `eblk` waves,
+;;   ramping pause `3 -> 6 -> 12` (`<= 12` bounded liveness ceiling).
+(def (std-decoding-inram-eblk-backoff-next
+       (is-eblk? : :boolean) (consec : :fixnum) (cur-pause : :fixnum))
+  (if (not is-eblk?)
+    (values 0 0 0)
+    (let ((nc (fx+ (fxmax 0 consec) 1))
+          (cp (fxmax 0 cur-pause)))
+      (if (fx>= nc 2)
+        (let ((np (fxmin 12 (fxmax 3 (fx* cp 2)))))
+          (values 0 np np))
+        (values nc 0 cp)))))
+
 ;; Pure integer basis-point ratio (`ratioBps` in Lean 4).
 (def (decoding-ratio-bps (num : :fixnum) (den : :fixnum)) => :fixnum
   (if (fx<= den 0)
@@ -404,7 +472,9 @@
   b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
   precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch
   entropy-ewma-next: std-decoding-silicon-entropy-ewma-next-mbits
-  robust-t1-us:      std-decoding-robust-t1-obs-us)
+  robust-t1-us:      std-decoding-robust-t1-obs-us
+  symmetric-roi-b1:  std-decoding-symmetric-roi-base-b1-us
+  eblk-backoff-next: std-decoding-inram-eblk-backoff-next)
 
 (.def (DflashDecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'dflash
@@ -423,7 +493,12 @@
   horizon-saturated?: std-decoding-horizon-saturated?
   b1-t1-cal-mode:    std-decoding-b1-t1-calibration-mode
   inram-tau-milli:   std-decoding-inram-coal-init-tau-milli
-  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch)
+  precommit-sync?:   std-decoding-precommit-entropy-sync-dispatch
+  bf16-width-bucket: std-decoding-bf16-ground-width-bucket
+  bf16-v4-admit?:    std-decoding-bf16-v4-admissible?
+  symmetric-roi-b1:  std-decoding-symmetric-roi-base-b1-us
+  async-stash-cap?:  std-decoding-async-stash-cap-flush-admissible?
+  eblk-backoff-next: std-decoding-inram-eblk-backoff-next)
 
 (.def (Eagle3DecodingProto. self [DecodingAlgorithmBase.])
   algorithm-id:      'eagle3

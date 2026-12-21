@@ -122,7 +122,13 @@
    (max-block-size : :fixnum)
    (horizon-obs-waves : :fixnum)
    (horizon-sat-streak : :fixnum)
-   (prefill-chunk-grounded? : :boolean))
+   (prefill-chunk-grounded? : :boolean)
+   (p-bf16-v4-m1 : :fixnum)
+   (p-bf16-v4-m2 : :fixnum)
+   (p-bf16-v4-m4 : :fixnum)
+   (p-bf16-v4-m8 : :fixnum)
+   (eblk-backoff-cur : :fixnum)
+   (clean-ground-ms-ewma : :flonum))
   transparent: #t final: #t)
 
 (def (%dflash-drain-prefetch! (e : dflash-block-engine)) => :void
@@ -199,7 +205,11 @@
                (p-cb16 (%cbn-pso-for-dtype prog tp.lm-dtype #t)) (p-cbr (%pso1 prog "mg_dflash_cbn_reduce_top2_b")) (nblks (%cdiv V 32))
                (p-sk8 (%pso1 prog "mg_qmm_q4gpu_sk_m8")) (p-sk16 (%pso1 prog "mg_qmm_q4gpu_sk_m16"))
                (p-skr (%pso1 prog "mg_splitk_reduce_f32")) (p-qknd (%pso1 prog "mg_dflash_qk_rmsnorm_dual_b"))
-               (p-bf16m8 (%pso1 prog "mg_qmm_spec_bf16_m8")))
+               (p-bf16m8 (%pso1 prog "mg_qmm_spec_bf16_m8"))
+               (p-bf16v4-1 (%pso1 prog "mg_qmm_bf16_v4_m1"))
+               (p-bf16v4-2 (%pso1 prog "mg_qmm_bf16_v4_m2"))
+               (p-bf16v4-4 (%pso1 prog "mg_qmm_bf16_v4_m4"))
+               (p-bf16v4-8 (%pso1 prog "mg_qmm_bf16_v4_m8")))
           (if (or (fx< p-fr 0) (fx< p-seed 0) (fx< p-norm 0) (fx< p-lin 0) (fx< p-glu 0) (fx< p-ckv 0) (fx< p-att 0) (fx< p-top 0)) #f
             (let* ((tap-b (fx* (fx* +dflash-tap-max-rows+ H) 4)) (fr-u32 (make-u32vector kfr 0))
                    (fr-bid (gpu-prog-alloc-raw-buf! prog (fx* kfr 4) 0))
@@ -259,7 +269,9 @@
                 #f
                 #f
                 (create-dflash-tree-scratch 32 (fxmax 32 block-size))
-                bd 0 0 #f))))))))
+                bd 0 0 #f
+                p-bf16v4-1 p-bf16v4-2 p-bf16v4-4 p-bf16v4-8
+                0 1.2))))))))
 
 
 ;; Coordinate-aligned rollback (`ADS-DF-2` + `SB-20`) preserving `base-pos + ctx-len + pending-stash <= target-pos`.

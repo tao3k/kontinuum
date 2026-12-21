@@ -17,7 +17,13 @@
                  std-decoding-horizon-saturated?
                  std-decoding-next-horizon-sat-streak
                  std-decoding-b1-t1-calibration-mode
-                 std-decoding-inram-coal-init-tau-milli)
+                 std-decoding-inram-coal-init-tau-milli
+                 std-decoding-bf16-ground-width-bucket
+                 std-decoding-bf16-ground-rows-per-tg
+                 std-decoding-bf16-v4-admissible?
+                 std-decoding-symmetric-roi-base-b1-us
+                 std-decoding-async-stash-cap-flush-admissible?
+                 std-decoding-inram-eblk-backoff-next)
         (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
@@ -83,7 +89,13 @@
   dflash-next-horizon-sat-streak
   dflash-b1-t1-calibration-mode
   dflash-inram-eblk-next-state
+  dflash-inram-eblk-backoff-next
   dflash-inram-eblk-pause-wakeup?
+  dflash-bf16-ground-width-bucket
+  dflash-bf16-ground-rows-per-tg
+  dflash-bf16-v4-admissible?
+  dflash-symmetric-roi-base-b1-ms
+  dflash-async-stash-cap-flush-admissible?
   dflash-effective-post-chunk-window
   dflash-frspec-async-plan-admissible?
   focal-facts-async-defer-admissible?
@@ -695,6 +707,46 @@
       (if (fx>= nc +dflash-inram-eblk-trigger-count+)
         (values 0 +dflash-inram-eblk-pause-waves+)
         (values nc 0)))))
+
+;; Pure Lean-bound Adaptive Bounded Exponential In-RAM Eblk Backoff
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 14-20):
+;; delegates strictly to Tier-1 `Std.Decoding` SSOT (`trigger = 2`, `3 -> 6 -> 12` ramp).
+(def (dflash-inram-eblk-backoff-next
+       (is-eblk? : :boolean) (consec : :fixnum) (cur-pause : :fixnum))
+  (std-decoding-inram-eblk-backoff-next is-eblk? consec cur-pause))
+
+;; Pure Lean-bound Vectorized 4-Wide BF16 Grounding Width Bucket & Admissibility
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 1-6).
+(def (dflash-bf16-ground-width-bucket (g : :fixnum)) => :fixnum
+  (std-decoding-bf16-ground-width-bucket g))
+
+(def (dflash-bf16-ground-rows-per-tg (bucket : :fixnum)) => :fixnum
+  (std-decoding-bf16-ground-rows-per-tg bucket))
+
+(def (dflash-bf16-v4-admissible? (has-v4-pso? : :boolean) (K : :fixnum)) => :boolean
+  (std-decoding-bf16-v4-admissible? has-v4-pso? K))
+
+;; Pure Lean-bound Symmetric Direct-B=1 Baseline ROI Accounting
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 7-11):
+;; Over-RAM returns exact `raw-b1-ms`; In-RAM adds bounded amortized grounding cost
+;; `min(ground-unit-ms, raw-b1-ms / 4)` so `SpeculativeRoiGate` compares symmetric work.
+(def (dflash-symmetric-roi-base-b1-ms
+       (inram-strided? : :boolean) (raw-b1-ms : :flonum) (ground-unit-ms : :flonum)) => :flonum
+  (if (not inram-strided?)
+    raw-b1-ms
+    (let* ((raw-us (fxmax 0 (inexact->exact (round (fl* (flmax 0.0 raw-b1-ms) 1000.0)))))
+           (gr-us  (fxmax 0 (inexact->exact (round (fl* (flmax 0.0 ground-unit-ms) 1000.0)))))
+           (eff-us (std-decoding-symmetric-roi-base-b1-us #t raw-us gr-us)))
+      (fl/ (exact->inexact eff-us) 1000.0))))
+
+;; Pure Lean-bound Async Stash-Cap Serial FIFO Flush Admissibility
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 12-13).
+(def (dflash-async-stash-cap-flush-admissible?
+       (real-mtap? : :boolean) (same-fifo-queue? : :boolean)
+       (drained-before-acc-idx? : :boolean)
+       (pending-stash : :fixnum) (stash-cap : :fixnum)) => :boolean
+  (std-decoding-async-stash-cap-flush-admissible?
+    real-mtap? same-fifo-queue? drained-before-acc-idx? pending-stash stash-cap))
 
 (def (dflash-inram-eblk-pause-wakeup?
        (pause-rem : :fixnum)

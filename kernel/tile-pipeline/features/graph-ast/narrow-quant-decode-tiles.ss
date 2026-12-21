@@ -287,6 +287,60 @@
                      (if (= m 0) body `((if (< (u ,m) B) ,body)))))
                  ms))))))
 
+;; Vectorized 4-wide (`uint2` = 8B BF16 + `float4` = 16B X) native BF16 narrow-batch
+;; LINEAR (`mg_qmm_bf16_v4_m{1,2,4,8}`): exact bijective partition over `K % 4 == 0`
+;; (`VectorizedBf16GroundSymmetricRoiAndAdaptiveEblkLaw.lean` Theorems 1-6), eliminating
+;; 4x loop-iteration overhead and scalar 2-byte memory transactions while preserving
+;; full FP32 accumulation precision.
+(def (%emit-qmm-bf16-v4 L M)
+  (let* ((NR (if (<= M 4) 2 1))
+         (rtg (* 4 NR))
+         (rs (%iota NR)) (ms (%iota M))
+         (nm (%sym "mg_qmm_bf16_v4_m" M))
+         (rp (list->vector (map (lambda (r) (%sym "pr_" r)) rs))))
+    (.call L .kernel-1d nm
+      (list (.call L .buf-arg (.call L .gptr-ro 'uchar) 'W 0)
+            (.call L .buf-arg (.call L .gptr-ro 'float) 'X 1)
+            (.call L .buf-arg (.call L .gptr-rw 'float) 'Y 2)
+            (.call L .const-arg 'uint 'N 3)
+            (.call L .const-arg 'uint 'K 4)
+            (.call L .const-arg 'uint 'B 5)
+            (.call L .const-arg 'uint 'add_y 6))
+      `((decl uint r0 (+ (* ,(.call L .gid-1d) (u ,rtg)) (* sg (u ,NR))))
+        (if (>= r0 N) ((return)))
+        (decl ulong rb (* (call ulong K) (ul 2)))
+        ,@(map (lambda (r)
+                 `(decl ,(.call L .gptr-ro 'uchar) ,(vector-ref rp r)
+                        (+ W (* (call ulong (call min (+ r0 (u ,r)) (- N (u 1)))) rb))))
+               rs)
+        ,@(apply append
+            (map (lambda (r) (map (lambda (m) `(decl float ,(%sym "a" r "_" m) (f 0.0))) ms)) rs))
+        (for (decl uint i (shl lane (u 2))) (< i K) (+= i (u 128))
+          (decl ulong bo (* (call ulong i) (ul 2)))
+          ,@(map (lambda (r)
+                   `(decl float4 ,(%sym "w" r) (call mg_load_bf16x4 (+ ,(vector-ref rp r) bo))))
+                 rs)
+          ,@(map (lambda (m)
+                   `(scope
+                      (decl ,(.call L .gptr-ro 'float) xb
+                            ,(if (= m 0) '(+ X (call ulong i))
+                               `(+ X (+ (* (call ulong (call min (u ,m) (- B (u 1)))) (call ulong K)) (call ulong i)))))
+                      (decl float4 xm ,(.call L .ld-ro 'float4 'xb))
+                      ,@(map (lambda (r) `(+= ,(%sym "a" r "_" m) ,(.call L .dot (%sym "w" r) 'xm))) rs)))
+                 ms))
+        ,@(apply append
+            (map (lambda (m)
+                   (let ((body
+                           (map (lambda (r)
+                                  `(scope
+                                     (decl float sv ,(.call L .warp-sum (%sym "a" r "_" m)))
+                                     (if (and (== lane (u 0)) (< (+ r0 (u ,r)) N))
+                                       ((decl ulong yi (+ (* (ul ,m) (call ulong N)) (call ulong (+ r0 (u ,r)))))
+                                        (set! (ref Y yi) (?: add_y (+ (ref Y yi) sv) sv))))))
+                                rs)))
+                     (if (= m 0) body `((if (< (u ,m) B) ,body)))))
+                 ms))))))
+
 ;; High-occupancy 64t NR=1 (2 rows/TG) Q8_0 narrow-N LINEAR & GLU tiles (`N <= 512`!):
 ;; Eliminates GPU core starvation on `ssm_beta_alpha` (`N=64`: 32 vs 4 TGs) and
 ;; `attn_k/v` + `ffn_gate/up_shexp` (`N=512`: 256 vs 32 TGs), exact 4-lane FP32 `0-ULP`!
@@ -393,6 +447,10 @@
     (%emit-qmm-spec-bf16     lowering 2)
     (%emit-qmm-spec-bf16     lowering 4)
     (%emit-qmm-spec-bf16     lowering 8)
+    (%emit-qmm-bf16-v4       lowering 1)
+    (%emit-qmm-bf16-v4       lowering 2)
+    (%emit-qmm-bf16-v4       lowering 4)
+    (%emit-qmm-bf16-v4       lowering 8)
     (%emit-qmm-narrow-q8     lowering 1)
     (%emit-qmm-narrow-q8     lowering 2)
     (%emit-qmm-narrow-q8     lowering 4)

@@ -26,6 +26,8 @@
   (std-decoding-silicon-entropy-ewma-next-mbits := std-decoding-silicon-entropy-ewma-next-mbits)
   (std-decoding-robust-t1-obs-us := std-decoding-robust-t1-obs-us)
   (std-decoding-next-t1-us-ewma := std-decoding-next-t1-us-ewma)
+  (std-decoding-symmetric-roi-base-b1-us := std-decoding-symmetric-roi-base-b1-us)
+  (std-decoding-inram-eblk-backoff-next := std-decoding-inram-eblk-backoff-next)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingBpatGovernor (inherited :~ object?))

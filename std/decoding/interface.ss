@@ -44,6 +44,12 @@
           silicon-h-ewma-mbits:    impl.std-decoding-silicon-entropy-ewma-next-mbits
           robust-t1-obs-us:        impl.std-decoding-robust-t1-obs-us
           next-t1-us-ewma:         impl.std-decoding-next-t1-us-ewma
+          bf16-width-bucket:       impl.std-decoding-bf16-ground-width-bucket
+          bf16-rows-per-tg:        impl.std-decoding-bf16-ground-rows-per-tg
+          bf16-v4-admissible?:     impl.std-decoding-bf16-v4-admissible?
+          symmetric-roi-base-b1:   impl.std-decoding-symmetric-roi-base-b1-us
+          async-stash-cap-admit?:  impl.std-decoding-async-stash-cap-flush-admissible?
+          inram-eblk-backoff-next: impl.std-decoding-inram-eblk-backoff-next
           eagle-adaptive-width:    impl.eagle-adaptive-tree-width
           bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
           jacobi-window-width:     impl.jacobi-adaptive-window-width
