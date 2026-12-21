@@ -42,6 +42,7 @@
   q4gpu-arena-estimate-bytes
   q4gpu-arena-admissible-dense?
   q4gpu-arena-moe-inram-admissible?
+  q4gpu-arena-moe-inram-headroom-admissible?
   q4gpu-multi3-alias-safe?
   q4gpu-encode-post-rmsnorm-ctrl
   q4gpu-splitk-post-rmsnorm-admissible?
@@ -126,6 +127,43 @@
          (fx= pressure-level 0)
          (fx>= avail-ram-mb (fx+ est-pack-mb flr))
          (fx< swap-used-mb swm))))
+
+;; Headroom-dominant In-RAM Strided MoE `Q4GpuWeightArena` admission
+;; (`InramHeadroomQ4ArenaAndStdDecodingPurityLaw.lean`, Theorems 1-7):
+;; Strictly rejects Over-RAM (`inram-strided? = #f` -> 0 B), any non-zero kernel
+;; pressure (`pressure-level > 0`), active turns (`active-turns > 0`), cap overflow,
+;; and extreme swap (`swap-used-mb >= 2 * swm`), while admitting idle desktop swap
+;; under normal pressure when strong live free RAM headroom (`avail >= est + 2 * flr`) holds.
+(def (q4gpu-arena-moe-inram-headroom-admissible?
+       (has-moe? : :boolean)
+       (inram-strided? : :boolean)
+       (arena-attached? : :boolean)
+       (allow-sync-pack? : :boolean)
+       (active-turns : :fixnum)
+       (avail-ram-mb : :fixnum)
+       (est-pack-mb : :fixnum)
+       (floor-ram-mb : :fixnum := 4096)
+       (swap-used-mb : :fixnum := 0)
+       (pressure-level : :fixnum := 0)
+       (max-idle-swap-mb : :fixnum := 12288)
+       (max-moe-pack-mb : :fixnum := +q4gpu-moe-inram-max-pack-mib+)) => :boolean
+  (let* ((flr (fxmax 2048 (fxmin 8192 floor-ram-mb)))
+         (swm (fxmax 4096 (fxmin 16384 max-idle-swap-mb)))
+         (base-ok?
+           (and has-moe?
+                inram-strided?
+                (not arena-attached?)
+                allow-sync-pack?
+                (fx= active-turns 0)
+                (fx> est-pack-mb 0)
+                (fx<= est-pack-mb max-moe-pack-mb)
+                (fx= pressure-level 0)
+                (fx>= avail-ram-mb (fx+ est-pack-mb flr))))
+         (swap-ok?
+           (or (fx< swap-used-mb swm)
+               (and (fx>= avail-ram-mb (fx+ est-pack-mb (fx* 2 flr)))
+                    (fx< swap-used-mb (fx* 2 swm))))))
+    (and base-ok? swap-ok?)))
 
 ;; Pure Lean-matched Lever A3 (`SC-10..SC-12`, `Q4GpuMultiProjPostRmsNormAndParetoGluSafety.lean`)
 ;; admissibility & bit-packing predicates.

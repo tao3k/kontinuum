@@ -1,0 +1,20 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import (only-in :clan/poo/object .def .o object?)
+        "../../objects.ss")
+
+(export std-decoding-bpat-governor-feature EnableStdDecodingBpatGovernor)
+
+(.def std-decoding-bpat-governor-feature
+  feature: 'std-decoding-bpat-governor
+  implementation: 'shannon-bpat-renewal-reward-governor
+  (BpatGovernorDecodingProto. := BpatGovernorDecodingProto.)
+  (decoding-ratio-bps := decoding-ratio-bps)
+  (decoding-quantum-step-4-to-8-admitted? := decoding-quantum-step-4-to-8-admitted?)
+  (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
+
+(def (EnableStdDecodingBpatGovernor (inherited :~ object?))
+  (.o (:: self inherited)
+      (bpat-governor := std-decoding-bpat-governor-feature)))

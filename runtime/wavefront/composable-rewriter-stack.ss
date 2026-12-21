@@ -282,7 +282,7 @@
                 (prs    (host-memory-telemetry-kernel-pressure-level tel))
                 (da-flr (:- (.@ WaveExecutionGovernorSpec. dense-arena-headroom-floor-mib) :fixnum))
                 (da-swp (:- (.@ WaveExecutionGovernorSpec. dense-arena-max-idle-swap-mib) :fixnum)))
-           (q4gpu-arena-moe-inram-admissible?
+           (q4gpu-arena-moe-inram-headroom-admissible?
              #t #t #f #t 0 avail est-mb da-flr swu prs da-swp +q4gpu-moe-inram-max-pack-mib+)))))))
 
 ;; SSOT `0-ULP` Live 4D Serving Stack Attachment (`FourDimLiveServingAndTokenBudgetSafety.lean`,
@@ -325,7 +325,7 @@
          (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
                         (turn-allow-sync-arena-pack? allow-pack? 0 avail-ram-mb est-mb floor-ram-mb)
                         (if has-moe?
-                          (q4gpu-arena-moe-inram-admissible?
+                          (q4gpu-arena-moe-inram-headroom-admissible?
                             #t inram? #f allow-pack? 0 avail-ram-mb est-mb
                             (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
                             +q4gpu-moe-inram-max-pack-mib+)
@@ -413,7 +413,7 @@
            (da-swp   (:- (.@ WaveExecutionGovernorSpec. dense-arena-max-idle-swap-mib) :fixnum))
            (admit-q4 (and (<= est-b +q4gpu-auto-max-dense-bytes+)
                           (if has-moe?
-                            (q4gpu-arena-moe-inram-admissible?
+                            (q4gpu-arena-moe-inram-headroom-admissible?
                               #t inram? has-q4? allow-pack? active-turns avail-ram-mb est-mb
                               (fxmin floor-ram-mb da-flr) swap-used-mb pressure-level da-swp
                               +q4gpu-moe-inram-max-pack-mib+)

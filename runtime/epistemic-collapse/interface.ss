@@ -29,6 +29,8 @@
         entropy-governed-wave-width
         run-decode-lossless-parity-check))
   features: '(speculative-draft
+              dflash-runtime
+              eagle-runtime
               structural-grammar
               jacobi-lookahead
               epistemic-orchestrator

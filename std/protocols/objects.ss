@@ -35,11 +35,13 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/telemetry/types
         "types.ss"
-        "syntax.ss")
+        "syntax.ss"
+        "decoding-contract.ss")
 
 (export
   (import: "types.ss")
   (import: "syntax.ss")
+  (import: "decoding-contract.ss")
   ;; Open-recursive POO prototypes & mixins
   ProtocolComponentBase.
   LoweredSnapshotMixin.

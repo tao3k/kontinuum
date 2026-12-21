@@ -24,11 +24,11 @@
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/q4gpu-multiproj-and-postnorm-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/ordered-spine-fused-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/mimo-dark-slot-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-draft-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-block-diffusion-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-real-ckpt-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/dflash-fused-norm-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/eagle-distill-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/eagle-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-block-diffusion-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-real-ckpt-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/dflash-ast/dflash-fused-norm-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/features/eagle-ast/eagle-distill-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/narrow-quant-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/features/graph-ast/moe-gdn-decode-tiles

@@ -19,6 +19,12 @@
     (protocols)
     (codec)
     (cjk)
+    (decoding
+      +bpat-governor
+      +dflash
+      +eagle3
+      +eagle4
+      +jacobi)
     (ops)
     (telemetry)
     (cache)
@@ -117,6 +123,8 @@
       +spine-migration)
     (epistemic-collapse
       +speculative-draft
+      +dflash-runtime
+      +eagle-runtime
       +structural-grammar
       +jacobi-lookahead
       +epistemic-orchestrator
@@ -346,6 +354,8 @@
       +decode-ssm-ast
       +attention-moe-ast
       +vpt-shaders
+      +dflash-ast
+      +eagle-ast
       +graph-ast
       +shader-bundles)
     (tile-schedule

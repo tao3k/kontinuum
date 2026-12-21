@@ -142,6 +142,7 @@
   full-rt-live-arena-floor-mb
   full-rt-resolve-session-max-seq
   full-rt-slot-skip-certified-super32?
+  full-rt-slot-phase1-allow-sync-pack?
   full-rt-ensure-slot-session-locked!
   full-rt-resolve-and-publish-slot-module-plan!
   full-rt-ensure-slot-backend-locked!
@@ -197,6 +198,17 @@
 (def (full-rt-slot-skip-certified-super32? prog) => :boolean
   (let ((pdrv (and prog (pre-wired-expert-slab-driver-for-prog prog))))
     (and pdrv (pre-wired-expert-slab-driver-inram-strided? pdrv) #t)))
+
+;; Lean-bound Phase-1 synchronous `Q4GpuWeightArena` pack admission
+;; (`InramHeadroomQ4ArenaAndStdDecodingPurityLaw.lean`, Theorem 8):
+;; admits dense models (`has-pdrv? = #f`) and In-RAM Strided MoE (`inram-strided? = #t`)
+;; when quiescent (`active-turns == 0`), while strictly rejecting Over-RAM MoE.
+(def (full-rt-slot-phase1-allow-sync-pack?
+       (has-pdrv? : :boolean)
+       (inram-strided? : :boolean)
+       (active-turns : :fixnum)) => :boolean
+  (and (or (not has-pdrv?) inram-strided?)
+       (fx= active-turns 0)))
 
 (def (full-rt-refresh-open-breaker-locked!)
   (let ((cb (residency-wave-guard-circuit-breaker)))
@@ -427,7 +439,9 @@
                               (when (and dp wp (eq? (idwr-plan-aux-drafter-kind wp) 'dflash-speculation))
                                 (full-rt-wave-session-prestage-dflash-shortlist-async! prog0 rt0 mname)))
                             (full-rt-ensure-slot-backend-locked! st strat #f
-                              (and (not pdrv0) (fx= (atomic-fxbox-ref active-turns-box (memory-order acquire)) 0))
+                              (full-rt-slot-phase1-allow-sync-pack?
+                                (and pdrv0 #t) inram0?
+                                (atomic-fxbox-ref active-turns-box (memory-order acquire)))
                               inram0?))
                           (set! t-backend-ms (quotient (max 0 (- (full-rt-slot-now-us) t-bk-0)) 1000)))))
                     ;; Phase 2a: CPU-only wave-session ensure (ALL slots) & single-pass zero-recompile tape prewarm (`CP-6`)

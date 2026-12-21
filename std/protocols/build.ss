@@ -10,5 +10,6 @@
   (.o spec:
       '("types"
         "syntax"
+        "decoding-contract"
         "objects"
         "interface")))

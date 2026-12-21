@@ -50,5 +50,7 @@
               decode-ssm-ast
               attention-moe-ast
               vpt-shaders
+              dflash-ast
+              eagle-ast
               graph-ast
               shader-bundles))

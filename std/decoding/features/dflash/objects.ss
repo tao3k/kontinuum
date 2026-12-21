@@ -1,0 +1,19 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import (only-in :clan/poo/object .def .o object?)
+        "../../objects.ss")
+
+(export std-decoding-dflash-feature EnableStdDecodingDflash)
+
+(.def std-decoding-dflash-feature
+  feature: 'std-decoding-dflash
+  implementation: 'pure-dflash-block-diffusion-decoding-spec
+  (DflashDecodingProto. := DflashDecodingProto.)
+  (decoding-quantum-step-4-to-8-admitted? := decoding-quantum-step-4-to-8-admitted?)
+  (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
+
+(def (EnableStdDecodingDflash (inherited :~ object?))
+  (.o (:: self inherited)
+      (dflash := std-decoding-dflash-feature)))
