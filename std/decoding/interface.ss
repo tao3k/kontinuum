@@ -22,13 +22,18 @@
   (.o admissions: (.o)
       scope-contract: StdDecodingScopeType
       exports:
-      (.o decoding-spec-valid?:  decoding-algorithm-spec-valid?
-          decoding-ratio-bps:    impl.decoding-ratio-bps
-          decoding-step-4-to-8?: impl.decoding-quantum-step-4-to-8-admitted?
-          eagle-adaptive-width:  impl.eagle-adaptive-tree-width
-          bpat-renewal-admits?:  impl.bpat-renewal-reward-admits?
-          jacobi-window-width:   impl.jacobi-adaptive-window-width
-          canonical-specs:       impl.canonical-std-decoding-specs))
+      (.o decoding-spec-valid?:    decoding-algorithm-spec-valid?
+          decoding-ratio-bps:      impl.decoding-ratio-bps
+          decoding-step-4-to-8?:   impl.decoding-quantum-step-4-to-8-admitted?
+          unbiased-b2-cal-q16:     impl.std-decoding-unbiased-b2-cal-q16
+          adaptive-quantum-bps:    impl.std-decoding-adaptive-quantum-ratio-bps
+          quantum-fill-width:      impl.std-decoding-quantum-fill-width
+          prefetch-h-cap-mbits:    impl.std-decoding-prefetch-h-cap-mbits
+          prefetch-launch-admit?:  impl.std-decoding-prefetch-launch-admissible?
+          eagle-adaptive-width:    impl.eagle-adaptive-tree-width
+          bpat-renewal-admits?:    impl.bpat-renewal-reward-admits?
+          jacobi-window-width:     impl.jacobi-adaptive-window-width
+          canonical-specs:         impl.canonical-std-decoding-specs))
   features: '(bpat-governor
               dflash
               eagle3

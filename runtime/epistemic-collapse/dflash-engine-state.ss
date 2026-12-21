@@ -15,7 +15,7 @@
         (only-in "dflash-config-and-taps.ss" DFlashDrafterPolicy. dflash-coord-rollback-plan)
         "speculative-roi-gate.ss"
         "dflash-governance-policy.ss"
-        (only-in "dflash-tree-builder.ss" dflash-tree-scratch create-dflash-tree-scratch)
+        (only-in "dflash-tree-builder.ss" +dflash-cal-b2-q16-init+ dflash-tree-scratch create-dflash-tree-scratch)
         (only-in :tao3k/kontinuum/std/contracts/host-io-clock-port-capability host-clock-now-s))
 
 (export
@@ -231,7 +231,7 @@
                 p-sk8 p-sk16 p-skr p-qknd
                 (make-u8vector (fx* 160 +dev-disp-bytes+) 0) (make-u32vector 4 0) (make-u32vector 64 0)
                 (make-u32vector (fx* bd 2) 0) (make-f32vector (fx* bd 4) 0.0) (make-f32vector bd 0.0)
-                0 0 0 0 0 0 0 0 0 0 0.72 78643 98304 0.5
+                0 0 0 0 0 0 0 0 0 0 0.72 78643 +dflash-cal-b2-q16-init+ 0.5
                 (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))
                   (f64vector (dflash-init-tau-for-regime ir? cr? 0 2) (dflash-init-tau-for-regime ir? cr? 1 2) (dflash-init-tau-for-regime ir? cr? 2 2)))
                 (let ((ir? (%dflash-inram-strided? prog)) (cr? (%dflash-coal-ready? prog)))

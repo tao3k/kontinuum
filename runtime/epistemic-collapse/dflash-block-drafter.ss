@@ -82,6 +82,8 @@
         dflash-inram-unprefetched-predraft-admissible?
         dflash-fused-prefetch-entropy-admissible?
         dflash-shannon-predraft-h-cap-mbits
+        dflash-prefetch-h-cap-mbits
+        dflash-prefetch-launch-admissible?
         dflash-inram-eblk-next-state
         dflash-inram-eblk-pause-wakeup?
         dflash-effective-post-chunk-window
@@ -448,7 +450,8 @@
                           (set! e.total-tree-forks (fx+ e.total-tree-forks br)) (values vn br el))))))))))))))
 
 (def (dflash-engine-commit-wave! (eng : dflash-block-engine) (n-acc : :fixnum)
-                                 (acc-nodes #f) (next-anchor : :fixnum := -1)) => :void
+                                 (acc-nodes #f) (next-anchor : :fixnum := -1)
+                                 (preempted-by-aux? : :boolean := #f)) => :void
   (using (e eng :- dflash-block-engine)
     (when (and e.has-weights? (fx> n-acc 0))
       (when (fx> e.last-prop-n 1)
@@ -467,14 +470,14 @@
             (%dflash-drain-prefetch! e)
             (set! e.block-size nblk))
           (set! e.last-prop-n 0)))
-      ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`FusedPrefetchQ5ZshiftAndYuanxuConvergenceSafety.lean`
-      ;; + `Q6kLmHeadHotPkMoeGqaVgrpAndPrefetchStallSafety.lean` Theorems 10-12):
-      ;; Covers productive `n-acc >= 1` waves outside cooldown, while denying post-`eblk` `n-acc = 1`
-      ;; waves (falling back to zero-diffusion `0.05ms` lazy B=1 stash so the next B=1 wave never stalls).
+      ;; 1-CB Fused Async Ground + Block-Diffusion Prefetch (`UnbiasedB2CalBucketQuantumAndPrefetchCoherenceLaw.lean`):
+      ;; Suppresses redundant GPU diffusion prefetch on aux-preempted (`suffix`/`trace-jit`/`ec`) waves
+      ;; and aligns commit-time entropy ceiling strictly with `min(1950, predraft-h-cap(tau2))`.
       (let* ((was-eblk? e.last-wave-eblk?)
              (lh-ok?    (entropy-tree-governor-live-h-valid? e.governor))
              (lh-mb     (if lh-ok? (inexact->exact (round (fl* (entropy-tree-governor-live-h-ewma e.governor) 1000.0))) 0))
-             (pf-h-ok?  (dflash-fused-prefetch-entropy-admissible? lh-ok? lh-mb)))
+             (tau2-m    (inexact->exact (round (fl* (%dflash-tau-for-width e 2) 1000.0))))
+             (pf-h-ok?  (dflash-prefetch-launch-admissible? preempted-by-aux? lh-ok? lh-mb tau2-m)))
         (set! e.last-wave-eblk? #f)
       (cond
         ((and (fl> e.clean-diff-ms-ewma 0.01)
@@ -484,7 +487,7 @@
                 e.has-weights? e.real-mtap? n-acc +dflash-ground-chunk-rows+
                 next-anchor e.pending-stash e.veto-cooldown-rem
                 (speculative-roi-gate-in-cooldown? e.roi-gate)
-                e.ctx-len e.block-size e.max-ctx was-eblk?))
+                e.ctx-len e.block-size e.max-ctx was-eblk? preempted-by-aux?))
          (%dflash-submit-fused-ground-and-prefetch! e n-acc acc-nodes next-anchor))
         ((and e.real-mtap?
               (or (not acc-nodes) (and (s32vector? acc-nodes) (fx= (s32vector-ref acc-nodes 0) 0)))
@@ -525,7 +528,7 @@
     (set! e.base-pos 0) (set! e.ctx-len 0) (set! e.pending-stash 0) (set! e.ctx-epoch (fx+ e.ctx-epoch 1))
     (set! e.tap-valid? #f) (set! e.tap-ema-init? #f) (set! e.last-tap-rows 0) (set! e.tap-rows-min 0) (set! e.tap-rows-max 0)
     (set! e.pending-prefill-rows 0) (set! e.pending-prefill-end-pos -1) (set! e.tap-sampled-epoch e.tap-write-epoch)
-    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 98304) (set! e.last-p1-prob 0.5)
+    (set! e.cooldown-rem 0) (set! e.veto-cooldown-rem 0) (set! e.backoff-h-mbits 0) (set! e.consec-blocks 0) (set! e.pre-draft-skips 0) (set! e.last-prop-n 0) (set! e.emp-p-ewma 0.72) (set! e.diff-cal-q16 78643) (set! e.diff-cal-b2-q16 +dflash-cal-b2-q16-init+) (set! e.last-p1-prob 0.5)
     ;; Preserve hardware-calibrated `tau-b{2,4,8}-by-cert` across turn resets whenever the
     ;; residency regime (`inram-strided?`) is unchanged (`dflash_inram_cert_invariant_tau_and_reset_persistence_sound`).
     (let ((ir? (%dflash-inram-strided? e.prog)))

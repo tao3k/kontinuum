@@ -8,7 +8,12 @@
 ;;;
 ;;; Strictly ZERO GPU tape submission, ZERO I/O, ZERO C/FFI.
 
-(import (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
+(import (only-in :tao3k/kontinuum/std/decoding/objects
+                 std-decoding-hw-tau-bucket
+                 std-decoding-predraft-h-cap-mbits
+                 std-decoding-prefetch-h-cap-mbits
+                 std-decoding-prefetch-launch-admissible?)
+        (only-in :tao3k/kontinuum/runtime/wavefront/pre-wired-expert-slab-driver
                  pre-wired-expert-slab-driver? pre-wired-expert-slab-driver-for-prog
                  pre-wired-expert-slab-driver-cert-kind pre-wired-expert-slab-driver-inram-strided?
                  pre-wired-expert-slab-driver-coal-ready?)
@@ -66,6 +71,8 @@
   dflash-inram-unprefetched-predraft-admissible?
   dflash-fused-prefetch-entropy-admissible?
   dflash-shannon-predraft-h-cap-mbits
+  dflash-prefetch-h-cap-mbits
+  dflash-prefetch-launch-admissible?
   dflash-inram-eblk-next-state
   dflash-inram-eblk-pause-wakeup?
   dflash-effective-post-chunk-window
@@ -552,9 +559,11 @@
        (next-anchor : :fixnum) (pending-stash : :fixnum)
        (veto-cd : :fixnum) (roi-cooldown? : :boolean)
        (ctx-len : :fixnum) (block-size : :fixnum) (max-ctx : :fixnum)
-       (last-wave-eblk? : :boolean := #f)) => :boolean
+       (last-wave-eblk? : :boolean := #f)
+       (preempted-by-aux? : :boolean := #f)) => :boolean
   (let ((eff-ctx (if (dflash-ground-rebase-needed? ctx-len n-acc block-size max-ctx) 0 ctx-len)))
     (and has-weights? real-mtap?
+         (not preempted-by-aux?)
          (fx> n-acc 0) (fx<= n-acc max-chunk-rows)
          (fx>= next-anchor 0)
          (fx= pending-stash 0) (fx= veto-cd 0) (not roi-cooldown?)
@@ -596,12 +605,7 @@
 ;; maps verify width `B` strictly onto exact GPU kernel tile tiers (`2`, `3..4`, `5..8`, `>= 9`)
 ;; with ZERO off-by-one cross-tier poisoning (`B=3` never writes `b2`; `B=5` never writes `b4`).
 (def (dflash-hw-tau-bucket (B : :fixnum)) => :fixnum
-  (cond
-    ((fx<= B 1) 0)
-    ((fx= B 2)  2)
-    ((fx<= B 4) 4)
-    ((fx<= B 8) 8)
-    (else       16)))
+  (std-decoding-hw-tau-bucket B))
 
 ;; Monotone hardware-stepped `tau(B)` query matching exact tile-tier ceilings
 ;; (`B=5..8` priced honestly at `e8` instead of linear under-pricing `(e4+e8)/2`).
@@ -642,10 +646,18 @@
       (fx<= live-h-mbits +dflash-prefetch-h-gate-mbits+)))
 
 (def (dflash-shannon-predraft-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
-  (cond
-    ((fx<= tau2-milli 1350) 2100)
-    ((fx>= tau2-milli 1500) 1750)
-    (else (fx- 2100 (fxquotient (fx* (fx- tau2-milli 1350) 350) 150)))))
+  (std-decoding-predraft-h-cap-mbits tau2-milli))
+
+(def (dflash-prefetch-h-cap-mbits (tau2-milli : :fixnum)) => :fixnum
+  (std-decoding-prefetch-h-cap-mbits tau2-milli))
+
+(def (dflash-prefetch-launch-admissible?
+       (preempted-by-aux? : :boolean)
+       (live-h-valid? : :boolean)
+       (live-h-mbits : :fixnum)
+       (tau2-milli : :fixnum)) => :boolean
+  (std-decoding-prefetch-launch-admissible?
+    preempted-by-aux? live-h-valid? live-h-mbits tau2-milli))
 
 (def (dflash-inram-eblk-next-state (is-eblk? : :boolean) (consec : :fixnum))
   (if (not is-eblk?)

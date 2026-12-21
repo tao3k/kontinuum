@@ -12,6 +12,11 @@
   implementation: 'pure-dflash-block-diffusion-decoding-spec
   (DflashDecodingProto. := DflashDecodingProto.)
   (decoding-quantum-step-4-to-8-admitted? := decoding-quantum-step-4-to-8-admitted?)
+  (std-decoding-unbiased-b2-cal-q16 := std-decoding-unbiased-b2-cal-q16)
+  (std-decoding-adaptive-quantum-ratio-bps := std-decoding-adaptive-quantum-ratio-bps)
+  (std-decoding-quantum-fill-width := std-decoding-quantum-fill-width)
+  (std-decoding-prefetch-h-cap-mbits := std-decoding-prefetch-h-cap-mbits)
+  (std-decoding-prefetch-launch-admissible? := std-decoding-prefetch-launch-admissible?)
   (bpat-renewal-reward-admits? := bpat-renewal-reward-admits?))
 
 (def (EnableStdDecodingDflash (inherited :~ object?))

@@ -1371,7 +1371,7 @@
                                 (when s.dflash-opt
                                   (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-device-driver-kv-tree d)))
                                         (nxt-anc (if (fx> n-acc 0) (s32vector-ref out-accepted (fx- n-acc 1)) -1)))
-                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc)))
+                                    (dflash-engine-commit-wave! s.dflash-opt n-acc acc nxt-anc (eq? draft-src 'other))))
                                 (let ((gr-ms (if s.dflash-opt (fl/ (flmax 0.0 (fl- (%now-us) t-gr0)) 1000.0) 0.0)))
                                   (%pb-record-emitted! s cur-tok out-accepted n-acc 0 tj-hit?)
                                   (when tj-hit? (set! s.trace-jit-waves (fx+ s.trace-jit-waves 1)))
