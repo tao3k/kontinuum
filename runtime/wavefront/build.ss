@@ -87,6 +87,7 @@
         "features/unified-wave-compiler/interface"
         "gdn-lineage-pool"
         "graph-dispatch-spec"
+        "graph-tape-core"
         "graph-dispatch-encoder"
         "certified-mimo-splitk-plan"
         "certified-super32-driver"
