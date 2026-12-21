@@ -52,6 +52,7 @@
         "features/eagle-runtime/types"
         "features/eagle-runtime/objects"
         "features/eagle-runtime/interface"
+        "features/jacobi-lookahead/device-driver-state-and-guards"
         "features/jacobi-lookahead/device-driver"
         "features/kbp-bilinear-decoder/types"
         "features/kbp-bilinear-decoder/decoder"
